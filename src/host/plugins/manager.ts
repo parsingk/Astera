@@ -105,12 +105,18 @@ const refused = (status: number, error: string, code?: string, reason?: string):
   body: { error, ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) }
 })
 
-/** The manifest a folder's package.json holds, or the sentence saying why it holds none. */
-async function readManifest(folder: string): Promise<{ ok: true; manifest: PluginManifest } | { ok: false; error: string }> {
+/** The manifest a folder's package.json holds, or the sentence saying why it holds none. `notPlugin` codes the two ways
+ *  a folder is no plugin at all, which the app says in its own words (test matrix T17 screen check): no package.json, or
+ *  one with no astera section. A plugin's own mistakes are the developer's sentence alone. */
+async function readManifest(
+  folder: string
+): Promise<{ ok: true; manifest: PluginManifest } | { ok: false; error: string; notPlugin?: 'PLUGIN_NO_PACKAGE' | 'PLUGIN_NOT_A_PLUGIN' }> {
   const read = await readPackage(folder)
-  if (!read.ok) return read
+  if (!read.ok) return { ok: false, error: read.error, ...(read.missing ? { notPlugin: 'PLUGIN_NO_PACKAGE' as const } : {}) }
   const parsed = parseManifest(read.pkg)
-  return parsed.ok ? parsed : { ok: false, error: `${path.join(folder, 'package.json')}: ${parsed.problems.join('; ')}` }
+  if (parsed.ok) return parsed
+  const noSection = typeof read.pkg === 'object' && read.pkg !== null && !Array.isArray(read.pkg) && (read.pkg as Record<string, unknown>).astera === undefined
+  return { ok: false, error: `${path.join(folder, 'package.json')}: ${parsed.problems.join('; ')}`, ...(noSection ? { notPlugin: 'PLUGIN_NOT_A_PLUGIN' as const } : {}) }
 }
 
 const isFolder = (p: string): Promise<boolean> => fs.stat(p).then((s) => s.isDirectory(), () => false)
@@ -477,7 +483,7 @@ export function createPluginManager(d: {
     const layout = await layoutProblem(folder)
     if (layout !== null) throw new Refused(400, `cannot install from ${shownAs}: ${layout}`)
     const read = await readManifest(folder)
-    if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs))
+    if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs), read.notPlugin)
     const m = read.manifest
     const installed = (await readRegistry(root)).find((r) => r.id === m.id)
     const reason = incompatibility(m, host)
@@ -511,7 +517,7 @@ export function createPluginManager(d: {
     expected: { name: string; version: string; trust?: string } | undefined
   ): Promise<{ manifest: PluginManifest; granted: (PluginPermission | PluginUiPermission)[] }> {
     const read = await readManifest(folder)
-    if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs))
+    if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs), read.notPlugin)
     const m = read.manifest
     if (expected !== undefined && (expected.name !== m.name || expected.version !== m.version))
       throw new Refused(409, `the folder changed after it was shown: it now holds ${m.name}@${m.version}; run the install again`)

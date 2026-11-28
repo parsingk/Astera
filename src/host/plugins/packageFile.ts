@@ -3,13 +3,14 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
-export async function readPackage(folder: string): Promise<{ ok: true; pkg: unknown } | { ok: false; error: string }> {
+/** `missing` marks a folder with no package.json at all: most often not a plugin's folder, picked by mistake. */
+export async function readPackage(folder: string): Promise<{ ok: true; pkg: unknown } | { ok: false; error: string; missing?: true }> {
   const file = path.join(folder, 'package.json')
   let text: string
   try {
     text = await fs.readFile(file, 'utf8')
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ok: false, error: `no package.json in ${folder}` }
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ok: false, error: `no package.json in ${folder}`, missing: true }
     return { ok: false, error: `${file} cannot be read: ${(e as Error).message}` }
   }
   try {

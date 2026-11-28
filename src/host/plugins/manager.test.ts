@@ -116,12 +116,27 @@ describe('inspect', () => {
     expect(await manager.inspect({ path: missing })).toEqual({ status: 400, body: { error: `not a folder on this machine: ${missing}` } })
     const empty = path.join(dir, 'empty')
     await fs.mkdir(empty)
-    expect(await manager.inspect({ path: empty })).toEqual({ status: 400, body: { error: `no package.json in ${empty}` } })
+    // With a code the app says in its own words (test matrix T17 screen check: the dev app showed this sentence in English)
+    expect(await manager.inspect({ path: empty })).toEqual({ status: 400, body: { error: `no package.json in ${empty}`, code: 'PLUGIN_NO_PACKAGE' } })
     const broken = await plugin('broken')
     await fs.writeFile(path.join(broken, 'package.json'), '{ nope')
     expect(await manager.inspect({ path: broken })).toEqual({ status: 400, body: { error: `${path.join(broken, 'package.json')} is not JSON` } })
     const bad = await plugin('bad', { permissions: ['jobs.write'] })
     expect(body(await manager.inspect({ path: bad })).error).toMatch(/package\.json: astera\.permissions: jobs\.write is not a permission/)
+    // A plugin's own mistake is the developer's to read: the Host's sentence, with no code
+    expect(body(await manager.inspect({ path: bad })).code).toBeUndefined()
+  })
+
+  // Test matrix T17 screen check: the folder a person picks by mistake is most often some other project, one with a
+  // package.json that is no plugin. Said with a code, as no package.json at all is, so the app words it.
+  it('says with a code that a package.json with no astera section is no plugin', async () => {
+    const project = path.join(dir, 'project')
+    await fs.mkdir(project)
+    await fs.writeFile(path.join(project, 'package.json'), JSON.stringify({ name: 'some-app', version: '1.0.0' }))
+    const r = await manager.inspect({ path: project })
+    expect(r.status).toBe(400)
+    expect(body(r).code).toBe('PLUGIN_NOT_A_PLUGIN')
+    expect(body(r).error).toMatch(/astera is missing/)
   })
 
   // 2f final review: Windows PowerShell 5.1's `Set-Content -Encoding UTF8`, and older Notepad, start the file with a

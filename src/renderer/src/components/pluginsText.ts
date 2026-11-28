@@ -207,6 +207,11 @@ export function failureLine(r: { ok: false; code: string; message: string; reaso
     case 'PLUGIN_NPM_FETCH_FAILED':
       // Only the reason the Host gives on its own: the rest of its sentence is the advice the app's words give.
       return t('settings.plugins.fail.npmFailed', { message: r.reason ?? r.message })
+    // What was picked is no plugin at all, most often a folder picked by mistake (test matrix T17 screen check)
+    case 'PLUGIN_NO_PACKAGE':
+      return t('settings.plugins.fail.noPackage')
+    case 'PLUGIN_NOT_A_PLUGIN':
+      return t('settings.plugins.fail.notPlugin')
     default:
       return r.message
   }

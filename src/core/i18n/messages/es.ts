@@ -644,6 +644,8 @@ export const es: Catalog = {
   'settings.plugins.fail.npmBlocked': 'Astera no pudo descargar npm: no se pudo acceder a registry.npmjs.org o lo rechazó ({reason}). Puede que una red de empresa, un firewall o un proxy lo bloquee. Pide a tu administrador de red acceso a registry.npmjs.org, instala Node.js o usa Instalar desde una carpeta.',
   'settings.plugins.fail.npmAltered': 'El npm que descargó Astera no es el auténtico, así que no se usó: algo en la red, como un equipo de seguridad o una página de inicio de sesión, puede haberlo modificado. Instala Node.js o usa Instalar desde una carpeta.',
   'settings.plugins.fail.npmFailed': 'Astera no pudo preparar npm. Instala Node.js o usa Instalar desde una carpeta. ({message})',
+  'settings.plugins.fail.noPackage': 'Esta carpeta no tiene package.json, así que no es un plugin de Astera. Elige la carpeta donde está el plugin.',
+  'settings.plugins.fail.notPlugin': 'No es un plugin de Astera: su package.json no tiene la sección del plugin (astera).',
   'settings.plugins.fail.noHost': 'La aplicación no está conectada al Host.',
   'settings.plugins.fail.notSupported': 'El Host en ejecución no admite plugins ({message}). Reinicia el Host.',
   'settings.plugins.fail.timeout': 'El Host no respondió a tiempo. La lista muestra si se llegó a hacer.',

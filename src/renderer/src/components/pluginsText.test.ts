@@ -240,6 +240,16 @@ describe('failureLine', () => {
     for (const code of ['NOT_FOUND', 'CONFLICT', 'HOST_NOT_RUNNING', 'FAILED']) expect(npmNotice({ ok: false, code, message: 'x' }), code).toBe(false)
   })
 
+  // Test matrix T17 screen check: a folder picked by mistake showed the Host's English sentence in a Korean app
+  it('says in the app’s words that what was picked is no plugin', () => {
+    const none = { ok: false as const, code: 'PLUGIN_NO_PACKAGE', message: 'no package.json in D:\\x' }
+    expect(failureLine(none, ko, { read: true })).toBe('이 폴더에는 package.json 이 없어 Astera 플러그인이 아닙니다. 플러그인이 든 폴더를 고르세요.')
+    expect(failureLine(none, en, { read: true })).toBe('This folder has no package.json, so it is not an Astera plugin. Choose the folder a plugin is in.')
+    const other = { ok: false as const, code: 'PLUGIN_NOT_A_PLUGIN', message: 'D:\\x\\package.json: astera is missing: ...' }
+    expect(failureLine(other, ko, { read: true })).toBe('Astera 플러그인이 아닙니다. package.json 에 플러그인 정보(astera)가 없습니다.')
+    expect(failureLine(other, en, { read: true })).toBe('This is not an Astera plugin: its package.json has no plugin section (astera).')
+  })
+
   it('gives the Host’s own sentence otherwise', () => {
     expect(failureLine({ ok: false, code: 'CONFLICT', message: 'D:/x changed since it was shown' }, en)).toBe('D:/x changed since it was shown')
   })

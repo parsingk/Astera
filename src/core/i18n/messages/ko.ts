@@ -655,6 +655,8 @@ export const ko = {
   'settings.plugins.fail.npmBlocked': 'Astera 가 npm 을 받아 오지 못했습니다. registry.npmjs.org 에 닿지 못했거나 거절당했습니다({reason}). 회사망, 방화벽, 프록시가 막고 있을 수 있습니다. 네트워크 관리자에게 registry.npmjs.org 접근을 요청하거나, Node.js 를 설치하거나, 폴더에서 설치… 를 쓰세요.',
   'settings.plugins.fail.npmAltered': 'Astera 가 받은 npm 이 원래 npm 과 달라서 쓰지 않았습니다. 회사망의 보안 장비나 로그인 페이지처럼 네트워크에 있는 무언가가 내용을 바꿨을 수 있습니다. Node.js 를 설치하거나, 폴더에서 설치… 를 쓰세요.',
   'settings.plugins.fail.npmFailed': 'Astera 가 npm 을 준비하지 못했습니다. Node.js 를 설치하거나, 폴더에서 설치… 를 쓰세요. ({message})',
+  'settings.plugins.fail.noPackage': '이 폴더에는 package.json 이 없어 Astera 플러그인이 아닙니다. 플러그인이 든 폴더를 고르세요.',
+  'settings.plugins.fail.notPlugin': 'Astera 플러그인이 아닙니다. package.json 에 플러그인 정보(astera)가 없습니다.',
   'settings.plugins.fail.noHost': 'Host 에 연결되어 있지 않습니다.',
   'settings.plugins.fail.notSupported': '실행 중인 Host 가 플러그인을 지원하지 않습니다({message}). Host 를 다시 시작하세요.',
   'settings.plugins.fail.timeout': 'Host 가 제때 답하지 않았습니다. 처리됐는지는 목록에서 확인하세요.',
