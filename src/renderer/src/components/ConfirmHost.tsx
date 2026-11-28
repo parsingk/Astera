@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { settle, subscribe, type PendingConfirm } from '../lib/confirm'
 import { useI18n } from '../i18n/I18nProvider'
 import { backdropProps } from '../lib/backdrop'
+import { restoreTarget } from '../lib/dialogFocus'
 
 /** Where confirmation modals are displayed — mounted exactly once, at App's root. It only subscribes to
  *  the store (lib/confirm), so the asking side does nothing but await confirmModal(...). The cancel paths
@@ -13,10 +14,13 @@ export function ConfirmHost(): React.JSX.Element | null {
   const [checked, setChecked] = useState<string[]>([])
   /** input 에 친 글. 같은 이유로 창이 바뀌면 비운다 */
   const [text, setText] = useState('')
+  /** What had the focus when a confirm was asked for, noted then: once drawn, its button takes the focus (autoFocus). */
+  const opener = useRef<HTMLElement | null>(null)
 
   useEffect(
     () =>
       subscribe((next) => {
+        if (next !== null && opener.current === null) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
         setPending(next)
         setChecked((next?.choices ?? []).filter((c) => c.defaultChecked).map((c) => c.id))
         setText('')
@@ -34,6 +38,18 @@ export function ConfirmHost(): React.JSX.Element | null {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [pending])
+
+  // The focus goes to the confirm's button as it opens; closed, it would be left on nothing, and a keyboard's place with
+  // it, whichever the answer (test matrix T17, a plugin removed by keys). What had it gets it back, once the confirm has
+  // left the page and only if nothing else took it meanwhile (lib/dialogFocus.ts). One confirm replacing another keeps
+  // the first one's.
+  const open = pending !== null
+  useEffect(() => {
+    if (open) return
+    const saved = opener.current
+    opener.current = null
+    if (saved) queueMicrotask(() => restoreTarget(saved, document.activeElement, document.body)?.focus())
+  }, [open])
 
   if (!pending) return null
 

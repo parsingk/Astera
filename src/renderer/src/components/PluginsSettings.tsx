@@ -9,6 +9,8 @@ import { PluginInspector } from './PluginInspector'
 import { PluginCatalog } from './PluginCatalog'
 import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
+import { useFocusBack } from '../lib/focusBack'
+import { restoreTarget } from '../lib/dialogFocus'
 
 type Plugin = Record<string, unknown>
 type Shown = { fields: SettingField[]; values: Record<string, unknown>; secrets: Record<string, unknown> }
@@ -52,6 +54,21 @@ export function PluginsSettings(): React.JSX.Element {
   const [installingFrom, setInstallingFrom] = useState<'folder' | 'npm'>('folder')
   /** Plugins with a change in flight. */
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
+  /** The control an install or a change starts from gets the focus back when the tab is idle again: it is turned off
+   *  meanwhile, which leaves the focus on nothing (test matrix T17, a plugin installed by keys alone). A removal takes the
+   *  row it was pressed in, so the install button has it then. */
+  const installButton = useRef<HTMLButtonElement | null>(null)
+  const markFocus = useFocusBack(installing === 'idle' && busy.size === 0, () => installButton.current)
+  /** A plugin that leaves the list (removed here or from the CLI) takes its row, and the focus with it when it was in
+   *  there: the change is over before the list is read again, so a removal's button had it back by then. The install
+   *  button takes it, when the focus is left on nothing. */
+  const listedIds = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    const ids = new Set((plugins ?? []).map((p) => str(p.id)))
+    const gone = [...listedIds.current].some((id) => !ids.has(id))
+    listedIds.current = ids
+    if (gone && restoreTarget(installButton.current, document.activeElement, document.body)) installButton.current?.focus()
+  }, [plugins])
   const [open, setOpen] = useState<Record<string, 'settings' | 'logs' | 'inspect'>>({})
   /** Bumped each time a plugin's Inspector opens, so it reads the plugin afresh (Phase 2 remaining). */
   const [inspectNonce, setInspectNonce] = useState(0)
@@ -122,6 +139,7 @@ export function PluginsSettings(): React.JSX.Element {
 
   /** Shows what `source` holds and asks, then installs it; says whether it was installed. */
   const install = async (source: PluginSource): Promise<boolean> => {
+    markFocus()
     setInstalling('reading')
     setInstallingFrom('path' in source ? 'folder' : 'npm')
     try {
@@ -168,6 +186,7 @@ export function PluginsSettings(): React.JSX.Element {
   /** One change to one plugin at a time, then the list again. */
   const change = async (id: string, work: () => Promise<PluginsCallAnswer>, done?: (body: Record<string, unknown>) => void): Promise<void> => {
     if (busy.has(id)) return
+    markFocus()
     setBusy((s) => new Set(s).add(id))
     try {
       const r = await during(() => work().catch(failed))
@@ -244,7 +263,7 @@ export function PluginsSettings(): React.JSX.Element {
       <p className="settings-hint">{t('settings.extensions.pluginsLink')}</p>
       <div className="remote-actions">
         {/* Nothing to install into with no Host, or one that runs no plugins (M5). */}
-        <button className="primary" disabled={installing !== 'idle' || installBlocked(listFailure?.code ?? null)} onClick={() => void installFolder()}>
+        <button ref={installButton} className="primary" disabled={installing !== 'idle' || installBlocked(listFailure?.code ?? null)} onClick={() => void installFolder()}>
           {installing === 'installing' && installingFrom === 'folder' ? t('settings.plugins.installing') : t('settings.plugins.installFolder')}
         </button>
       </div>

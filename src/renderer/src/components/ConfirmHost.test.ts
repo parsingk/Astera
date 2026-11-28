@@ -130,3 +130,21 @@ describe('ConfirmView', () => {
     expect(typed).not.toMatch(/<button class="primary" type="button" disabled=""/)
   })
 })
+
+// Test matrix T17, a plugin removed by keys (2026-11-28 screen check): the confirm took the focus to its button and,
+// closed, left it on nothing, so the keyboard lost its place after every answer, Cancel included. The rule is
+// lib/dialogFocus.ts restoreTarget (tested there); the host's wiring is pinned by its text, as it needs a DOM.
+describe('ConfirmHost and the focus', () => {
+  const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ConfirmHost.tsx'), 'utf8')
+
+  it('gives the focus back to what had it when a confirm opened, once it closes and the focus is on nothing', () => {
+    // Noted as the confirm is asked for, before it draws: its button takes the focus with autoFocus as it mounts, so an
+    // effect after that would note the button itself (found on the hidden desktop)
+    expect(src).toMatch(
+      /subscribe\(\(next\) => \{\s*if \(next !== null && opener\.current === null\) opener\.current = document\.activeElement instanceof HTMLElement \? document\.activeElement : null\s*setPending\(next\)/
+    )
+    expect(src).toMatch(
+      /const open = pending !== null\s*useEffect\(\(\) => \{\s*if \(open\) return\s*const saved = opener\.current\s*opener\.current = null\s*if \(saved\) queueMicrotask\(\(\) => restoreTarget\(saved, document\.activeElement, document\.body\)\?\.focus\(\)\)\s*\}, \[open\]\)/
+    )
+  })
+})

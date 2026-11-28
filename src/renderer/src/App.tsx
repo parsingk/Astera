@@ -133,6 +133,7 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import * as sticky from './lib/stickyProject'
+import { useDialogFocus } from './lib/dialogFocus'
 import { dismiss, toast } from './lib/toast'
 import { spawnNotice } from './lib/spawnNotice'
 import { announceSettingsRecovery } from './lib/settingsRecoveryNotice'
@@ -1675,6 +1676,13 @@ export default function App(): React.JSX.Element {
       cancelled = true
     }
   }, [showSettings])
+  // Settings keeps the keyboard while it is open (test matrix T17, a plugin installed by keys alone): the focus goes to
+  // the section shown, Tab goes round inside it, Escape closes it, and closing gives the focus back (lib/dialogFocus.ts)
+  const settingsRef = useRef<HTMLDivElement | null>(null)
+  useDialogFocus(settingsRef, showSettings, {
+    first: (dialog) => dialog.querySelector<HTMLElement>('.settings-nav-item.active'),
+    onClose: () => setShowSettings(false)
+  })
 
   // The global shortcuts: one capture listener on the window, so a key works wherever focus is and is caught before
   // xterm sees it (preventDefault plus stopPropagation keep the residual sequence out of the terminal). It decides
@@ -6517,9 +6525,16 @@ export default function App(): React.JSX.Element {
       )}
       {showSettings && (
         <div className="modal-backdrop" {...backdropProps(() => setShowSettings(false))}>
-          <div className="modal settings" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={settingsRef}
+            className="modal settings"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="settings-title"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="settings-header">
-              <h2>{t('settings.title')}</h2>
+              <h2 id="settings-title">{t('settings.title')}</h2>
               <button
                 className="settings-close"
                 aria-label={t('common.close')}
@@ -6572,6 +6587,7 @@ export default function App(): React.JSX.Element {
                   <button
                     key={key}
                     className={`settings-nav-item ${settingsTab === key ? 'active' : ''}`}
+                    aria-current={settingsTab === key ? 'page' : undefined}
                     onClick={() => setSettingsTab(key)}
                   >
                     {label}

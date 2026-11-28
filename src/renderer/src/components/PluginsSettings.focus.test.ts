@@ -1,0 +1,28 @@
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
+// Test matrix T17, a plugin installed by keys alone (2026-11-28 screen check): the install button is turned off while an
+// install runs, and a focused button turned off leaves the focus on nothing (measured on the hidden desktop), so after
+// every try the keyboard had lost its place. The rule is lib/focusBack.ts (restoreTarget, tested in dialogFocus.test.ts);
+// the tab's wiring is pinned by its text, as it needs a DOM.
+const src = readFileSync(path.resolve(__dirname, 'PluginsSettings.tsx'), 'utf8')
+
+describe('Settings › Plugins keeps the keyboard’s place through a change', () => {
+  it('notes the control a change starts from, and gives it the focus back once the tab is idle again', () => {
+    // A removed plugin takes its row and the button pressed there: the focus goes to the install button instead
+    expect(src).toMatch(/const markFocus = useFocusBack\(installing === 'idle' && busy\.size === 0, \(\) => installButton\.current\)/)
+    expect(src).toMatch(/<button ref=\{installButton\} className="primary"/)
+    // An install, from the folder button or the package field, and a change to one plugin from its row
+    expect(src).toMatch(/const install = async \(source: PluginSource\): Promise<boolean> => \{\s*markFocus\(\)\s*setInstalling\('reading'\)/)
+    expect(src).toMatch(/const change = async \(id: string, [^\n]*\): Promise<void> => \{\s*if \(busy\.has\(id\)\) return\s*markFocus\(\)/)
+  })
+
+  // Found on the hidden desktop: the change is over while the removed plugin's row is still drawn, so its button has the
+  // focus back, and the list read after it takes the row and the focus with it
+  it('gives the install button the focus when a plugin leaves the list and the focus is on nothing', () => {
+    expect(src).toMatch(
+      /const listedIds = useRef<ReadonlySet<string>>\(new Set\(\)\)\s*useEffect\(\(\) => \{\s*const ids = new Set\(\(plugins \?\? \[\]\)\.map\(\(p\) => str\(p\.id\)\)\)\s*const gone = \[\.\.\.listedIds\.current\]\.some\(\(id\) => !ids\.has\(id\)\)\s*listedIds\.current = ids\s*if \(gone && restoreTarget\(installButton\.current, document\.activeElement, document\.body\)\) installButton\.current\?\.focus\(\)\s*\}, \[plugins\]\)/
+    )
+  })
+})
