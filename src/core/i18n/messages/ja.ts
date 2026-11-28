@@ -641,7 +641,7 @@ export const ja: Catalog = {
   'settings.plugins.fail.npmAltered': 'Astera が取得した npm は本物と異なるため、使用しませんでした。セキュリティ機器やサインインページなど、ネットワーク上の何かが内容を書き換えた可能性があります。Node.js をインストールするか、フォルダーからインストールしてください。',
   'settings.plugins.fail.npmFailed': 'Astera が npm を準備できませんでした。Node.js をインストールするか、フォルダーからインストールしてください。({message})',
   'settings.plugins.fail.noPackage': 'このフォルダーには package.json がないため、Astera プラグインではありません。プラグインが入ったフォルダーを選んでください。',
-  'settings.plugins.fail.notPlugin': 'Astera プラグインではありません。package.json にプラグイン情報（astera）がありません。',
+  'settings.plugins.fail.notPlugin': 'Astera プラグインではありません。package.json にプラグイン情報 (astera) がありません。',
   'settings.plugins.fail.noHost': 'アプリが Host に接続していません。',
   'settings.plugins.fail.notSupported': '実行中の Host はプラグインに対応していません ({message})。Host を再起動してください。',
   'settings.plugins.fail.timeout': 'Host が時間内に応答しませんでした。処理が済んだかどうかは一覧で確認できます。',

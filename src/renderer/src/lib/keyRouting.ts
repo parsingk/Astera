@@ -75,10 +75,11 @@ export function keyDecision(
 export const PAGE_FOCUS: KeyFocus = { inXterm: false, inConversation: false, editable: true, inEditor: false }
 
 /**
- * The keys main takes from a page in a <webview> for the app, right now: those the app would run or keep with the focus
- * in a text field. A key the app would pass on (a field keeps it, or its action has nothing to do and does not keep its
- * key) stays the page's, as it stays a focused field's in the window. A key bound to two actions is decided by the first,
- * the one the window's listener runs (findActionForEvent); an action with no key is not asked.
+ * The keys main takes from a page in a <webview> for the app, right now: those the app would run with the focus in a text
+ * field. Every other key stays the page's: one a field keeps, and one whose action has nothing to do, even an action
+ * that keeps its key then (swallowsWhenBlocked is for a terminal, where an F-key prints an escape sequence; a page is the
+ * person's own, where Shift+F10 is its context menu). A key bound to two actions is decided by the first, the one the
+ * window's listener runs (findActionForEvent); an action with no key is not asked.
  */
 export function pageChords(bindings: Bindings, actions: readonly ActionSpec[], runnable: (id: ActionId) => boolean): Chord[] {
   const claimed = new Set<string>()
@@ -87,7 +88,7 @@ export function pageChords(bindings: Bindings, actions: readonly ActionSpec[], r
     const own = (bindings[a.id] ?? []).filter((c) => !claimed.has(chordKey(c)))
     if (own.length === 0) continue
     for (const c of own) claimed.add(chordKey(c))
-    if (keyDecision(a, PAGE_FOCUS, runnable(a.id)) !== 'pass') chords.push(...own)
+    if (keyDecision(a, PAGE_FOCUS, runnable(a.id)) === 'run') chords.push(...own)
   }
   return chords
 }

@@ -46,6 +46,16 @@ describe('the app’s keys in a page', () => {
     expect(key({ type: 'keyUp', code: 'KeyA', key: 'a', control: false, shift: false })).toEqual({ pageSees: true, handed: [] })
   })
 
+  // Review of the browser follow-up: the palette a press opened takes the focus, so that key's key up never comes here
+  it('lets a plain press of a key the app took before reach the page, its key up included', () => {
+    const { keys, key } = watched()
+    keys.set([palette])
+    expect(key()).toEqual({ pageSees: false, handed: [palette] })
+    // Its key up went to the app's document; later the person types p in the page
+    expect(key({ key: 'p', control: false, shift: false })).toEqual({ pageSees: true, handed: [] })
+    expect(key({ type: 'keyUp', key: 'p', control: false, shift: false })).toEqual({ pageSees: true, handed: [] })
+  })
+
   it('leaves the page every other key: typing, the same key with other modifiers', () => {
     const { keys, key } = watched()
     keys.set([palette])

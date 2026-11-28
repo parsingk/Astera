@@ -53,7 +53,12 @@ export function createPageKeys() {
         const chord = appKeys.find(
           (c) => c.code === input.code && c.ctrl === input.control && c.shift === input.shift && c.alt === input.alt && c.meta === input.meta
         )
-        if (!chord) return
+        // A press the page gets starts that key afresh: a taken key's own key up can go elsewhere (to the palette it opened),
+        // and must not cost the page this one's
+        if (!chord) {
+          taken.delete(input.code)
+          return
+        }
         e.preventDefault()
         taken.add(input.code)
         if (!input.isAutoRepeat) sendKey(chord)

@@ -109,12 +109,17 @@ describe('pageChords', () => {
     expect(k).not.toContain(formatChord(resolveBindings({}, actions)['pane.focusLeft'][0]))
   })
 
-  it('leaves the page the key of an action with nothing to do, unless the action keeps its key anyway', () => {
-    const k = keys({}, (id) => id !== 'explorer.cyclePreview' && id !== 'run.run')
+  // Review of the browser follow-up: the keys an action keeps with nothing to do are kept from a terminal, where an F-key
+  // prints an escape sequence and Ctrl+\\ is SIGQUIT. A page is the person's own (a dev server's app, a plugin's panel):
+  // Shift+F10 is its context menu, Ctrl+F5 its reload.
+  it('leaves the page the key of an action with nothing to do, even one the app keeps from a terminal', () => {
+    const k = keys({}, (id) => id !== 'explorer.cyclePreview' && id !== 'run.run' && id !== 'pane.splitRight')
     // Ctrl+Shift+V is the page's paste without formatting while no preview can cycle
     expect(k).not.toContain('Ctrl+Shift+V')
-    // Shift+F10 is kept with nothing to run, as everywhere else in the app
-    expect(k).toContain('Shift+F10')
+    expect(k).not.toContain('Shift+F10')
+    expect(k).not.toContain('Ctrl+\\')
+    // Runnable, it is the app's
+    expect(keys({})).toContain('Shift+F10')
   })
 
   // The window's listener runs the first action a key is bound to (findActionForEvent); a key bound to two by hand is

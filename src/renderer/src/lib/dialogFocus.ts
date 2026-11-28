@@ -21,15 +21,38 @@ export function tabTarget<T>(stops: readonly T[], current: T | null, back: boole
   return null
 }
 
+/** Inputs that take no typing, so keep no Escape of their own. */
+const UNTYPED = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image'])
+
 /** Whether an Escape closes the dialog: not one something inside it took (an open list marks its Escape handled), and not
- *  one typed in a field, which keeps its own, as the port forward dialog does. */
+ *  one typed in a field, which keeps its own, as the port forward dialog does. A toggle is no field. */
 export function escapeCloses(
   e: { key: string; defaultPrevented: boolean },
-  focused: { tagName: string; isContentEditable: boolean } | null
+  focused: { tagName: string; isContentEditable: boolean; type?: string } | null
 ): boolean {
   if (e.key !== 'Escape' || e.defaultPrevented) return false
   if (focused === null) return true
-  return focused.tagName !== 'INPUT' && focused.tagName !== 'TEXTAREA' && !focused.isContentEditable
+  if (focused.isContentEditable || focused.tagName === 'TEXTAREA') return false
+  return focused.tagName !== 'INPUT' || UNTYPED.has((focused.type ?? '').toLowerCase())
+}
+
+/** Whether a dialog other than this one is open, drawn beside it or inside it (Settings draws an account's removal and a
+ *  sync in itself): its keys are that dialog's then, Escape and Tab alike. */
+export function otherDialogOpen<T>(backdrops: readonly T[], own: T | null): boolean {
+  return backdrops.some((b) => b !== own)
+}
+
+/** The Tab stops among `els` as the browser takes them: of a radio group only the chosen one, or the first when none is. */
+export function keepStops<T extends { type: string; name: string; checked: boolean }>(els: readonly T[]): T[] {
+  const chosen = new Set(els.filter((el) => el.type === 'radio' && el.checked && el.name !== '').map((el) => el.name))
+  const seen = new Set<string>()
+  return els.filter((el) => {
+    if (el.type !== 'radio' || el.name === '') return true
+    if (chosen.has(el.name)) return el.checked
+    if (seen.has(el.name)) return false
+    seen.add(el.name)
+    return true
+  })
 }
 
 /** What gets the focus back as the dialog closes: what had it before, while it is still in the page and the focus is on
@@ -46,15 +69,24 @@ export function restoreTarget<T extends { isConnected: boolean; focus: () => voi
 const STOPS =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
 
-/** The dialog's Tab stops in order, the ones drawn only. */
+/** The dialog's Tab stops in order: the ones drawn and visible, one per radio group. */
 function stopsIn(dialog: HTMLElement): HTMLElement[] {
-  return [...dialog.querySelectorAll<HTMLElement>(STOPS)].filter((el) => el.getClientRects().length > 0 && el.tabIndex >= 0)
+  const drawn = [...dialog.querySelectorAll<HTMLElement>(STOPS)].filter(
+    (el) => el.getClientRects().length > 0 && el.tabIndex >= 0 && getComputedStyle(el).visibility !== 'hidden'
+  )
+  const described = drawn.map((el) => ({
+    el,
+    type: el instanceof HTMLInputElement ? el.type : '',
+    name: el instanceof HTMLInputElement ? el.name : '',
+    checked: el instanceof HTMLInputElement && el.checked
+  }))
+  return keepStops(described).map((d) => d.el)
 }
 
 /**
  * Keeps the keyboard in `ref`'s dialog while `open`. `first` names what takes the focus as it opens (the dialog itself
- * when it names nothing). A confirm open over it keeps its own keys, and a dialog of its own over it (another backdrop)
- * keeps its own Tab.
+ * when it names nothing). Another dialog open beside it or inside it (a confirm, an account's removal drawn in Settings)
+ * keeps its own keys.
  */
 export function useDialogFocus(
   ref: RefObject<HTMLElement | null>,
@@ -71,10 +103,11 @@ export function useDialogFocus(
     const onKey = (e: KeyboardEvent): void => {
       const d = ref.current
       if (!d || e.defaultPrevented || isConfirmOpen()) return
+      if (otherDialogOpen([...document.querySelectorAll('.modal-backdrop')], d.closest('.modal-backdrop'))) return
       const now = document.activeElement instanceof HTMLElement ? document.activeElement : null
       if (e.key === 'Tab') {
-        const over = now?.closest('.modal-backdrop')
-        if (over && !over.contains(d)) return
+        // Ctrl+Tab and Alt+Tab are no step through the dialog
+        if (e.ctrlKey || e.altKey || e.metaKey) return
         const inside = now !== null && d.contains(now)
         const to = tabTarget(stopsIn(d), inside ? now : null, e.shiftKey, inside)
         if (to) {
@@ -83,7 +116,7 @@ export function useDialogFocus(
         }
         return
       }
-      if (escapeCloses(e, now)) {
+      if (escapeCloses(e, now && { tagName: now.tagName, isContentEditable: now.isContentEditable, type: now instanceof HTMLInputElement ? now.type : '' })) {
         e.preventDefault()
         latest.current.onClose()
       }

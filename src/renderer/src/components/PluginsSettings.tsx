@@ -59,15 +59,16 @@ export function PluginsSettings(): React.JSX.Element {
    *  row it was pressed in, so the install button has it then. */
   const installButton = useRef<HTMLButtonElement | null>(null)
   const markFocus = useFocusBack(installing === 'idle' && busy.size === 0, () => installButton.current)
-  /** A plugin that leaves the list (removed here or from the CLI) takes its row, and the focus with it when it was in
-   *  there: the change is over before the list is read again, so a removal's button had it back by then. The install
-   *  button takes it, when the focus is left on nothing. */
-  const listedIds = useRef<ReadonlySet<string>>(new Set())
+  /** A plugin removed here takes its row, and the focus with it: the change is over before the list is read again, so
+   *  the removal's button had it back by then. The install button takes it when the plugin leaves the list and the
+   *  focus is left on nothing; a list that comes back shorter for another reason (a Host starting again, the CLI) moves
+   *  no focus. */
+  const removedHere = useRef<Set<string>>(new Set())
   useEffect(() => {
     const ids = new Set((plugins ?? []).map((p) => str(p.id)))
-    const gone = [...listedIds.current].some((id) => !ids.has(id))
-    listedIds.current = ids
-    if (gone && restoreTarget(installButton.current, document.activeElement, document.body)) installButton.current?.focus()
+    const gone = [...removedHere.current].filter((id) => !ids.has(id))
+    for (const id of gone) removedHere.current.delete(id)
+    if (gone.length > 0 && restoreTarget(installButton.current, document.activeElement, document.body)) installButton.current?.focus()
   }, [plugins])
   const [open, setOpen] = useState<Record<string, 'settings' | 'logs' | 'inspect'>>({})
   /** Bumped each time a plugin's Inspector opens, so it reads the plugin afresh (Phase 2 remaining). */
@@ -214,6 +215,7 @@ export function PluginsSettings(): React.JSX.Element {
         if (typeof body.warning === 'string') toast.error(t('settings.plugins.remove.left', { name, warning: body.warning }))
         else toast.success(t('settings.plugins.remove.done', { name }))
         forget(id)
+        removedHere.current.add(id)
       }
     )
   }

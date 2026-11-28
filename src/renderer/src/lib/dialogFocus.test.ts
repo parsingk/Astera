@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { escapeCloses, restoreTarget, tabTarget } from './dialogFocus'
+import { escapeCloses, keepStops, otherDialogOpen, restoreTarget, tabTarget } from './dialogFocus'
 
 // Test matrix T17, a plugin installed by keys alone (2026-11-28 screen check): Settings opened from the rail by Enter left
 // the focus on the rail, Tab went through the sidebar, the history list and the bottom panel behind it before reaching
@@ -31,7 +31,7 @@ describe('tabTarget', () => {
 
 describe('escapeCloses', () => {
   const key = (k: string, defaultPrevented = false) => ({ key: k, defaultPrevented })
-  const button = { tagName: 'BUTTON', isContentEditable: false }
+  const button = { tagName: 'BUTTON', isContentEditable: false, type: 'submit' }
 
   it('closes on an Escape nothing inside the dialog took', () => {
     expect(escapeCloses(key('Escape'), button)).toBe(true)
@@ -42,9 +42,39 @@ describe('escapeCloses', () => {
   // As the port forward dialog: an open list's Escape closes the list (it is marked handled), and a field keeps its own
   it('leaves an Escape that closed something inside it, and one typed in a field', () => {
     expect(escapeCloses(key('Escape', true), button)).toBe(false)
-    expect(escapeCloses(key('Escape'), { tagName: 'INPUT', isContentEditable: false })).toBe(false)
-    expect(escapeCloses(key('Escape'), { tagName: 'TEXTAREA', isContentEditable: false })).toBe(false)
-    expect(escapeCloses(key('Escape'), { tagName: 'DIV', isContentEditable: true })).toBe(false)
+    expect(escapeCloses(key('Escape'), { tagName: 'INPUT', isContentEditable: false, type: 'text' })).toBe(false)
+    expect(escapeCloses(key('Escape'), { tagName: 'INPUT', isContentEditable: false, type: 'search' })).toBe(false)
+    expect(escapeCloses(key('Escape'), { tagName: 'TEXTAREA', isContentEditable: false, type: 'textarea' })).toBe(false)
+    expect(escapeCloses(key('Escape'), { tagName: 'DIV', isContentEditable: true, type: '' })).toBe(false)
+  })
+
+  // Review of the fix: Settings is mostly toggles, which keep no Escape of their own
+  it('closes from a toggle, a choice or a slider, which type nothing', () => {
+    for (const type of ['checkbox', 'radio', 'range']) expect(escapeCloses(key('Escape'), { tagName: 'INPUT', isContentEditable: false, type }), type).toBe(true)
+  })
+})
+
+// Review of the fix: Settings draws dialogs of its own inside it (an account's removal, a sync), and Escape there closed
+// all of Settings, a removal under way included
+describe('otherDialogOpen', () => {
+  it('says another dialog is open beside or inside this one, so its keys are that one\u2019s', () => {
+    const own = { id: 'settings' }
+    expect(otherDialogOpen([own], own)).toBe(false)
+    expect(otherDialogOpen([own, { id: 'remove account' }], own)).toBe(true)
+    expect(otherDialogOpen([], own)).toBe(false)
+  })
+})
+
+// Review of the fix: of a radio group only the chosen one is a Tab stop, so a group at either end let one Tab out
+describe('keepStops', () => {
+  const radio = (name: string, checked: boolean) => ({ type: 'radio', name, checked })
+  const button = { type: 'submit', name: '', checked: false }
+
+  it('keeps one stop for a radio group: the chosen one, or the first when none is chosen', () => {
+    const [a, b, c] = [radio('mode', false), radio('mode', true), radio('mode', false)]
+    expect(keepStops([button, a, b, c])).toEqual([button, b])
+    const [x, y] = [radio('kind', false), radio('kind', false)]
+    expect(keepStops([x, y, button])).toEqual([x, button])
   })
 })
 

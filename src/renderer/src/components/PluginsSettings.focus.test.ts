@@ -20,9 +20,13 @@ describe('Settings › Plugins keeps the keyboard’s place through a change', (
 
   // Found on the hidden desktop: the change is over while the removed plugin's row is still drawn, so its button has the
   // focus back, and the list read after it takes the row and the focus with it
-  it('gives the install button the focus when a plugin leaves the list and the focus is on nothing', () => {
+  // Review of the fix: a list that comes back shorter for another reason (a Host starting again, a removal from the CLI)
+  // moves nobody's focus
+  it('gives the install button the focus when a plugin removed here leaves the list and the focus is on nothing', () => {
+    expect(src).toMatch(/const removedHere = useRef<Set<string>>\(new Set\(\)\)/)
     expect(src).toMatch(
-      /const listedIds = useRef<ReadonlySet<string>>\(new Set\(\)\)\s*useEffect\(\(\) => \{\s*const ids = new Set\(\(plugins \?\? \[\]\)\.map\(\(p\) => str\(p\.id\)\)\)\s*const gone = \[\.\.\.listedIds\.current\]\.some\(\(id\) => !ids\.has\(id\)\)\s*listedIds\.current = ids\s*if \(gone && restoreTarget\(installButton\.current, document\.activeElement, document\.body\)\) installButton\.current\?\.focus\(\)\s*\}, \[plugins\]\)/
+      /useEffect\(\(\) => \{\s*const ids = new Set\(\(plugins \?\? \[\]\)\.map\(\(p\) => str\(p\.id\)\)\)\s*const gone = \[\.\.\.removedHere\.current\]\.filter\(\(id\) => !ids\.has\(id\)\)\s*for \(const id of gone\) removedHere\.current\.delete\(id\)\s*if \(gone\.length > 0 && restoreTarget\(installButton\.current, document\.activeElement, document\.body\)\) installButton\.current\?\.focus\(\)\s*\}, \[plugins\]\)/
     )
+    expect(src).toMatch(/forget\(id\)\s*removedHere\.current\.add\(id\)/)
   })
 })
