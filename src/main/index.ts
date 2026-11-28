@@ -38,6 +38,7 @@ import { mediaAllowlist } from './media/allowlist'
 import { MEDIA_SCHEME } from '../core/files/media'
 import { PLUGIN_SCHEME } from '../core/plugins/panelGuest'
 import { createPanelGuests } from './plugins/panelGuests'
+import { pageKeys } from './pageKeys'
 import { AUDIT_APP_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
 import { pluginsRoot } from '../host/plugins/registry'
 import { isOwnDocument } from './navigationGuard'
@@ -276,7 +277,8 @@ const panelGuests = createPanelGuests({
   now: Date.now,
   token: () => randomBytes(16).toString('hex'),
   audit: pluginAudit,
-  log: pluginPanelsLog
+  log: pluginPanelsLog,
+  watchKeys: (guest) => pageKeys.watch(guest)
 })
 
 /** Loads the app's own page into the window. Split from createWindow because on macOS/Linux the
@@ -382,7 +384,8 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   // The guest id the guard is handed is the webContents id of the <webview>, which is the same number
   // BrowserPane reports through preview.registerAgentGuest — so the agent's tab, and only it, is held
   // to the loopback rule.
-  installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests)
+  // A page in any of the window's <webview>s gives the app its keys (main/pageKeys.ts)
+  installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests, pageKeys)
   // Hosts the preview's DevTools in a window this app creates, so it carries the app icon and a
   // title naming the page — Electron's own DevTools window carries neither.
   registerPreviewDevTools(APP_ICON)

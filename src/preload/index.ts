@@ -44,7 +44,7 @@ const EVENT_CHANNELS = [
   'files:changedBatch',
   'problems:changed',
   'plugins:changed',
-  'plugins:panelKey',
+  'keys:fromPage',
   'tests:changed',
   'lsp:state',
   'files:opProgress',
@@ -444,7 +444,8 @@ const api = {
   keys: {
     get: invoke('keys.get'),
     set: invoke('keys.set'),
-    reset: invoke('keys.reset')
+    reset: invoke('keys.reset'),
+    forPages: fire('keys.forPages')
   },
   orch: {
     list: invoke('orch.list'),
@@ -460,7 +461,6 @@ const api = {
   plugins: {
     list: invoke('plugins.list'),
     preparePanel: invoke('plugins.preparePanel'),
-    panelKeys: fire('plugins.panelKeys'),
     inspect: invoke('plugins.inspect'),
     install: invoke('plugins.install'),
     setEnabled: invoke('plugins.setEnabled'),

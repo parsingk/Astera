@@ -116,7 +116,7 @@ import { toolbarState, upsertRun } from '../../core/run/instances'
 import { findActionForEvent, formatChord, resolveBindings, type ActionId, type Bindings } from '../../core/keys/binding'
 import { ACTIONS } from './lib/actions'
 import { createActionRegistry, type ActionHandler } from './lib/actionRegistry'
-import { PANEL_FOCUS, keyDecision, keyFocusOf, panelChords, panelKeyAction } from './lib/keyRouting'
+import { PAGE_FOCUS, keyDecision, keyFocusOf, pageChords, pageKeyAction } from './lib/keyRouting'
 import { paneKeyTarget } from './lib/paneKeys'
 import {
   MIN_CHECKING_MS,
@@ -1714,26 +1714,27 @@ export default function App(): React.JSX.Element {
     return () => disposers.forEach((dispose) => dispose())
   }, [actionRegistry])
 
-  // A key pressed in a plugin panel never reaches this document: the panel's page is another renderer (test matrix T17,
-  // finding A1). Main sees its real key presses first and keeps from the page the keys this says are the app's right now,
-  // the ones the listener above would run or keep with the focus in a text field; told again after each render, when
-  // they differ, so a key the app would pass on stays the page's. A press of one comes back here and runs as from a field.
+  // A key pressed in a page shown in a <webview> never reaches this document: a plugin panel's or a browser tab's page is
+  // another renderer (test matrix T17, finding A1 and its browser follow-up). Main sees its real key presses first and
+  // keeps from the page the keys this says are the app's right now, the ones the listener above would run or keep with the
+  // focus in a text field; told again after each render, when they differ, so a key the app would pass on stays the
+  // page's. A press of one comes back here and runs as from a field.
   // After the delegates above are registered, so the first list knows what can run. A confirm dialog renders nothing
   // here, so it is asked at the press only: kept in the list it could outlast the dialog.
-  const panelKeysSent = useRef('')
+  const pageKeysSent = useRef('')
   useEffect(() => {
-    const chords = modalOpenRef.current ? [] : panelChords(bindingsRef.current, ACTIONS, (id) => actionRegistry.state(id).ok)
+    const chords = modalOpenRef.current ? [] : pageChords(bindingsRef.current, ACTIONS, (id) => actionRegistry.state(id).ok)
     const text = JSON.stringify(chords)
-    if (text === panelKeysSent.current) return
-    panelKeysSent.current = text
-    window.api.plugins.panelKeys(chords)
+    if (text === pageKeysSent.current) return
+    pageKeysSent.current = text
+    window.api.keys.forPages(chords)
   })
   useEffect(
     () =>
-      window.api.on('plugins:panelKey', (chord) => {
+      window.api.on('keys:fromPage', (chord) => {
         if (modalOpenRef.current || isConfirmOpen()) return
-        const spec = panelKeyAction(bindingsRef.current, chord, ACTIONS)
-        if (spec && keyDecision(spec, PANEL_FOCUS, actionRegistry.state(spec.id).ok) === 'run') actionRegistry.run(spec.id)
+        const spec = pageKeyAction(bindingsRef.current, chord, ACTIONS)
+        if (spec && keyDecision(spec, PAGE_FOCUS, actionRegistry.state(spec.id).ok) === 'run') actionRegistry.run(spec.id)
       }),
     [actionRegistry]
   )

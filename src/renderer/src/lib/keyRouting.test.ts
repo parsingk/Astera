@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { formatChord, makeActions, resolveBindings, type ActionId } from '../../../core/keys/binding'
-import { PANEL_FOCUS, focusKeepsKey, keyDecision, keyFocusOf, panelChords, panelKeyAction, type KeyFocus } from './keyRouting'
+import { PAGE_FOCUS, focusKeepsKey, keyDecision, keyFocusOf, pageChords, pageKeyAction, type KeyFocus } from './keyRouting'
 
 const none: KeyFocus = { inXterm: false, inConversation: false, editable: false, inEditor: false }
 const terminal: KeyFocus = { ...none, inXterm: true }
@@ -88,13 +88,14 @@ describe('keyDecision', () => {
   })
 })
 
-// Test matrix T17, finding A1: main takes the app's keys from a plugin panel's page before the page sees them, and the
-// renderer says which. The page is another renderer the app cannot look into, so its focus counts as a text field.
-describe('panelChords', () => {
+// Test matrix T17, finding A1 and its browser follow-up: main takes the app's keys from a page in a <webview> (a plugin
+// panel, a browser tab) before the page sees them, and the renderer says which. The page is another renderer the app
+// cannot look into, so its focus counts as a text field.
+describe('pageChords', () => {
   const actions = makeActions('win32')
   const all = (): boolean => true
   const keys = (overrides: Record<string, string[]>, runnable: (id: ActionId) => boolean = all) =>
-    panelChords(resolveBindings(overrides, actions), actions, runnable).map(formatChord)
+    pageChords(resolveBindings(overrides, actions), actions, runnable).map(formatChord)
 
   it('hands the app the keys it takes from a text field, and leaves the page the ones a field keeps', () => {
     const k = keys({})
@@ -125,7 +126,7 @@ describe('panelChords', () => {
 
   it('asks only the actions that have a key whether they can run', () => {
     const asked: ActionId[] = []
-    panelChords(resolveBindings({}, actions), actions, (id) => (asked.push(id), true))
+    pageChords(resolveBindings({}, actions), actions, (id) => (asked.push(id), true))
     expect(asked).toContain('palette.open')
     expect(asked).not.toContain('session.new')
   })
@@ -138,22 +139,22 @@ describe('panelChords', () => {
   })
 })
 
-describe('panelKeyAction', () => {
+describe('pageKeyAction', () => {
   const actions = makeActions('win32')
   const bindings = resolveBindings({ 'palette.open': ['Ctrl+Alt+K'] }, actions)
   const chord = (ctrl: boolean, shift: boolean, alt: boolean, code: string) => ({ ctrl, shift, alt, meta: false, code })
 
-  it('finds the action a key handed over from a panel is bound to, and runs it as from a text field', () => {
-    const spec = panelKeyAction(bindings, chord(true, false, true, 'KeyK'), actions)
+  it('finds the action a key handed over from a page is bound to, and runs it as from a text field', () => {
+    const spec = pageKeyAction(bindings, chord(true, false, true, 'KeyK'), actions)
     expect(spec?.id).toBe('palette.open')
-    expect(keyDecision(spec!, PANEL_FOCUS, true)).toBe('run')
-    expect(panelKeyAction(bindings, chord(true, false, false, 'KeyW'), actions)?.id).toBe('explorer.closeFileTab')
+    expect(keyDecision(spec!, PAGE_FOCUS, true)).toBe('run')
+    expect(pageKeyAction(bindings, chord(true, false, false, 'KeyW'), actions)?.id).toBe('explorer.closeFileTab')
   })
 
   it('finds nothing for a key no action is bound to now', () => {
-    expect(panelKeyAction(bindings, chord(true, true, false, 'KeyP'), actions)).toBeNull()
-    expect(panelKeyAction(bindings, { ...chord(true, false, true, 'KeyK'), meta: true }, actions)).toBeNull()
-    expect(panelKeyAction(bindings, chord(false, false, true, 'KeyK'), actions)).toBeNull()
-    expect(panelKeyAction(bindings, chord(true, false, false, 'KeyK'), actions)).toBeNull()
+    expect(pageKeyAction(bindings, chord(true, true, false, 'KeyP'), actions)).toBeNull()
+    expect(pageKeyAction(bindings, { ...chord(true, false, true, 'KeyK'), meta: true }, actions)).toBeNull()
+    expect(pageKeyAction(bindings, chord(false, false, true, 'KeyK'), actions)).toBeNull()
+    expect(pageKeyAction(bindings, chord(true, false, false, 'KeyK'), actions)).toBeNull()
   })
 })

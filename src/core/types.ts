@@ -1087,9 +1087,10 @@ export interface CoreEvents {
   'problems:changed': null
   /** The Host's plugin list differs from the last one main read (Phase 2 remaining): ask plugins.list again. */
   'plugins:changed': null
-  /** One of the app's keys was pressed in a plugin panel, whose page never passes it to this document: main kept it from
-   *  the page (main/plugins/panelGuests.ts), and the renderer runs it as from a text field (test matrix T17, finding A1). */
-  'plugins:panelKey': Chord
+  /** One of the app's keys was pressed in a page shown in a <webview> (a plugin panel, a browser tab), which never passes
+   *  it to this document: main kept it from the page (main/pageKeys.ts), and the renderer runs it as from a text field
+   *  (test matrix T17, finding A1). */
+  'keys:fromPage': Chord
   /** A project's test results changed (Phase 3 Part 2): the project path */
   'tests:changed': string
   /** Every language server's state, whole (Phase 3 Part 3) */
@@ -2121,6 +2122,9 @@ export interface KeysApi {
   set(actionId: string, keys: string[]): Promise<void>
   /** With an actionId, resets just that action; without one, resets everything to the defaults */
   reset(actionId?: string): Promise<void>
+  /** The keys main takes for the app from a page shown in a <webview>, right now (lib/keyRouting.ts pageChords). Every
+   *  other key stays the page's. */
+  forPages(chords: Chord[]): void
 }
 
 /** App-level control. On win32/macOS win.close only minimises to the tray (on Linux it quits for
@@ -2228,9 +2232,6 @@ export interface PluginPanelsApi {
     panelId: string,
     projectRoot: string | null
   ): Promise<{ ok: true; url: string; partition: string } | { ok: false; code: PanelRefusalCode; reason: string }>
-  /** The keys main takes from a panel's page for the app, right now (lib/keyRouting.ts panelChords). Every other key stays
-   *  the page's. */
-  panelKeys(chords: Chord[]): void
 }
 
 export interface PluginsApi {

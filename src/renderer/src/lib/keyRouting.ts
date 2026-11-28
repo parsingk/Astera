@@ -68,33 +68,34 @@ export function keyDecision(
 }
 
 /**
- * Focus inside a plugin panel (test matrix T17, finding A1). The panel's page is another renderer the app cannot look
- * into, so it counts as a text field: the keys a field keeps stay the page's.
+ * Focus inside a page shown in a <webview>: a plugin panel, a browser tab (test matrix T17, finding A1 and its browser
+ * follow-up). The page is another renderer the app cannot look into, so it counts as a text field: the keys a field keeps
+ * stay the page's.
  */
-export const PANEL_FOCUS: KeyFocus = { inXterm: false, inConversation: false, editable: true, inEditor: false }
+export const PAGE_FOCUS: KeyFocus = { inXterm: false, inConversation: false, editable: true, inEditor: false }
 
 /**
- * The keys main takes from a plugin panel's page for the app, right now: those the app would run or keep with the focus
+ * The keys main takes from a page in a <webview> for the app, right now: those the app would run or keep with the focus
  * in a text field. A key the app would pass on (a field keeps it, or its action has nothing to do and does not keep its
  * key) stays the page's, as it stays a focused field's in the window. A key bound to two actions is decided by the first,
  * the one the window's listener runs (findActionForEvent); an action with no key is not asked.
  */
-export function panelChords(bindings: Bindings, actions: readonly ActionSpec[], runnable: (id: ActionId) => boolean): Chord[] {
+export function pageChords(bindings: Bindings, actions: readonly ActionSpec[], runnable: (id: ActionId) => boolean): Chord[] {
   const claimed = new Set<string>()
   const chords: Chord[] = []
   for (const a of actions) {
     const own = (bindings[a.id] ?? []).filter((c) => !claimed.has(chordKey(c)))
     if (own.length === 0) continue
     for (const c of own) claimed.add(chordKey(c))
-    if (keyDecision(a, PANEL_FOCUS, runnable(a.id)) !== 'pass') chords.push(...own)
+    if (keyDecision(a, PAGE_FOCUS, runnable(a.id)) !== 'pass') chords.push(...own)
   }
   return chords
 }
 
 const chordKey = (c: Chord): string => `${c.ctrl}|${c.shift}|${c.alt}|${c.meta}|${c.code}`
 
-/** The action a key handed over from a plugin panel is bound to now, or null. */
-export function panelKeyAction(bindings: Bindings, chord: Chord, actions: readonly ActionSpec[]): ActionSpec | null {
+/** The action a key handed over from a page is bound to now, or null. */
+export function pageKeyAction(bindings: Bindings, chord: Chord, actions: readonly ActionSpec[]): ActionSpec | null {
   const same = (c: Chord): boolean =>
     c.code === chord.code && c.ctrl === chord.ctrl && c.shift === chord.shift && c.alt === chord.alt && c.meta === chord.meta
   return actions.find((a) => bindings[a.id]?.some(same)) ?? null

@@ -3,6 +3,7 @@ import { dialog, app, shell, session, webContents, clipboard, type BrowserWindow
 import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
 import { randomBytes } from 'node:crypto'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
+import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
 import { pluginRowsOf } from '../core/plugins/pluginRows'
 import { killProcessTree } from '../core/run/kill'
@@ -5282,7 +5283,8 @@ export function registerIpc(
       trustGuest: trustPluginGuest,
       untrustGuest: untrustPluginGuest,
       now: Date.now,
-      token: () => randomBytes(16).toString('hex')
+      token: () => randomBytes(16).toString('hex'),
+      watchKeys: (guest) => pageKeys.watch(guest)
     })
   panelGuests.listFrom(async () => {
     const r = await plugins.list()
@@ -5311,10 +5313,6 @@ export function registerIpc(
       : { ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }
   )
   ipcMain.handleGuest('plugin-ui.call', (e, _guest, method: unknown, payload: unknown) => panelGuests.call(e.sender.id, method, payload))
-  // The app's keys in a panel (test matrix T17, finding A1): the renderer says which keys are the app's right now, main
-  // keeps a press of one from the panel's page and hands it back here
-  ipcMain.on('plugins.panelKeys', (_e, list: unknown) => panelGuests.setAppKeys(list))
-  panelGuests.keysTo((chord) => send('plugins:panelKey', chord))
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))
   // Turning a plugin off, removing or replacing it closes its panels first (ADR-008 §6, plugin panels review I2)
   ipcMain.handle('plugins.install', (_e, a: unknown) => {
@@ -8754,6 +8752,10 @@ export function registerIpc(
   ipcMain.handle('keys.reset', async (_e, actionId: unknown) => {
     await core.keybindings.reset(typeof actionId === 'string' ? actionId : undefined)
   })
+  // The app's keys in a page shown in a <webview> (main/pageKeys.ts; test matrix T17, finding A1): the renderer says which
+  // keys are the app's right now, main keeps a press of one from the page and hands it back here
+  ipcMain.on('keys.forPages', (_e, list: unknown) => pageKeys.set(list))
+  pageKeys.to((chord) => send('keys:fromPage', chord))
 
   // window chrome (not core — Electron window control)
   ipcMain.on('win.minimize', () => win.minimize())

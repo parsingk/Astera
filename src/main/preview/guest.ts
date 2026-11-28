@@ -3,6 +3,7 @@
 // runs sandboxed, in its own partition, with no preload, and cannot open windows or leave http(s).
 import { app, session, type BrowserWindow } from 'electron'
 import type { PanelGuests } from '../plugins/panelGuests'
+import type { PageKeys } from '../pageKeys'
 import {
   PREVIEW_PARTITION,
   agentNavigationAllowed,
@@ -24,7 +25,12 @@ export function guardPartition(partition: string): void {
   )
 }
 
-export function installPreviewGuards(win: BrowserWindow, isAgentGuest: (webContentsId: number) => boolean, plugins?: PanelGuests): void {
+export function installPreviewGuards(
+  win: BrowserWindow,
+  isAgentGuest: (webContentsId: number) => boolean,
+  plugins?: PanelGuests,
+  keys?: Pick<PageKeys, 'watch'>
+): void {
   // The renderer's <webview> tag can carry any attribute; whatever it says, the guest gets these
   // preferences and no preload. A src outside http(s)/blank, or a foreign partition, never attaches.
   win.webContents.on('will-attach-webview', (e, prefs, params) => {
@@ -59,6 +65,9 @@ export function installPreviewGuards(win: BrowserWindow, isAgentGuest: (webConte
   win.webContents.on('did-attach-webview', (_e, guest) => {
     // A plugin panel's guest is the panel guests' to hold; it never reaches the preview's popup routing
     if (plugins?.attached(guest)) return
+    // A key pressed in the page never reaches the app's document: the app's own are taken from it, in the person's tab
+    // and an agent's alike (main/pageKeys.ts; an agent's press() runs in the page and never comes here)
+    keys?.watch(guest)
     // No Bluetooth device is picked for a page: with no listener Electron takes the first one in range
     guest.on('select-bluetooth-device', (ev, _devices, callback) => {
       ev.preventDefault()
