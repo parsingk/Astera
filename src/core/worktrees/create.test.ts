@@ -543,6 +543,21 @@ describe('createWorktree — one worktree add at a time in a repo', () => {
     expect(existsSync(one.info.path) && existsSync(two.info.path)).toBe(true)
   }, 40_000)
 
+  it('a creation from inside a worktree of the repo takes turns with one from the repo itself', async () => {
+    // a Run's workers are made from its root worktree, and they share the repo's .git/worktrees with everything else
+    const { info: runRoot } = await createWorktree({ repoPath: repo, name: 'runroot', registry: reg })
+    const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
+    await turnHook(log)
+    await Promise.all([
+      createWorktree({ repoPath: runRoot.path, name: 'worker', registry: reg }),
+      createWorktree({ repoPath: repo, name: 'beside', registry: reg })
+    ])
+    const lines = (await fs.readFile(log, 'utf8')).trim().split(/\r?\n/)
+    const first = lines[0].replace('start ', '')
+    const second = first === 'worker' ? 'beside' : 'worker'
+    expect(lines).toEqual([`start ${first}`, `end ${first}`, `start ${second}`, `end ${second}`])
+  }, 40_000)
+
   it('a creation cancelled while it waits for its turn ends cancelled at once and leaves nothing behind', async () => {
     const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
     await turnHook(log, 4)

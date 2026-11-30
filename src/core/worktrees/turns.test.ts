@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import path from 'node:path'
-import { takeTurn, inTurn } from './turns'
+import { takeTurn, inTurn, turnKeyOf } from './turns'
+import { makeRepo, tempDir } from './testRepo'
+import { comparablePath } from '../files/tree'
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 20))
 
@@ -55,5 +58,21 @@ describe('inTurn', () => {
     const repo = path.resolve('turns-repo-f')
     await expect(inTurn(repo, async () => { throw new Error('boom') })).rejects.toThrow('boom')
     expect(await inTurn(repo, async () => 'next')).toBe('next')
+  })
+})
+
+describe('turnKeyOf', () => {
+  it('a repo and every worktree of it share one key: the common git directory', async () => {
+    const repo = await makeRepo('astera-wt-turnkey-')
+    const linked = path.join(await tempDir('astera-wt-turnkey-wt-'), 'linked')
+    execFileSync('git', ['worktree', 'add', '-q', '-b', 'linked', linked, 'main'], { cwd: repo, windowsHide: true })
+    const fromRepo = await turnKeyOf(repo)
+    expect(comparablePath(fromRepo)).toBe(comparablePath(path.join(repo, '.git')))
+    expect(comparablePath(await turnKeyOf(linked))).toBe(comparablePath(fromRepo))
+  })
+
+  it('a folder git cannot answer for keeps its own path', async () => {
+    const plain = await tempDir('astera-wt-turnkey-plain-')
+    expect(await turnKeyOf(plain)).toBe(plain)
   })
 })

@@ -378,8 +378,22 @@ export interface GitWorktreeRow {
   locked?: true
 }
 
-export async function listGitWorktrees(repo: string): Promise<GitWorktreeRow[]> {
-  const r = await git(['worktree', 'list', '--porcelain'], { cwd: repo })
+/** git could not read another worktree's admin file: one an add is still writing, in this process or another
+ *  (turns.ts). A moment later the file is whole. */
+export function isAdminFileRace(stderr: string): boolean {
+  return /failed to read .*worktrees[\\/]/.test(stderr)
+}
+
+/** How many times a listing is read again after an admin-file race, and the pause before each. */
+const LIST_RACE_RETRIES = 3
+const LIST_RACE_PAUSE_MS = 150
+
+export async function listGitWorktrees(repo: string, run: typeof git = git): Promise<GitWorktreeRow[]> {
+  let r = await run(['worktree', 'list', '--porcelain'], { cwd: repo })
+  for (let i = 0; i < LIST_RACE_RETRIES && !r.ok && isAdminFileRace(r.stderr); i++) {
+    await new Promise((resolve) => setTimeout(resolve, LIST_RACE_PAUSE_MS))
+    r = await run(['worktree', 'list', '--porcelain'], { cwd: repo })
+  }
   if (!r.ok) throw new Error(`GIT_REMOVE_FAILED: worktree listing failed (${r.stderr})`)
   const rows: GitWorktreeRow[] = []
   let current: GitWorktreeRow | null = null

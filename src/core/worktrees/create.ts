@@ -18,7 +18,7 @@ import { createProber, defaultGateProbe, type Probe, type ProbePool } from '../s
 import { runFsWork, FS_WORK_TIMEOUT_MS } from './fsWork'
 import { detachLinks } from './detachLinks'
 import { askUntilAnswered, defaultActionPresenceCheck, type PresenceCheck } from './presence'
-import { inTurn, takeTurn } from './turns'
+import { inTurn, takeTurn, turnKeyOf } from './turns'
 
 const WORKTREE_ADD_TIMEOUT_MS = 180_000
 
@@ -361,9 +361,10 @@ export async function createWorktree(args: {
   }
   // One add at a time in this repo (turns.ts). Cancelled while it waits, nothing of git's was made: the repo's
   // folder is taken back when this call made it and nothing else is in it.
+  const turnKey = await turnKeyOf(repo)
   let endTurn: () => void
   try {
-    endTurn = await takeTurn(repo, signal)
+    endTurn = await takeTurn(turnKey, signal)
   } catch (err) {
     release()
     await takeBackRepoDir()
@@ -429,6 +430,6 @@ export async function createWorktree(args: {
     // rollback: do not leave behind the worktree and branch that were just created — and say so when
     // some of it could not be taken back. Its `worktree remove` and `branch -D` read every worktree, so it
     // waits for the repo's turn too.
-    throw await inTurn(repo, () => rollBack(err))
+    throw await inTurn(turnKey, () => rollBack(err))
   }
 }
