@@ -294,10 +294,16 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
 .workbench { display: flex; flex: 1; min-height: 0; }
 
 /* ---------- title bar ---------- */
+/* Three columns: the brand, the palette's door in the middle (.tb-search), and the run widget, update notice and window
+   buttons at the right end (.tb-end). The two sides share what is left equally, so the box sits in the window's middle
+   while both fit; the right end never goes below what it needs, and the box gets its width before the brand does
+   (minmax(0, auto) is filled before the fr columns grow), so on a narrow window the brand gives way first, then the box.
+   Each child names its column: the first-run screens draw no box, and the right end must not slide into the middle. */
 .titlebar {
   height: 34px;
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
   align-items: center;
   background: var(--rail);
   border-bottom: 1px solid var(--line);
@@ -308,10 +314,40 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
    margins ≈ 78px. Paired with trafficLightPosition x=12 in main/index.ts — change only one and
    they overlap or float. */
 .titlebar--mac .tb-brand { padding-left: 78px; }
-/* flex:1 로 남는 폭을 브랜드가 먹는다 — 그래야 뒤따르는 것들(실행 위젯, 업데이트 알림, 창 버튼)이
-   오른쪽에 차례로 붙는다. 그 요소들이 각자 갖고 있는 margin-left:auto 는 남는 폭이 없어져 0이 되므로
-   서로 밀어내지 않는다. min-width:0 은 창이 좁아질 때 이름이 아니라 브랜드 칸이 먼저 줄게 한다 */
-.tb-brand { display: flex; align-items: center; gap: 8px; padding-left: 10px; flex: 1; min-width: 0; }
+/* min-width:0 은 창이 좁아질 때 브랜드 칸이 먼저 줄게 하고, overflow:hidden 은 줄어든 칸 밖으로 로고와
+   이름이 가운데 검색창 위에 겹쳐 그려지지 않게 한다 */
+.tb-brand { grid-column: 1; display: flex; align-items: center; gap: 8px; padding-left: 10px; min-width: 0; overflow: hidden; }
+/* The right end: what follows packs against the window's edge, the run widget beside the update notice and the window
+   buttons as before. Their own margin-left:auto would split this group's spare width between them, so it is 0 here */
+.tb-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
+.tb-end > .tb-controls, .tb-end > .tb-update, .tb-end > .tb-update-btn { margin-left: 0; }
+/* The palette's door (components/TitlebarSearch.tsx), drawn as a search field one step lighter than the title bar, as
+   the run widget is, and no-drag for the same reason as .tb-run or a press would move the window. Its width follows the
+   window up to a field's; on a narrow one the label gives way to its ellipsis before the key does */
+.tb-search {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: clamp(180px, 30vw, 380px);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 6px 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.tb-search:hover { background: var(--elevated); color: var(--text); }
+.tb-search:focus-visible { outline: none; border-color: var(--accent); }
+.tb-search svg { flex: none; }
+.tb-search-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.tb-search-chord { flex: none; font-family: inherit; font-size: 11px; line-height: 1.4; color: var(--text-dim); background: var(--elevated); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 5px; white-space: nowrap; }
 .tb-logo {
   width: 20px;
   height: 20px;
@@ -2298,6 +2334,11 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 /* Quick Open's search scope under the box: the project's folder name, and a note when a large one is cut */
 .palette-scope { flex: none; padding: 0 9px 4px; font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-empty { padding: 10px 8px; font-size: 12px; color: var(--text-faint); }
+/* The other two lists, offered while the box is empty on files (components/PaletteHints.tsx), with their keys */
+.palette-hints { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 6px; }
+.palette-hint { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 2px 6px 2px 8px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.palette-hint:hover { background: var(--elevated); color: var(--text); }
+.palette-hint-prefix { font-family: var(--mono); color: var(--accent); }
 /* RunConfigForm's "add optional field" menu — same shape as .rtp-menu but a flat list, so it gets its
    own (short) rule set rather than sharing .rtp-menu's grouped layout. */
 .rcm-add-option { position: relative; align-self: flex-start; }

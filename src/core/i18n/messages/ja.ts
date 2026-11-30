@@ -1410,6 +1410,8 @@ export const ja: Catalog = {
   'action.blocked.featureOff': '設定でオフになっています',
   'palette.title': 'コマンドパレット',
   'palette.empty': '一致するコマンドはありません',
+  'titlebar.search.files': 'ファイルとコマンドを検索',
+  'titlebar.search.actions': 'コマンドを検索',
   'quickOpen.placeholder': 'ファイル名を入力 (コマンドは先に >、ファイル内の文字列は先に % を入力)',
   'quickOpen.empty': '一致するファイルはありません',
   'quickOpen.indexing': 'ファイル一覧を作成しています',

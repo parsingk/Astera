@@ -1467,6 +1467,8 @@ export const en: Record<keyof typeof ko, string> = {
   'action.blocked.featureOff': 'Turned off in Settings',
   'palette.title': 'Command palette',
   'palette.empty': 'No matching command',
+  'titlebar.search.files': 'Search files and commands',
+  'titlebar.search.actions': 'Search commands',
   'quickOpen.placeholder': 'Type a file name, > to find a command, or % to find text in files',
   'quickOpen.empty': 'No matching file',
   'quickOpen.indexing': 'Listing the files',

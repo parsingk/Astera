@@ -4,6 +4,7 @@ import type { RegistryId } from '../lib/actionRegistry'
 import { useI18n } from '../i18n/I18nProvider'
 import { backdropProps } from '../lib/backdrop'
 import { giveFocus } from '../lib/focusHold'
+import { PaletteHints } from './PaletteHints'
 import { paletteKey } from '../lib/paletteKey'
 import { rankActions } from '../lib/paletteMatch'
 import { displayPath, enterAction, markSegments, paletteMode, rowsWaiting, settleEnter } from '../lib/quickOpen'
@@ -63,9 +64,15 @@ export function CommandPalette({
   onOpenFile,
   onOpenAt,
   restoreTo,
-  actionIds
+  actionIds,
+  actionsChord,
+  textChord
 }: {
   entries: readonly PaletteEntry[]
+  /** The keys that open the box on actions and on text, already formatted, offered while it is empty on files
+   *  (PaletteHints); absent when the person took one away. */
+  actionsChord?: string
+  textChord?: string
   /** Every action this version knows, shown or not: the recent list is kept against it, so an action hidden while its
    *  feature is turned off keeps its place for when it is back. */
   actionIds: readonly RegistryId[]
@@ -273,6 +280,19 @@ export function CommandPalette({
             pendingEnter.current = false
           }}
         />
+        {mode === 'files' && query === '' && (
+          <PaletteHints
+            actionsChord={actionsChord}
+            textChord={textChord}
+            onPick={(prefix) => {
+              setQuery(prefix)
+              setSelected(0)
+              pendingEnter.current = false
+              // The hint goes with the empty box, and the focus with it when it held it (reached by Tab): back to the box
+              inputRef.current?.focus()
+            }}
+          />
+        )}
         {mode === 'files' && projectRoot && (
           // Spec W2's search scope: which project is searched, and whether a large one is searched only in part
           <div className="palette-scope">

@@ -1422,6 +1422,8 @@ export const es: Catalog = {
   'action.blocked.featureOff': 'Desactivado en Configuración',
   'palette.title': 'Paleta de comandos',
   'palette.empty': 'Ningún comando coincide',
+  'titlebar.search.files': 'Buscar archivos y comandos',
+  'titlebar.search.actions': 'Buscar comandos',
   'quickOpen.placeholder': 'Escribe el nombre de un archivo, > para buscar un comando o % para buscar texto en los archivos',
   'quickOpen.empty': 'Ningún archivo coincide',
   'quickOpen.indexing': 'Listando los archivos',

@@ -121,6 +121,12 @@ Open **Explorer** to browse files and their git status. File tabs and session ta
 split right or down to keep a file beside the session changing it. Use the project terminal for
 commands you want to run yourself.
 
+Click the search box in the middle of the title bar, or press **Ctrl/Cmd + P**, to go to a project
+file by name. Type `>` first to find any command (**Ctrl/Cmd + Shift + P** opens it there), or `%`
+first to find text in the project's files (**Ctrl/Cmd + Shift + F**). Commands without a default
+key, such as the layout presets and sending an editor selection to an agent, are run from there.
+With no project open, the box opens on the commands.
+
 A Markdown file can be shown as an editor, split editor/preview, or preview alone. Press
 **Ctrl/Cmd + Shift + V** to cycle these modes. The split views follow each other's scrolling.
 
@@ -265,6 +271,9 @@ through a flow, and read console and network errors. This browser is restricted 
 
 | Action | Default shortcut |
 | --- | --- |
+| Go to file | Ctrl/Cmd + P |
+| Command palette | Ctrl/Cmd + Shift + P |
+| Find in files | Ctrl/Cmd + Shift + F |
 | Explorer | Ctrl/Cmd + Shift + E |
 | Jobs | Ctrl/Cmd + Shift + J |
 | How It Works | Ctrl/Cmd + Shift + H |

@@ -1551,6 +1551,8 @@ export const ko = {
   'action.blocked.featureOff': '설정에서 꺼져 있습니다',
   'palette.title': '명령 팔레트',
   'palette.empty': '맞는 명령이 없습니다',
+  'titlebar.search.files': '파일·명령 검색',
+  'titlebar.search.actions': '명령 검색',
   'quickOpen.placeholder': '파일 이름을 입력하세요. 명령은 > 부터, 파일 내용은 % 부터 입력하세요',
   'quickOpen.empty': '맞는 파일이 없습니다',
   'quickOpen.indexing': '파일 목록을 만드는 중입니다',

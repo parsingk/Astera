@@ -32,6 +32,7 @@ import { RecordDetailHost } from './components/RecordDetail'
 import { KeyedRunDetail } from './components/RunDetail'
 import { NewRunModal } from './components/NewRunModal'
 import { CommandPalette } from './components/CommandPalette'
+import { TitlebarSearch, titlebarSearchTarget } from './components/TitlebarSearch'
 import { ContextPreview, type AttachOutcome } from './components/ContextPreview'
 import { contentRevision, contextText, isUnder, sessionFits, type ContextRef } from '../../core/context/contextRef'
 import { logContext, problemsContext, selectionContext } from './lib/contextSources'
@@ -356,7 +357,8 @@ function Titlebar({
   update,
   runningCount,
   onInstall,
-  runSlot
+  runSlot,
+  searchSlot
 }: {
   isMax: boolean
   update: UpdateStatus | null
@@ -367,6 +369,9 @@ function Titlebar({
   /** 타이틀바 줄에 함께 놓이는 것 — 지금은 실행 구성 툴바다. 프롭 열넷을 내려보내는 대신 슬롯으로
    *  받아, 타이틀바는 무엇이 들어오는지 모른 채 자리만 내준다 */
   runSlot?: React.ReactNode
+  /** The middle of the title bar: the palette's door (components/TitlebarSearch.tsx). A slot for the same reason as
+   *  runSlot; the first-run screens pass none, having no palette behind them. */
+  searchSlot?: React.ReactNode
 }): React.JSX.Element {
   const { t } = useI18n()
   // On macOS, window controls are handled by the OS traffic-light buttons. Drawing our own controls
@@ -414,50 +419,54 @@ function Titlebar({
         <img className="tb-logo" src={logoUrl} alt="" />
         <span className="tb-name">Astera</span>
       </div>
-      {runSlot}
-      <UpdateIndicator update={update} onInstall={onInstall} />
-      {!isMac && (
-        <div className="tb-controls" onDoubleClick={(e) => e.stopPropagation()}>
-          <button
-            className="tb-btn"
-            aria-label={t('common.minimize')}
-            title={t('common.minimize')}
-            onClick={() => window.api.win.minimize()}
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-              <line x1="1" y1="5" x2="9" y2="5" />
-            </svg>
-          </button>
-          <button
-            className="tb-btn"
-            aria-label={isMax ? t('common.restore') : t('common.maximize')}
-            title={isMax ? t('common.restore') : t('common.maximize')}
-            onClick={() => window.api.win.maximizeToggle()}
-          >
-            {isMax ? (
+      {searchSlot}
+      {/* Three columns (styles.css .titlebar): the brand, the search box in the middle, and this group at the right end */}
+      <div className="tb-end">
+        {runSlot}
+        <UpdateIndicator update={update} onInstall={onInstall} />
+        {!isMac && (
+          <div className="tb-controls" onDoubleClick={(e) => e.stopPropagation()}>
+            <button
+              className="tb-btn"
+              aria-label={t('common.minimize')}
+              title={t('common.minimize')}
+              onClick={() => window.api.win.minimize()}
+            >
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-                <rect x="1" y="2.5" width="6" height="6" />
-                <rect x="2.5" y="1" width="6" height="6" />
+                <line x1="1" y1="5" x2="9" y2="5" />
               </svg>
-            ) : (
+            </button>
+            <button
+              className="tb-btn"
+              aria-label={isMax ? t('common.restore') : t('common.maximize')}
+              title={isMax ? t('common.restore') : t('common.maximize')}
+              onClick={() => window.api.win.maximizeToggle()}
+            >
+              {isMax ? (
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
+                  <rect x="1" y="2.5" width="6" height="6" />
+                  <rect x="2.5" y="1" width="6" height="6" />
+                </svg>
+              ) : (
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
+                  <rect x="1" y="1" width="8" height="8" />
+                </svg>
+              )}
+            </button>
+            <button
+              className="tb-btn close"
+              aria-label={t('common.close')}
+              title={t('common.close')}
+              onClick={() => void closeWindow()}
+            >
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-                <rect x="1" y="1" width="8" height="8" />
+                <line x1="1" y1="1" x2="9" y2="9" />
+                <line x1="9" y1="1" x2="1" y2="9" />
               </svg>
-            )}
-          </button>
-          <button
-            className="tb-btn close"
-            aria-label={t('common.close')}
-            title={t('common.close')}
-            onClick={() => void closeWindow()}
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-              <line x1="1" y1="1" x2="9" y2="9" />
-              <line x1="9" y1="1" x2="1" y2="9" />
-            </svg>
-          </button>
-        </div>
-      )}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -5551,6 +5560,21 @@ export default function App(): React.JSX.Element {
     )
   }
 
+  /** The first chord bound to an action, formatted for a hint; undefined when the person took its keys away. */
+  const paletteChord = (id: ActionId): string | undefined => {
+    const chord = bindingsRef.current[id]?.[0]
+    return chord ? formatChord(chord) : undefined
+  }
+  // The title bar's search box (components/TitlebarSearch.tsx): the list its key would open, named with that key
+  const searchTarget = titlebarSearchTarget(currentProject !== null)
+  const searchChord = bindingsRef.current[searchTarget.action]?.[0]
+  /** The box opens the palette as its key does: through the registry, and not while a dialog is open. A modal's backdrop
+   *  covers the title bar anyway, but a confirm dialog is asked for rather than drawn here, as the key's guard knows. */
+  const openFromTitlebar = (): void => {
+    if (modalOpenRef.current || isConfirmOpen()) return
+    actionRegistry.run(searchTarget.action)
+  }
+
   return (
     <div className="app">
       {/* 실행 구성은 타이틀바 줄에 놓인다(IntelliJ와 같은 자리). 별도의 띠를 두면 탐색기를 여닫을
@@ -5561,6 +5585,17 @@ export default function App(): React.JSX.Element {
         update={update}
         runningCount={runningCount}
         onInstall={() => void installUpdate()}
+        // The block-mode update gate covers the workbench but not the title bar (styles.css .update-gate), and leaves
+        // nothing to search: the box is not drawn under it
+        searchSlot={
+          campaign?.mode === 'block' ? null : (
+            <TitlebarSearch
+              label={t(searchTarget.labelKey)}
+              chord={searchChord ? formatChord(searchChord) : undefined}
+              onOpen={openFromTitlebar}
+            />
+          )
+        }
         runSlot={
           currentProject ? (
             // The title bar toggles maximize on a double-click, and that is a React handler, so it
@@ -7316,6 +7351,8 @@ export default function App(): React.JSX.Element {
           initialQuery={paletteOpen.query}
           projectRoot={currentProject}
           restoreTo={paletteRestoreRef.current}
+          actionsChord={paletteChord('palette.open')}
+          textChord={paletteChord('search.text')}
           actionIds={[...ACTIONS.map((a) => a.id), ...pluginCommands.map((c) => c.key)]}
           entries={[
             ...ACTIONS.filter((a) => a.id !== 'palette.open').flatMap((a) => {
