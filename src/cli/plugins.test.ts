@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
 import { approvalMessage, configureArgs, configureStdinError, doctorEnd, installPlugin } from './plugins'
-import { PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
+import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
 
 const INSPECTION = {
   id: '@acme/astera-jira',
@@ -84,13 +84,33 @@ describe('installPlugin', () => {
     const h = host()
     expect(await installPlugin({ args: { yes: true }, cwd: CWD, request: undefined, call: h.call })).toEqual({
       status: 400,
-      body: { error: 'plugins install needs --path <folder> or --npm <package>' }
+      body: { error: 'plugins install needs --path <folder>, --npm <package> or --file <package.tgz>' }
     })
     expect(await installPlugin({ args: { path: 'jira', npm: '@acme/astera-jira', yes: true }, cwd: CWD, request: undefined, call: h.call })).toEqual({
       status: 400,
-      body: { error: 'plugins install takes --path or --npm, not both' }
+      body: { error: 'plugins install takes one of --path, --npm and --file' }
+    })
+    expect(await installPlugin({ args: { path: 'jira', file: 'jira.tgz', yes: true }, cwd: CWD, request: undefined, call: h.call })).toEqual({
+      status: 400,
+      body: { error: 'plugins install takes one of --path, --npm and --file' }
     })
     expect(h.calls).toEqual([])
+  })
+
+  // Phase 2 step 4a: a package `plugins pack` made, by its file, resolved against the shell's folder; the sha256 shown is
+  // the one installed
+  it('inspects and installs a package file, pinning the sha256 it showed', async () => {
+    const h = host({ status: 200, body: { ...INSPECTION, trust: 'trusted', source: { file: path.join(CWD, 'jira.tgz'), sha256: 'ab12' } } })
+    const r = await installPlugin({ args: { file: 'jira.tgz', yes: true }, cwd: CWD, request: 'req-1', call: h.call })
+    expect(r).toEqual({ status: 200, body: { id: '@acme/astera-jira', installed: true } })
+    expect(h.calls).toEqual([
+      { cmd: 'plugins-inspect', args: { file: path.join(CWD, 'jira.tgz') }, request: undefined },
+      {
+        cmd: 'plugins-install',
+        args: { file: path.join(CWD, 'jira.tgz'), grant: ['jobs.read', 'jobs.create'], expect: { name: '@acme/astera-jira', version: '1.0.0', trust: 'trusted', sha256: 'ab12' } },
+        request: 'req-1'
+      }
+    ])
   })
 
   // Plugins 2e (spec §12): a plugin published on npm, inspected and approved as a folder is.
@@ -111,6 +131,12 @@ describe('installPlugin', () => {
 })
 
 describe('approvalMessage', () => {
+  // Final review m8: a package file is approved by what it is: the file and the sha256 of the bytes that will install
+  it('names the package file and its sha256', () => {
+    const m = approvalMessage({ ...INSPECTION, source: { file: '/w/jira-1.0.0.tgz', sha256: 'ab12' } })
+    expect(m).toContain('From /w/jira-1.0.0.tgz, sha256 ab12.')
+  })
+
   it('says what the plugin is and asks for, that it is trusted code, and how to approve', () => {
     expect(approvalMessage(INSPECTION)).toBe(
       `Jira 1.0.0 (@acme/astera-jira) asks for: jobs.read, jobs.create. ${PLUGIN_TRUST_WARNING} Approve with --yes, or name what to grant with --grant <list>.`
@@ -232,5 +258,61 @@ describe('configureArgs', () => {
     expect(configureStdinError(['set', 'unset'])).toBe(
       'plugins configure reads standard input only as --stdin <key>, as in --stdin token; a - after --set or --unset is not one'
     )
+  })
+})
+
+// Plugin API 2 (ADR-008): a UI-only plugin is restricted UI, and is never introduced as trusted code
+describe('approvalMessage by trust level', () => {
+  it('gives a UI-only plugin the restricted UI notice instead of the trusted code warning', () => {
+    const m = approvalMessage({ ...INSPECTION, trust: 'restricted-ui', permissions: ['panels.register'] })
+    expect(m).toBe(
+      `Jira 1.0.0 (@acme/astera-jira) asks for: panels.register. ${PLUGIN_RESTRICTED_UI_NOTICE} Approve with --yes, or name what to grant with --grant <list>.`
+    )
+    expect(m).not.toContain(PLUGIN_TRUST_WARNING)
+  })
+
+  // Phase 2 remaining: a themes-only plugin runs no code and shows no page
+  it('gives a declarative plugin its own notice, neither the restricted UI notice nor the trusted code warning', () => {
+    const m = approvalMessage({ ...INSPECTION, trust: 'declarative', permissions: ['themes.register'] })
+    expect(m).toContain(PLUGIN_DECLARATIVE_NOTICE)
+    expect(m).not.toContain(PLUGIN_RESTRICTED_UI_NOTICE)
+    expect(m).not.toContain(PLUGIN_TRUST_WARNING)
+  })
+
+  it('keeps the trusted code warning for a plugin with a host entry, and for one that does not say', () => {
+    expect(approvalMessage({ ...INSPECTION, trust: 'trusted' })).toContain(PLUGIN_TRUST_WARNING)
+    expect(approvalMessage(INSPECTION)).toContain(PLUGIN_TRUST_WARNING)
+  })
+})
+
+// Final review M7: the trust level shown travels with the install
+describe('installPlugin sends the trust level it showed', () => {
+  it('names it in expect when the inspection had one', async () => {
+    const calls: { cmd: string; args: unknown }[] = []
+    const call = async (cmd: string, args: unknown): Promise<{ status: number; body: unknown }> => {
+      calls.push({ cmd, args })
+      return cmd === 'plugins-inspect'
+        ? { status: 200, body: { ...INSPECTION, trust: 'restricted-ui', permissions: ['panels.register'] } }
+        : { status: 200, body: {} }
+    }
+    await installPlugin({ args: { path: 'hello', yes: true }, cwd: CWD, request: undefined, call })
+    const install = calls.find((c) => c.cmd === 'plugins-install')
+    expect((install?.args as { expect: unknown }).expect).toEqual({ name: '@acme/astera-jira', version: '1.0.0', trust: 'restricted-ui' })
+  })
+})
+
+// Final review of plugins dev, I5: a reinstall carries the approval dev holds, never what a later inspection showed
+describe('installPlugin with an approval held', () => {
+  it('refuses, installing nothing, a folder that now asks for something other than what was approved', async () => {
+    const h = host({ status: 200, body: { ...INSPECTION, trust: 'trusted' } })
+    const r = await installPlugin({ args: { path: 'jira', grant: 'jobs.read' }, cwd: CWD, request: undefined, call: h.call, approved: { trust: 'restricted-ui', permissions: ['jobs.read', 'jobs.create'], capabilities: [] } })
+    expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/asks for something other than what was approved/) } })
+    expect(h.calls.map((c) => c.cmd)).toEqual(['plugins-inspect'])
+  })
+
+  it('sends the approved trust as what the Host must find', async () => {
+    const h = host({ status: 200, body: { ...INSPECTION, trust: 'trusted' } })
+    await installPlugin({ args: { path: 'jira', grant: 'jobs.read' }, cwd: CWD, request: undefined, call: h.call, approved: { trust: 'trusted', permissions: ['jobs.read', 'jobs.create'], capabilities: [] } })
+    expect(h.calls[1]).toMatchObject({ cmd: 'plugins-install', args: { expect: { trust: 'trusted' } } })
   })
 })

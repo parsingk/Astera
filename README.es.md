@@ -169,6 +169,35 @@
   barra de ejecución y la consola de ejecución, dejando los paneles donde están
 - Las otras dos vistas de la barra lateral tienen su propia tecla: `Ctrl`/`Cmd`+`Shift`+`J` para Jobs
   y `Ctrl`/`Cmd`+`Shift`+`H` para How It Works
+- **Paleta de comandos:** `Ctrl`/`Cmd`+`Shift`+`P` muestra todas las acciones con su atajo y ejecuta
+  la que escribes, también desde dentro de una terminal. Una acción que ahora no puede ejecutarse sigue
+  en la lista y dice por qué
+- **Ir a un archivo:** `Ctrl`/`Cmd`+`P` busca un archivo del proyecto abierto por parte de su nombre y lo
+  abre. Si escribes `>` primero, el mismo cuadro pasa a ser la paleta de comandos. Con una terminal
+  enfocada, `Ctrl`+`P` sigue siendo de la shell
+- **Buscar en los archivos:** `Ctrl`/`Cmd`+`Shift`+`F` (o `%` en el mismo cuadro) busca texto en los archivos del
+  proyecto abierto y abre el archivo en la línea que coincide. Deja fuera los binarios, los archivos de más de 1 MB
+  y los archivos de credenciales como `.env`; para dejar fuera algo más, escríbelo en un archivo `.ignore` en la raíz
+  del proyecto, el mismo que leen ripgrep y VS Code. Ir a un archivo y la `@` del cuadro del chat también lo dejan
+  fuera
+- **Enviar la selección a un agente:** desde la paleta de comandos, la selección del editor, o el registro de una
+  ejecución (con el botón del lateral de la consola), pasa a una sesión que trabaja en ese proyecto tras una vista
+  previa. Los valores que parecen secretos se ocultan, un archivo de credenciales nunca se envía y el texto solo se
+  pone en la entrada de la sesión: lo envías tú. En el diff de un Job, cada bloque puede abrir un borrador de Job
+  nuevo para corregirlo
+- **Mostrar problemas:** `Ctrl`/`Cmd`+`Shift`+`M` abre la pestaña de problemas del panel inferior: lo que encontraron
+  las comprobaciones y revisiones de los Jobs del proyecto, por archivo y línea, con filtros y orden. Una fila abre su
+  archivo en la línea, y un problema cuyo archivo cambió desde que se encontró queda marcado
+- **Distribución:** la ventana vuelve como la dejaste: divisiones, pestañas, la barra lateral y el panel inferior.
+  Una sesión vuelve solo si sigue en marcha, y una pestaña de vista previa o de objeto de Kubernetes espera un clic
+  antes de cargarse. Desde la paleta de comandos, **Distribución: Programación**, **Distribución: Revisión de agentes**,
+  **Distribución: Varios agentes** y **Distribución: DevOps** ordenan las pestañas abiertas,
+  **Distribución: Restablecer la predeterminada** vuelve al inicio y **Distribución: Distribuciones guardadas**
+  guarda las tuyas con un nombre
+- **Desactivarlas:** en Configuración › General, **Recordar la distribución**, **Pestaña Problemas** y
+  **Enviar a un agente** desactivan cada una su función. La paleta de comandos, ir a un archivo y buscar en los
+  archivos son un mismo cuadro que solo se abre con sus teclas: en Configuración › Atajos, **Quitar tecla** en
+  sus tres teclas lo desactiva y **Predeterminado** devuelve una tecla
 - Una fila de pestañas por panel, con los dos tipos de pestaña: un archivo se sitúa junto a la sesión
   que lo está cambiando, una división muestra ambos a la vez y `Ctrl`+`Tab` recorre la fila del
   panel activo
@@ -184,7 +213,8 @@
   tú— se puede recuperar. Se conserva 30 días, hasta 200 MB por proyecto
 - Todos los atajos se pueden reasignar en los ajustes, con `Cmd` por defecto en macOS y `Ctrl` en el
   resto: dividir paneles, mover el foco entre ellos, recorrer sesiones, cerrar una pestaña de
-  archivo, abrir una vista de la barra lateral
+  archivo, abrir una vista de la barra lateral, empezar una sesión o un Job nuevos, abrir el panel de
+  Kubernetes
 
 **Apariencia**
 - Siete temas — Vega, Orion, Umbra, Aurora, Antares, Quasar y Sirius — elegidos desde tarjetas que se dibujan

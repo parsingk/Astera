@@ -12,6 +12,7 @@ import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEndi
 import { briefTask, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
+import { statSync } from 'node:fs'
 import {
   ackDelivery,
   applyReply,
@@ -55,6 +56,7 @@ import {
   reconvergeRun,
   resolveRunId,
   recordDispatchGit,
+  recordFindingAnchors,
   placedByApp,
   coordinatorStarting,
   workSandboxed,
@@ -63,7 +65,9 @@ import {
   type Res
 } from './state'
 import { CLI_PROTOCOL } from './cliOutput'
-import { collectChanges, rangesFor } from './changedFiles'
+import { attemptRanges, collectChanges, rangesFor, type ChangesPart } from './changedFiles'
+import { attributeChangedFiles } from '../review/changesAttribution'
+import { diffFindings } from '../review/diffFindings'
 import type { ChangedFile } from '../git/changes'
 import type { SwitchedCommand } from './cliAgentContext'
 import { findProject, findProjectByPath, findProjectContaining, jobInProject } from './projects'
@@ -72,7 +76,7 @@ import { checksForRun } from './runChecks'
 import { completionForRun } from './runCompletion'
 import { taskDetailOf } from './taskDetail'
 import { checkOutputSlice, tailWindow } from './taskOutput'
-import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT } from './exec/tail'
+import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO_OUTPUT } from './exec/tail'
 import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
@@ -96,18 +100,24 @@ import {
   isGitHubGateKind,
   isPlaceholderSessionId,
   recomputeReady,
+  type AskedFinding,
   type CheckResult,
   type ConvergencePolicy,
   type Dispatch,
+  type FindingAnchor,
   type Job,
   type JobRun,
   type JobSourceRef,
   type MessageType,
   type Project,
   type Task,
-  type TaskStatus
+  type TaskStatus,
+  EXTERNAL_REVIEW_SESSION_PREFIX
 } from './types'
-import { runWorktrees } from './integrate'
+import { runRootOf, runWorktrees } from './integrate'
+import { capAsked, readyForRepair, repairEligibility } from './taskRepair'
+import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
+import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
 import { isPathWithin } from '../files/tree'
 import { buildHandoverPrompt } from './handover'
 import { parseReviewFile, type ReviewIssueInput } from './review'
@@ -591,6 +601,9 @@ export interface OrchServerDeps {
    *  대상을 답한 뒤 이 훅 전에 떠나면, 운전이 그 사이 Host 로 넘어와 Host 가 띄운다. **두 칸을
    *  다른 묶음이나 다른 술어로 나누는 날 이 문장은 거짓이 된다.** */
   startRepair?(a: { dispatchId: string }): void
+  /** Phase 5 A1: starts the run of an external agent on a Dispatch `external-work-start` opened (exec/externalWork.ts).
+   *  Absent: the caller has no such driver, and the command refuses. */
+  startExternalWork?(a: { dispatchId: string }): void
   /** 소진 Gate(kind: 'convergence-exhausted')의 retry-once 답(repair.ts 의 repairOnce) — 예산 밖의
    *  repair 를 정확히 하나 연다. gate-resolve 가 그 kind 의 Gate 를 이 답으로 풀 때만 부른다.
    *  **비동기다 — gate-resolve 가 그 반환을 기다린다.** repairOnce 자신은 Dispatch 를 열어 커밋한
@@ -604,7 +617,7 @@ export interface OrchServerDeps {
    *  못했을 때(예: 이 Task 를 막는 다른 Gate 가 이미 열려 있다) gate-resolve 의 200 응답이 그 사실을
    *  담을 수 있게 한다 — repairOnce 자신은 실패를 이미 로그하므로(그 함수의 주석) 이 반환값은 응답에
    *  싣는 용도이지, 여기서 또 로그할 것이 있어서가 아니다. */
-  repairOnce?(a: { taskId: string; from?: OrchState }): Promise<{ ok: true } | { ok: false; error: string }>
+  repairOnce?(a: { taskId: string; from?: OrchState; asked?: readonly AskedFinding[] }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Gate 문구의 언어. 배선이 앱 언어를 넘긴다(applyValidationResult/applyReviewResult 의 `lang`
    *  으로 그대로 간다); 주입되지 않으면 영어다.
    *
@@ -697,7 +710,13 @@ export interface OrchServerDeps {
   changes?: {
     read(repo: string, base: string, head: string | null): Promise<ChangedFile[] | null>
     diff(repo: string, base: string, head: string | null, f: ChangedFile): Promise<{ diff: string; truncated: boolean } | null>
+    /** Whether base is an ancestor of head (Phase 3 Part 4: a range that is not a fast-forward is attributed to no one);
+     *  null when git cannot tell. Absent, `runs-changed-files` answers no attribution. */
+    isAncestor?(repo: string, base: string, head: string): Promise<boolean | null>
   }
+  /** The paths the observe audit saw a Task write in a window (Phase 3 Part 4, core/review/auditWrites.ts), or null with
+   *  no records. What raises an attribution to "confirmed by observe audit". */
+  auditWrites?(a: { taskId: string; since: string; until: string }): Promise<ReadonlySet<string> | null>
   github?: {
     run: GhRunner
     worktreeOf?(path: string): WorktreeInfo | null
@@ -793,6 +812,15 @@ export interface SessionCreate {
 
 type Reply = { status: number; body: unknown }
 const okBody = (body: unknown): Reply => ({ status: 200, body })
+/** Whether a folder is there, for a person's repair request (taskRepair.ts): read where the command runs, which is the
+ *  Host holding the Task's folders. */
+const isFolder = (p: string): boolean => {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
 /** An optional integer flag within [min, max]; the error text when it is not. */
 const boundedInt = (v: unknown, name: string, min: number, max: number, fallback: number): number | string => {
   if (v === undefined) return fallback
@@ -857,7 +885,7 @@ const stillStarting = (open: readonly Dispatch[], now: string): Reply | null => 
 /** Whether stopping this Dispatch has a session to kill. A placeholder that got past `stillStarting`
  *  is a start that died: no pty was ever opened for it, so there is nothing to release. An external review
  *  never had a session (its `acp:` id names no pty), so there is nothing to release either. */
-const releases = (d: Dispatch): boolean => !isPlaceholderSessionId(d.sessionId) && !d.externalReviewer
+const releases = (d: Dispatch): boolean => !isPlaceholderSessionId(d.sessionId) && !d.externalReviewer && !d.externalAgent
 
 /** The Job's latest Run **while it still runs**, else undefined. `jobs run` refuses on it, and a fire
  *  skips on it (`run-spawn --unless-running`; the user's ruling of 2026-09-25 on U1): the same test in
@@ -1919,6 +1947,27 @@ const checkNamesOf = (v: unknown): string[] | null => {
   if (raw === null || raw.some((x) => typeof x !== 'string')) return null
   const names = (raw as string[]).map((x) => x.trim())
   return names.some((x) => x === '') ? null : [...new Set(names)]
+}
+
+/** The range a changed-files list or a diff is read over: a Run's, a Task's (`taskId`), or one attempt's own
+ *  (`dispatchId`, Phase 3 Part 4), which must be the named Task's when both are given. An answer to send when the scope is
+ *  unknown or contradicts itself. */
+function changesScope(
+  s: OrchState,
+  runId: string,
+  args: Record<string, unknown>
+): { found: { parts: ChangesPart[]; reported: string[] }; taskId?: string; dispatchId?: string } | Reply {
+  const taskArg = str(args.taskId) ?? str(args.task) ?? undefined
+  const dispatchId = str(args.dispatchId) ?? str(args.dispatch) ?? undefined
+  if (dispatchId !== undefined) {
+    const one = attemptRanges(s, runId, dispatchId)
+    if (!one) return notFound(`unknown attempt ${dispatchId} in run ${runId}`)
+    if (taskArg !== undefined && taskArg !== one.dispatch.taskId) return bad(`attempt ${dispatchId} is not task ${taskArg}'s`)
+    return { found: one, taskId: one.dispatch.taskId, dispatchId }
+  }
+  const found = rangesFor(s, runId, taskArg)
+  if (!found) return notFound(taskArg ? `unknown task ${taskArg} in run ${runId}` : `unknown run: ${runId}`)
+  return { found, ...(taskArg !== undefined ? { taskId: taskArg } : {}) }
 }
 
 export async function handleCommand(
@@ -3080,20 +3129,33 @@ export async function handleCommand(
     // **A Run's changed files from git, beside what its workers said** (remote runtime design Phase 10, D10.1): the
     // first of `rangesFor`'s ranges git answers. `unavailable` says why there is no git list: no range was recorded
     // (the work predates Phase 10), or git could not read any of them (the folder and the commits are gone).
+    // Phase 3 Part 4: `dispatchId` reads one attempt's own range and is echoed, so a caller can tell a Host that did not
+    // know it; `ranges` names the range each part was read over; `attribution: true` adds who changed each file.
     case 'runs-changed-files': {
       const asked = str(args.runId) ?? str(args.id)
       if (!asked) return bad('--id is required: the run whose changed files to read')
       // A Job id reads its latest Run, as runs-completion does: the Run detail names a Run by its Job.
       const runId = resolveRunId(s, asked) ?? asked
-      const taskId = str(args.taskId) ?? str(args.task) ?? undefined
-      const found = rangesFor(s, runId, taskId)
-      if (!found) return notFound(taskId ? `unknown task ${taskId} in run ${runId}` : `unknown run: ${runId}`)
+      const scoped = changesScope(s, runId, args)
+      if ('status' in scoped) return scoped
+      const { found, taskId, dispatchId } = scoped
       if (!deps.changes) return conflict('changed files are read where the run lives, and this caller cannot read git there')
-      const head = { runId, ...(taskId ? { taskId } : {}), reported: found.reported }
+      const head = { runId, ...(taskId ? { taskId } : {}), ...(dispatchId ? { dispatchId } : {}), reported: found.reported }
       if (found.parts.length === 0) return okBody({ ...head, git: null, unavailable: 'not-recorded' })
       const got = await collectChanges(found.parts, deps.changes.read)
       if (!got.read) return okBody({ ...head, git: null, unavailable: 'git-failed' })
-      return okBody({ ...head, git: { files: got.files.map((f) => f.file), live: got.live, total: got.total } })
+      const files = got.files.map((f) => f.file)
+      const ranges = got.used.map((u) => ({ ...(u.taskId !== undefined && dispatchId === undefined && taskId === undefined ? { taskId: u.taskId } : {}), base: u.range.base, head: u.range.head }))
+      const isAncestor = deps.changes.isAncestor
+      const attribution =
+        args.attribution === true && isAncestor
+          ? await attributeChangedFiles(s, { runId, ...(taskId ? { taskId } : {}), ...(dispatchId ? { dispatchId } : {}), files, now }, {
+              read: deps.changes.read,
+              isAncestor,
+              ...(deps.auditWrites ? { auditWrites: deps.auditWrites } : {})
+            })
+          : undefined
+      return okBody({ ...head, git: { files, live: got.live, total: got.total }, ranges, ...(attribution ? { attribution } : {}) })
     }
     // **One file's diff, by the id `runs-changed-files` gave it, never a path** (§4.8): the same list is read again and
     // the id looked up in it, so a caller can only ever see a file that range changed, read in the range it came from.
@@ -3103,9 +3165,9 @@ export async function handleCommand(
       const runId = resolveRunId(s, asked) ?? asked
       const fileId = str(args.fileId) ?? str(args.file)
       if (!fileId) return bad('--file is required: a file id from runs-changed-files')
-      const taskId = str(args.taskId) ?? str(args.task) ?? undefined
-      const found = rangesFor(s, runId, taskId)
-      if (!found) return notFound(taskId ? `unknown task ${taskId} in run ${runId}` : `unknown run: ${runId}`)
+      const scoped = changesScope(s, runId, args)
+      if ('status' in scoped) return scoped
+      const { found, taskId: scopeTask } = scoped
       if (!deps.changes) return conflict('diffs are read where the run lives, and this caller cannot read git there')
       if (found.parts.length === 0) return notFound(`run ${runId} has no recorded git range`)
       const got = await collectChanges(found.parts, deps.changes.read)
@@ -3114,7 +3176,13 @@ export async function handleCommand(
       if (!hit) return notFound(`no changed file ${fileId} in run ${runId}; read runs-changed-files again`)
       const { taskId: _part, ...asGit } = hit.file
       const d = await deps.changes.diff(hit.range.repo, hit.range.base, hit.range.head, { ...asGit, id: hit.file.id.split('~')[0] })
-      return d ? okBody({ file: hit.file, ...d }) : conflict(`git could not produce the diff of ${hit.file.path}`)
+      if (!d) return conflict(`git could not produce the diff of ${hit.file.path}`)
+      // Phase 3 Part 4: the range the diff is of, and with `findings: true` the file's review findings placed on it
+      const range = { base: hit.range.base, head: hit.range.head }
+      if (args.findings !== true) return okBody({ file: hit.file, ...d, range })
+      const taskIds = hit.file.taskId !== undefined ? [hit.file.taskId] : scopeTask !== undefined ? [scopeTask] : s.tasks.filter((t) => t.runId === runId).map((t) => t.id)
+      const findings = diffFindings(s, { taskIds, path: hit.file.path, repo: hit.range.repo, head: hit.range.head, diff: d.diff, truncated: d.truncated })
+      return okBody({ file: hit.file, ...d, range, findings })
     }
     case 'runs-completion': {
       const id = str(args.id)
@@ -3484,6 +3552,30 @@ export async function handleCommand(
       if (r.ok && r.state === s) return okBody(r.value)
       return commit(r)
     }
+    // Where each review finding was made (Phase 3 Part 4), which the diff and Problems read. **The Host's alone**: anyone
+    // else could move a finding onto another line or call it current.
+    case 'tasks-anchors-record': {
+      if (caller.sessionId !== HOST_CALLER) return denied('tasks-anchors-record is the Host’s own record')
+      const taskId = str(args.task)
+      if (!taskId) return bad('tasks-anchors-record takes a task')
+      const given = args.anchors
+      if (typeof given !== 'object' || given === null || Array.isArray(given)) return bad('tasks-anchors-record takes anchors by finding reference')
+      const anchors: Record<string, Omit<FindingAnchor, 'at'>> = {}
+      for (const [ref, raw] of Object.entries(given as Record<string, unknown>)) {
+        const a = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+        const review = str(a.review)
+        const issue = str(a.issue)
+        const head = str(a.head)
+        const file = str(a.file)
+        // Handed to git and compared later: a commit id, a fingerprint, a bounded name and a line number, nothing else
+        if (!review || !issue || !head || !/^[0-9a-f]{7,64}$/i.test(head)) return bad(`tasks-anchors-record: ${ref} needs a review, an issue and a head commit id`)
+        if (!file || file.length > 1024) return bad(`tasks-anchors-record: ${ref} needs a file name of at most 1024 characters`)
+        if (a.line !== undefined && (typeof a.line !== 'number' || !Number.isInteger(a.line) || a.line < 1)) return bad(`tasks-anchors-record: ${ref}'s line is a positive integer`)
+        if (a.hunk !== undefined && (typeof a.hunk !== 'string' || !/^[0-9a-f]{8}$/.test(a.hunk))) return bad(`tasks-anchors-record: ${ref}'s hunk is 8 hex characters`)
+        anchors[ref] = { review, issue, head, file, ...(a.line !== undefined ? { line: a.line as number } : {}), ...(a.hunk !== undefined ? { hunk: a.hunk as string } : {}) }
+      }
+      return commit(recordFindingAnchors(s, taskId, anchors, now))
+    }
     case 'runs-github-record': {
       if (caller.sessionId !== HOST_CALLER) return denied('runs-github-record is the Host’s own record')
       const runId = str(args.runId)
@@ -3524,6 +3616,35 @@ export async function handleCommand(
       if (!r.ok) return r.missing ? notFound(r.error) : conflict(r.error)
       await deps.setState(r.state)
       return okBody({ runId: id, taskId: r.value.id })
+    }
+    case 'external-work-start': {
+      // Phase 5 A1: the dispatch loop's door for a Task an external agent works, as worker-start is for an account's. It
+      // opens the Dispatch here and hands it to the external work driver after the commit, as worker-start opens before
+      // the session starts. The agent runs in the Run's folder (its worktree, when it has one).
+      if (caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER)
+        return denied('external-work-start is the dispatch loop’s own step')
+      if (!deps.startExternalWork) return conflict('an external agent is run by the Astera Host or the app, and this caller runs none')
+      const id = str(args.task)
+      if (!id) return bad('--task is required')
+      const latest = deps.getState()
+      const task = latest.tasks.find((t) => t.id === id)
+      if (!task) return notFound(`unknown task: ${id}`)
+      if (task.externalAgentId === undefined) return conflict(`task ${id} is not worked by an external agent`)
+      if (task.status !== 'ready') return conflict(`task ${id} is ${task.status}, not ready`)
+      // Work that must run in a sandbox never reaches an agent that runs outside it (final review C2)
+      if (workSandboxed(latest, task)) return conflict(`task ${id} must run in a sandbox, and an external agent cannot be sandboxed`)
+      if (latest.dispatches.some((d) => d.taskId === id && !d.outcome && !d.endedAt)) return conflict(`task ${id} already has an open Dispatch`)
+      const run = latest.runs.find((r) => r.id === task.runId)
+      if (!run) return conflict(`task ${id} is not in a run`)
+      const cwd = runRootOf(run, latest.jobs.find((j) => j.id === run.jobId))
+      const sessionId = `${EXTERNAL_REVIEW_SESSION_PREFIX}work-${randomBytes(4).toString('hex')}`
+      const opened = openDispatch(latest, { taskId: id, provider: 'claude', accountId: '', sessionId, cwd, specPath: '' }, now)
+      if (!opened.ok) return refused(opened)
+      const dispatchId = opened.value.id
+      const externalAgent = { id: task.externalAgentId, name: '' }
+      await deps.setState({ ...opened.state, dispatches: opened.state.dispatches.map((d) => (d.id === dispatchId ? { ...d, externalAgent } : d)) })
+      deps.startExternalWork({ dispatchId })
+      return okBody({ dispatchId, cwd })
     }
     case 'lifecycle-start': {
       // The dispatch loop's own step (GitHub lifecycle §3.3), after it folded every Task worktree into the Run root: a
@@ -3881,6 +4002,16 @@ export async function handleCommand(
       // 받는다. `ask --options` 가 이미 CSV 이므로 그 관례를 쓴다 — 계정 하나만 주는 기존 호출은
       // 쉼표가 없으므로 그대로 흐른다.
       const accountArg = str(args.account)
+      // Phase 5 A1: an external agent (an ACP agent registered in Settings, Agents) works the Task instead of accounts.
+      // Its id is checked here by shape; whether it is still registered is the run's to find out when it starts.
+      const externalAgentArg = str(args.externalAgent)
+      if (externalAgentArg !== null) {
+        if (accountArg !== null || str(args.agentProfileId) !== null) return bad('--external-agent works the Task instead of accounts: give one or the other')
+        if (!/^ext_[0-9a-f]{8}$/.test(externalAgentArg)) return bad('--external-agent must be an external agent id (ext_ and 8 hex, from Settings, Agents)')
+        // The agent runs outside any sandbox with the person's rights (final review C2): a sandboxed session does not
+        // hand work to it
+        if (callerBoxed) return denied('a sandboxed session cannot hand a Task to an external agent: the agent runs outside any sandbox')
+      }
       // The agent profile the Task runs as (Agent Profiles design §6), by id or name, else its Job's. Given one and no
       // `--account`, the Task's accounts are the profile's live ones, copied now and fixed from then on; given both,
       // the accounts are the ones given and the profile is still recorded. The Job's own is read only when its accounts
@@ -3890,11 +4021,24 @@ export async function handleCommand(
       // or without accounts (drivesRun); one it names itself is asked like any agent's, and so is an outside driver.
       const profileArg = str(args.agentProfileId)
       const ownerJob = s.jobs.find((j) => j.id === runId) ?? s.jobs.find((j) => j.id === s.runs.find((r) => r.id === runId)?.jobId)
-      let agentProfileId = profileArg === null ? ownerJob?.agentProfileId : undefined
-      if (accountArg === null && profileArg === null && agentProfileId === undefined) return bad('--account is required')
+      // Only Astera's own placing starts an external agent (final review I3): a Job its coordinator drives places its own
+      // Tasks with worker-start, which an external agent's Task refuses, so such a Task would never start there
+      if (externalAgentArg !== null && ownerJob) {
+        const ownerRun = s.runs.find((r) => r.id === runId)
+        const coordinated = ownerRun
+          ? ownerRun.coordinatorSessionId !== undefined || (ownerJob.coordinatorAccountId !== undefined && !placedByApp(ownerJob, ownerRun))
+          : ownerJob.coordinatorAccountId !== undefined && ownerJob.autoDispatch !== true
+        if (coordinated)
+          return conflict('a coordinator places this Job’s tasks, and only Astera itself starts an external agent: put the Task in a Job without a coordinator')
+      }
+      // Nor does a sandboxed Job's work go to one (final review C2)
+      if (externalAgentArg !== null && ownerJob?.sandboxed === true)
+        return conflict('this Job runs its work in a sandbox, and an external agent cannot be sandboxed: give the Task an account')
+      let agentProfileId = profileArg === null && externalAgentArg === null ? ownerJob?.agentProfileId : undefined
+      if (externalAgentArg === null && accountArg === null && profileArg === null && agentProfileId === undefined) return bad('--account is required')
       const inheritsForItsCoordinator = profileArg === null && drivesRun(s, caller, runId)
       let profile: AgentProfile | undefined
-      if (profileArg !== null || accountArg === null) {
+      if (externalAgentArg === null && (profileArg !== null || accountArg === null)) {
         const found = await profileFor(deps, caller, profileArg ?? agentProfileId!, { held: profileArg === null, bypassOk: inheritsForItsCoordinator })
         if (!found.ok) return found.reply
         profile = found.profile
@@ -3904,8 +4048,9 @@ export async function handleCommand(
         if (refused) return refused
       }
       const known = await deps.listAccounts()
-      let accountIds: string[]
-      if (accountArg !== null) {
+      let accountIds: string[] | undefined
+      if (externalAgentArg !== null) accountIds = undefined
+      else if (accountArg !== null) {
         // 검증은 parseAccountList 가 한다 — `run-create --coordinator-account` 와 **같은 규칙**이고,
         // 두 번 적으면 한쪽만 고쳐지는 날이 온다(그 함수의 주석).
         const parsedAccounts = parseAccountList(accountArg, known, '--account')
@@ -3951,6 +4096,7 @@ export async function handleCommand(
             deps: Array.isArray(args.deps) ? (args.deps as string[]) : [],
             parentId: str(args.parent) ?? undefined,
             ...(accountIds ? { accountIds } : {}),
+            ...(externalAgentArg !== null ? { externalAgentId: externalAgentArg } : {}),
             ...(agentProfileId !== undefined ? { agentProfileId } : {}),
             // Added by a sandboxed session: its workers start in the sandbox, in whichever Job (final fix pass, C3)
             ...(callerBoxed ? { sandboxed: true } : {}),
@@ -4013,7 +4159,7 @@ export async function handleCommand(
         )
       if (task.consecutiveFailures >= FAILURE_LIMIT)
         return conflict(`task ${id} has failed ${task.consecutiveFailures} times in a row (circuit break); reset it with task-update first`)
-      if ((task.accountIds?.length ?? 0) === 0)
+      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined)
         return conflict(`task ${id} names no account to run on`)
       const limit = job?.concurrency ?? DEFAULT_CONCURRENCY
       const mine = new Set(s.tasks.filter((t) => t.runId === run.id).map((t) => t.id))
@@ -4231,6 +4377,9 @@ export async function handleCommand(
       if (!task) return notFound(`unknown task: ${taskId}`)
       // Its repairs are Astera's (G3c), through the repair path, never this command (G3a final review)
       if (isLifecycleTask(task)) return conflict(LIFECYCLE_NO_WORKER)
+      // An external agent works it, and only Astera starts one (final review I3): an account worker would override the choice
+      if (task.externalAgentId !== undefined)
+        return conflict(`task ${taskId} is worked by the external agent ${task.externalAgentId}, which Astera starts itself; it takes no worker-start`)
       if (task.status === 'blocked') return bad('task is blocked by an open gate')
       // openDispatch(state.ts) 도 이것을 거절한다 — 여기서 앞질러 보는 이유는 이 함수의 다른 앞선
       // 검사들과 같다: 코디네이터에게 더 뚜렷한 에러를 준다("전이 거절" 문구가 아니라). validating·
@@ -4482,7 +4631,10 @@ export async function handleCommand(
       // An external review has no pty and no tail. Answered here, before the dep, so the app and the Host say the
       // same thing whether or not an app is attached (the Host would forward the read): an answer of the untracked
       // kind, saying where its transcript is instead (final fix wave E4).
-      if (s.dispatches.find((x) => x.id === id)?.externalReviewer) return okBody({ output: EXTERNAL_REVIEW_NO_OUTPUT })
+      // An external agent's work (Phase 5 A1) the same
+      const ext = s.dispatches.find((x) => x.id === id)
+      if (ext?.externalReviewer) return okBody({ output: EXTERNAL_REVIEW_NO_OUTPUT })
+      if (ext?.externalAgent) return okBody({ output: EXTERNAL_WORK_NO_OUTPUT })
       return okBody({
         output: await deps.readWorker({
           dispatchId: id,
@@ -4627,7 +4779,8 @@ export async function handleCommand(
         // 회로 차단에 한 걸음 다가가면서, 그 계정이 언제 풀리는지는 아무도 알지 못한다. 위 주석이
         // 말하는 "이 경로로만 닫히는 세션"은 검토자에게도 똑같이 있다.
         let limitResetsAt: number | null = null
-        if (outcome === 'failed' && deps.probeLimit && reporting) {
+        // An external agent (Phase 5 A1) runs on no account, so it has no limit to find
+        if (outcome === 'failed' && deps.probeLimit && reporting && !reporting.externalAgent) {
           // The probe reads files — a failure there must not block handling the worker's report.
           try {
             limitResetsAt = await deps.probeLimit(reporting)
@@ -4859,6 +5012,16 @@ export async function handleCommand(
       const body = str(args.body)
       if (!id) return bad('--id is required')
       if (body === null) return bad('--body is required')
+      // An external agent's permission request (Phase 5 A1) is the person's: the app, or `astera reply` from their shell.
+      // An agent session (a coordinator, a worker) does not answer it for them.
+      const asked = s.messages.find((m) => m.id === id)
+      const askedOn = asked?.dispatchId === undefined ? undefined : s.dispatches.find((d) => d.id === asked.dispatchId)
+      // A person: the app, the Host's own door, a shell with no session, or a paired computer's person (final review M9)
+      const person =
+        !agentCaller(caller) &&
+        (caller.sessionId === '' || caller.sessionId === APP_CALLER || caller.sessionId === HOST_CALLER || caller.role === 'controller')
+      if (askedOn?.externalAgent && !person)
+        return denied('a person answers an external agent’s permission request, in the app or with astera reply from their own shell')
       return commit(applyReply(s, { messageId: id, body }, now))
     }
     case 'check': {
@@ -5165,6 +5328,125 @@ export async function handleCommand(
       if (retried && !retried.ok)
         return okBody({ ...r.value, retryOnceFailed: retried.error } satisfies AnsweredQuestion)
       return okBody(r.value satisfies AnsweredQuestion)
+    }
+    /**
+     * **A person asks a Task to fix the findings they chose** (Phase 3 design §5 Part 1 item 4). For this machine's app and a
+     * person's own shell: an agent is refused, and MCP, controllers and plugins never get here (no gate lists it). The
+     * findings come as references (core/problems/findingRef.ts); the app sends each one's words as the person saw them,
+     * the CLI only the references, whose words come from the Task's own findings (taskFindings); with none named, every
+     * finding the Task has. Which Tasks take it is taskRepair.ts's rule, refused with its reason (409) otherwise;
+     * `--dry-run` answers that verdict and changes nothing. The Task goes back to ready (a failed or completed one, past
+     * the transition table as mark-failed goes, or a blocked one through its exhausted repairs Gate's retry-once) in the
+     * state handed to repairOnce, which opens the repair Dispatch on it and commits both at once, as retry-once does.
+     */
+    case 'tasks-repair': {
+      if (agentCaller(caller))
+        return denied(withUnsaidNote(caller, 'tasks repair is for a person: ask from the app or your own shell, not from inside an agent session'))
+      const taskId = str(args.task)
+      if (!taskId) return bad('--task is required')
+      const task = s.tasks.find((t) => t.id === taskId)
+      if (!task) return notFound(`unknown task: ${taskId}`)
+      const named = args.finding === undefined ? [] : Array.isArray(args.finding) ? args.finding : [args.finding]
+      if (!named.every((x): x is string => typeof x === 'string' && x !== '')) return bad('--finding needs a finding reference')
+      const texts = args.texts !== null && typeof args.texts === 'object' && !Array.isArray(args.texts) ? (args.texts as Record<string, unknown>) : {}
+      const own = taskFindings(task, taskFoldersOf(s, task))
+      // With none named, every finding but the ones a person dismissed (Phase 3 Part 1b)
+      const asked: AskedFinding[] = named.length === 0 ? own.filter((f) => task.findingStates?.[f.ref]?.state !== 'dismissed') : []
+      const unknown: string[] = []
+      for (const ref of named) {
+        const given = texts[ref]
+        const ownText = own.find((f) => f.ref === ref)?.text
+        if (typeof given === 'string' && given.trim() !== '') asked.push({ ref, text: given })
+        else if (ownText !== undefined) asked.push({ ref, text: ownText })
+        else unknown.push(ref)
+      }
+      if (unknown.length > 0) return bad(`not a finding of task ${taskId}: ${unknown.join(', ')}`)
+      if (asked.length === 0) return bad(`task ${taskId} has no findings to fix; name one with --finding`)
+      const verdict = repairEligibility(s, taskId, isFolder)
+      // `reason`, the word the CLI's envelope carries in `details` (cliOutput.ts refusalDetailsOf)
+      if (!verdict.ok) return { status: 409, body: { error: verdict.detail, reason: verdict.reason } }
+      if (args.dryRun === true) return okBody({ taskId, via: verdict.via, asked: capAsked(asked).length })
+      if (!deps.repairOnce) return conflict('a repair cannot be opened here')
+      let from: OrchState
+      if (verdict.via === 'exhausted-gate') {
+        const r = resolveGate(s, { gateId: verdict.gateId as string, resolution: 'retry-once' }, now)
+        if (!r.ok) return refused(r)
+        from = r.state
+      } else from = readyForRepair(s, taskId, now)
+      const opened = await deps.repairOnce({ taskId, from, asked })
+      // Nothing was committed: the Task and its Gate stay as they were
+      if (!opened.ok) return conflict(`the repair could not be opened: ${opened.error}`)
+      const d = deps
+        .getState()
+        .dispatches.filter((x) => x.taskId === taskId && x.askedFindings !== undefined)
+        .at(-1)
+      // How many findings rode, one per reference and at most ASKED_FINDINGS_MAX (final review M11)
+      return okBody({ taskId, via: verdict.via, ...(d ? { repairDispatchId: d.id } : {}), asked: capAsked(asked).length })
+    }
+    /**
+     * A Task's findings and where each stands (Phase 3 Part 1b): its findings now, as taskFindings lists them (open when
+     * no person acted on them), then the ones a person acted on that it no longer has. A read, anyone's.
+     */
+    case 'tasks-findings': {
+      const taskId = str(args.task)
+      if (!taskId) return bad('--task is required')
+      const task = s.tasks.find((t) => t.id === taskId)
+      if (!task) return notFound(`unknown task: ${taskId}`)
+      const recs = task.findingStates ?? {}
+      const own = taskFindings(task, taskFoldersOf(s, task))
+      const current = new Set(own.map((f) => f.ref))
+      const row = (ref: string, text?: string) => {
+        const r = recs[ref]
+        return { ref, state: r?.state ?? 'open', ...(text !== undefined ? { text } : {}), ...(r?.note !== undefined ? { note: r.note } : {}), changes: r?.history.length ?? 0 }
+      }
+      return okBody({ taskId, findings: [...own.map((f) => row(f.ref, f.text)), ...Object.keys(recs).filter((ref) => !current.has(ref)).map((ref) => row(ref))] })
+    }
+    /**
+     * A person setting findings aside, with a note, or taking that back (Phase 3 Part 1b). A dismissed finding stays on
+     * the list, dimmed, no round moves it, and it changes no verdict: checks, Gates and the automatic repairs never read
+     * it. An agent could hide a problem this way, so only a person's callers reach it. Undismissing puts each back where
+     * it was before its dismissal.
+     */
+    case 'tasks-dismiss':
+    case 'tasks-undismiss': {
+      const dismiss = cmd === 'tasks-dismiss'
+      const verb = dismiss ? 'dismiss' : 'undismiss'
+      if (agentCaller(caller)) return denied(withUnsaidNote(caller, `tasks ${verb} is for a person: ask from the app or your own shell, not from inside an agent session`))
+      const taskId = str(args.task)
+      if (!taskId) return bad('--task is required')
+      const task = s.tasks.find((t) => t.id === taskId)
+      if (!task) return notFound(`unknown task: ${taskId}`)
+      const named = args.finding === undefined ? [] : Array.isArray(args.finding) ? args.finding : [args.finding]
+      if (named.length === 0) return bad('--finding is required')
+      if (!named.every((x): x is string => typeof x === 'string' && x !== '')) return bad('--finding needs a finding reference')
+      const refs = [...new Set(named)]
+      const note = dismiss ? cleanNote(typeof args.note === 'string' ? args.note : '') : ''
+      if (dismiss && note === '') return bad('--note is required')
+      const recs = { ...(task.findingStates ?? {}) }
+      const folders = taskFoldersOf(s, task)
+      if (dismiss) {
+        // What its Problems rows show now, the row for a check's unlisted findings included; not a finding it no longer
+        // has (final review I4, I5)
+        const known = taskRowRefs(task, folders)
+        const unknown = refs.filter((ref) => !known.has(ref))
+        if (unknown.length > 0) return bad(`not a finding of task ${taskId}: ${unknown.join(', ')}`)
+      } else {
+        const not = refs.filter((ref) => recs[ref]?.state !== 'dismissed')
+        if (not.length > 0) return bad(`not dismissed: ${not.join(', ')}`)
+      }
+      const revision = findingRevision(s, taskId)
+      for (const ref of refs) {
+        const rec = recs[ref]
+        // Back to what still holds (final review I4): a repair only while an attempt carries it, waiting for the checks
+        // only while they run, else open, which the next round settles; never verified, which no person sets
+        const before = [...(rec?.history ?? [])].reverse().find((c) => c.to === 'dismissed')?.from
+        const repairing = s.dispatches.some((d) => d.taskId === taskId && d.endedAt === undefined && d.askedFindings?.some((f) => f.ref === ref) === true)
+        const checking = before === 'resolved-pending-verification' && (task.status === 'validating' || task.status === 'reviewing')
+        const to = dismiss ? 'dismissed' : repairing ? 'repair-requested' : checking ? 'resolved-pending-verification' : 'open'
+        recs[ref] = moveFinding(rec, ref, to, { at: now, by: 'person', ...(revision !== undefined ? { revision } : {}), ...(dismiss ? { note } : {}) }, findingSourceOf(task, folders, ref))
+      }
+      await deps.setState({ ...s, tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, findingStates: recs } : t)) })
+      return okBody(dismiss ? { taskId, dismissed: refs.length } : { taskId, undismissed: refs.length })
     }
     /** 질문에 답한다 — `gate-resolve` 의 공개 이름(공개 CLI 설계 §5 Phase B).
      *  답을 받는 플래그 이름도 사람의 말로 바뀐다(`--answer`). 서버 안에서는 한 자리로 간다 —

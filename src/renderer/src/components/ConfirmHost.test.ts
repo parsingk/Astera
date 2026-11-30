@@ -118,4 +118,33 @@ describe('ConfirmView', () => {
     expect(buttons({ title: 'T', body: 'B', code: 'npx run-me', resolve: () => {} })).toEqual(['common.cancel [focused]', 'common.confirm'])
     expect(buttons({ title: 'T', body: 'B', resolve: () => {} })).toEqual(['common.cancel', 'common.confirm [focused]'])
   })
+
+  // Phase 3 Part 1b: a dismissal's note is asked in the modal, and the modal does not confirm without one
+  it('draws a text field for an input after the body, and keeps confirm off while it is blank', () => {
+    const pending = { title: 'T', body: 'BODY-TEXT', input: { label: 'WHY-LABEL', maxLength: 300 }, resolve: () => {} }
+    const blank = renderToStaticMarkup(React.createElement(ConfirmView, { pending, checked: [], onChecked: () => {}, text: ' ', onText: () => {} }))
+    expect(blank.indexOf('BODY-TEXT')).toBeLessThan(blank.indexOf('WHY-LABEL'))
+    expect(blank).toMatch(/<input[^>]*class="confirm-input"[^>]*maxLength="300"|<input[^>]*maxLength="300"[^>]*class="confirm-input"/)
+    expect(blank).toMatch(/<button class="primary" type="button" disabled=""/)
+    const typed = renderToStaticMarkup(React.createElement(ConfirmView, { pending, checked: [], onChecked: () => {}, text: 'known', onText: () => {} }))
+    expect(typed).not.toMatch(/<button class="primary" type="button" disabled=""/)
+  })
+})
+
+// Test matrix T17, a plugin removed by keys (2026-11-28 screen check): the confirm took the focus to its button and,
+// closed, left it on nothing, so the keyboard lost its place after every answer, Cancel included. The rule is
+// lib/dialogFocus.ts restoreTarget (tested there); the host's wiring is pinned by its text, as it needs a DOM.
+describe('ConfirmHost and the focus', () => {
+  const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ConfirmHost.tsx'), 'utf8')
+
+  it('gives the focus back to what had it when a confirm opened, once it closes and the focus is on nothing', () => {
+    // Noted as the confirm is asked for, before it draws: its button takes the focus with autoFocus as it mounts, so an
+    // effect after that would note the button itself (found on the hidden desktop)
+    expect(src).toMatch(
+      /subscribe\(\(next\) => \{\s*if \(next !== null && opener\.current === null\) opener\.current = document\.activeElement instanceof HTMLElement \? document\.activeElement : null\s*setPending\(next\)/
+    )
+    expect(src).toMatch(
+      /const open = pending !== null\s*useEffect\(\(\) => \{\s*if \(open\) return\s*const saved = opener\.current\s*opener\.current = null\s*if \(saved\) queueMicrotask\(\(\) => restoreTarget\(saved, document\.activeElement, document\.body\)\?\.focus\(\)\)\s*\}, \[open\]\)/
+    )
+  })
 })

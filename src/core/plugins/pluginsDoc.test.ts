@@ -4,14 +4,20 @@
 // the real plugin runtime, its TypeScript compiles against the SDKs, its links land, and it is published.
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
 import { removeFixture } from '../testFixtures'
+import { BRIDGE_MAX_CALLS_PER_SECOND, BRIDGE_METHODS, PLUGIN_UI_CSP } from './panelGuest'
 import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PLUGIN_CAPABILITIES, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
+import { PLUGIN_CAPABILITIES, PLUGIN_CONTRIBUTION_LIMITS, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
+import { STATUS_ITEMS_MAX } from './pluginRows'
+import { CATALOG_ARTIFACT_MAX_BYTES } from './catalog'
+import { BRIGHTEST_SURFACE, THEME_CONTRAST_CHECKS } from '../theme/contrastChecks'
+import { themeById } from '../theme/themes'
 import { SETTING_KEYWORDS, SETTING_TYPES, SETTINGS_MAX, parseSettingsSchema } from './settings'
-import { PLUGIN_COMMAND_PERMISSIONS, SDK_COMMANDS_CLOSED_TO_PLUGINS, pluginRefusal } from '../host/pluginGate'
+import { PLUGIN_COMMAND_PERMISSIONS, PLUGIN_SENSITIVE_COMMANDS, SDK_COMMANDS_CLOSED_TO_PLUGINS, pluginRefusal } from '../host/pluginGate'
+import { AUDIT_COALESCE_MS, AUDIT_EVENTS, AUDIT_SEGMENT_BYTES } from './pluginAudit'
 import { LOG_CHARS_PER_SECOND, LOG_LINES_PER_SECOND, PLUGIN_TIMINGS, REDACT_MIN, createPluginRuntime } from '../../host/plugins/runtime'
 import { SECRET_NAME_MAX, SECRET_VALUE_MAX } from '../../host/plugins/pluginData'
 import { PLUGIN_SERVED_CAPABILITIES } from '../../host/plugins/manager'
@@ -141,6 +147,23 @@ describe('docs/plugins.md', () => {
     expect(logs).toContain(`${LOG_LINES_PER_SECOND.toLocaleString('en-US')} lines or ${LOG_CHARS_PER_SECOND.toLocaleString('en-US')} characters a second`)
     expect(logs).toContain('its `ctx.log` lines and the launcher’s included')
     expect(logs).toContain('Astera’s own `[host]` lines are never dropped')
+  })
+
+  // Phase 2 gate, spec E3 "audit": what the log keeps, in the module's own numbers and names
+  it('says what the audit log records, where, for how long, and that it keeps no value', () => {
+    const audit = prose(section(guide, '## Audit'))
+    for (const e of AUDIT_EVENTS) expect(audit, e).toContain(`\`${e}\``)
+    for (const c of PLUGIN_SENSITIVE_COMMANDS) expect(audit, c).toContain(`\`${c}\``)
+    expect(audit).toContain('`<profile>/plugins/audit.jsonl`')
+    expect(audit).toContain('`<profile>/plugins/audit-app.jsonl`')
+    expect(audit).toContain(`kept to ${AUDIT_SEGMENT_BYTES / 1024 / 1024} MiB, with one older file beside it`)
+    expect(audit).toContain(`within ${AUDIT_COALESCE_MS / 60_000} minute`)
+    expect(audit).toContain('never a setting value or what a call carried')
+    // Final review M8: a failure's reason is the plugin's own words, hidden as its log is
+    expect(audit).toContain("a `failed` record's reason is the plugin's own words, with its secret settings hidden as in its log")
+    expect(audit).toContain('says how many more times it came')
+    expect(audit).toContain('A removed plugin keeps its history')
+    expect(prose(section(guide, '### Panels'))).toContain('Removing the plugin, from the app or the CLI, also clears what its pages stored')
   })
 
   // 2f final review m4: what a refused call leaves in the log is the Host's sentence, not the error code
@@ -458,6 +481,74 @@ describe('docs/plugins.md', () => {
     expect(prose(sample)).not.toContain('is not posted')
   })
 
+  // Plugin Platform V2, Phase 2 step 3: what a panel's page may do is what main enforces (core/plugins/panelGuest.ts)
+  it('says what a panel’s page may do, as the guest’s CSP and bridge enforce it, and links the Hello panel sample', () => {
+    const panels = prose(section(guide, '### Panels'))
+    for (const clause of ["script-src 'self'", "connect-src 'none'", "frame-src 'none'", "img-src 'self' data:", "font-src 'self' data:"]) {
+      expect(PLUGIN_UI_CSP).toContain(clause)
+    }
+    expect(panels).toContain('every request to the network are refused')
+    expect(panels).toContain('inline `<script>`')
+    expect(BRIDGE_METHODS).toEqual(['context'])
+    expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project }`')
+    expect(panels).toContain(`at most ${BRIDGE_MAX_CALLS_PER_SECOND} times a second`)
+    expect(panels).not.toContain('not shown yet')
+    expect(guide).toContain('](../examples/plugins/hello-panel)')
+    expect(read('examples/plugins/hello-panel/README.md')).toContain('docs/plugins.md#plugin-api-2)')
+  })
+
+  // Phase 2 remaining: sidebar views, status items and themes as the manifest reads them and the app shows them
+  it('says what a sidebar view, a status item and a theme may be, as the manifest and the app enforce it', () => {
+    const api2 = prose(section(guide, '## Plugin API 2'))
+    expect(api2).toContain('**declarative**')
+    expect(api2).toContain('`themes.register`')
+    const sidebar = prose(section(guide, '### Sidebar views'))
+    expect(sidebar).toContain(`At most ${PLUGIN_CONTRIBUTION_LIMITS.sidebar}`)
+    expect(sidebar).toContain('`panels.register`')
+    const status = prose(section(guide, '### Status bar items'))
+    expect(status).toContain(`up to ${PLUGIN_CONTRIBUTION_LIMITS.statusText} characters`)
+    expect(status).toContain(`At most ${PLUGIN_CONTRIBUTION_LIMITS.statusBar}`)
+    expect(status).toContain(`${STATUS_ITEMS_MAX} in all`)
+    const themes = prose(section(guide, '### Themes'))
+    expect(themes).toContain(`At most ${PLUGIN_CONTRIBUTION_LIMITS.themes}`)
+    expect(themes).toContain('`#rrggbb`')
+    expect(themes).toContain(BRIGHTEST_SURFACE)
+    for (const c of THEME_CONTRAST_CHECKS) expect(themes, c.label).toContain(`${c.label} ${c.min}:1`)
+    for (const k of Object.keys(themeById('vega').colors)) expect(themes, k).toContain(`\`${k}\``)
+    expect(guide).toContain('](../examples/plugins/dusk-theme)')
+    // Final review M11, M12: where the picker is, and the other guides
+    expect(themes).toContain('Settings, Appearance')
+    expect(guide).not.toContain('Settings, General, Theme')
+    expect(read('examples/plugins/dusk-theme/README.md')).toContain('Settings, Appearance')
+    expect(prose(read('docs/cli.md'))).toContain('themes only')
+    expect(prose(read('docs/usage-guide.md'))).toContain('plugin themes')
+  })
+
+  // Phase 4: the catalog and Safe Mode as the Host enforces them, and the registry guide beside this one
+  it('says how a catalog install is checked and what Safe Mode does, as the Host does it', () => {
+    const market = prose(section(guide, '## Catalog'))
+    expect(market).toContain('ships with no catalog and no key')
+    expect(market).toContain('an older index, or another index of the same number, is refused')
+    expect(market).toContain(`never over ${CATALOG_ARTIFACT_MAX_BYTES / 1024 / 1024} MiB`)
+    expect(market).toContain('no automatic update')
+    expect(market).toContain('](plugin-registry.md)')
+    const safe = prose(section(guide, '## Safe Mode'))
+    expect(safe).toContain('`astera plugins safe-mode --on`')
+    expect(safe).toContain('with no Host running')
+    const registry = prose(read('docs/plugin-registry.md'))
+    for (const field of ['schemaVersion', 'sequence', 'expires', 'trustLevel', 'artifactUrl', 'sha256', 'sizeBytes', 'revoked']) expect(registry, field).toContain(`\`${field}\``)
+    expect(registry).toContain('`astera plugins registry-sign`')
+    expect(registry).toContain('not operated')
+    expect(read('examples/plugin-registry/README.md')).toContain('docs/plugin-registry.md')
+    expect(read('docs/plugin-authoring-agent.md')).toContain('astera plugins validate')
+  })
+
+  it('says what the Plugin Inspector shows, and that it shows no setting value', () => {
+    const inspector = prose(section(guide, '## Inspector'))
+    expect(inspector).toContain('since the Host started')
+    expect(inspector).toContain('no secret')
+  })
+
   // 2f final review m1: the quick start's commands need the astera command
   it('says where the astera command comes from before the quick start uses it', () => {
     expect(section(guide, '## Quick start')).toContain('](cli.md#install)')
@@ -469,6 +560,18 @@ describe('docs/plugins.md', () => {
     expect(section(read('docs/sdk.md'), '## Not yet')).not.toMatch(/Plugins/)
     expect(read('README.md')).toContain('](docs/plugins.md)')
     expect(read('packages/plugin-sdk/README.md')).toContain('docs/plugins.md')
+  })
+
+  it('publishes the registry guide and the agent instructions too', () => {
+    for (const f of ['docs/plugin-registry.md', 'docs/plugin-authoring-agent.md']) {
+      let status: unknown = 0
+      try {
+        execFileSync('git', ['check-ignore', '-q', f], { cwd: root, stdio: 'ignore' })
+      } catch (e) {
+        status = (e as { status?: unknown }).status
+      }
+      expect(status, f).toBe(1)
+    }
   })
 
   it('is published: docs/ is a gitignore whitelist, and the guide is on it', () => {
@@ -554,10 +657,12 @@ describe('the quick start, followed as written', () => {
     const dir = path.join(work, m.id)
     mkdirSync(dir, { recursive: true })
     writeFileSync(path.join(dir, 'package.json'), pkgText)
-    writeFileSync(path.join(dir, m.entry), code)
+    // The guide's plugins are API 1, which always has its entry
+    const entry = m.entry as string
+    writeFileSync(path.join(dir, entry), code)
 
     const { r, log } = runtime(m.id)
-    r.start({ id: m.id, version: m.version, folder: m.id, dir, entry: path.join(dir, m.entry), granted: m.permissions, capabilities: m.capabilities, settings: {}, redact: [] })
+    r.start({ id: m.id, version: m.version, folder: m.id, dir, entry: path.join(dir, entry), granted: m.permissions, capabilities: m.capabilities, settings: {}, redact: [] })
     // The log lines the guide shows, without their times and the process id
     const shown = fenced(start, 'text')
       .join('\n')

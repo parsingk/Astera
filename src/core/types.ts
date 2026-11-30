@@ -1,3 +1,5 @@
+import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
+import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
 import type { GitHubLifecycleDefaults } from './github/lifecycleDefaults'
 import type {
   KubeContexts,
@@ -15,6 +17,10 @@ import type {
 import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
 import type { ReviewerSettings } from './settings/externalReviewers'
+import type { TextSearchAnswer } from './files/textMatch'
+import type { Diagnostic } from './problems/diagnostic'
+import type { PanelRefusalCode } from './plugins/pluginRows'
+import type { Chord } from './keys/binding'
 import type { ReviewerProbe } from './acp/probeTypes'
 import type { CiFailureClass, GitHubInvalidatedReason } from './github/lifecycle'
 import type { GitHubLifecycleView } from './github/view'
@@ -48,6 +54,7 @@ import type { Provider } from './providers/meta'
 import type { TerminalFont } from './terminal/font'
 import type { GeneratorSettings } from './understanding/generatorSettings'
 import type { DesktopNotifySettings } from './notify/settings'
+import type { WorkspaceFeatures } from './settings/workspaceFeatures'
 import type { ModelDescriptor, ModelListResult } from './models/types'
 import type {
   ChatAnswer,
@@ -599,6 +606,14 @@ export interface JobTask {
   /** The open Dispatch is a review by an external reviewer. `provider` stays set (it is the implementer's, and the UI reads
    *  it as "a Dispatch is open"), so a surface that draws the provider draws this name instead. */
   externalReviewer?: { id: string; name: string }
+  /** The open Dispatch is an external agent working this Task (Phase 5 A1): its `provider` is a placeholder, so a surface
+   *  that draws the provider draws this name instead (its id until the run reads the registry). */
+  externalAgent?: { id: string; name: string }
+  /** The external agent this Task names to work it (Phase 5 A1), set whether or not it runs now. */
+  externalAgentId?: string
+  /** The permission request the external agent working this Task waits on (Phase 5 A1), for the person to answer with
+   *  one of its options (`reply`). Only while it is unanswered and its Dispatch open. */
+  permissionAsk?: { id: string; question: string; options?: string[] }
   /** That Dispatch's startedAt. The renderer counts elapsed time from this with formatElapsed. */
   startedAt?: string
   /** 지금 멈춰 있으면 그 계정과 정지 사유, 그리고 리셋 시각. **열린 Dispatch 의 마지막 이력 항목에
@@ -680,6 +695,8 @@ export interface JobEvent {
   provider?: Provider
   /** 외부 검토자가 한 검토의 dispatch-started 일 때만 — provider 자리에 그 이름이 선다 */
   externalReviewer?: { id: string; name: string }
+  /** An external agent's work (Phase 5 A1): its name stands where the provider would */
+  externalAgent?: { id: string; name: string }
   /** 재시도로 뜬 워커인가 (Dispatch.retryOf) */
   retry?: boolean
   /** 검토 Dispatch 인가 (Dispatch.review). 한 Task 에 구현과 검토의 dispatch-started 가 둘 나오므로,
@@ -1066,6 +1083,18 @@ export interface CoreEvents {
    *  않는다** — main 은 그 키를 원 저장소로 접어 두는데(설계 D1) 렌더러는 그 접기를 모른다.
    *  "다시 읽어라"는 신호로만 쓴다. 배경 재생성이 화면에 닿는 유일한 길이다. */
   'understanding:changed': string
+  /** The project's problems may differ: ask problems.list again (main/problems.ts createProblemsPing). */
+  'problems:changed': null
+  /** The Host's plugin list differs from the last one main read (Phase 2 remaining): ask plugins.list again. */
+  'plugins:changed': null
+  /** One of the app's keys was pressed in a page shown in a <webview> (a plugin panel, a browser tab), which never passes
+   *  it to this document: main kept it from the page (main/pageKeys.ts), and the renderer runs it as from a text field
+   *  (test matrix T17, finding A1). */
+  'keys:fromPage': Chord
+  /** A project's test results changed (Phase 3 Part 2): the project path */
+  'tests:changed': string
+  /** Every language server's state, whole (Phase 3 Part 3) */
+  'lsp:state': LspServerStatus[]
   /** The open-task section's redraw trigger. **Not folded**, unlike 'understanding:changed' above —
    *  workUnits.json (what this section reads) is keyed by the raw session cwd, a different key space
    *  from understanding.json's origin-repo fold (ipc.ts's sessionTasks.* handlers explain why). The
@@ -1291,7 +1320,8 @@ export interface CoreApi {
     resize(id: string, cols: number, rows: number): void
     ack(id: string, bytes: number): void // backpressure driven by the xterm write callback
     kill(id: string): Promise<void>
-    list(): Promise<SessionInfo[]>
+    /** With `afterTakeBack`, answered once the Host's startup take back has settled (bounded), for the layout restore. */
+    list(opts?: { afterTakeBack?: boolean }): Promise<SessionInfo[]>
     /** Renames a session's tab. Resolves with the stored title — normalised, so an empty name comes
      *  back as the project folder name — or null when the session is already gone. The same title is
      *  Slack's message prefix and the desktop notification's title, so all three follow. */
@@ -1626,6 +1656,13 @@ export interface CoreApi {
     // DesktopNotifier itself (main), which is why the type lives in core/notify/settings rather than here.
     getDesktopNotify(): Promise<DesktopNotifySettings>
     setDesktopNotify(next: DesktopNotifySettings): Promise<void>
+    /** Which Phase 1 workspace features are on (core/settings/workspaceFeatures.ts). */
+    getWorkspaceFeatures(): Promise<WorkspaceFeatures>
+    setWorkspaceFeatures(next: WorkspaceFeatures): Promise<void>
+    /** Settings > language servers (Phase 3 Part 3): each language on or off, path overrides, pyright's interpreter, the
+     *  projects whose venv the person allowed. A path that cannot replace the install is refused. */
+    getLanguageServers(): Promise<LanguageServerSettings>
+    setLanguageServers(next: LanguageServerSettings): Promise<void>
     // Which account (and model) writes the How It Works explanations. Empty means no account has been
     // chosen, and nothing is generated — the screen says so rather than staying silently blank.
     getGenerator(): Promise<GeneratorSettings>
@@ -1671,8 +1708,9 @@ export interface CoreApi {
     setTerminalFont(font: TerminalFont): Promise<void>
     // The chosen theme id. isThemeId is the trust boundary on the main-process side, so whatever comes
     // back here is always one of the six known ids.
-    getTheme(): Promise<ThemeId>
-    setTheme(id: ThemeId): Promise<void>
+    /** A built-in theme id, or a plugin theme's `plugin:<id>:<theme>` (Phase 2 remaining). */
+    getTheme(): Promise<string>
+    setTheme(id: string): Promise<void>
     /** Whether the one first-run question has already been put to this person. False only on a
      *  machine with no settings file at all — an installation that predates the question has a file
      *  without the key, and reading that as "already asked" is what keeps a long-standing user from
@@ -1687,6 +1725,30 @@ export interface CoreApi {
      *  changing the kind inside the dialog is that session's business and is not written back. */
     getDefaultSessionKind(): Promise<SessionKind>
     setDefaultSessionKind(kind: SessionKind): Promise<void>
+  }
+  /** The project's problems (spec W5): what its Jobs' completion found, each file found where the work was done and
+   *  marked stale when it changed since or is gone (main/problems.ts). `projectPath` must pass the files path guard. */
+  problems: {
+    list(projectPath: string): Promise<Diagnostic[]>
+  }
+  /** The last test result of each configuration of a project (Phase 3 Part 2, main/testResults.ts) */
+  /** Language servers (Phase 3 Part 3): the editor's open files and saves, and Settings > language servers */
+  lsp: {
+    setOpen(files: LspOpenFile[]): Promise<void>
+    /** Saved or changed on disk, and deleted on disk */
+    saved(paths: string[], deleted?: string[]): Promise<void>
+    status(): Promise<{ servers: LspServerStatus[]; installed: LspInstalled[] }>
+    install(server: string): Promise<unknown>
+    remove(server: string): Promise<unknown>
+    /** Starts a server for a root again: a failed one, or one stopped to make room */
+    restart(server: string, root: string): Promise<unknown>
+    log(server: string, root: string): Promise<{ lines: string[] }>
+    venvFor(project: string): Promise<string | null>
+  }
+  tests: {
+    list(projectPath: string): Promise<TestRunResult[]>
+    /** Runs the configuration again, whole or only what failed; says how far it narrowed (core/tests/rerun.ts) */
+    rerun(projectPath: string, configId: string, failuresOnly: boolean): Promise<{ runId: string; scope: RerunScope; why?: RerunWhy }>
   }
   files: {
     // The file explorer. Every files.* IPC call goes through assertAllowedPath, which permits only
@@ -1732,6 +1794,20 @@ export interface CoreApi {
     pathForFile(file: File): string
     reveal(path: string): Promise<void> // show in the OS file manager
     countEntries(path: string): Promise<number> // child count for the delete confirmation (stops at 9999)
+    /** Quick Open: files under `root` matching `query`, best first, as absolute paths named the way `list` names them.
+     *  `root` must pass the files path guard. `indexing` while the first walk of `root` runs (ask again to see more);
+     *  `unavailable` when it could not be read (main/quickOpen.ts). `refresh` walks `root` again first: the box's
+     *  first ask as it opens. */
+    quickOpen(
+      root: string,
+      query: string,
+      refresh?: boolean
+    ): Promise<{ paths: string[]; indexing: boolean; unavailable?: true; refreshing?: true; truncated?: true }>
+    /** Text search: the lines of the files under `root` that hold `query` (any case, taken literally), as rows streaming
+     *  in: ask again while `searching`. One search per window; a different query stops the one under way, and an empty
+     *  one stops it and answers nothing (the box closing). `root` must pass the files path guard. `refresh` walks `root`
+     *  again first: the box's first ask (main/textSearch.ts). */
+    searchText(root: string, query: string, refresh?: boolean): Promise<TextSearchAnswer>
     /** A session terminal's path link (or a SendUserFile row's path): `target` as it is when absolute,
      *  against `cwd` when relative; the absolute path only when a regular file is there. The one call
      *  here without the path guard — it reads nothing (main/run/resolveLink.ts resolveExistingFile).
@@ -1744,6 +1820,8 @@ export interface CoreApi {
     openFolder(path: string): Promise<void>
     /** An image or a video in a project, admitted for the media viewer (main/media/admit.ts); null for anything else. */
     admitMedia(path: string): Promise<{ path: string } | null>
+    /** Whether a file or a folder is there inside an opened project (main/projectFileExists.ts), for the layout restore. */
+    exists(path: string, kind: 'file' | 'dir'): Promise<boolean>
   }
   /** The media viewer tab (components/MediaViewer.tsx). Every call accepts only a media file that
    *  files.resolveLink answered in this run of the app (main/media/allowlist.ts). */
@@ -2010,6 +2088,10 @@ export interface UpdateApi {
   download(): Promise<void>
   /** Resolves with what actually happened — on macOS the app does not always quit. See InstallOutcome. */
   install(): Promise<InstallOutcome>
+  /** The manual-install copy in the update cache this app runs from, or null (src/main/manualInstall.ts). */
+  copyLocation(): Promise<string | null>
+  /** Installs that copy into /Applications and arranges the relaunch from there; the caller then quits. */
+  installCopy(): Promise<{ ok: true } | { ok: false; message: string }>
 }
 
 /** The rolling coordinators' renderer surface. `forceRoll` is development only — packaged builds do not
@@ -2040,6 +2122,9 @@ export interface KeysApi {
   set(actionId: string, keys: string[]): Promise<void>
   /** With an actionId, resets just that action; without one, resets everything to the defaults */
   reset(actionId?: string): Promise<void>
+  /** The keys main takes for the app from a page shown in a <webview>, right now (lib/keyRouting.ts pageChords). Every
+   *  other key stays the page's. */
+  forPages(chords: Chord[]): void
 }
 
 /** App-level control. On win32/macOS win.close only minimises to the tray (on Linux it quits for
@@ -2140,16 +2225,36 @@ export interface SourcesApi {
 
 /** Settings › Plugins (plugin runtime design slice 2d): the Host's `plugins-*` commands the tab uses, as the app, and
  *  no other (design P5). */
+/** Plugin panels (ADR-008): main agrees to show a panel and answers the page and partition its guest must use. */
+export interface PluginPanelsApi {
+  preparePanel(
+    pluginId: string,
+    panelId: string,
+    projectRoot: string | null
+  ): Promise<{ ok: true; url: string; partition: string } | { ok: false; code: PanelRefusalCode; reason: string }>
+}
+
 export interface PluginsApi {
   list(): Promise<PluginsCallAnswer>
   /** What a folder or an npm package holds, to show before it is installed. */
   inspect(source: PluginSource): Promise<PluginsCallAnswer>
   /** `grant` is what the person left checked; `expect` is what they were shown, which the Host checks the copy against
    *  (and, from npm, the version it fetches). */
-  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string } }): Promise<PluginsCallAnswer>
+  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string } }): Promise<PluginsCallAnswer>
   setEnabled(id: string, enabled: boolean): Promise<PluginsCallAnswer>
   remove(id: string): Promise<PluginsCallAnswer>
   logs(id: string, lines: number): Promise<PluginsCallAnswer>
+  /** The Plugin Inspector (Phase 2 remaining): one plugin with its call counts, its checks, its recent records. */
+  get(id: string): Promise<PluginsCallAnswer>
+  doctor(id: string): Promise<PluginsCallAnswer>
+  audit(id: string, lines: number): Promise<PluginsCallAnswer>
+  /** Phase 4: the catalog's plugins (fetched again first with `refresh`), what installing one would install, its source,
+   *  an exact version installed from it, and Safe Mode. */
+  catalog(refresh: boolean): Promise<PluginsCallAnswer>
+  catalogInspect(a: { id: string; version?: string }): Promise<PluginsCallAnswer>
+  catalogConfigure(a: { url: string; keys: { id: string; publicKey: string }[] } | { clear: true }): Promise<PluginsCallAnswer>
+  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string } }): Promise<PluginsCallAnswer>
+  safeMode(on: boolean): Promise<PluginsCallAnswer>
   settings(id: string): Promise<PluginsCallAnswer>
   configure(id: string, set: Record<string, string | boolean>, unset: string[]): Promise<PluginsCallAnswer>
 }
@@ -2451,7 +2556,7 @@ export type RendererApi = CoreApi & {
   orch: OrchApi
   /** Remote Runtimes (remote runtime design Phase 6): Settings › Remote Runtimes and the Jobs view's selectors. */
   remote: RemoteApi
-  plugins: PluginsApi
+  plugins: PluginsApi & PluginPanelsApi
   extensions: ExtensionsApi
   /** Settings › Agent profiles and the profile pickers: the Host's agent profiles, as the app. */
   agentProfiles: AgentProfilesApi

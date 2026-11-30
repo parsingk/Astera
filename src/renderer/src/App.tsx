@@ -10,7 +10,7 @@ import { AccountSettings } from './components/AccountSettings'
 import { HistorySettings } from './components/HistorySettings'
 import { HistoryBrowser } from './components/HistoryBrowser'
 import { Select } from './components/Select'
-import { type BrowserTab, type FileTab, type RecordTab } from './components/WorkbenchTabs'
+import { type BrowserTab, type FileTab, type PluginPanelTabInfo, type RecordTab } from './components/WorkbenchTabs'
 import { BrowserPane, type BrowserStatePatch } from './components/BrowserPane'
 import { AppMirrorPane } from './components/AppMirrorPane'
 import type { AgentPointerState } from './components/agentOverlay'
@@ -31,6 +31,23 @@ import { UnderstandingView } from './components/UnderstandingView'
 import { RecordDetailHost } from './components/RecordDetail'
 import { KeyedRunDetail } from './components/RunDetail'
 import { NewRunModal } from './components/NewRunModal'
+import { CommandPalette } from './components/CommandPalette'
+import { TitlebarSearch, titlebarSearchTarget } from './components/TitlebarSearch'
+import { ContextPreview, type AttachOutcome } from './components/ContextPreview'
+import { contentRevision, contextText, isUnder, sessionFits, type ContextRef } from '../../core/context/contextRef'
+import { logContext, problemsContext, selectionContext } from './lib/contextSources'
+import { problemsObjective } from './lib/problemsDraft'
+import { repairAnswer, repairRequestOf, type RepairRequest } from './lib/problemsRepair'
+import type { DiffFinding } from '../../core/review/types'
+import { findingRow } from './lib/agentReview'
+import { dismissGroups } from './lib/findingStates'
+import { readRunConsole } from './lib/runConsoleText'
+import { hunkAt, repairObjective } from './lib/hunks'
+import { diffLines } from './lib/diffLines'
+import type { Diagnostic } from '../../core/problems/diagnostic'
+import type { TestRunResult } from '../../core/tests/model'
+import { rerunNote } from './lib/testTree'
+import { FINDING_NOTE_MAX } from '../../core/orchestration/types'
 import { SourceJobModal } from './components/SourceJobModal'
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { RemoteSessionsDialog } from './components/RemoteSessionsDialog'
@@ -69,8 +86,12 @@ import { ResumeStrategySettings } from './components/ResumeStrategySettings'
 import { ReviewerSettings } from './components/ReviewerSettings'
 import { GithubSettings } from './components/GithubSettings'
 import { KubernetesSettings } from './components/KubernetesSettings'
+import { LanguageServerSettings } from './components/LanguageServerSettings'
+import { lspOpenFiles } from './lib/lspOpen'
 import { CreativeHubSettings } from './components/CreativeHubSettings'
 import { NotificationSettings } from './components/NotificationSettings'
+import { WorkspaceFeatureSettings } from './components/WorkspaceFeatureSettings'
+import { WORKSPACE_FEATURES_DEFAULTS, type WorkspaceFeatures } from '../../core/settings/workspaceFeatures'
 import { ConfirmHost } from './components/ConfirmHost'
 import { CliMissingScreen } from './components/CliMissingScreen'
 import { CliInstallRows } from './components/CliInstallRows'
@@ -93,8 +114,11 @@ import type { ProjectUnderstanding, RecordStatus } from '../../core/understandin
 import { findRun, runDetailKey } from '../../core/orchestration/snapshot'
 import { pickRunSelection, pickRunToShow } from '../../core/run/selection'
 import { toolbarState, upsertRun } from '../../core/run/instances'
-import { findActionForEvent, formatChord, resolveBindings, type Bindings } from '../../core/keys/binding'
+import { findActionForEvent, formatChord, resolveBindings, type ActionId, type Bindings } from '../../core/keys/binding'
 import { ACTIONS } from './lib/actions'
+import { createActionRegistry, type ActionHandler } from './lib/actionRegistry'
+import { PAGE_FOCUS, keyDecision, keyFocusOf, pageChords, pageKeyAction } from './lib/keyRouting'
+import { paneKeyTarget } from './lib/paneKeys'
 import {
   MIN_CHECKING_MS,
   formatCheckedAt,
@@ -110,12 +134,14 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import * as sticky from './lib/stickyProject'
+import { useDialogFocus } from './lib/dialogFocus'
 import { dismiss, toast } from './lib/toast'
 import { spawnNotice } from './lib/spawnNotice'
 import { announceSettingsRecovery } from './lib/settingsRecoveryNotice'
-import { confirmModal, confirmModalWithChoices, isConfirmOpen } from './lib/confirm'
+import { confirmModal, confirmModalWithChoices, confirmModalWithInput, isConfirmOpen } from './lib/confirm'
+import { offerCopyInstall } from './lib/copyInstallOffer'
 import { quitConfirmBody, updateConfirmBody } from './lib/quitConfirm'
-import { toggleSidebarView, type SidebarView } from '../../core/ui/sidebar'
+import { pluginKeyOf, pluginSidebarView, sidebarStateOf, toggleSidebarView, type SidebarView } from '../../core/ui/sidebar'
 import { terminalsWithCreated } from './lib/terminalTabs'
 import * as hiddenProjects from './lib/hiddenProjects'
 import { isCancelled as isWorktreeCancelled } from './lib/worktreeErrors'
@@ -128,7 +154,6 @@ import {
   addTab,
   countLeaves,
   createGroup,
-  findNeighbor,
   firstLeaf,
   groupOfTab,
   leafOf,
@@ -140,14 +165,23 @@ import {
   splitAndMove,
   unsplit,
   type DropZone,
-  type MoveDir,
   type PaneDir,
+  type PaneLeaf,
   type PaneNode
 } from '../../core/panes/tree'
-import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parseTab, recordTab, sessionTab } from '../../core/panes/tabId'
+import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseTab, pluginTab, recordTab, sessionTab } from '../../core/panes/tabId'
+import { panelCommands, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
+import { PluginPanelTab } from './components/PluginPanelTab'
+import { usePluginRows } from './lib/pluginRows'
+import { useTheme } from './lib/theme'
 import { canStartSession, followAction, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
-import { mediaTabsUnder, placeKubeTab, placeMediaTab, placeTab } from '../../core/panes/place'
+import { mediaTabsUnder, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
+import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
+import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
+import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
+import { LayoutPresetsDialog } from './components/LayoutPresetsDialog'
+import { checkSavedTabs, keepSavedTab } from './lib/restoreLayout'
 import { mediaKindOf } from '../../core/files/media'
 import { openPath } from './lib/openPath'
 import { folderLinkAction, type FolderReveal } from './lib/folderLink'
@@ -191,11 +225,12 @@ import { holdActivationFocus } from './lib/focusHold'
 import { displayHostOf, linkDestination, normalizeUrl, previewTargetOf } from '../../core/preview/url'
 import { isWaitingOnDialog } from '../../core/preview/pick/send'
 import { PaneGrid } from './components/PaneGrid'
+import { HeldTab } from './components/HeldTab'
 import { ContextMenu, type MenuItem } from './components/ContextMenu'
 import { onFileChanges } from './lib/fileChanges'
 import type { FileChange } from '../../core/files/changeBatch'
 import { HostRuntimeNotice } from './components/HostRuntimeNotice'
-import { House, PanelLeft, Settings, X } from 'lucide-react'
+import { House, PanelLeft, Puzzle, Settings, X } from 'lucide-react'
 import { deleteKey, isMac as isMacPlatform, modKey } from './lib/platformKeys'
 import { backdropProps } from './lib/backdrop'
 import { createTouched } from './lib/touched'
@@ -322,7 +357,8 @@ function Titlebar({
   update,
   runningCount,
   onInstall,
-  runSlot
+  runSlot,
+  searchSlot
 }: {
   isMax: boolean
   update: UpdateStatus | null
@@ -333,6 +369,9 @@ function Titlebar({
   /** 타이틀바 줄에 함께 놓이는 것 — 지금은 실행 구성 툴바다. 프롭 열넷을 내려보내는 대신 슬롯으로
    *  받아, 타이틀바는 무엇이 들어오는지 모른 채 자리만 내준다 */
   runSlot?: React.ReactNode
+  /** The middle of the title bar: the palette's door (components/TitlebarSearch.tsx). A slot for the same reason as
+   *  runSlot; the first-run screens pass none, having no palette behind them. */
+  searchSlot?: React.ReactNode
 }): React.JSX.Element {
   const { t } = useI18n()
   // On macOS, window controls are handled by the OS traffic-light buttons. Drawing our own controls
@@ -380,50 +419,54 @@ function Titlebar({
         <img className="tb-logo" src={logoUrl} alt="" />
         <span className="tb-name">Astera</span>
       </div>
-      {runSlot}
-      <UpdateIndicator update={update} onInstall={onInstall} />
-      {!isMac && (
-        <div className="tb-controls" onDoubleClick={(e) => e.stopPropagation()}>
-          <button
-            className="tb-btn"
-            aria-label={t('common.minimize')}
-            title={t('common.minimize')}
-            onClick={() => window.api.win.minimize()}
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-              <line x1="1" y1="5" x2="9" y2="5" />
-            </svg>
-          </button>
-          <button
-            className="tb-btn"
-            aria-label={isMax ? t('common.restore') : t('common.maximize')}
-            title={isMax ? t('common.restore') : t('common.maximize')}
-            onClick={() => window.api.win.maximizeToggle()}
-          >
-            {isMax ? (
+      {searchSlot}
+      {/* Three columns (styles.css .titlebar): the brand, the search box in the middle, and this group at the right end */}
+      <div className="tb-end">
+        {runSlot}
+        <UpdateIndicator update={update} onInstall={onInstall} />
+        {!isMac && (
+          <div className="tb-controls" onDoubleClick={(e) => e.stopPropagation()}>
+            <button
+              className="tb-btn"
+              aria-label={t('common.minimize')}
+              title={t('common.minimize')}
+              onClick={() => window.api.win.minimize()}
+            >
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-                <rect x="1" y="2.5" width="6" height="6" />
-                <rect x="2.5" y="1" width="6" height="6" />
+                <line x1="1" y1="5" x2="9" y2="5" />
               </svg>
-            ) : (
+            </button>
+            <button
+              className="tb-btn"
+              aria-label={isMax ? t('common.restore') : t('common.maximize')}
+              title={isMax ? t('common.restore') : t('common.maximize')}
+              onClick={() => window.api.win.maximizeToggle()}
+            >
+              {isMax ? (
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
+                  <rect x="1" y="2.5" width="6" height="6" />
+                  <rect x="2.5" y="1" width="6" height="6" />
+                </svg>
+              ) : (
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
+                  <rect x="1" y="1" width="8" height="8" />
+                </svg>
+              )}
+            </button>
+            <button
+              className="tb-btn close"
+              aria-label={t('common.close')}
+              title={t('common.close')}
+              onClick={() => void closeWindow()}
+            >
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-                <rect x="1" y="1" width="8" height="8" />
+                <line x1="1" y1="1" x2="9" y2="9" />
+                <line x1="9" y1="1" x2="1" y2="9" />
               </svg>
-            )}
-          </button>
-          <button
-            className="tb-btn close"
-            aria-label={t('common.close')}
-            title={t('common.close')}
-            onClick={() => void closeWindow()}
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-              <line x1="1" y1="1" x2="9" y2="9" />
-              <line x1="9" y1="1" x2="1" y2="9" />
-            </svg>
-          </button>
-        </div>
-      )}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -502,6 +545,9 @@ function UsageChip({
  *  not one — it is mapped back to null on the way out. Same convention as TerminalFontSettings. */
 const SYSTEM_LANG = ''
 
+/** What the palette box opens with: `>` on actions, nothing on files, `%` on text in files (lib/quickOpen.ts paletteMode). */
+type PaletteStart = '>' | '' | '%'
+
 export default function App(): React.JSX.Element {
   const { t, lang, storedLang, systemLang, setLang } = useI18n()
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -516,6 +562,16 @@ export default function App(): React.JSX.Element {
   // rows over the new ones, and a tab with no row is not drawn (final review of the taken-back tabs fix, minor 1).
   const sessionsRef = useRef(sessions)
   const setSessions = useMemo(() => writeThrough(sessionsRef, setSessionsState), [])
+  /** The layout the window closed with (spec W3, lib/layoutStore.ts), read once before the first paint: the sidebar and
+   *  the bottom panel open as they were, and the tree is rebuilt from it once main has said which tabs can come back
+   *  (the sessions.list() effect below). */
+  const [savedAtStart] = useState(readLayout)
+  /** Set once that rebuild has run. Until then nothing is saved: the empty tree of the first paint must not be written
+   *  over the layout being restored. */
+  const layoutRestoredRef = useRef(false)
+  /** Restored preview and cluster object tabs (spec W3): drawn as a placeholder that reads nothing until a person
+   *  selects the tab or presses its Load button (releaseTab). A restore starts no dev server request and no kubectl. */
+  const [heldTabs, setHeldTabs] = useState<ReadonlySet<string>>(() => new Set())
   // The pane layout tree. It replaces the old single split-slot state — up to 4 panes.
   const [layout, setLayoutState] = useState<PaneNode | null>(null)
   const [activePaneId, setActivePaneIdState] = useState<string | null>(null)
@@ -527,6 +583,16 @@ export default function App(): React.JSX.Element {
   const activePaneIdRef = useRef(activePaneId)
   const setLayout = useMemo(() => writeThrough(layoutRef, setLayoutState), [])
   const setActivePaneId = useMemo(() => writeThrough(activePaneIdRef, setActivePaneIdState), [])
+  // A held tab that left the tree, by its × or any other removal, is forgotten: a cluster object's id is the same every
+  // time it is opened, and opening it again must not show it as never loaded (final review I3)
+  useEffect(() => {
+    setHeldTabs((prev) => {
+      if (prev.size === 0) return prev
+      const inTree = new Set(layout ? leaves(layout).flatMap((l) => l.tabIds) : [])
+      const next = new Set([...prev].filter((id) => inTree.has(id)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [layout])
   // The session whose tab is being dragged (for PaneGrid's drop preview)
   const [dragTabId, setDragTabId] = useState<string | null>(null)
   // Position of the tab context menu
@@ -692,6 +758,8 @@ export default function App(): React.JSX.Element {
   const notifiedUpdateRef = useRef<string | null>(null)
   // The install toast on screen, so 'manual' can replace the 'downloaded' one rather than stack on it.
   const readyToastRef = useRef<number | null>(null)
+  /** The manual-install copy offer (lib/copyInstallOffer) is made once per run, not again on a remount. */
+  const copyOfferedRef = useRef(false)
   // The update campaign. A value is present only when this app is in the target range. It is a ref
   // because the onStatus subscription — registered once at mount — has to see the latest campaign (a
   // plain state would leave the closure stale).
@@ -702,6 +770,34 @@ export default function App(): React.JSX.Element {
   const [keyOverrides, setKeyOverrides] = useState<Record<string, string[]>>({})
   const bindingsRef = useRef<Bindings>(resolveBindings({}, ACTIONS))
   bindingsRef.current = resolveBindings(keyOverrides, ACTIONS)
+  // Every UI action runs through this registry (knowledge/decisions/ADR-007): the keydown listener, the command
+  // palette, and later the actions plugins contribute. What each core action does is actionImplRef, rebuilt every
+  // render further down once everything it calls exists; an effect beside the keydown listener registers one
+  // delegate per action that reads it from there.
+  const [actionRegistry] = useState(createActionRegistry)
+  const actionImplRef = useRef<Record<ActionId, ActionHandler> | null>(null)
+  // The palette box, open on actions ('>'), on files ('') or on text in files ('%'); null when closed (CommandPalette).
+  const [paletteOpen, setPaletteOpen] = useState<{ query: PaletteStart } | null>(null)
+  /** The commands plugins contribute, as the Host last listed them (read each time the palette opens). */
+  const [pluginCommands, setPluginCommands] = useState<PanelCommand[]>([])
+  /** openPluginPanel as of the latest render, for the registry's plugin delegates (applyPluginCommands). */
+  const openPluginPanelRef = useRef<(c: PanelCommand) => void>(() => {})
+  /** Disposers of the plugin commands in the registry now, one per command. */
+  const pluginDisposersRef = useRef<Array<() => void>>([])
+  /** Where focus was before the palette opened (openPalette), given back when it closes. */
+  const paletteRestoreRef = useRef<HTMLElement | null>(null)
+  /** A piece of the workbench on its way to an agent (spec W4), shown in ContextPreview until attached or dropped. A
+   *  piece of a file (`ref.path`) is checked against the file on disk again as it is attached. */
+  const [contextPreview, setContextPreview] = useState<{
+    ref: ContextRef
+    text: string
+    masked: number
+    cut: 'start' | 'end' | null
+    stripped: number
+    dirty: boolean
+    mainOnly: boolean
+    sessions: Array<{ id: string; title: string; account: string; chat: boolean; agent: boolean }>
+  } | null>(null)
   /** 레일의 탐색기 버튼 툴팁. 사용자가 키를 바꿨으면 바꾼 키가 나와야 하므로 기본값이 아니라 해석된
    *  바인딩에서 읽는다. 그 액션의 키를 모두 지운 사용자에게는 이름만 남는다 */
   const explorerChord = bindingsRef.current['explorer.toggleMode']?.[0]
@@ -720,8 +816,8 @@ export default function App(): React.JSX.Element {
    *  so a rebind shows up here too. Undefined when the user cleared every binding for it. */
   const runSelectConfigChord = bindingsRef.current['run.selectConfig']?.[0]
   const runSelectConfigShortcut = runSelectConfigChord ? formatChord(runSelectConfigChord) : undefined
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [explorerOpen, setExplorerOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(() => savedAtStart?.panels.sidebar.open ?? true)
+  const [explorerOpen, setExplorerOpen] = useState(() => savedAtStart?.panels.sidebar.view === 'explorer')
   // 키 핸들러는 []로 한 번만 등록되어 첫 렌더의 클로저를 붙잡는다. toggleExplorer 가 렌더 값을 읽으면
   // 단축키가 늘 같은 방향으로만 계산되므로, 최신 값을 이 ref 로 읽는다(이 파일의 다른 ref 들과 같은 이유)
   const explorerOpenRef = useRef(explorerOpen)
@@ -748,6 +844,7 @@ export default function App(): React.JSX.Element {
     | 'notifications'
     | 'github'
     | 'kubernetes'
+    | 'lsp'
     | 'remote'
     | 'plugins'
     | 'extensions'
@@ -791,6 +888,33 @@ export default function App(): React.JSX.Element {
   const [workUnitTrackingEnabled, setWorkUnitTrackingEnabled] = useState(false) // the work unit tracking toggle
   const [agentBrowserEnabled, setAgentBrowserEnabled] = useState(false) // the agent browser toggle
   const [agentAppEnabled, setAgentAppEnabled] = useState(false) // the agent app workspace toggle
+  /** Which Phase 1 workspace features are on (core/settings/workspaceFeatures.ts): null until main answers, and a
+   *  surface shows only on an explicit true, so a turned off Problems tab or send button never appears for a moment. */
+  const [workspaceFeatures, setWorkspaceFeaturesState] = useState<WorkspaceFeatures | null>(null)
+  /** The one read of the switches, shared by this state and the layout restore so the two cannot disagree. A failed
+   *  read is the defaults, every feature on, as a missing settings file is. */
+  const [featuresAsked] = useState(() =>
+    window.api.settings.getWorkspaceFeatures().catch(() => ({ ...WORKSPACE_FEATURES_DEFAULTS }))
+  )
+  const workspaceFeaturesRef = useRef(workspaceFeatures)
+  const setWorkspaceFeatures = useMemo(() => writeThrough(workspaceFeaturesRef, setWorkspaceFeaturesState), [])
+  /** A switch in Settings > General: applied at once, and only that switch is put back when main cannot save it (a
+   *  second switch flipped meanwhile keeps its new value). */
+  const toggleWorkspaceFeature = (key: keyof WorkspaceFeatures, next: boolean): void => {
+    const current = workspaceFeaturesRef.current
+    if (!current) return
+    const updated = { ...current, [key]: next }
+    setWorkspaceFeatures(updated)
+    if (key === 'layoutMemory' && !next) clearLayout()
+    void window.api.settings.setWorkspaceFeatures(updated).catch((err) => {
+      setWorkspaceFeatures((f) => (f ? { ...f, [key]: !next } : f))
+      toast.error(
+        t('settings.workspace.saveFailed', {
+          detail: err instanceof Error ? err.message : String(err)
+        })
+      )
+    })
+  }
   // The mirror panes' sizes, one reporter per session however many panes show it. A size the Host
   // could not take leaves the app at its own size: nothing to tell the person.
   const [mirrorSizes] = useState(() => createSessionSizeReporters((id, size) => void window.api.workspace.size(id, size).catch(() => undefined)))
@@ -804,7 +928,7 @@ export default function App(): React.JSX.Element {
   const [firstRunAsked, setFirstRunAsked] = useState<boolean | null>(null)
   // Whether the Jobs sidebar view is showing — same convention as explorerOpen (toggleJobs mirrors
   // toggleExplorer below), just for the read-only orchestration view instead of the file tree.
-  const [jobsOpen, setJobsOpen] = useState(false)
+  const [jobsOpen, setJobsOpen] = useState(() => savedAtStart?.panels.sidebar.view === 'jobs')
   // Read by toggleJobs for the same reason explorerOpenRef exists: the keydown listener is registered
   // once with [] and closes over the first render, so a toggle that reads the render value would always
   // compute the same direction from the keyboard.
@@ -812,9 +936,15 @@ export default function App(): React.JSX.Element {
   jobsOpenRef.current = jobsOpen
   // Whether the How It Works sidebar view is showing — same convention as jobsOpen (toggleHiw mirrors
   // toggleJobs below), unlike Jobs there is no feature flag gating it off the rail.
-  const [hiwOpen, setHiwOpen] = useState(false)
+  const [hiwOpen, setHiwOpen] = useState(() => savedAtStart?.panels.sidebar.view === 'understanding')
   const hiwOpenRef = useRef(hiwOpen) // see jobsOpenRef
   hiwOpenRef.current = hiwOpen
+  /** The plugin sidebar view chosen, by its contribution key (Phase 2 remaining); shown only while its plugin offers it. */
+  const [pluginSidebar, setPluginSidebar] = useState<string | null>(() => pluginKeyOf(savedAtStart?.panels.sidebar.view ?? ''))
+  const pluginSidebarRef = useRef(pluginSidebar) // see jobsOpenRef
+  pluginSidebarRef.current = pluginSidebar
+  /** Whether the chosen plugin view's plugin offers it now: set where the plugin list is read below (final review M2). */
+  const pluginOfferedRef = useRef(false)
   // The current project's understanding, loaded by the effect near currentProject below (it cannot sit
   // here — that effect depends on currentProject, declared much later, and a dependency array is
   // evaluated during render, so it would throw a TDZ ReferenceError this early). null covers both "no
@@ -892,6 +1022,11 @@ export default function App(): React.JSX.Element {
   const [mediaNonces, setMediaNonces] = useState<Record<string, number>>({})
   /** Preview (browser) tabs. Renderer-only, like fileTabs; the page state lives in the mounted webview */
   const [browserTabs, setBrowserTabs] = useState<BrowserTab[]>([])
+  /** Plugin panel tabs (Phase 2 step 3): what each draws while held and the project its panel was opened in. The page
+   *  lives in the panel's guest, which main hosts (main/plugins/panelGuests.ts). */
+  const [pluginTabs, setPluginTabs] = useState<PluginPanelTabInfo[]>([])
+  /** Plugin tab id → retry nonce (openPluginPanel bumps it: a tab not showing its page asks main again) */
+  const [pluginNonces, setPluginNonces] = useState<Record<string, number>>({})
   const browserTabsRef = useRef(browserTabs)
   browserTabsRef.current = browserTabs
   /** Browser tab id → loading. Chip state, not tab identity */
@@ -1004,24 +1139,19 @@ export default function App(): React.JSX.Element {
   /** The id of the tab Ctrl+W may close. **Sessions are excluded** — that key must not kill a
    *  process. Files and records are both lightweight, read-only tabs that open and close freely, so
    *  both belong here. Browser tabs too — closing one closes a page, not a process. A cluster object's
-   *  tab too: closing it ends only its own watch, never anything in the cluster. */
+   *  tab too: closing it ends only its own watch, never anything in the cluster. A plugin's panel tab too: closing it ends
+   *  only its guest. */
   const closableTabIdRef = useRef<string | null>(null)
   // 탭 트리에서 파생시킨다 — activeFileId 와 같은 이유다: 따로 상태를 두면 다른 페인의 탭을
   // 누르는 순간 트리와 갈라진다
   closableTabIdRef.current =
-    activeTab?.kind === 'file' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube'
+    activeTab?.kind === 'file' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin'
       ? activeTabId
       : null
   /** The close function itself. `closeWorkbenchTab` is recreated every render and its body reads
-   *  render-time values (via closeFileTab), so a key listener registered once that called a captured
-   *  stale closure would act on outdated tabs — same place, same reason as selectWorkbenchTabRef. */
+   *  render-time values (via closeFileTab), so a subscription registered once (an agent tab closing when its
+   *  session ends) that called a captured stale closure would act on outdated tabs. */
   const closeWorkbenchTabRef = useRef<(tabId: string) => void>(() => {})
-  // The run shortcuts (Task 9). Same reason as the two refs above: the keydown effect is registered
-  // once with no dependencies, so it would otherwise close over the first render's runStart/runStop/
-  // selectedRunId. Assigned once those exist, further down.
-  const runStartRef = useRef<() => void>(() => {})
-  const runStopSelectionRef = useRef<() => void>(() => {})
-  const runRerunSelectedRef = useRef<() => void>(() => {})
   const fileBuffersRef = useRef(fileBuffers) // keeps the external-change handler from going stale
   fileBuffersRef.current = fileBuffers
   // 파일별 에디터 상태 캐시. FileEditor보다 오래 살아야 하므로 여기서 소유한다 (editorStateCache.ts의 주석)
@@ -1094,8 +1224,6 @@ export default function App(): React.JSX.Element {
       })
       .catch(() => {})
   }, [])
-  const cliRef = useRef(cli)
-  cliRef.current = cli
   // The install button on the toast is pressed later — it has to see the real number of running sessions at that moment
   const runningCountRef = useRef(0)
 
@@ -1187,6 +1315,8 @@ export default function App(): React.JSX.Element {
     // Both session dialogs seed their kind from this, so it has to be loaded before either can open —
     // it cannot wait for the settings modal.
     void window.api.settings.getDefaultSessionKind().then(setDefaultSessionKind)
+    // The workspace feature switches decide what the bottom panel and the run views draw
+    void featuresAsked.then(setWorkspaceFeatures)
     // Read here with the rest: the modal below is drawn from it, and it must not flash in front of
     // someone who has used the app for months while an answer is in flight.
     void window.api.settings
@@ -1219,29 +1349,112 @@ export default function App(): React.JSX.Element {
         })
         .catch(() => {})
     }
-    // Re-adopts sessions that are still running after a renderer reload as tabs (scrollback is lost, by design)
-    void window.api.sessions.list().then((all) => {
-      // An agent's session that ended closed its tab (core/sessions/agentTab.ts): a reload does not bring it back. One the
-      // app lost sight of is left out too: if the Host still runs it, its hand-back places a tab again (session:created)
-      const list = all.filter((s) => !closesWhenEnded(s, { afterLostSight: true }))
-      setSessions(list)
-      for (const s of list) if (s.status === 'running') { seedSchedState(s.id); seedRollState(s.id) }
-      if (list.length === 0) return
-      // Every session belongs to exactly one group (invariant 1) — all re-adopted sessions go into the
-      // first group, and a running session (or the first one, if none) becomes the active tab
-      const g = createGroup(sessionTab(list[0].id))
-      let root: PaneNode = g
-      for (const s of list.slice(1)) root = addTab(root, g.id, sessionTab(s.id))
-      const wanted = (list.find((s) => s.status === 'running') ?? list[0]).id
-      const act = activateTab(root, sessionTab(wanted))
-      if (!act) return
-      // This tree is built from scratch, so the mirror tabs a workspace.list that answered first has
-      // already placed go back in (fix round 1: they were wiped). setLayout moves the ref at once, so a
-      // list that answers after this, before the render, builds on this tree.
-      const withMirrors = placeAppTabs(act.root, openSessionIds(mirrorsRef.current), act.paneId)
-      setLayout(withMirrors)
-      setActivePaneId(act.paneId)
-    })
+    // Re-adopts sessions that are still running after a renderer reload or a restart as tabs (scrollback is lost, by
+    // design), in the layout the window closed with (spec W3): what main says can come back is put back where it was,
+    // and nothing is started, opened anew or loaded to get there.
+    //
+    // First the Host hands its sessions back (sessions.list's note in main): a session it still runs then keeps its
+    // saved place, and main's project guard, which the file checks go through, counts that session's folder. Then the
+    // saved tabs are checked, and the list is asked last, so it is as fresh as the moment it is applied; whatever
+    // reached the window meanwhile (a session, a file the person opened, an agent's preview) is merged in, never
+    // replaced (final review C1, I1). StrictMode runs this effect twice in development: only the one still mounted
+    // applies (restoreLive).
+    //
+    // With layout memory off (Settings > General) nothing saved comes back and a record still in storage goes; the
+    // switch is asked beside the take back, so it adds no wait, and a failed read is the default, on. Turned off while the
+    // restore waited (Settings can open before the Host has handed its sessions back), nothing comes back either.
+    let restoreLive = true
+    void window.api.sessions
+      .list({ afterTakeBack: true })
+      .catch((): SessionInfo[] => [])
+      .then(() => featuresAsked)
+      .then(async (features) => {
+        if (!features.layoutMemory) clearLayout()
+        const saved = features.layoutMemory ? savedAtStart : null
+        return { saved, checked: await checkSavedTabs(saved) }
+      })
+      .then(({ saved, checked }) =>
+        window.api.sessions
+          .list()
+          // No list: the rest of the layout still comes back, and the sessions arrive as session:created
+          .catch((): SessionInfo[] => [])
+          .then((all) => ({ saved, checked, all }))
+      )
+      .then(({ saved: savedThen, checked, all }) => {
+        if (!restoreLive) return
+        layoutRestoredRef.current = true
+        const saved = workspaceFeaturesRef.current?.layoutMemory === false ? null : savedThen
+        // A record left in storage while layout memory is off (a hand-edited settings file) opened the panels its way
+        // at first paint; they go back to the start, as the tree does
+        if (savedAtStart && !saved) {
+          applyPanels(presetPanels('default'))
+          setKubeHeld(false)
+        }
+        // An agent's session that ended closed its tab (core/sessions/agentTab.ts): a reload does not bring it back. One the
+        // app lost sight of is left out too: if the Host still runs it, its hand-back places a tab again (session:created)
+        const list = all.filter((s) => !closesWhenEnded(s, { afterLostSight: true }))
+        // A row that arrived after the list was taken (session:created) stays
+        const listed = new Set(list.map((s) => s.id))
+        const arrived = sessionsRef.current.filter((s) => !listed.has(s.id))
+        setSessions([...list, ...arrived])
+        for (const s of list) if (s.status === 'running') { seedSchedState(s.id); seedRollState(s.id) }
+        const keep = keepSavedTab(saved, checked, new Set([...listed, ...arrived.map((s) => s.id)]))
+        const restored = restoreTree(saved?.tree ?? null, saved?.active ?? -1, keep)
+        let root: PaneNode | null = restored?.root ?? null
+        let paneId: string | null = restored?.activePaneId ?? null
+        if (root && saved) {
+          // Each kept tab's row, from what the layout saved beside its id; a row the window already has (a file the person
+          // opened while the restore waited) is not added twice
+          const kept = leaves(root).flatMap((l) => l.tabIds)
+          const held: string[] = []
+          for (const id of kept) {
+            const kind = parseTab(id)?.kind
+            const file = kind === 'file' ? saved.tabs.files[id] : undefined
+            if (file && !fileTabsRef.current.some((t) => t.id === id)) loadFileTab(id, file.path, file.projectRoot)
+            if (kind === 'browser' || kind === 'kube' || kind === 'plugin') held.push(id)
+          }
+          const records = kept.flatMap((id) => (saved.tabs.records[id] ? [{ id, ...saved.tabs.records[id] }] : []))
+          const browsers = kept.flatMap((id) => (saved.tabs.browsers[id] ? [{ id, ...saved.tabs.browsers[id] }] : []))
+          if (records.length > 0) setRecordTabs((prev) => [...prev, ...records.filter((r) => !prev.some((x) => x.id === r.id))])
+          if (browsers.length > 0) setBrowserTabs((prev) => [...prev, ...browsers.filter((b) => !prev.some((x) => x.id === b.id))])
+          const plugins = kept.flatMap((id) => {
+            const ids = parsePluginTab(id.slice('plugin:'.length))
+            const info = saved.tabs.plugins[id]
+            return ids && info ? [{ id, ...ids, ...info }] : []
+          })
+          if (plugins.length > 0) setPluginTabs((prev) => [...prev, ...plugins.filter((p) => !prev.some((x) => x.id === p.id))])
+          if (held.length > 0) setHeldTabs(new Set(held))
+        }
+        const named = new Set(root ? leaves(root).flatMap((l) => l.tabIds) : [])
+        const unnamed = list.filter((s) => !named.has(sessionTab(s.id)))
+        if (root) {
+          // A session the layout did not name (started while the window was closed) joins the first group, behind the
+          // tab that group had on top
+          const first = firstLeaf(root)
+          for (const s of unnamed) root = addTab(root, first.id, sessionTab(s.id))
+          root = activateTab(root, first.activeTabId)?.root ?? root
+        } else if (unnamed.length > 0) {
+          // Nothing saved came back: every session goes into one group, as it always did, and a running session (or the
+          // first one, if none) becomes the active tab
+          const g = createGroup(sessionTab(unnamed[0].id))
+          root = g
+          for (const s of unnamed.slice(1)) root = addTab(root, g.id, sessionTab(s.id))
+          const wanted = (unnamed.find((s) => s.status === 'running') ?? unnamed[0]).id
+          const act = activateTab(root, sessionTab(wanted))
+          if (!act) return
+          root = act.root
+          paneId = act.paneId
+        }
+        // Nothing to restore: the window keeps whatever it already shows
+        if (!root || !paneId) return
+        // This tree is built from scratch, so what the window drew while the restore waited goes back in behind the first
+        // group's tab, a mirror tab beside its session (mergeTabs), and so do the mirror tabs a workspace.list that
+        // answered first has already placed (fix round 1: they were wiped). setLayout moves the ref at once, so a list that answers after this, before the
+        // render, builds on this tree.
+        const withMirrors = placeAppTabs(mergeTabs(root, layoutRef.current), openSessionIds(mirrorsRef.current), paneId)
+        setLayout(withMirrors)
+        setActivePaneId(paneId)
+      })
     const offAccounts = window.api.on('accounts:changed', (p) => setAccounts(p.accounts))
     const offGhosts = window.api.on('accounts:ghostsChanged', (p) => setGhostAccounts(p.accounts))
     // Clicking a desktop notification raises the window in main and lands here to activate that
@@ -1321,6 +1534,25 @@ export default function App(): React.JSX.Element {
         setCampaign(c)
       })
       .catch(() => {})
+    // Running from the manual install's copy in the update cache: said once per run, with the move to /Applications.
+    if (!copyOfferedRef.current) {
+      copyOfferedRef.current = true
+      void offerCopyInstall({
+        copyLocation: () => window.api.update.copyLocation(),
+        installCopy: () => window.api.update.installCopy(),
+        confirm: () =>
+          confirmModal({
+            title: tRef.current('update.copy.move'),
+            body: tRef.current('update.copy.confirmBody'),
+            confirmLabel: tRef.current('update.copy.confirm')
+          }),
+        quit: () => window.api.app.quit(),
+        t: (key, params) => tRef.current(key, params),
+        info: (message, options) => toast.info(message, options),
+        error: (message) => void toast.error(message),
+        dismiss
+      })
+    }
     const offUpdate = window.api.update.onStatus((s) => {
       setUpdate({ ...s, checkedAt: isCheckResult(s.state) ? Date.now() : null })
       // There are two notification points:
@@ -1353,6 +1585,7 @@ export default function App(): React.JSX.Element {
       })
     })
     return () => {
+      restoreLive = false
       offAccounts()
       offGhosts()
       offNotifyActivate()
@@ -1452,203 +1685,117 @@ export default function App(): React.JSX.Element {
       cancelled = true
     }
   }, [showSettings])
+  // Settings keeps the keyboard while it is open (test matrix T17, a plugin installed by keys alone): the focus goes to
+  // the section shown, Tab goes round inside it, Escape closes it, and closing gives the focus back (lib/dialogFocus.ts)
+  const settingsRef = useRef<HTMLDivElement | null>(null)
+  useDialogFocus(settingsRef, showSettings, {
+    first: (dialog) => dialog.querySelector<HTMLElement>('.settings-nav-item.active'),
+    onClose: () => setShowSettings(false)
+  })
 
-  // Keyboard session tab switching: a global capture listener, so it works regardless of where focus
-  // is. Being in the capture phase, it catches keys before xterm and blocks the residual sequence with
-  // preventDefault plus stopPropagation. Ctrl+PageUp/Down cycles tabs within the active group, while
-  // Ctrl+Shift+arrow moves focus to a neighbouring group. Both wrap around.
-  // Switching only changes activeSessionId (or activeFileId); focusing the newly active terminal is
-  // done by TerminalView's active effect.
+  // The global shortcuts: one capture listener on the window, so a key works wherever focus is and is caught before
+  // xterm sees it (preventDefault plus stopPropagation keep the residual sequence out of the terminal). It decides
+  // only whether the key is the app's: not while a modal is open, not when the focused terminal or text field keeps
+  // it (keyRouting.ts), and not when the action cannot run, unless that action keeps its key anyway
+  // (ActionSpec.swallowsWhenBlocked). What an action does is its handler in the action registry (ADR-007).
+  // Matching is on e.code, so it is unaffected by IME state or Shift, and a key rebound in settings arrives here too.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      // The bindings come from the registry. Keys the user changed in settings arrive here too, so no
-      // key is hardcoded in a condition. Matching is on e.code, so it is unaffected by IME state or Shift.
       const action = findActionForEvent(bindingsRef.current, e, ACTIONS)
       if (!action) return
       if (modalOpenRef.current || isConfirmOpen()) return
-      const focusEl = document.activeElement as HTMLElement | null
-      const inXterm = !!focusEl?.closest('.xterm')
-      // The conversation view's composer is a real <textarea>, so the `editable` guard below caught it
-      // and every app shortcut with that guard died the moment a person clicked into it — Ctrl+Shift+E,
-      // Ctrl+Tab, Ctrl+Shift+arrow. The guard predates this view: its exceptions name xterm and
-      // CodeMirror, the two text surfaces that existed when it was written.
-      //
-      // The composer is the third, and it plays the part xterm plays in the other view — the place you
-      // sit while working, not a form field. So it takes the same deal xterm already took: app
-      // navigation wins over the field's own editing (Ctrl+Shift+arrow selects by word in a textarea;
-      // the terminal gave that up for pane focus long ago, and a message box is no more precious).
-      const inConversation = !!focusEl?.closest('[data-slot="conversation-pane"]')
-      const editable =
-        !!focusEl &&
-        (focusEl.tagName === 'INPUT' ||
-          focusEl.tagName === 'TEXTAREA' ||
-          focusEl.tagName === 'SELECT' ||
-          focusEl.isContentEditable)
-      // Each action has its own rule about yielding to the terminal — the registry holds it (so it follows a rebind)
-      if (inXterm && ACTIONS.find((a) => a.id === action)?.yieldsToTerminal) return
-
-      // Toggling explorer mode. The exceptions are xterm and CodeMirror. Both are text areas the app
-      // owns and neither has this feature inside it, so the mode toggle wins. CM6 sets
-      // contenteditable=true on .cm-content for an editable file, so without this exception the toggle
-      // would be blocked entirely while the editor has focus.
-      if (action === 'explorer.toggleMode') {
-        if (editable && !inConversation && !focusEl?.closest('.xterm, .cm-editor')) return
-        e.preventDefault()
-        e.stopPropagation()
-        if (e.repeat) return
-        toggleExplorer()
-        return
-      }
-      // The two sidebar views the rail can open. Pressed again they close, which is what the rail
-      // button does — so the key is the button, not a second way in.
-      //
-      // Not blocked while a text field has focus, unlike the tab-cycling actions below: the default
-      // chords are Ctrl+Shift+J/H, which no input of ours uses, and switching sidebars while reading a
-      // file is exactly when it is wanted.
-      //
-      // Both toggles are recreated on every render and this listener holds the first one, but their
-      // bodies are all refs and setters, so a stale closure still acts on the latest state — the same
-      // convention toggleExplorer and closeFileTab already rely on.
-      if (action === 'sidebar.home' || action === 'sidebar.jobs' || action === 'sidebar.howItWorks') {
-        e.preventDefault()
-        e.stopPropagation()
-        if (e.repeat) return // holding the key would flap the sidebar
-        if (action === 'sidebar.home') toggleSessions()
-        else if (action === 'sidebar.jobs') toggleJobs()
-        else toggleHiw()
-        return
-      }
-      // Closing a file tab, same as closing a browser tab. When dirty, closeFileTab raises a
-      // confirmation modal. The condition is that the active tab is one Ctrl+W may close — a file or a
-      // How It Works record. Both are opened and closed freely to read something; a session is not, and
-      // closing one kills a process, so it is left out (the tab strip's × still closes all three).
-      // A tab lives in a pane now, so whether the explorer sidebar is showing says nothing about it.
-      // It is still not intercepted while xterm has focus — in a terminal, Ctrl+W deletes the previous
-      // word, which is needed while typing to Claude (see yieldsToTerminal above).
-      if (action === 'explorer.closeFileTab') {
-        const id = closableTabIdRef.current
-        if (!id) return // nothing closable is open — unlike a browser, this does not close the window
-        e.preventDefault()
-        e.stopPropagation()
-        if (e.repeat) return // stops tabs closing in a chain while the key is held
-        // Through the shared closer rather than closeFileTab, so a file still gets its dirty-file
-        // confirmation and a record tab takes its own branch (which also clears the remembered scope).
-        closeWorkbenchTabRef.current(id)
-        return
-      }
-      // 마크다운 프리뷰 모드 순환. 활성 탭이 .md 일 때만 의미가 있다. 툴바 버튼은 모드를 직접
-      // 지정하고 이 키만 순환한다 — 두 진입점의 역할이 다르다.
-      // CM6 안에서도 동작해야 한다(explorer.toggleMode 와 같은 예외): 편집하다가 결과를 보려고
-      // 누르는 키인데 에디터에 포커스가 있을 때 막히면 쓸 수 없다
-      if (action === 'explorer.cyclePreview') {
-        const id = activeFileIdRef.current
-        if (!id) return
-        const tab = fileTabsRef.current.find((tb) => tb.id === id)
-        if (!tab || !isMarkdownPath(tab.path)) return
-        e.preventDefault()
-        e.stopPropagation()
-        if (e.repeat) return
-        const cur = mdModesRef.current[id] ?? defaultMdMode()
-        setMdMode(id, cycleViewMode(cur))
-        return
-      }
-      // The run shortcuts. Unlike most branches here there is no `editable` guard: these are F-key
-      // combinations that no text field claims, and running the project from inside the terminal is
-      // the case they exist for.
-      if (action === 'run.run' || action === 'run.stop' || action === 'run.rerun' || action === 'run.selectConfig') {
-        e.preventDefault()
-        e.stopPropagation()
-        if (e.repeat) return
-        if (action === 'run.selectConfig') {
-          // The toolbar (and its menu) is only rendered for an open project. Forcing the menu open
-          // with none open would arm it to spring open by itself the next time a project is opened,
-          // since RunConfigMenu is controlled and mounts already open.
-          if (!currentProjectRef.current) return
-          setRunMenuOpen((v) => !v)
-        } else if (action === 'run.run') runStartRef.current()
-        else if (action === 'run.stop') runStopSelectionRef.current()
-        else runRerunSelectedRef.current()
-        return
-      }
-      // Pane splitting — by default Ctrl+\ to the right, Ctrl+Shift+\ below. The same place VS Code
-      // puts them. Neither the Claude Code nor the Codex TUI uses Ctrl+\, so terminal input is unaffected.
-      if (action === 'pane.splitRight' || action === 'pane.splitDown') {
-        e.preventDefault()
-        e.stopPropagation()
-        if (e.repeat) return
-        const cur = layoutRef.current
-        const dir: PaneDir = action === 'pane.splitDown' ? 'col' : 'row'
-        if (cur && countLeaves(cur) >= MAX_PANES) {
-          toast.info(tRef.current('session.pane.maxReached'))
-          return
-        }
-        // With 2 or more tabs in the active group, the active tab moves into a new group — whichever
-        // kind it is. A file on one side and a session on the other is the arrangement this keyboard
-        // path exists for, so the tab id goes to the tree unread.
-        const target =
-          cur && ((activePaneIdRef.current && leafOf(cur, activePaneIdRef.current)) || firstLeaf(cur))
-        if (target && target.tabIds.length >= 2) {
-          splitActiveRef.current(dir, false, target.activeTabId)
-          return
-        }
-        // With only one tab, splitting would change nothing, so a new session is created first —
-        // cancelling leaves the layout untouched. pendingSplitRef is set only when the dialog actually
-        // opens: if it does not, no cleanup path runs, the value lingers, and some later unrelated
-        // session picks it up and splits unexpectedly.
-        if (cliRef.current?.claude.ok === true || cliRef.current?.codex.ok === true) {
-          pendingSplitRef.current = dir
-          setShowNew(true)
-        }
-        return
-      }
-      // The remaining actions are tab cycling (sessionTab.*) and moving focus to a neighbouring pane (pane.focus*).
-      const focusMove = action.startsWith('pane.focus')
-      const delta = action === 'sessionTab.prev' || action === 'pane.focusLeft' || action === 'pane.focusUp' ? -1 : 1
-      const vertical = action === 'pane.focusUp' || action === 'pane.focusDown'
-      // Ignored while a normal input field — not a terminal — has focus (preserves its own Ctrl+Shift+arrow selection).
-      // Tab cycling is the exception inside our own editor: the tab bar is reachable from the terminal
-      // but would otherwise be unreachable from the editor, which is where you sit while reading a file.
-      // The exception is scoped to .cm-editor rather than to every input, so a rebind onto an arrow chord
-      // still leaves a settings field's own selection alone. Same shape as explorer.toggleMode's exception.
-      const tabCycle = action === 'sessionTab.prev' || action === 'sessionTab.next'
-      if (editable && !inXterm && !inConversation && !(tabCycle && focusEl?.closest('.cm-editor'))) return
-      // With Shift, move focus to a neighbouring group; otherwise cycle tabs within the
-      // active group. Global session cycling is gone: sessions are scattered across groups, so there is
-      // no such thing as a "global order". To reach a session in another group, move groups with
-      // Ctrl+Shift+arrow and pick the tab with Ctrl+PageUp/Down (the same division of labour as
-      // IntelliJ's Goto Next Splitter plus Select Next Tab).
-      const cur = layoutRef.current
-      const curPane = activePaneIdRef.current
-      if (focusMove && cur && curPane && countLeaves(cur) >= 2) {
-        const dir: MoveDir = vertical ? (delta < 0 ? 'up' : 'down') : delta < 0 ? 'left' : 'right'
-        const next = findNeighbor(cur, curPane, dir)
-        // With no neighbour, do nothing and let it flow through to the terminal — putting
-        // preventDefault before the next check would swallow a key like Ctrl+Shift+↓ with no neighbour
-        // before it ever reached the terminal
-        if (!next) return
-        e.preventDefault()
-        e.stopPropagation()
-        if (e.repeat) return
-        setActivePaneId(next)
-        return
-      }
-      if (vertical) return // unsplit, there is no cycling up or down
-      // Unsplit, there is only one group, so this effectively cycles every session — the same as it always felt
-      const group = cur && ((curPane && leafOf(cur, curPane)) || firstLeaf(cur))
-      if (!group || group.tabIds.length < 2) return
-      const i = group.tabIds.indexOf(group.activeTabId)
-      if (i < 0) return
+      const spec = ACTIONS.find((a) => a.id === action)
+      if (!spec) return
+      // pass: focus keeps the key, or the action has nothing to do and lets the key go on (Ctrl+Shift+arrow with no
+      // pane that way reaches the terminal). swallow: blocked, but the action keeps its key. See keyRouting.ts.
+      const decision = keyDecision(spec, keyFocusOf(document.activeElement), actionRegistry.state(action).ok)
+      if (decision === 'pass') return
       e.preventDefault()
       e.stopPropagation()
-      if (e.repeat) return
-      const n = group.tabIds.length
-      // 종류를 가리지 않고 그 페인의 탭 줄에 그려진 순서대로 돈다 — 파일 탭과 세션 탭 사이에 경계가
-      // 없다. 클릭과 같은 경로(selectWorkbenchTab)를 타야 세션 탭을 지날 때 활성 세션도 함께 맞춰진다
-      selectWorkbenchTabRef.current(group.tabIds[(i + delta + n) % n])
+      if (e.repeat) return // holding the key would flap a sidebar or close tabs in a chain
+      if (decision === 'run') actionRegistry.run(action)
     }
     window.addEventListener('keydown', onKey, true) // capture
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
+  }, [actionRegistry])
+
+  // One delegate per action under the 'core' owner, registered once. Each reads this render's handler from
+  // actionImplRef, so it acts on the latest state without registering again.
+  useEffect(() => {
+    const disposers = ACTIONS.map((a) =>
+      actionRegistry.register('core', a.id, {
+        blockedBy: () => (actionImplRef.current ? (actionImplRef.current[a.id].blockedBy?.() ?? null) : 'action.blocked.noHandler'),
+        run: () => actionImplRef.current?.[a.id].run()
+      })
+    )
+    return () => disposers.forEach((dispose) => dispose())
+  }, [actionRegistry])
+
+  // A key pressed in a page shown in a <webview> never reaches this document: a plugin panel's or a browser tab's page is
+  // another renderer (test matrix T17, finding A1 and its browser follow-up). Main sees its real key presses first and
+  // keeps from the page the keys this says are the app's right now, the ones the listener above would run or keep with the
+  // focus in a text field; told again after each render, when they differ, so a key the app would pass on stays the
+  // page's. A press of one comes back here and runs as from a field.
+  // After the delegates above are registered, so the first list knows what can run. A confirm dialog renders nothing
+  // here, so it is asked at the press only: kept in the list it could outlast the dialog.
+  const pageKeysSent = useRef('')
+  useEffect(() => {
+    const chords = modalOpenRef.current ? [] : pageChords(bindingsRef.current, ACTIONS, (id) => actionRegistry.state(id).ok)
+    const text = JSON.stringify(chords)
+    if (text === pageKeysSent.current) return
+    pageKeysSent.current = text
+    window.api.keys.forPages(chords)
+  })
+  useEffect(
+    () =>
+      window.api.on('keys:fromPage', (chord) => {
+        if (modalOpenRef.current || isConfirmOpen()) return
+        const spec = pageKeyAction(bindingsRef.current, chord, ACTIONS)
+        if (spec && keyDecision(spec, PAGE_FOCUS, actionRegistry.state(spec.id).ok) === 'run') actionRegistry.run(spec.id)
+      }),
+    [actionRegistry]
+  )
+
+  // The Host's plugin list, kept current (Phase 2 remaining): the themes, sidebar views and status items plugins offer
+  const pluginRows = usePluginRows()
+  const { setPluginThemes } = useTheme()
+  useEffect(() => {
+    setPluginThemes(pluginRows === null ? null : pluginThemesOf(pluginRows))
+  }, [pluginRows, setPluginThemes])
+
+  /** Puts the plugin commands the Host listed in the registry, under their plugin as owner and their contribution key as
+   *  id (ADR-007, ADR-008), in place of the last list's: a plugin turned off or removed loses its commands. Registered
+   *  before the state that draws their rows, so a row never reads the registry ahead of its handler (screen check: an
+   *  effect registered them after that render, and every plugin row stayed blocked). */
+  const applyPluginCommands = (cmds: PanelCommand[]): void => {
+    for (const dispose of pluginDisposersRef.current) dispose()
+    pluginDisposersRef.current = cmds.map((c) =>
+      actionRegistry.register(c.pluginId, c.key, { run: () => openPluginPanelRef.current(c) })
+    )
+    setPluginCommands(cmds)
+  }
+
+  // The commands plugins contribute, read each time the palette opens (Phase 2 step 3): the Host's plugin list has no
+  // change event, and the palette is where they are offered. An answer that arrives after the palette closed or opened
+  // again is dropped. A list that cannot be read (the Host stopped, or did not answer) takes the commands down with it:
+  // none of them could open its panel then (final review M3; spec E1, a Host that ends leaves no command behind).
+  useEffect(() => {
+    if (paletteOpen === null) return
+    let current = true
+    void window.api.plugins
+      .list()
+      .then((r) => {
+        if (current) applyPluginCommands(r.ok ? panelCommands(pluginRowsOf(r.body)) : [])
+      })
+      .catch(() => {
+        if (current) applyPluginCommands([])
+      })
+    return () => {
+      current = false
+    }
+    // applyPluginCommands reads only refs, the registry and a state setter, all stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paletteOpen])
 
   useEffect(() => {
     // Rolling: swap the session in place in the same tab, plus the progress banner state
@@ -1961,13 +2108,19 @@ export default function App(): React.JSX.Element {
     }
     const root = currentProjectRef.current
     if (!root) return // 트리가 없는 상태에서는 파일을 열 수 없다 — 열 수단 자체가 트리다
-    const title = path.split(/[\\/]/).pop() || path
-    setFileTabs((prev) => [...prev, { id, path, title, projectRoot: root }])
+    loadFileTab(id, path, root, at)
     // 파일 탭도 세션 탭과 같은 트리에 들어간다 — 활성 페인의 새 탭으로 열린다. 세션을 놓을 때와 같은
     // 함수를 쓰므로 배치 규칙이 한 벌뿐이다. StrictMode 대비로 setLayout 콜백 밖에서 계산한다
     const placed = placeTab(layoutRef.current, id, { activePaneId: activePaneIdRef.current })
     setLayout(placed.root)
     if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+
+  /** A file tab's row and buffer, read from disk, without placing it: openFile places the tab it opens, and the layout
+   *  restore (spec W3) has placed its tabs already. */
+  const loadFileTab = (id: string, path: string, projectRoot: string, at?: { line: number; col?: number }): void => {
+    const title = path.split(/[\\/]/).pop() || path
+    setFileTabs((prev) => [...prev, { id, path, title, projectRoot }])
     setFileBuffers((prev) => ({ ...prev, [id]: { content: '', savedContent: '', eol: '\n', readOnly: false, loading: true, error: null, conflict: false } }))
     // mdModes 를 여기서 바로 채운다 — fileBuffers 와 같은 자리(탭이 생기는 시점). 그렇지 않으면
     // 이 탭의 모드는 사용자가 그 탭에서 직접 모드를 바꾸기 전까지 mdModes 에 아예 없고, 렌더가
@@ -2002,13 +2155,34 @@ export default function App(): React.JSX.Element {
   }
 
   /** Opens a cluster object in its read-only editor tab, or focuses the tab already showing it (placeKubeTab; kube
-   *  cluster view spec 4.6). The tab id is the whole record, so nothing else is kept, and like every non-session tab
-   *  it is not restored after a restart. */
+   *  cluster view spec 4.6). The tab id is the whole record, so nothing else is kept; the layout restore brings it back
+   *  held (spec W3), and opening the object is the person asking for it, so a held tab of it loads. */
   const openKubeObject = (ref: ObjectRef): void => {
+    releaseTab(kubeTab(ref))
     const placed = placeKubeTab(layoutRef.current, ref, { activePaneId: activePaneIdRef.current })
     setLayout(placed.root)
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
+
+  /** Opens a plugin's panel in its tab, or focuses the tab already showing it (placePluginTab; Phase 2 step 3). The
+   *  tab keeps the project open now: its page may ask which project it was opened in (main/plugins/panelGuests.ts).
+   *  Running the command is the person asking for it, so a held tab of it loads, a tab that says why its panel is not
+   *  shown asks again, and an open tab's record takes the panel's title now and, when it had none, this project
+   *  (final review I1, M4). */
+  const openPluginPanel = (c: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }): void => {
+    const id = pluginTab(c.pluginId, c.panelId)
+    releaseTab(id)
+    setPluginTabs((prev) =>
+      prev.some((x) => x.id === id)
+        ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: x.projectRoot || (currentProject ?? '') } : x))
+        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: currentProject ?? '' }]
+    )
+    setPluginNonces((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
+    const placed = placePluginTab(layoutRef.current, c.pluginId, c.panelId, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  openPluginPanelRef.current = openPluginPanel
 
   /** A resolved path link (a console, a terminal, a SendUserFile row): media goes to the viewer, any
    *  other file to an ordinary file tab at the line the output named. */
@@ -2068,6 +2242,8 @@ export default function App(): React.JSX.Element {
       () => {
         setFileBuffers((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], savedContent: buf.content, conflict: false } } : prev))
         onFileSavedRef.current(tab.path)
+        void window.api.lsp.saved([tab.path]).catch(() => {})
+        setProblemsAsk((n) => n + 1)
         return true
       },
       (err) => {
@@ -2147,7 +2323,17 @@ export default function App(): React.JSX.Element {
     place(layoutRef.current, ref.key)
   }
 
+  /** A held tab (heldTabs) starts reading: a person selected it or pressed its Load button. */
+  const releaseTab = (tabId: string): void =>
+    setHeldTabs((prev) => {
+      if (!prev.has(tabId)) return prev
+      const next = new Set(prev)
+      next.delete(tabId)
+      return next
+    })
+
   const selectWorkbenchTab = (tabId: string): void => {
+    releaseTab(tabId)
     const cur = layoutRef.current
     if (!cur) return
     const act = activateTab(cur, tabId)
@@ -2221,6 +2407,13 @@ export default function App(): React.JSX.Element {
       // does (newlyOpened reads a transition, not a presence). Its picture goes (second pass R2-2): a frame still
       // coming brings the next one.
       mirrorFrames.drop([ref.id])
+      dropTabFromTree(tabId)
+      return
+    }
+    if (ref.kind === 'plugin') {
+      // A page in its guest, not a process: dropping the tab unmounts its webview, which ends the guest (ADR-008 §6)
+      setPluginTabs((prev) => prev.filter((x) => x.id !== tabId))
+      setPluginNonces(({ [tabId]: _n, ...rest }) => rest)
       dropTabFromTree(tabId)
       return
     }
@@ -2331,6 +2524,10 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     const onChange = (c: FileChange): void => {
       if (c.kind === 'add' || c.kind === 'change' || c.kind === 'unlink') invalidateImageCache(c.path)
+      // The language servers read the file from disk again, or hear it changed or went, open in a tab or not (Phase 3
+      // Part 3; final review I3: pyright watches nothing itself)
+      if (c.kind === 'add' || c.kind === 'change') void window.api.lsp.saved([c.path]).catch(() => {})
+      else if (c.kind === 'unlink') void window.api.lsp.saved([], [c.path]).catch(() => {})
       const id = `file:${c.path}`
       const buf = fileBuffersRef.current[id]
       if (!buf) return
@@ -2434,7 +2631,9 @@ export default function App(): React.JSX.Element {
         open: sidebarOpenRef.current,
         explorer: explorerOpenRef.current,
         jobs: jobsOpenRef.current,
-        understanding: hiwOpenRef.current
+        understanding: hiwOpenRef.current,
+        plugin: pluginSidebarRef.current,
+        pluginOffered: pluginOfferedRef.current
       },
       view
     )
@@ -2442,6 +2641,7 @@ export default function App(): React.JSX.Element {
     setExplorerOpen(next.explorer)
     setJobsOpen(next.jobs)
     setHiwOpen(next.understanding)
+    setPluginSidebar(next.plugin ?? null)
   }
   /** Shows the explorer whatever the sidebar showed: a folder link's reveal needs it open, never toggled shut. */
   const showExplorer = (): void => {
@@ -2449,6 +2649,7 @@ export default function App(): React.JSX.Element {
     setExplorerOpen(true)
     setJobsOpen(false)
     setHiwOpen(false)
+    setPluginSidebar(null)
   }
   /** Shows the Jobs view whatever the sidebar showed: a finding's Job or Run opens there, never toggled shut. */
   const showJobs = (): void => {
@@ -2456,6 +2657,7 @@ export default function App(): React.JSX.Element {
     setExplorerOpen(false)
     setJobsOpen(true)
     setHiwOpen(false)
+    setPluginSidebar(null)
   }
   const toggleSessions = (): void => toggleSidebar('sessions')
   const toggleExplorer = (): void => toggleSidebar('explorer')
@@ -2511,9 +2713,6 @@ export default function App(): React.JSX.Element {
     setLayout(res.root)
     setActivePaneId(res.paneId)
   }
-  // A ref so onKey (useEffect([])) can call the latest splitActive without a stale closure
-  const splitActiveRef = useRef(splitActive)
-  splitActiveRef.current = splitActive
 
   /** A drop aimed at a specific group's body (coming from PaneGrid). The tab id arrives as it is and goes
    *  straight to the tree, so which kind it is does not matter here.
@@ -2673,7 +2872,7 @@ export default function App(): React.JSX.Element {
 
   // Project Run/Stop: run configurations, the active run, the list of all active runs, and whether the panel is open
   const [runConfigs, setRunConfigs] = useState<RunConfig[]>([])
-  // Read by the run:status subscription, which is registered once — same reason as runStartRef
+  // Read by the run:status subscription, which is registered once — same reason as closeWorkbenchTabRef
   // Runs whose address has already been offered — the toast is a one-time hint, not a repeat on
   // every status change the run goes through.
   const previewOfferedRef = useRef(new Set<string>())
@@ -2705,10 +2904,56 @@ export default function App(): React.JSX.Element {
   /** The run whose console the Run tab shows. Starting a run selects it. */
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [activeRuns, setActiveRuns] = useState<RunStatus[]>([])
-  const [runPanelOpen, setRunPanelOpen] = useState(false)
+  const [runPanelOpen, setRunPanelOpen] = useState(() => savedAtStart?.panels.bottom.open ?? false)
   // Project terminals. They share the bottom panel with the Run tab.
   const [terminals, setTerminals] = useState<TerminalBuffer[]>([])
-  const [bottomTab, setBottomTab] = useState<string>('run') // 'run' | 'kube' | terminalId | log tab id
+  const [bottomTab, setBottomTab] = useState<string>(() => savedAtStart?.panels.bottom.tab ?? 'run') // 'run' | 'kube' | 'problems' | terminalId | log tab id
+  /** The cluster view restored on screen at start (spec W3, final review I5): like a held cluster object tab, it reads
+   *  nothing (no kubectl, no credential plugin) until the person asks for it: its Load button, the Kubernetes tab, the
+   *  rail icon, or a preset that shows it. */
+  const [kubeHeld, setKubeHeld] = useState(() => savedAtStart?.panels.bottom.open === true && savedAtStart.panels.bottom.tab === 'kube')
+  /** The window's layout as a record (spec W3, core/panes/savedLayout.ts), from this render's values. An agent's
+   *  preview tab is left without its info, so it does not come back: it belongs to its session. */
+  const layoutRecordRef = useRef(() => toSaved(null, null, { sidebar: { open: true, view: 'sessions' }, bottom: { open: false, tab: 'run' } }, { files: {}, records: {}, browsers: {}, plugins: {} }))
+  layoutRecordRef.current = () =>
+    toSaved(
+      layoutRef.current,
+      activePaneIdRef.current,
+      {
+        sidebar: {
+          open: sidebarOpen,
+          view: explorerOpen ? 'explorer' : jobsOpen ? 'jobs' : hiwOpen ? 'understanding' : pluginSidebar !== null ? pluginSidebarView(pluginSidebar) : 'sessions'
+        },
+        bottom: { open: runPanelOpen, tab: asBottomTab(bottomTab) }
+      },
+      {
+        files: Object.fromEntries(fileTabs.map((f) => [f.id, { path: f.path, projectRoot: f.projectRoot }])),
+        records: Object.fromEntries(recordTabs.map((r) => [r.id, { recordId: r.recordId, title: r.title, projectRoot: r.projectRoot }])),
+        browsers: Object.fromEntries(
+          browserTabs
+            .filter((b) => !b.agentSessionId)
+            .map((b) => [b.id, { url: b.url, title: b.title, projectRoot: b.projectRoot }])
+        ),
+        plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, { title: p.title, pluginName: p.pluginName, projectRoot: p.projectRoot }]))
+      }
+    )
+  // Written a moment after the last change, only once the restore has run (layoutRestoredRef) and only while layout
+  // memory is on. Turning it on saves the screen as it is then.
+  useEffect(() => {
+    if (!layoutRestoredRef.current || workspaceFeaturesRef.current?.layoutMemory !== true) return
+    const timer = setTimeout(() => {
+      if (workspaceFeaturesRef.current?.layoutMemory === true) writeLayout(layoutRecordRef.current())
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [workspaceFeatures?.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, recordTabs, browserTabs, pluginTabs])
+  // ...and at once when the window goes, so a change in the last 300 ms is not lost
+  useEffect(() => {
+    const flush = (): void => {
+      if (layoutRestoredRef.current && workspaceFeaturesRef.current?.layoutMemory === true) writeLayout(layoutRecordRef.current())
+    }
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [])
   /** Pods' logs tabs in the bottom panel (spec 4.8), opened from the cluster view. */
   const [logTabs, setLogTabs] = useState<KubeLogTab[]>([])
   /** Each logs tab's own element, which its view renders into for the tab's life (see the portals after BottomPanel):
@@ -2837,6 +3082,12 @@ export default function App(): React.JSX.Element {
 
   /** Run 콘솔의 자리. 리사이저가 --run-panel-h 를 이 노드에 직접 쓴다 */
   const runHostRef = useRef<HTMLDivElement>(null)
+  /** The bottom panel's height as drawn, which the stylesheet keeps inside the window (styles.css .run-panel), or the
+   *  stored one while the panel is closed. */
+  const drawnPanelHeight = (): number => {
+    const panel = runHostRef.current?.querySelector('.run-panel')
+    return panel ? Math.round(panel.getBoundingClientRect().height) : runPanelHeight
+  }
 
   /** 예약을 세운다. **한 곳에 둔다** — 사이드바의 아이콘과 상세 창의 아이콘이 같은 동작이므로 확인
    *  문구도 409 의 갈래도 같아야 한다. 두 벌로 두면 한쪽만 고쳐지는 날 같은 버튼이 다른 말을 한다.
@@ -2906,9 +3157,12 @@ export default function App(): React.JSX.Element {
         : activeTab?.kind === 'browser'
           ? // A browser tab names its project the same way a file tab does
             browserTabs.find((t) => t.id === activeTabId)?.projectRoot
-          : activeTab?.kind === 'app' || activeTab?.kind === 'session'
-            ? sessions.find((s) => s.id === activeTab.id)?.cwd
-            : undefined) ?? null
+          : // A plugin's panel names the project it was opened in, and none when it was opened without one
+            activeTab?.kind === 'plugin'
+            ? pluginTabs.find((t) => t.id === activeTabId)?.projectRoot || undefined
+            : activeTab?.kind === 'app' || activeTab?.kind === 'session'
+              ? sessions.find((s) => s.id === activeTab.id)?.cwd
+              : undefined) ?? null
 
   /** 탭이 하나도 없을 때의 현재 프로젝트. 마운트에서 한 번 복원하고, 그 뒤로는 활성 탭이 갱신한다.
    *  영속 규칙은 lib/stickyProject.ts 에 있다(렌더러에 테스트가 없어 App.tsx 안에서는 확인할 수 없다). */
@@ -3164,6 +3418,8 @@ export default function App(): React.JSX.Element {
    *  돌아가지 않는다"는 이유로 도달 불가능이라 판단했지만, 새로 설치한 상태의 stickyRoot 는
    *  처음부터 비어 있어 정확히 그 경로에 닿았다 — 그 판단은 틀렸다. */
   const [newRunOpen, setNewRunOpen] = useState(false)
+  /** What the new Job form's objective starts as: a repair Job drafted from a diff hunk (spec W4), null for an empty form. */
+  const [newRunDraft, setNewRunDraft] = useState<string | null>(null)
   /** The "+ From a source" window (plugin Phase 4 J20): the project it was opened in, this machine's only, or null.
    *  The project is kept rather than read live, so a tab change while it is open does not move the Job elsewhere (4c
    *  final review M17). */
@@ -3374,7 +3630,11 @@ export default function App(): React.JSX.Element {
   // the same chain: while it is open the shortcuts must not reach the workbench behind it.
   // newRunOpen joins for the same reason — it has a text input (objective), and without this a global
   // shortcut key would reach the workbench behind the modal while that field has focus.
-  modalOpenRef.current = modalOpenRef.current || runManagerVisible || openRun !== null || newRunOpen || remoteNewRunOpen || sourceJobOpen !== null || kubeOps.dialog !== null || liveWrites.dialog !== null || forwardDialog !== null
+  modalOpenRef.current = modalOpenRef.current || paletteOpen !== null || contextPreview !== null || runManagerVisible || openRun !== null || newRunOpen || remoteNewRunOpen || sourceJobOpen !== null || kubeOps.dialog !== null || liveWrites.dialog !== null || forwardDialog !== null
+  // Three more dialogs with a backdrop, under the conditions they are drawn on below: the remote sessions dialog, a
+  // block-mode update campaign's gate, and the first-run question. Without them a shortcut or the palette acted on
+  // the workbench behind them, and Escape in the palette also dismissed the first-run question for good.
+  modalOpenRef.current = modalOpenRef.current || remoteDialog !== null || campaign?.mode === 'block' || (firstRunAsked === false && accounts.length > 0)
 
   // Mirrors currentProject into a ref — avoids a stale closure in the run:status subscription effect
   const currentProjectRef = useRef(currentProject)
@@ -3571,7 +3831,7 @@ export default function App(): React.JSX.Element {
     setLayout(placed.root)
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
-  // The run:status subscription (registered once) opens previews through this — same reason as runStartRef
+  // The run:status subscription (registered once) opens previews through this — same reason as closeWorkbenchTabRef
   const openBrowserTabRef = useRef(openBrowserTab)
   openBrowserTabRef.current = openBrowserTab
 
@@ -3863,13 +4123,22 @@ export default function App(): React.JSX.Element {
   // 있다 — 효과의 의존성 배열은 렌더 중에 평가되므로 선언이 그보다 아래면 TDZ 로 터진다.
   // 세 자리에 `explorerOpen || jobsOpen || hiwOpen` 을 각각 쓰면 사이드바가 실제로 보여주는 것과
   // 어긋날 수 있다.
-  const sidebarPane: 'explorer' | 'jobs' | 'understanding' | 'sessions' = explorerOpen
+  // A plugin's view shows only while its plugin offers it (Phase 2 remaining): one turned off or removed falls back to the
+  // session list, its choice kept for when it is back
+  const sidebarViews = useMemo(() => (pluginRows === null ? [] : sidebarViewsOf(pluginRows)), [pluginRows])
+  // A plugin's status items (Phase 2 remaining): text that runs one of its commands, at most six in all
+  const statusItems = useMemo(() => (pluginRows === null ? [] : statusItemsOf(pluginRows)), [pluginRows])
+  const shownPluginView = pluginSidebar === null ? undefined : sidebarViews.find((v) => v.key === pluginSidebar)
+  pluginOfferedRef.current = shownPluginView !== undefined
+  const sidebarPane: 'explorer' | 'jobs' | 'understanding' | 'plugin' | 'sessions' = explorerOpen
     ? 'explorer'
     : jobsOpen
       ? 'jobs'
       : hiwOpen
         ? 'understanding'
-        : 'sessions'
+        : shownPluginView
+          ? 'plugin'
+          : 'sessions'
   /** 아래쪽 패널이 쓰는 경로. 프로젝트가 없으면 홈으로 떨어진다 — 셸을 직접 띄웠을 때와 같은 곳이고,
    *  그래야 탭이 하나도 없을 때도 터미널을 열 수 있다. 홈에서는 Run 탭이 없다(runAvailable):
    *  실행 구성은 프로젝트 단위이고, 홈의 파일 목록으로 시드를 감지하면 남의 홈 package.json 스크립트를
@@ -3884,7 +4153,14 @@ export default function App(): React.JSX.Element {
   /** 아래쪽 패널에 실제로 넘길 탭. 여러 자리(closeTerminal, 터미널 목록 효과, 초기값)가 'run' 을
    *  기본 폴백으로 쓰고 있어 그 하나하나를 고치는 대신 내려보내는 값에서 한 번에 바로잡는다. 없는 탭을
    *  어디로 떨어뜨리는지는 shownBottomTab(lib/bottomTab.ts)이 정한다. */
-  const bottomTabShown = shownBottomTab({ wanted: bottomTab, runAvailable, kubeAvailable, terminalIds: terminals.map((x) => x.id) })
+  const bottomTabShown = shownBottomTab({
+    wanted: bottomTab,
+    runAvailable,
+    kubeAvailable,
+    problemsAvailable: workspaceFeatures?.problemsTab === true,
+    testsAvailable: workspaceFeatures?.testsTab === true,
+    terminalIds: terminals.map((x) => x.id)
+  })
   const windowShown = useDocumentShown()
   /** The cluster view follows the cluster only while it is seen (K4). */
   const clusterVisible = clusterSeen({
@@ -3894,11 +4170,116 @@ export default function App(): React.JSX.Element {
     shownTab: bottomTabShown,
     segment: kubeSegment,
     windowShown
-  })
+  }) && !kubeHeld
   const cluster = useClusterView(bottomRoot ?? '', clusterVisible)
+  /** The explorer's project's problems (spec W5, main/problems.ts): null when they could not be read, undefined while
+   *  they are not known yet for this project. Asked again when main says they may differ (an orchestration write that
+   *  moved them, a file batch under the explorer), when the Jobs snapshot changes, after a save in the editor, when the
+   *  window comes back, and on the tab's refresh; a quarter second after the last of them. */
+  const [problems, setProblems] = useState<Diagnostic[] | null | undefined>(undefined)
+  const [problemsAsk, setProblemsAsk] = useState(0)
+  /** The Problems tab is turned on in Settings > General (Phase 1 gate). Off, or not known yet: no tab and nothing asked. */
+  const problemsOn = workspaceFeatures?.problemsTab === true
+  /** Sending to an agent is turned on (Phase 1 gate). Off, or not known yet: no rail button and no diff hunk button. */
+  const contextOn = workspaceFeatures?.contextBridge === true
+  // A project just opened shows no other project's list while its own is asked for
+  useEffect(() => {
+    setProblems(undefined)
+  }, [currentProject])
+  useEffect(() => {
+    if (!problemsOn) return
+    if (!currentProject) {
+      setProblems([])
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void window.api.problems
+        .list(currentProject)
+        .then(
+          (list) => {
+            if (!cancelled) setProblems(list)
+          },
+          () => {
+            if (!cancelled) setProblems(null)
+          }
+        )
+    }, 250)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [problemsOn, currentProject, orchSnapshot, problemsAsk])
+  // A bottom panel on the Problems tab (saved so, or showing it when the switch went off) moves to Run
+  useEffect(() => {
+    if (workspaceFeatures?.problemsTab === false) setBottomTab((cur) => (cur === 'problems' ? 'run' : cur))
+  }, [workspaceFeatures?.problemsTab])
+  useEffect(() => {
+    const again = (): void => setProblemsAsk((n) => n + 1)
+    window.addEventListener('focus', again)
+    const off = window.api.on('problems:changed', again)
+    return () => {
+      window.removeEventListener('focus', again)
+      off()
+    }
+  }, [])
+
+  // Language servers (Phase 3 Part 3): the editor's TS/JS and Python files go to the Host whole each time the tabs change,
+  // and none while the switch is off (main forwards them, the Host diffs them)
+  const lspOpen = useMemo(() => (workspaceFeatures?.languageServers === true ? lspOpenFiles(fileTabs) : []), [workspaceFeatures?.languageServers, fileTabs])
+  useEffect(() => {
+    void window.api.lsp.setOpen(lspOpen).catch(() => {})
+  }, [lspOpen])
+  /** The explorer's project's test results (Phase 3 Part 2, main/testResults.ts): undefined while asked for. Asked again
+   *  when main says a run left a result (tests:changed) and when the switch or the project changes. */
+  const testsOn = workspaceFeatures?.testsTab === true
+  const [testResults, setTestResults] = useState<TestRunResult[] | undefined>(undefined)
+  const [testsAsk, setTestsAsk] = useState(0)
+  useEffect(() => {
+    setTestResults(undefined)
+  }, [currentProject])
+  useEffect(() => {
+    if (!testsOn) return
+    if (!currentProject) {
+      setTestResults([])
+      return
+    }
+    let cancelled = false
+    void window.api.tests.list(currentProject).then(
+      (list) => {
+        if (!cancelled) setTestResults(list)
+      },
+      () => {
+        if (!cancelled) setTestResults([])
+      }
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [testsOn, currentProject, testsAsk])
+  useEffect(() => window.api.on('tests:changed', () => setTestsAsk((n) => n + 1)), [])
+  // A bottom panel on the Tests tab when its switch goes off moves to Run, as the Problems tab's does
+  useEffect(() => {
+    if (workspaceFeatures?.testsTab === false) setBottomTab((cur) => (cur === 'tests' ? 'run' : cur))
+  }, [workspaceFeatures?.testsTab])
+  /** A configuration run again from the Tests tab: main works out how far it narrows, and the toast says when less. */
+  const rerunTests = (configId: string, failuresOnly: boolean): void => {
+    if (!currentProject) return
+    void window.api.tests
+      .rerun(currentProject, configId, failuresOnly)
+      .then(
+        (r) => {
+          const note = failuresOnly ? rerunNote(r.scope, r.why) : null
+          if (note !== null) toast.info(t(note))
+        },
+        (e: unknown) => toast.error(t('tests.rerunFailed', { error: e instanceof Error ? e.message : String(e) }))
+      )
+  }
+
   /** The rail's Kubernetes icon: opens the panel on the Kubernetes tab, or collapses it while that tab shows. */
   const kubeRail = (): void => {
-    const next = kubeRailClick({ panelOpen: runPanelOpen, shownTab: bottomTabShown, height: runPanelHeight })
+    setKubeHeld(false)
+    const next = kubeRailClick({ panelOpen: runPanelOpen, shownTab: bottomTabShown, height: drawnPanelHeight() })
     setRunPanelOpen(next.panelOpen)
     if (next.tab !== null) setBottomTab(next.tab)
     if (next.segment !== null) setKubeSegment(next.segment)
@@ -4232,7 +4613,7 @@ export default function App(): React.JSX.Element {
         setTerminals(list)
         // If a tab that does not belong to this project is still active, fall back to Run. The Kubernetes and logs
         // tabs belong to none.
-        setBottomTab((cur) => (cur === 'run' || cur === 'kube' || isLogTabId(cur) || isShellTabId(cur) || list.some((x) => x.id === cur) ? cur : 'run'))
+        setBottomTab((cur) => (cur === 'run' || cur === 'kube' || cur === 'problems' || isLogTabId(cur) || isShellTabId(cur) || list.some((x) => x.id === cur) ? cur : 'run'))
       },
       () => {
         if (!cancelled) setTerminals([])
@@ -4453,21 +4834,471 @@ export default function App(): React.JSX.Element {
   const runStop = (runId: string): void => {
     void window.api.run.stop(runId)
   }
-  // The run shortcuts' refs (see their declaration above): kept fresh on every render so the keydown
-  // effect's stale closure still calls today's runStart/runStop against today's runs and selection.
-  runStartRef.current = () => runStart()
-  // The same expansion the toolbar's ⏹ makes (toolbarState.stopTargets), so a compound stops every live member.
-  runStopSelectionRef.current = () => toolbarState(runs, runSelectedId, runConfigs).stopTargets.forEach(runStop)
-  // What the run list's ↻ does: restart the selected run's own configuration. Silently does nothing
-  // with the panel closed or no run selected, like the other run shortcuts' no-ops.
-  runRerunSelectedRef.current = (): void => {
-    if (!selectedRunId) return
-    const configId = runs.find((r) => r.runId === selectedRunId)?.configId
-    // The rail's ↻ is disabled when the configuration is gone (rerunGone); a run outlives its
-    // configuration when the manager deletes it or the temporary cap evicts it. The shortcut has to
-    // carry the same guard, or it sends a dead id and the user reads a raw NO_CONFIG.
-    if (!configId || !runConfigs.some((c) => c.id === configId)) return
-    runStart(configId)
+  /** Why the rail's ↻ would rerun nothing now: no run selected, or its configuration is gone (a run outlives its
+   *  configuration when the manager deletes it or the temporary cap evicts it), which the rail says in the same
+   *  words (rerunGone). Sending the dead id would show the person a raw NO_CONFIG. */
+  const rerunBlocked = (): MessageKey | null => {
+    const run = selectedRunId ? runs.find((r) => r.runId === selectedRunId) : undefined
+    if (!run) return 'action.blocked.noSelectedRun'
+    return runConfigs.some((c) => c.id === run.configId) ? null : 'run.rail.rerunGone'
+  }
+  /** The tab and pane keys (paneKeys.ts): cycle the active group's tabs or move to the neighbouring group. */
+  const paneKeyAction = (id: ActionId): ActionHandler => ({
+    blockedBy: () => (paneKeyTarget(id, layoutRef.current, activePaneIdRef.current) ? null : 'action.blocked.noTarget'),
+    run: () => {
+      const target = paneKeyTarget(id, layoutRef.current, activePaneIdRef.current)
+      if (target?.kind === 'pane') setActivePaneId(target.paneId)
+      // The path a click takes (selectWorkbenchTab), so passing a session tab also makes it the active session.
+      else if (target) selectWorkbenchTabRef.current(target.tabId)
+    }
+  })
+  /** Pane splitting, by default Ctrl+\ to the right and Ctrl+Shift+\ below, where VS Code puts them. Neither the
+   *  Claude Code nor the Codex TUI uses Ctrl+\. */
+  const splitAction = (dir: PaneDir): ActionHandler => {
+    const target = (): PaneLeaf | null => {
+      const cur = layoutRef.current
+      return cur && ((activePaneIdRef.current && leafOf(cur, activePaneIdRef.current)) || firstLeaf(cur))
+    }
+    const cliReady = (): boolean => cli?.claude.ok === true || cli?.codex.ok === true
+    const full = (): boolean => !!layoutRef.current && countLeaves(layoutRef.current) >= MAX_PANES
+    return {
+      // A full grid is not blocked: running it says so in a toast, as it always has.
+      // The CLI that runs here, not a paired Runtime: the new session it opens is a local one.
+      blockedBy: () => (full() || (target()?.tabIds.length ?? 0) >= 2 || cliReady() ? null : 'action.blocked.noLocalCli'),
+      run: () => {
+        if (full()) {
+          toast.info(tRef.current('session.pane.maxReached'))
+          return
+        }
+        // With 2 or more tabs in the active group, the active tab moves into a new group, whichever kind it is. A
+        // file on one side and a session on the other is the arrangement this exists for.
+        const group = target()
+        if (group && group.tabIds.length >= 2) {
+          splitActive(dir, false, group.activeTabId)
+          return
+        }
+        // With only one tab, splitting would change nothing, so a new session is created first; cancelling leaves
+        // the layout untouched. pendingSplitRef is set only when the dialog actually opens: if it does not, no
+        // cleanup path runs, the value lingers, and some later unrelated session picks it up and splits.
+        if (cliReady()) {
+          pendingSplitRef.current = dir
+          setShowNew(true)
+        }
+      }
+    }
+  }
+  /** The active tab when it is a Markdown file, the only tab the preview cycle means anything on. */
+  const markdownTabId = (): string | null => {
+    const id = activeFileIdRef.current
+    const tab = id ? fileTabsRef.current.find((tb) => tb.id === id) : undefined
+    return tab && isMarkdownPath(tab.path) ? tab.id : null
+  }
+  /** The active pane's editor and its file tab, when the editor holds a selection (W4's attach). The pane's one editor
+   *  (mdViews, by pane) shows the pane's active tab, so the two belong together whenever that tab is a file. */
+  const activeEditorSelection = (): { tab: (typeof fileTabs)[number]; view: EditorView } | null => {
+    const id = activeFileIdRef.current
+    const tab = id ? fileTabsRef.current.find((f) => f.id === id) : undefined
+    const paneId = activePaneIdRef.current
+    const view = paneId ? mdViews[paneId] : undefined
+    if (!tab || !view || view.state.selection.main.empty) return null
+    return { tab, view }
+  }
+  /** Opens the preview for a piece of context, offering the sessions that may receive it (sessionFits: local, alive,
+   *  in the piece's folder and holding its file). None: said, and nothing opens. */
+  const openContextPreview = (
+    ref: ContextRef,
+    made: { text: string; masked: number; cut: boolean; stripped: number },
+    more: { keepEnd?: boolean; dirty?: boolean; mainOnly?: boolean } = {}
+  ): void => {
+    const fitting = sessionsRef.current
+      .filter((s) => sessionFits(ref, { cwd: s.cwd, alive: s.status !== 'exited' }))
+      // A session an agent or Astera started (a Job's coordinator, a worker) is typed into and submitted by Astera, which
+      // would send the pasted context with its own message: offered last, marked, never the default
+      .sort((a, b) => Number(a.startedBy === 'agent') - Number(b.startedBy === 'agent'))
+    if (fitting.length === 0) {
+      // A row of a Job's worker folder fits only a session working there: say which folder (final review I3)
+      toast.info(currentProject && isUnder(currentProject, ref.root) ? t('context.noSession') : t('context.noSessionIn', { folder: ref.root }))
+      return
+    }
+    setContextPreview({
+      ref,
+      text: made.text,
+      masked: made.masked,
+      cut: made.cut ? (more.keepEnd ? 'end' : 'start') : null,
+      stripped: made.stripped,
+      dirty: more.dirty === true,
+      mainOnly: more.mainOnly === true,
+      sessions: fitting.map((s) => ({
+        id: s.id,
+        title: s.title,
+        account: accounts.find((a) => a.id === s.accountId)?.label ?? s.accountId,
+        chat: sessionKindOf(s) === 'chat',
+        agent: s.startedBy === 'agent'
+      }))
+    })
+  }
+  const openSelectionContext = (): void => {
+    const sel = activeEditorSelection()
+    if (!sel) return
+    const { from, to } = sel.view.state.selection.main
+    const made = selectionContext({
+      path: sel.tab.path,
+      root: sel.tab.projectRoot,
+      doc: sel.view.state.doc.toString(),
+      saved: fileBuffersRef.current[sel.tab.id]?.savedContent ?? '',
+      from,
+      to
+    })
+    if (!made.ok) {
+      toast.info(t(made.reason === 'credential' ? 'context.credential' : 'action.blocked.noSelection'))
+      return
+    }
+    openContextPreview(made.ref, contextText(made.ref, made.excerpt, made.language, { dirty: made.dirty }), {
+      dirty: made.dirty,
+      mainOnly: sel.view.state.selection.ranges.length > 1
+    })
+  }
+  /** Puts the previewed text in a session's input, never submitting it (spec W4: attach by default). Checked first, in
+   *  this order: the file it came from still holds what it held when taken, read from disk now (neither the buffer nor
+   *  the watcher can say so: a dirty buffer keeps its saved text through a change, and the watcher follows only the
+   *  explorer's project), the session still fits, it is not holding a dialog (a paste would answer it, as Design Mode
+   *  found), and it takes this paste (a terminal without bracketed paste takes no line breaks). Its tab comes forward
+   *  first, since a chat composer cannot take focus while hidden, and what is said afterwards is what happened. */
+  const attachContext = async (sessionId: string): Promise<AttachOutcome> => {
+    const p = contextPreview
+    if (!p) return 'notReady'
+    if (p.ref.path !== undefined && p.ref.revision !== undefined) {
+      try {
+        const disk = await window.api.files.read(p.ref.path)
+        if (disk.binary || contentRevision(toLf(disk.content)) !== p.ref.revision) return 'changed'
+      } catch {
+        return 'changed' // gone, or no longer readable: it is not what was taken
+      }
+    }
+    const s = sessionsRef.current.find((x) => x.id === sessionId)
+    if (!s || !sessionFits(p.ref, { cwd: s.cwd, alive: s.status !== 'exited' })) return 'notReady'
+    const screen = sessionBus.screenOf(sessionId)
+    if (screen !== null && isWaitingOnDialog(screen)) return 'waiting'
+    if (!sessionBus.canPaste(sessionId, p.text)) return 'notReady'
+    selectWorkbenchTab(sessionTab(sessionId))
+    requestAnimationFrame(() => {
+      const landed = sessionBus.pasteInto(sessionId, p.text)
+      toast.info(t(landed ? 'context.preview.attached' : 'context.preview.notPasted', { name: s.title }))
+    })
+    setContextPreview(null)
+    return 'sent'
+  }
+  /** A hunk of a Job's diff to a repair Job draft (spec W4): the detail closes and the new Job form opens with the
+   *  objective filled in; nothing is created until the person presses Create there. The form makes a Job in the
+   *  explorer's project, so a Run of another project drafts nothing and says to open that project first. */
+  const openRepairDraft = (run: { projectPath: string; runId: string }, file: string, diff: string, rowIndex: number): void => {
+    const hunk = hunkAt(diffLines(diff), rowIndex)
+    if (!hunk) return
+    if (!currentProject || !isUnder(currentProject, run.projectPath) || !isUnder(run.projectPath, currentProject)) {
+      toast.info(t('context.diff.otherProject'))
+      return
+    }
+    setOpenRun(null)
+    setNewRunDraft(repairObjective({ file, hunk, projectPath: run.projectPath, runId: run.runId }))
+    setNewRunOpen(true)
+  }
+  /** Problems rows to an agent session (Phase 3 Part 1): the files they name are read from disk now, so the lines around
+   *  each problem are what the agent will find, then the same preview and paste as a selection. A file that cannot be
+   *  read is left out of the lines; its problem still goes by its words. */
+  const sendProblems = async (rows: Diagnostic[]): Promise<void> => {
+    const root = currentProject
+    if (!root || rows.length === 0) return
+    const files: Record<string, string> = {}
+    for (const p of new Set(rows.flatMap((d) => (d.path !== undefined && d.line !== undefined ? [d.path] : [])))) {
+      try {
+        const read = await window.api.files.read(p)
+        if (!read.binary) files[p] = toLf(read.content)
+      } catch {
+        // gone or unreadable: the problem goes by its words
+      }
+    }
+    const made = problemsContext({ rows, root, files })
+    if (!made.ok) {
+      if (made.reason === 'folders') toast.info(t('problems.send.folders'))
+      return
+    }
+    openContextPreview(made.ref, contextText(made.ref, made.excerpt, made.language))
+  }
+  /** Problems with no Task that can take a repair, as a new Job draft (the hunk's way, openRepairDraft). */
+  const openProblemsDraft = (rows: Diagnostic[]): void => {
+    const root = currentProject
+    if (!root) return
+    setNewRunDraft(problemsObjective(rows, root))
+    setNewRunOpen(true)
+  }
+  /** Has an agent fix the chosen problems (Phase 3 Part 1). Rows of one Task go to that Task as a repair request: the
+   *  Host is asked first whether the Task takes one (a dry run, which changes nothing), then the person confirms with
+   *  the Job and Task named and, past the bound, how many go; a refusal, from the dry run or from the real call after
+   *  the state moved, says why and offers a new Job draft instead (final review M10). Rows of no Task, or of several,
+   *  go to the draft directly. */
+  const fixProblems = async (rows: Diagnostic[]): Promise<void> => {
+    const root = currentProject
+    if (!root || rows.length === 0) return
+    const request = repairRequestOf(rows, root)
+    const origin = rows[0].origin
+    if (!request || !origin) return openProblemsDraft(rows)
+    const offerDraft = async (key: MessageKey): Promise<void> => {
+      const ok = await confirmModal({ title: t('problems.fix.cannotTitle'), body: `${t(key)} ${t('problems.fix.offerDraft')}`, confirmLabel: t('problems.fix.draft') })
+      if (ok) openProblemsDraft(rows)
+    }
+    await requestRepair(root, request, { job: origin.job ?? origin.runId, task: origin.task, count: rows.length }, offerDraft)
+  }
+  /** A repair request to one Task (Phase 3 Part 1; the diff's review findings use it too, Part 4): the Host is asked
+   *  first whether the Task takes one (a dry run, which changes nothing), then the person confirms with the Job and Task
+   *  named and, past the bound, how many go, then the request goes. A refusal, from the dry run or from the real call
+   *  after the state moved, goes to `onRefused` in its own words (final review M10). */
+  const requestRepair = async (root: string, request: RepairRequest, names: { job: string; task: string; count: number }, onRefused: (key: MessageKey) => Promise<void>): Promise<void> => {
+    /** A failed call is an answer like any other, said as one. */
+    const failedCall = (e: unknown): { status: number; body: unknown } => ({ status: 0, body: { error: e instanceof Error ? e.message : String(e) } })
+    const call = (args: Record<string, unknown>) => window.api.orch.command(root, 'tasks-repair', args).catch(failedCall)
+    const dry = repairAnswer(await call({ ...request, dryRun: true }))
+    if (dry.kind === 'refused') return onRefused(dry.key)
+    if (dry.kind === 'failed') {
+      toast.error(t('problems.fix.failed', { error: dry.error }))
+      return
+    }
+    // At most ASKED_FINDINGS_MAX ride; the dry run says how many will (final review M11)
+    const capped = dry.asked !== undefined && dry.asked < request.finding.length ? ` ${t('problems.fix.capped', { kept: dry.asked })}` : ''
+    const ok = await confirmModal({
+      title: t('problems.fix.title'),
+      body: `${t('problems.fix.body', { job: names.job, task: names.task, count: names.count })}${capped}`,
+      confirmLabel: t('problems.fix.confirm')
+    })
+    if (!ok) return
+    const asked = repairAnswer(await call(request))
+    if (asked.kind === 'ok') toast.info(t('problems.fix.asked', { task: names.task }))
+    else if (asked.kind === 'refused') await onRefused(asked.key)
+    else toast.error(t('problems.fix.failed', { error: asked.error }))
+  }
+  /** One dismissal command per Task (Phase 3 Part 1b), then one line for all of them: how many changed, or the first
+   *  refusal in its own words. */
+  const changeFindings = async (root: string, cmd: 'tasks-dismiss' | 'tasks-undismiss', groups: Array<{ task: string; finding: string[] }>, note?: string): Promise<void> => {
+    let changed = 0
+    let error: string | null = null
+    for (const g of groups) {
+      const r = await window.api.orch
+        .command(root, cmd, { task: g.task, finding: g.finding, ...(note !== undefined ? { note } : {}) })
+        .catch((e: unknown) => ({ status: 0, body: { error: e instanceof Error ? e.message : String(e) } }))
+      const body = (r.body ?? {}) as { dismissed?: unknown; undismissed?: unknown; error?: unknown }
+      if (r.status === 200) changed += Number(body.dismissed ?? body.undismissed ?? 0)
+      else error ??= typeof body.error === 'string' ? body.error : String(r.status)
+    }
+    if (error !== null) toast.error(t('problems.dismiss.failed', { error }))
+    else toast.info(t(cmd === 'tasks-dismiss' ? 'problems.dismiss.done' : 'problems.undismiss.done', { count: changed }))
+  }
+  /** Sets the chosen findings aside with a person's note (Phase 3 Part 1b). They stay listed, dimmed, and no verdict
+   *  changes; the note is asked in the confirmation itself. */
+  const dismissProblems = async (rows: Diagnostic[]): Promise<void> => {
+    const root = currentProject
+    const groups = dismissGroups(rows)
+    if (!root || !groups) return
+    const note = await confirmModalWithInput({
+      title: t('problems.dismiss.title'),
+      body: t('problems.dismiss.body', { count: rows.length }),
+      confirmLabel: t('problems.dismiss.confirm'),
+      input: { label: t('problems.dismiss.note'), maxLength: FINDING_NOTE_MAX }
+    })
+    if (note === null) return
+    await changeFindings(root, 'tasks-dismiss', groups, note)
+  }
+  /** Takes the dismissal of the chosen findings back, each to where it was; nothing is lost, so nothing is asked. */
+  const undismissProblems = async (rows: Diagnostic[]): Promise<void> => {
+    const root = currentProject
+    const groups = dismissGroups(rows)
+    if (!root || !groups) return
+    await changeFindings(root, 'tasks-undismiss', groups)
+  }
+  /** Opens the palette box on actions, on files or on text in files. A menu left open (a tab's menu draws above the palette's backdrop)
+   *  would stay on screen and keep acting on the workbench behind it, so the two the keyboard can open are closed. */
+  const openPalette = (query: PaletteStart): void => {
+    // Where focus goes back on closing, read here, before the box takes it, and only from closed: an action chosen in
+    // the box that reopens it on the other list (going to a file) keeps the element focused before the first opening.
+    if (paletteOpen === null) paletteRestoreRef.current = document.activeElement as HTMLElement | null
+    setTabMenu(null)
+    setRunMenuOpen(false)
+    setPaletteOpen({ query })
+  }
+  /** Shows the panels a layout asks for (spec W3): one sidebar view, as the rail shows one, and the bottom panel on its
+   *  tab (shownBottomTab falls back while that tab is not available). */
+  const applyPanels = (p: SavedPanels): void => {
+    const s = sidebarStateOf(p.sidebar.open, p.sidebar.view)
+    setSidebarOpen(s.open)
+    setExplorerOpen(s.explorer)
+    setJobsOpen(s.jobs)
+    setHiwOpen(s.understanding)
+    setPluginSidebar(s.plugin ?? null)
+    setRunPanelOpen(p.bottom.open)
+    setBottomTab(p.bottom.tab)
+    // A preset that shows the cluster view is the person asking for it
+    if (p.bottom.open && p.bottom.tab === 'kube') setKubeHeld(false)
+  }
+  /** The two sizes, as their resizers keep them (the same keys and bounds). */
+  const setSidebarSize = (w: number): void => {
+    const width = Math.min(520, Math.max(160, Math.round(w)))
+    setSidebarWidth(width)
+    try {
+      localStorage.setItem('cm.sidebarWidth', String(width))
+    } catch {
+      // Storage off: the width holds for this run
+    }
+  }
+  const setPanelHeight = (h: number): void => {
+    const height = Math.min(800, Math.max(120, Math.round(h)))
+    setRunPanelHeight(height)
+    try {
+      localStorage.setItem('cm.runPanelHeight', String(height))
+    } catch {
+      // Storage off: the height holds for this run
+    }
+  }
+  /** Every open tab in leaf order, and the one the active pane shows: what a preset arranges. */
+  const openTabsNow = (): { tabIds: string[]; active: string | null } => {
+    const cur = layoutRef.current
+    if (!cur) return { tabIds: [], active: null }
+    const pane = activePaneIdRef.current !== null ? leafOf(cur, activePaneIdRef.current) : null
+    return { tabIds: leaves(cur).flatMap((l) => l.tabIds), active: pane?.activeTabId ?? null }
+  }
+  const applyTree = (placed: { root: PaneNode; activePaneId: string } | null): void => {
+    if (!placed) return
+    setLayout(placed.root)
+    setActivePaneId(placed.activePaneId)
+  }
+  /** A built-in preset (core/panes/presets.ts): the open tabs rearranged and the preset's panels shown. Nothing is
+   *  opened or started; with no tab open only the panels change. */
+  const applyPreset = (id: PresetId): void => {
+    const { tabIds, active } = openTabsNow()
+    applyTree(presetTree(id, tabIds, active))
+    const p = presetPanels(id)
+    applyPanels(p)
+    // Room for this opening only, like the rail's (K3): the height the person dragged stays theirs
+    if (p.bottomHeight === 'tall') setRunPanelHeight(Math.min(800, Math.max(runPanelHeight, Math.round(window.innerHeight * 0.45))))
+    if (id === 'default') {
+      setSidebarSize(500)
+      setPanelHeight(220)
+    }
+  }
+  const [presetsOpen, setPresetsOpen] = useState(false)
+  const [savedPresets, setSavedPresets] = useState(readSavedPresets)
+  /** Keeps the window's layout as a saved preset under `name` (a same name is replaced where it stood). */
+  const savePreset = (name: string): 'saved' | 'full' => {
+    const now = layoutRecordRef.current()
+    const next = withPreset(savedPresets, { name, tree: now.tree, panels: now.panels, sidebarWidth, bottomHeight: runPanelHeight })
+    if (next === 'full') return 'full'
+    setSavedPresets(next)
+    writeSavedPresets(next)
+    return 'saved'
+  }
+  const deletePreset = (name: string): void => {
+    const next = withoutPreset(savedPresets, name)
+    setSavedPresets(next)
+    writeSavedPresets(next)
+  }
+  const applySavedPreset = (p: SavedPreset): void => {
+    const { tabIds, active } = openTabsNow()
+    applyTree(applySaved(p, tabIds, active))
+    applyPanels(p.panels)
+    setSidebarSize(p.sidebarWidth)
+    setPanelHeight(p.bottomHeight)
+    setPresetsOpen(false)
+  }
+  // What each action does, and when it cannot (ADR-007). Rebuilt every render, so a handler reads this render's
+  // state; the registry's delegates read it from here. A Record over ActionId: an action added to ACTIONS without a
+  // handler here does not compile.
+  actionImplRef.current = {
+    'explorer.toggleMode': { run: toggleExplorer },
+    // Ctrl+W, like closing a browser tab: only a tab that opens and closes freely (closableTabIdRef). A session is
+    // not one, since closing it kills a process; the tab strip's × still closes it.
+    'explorer.closeFileTab': {
+      blockedBy: () => (closableTabIdRef.current ? null : 'action.blocked.noClosableTab'),
+      run: () => {
+        const id = closableTabIdRef.current
+        // The shared closer, so a dirty file still asks first and a record tab takes its own branch.
+        if (id) closeWorkbenchTabRef.current(id)
+      }
+    },
+    // Cycles the Markdown preview mode. The toolbar's buttons set a mode directly; only this cycles.
+    'explorer.cyclePreview': {
+      blockedBy: () => (markdownTabId() ? null : 'action.blocked.notMarkdown'),
+      run: () => {
+        const id = markdownTabId()
+        if (id) setMdMode(id, cycleViewMode(mdModesRef.current[id] ?? defaultMdMode()))
+      }
+    },
+    // The rail's sidebar buttons: pressed again they close the view, which is what the button does.
+    'sidebar.home': { run: toggleSessions },
+    'sidebar.jobs': { run: toggleJobs },
+    'sidebar.howItWorks': { run: toggleHiw },
+    'sessionTab.prev': paneKeyAction('sessionTab.prev'),
+    'sessionTab.next': paneKeyAction('sessionTab.next'),
+    'pane.splitRight': splitAction('row'),
+    'pane.splitDown': splitAction('col'),
+    'pane.focusLeft': paneKeyAction('pane.focusLeft'),
+    'pane.focusRight': paneKeyAction('pane.focusRight'),
+    'pane.focusUp': paneKeyAction('pane.focusUp'),
+    'pane.focusDown': paneKeyAction('pane.focusDown'),
+    // ▶ for the toolbar's selection.
+    'run.run': {
+      blockedBy: () => (!currentProject ? 'action.blocked.noProject' : !runSelectedId ? 'action.blocked.noRunConfig' : null),
+      run: () => runStart()
+    },
+    // The expansion the toolbar's ⏹ makes (toolbarState.stopTargets), so a compound stops every live member.
+    'run.stop': {
+      blockedBy: () => (toolbarState(runs, runSelectedId, runConfigs).stopTargets.length > 0 ? null : 'action.blocked.nothingRunning'),
+      run: () => toolbarState(runs, runSelectedId, runConfigs).stopTargets.forEach(runStop)
+    },
+    // What the run list's ↻ does: restart the selected run's own configuration.
+    'run.rerun': {
+      blockedBy: rerunBlocked,
+      run: () => {
+        const configId = runs.find((r) => r.runId === selectedRunId)?.configId
+        if (configId && rerunBlocked() === null) runStart(configId)
+      }
+    },
+    // The toolbar and its menu exist only for an open project. Forcing the menu open with none would arm it to
+    // spring open by itself the next time a project opens, since RunConfigMenu is controlled and mounts open.
+    'run.selectConfig': {
+      blockedBy: () => (currentProjectRef.current ? null : 'action.blocked.noProject'),
+      run: () => setRunMenuOpen((v) => !v)
+    },
+    // The placeholder's and a group's + button: the same gate (canStart), then the new-session dialog.
+    'session.new': { blockedBy: () => (canStart() ? null : 'action.blocked.noCli'), run: () => setShowNew(true) },
+    // The Jobs sidebar's New Job, with its guard: without a project newRunOpen must never become true.
+    'job.new': { blockedBy: () => (currentProject ? null : 'action.blocked.noProject'), run: () => setNewRunOpen(true) },
+    // The rail's Kubernetes icon, shown under the same condition.
+    'kube.open': { blockedBy: () => (kubectlFound && bottomRoot ? null : 'action.blocked.noKubectl'), run: kubeRail },
+    'palette.open': { run: () => openPalette('>') },
+    // The layout presets (spec W3): never blocked, since with no tab open the panels still change
+    'layout.coding': { run: () => applyPreset('coding') },
+    'layout.review': { run: () => applyPreset('review') },
+    'layout.agents': { run: () => applyPreset('agents') },
+    'layout.devops': { run: () => applyPreset('devops') },
+    'layout.reset': { run: () => applyPreset('default') },
+    'layout.presets': { run: () => setPresetsOpen(true) },
+    // The same box on files (spec W2), over the explorer's project. With no project it still opens: the box says why it is
+    // empty, where a key that did nothing would explain nothing.
+    'file.quickOpen': { run: () => openPalette('') },
+    // The same box on text in the project's files (spec W2), with or without a project for the same reason.
+    'search.text': { run: () => openPalette('%') },
+    // The bottom panel on the Problems tab (spec W5); there is no tab without a project
+    'problems.open': {
+      blockedBy: () =>
+        workspaceFeaturesRef.current?.problemsTab !== true ? 'action.blocked.featureOff' : currentProject ? null : 'action.blocked.noProject',
+      run: () => {
+        setRunPanelOpen(true)
+        setBottomTab('problems')
+      }
+    },
+    // The editor selection to an agent, after a preview (spec W4).
+    'context.attachSelection': {
+      blockedBy: () =>
+        workspaceFeaturesRef.current?.contextBridge !== true ? 'action.blocked.featureOff' : activeEditorSelection() ? null : 'action.blocked.noSelection',
+      run: () => openSelectionContext()
+    }
   }
   /** The list's ✕ on a finished run. main drops it (its exitCode and output with it — otherwise a run.list
    *  re-read brings the row back) and the local list follows without waiting. Selection moves to the
@@ -4729,6 +5560,21 @@ export default function App(): React.JSX.Element {
     )
   }
 
+  /** The first chord bound to an action, formatted for a hint; undefined when the person took its keys away. */
+  const paletteChord = (id: ActionId): string | undefined => {
+    const chord = bindingsRef.current[id]?.[0]
+    return chord ? formatChord(chord) : undefined
+  }
+  // The title bar's search box (components/TitlebarSearch.tsx): the list its key would open, named with that key
+  const searchTarget = titlebarSearchTarget(currentProject !== null)
+  const searchChord = bindingsRef.current[searchTarget.action]?.[0]
+  /** The box opens the palette as its key does: through the registry, and not while a dialog is open. A modal's backdrop
+   *  covers the title bar anyway, but a confirm dialog is asked for rather than drawn here, as the key's guard knows. */
+  const openFromTitlebar = (): void => {
+    if (modalOpenRef.current || isConfirmOpen()) return
+    actionRegistry.run(searchTarget.action)
+  }
+
   return (
     <div className="app">
       {/* 실행 구성은 타이틀바 줄에 놓인다(IntelliJ와 같은 자리). 별도의 띠를 두면 탐색기를 여닫을
@@ -4739,6 +5585,17 @@ export default function App(): React.JSX.Element {
         update={update}
         runningCount={runningCount}
         onInstall={() => void installUpdate()}
+        // The block-mode update gate covers the workbench but not the title bar (styles.css .update-gate), and leaves
+        // nothing to search: the box is not drawn under it
+        searchSlot={
+          campaign?.mode === 'block' ? null : (
+            <TitlebarSearch
+              label={t(searchTarget.labelKey)}
+              chord={searchChord ? formatChord(searchChord) : undefined}
+              onOpen={openFromTitlebar}
+            />
+          )
+        }
         runSlot={
           currentProject ? (
             // The title bar toggles maximize on a double-click, and that is a React handler, so it
@@ -4882,6 +5739,19 @@ export default function App(): React.JSX.Element {
               </g>
             </svg>
           </button>
+          {/* A plugin's sidebar views (Phase 2 remaining): one generic icon each, never the plugin's own art, named by the
+              view and its plugin */}
+          {sidebarViews.map((v) => (
+            <button
+              key={v.key}
+              className={sidebarOpen && sidebarPane === 'plugin' && pluginSidebar === v.key ? 'rail-btn on' : 'rail-btn'}
+              aria-label={t('plugin.sidebar.rail', { title: v.title, plugin: v.pluginName })}
+              title={t('plugin.sidebar.rail', { title: v.title, plugin: v.pluginName })}
+              onClick={() => toggleSidebar(pluginSidebarView(v.key))}
+            >
+              <Puzzle size={16} />
+            </button>
+          ))}
           {/* 아래쪽 패널을 여는 입구. 페인을 가리지 않는다 — 프로젝트가 없으면 홈에서 열리므로 어느
               화면에서든 셸을 하나 띄울 수 있다. 예전에는 explorerOpen 이었고 주석도 "파일·에디터 모드
               전용"이라고 적혀 있었는데, 이 패널이 탐색기의 것이 아니게 된 뒤로는 둘 다 거짓이 됐다.
@@ -5103,6 +5973,22 @@ export default function App(): React.JSX.Element {
                 onCompleteTask={(id) => currentProject && completeOpenTask(currentProject, id)}
                 onCancelTask={(id) => currentProject && cancelOpenTask(currentProject, id)}
               />
+            ) : sidebarPane === 'plugin' && shownPluginView ? (
+              // The same guest a panel tab draws: main decides what it may show (ADR-008)
+              <div className="sidebar-plugin">
+                <div className="sidebar-plugin-head" title={shownPluginView.pluginName}>
+                  {shownPluginView.title}
+                </div>
+                <PluginPanelTab
+                  key={`${shownPluginView.key}|${currentProject ?? ''}`}
+                  pluginId={shownPluginView.pluginId}
+                  panelId={shownPluginView.panelId}
+                  projectRoot={currentProject ?? ''}
+                  title={shownPluginView.title}
+                  nonce={0}
+                  onFocus={() => {}}
+                />
+              </div>
             ) : (
               <>
                 <AccountPanel accounts={accounts} />
@@ -5200,11 +6086,15 @@ export default function App(): React.JSX.Element {
                 recordTabs={recordTabs}
                 recordStatuses={recordStatuses}
                 browserTabs={browserTabs}
+                pluginTabs={pluginTabs}
+                pluginNonces={pluginNonces}
                 browserLoading={browserLoading}
                 agentBusy={agentBusy}
                 renderEditor={renderEditor}
                 renderRecord={renderRecord}
                 renderBrowser={renderBrowser}
+                held={heldTabs}
+                onRelease={releaseTab}
                 appTabInfo={appTabInfo}
                 renderApp={renderApp}
                 rollStates={rollStates}
@@ -5270,10 +6160,12 @@ export default function App(): React.JSX.Element {
                     onPointerDown={(e) => {
                       e.preventDefault()
                       const startY = e.clientY
-                      const startH = runPanelHeight
+                      // From the height on screen, inside the window's bound (styles.css .run-panel caps the stored one),
+                      // so a drag after the window got smaller moves the edge at once (final review I4)
+                      const startH = drawnPanelHeight()
                       let latestY = startY
                       let rafId = 0
-                      const clamp = (y: number): number => Math.min(800, Math.max(120, startH + (startY - y)))
+                      const clamp = (y: number): number => Math.min(800, window.innerHeight - 200, Math.max(120, startH + (startY - y)))
                       const apply = (): void => {
                         rafId = 0
                         runHostRef.current?.style.setProperty('--run-panel-h', `${clamp(latestY)}px`)
@@ -5315,10 +6207,40 @@ export default function App(): React.JSX.Element {
                     onOpenFolder={openLinkedFolder}
                     onOpenUrl={openUrl}
                     onOpenPreview={(url) => openBrowserTab(previewTargetOf(url))}
+                    problemsEnabled={problemsOn}
+                    problemsRoot={currentProject}
+                    problems={problems}
+                    onOpenProblem={(file, line, column) => openFile(file, line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)}
+                    problemActions={contextOn ? { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems } : undefined}
+                    onRefreshProblems={() => setProblemsAsk((n) => n + 1)}
+                    testsEnabled={testsOn}
+                    testResults={testResults}
+                    onOpenTest={(file, line) => openFile(file, line !== undefined ? { line } : undefined)}
+                    onRerunTests={rerunTests}
+                    onSendRunLog={(runId) => {
+                      // A run's log to an agent (spec W4): what its console holds, through the same preview as a selection
+                      const run = runs.find((r) => r.runId === runId)
+                      const read = readRunConsole(runId)
+                      if (!run || !read) {
+                        toast.info(t('context.run.empty'))
+                        return
+                      }
+                      const made = logContext({ run, selection: read.selection, tail: read.tail })
+                      if (!made.ok) {
+                        toast.info(t('context.run.empty'))
+                        return
+                      }
+                      // A tail keeps its end when it has to be cut: the failure is on the last lines
+                      openContextPreview(made.ref, contextText(made.ref, made.excerpt, '', { keepEnd: made.fromTail }), { keepEnd: made.fromTail })
+                    }}
+                    contextEnabled={contextOn}
                     terminals={terminals}
                     terminalCwd={bottomRoot}
                     activeTab={bottomTabShown}
-                    onSelectTab={setBottomTab}
+                    onSelectTab={(tab) => {
+                      if (tab === 'kube') setKubeHeld(false)
+                      setBottomTab(tab)
+                    }}
                     onNewTerminal={() => void newTerminal()}
                     onCloseTerminal={closeTerminal}
                     onCollapse={() => setRunPanelOpen(false)}
@@ -5343,16 +6265,23 @@ export default function App(): React.JSX.Element {
                     )}
                     kubeCluster={(switcher) =>
                       kubectlFound ? (
-                        <ClusterView
-                          model={cluster}
-                          detail={<ClusterDetail model={cluster} onOpenInEditor={openKubeObject} onOpenLogs={showPodLogs} onOpenShell={showPodShell} onWrite={writeKubeObject} onForward={startForwardDialog} />}
-                          onOpenInEditor={openKubeObject}
-                          onOpenLogs={showPodLogs}
-                          onOpenShell={showPodShell}
-                          onWrite={writeKubeObject}
-                          onForward={startForwardDialog}
-                          toolbarStart={switcher}
-                        />
+                        kubeHeld ? (
+                          <div className="kube-cluster">
+                            <div className="kube-segment-bar">{switcher}</div>
+                            <HeldTab name={t('kube.log.tab')} onLoad={() => setKubeHeld(false)} />
+                          </div>
+                        ) : (
+                          <ClusterView
+                            model={cluster}
+                            detail={<ClusterDetail model={cluster} onOpenInEditor={openKubeObject} onOpenLogs={showPodLogs} onOpenShell={showPodShell} onWrite={writeKubeObject} onForward={startForwardDialog} />}
+                            onOpenInEditor={openKubeObject}
+                            onOpenLogs={showPodLogs}
+                            onOpenShell={showPodShell}
+                            onWrite={writeKubeObject}
+                            onForward={startForwardDialog}
+                            toolbarStart={switcher}
+                          />
+                        )
                       ) : (
                         // The tab is there for its log while kubectl is missing (spec 4.12): the manifests strip's
                         // notice, with its link to the setting, after the switch in the log row's frame, so the switch
@@ -5472,6 +6401,19 @@ export default function App(): React.JSX.Element {
             <span className="sp">{t('session.statusbar.accountCount', { count: accounts.length })}</span>
           </>
         )}
+        {/* Plugins' status items (Phase 2 remaining): beyond the session count, before the Host's notices. Text only;
+            clicking runs the plugin's command, which opens its panel as the palette does */}
+        {statusItems.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className="status-plugin"
+            title={t('plugin.status.title', { command: item.command.title, plugin: item.pluginName })}
+            onClick={() => openPluginPanelRef.current(item.command)}
+          >
+            {item.text}
+          </button>
+        ))}
         {/* The Host outlived an update and still runs the previous build. It replaces itself the first
             moment it holds nothing (host-replacement design §4), which for someone who keeps sessions
             open never comes — and until then 대화 sessions cannot be started at all, because the old
@@ -5537,6 +6479,15 @@ export default function App(): React.JSX.Element {
             setShowNew(false)
             setNewSessionCwd(null)
           }}
+        />
+      )}
+      {presetsOpen && (
+        <LayoutPresetsDialog
+          presets={savedPresets}
+          onSave={savePreset}
+          onApply={applySavedPreset}
+          onDelete={deletePreset}
+          onClose={() => setPresetsOpen(false)}
         />
       )}
       {remoteDialog !== null && (
@@ -5609,9 +6560,16 @@ export default function App(): React.JSX.Element {
       )}
       {showSettings && (
         <div className="modal-backdrop" {...backdropProps(() => setShowSettings(false))}>
-          <div className="modal settings" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={settingsRef}
+            className="modal settings"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="settings-title"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="settings-header">
-              <h2>{t('settings.title')}</h2>
+              <h2 id="settings-title">{t('settings.title')}</h2>
               <button
                 className="settings-close"
                 aria-label={t('common.close')}
@@ -5654,6 +6612,8 @@ export default function App(): React.JSX.Element {
                     ['notifications', t('settings.tab.notifications')],
                     ['github', 'GitHub'],
                     ['kubernetes', 'Kubernetes'],
+                    // Language servers (Phase 3 Part 3), beside the other tools Astera runs for a project
+                    ['lsp', t('settings.tab.lsp')],
                     ['worktree', 'Worktree'],
                     ['history', t('settings.tab.history')],
                     ['info', t('settings.tab.info')]
@@ -5662,6 +6622,7 @@ export default function App(): React.JSX.Element {
                   <button
                     key={key}
                     className={`settings-nav-item ${settingsTab === key ? 'active' : ''}`}
+                    aria-current={settingsTab === key ? 'page' : undefined}
                     onClick={() => setSettingsTab(key)}
                   >
                     {label}
@@ -5726,6 +6687,8 @@ export default function App(): React.JSX.Element {
                       />
                     </div>
                     <p className="settings-hint">{t('settings.defaultKind.hint')}</p>
+                    {/* The Phase 1 workspace features that act without a key (the spec's Phase 1 gate) */}
+                    <WorkspaceFeatureSettings value={workspaceFeatures} onToggle={toggleWorkspaceFeature} />
                   </div>
                 )}
                 {settingsTab === 'cli' && (
@@ -6085,6 +7048,7 @@ export default function App(): React.JSX.Element {
                 {settingsTab === 'notifications' && <NotificationSettings />}
                 {settingsTab === 'github' && <GithubSettings />}
                 {settingsTab === 'kubernetes' && <KubernetesSettings />}
+                {settingsTab === 'lsp' && <LanguageServerSettings project={currentProject} />}
                 {settingsTab === 'remote' && (
                   <RemoteRuntimesSettings onChanged={() => setPairedChanged((n) => n + 1)} {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})} />
                 )}
@@ -6266,6 +7230,8 @@ export default function App(): React.JSX.Element {
         <KeyedRunDetail
           open={openRun}
           door={detailDoor}
+          // Who changed each file and one attempt's range (Phase 3 Part 4), while its switch is on
+          reviewOn={workspaceFeatures?.agentReview === true}
           // 그래프의 노드는 제목·상태·세션을 스냅샷에서 읽는다(detail 의 layers 는 id 뿐이다).
           // 그 Run 이 스냅샷에서 사라졌으면(다른 프로젝트로 갔거나 지워졌다) undefined 다.
           // findRun 인 이유는 위 두 효과와 같다 — 예약 회차는 children 안에 있다(snapshot.ts).
@@ -6303,7 +7269,32 @@ export default function App(): React.JSX.Element {
                   setAuditRun(focus)
                   setSettingsTab('security')
                   setShowSettings(true)
-                }
+                },
+                // A hunk of its diff to a repair Job draft (spec W4): this computer's Runs only, as the form is local, and
+                // only while sending to an agent is on (Phase 1 gate)
+                ...(contextOn
+                  ? {
+                      onDraftRepair: (file: string, diff: string, rowIndex: number) => openRepairDraft(openRun, file, diff, rowIndex)
+                    }
+                  : {}),
+                // A review finding on the diff fixed through its Task's repair request (Phase 3 Part 4), with sending to an
+                // agent on as well; a refusal says why and offers a new Job draft, as Part 1's flow does (final review M8)
+                ...(contextOn && workspaceFeatures?.agentReview === true
+                  ? {
+                      onFixFinding: (f: DiffFinding, path: string, names: { job: string; task: string }) =>
+                        void requestRepair(
+                          openRun.projectPath,
+                          { task: f.taskId, finding: [f.ref], texts: { [f.ref]: f.text } },
+                          { ...names, count: 1 },
+                          async (key) => {
+                            const ok = await confirmModal({ title: t('problems.fix.cannotTitle'), body: `${t(key)} ${t('problems.fix.offerDraft')}`, confirmLabel: t('problems.fix.draft') })
+                            if (!ok) return
+                            setNewRunDraft(problemsObjective([findingRow(f, openRun.projectPath, path)], openRun.projectPath))
+                            setNewRunOpen(true)
+                          }
+                        )
+                    }
+                  : {})
               }
             : {})}
         />
@@ -6338,12 +7329,74 @@ export default function App(): React.JSX.Element {
           // 아직 안 왔으면 거짓 — 없는 것을 경고하는 것보다 낫다
           projectFolderBusy={orchSnapshot?.projectFolderBusy ?? false}
           accounts={accounts}
-          onClose={() => setNewRunOpen(false)}
+          initialObjective={newRunDraft ?? undefined}
+          onClose={() => {
+            setNewRunOpen(false)
+            setNewRunDraft(null)
+          }}
           onCreated={(runId) => {
             setNewRunOpen(false)
+            setNewRunDraft(null)
             // 만들자마자 상세 창을 열어 Task 를 짤 수 있게 한다 — onOpenRun 이 하는 것과 같은 짝
             setOpenRun({ projectPath: currentProject, runId })
           }}
+        />
+      )}
+      {paletteOpen !== null && (
+        // Every action but itself, with its first chord and whether it can run now, read from the registry as this
+        // render sees it. It closes before the action runs, so the action is not run behind a modal guard. The key
+        // remounts the box when an action reopens it on the other list (going to a file, chosen from the actions).
+        <CommandPalette
+          key={paletteOpen.query}
+          initialQuery={paletteOpen.query}
+          projectRoot={currentProject}
+          restoreTo={paletteRestoreRef.current}
+          actionsChord={paletteChord('palette.open')}
+          textChord={paletteChord('search.text')}
+          actionIds={[...ACTIONS.map((a) => a.id), ...pluginCommands.map((c) => c.key)]}
+          entries={[
+            ...ACTIONS.filter((a) => a.id !== 'palette.open').flatMap((a) => {
+              const state = actionRegistry.state(a.id)
+              // A feature turned off in Settings > General (Phase 1 gate) is not offered, rather than offered as blocked
+              if (!state.ok && state.reason === 'action.blocked.featureOff') return []
+              const chord = bindingsRef.current[a.id]?.[0]
+              return [{ id: a.id, title: t(a.descKey as MessageKey), chord: chord ? formatChord(chord) : undefined, blocked: state.ok ? null : state.reason }]
+            }),
+            // The plugins' commands, after the core actions and named by their plugin (Phase 2 step 3)
+            ...pluginCommands.map((c) => {
+              const state = actionRegistry.state(c.key)
+              return { id: c.key, title: c.title, source: c.pluginName, blocked: state.ok ? null : state.reason }
+            })
+          ]}
+          onRun={(id) => {
+            setPaletteOpen(null)
+            actionRegistry.run(id)
+          }}
+          onOpenFile={(path) => {
+            setPaletteOpen(null)
+            // The explorer's opener: an image or a video goes to the media viewer, the rest to the editor
+            openProjectFile(path)
+          }}
+          onOpenAt={(path, at) => {
+            setPaletteOpen(null)
+            // A line that matched: the editor at the match, an SVG too, since its text is what matched
+            openFile(path, at)
+          }}
+          onClose={() => setPaletteOpen(null)}
+        />
+      )}
+      {contextPreview !== null && (
+        <ContextPreview
+          label={contextPreview.ref.label}
+          text={contextPreview.text}
+          masked={contextPreview.masked}
+          cut={contextPreview.cut}
+          stripped={contextPreview.stripped}
+          dirty={contextPreview.dirty}
+          mainOnly={contextPreview.mainOnly}
+          sessions={contextPreview.sessions}
+          onAttach={attachContext}
+          onClose={() => setContextPreview(null)}
         />
       )}
       {sourceJobOpen !== null && (

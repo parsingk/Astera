@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { promises as fs, existsSync } from 'node:fs'
+import { promises as fs, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createWorktree, rollbackAdd, probedRollbackFs, resolveRepo, type RollbackFs } from './create'
+import { takeTurn, turnKeyOf } from './turns'
 import type { WorktreeCreateProgress } from '../types'
 import { WorktreeRegistry } from './registry'
 import { git, localBranchExists } from './git'
@@ -514,6 +515,88 @@ describe('createWorktree — worktree add 가 실패할 때', () => {
     expect(await localBranchExists(repo, bResult.info.branch)).toBe(true)
     expect(reg.list().map((w) => w.id)).toEqual([bResult.info.id])
     expect(gitIn(repo, ['worktree', 'list', '--porcelain'])).toContain(bResult.info.branch)
+  }, 40_000)
+})
+
+describe('createWorktree — one worktree add at a time in a repo', () => {
+  // git writes a new worktree's commondir by opening it and then writing it, so another `worktree add` in the same repo
+  // can read it empty in between and stop with "failed to read .git/worktrees/<name>/commondir" (CI, Windows, node 24).
+  // The hook records each add's checkout start and end; two adds in one repo must not overlap.
+  const turnHook = async (log: string, secs = 1): Promise<void> => {
+    const hook = path.join(repo, '.git', 'hooks', 'post-checkout')
+    const to = log.split(path.sep).join('/')
+    await fs.writeFile(hook, `#!/bin/sh\necho "start $(basename "$PWD")" >> "${to}"\nsleep ${secs}\necho "end $(basename "$PWD")" >> "${to}"\n`, 'utf8')
+    await fs.chmod(hook, 0o755)
+  }
+
+  it('a second creation in the same repo starts its add only once the first has finished', async () => {
+    const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
+    await turnHook(log)
+    const [one, two] = await Promise.all([
+      createWorktree({ repoPath: repo, name: 'one', registry: reg }),
+      createWorktree({ repoPath: repo, name: 'two', registry: reg })
+    ])
+    const lines = (await fs.readFile(log, 'utf8')).trim().split(/\r?\n/)
+    const first = lines[0].replace('start ', '')
+    const second = first === 'one' ? 'two' : 'one'
+    expect(lines).toEqual([`start ${first}`, `end ${first}`, `start ${second}`, `end ${second}`])
+    expect(reg.list().map((w) => w.name).sort()).toEqual(['one', 'two'])
+    expect(existsSync(one.info.path) && existsSync(two.info.path)).toBe(true)
+  }, 40_000)
+
+  it('a creation from inside a worktree of the repo takes turns with one from the repo itself', async () => {
+    // a Run's workers are made from its root worktree, and they share the repo's .git/worktrees with everything else
+    const { info: runRoot } = await createWorktree({ repoPath: repo, name: 'runroot', registry: reg })
+    const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
+    await turnHook(log)
+    await Promise.all([
+      createWorktree({ repoPath: runRoot.path, name: 'worker', registry: reg }),
+      createWorktree({ repoPath: repo, name: 'beside', registry: reg })
+    ])
+    const lines = (await fs.readFile(log, 'utf8')).trim().split(/\r?\n/)
+    const first = lines[0].replace('start ', '')
+    const second = first === 'worker' ? 'beside' : 'worker'
+    expect(lines).toEqual([`start ${first}`, `end ${first}`, `start ${second}`, `end ${second}`])
+  }, 40_000)
+
+  it('a creation cancelled while it waits for its turn ends cancelled at once and leaves nothing behind', async () => {
+    // The test holds the repo's turn, so the creation cannot reach its add however its name checks are timed.
+    const endHeld = await takeTurn(await turnKeyOf(repo))
+    const ac = new AbortController()
+    let reachedAdd = false
+    const waiting = createWorktree({
+      repoPath: repo, name: 'waiting', registry: reg, signal: ac.signal,
+      onProgress: (p) => { if (p.stage === 'checkout') reachedAdd = true }
+    }).then(() => 'made', (e: Error) => e.message)
+    // its name checks are done by then and it waits for the turn
+    await new Promise((r) => setTimeout(r, 1500))
+    ac.abort()
+    // it ends while the turn is still held: it did not wait for it
+    const result = await Promise.race([waiting, new Promise((r) => setTimeout(() => r('still waiting'), 5000))])
+    endHeld()
+    expect(result).toMatch(/WORKTREE_CANCELLED/)
+    expect(reachedAdd).toBe(false)
+    expect(await localBranchExists(repo, 'Test-User/waiting')).toBe(false)
+    expect(reg.list()).toEqual([])
+    // the repo's folder under the root, which this creation made, is taken back
+    expect(existsSync(path.join(root, path.basename(repo)))).toBe(false)
+  }, 40_000)
+
+  it("keeps the turn through the follow-up git config, which on Windows refuses another git reading .git/config", async () => {
+    // CI, windows node 22: the next add failed with "unable to access '.git/config': Permission denied" while this
+    // one's `git config --local` renamed a new copy over it. Whoever asks for the turn during this add gets it only
+    // once the base is recorded.
+    const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
+    await turnHook(log)
+    const making = createWorktree({ repoPath: repo, name: 'cfg', registry: reg })
+    for (let i = 0; i < 200 && !existsSync(log); i++) await new Promise((r) => setTimeout(r, 50))
+    const endNext = await takeTurn(await turnKeyOf(repo))
+    // read at the very moment the turn is given, without starting a process that would give a late write time to land
+    const config = readFileSync(path.join(repo, '.git', 'config'), 'utf8')
+    endNext()
+    expect(config).toContain('[branch "Test-User/cfg"]')
+    expect(config).toMatch(/base = refs.heads.main/)
+    expect((await making).info.name).toBe('cfg')
   }, 40_000)
 })
 

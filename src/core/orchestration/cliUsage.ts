@@ -285,12 +285,13 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     ]
   },
   'plugins-install': {
-    summary: 'install a plugin from a folder or from npm, after you approve what it asks for',
+    summary: 'install a plugin from a folder, from npm or from a package file, after you approve what it asks for',
     detail:
-      'Shows the plugin, its version and the permissions it asks for, and installs nothing until you approve: --yes grants what it asks for, --grant names exactly what to grant (--grant "" grants none). Exits 2 until you approve. Plugins run trusted code on this machine: a plugin can do anything you can, and its permissions limit only what it asks Astera for. The folder is copied into this profile; installing the same plugin again replaces it and asks again. From npm, your npm fetches the package, or on a computer without Node.js an npm Astera fetches once from registry.npmjs.org; no install script runs, and the version installed is the one shown. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Shows the plugin, its version and the permissions it asks for, and installs nothing until you approve: --yes grants what it asks for, --grant names exactly what to grant (--grant "" grants none). Exits 2 until you approve. A plugin with a host entry runs trusted code on this machine: it can do anything you can, and its permissions limit only what it asks Astera for; a restricted UI plugin (Plugin API 2, only a ui page) starts no program; a themes only plugin runs no code and shows no page. The folder is copied into this profile; installing the same plugin again replaces it and asks again. From npm, your npm fetches the package, or on a computer without Node.js an npm Astera fetches once from registry.npmjs.org; no install script runs, and the version installed is the one shown. From a package file (`plugins pack`), the file is read once and installed as it was shown, by its sha256. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json' },
       { name: 'npm', value: '<package>', about: 'a plugin published on npm: its name, with @version, @tag or a ^ or ~ range if you like' },
+      { name: 'file', value: '<package.tgz>', about: 'a package `plugins pack` made' },
       { name: 'yes', about: 'approve the permissions the plugin asks for' },
       { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' }
     ]
@@ -298,11 +299,96 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-list': { summary: 'the plugins installed in this profile, with their status, what they were granted and what they offer' },
   'plugins-get': { summary: 'one installed plugin', flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')] },
   'plugins-enable': { summary: 'let an installed plugin run', flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')] },
-  'plugins-disable': { summary: 'stop a plugin from running, keeping it installed', flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')] },
+  'plugins-disable': {
+    summary: 'stop a plugin from running, keeping it installed; --all for every plugin',
+    flags: [
+      { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins list`)' },
+      { name: 'all', about: 'turn off every enabled plugin, one by one' }
+    ]
+  },
+  'plugins-catalog': {
+    summary: "the plugins in the configured catalog, from its last verified index: each one's newest version this Astera runs and the one installed",
+    detail:
+      'Reads the copy of the index the Host last verified; --refresh fetches it again first, with its signature, and keeps the copy it had when that fails (offline, an older index, a bad signature), saying why. An index past its expiry is shown and installs nothing. A version the catalog revoked is never offered, and one installed from it is turned off. No catalog is set until you set one with catalog-configure.',
+    flags: [{ name: 'refresh', about: 'fetch and verify the index again first' }]
+  },
+  'plugins-catalog-configure': {
+    summary: 'set the catalog: the address of its index and the keys its index must be signed with, or forget it',
+    detail:
+      'The address is an https URL or the absolute path of an index.json on this computer, its signature beside it as index.json.sig. Each key is an Ed25519 public key (base64), named by the id the signature gives; two let a registry rotate its key. Astera ships with no catalog and no key. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+    flags: [
+      { name: 'url', value: '<index>', about: 'the index: an https address, or the absolute path of an index.json' },
+      { name: 'key', value: '<id=publicKey>', about: 'the keys the index may be signed with, comma separated' },
+      { name: 'clear', about: 'forget the catalog and its copy of the index' }
+    ]
+  },
+  'plugins-catalog-install': {
+    summary: 'install or update a plugin from the catalog: one exact version, the bytes its signed index names, after you approve what it asks for',
+    detail:
+      'Downloads the version (the newest this Astera runs, or --version) to this profile, checks its size and sha256 against the verified index and that its package is the one listed (the same id, version and trust level, asking for no more than the index lists), then shows it and installs nothing until you approve: --yes or --grant, or exit 2. A failed download or install keeps the installed version. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+    flags: [
+      { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins catalog`)', required: true },
+      { name: 'version', value: '<version>', about: 'an exact version (default: the newest this Astera runs)' },
+      { name: 'yes', about: 'approve the permissions the plugin asks for' },
+      { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' }
+    ]
+  },
+  'plugins-safe-mode': {
+    summary: 'Safe Mode: stop every plugin and start none, or let them run again',
+    detail:
+      'On stops every plugin and keeps them all from starting or drawing anything in the app until it is off; off starts the enabled ones again. It is kept in this profile, so a Host that starts with it on starts none. With no Host running it is set in the profile directly, for when the app does not start. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+    flags: [
+      { name: 'on', about: 'turn Safe Mode on' },
+      { name: 'off', about: 'turn Safe Mode off' }
+    ]
+  },
+  'plugins-publish': {
+    summary: 'pack a plugin and print the registry entry a pull request would add: its exact version, sha256, size and permissions',
+    detail:
+      'Starts no Host and uploads nothing: it packs the folder as `plugins pack` does and prints the entry for the registry index, with the trust level its manifest gives and the range of Astera it runs on (engines.astera, or this Astera and later). Serving the package at --artifact-url and opening the pull request are yours to do.',
+    flags: [
+      { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
+      { name: 'artifact-url', value: '<url>', about: 'where the package will be served: an https address, or a path beside the index', required: true },
+      { name: 'publisher', value: '<name>', about: 'the publisher, lower-case letters, digits and -', required: true },
+      { name: 'category', value: '<category>', about: 'development, agents, devops, themes or quality (default development)' },
+      { name: 'out', value: '<file>', about: 'where to write the package (default: beside the folder)' }
+    ]
+  },
+  'plugins-registry-validate': {
+    summary: "check a catalog index the way Astera reads it, and every package beside it against its sha256 and size",
+    detail: 'Starts no Host. Exits 1 naming each problem.',
+    flags: [{ name: 'path', value: '<index.json>', about: 'the index', required: true }]
+  },
+  'plugins-registry-sign': {
+    summary: "sign a catalog index's exact bytes with a maintainer's key, writing index.json.sig beside it",
+    detail: 'Starts no Host. Sign the index after the last change to it: a byte changed after signing makes Astera refuse it.',
+    flags: [
+      { name: 'path', value: '<index.json>', about: 'the index', required: true },
+      { name: 'key-file', value: '<pem>', about: "the maintainer's private key (from registry-keygen)", required: true },
+      { name: 'key-id', value: '<id>', about: 'the id a catalog source names this key by', required: true }
+    ]
+  },
+  'plugins-registry-keygen': {
+    summary: 'make a maintainer key: the private half written to a file, the public half printed for catalog-configure',
+    detail: 'Starts no Host. Never writes over a key file. Keep the private half off any shared machine and out of any repository.',
+    flags: [
+      { name: 'out', value: '<folder>', about: 'where to write <key-id>.pem', required: true },
+      { name: 'key-id', value: '<id>', about: 'the id the key is named by', required: true }
+    ]
+  },
   'plugins-remove': { summary: 'uninstall a plugin and delete its copy in this profile', flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')] },
   'plugins-logs': {
     summary: "the last lines of a plugin's log: what it printed, and when it started, stopped or crashed",
     flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'lines', value: '<n>', about: 'how many lines, from 1 to 1000 (default 100)' }]
+  },
+  'plugins-audit': {
+    summary: 'what happened to plugins: installs, updates and changes, refusals, starts and exits, panels opened',
+    detail:
+      "The Host's records and the app's, oldest first. A removed plugin keeps its history. Names only: no setting value, secret or payload is ever written. A burst of the same refusal is one record and a count.",
+    flags: [
+      { name: 'id', value: '<pluginId>', about: 'only this plugin, installed or not' },
+      { name: 'lines', value: '<n>', about: 'how many records, from 1 to 1000 (default 100)' }
+    ]
   },
   'plugins-settings': {
     summary: "a plugin's settings: each one's value, a secret one only as set or not",
@@ -317,6 +403,47 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'set', value: '<key=value>', about: 'set a setting; repeat for more' },
       { name: 'unset', value: '<key>', about: 'go back to the default; repeat for more' },
       { name: 'stdin', value: '<key>', about: 'set that setting to what standard input holds (one trailing newline dropped)' }
+    ]
+  },
+  'plugins-validate': {
+    summary: 'check a plugin folder the way an install would, naming each problem by its code',
+    detail:
+      'Starts no Host and changes nothing: it reads the folder, checks its package.json, its links and node_modules layout, and that its entry and ui are files in it. Exits 0 when it would install (with a warning when this Astera would not run it), 1 naming each problem (code, the manifest field it is about, the sentence) with the problems in the details, 2 when the folder is not there.',
+    flags: [{ name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true }]
+  },
+  'plugins-init': {
+    summary: 'start a plugin: a new folder from a template, UI only, a Host plugin, a completion check or a job source',
+    detail:
+      'Starts no Host and installs nothing: it writes the folder <name> (the last part of a scoped name) where you run it, with a package.json named <name>, the template\'s files and a README, in plain JavaScript with no dependency. A folder that already holds files is 6 and nothing is written.',
+    operand: { name: 'name', value: '<name>', about: 'the plugin\'s npm name, as its package.json will hold it' },
+    flags: [{ name: 'template', value: '<kind>', about: 'ui, host, check or source', required: true }]
+  },
+  'plugins-pack': {
+    summary: 'make a package of a plugin folder that validates: the same bytes every time, with its checksums',
+    detail:
+      'Starts no Host and installs nothing. Refused with 1, as validate refuses, when the folder would not install, when install --file would refuse the package it made (it is read back first), or when a dependency would not be in it. What goes in follows npm: `files` chooses the files (package.json, a README, a LICENSE, the entry and the ui always), and node_modules stays out but for what bundleDependencies names, with what those need. Writes <name>-<version>.tgz beside the folder (npm\'s layout and file name), or where --out says, never inside the folder; the same Astera packing the same files gives the same bytes. Leaves out, and names, a .git folder and OS junk, credentials anywhere (.env files but .env.example, .envrc, .npmrc, .netrc, .pypirc, .yarnrc.yml, .git-credentials, SSH keys, .ssh and .aws), and outside node_modules keys, certificates and an old package at the top. Answers its sha256 and its npm integrity (sha512). `plugins install --file` installs it.',
+    flags: [
+      { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
+      { name: 'out', value: '<file>', about: 'where to write the package (default: beside the folder)' }
+    ]
+  },
+  'plugins-dev': {
+    summary: 'install a plugin folder, then install it again each time it changes, with the permissions you approved',
+    detail:
+      'Shows what the plugin asks for and installs nothing until you approve, as install does: --yes or --grant, or exit 2. Then it watches the folder (not .git or node_modules) and, once a change has settled, checks it as validate does and installs it again with the same grant; an open panel of it takes the new page by itself. A folder with problems is not installed, and one that asks for a new permission, capability or trust level waits for you to run dev again. One line per event on standard output. Ctrl+C stops it and leaves the last install in place. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+    flags: [
+      { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
+      { name: 'yes', about: 'approve the permissions the plugin asks for' },
+      { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' }
+    ]
+  },
+  'plugins-test': {
+    summary: "run a plugin against Astera's contract without the app: it starts, answers its capability, lives through refused calls and stops",
+    detail:
+      'Starts no Host and installs nothing: a copy of the folder runs in Astera\'s plugin runtime against a fake Host, where a call it was not granted is refused as Astera refuses it. Checks: starts (running within 15 s with what it asks granted), its capability (a job source lists, reads and builds a Job; a completion check answers in an empty workspace; an event or notification plugin keeps running after one), denied (started with only what its capabilities need, it keeps running), stops (it ends within 5 s of being asked). A restricted UI plugin\'s page is checked against what a panel allows instead, and a themes only plugin\'s themes are said to keep the theme rules. Exits 1 naming each failed check, with the checks in the details; refused with 1, as validate refuses, when the folder would not install. It runs the plugin\'s code on this machine.',
+    flags: [
+      { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
+      { name: 'set', value: '<key=value>', about: 'a setting it starts with; repeat for more' }
     ]
   },
   'plugins-doctor': {
@@ -504,6 +631,12 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
         value: '<id|name>',
         about: "the agent profile it runs as (from `agent-profiles list`); default: its Job's"
       },
+      {
+        name: 'external-agent',
+        value: '<ext_id>',
+        about:
+          "an external agent registered in Settings, Agents (an ACP agent such as OpenCode) that works it in the run folder instead of accounts; give it or --account and --agent-profile, not both. Its permission requests follow Astera's permission mode"
+      },
       { name: 'title', value: '<text>', about: "a short name (default: the spec's first line)" },
       { name: 'deps', value: '<json array>', about: 'the task ids this one waits for' },
       { name: 'parent', value: '<taskId>', about: 'the task this one was split out of' },
@@ -522,6 +655,45 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     detail:
       'The Host places it through the same path its loop uses: the account the task names, the run worktree, the placement, then worker-start, so the answer is the worker it started (dispatchId, sessionId). Refused with 6 when the task is not ready, the run is paused or not running, the run is at its concurrency limit, the run is driven by a coordinator (tell the coordinator instead, or stop the run first), or the Host does not drive Jobs right now. What would open a question in the loop (no usable account, a worktree that cannot be made) is a 6 with the reason instead, and nothing is opened. It is for a person or a script, so a worker session is refused with 5. From inside an agent session, a task that names a bypass agent profile is refused with 5 unless Astera\'s "Run agents without permission checks" is on. From inside a sandboxed session, a task whose worker would not start in the sandbox (neither it nor its Job was made by a sandboxed session) is refused with 5 (SANDBOX_UNAVAILABLE: outside-sandbox task <taskId>). With --request-id a retry is not placed twice.',
     flags: [ID('<taskId>', 'the task to place (from `tasks list --ready`)')]
+  },
+
+  'tasks-repair': {
+    summary: 'ask a task to fix findings a person chose, one more repair outside its budget',
+    detail:
+      "A finding is named by its reference, the form the app's Problems rows carry (check:<taskId>:<hex>, review:<taskId>:<hex>); with no --finding, every finding the task has now; at most 20 ride, and the answer says how many. A failed task, or one blocked by its exhausted repairs question, takes it; so does a completed task while its run has not ended and no task built on it, down the chain, has started (those waiting go back to pending until it completes again). For every one, the folder of its last attempt must still be there with no other task working in it. Anything else is refused with 6, details.reason saying why (run-ended, dependents-started, folder-gone, folder-in-use, blocked-by-gate, busy, not-repairable); a reference the task does not have is 2. The repair runs in the task's last attempt's folder, its worker reads the findings first, and the task's checks run again after it. It is for a person, so an agent session is refused with 5. --dry-run answers whether it would be taken, and how many findings would go, and changes nothing.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task to repair (from `tasks list`)' },
+      { name: 'finding', value: '<ref>', about: 'a finding to fix; repeat for more (default: every finding the task has)' },
+      { name: 'dry-run', about: 'say whether the task would take it, and change nothing' }
+    ]
+  },
+
+  'tasks-findings': {
+    summary: "a task's findings and where each stands",
+    detail:
+      "One line per finding: its reference, its state and its words, the task's findings now first (open unless a person acted on them), then the ones a person acted on that the task no longer has. A state is open, repair-requested, resolved-pending-verification (the repair ended, its checks have not run again yet), verified (a check or review ran over it again without it; never set by a person) or dismissed (with the note). The references are what `tasks repair`, `tasks dismiss` and `tasks undismiss` take. An unknown task is 4.",
+    flags: [{ name: 'task', value: '<taskId>', required: true, about: 'the task (from `tasks list`)' }]
+  },
+
+  'tasks-dismiss': {
+    summary: 'set findings of a task aside, with a note',
+    detail:
+      "A dismissed finding stays on the app's Problems list, dimmed and out of the counts, stays dismissed when a later round finds it again, and is left out of a `tasks repair` that names no finding. It changes no verdict: a failed check still fails and a blocking review issue still blocks. The note is required, kept as one line of at most 300 characters. Only what the task's Problems rows show can be dismissed, the row for a check's unlisted findings included; another reference is 2, an unknown task 4. It is for a person, so an agent session is refused with 5.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task (from `tasks list`)' },
+      { name: 'finding', value: '<ref>', required: true, about: 'a finding to dismiss (from `tasks findings`); repeat for more' },
+      { name: 'note', value: '<text>', required: true, about: 'why, kept with the finding' }
+    ]
+  },
+
+  'tasks-undismiss': {
+    summary: 'take back the dismissal of findings',
+    detail:
+      'Each finding goes back to what still holds: repair-requested while a repair carrying it runs, resolved-pending-verification while the checks after its repair run, else open, which the next round settles. A reference that is not dismissed is 2, an unknown task 4. It is for a person, so an agent session is refused with 5.',
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task (from `tasks list`)' },
+      { name: 'finding', value: '<ref>', required: true, about: 'a dismissed finding; repeat for more' }
+    ]
   },
 
   'questions-list': {
@@ -585,6 +757,11 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [{ name: 'account', value: '<id|label|email>', required: true, about: 'the account to switch to' }]
   },
 
+  'agents-capabilities': {
+    summary: 'what each kind of worker can do: claude, codex, and an external agent over ACP',
+    detail:
+      "One row per kind of worker, with resume (continued after a restart), toolApproval (interactive: in the agent's own terminal; astera: Astera answers by the permission mode, or puts it to the person), structuredStream, limits (usage limits detected), usageMeter, accountRolling, cancel, models and sandbox. A capability a worker lacks is missing, never emulated. An external agent is any agent registered in Settings, Agents, such as OpenCode; it works a Task given --external-agent on tasks add. It needs no Host and no app."
+  },
   'ext-list': {
     summary: 'the extensions shared with every account, and where Astera put their copies',
     detail:

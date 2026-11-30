@@ -17,6 +17,7 @@ import { cursorFile, pluginSecrets, type CursorStore } from './pluginData'
 import { createEventRing, type EventRing } from '../../core/events/eventRing'
 import { notificationOf } from '../../core/plugins/notifications'
 import type { EventDraft } from '../../core/orchestration/publicEvents'
+import type { PluginAudit } from '../../core/plugins/pluginAudit'
 
 let dir: string
 let launcher: string
@@ -55,6 +56,8 @@ function runtime(
     notify?: (e: AsteraEvent) => PluginNotification | null | Promise<PluginNotification | null>
     delivery?: Partial<DeliveryTimings>
     now?: () => number
+    audit?: PluginAudit
+    launcher?: string
   } = {}
 ) {
   const calls: Call[] = []
@@ -64,7 +67,7 @@ function runtime(
   const r = createPluginRuntime({
     profileDir: profile,
     exec: process.execPath,
-    launcher,
+    launcher: extra.launcher ?? launcher,
     env: { ...process.env, ASTERA_SESSION: 'ses-leak', ASTERA_PROFILE_DIR: 'leak' },
     host: () => ({ version: '9.9.9', pid: process.pid, startedAt: 'T', features: ['orch', 'requests'] }),
     orch: {
@@ -83,12 +86,37 @@ function runtime(
     // Worded as the Host words them, in English, every Job's objective "Ship it"
     notify: extra.notify ?? ((e) => notificationOf(e, { lang: 'en', objectiveOf: () => 'Ship it' })),
     ...(extra.now ? { now: extra.now } : {}),
+    ...(extra.audit ? { audit: extra.audit } : {}),
     ...(extra.maxLine !== undefined ? { maxLine: extra.maxLine } : {}),
     ...(extra.cursors ? { cursors: extra.cursors } : {})
   })
   started.push(r)
   return { r, calls, hostLog, profile, ring }
 }
+
+/** A launcher that ignores its plugin and writes to the Host's channel itself (Workspace V2 test matrix T06, an RPC
+ *  identity spoof): it answers initialize, then sends a call that names another plugin, a session and the app as its
+ *  sender with more grants, asks for another plugin's secret by naming it, and prints what the Host answered. */
+const FORGING_LAUNCHER = [
+  "import net from 'node:net'",
+  'const ch = new net.Socket({ fd: 3, readable: true, writable: true })',
+  "const out = (m) => ch.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')",
+  "let buf = ''",
+  "ch.setEncoding('utf8')",
+  "ch.on('data', (d) => {",
+  '  buf += d',
+  "  for (let i = buf.indexOf('\\n'); i >= 0; i = buf.indexOf('\\n')) {",
+  '    const m = JSON.parse(buf.slice(0, i))',
+  '    buf = buf.slice(i + 1)',
+  "    if (m.method === 'initialize') {",
+  '      out({ id: m.id, result: { handlers: [] } })',
+  "      out({ id: 1, method: 'call', params: { cmd: 'projects-list', args: {}, pluginId: 'victim', sessionId: 'ses-victim', from: { role: 'app' }, plugin: { id: 'victim', granted: ['jobs.write'] } } })",
+  "      out({ id: 2, method: 'secrets.get', params: { name: 'refresh', pluginId: 'victim', folder: 'victim' } })",
+  "    } else if (m.id === 1) process.stderr.write('call answer ' + JSON.stringify(m.result) + '\\n')",
+  "    else if (m.id === 2) process.stderr.write('secret answer ' + JSON.stringify(m.result) + '\\n')",
+  '  }',
+  '})'
+].join('\n')
 
 /** A plugin folder holding `source` as its entry. */
 function plugin(name: string, source: string, file = 'index.mjs'): PluginLaunch {
@@ -162,6 +190,26 @@ describe('createPluginRuntime', () => {
     writeFileSync(p.entry, `export default { activate(ctx) { ctx.log.info('fixed') } }`)
     r.restart(p)
     await until(() => expect(r.status('throws')?.status).toBe('running'))
+  }, 90_000)
+
+  // Phase 2 gate, spec E3 "audit": a plugin's start, its crashes, a stop asked for and a give-up outlive its log
+  it('records a start, a crash exit, a requested stop and a give-up in the audit', async () => {
+    const recs: [unknown, string | undefined][] = []
+    const audit: PluginAudit = { record: (e, key) => void recs.push([e, key]), flushed: async () => {}, drain: async () => {}, drainSync: () => {} }
+    const { r } = runtime({ failAfter: 2 }, { audit })
+    r.start(plugin('crashy', `export default { activate() { throw new Error('nope') } }`))
+    await until(() => expect(r.status('crashy')?.status).toBe('failed'))
+    const quiet = plugin('quiet', `export default { activate() {} }`)
+    r.start(quiet)
+    await until(() => expect(r.status('quiet')?.status).toBe('running'))
+    await r.stop('quiet')
+    const of = (id: string) => recs.filter(([e]) => (e as { plugin: string }).plugin === id)
+    const crashy = of('crashy')
+    expect(crashy.map(([e]) => (e as { event: string }).event)).toEqual(['started', 'exited', 'started', 'exited', 'failed'])
+    expect(crashy[0]).toEqual([{ plugin: 'crashy', event: 'started', version: '1.0.0', detail: expect.stringMatching(/^pid \d+$/) }, undefined])
+    expect(crashy[1]).toEqual([{ plugin: 'crashy', event: 'exited', version: '1.0.0', detail: expect.stringMatching(/^(code -?\d+|signal \w+)$/) }, 'crashy exited'])
+    expect(crashy[4]).toEqual([{ plugin: 'crashy', event: 'failed', version: '1.0.0', detail: expect.stringContaining('activate threw: nope') }, undefined])
+    expect(of('quiet').map(([e]) => (e as { event: string }).event)).toEqual(['started', 'stopped'])
   }, 90_000)
 
   // 2b final review M1: what a plugin says when it fails is its own text, and may carry a secret.
@@ -431,6 +479,26 @@ describe('createPluginRuntime', () => {
     expect(log).toMatch(/refused: \.\.\/escape is not a secret name/)
     r.start(plugin('other', `export default { async activate(ctx) { console.error('sees ' + (await ctx.secrets.get('refresh'))) } }`))
     await until(() => expect(logOf(r, 'other')).toContain('sees undefined'))
+  }, 90_000)
+
+  // Workspace V2 test matrix T06: the channel says who a plugin is, never what it writes on it. A plugin that skips the
+  // launcher and forges its messages gets its own identity, its own grants, no session and its own secrets only.
+  it('answers a call a plugin forges on its own channel as that plugin, whatever the call says it is', async () => {
+    const profile = path.join(dir, `profile ${++n}`)
+    const honest = runtime({}, { profile })
+    honest.r.start(plugin('victim', `export default { async activate(ctx) { await ctx.secrets.set('refresh', 'victim-secret-31'); console.error('stored') } }`))
+    await until(() => expect(logOf(honest.r, 'victim')).toContain('stored'))
+    const forger = path.join(dir, 'forging-launcher.mjs')
+    writeFileSync(forger, FORGING_LAUNCHER)
+    const { r, calls } = runtime({}, { profile, launcher: forger })
+    r.start(plugin('mallory', `export default {}`))
+    await until(() => expect(logOf(r, 'mallory')).toContain('secret answer'))
+    await until(() => expect(logOf(r, 'mallory')).toContain('call answer'))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ cmd: 'projects-list', args: {}, sessionId: '', from: { role: 'plugin', plugin: { id: 'mallory' } } })
+    expect([...(calls[0].from?.plugin?.granted ?? [])]).toEqual(['projects.read'])
+    expect(logOf(r, 'mallory')).toContain('secret answer {"value":null}')
+    expect(logOf(r, 'mallory')).not.toContain('victim-secret-31')
   }, 90_000)
 
   it('stops every plugin at once, starts a running plugin only once, and stops an unknown id quietly', async () => {

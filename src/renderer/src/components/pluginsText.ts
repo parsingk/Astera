@@ -21,7 +21,12 @@ const PERMISSIONS: Record<string, MessageKey> = {
   'events.subscribe': 'settings.plugins.perm.events.subscribe',
   'github.read': 'settings.plugins.perm.github.read',
   'github.write': 'settings.plugins.perm.github.write',
-  'how-it-works.read': 'settings.plugins.perm.how-it-works.read'
+  'how-it-works.read': 'settings.plugins.perm.how-it-works.read',
+  // Plugin API 2's UI permissions (core/plugins/manifest.ts PLUGIN_UI_PERMISSIONS)
+  'commands.register': 'settings.plugins.perm.commands.register',
+  'panels.register': 'settings.plugins.perm.panels.register',
+  'workspace.read': 'settings.plugins.perm.workspace.read',
+  'themes.register': 'settings.plugins.perm.themes.register'
 }
 
 const STATUSES: Record<string, MessageKey> = {
@@ -30,13 +35,26 @@ const STATUSES: Record<string, MessageKey> = {
   stopped: 'settings.plugins.status.stopped',
   failed: 'settings.plugins.status.failed',
   disabled: 'settings.plugins.status.disabled',
-  incompatible: 'settings.plugins.status.incompatible'
+  incompatible: 'settings.plugins.status.incompatible',
+  ready: 'settings.plugins.status.ready'
 }
 
 /** A permission in words; one this app does not know (a newer Host's) by its name. */
 export const permissionLabel = (p: string, t: T): string => (Object.hasOwn(PERMISSIONS, p) ? t(PERMISSIONS[p]) : p)
 
 export const statusLabel = (s: string, t: T): string => (Object.hasOwn(STATUSES, s) ? t(STATUSES[s]) : s)
+
+/** A plugin's trust level in words (ADR-008). A Host that does not say runs only API 1 plugins, which are trusted code. */
+export const trustLabel = (trust: unknown, t: T): string =>
+  trust === 'restricted-ui'
+    ? t('settings.plugins.trust.restrictedUi')
+    : trust === 'declarative'
+      ? t('settings.plugins.trust.declarative')
+      : t('settings.plugins.trust.trusted')
+
+/** The class a trust level is drawn with: an unknown one as trusted, as its label is. */
+export const trustClass = (trust: unknown): 'trusted' | 'restricted-ui' | 'declarative' =>
+  trust === 'restricted-ui' || trust === 'declarative' ? trust : 'trusted'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -48,8 +66,8 @@ const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
  *  an Enter (2d final review I2). What the update newly asks for starts checked, as on a first install. */
 export function installPrompt(
   inspection: Record<string, unknown>,
-  /** The folder it is installed from, or the npm package (plugins 2e). */
-  from: string | { npm: string },
+  /** The folder it is installed from, the npm package (plugins 2e), or the catalog (Phase 4). */
+  from: string | { npm: string } | { catalog: { publisher: string; sha256: string } },
   t: T,
   previous?: { permissions?: unknown; requested?: unknown }
 ): { title: string; body: string; footer: string; confirmLabel: string; choices: { id: string; label: string; hint: string; defaultChecked: boolean }[] } {
@@ -58,7 +76,11 @@ export function installPrompt(
   const installed = inspection.installed as { version?: unknown } | undefined
   const lines = [
     t('settings.plugins.install.what', { id: str(inspection.id), version: str(inspection.version) }),
-    typeof from === 'string' ? t('settings.plugins.install.from', { folder: from }) : t('settings.plugins.install.fromNpm', { spec: from.npm }),
+    typeof from === 'string'
+      ? t('settings.plugins.install.from', { folder: from })
+      : 'npm' in from
+        ? t('settings.plugins.install.fromNpm', { spec: from.npm })
+        : t('settings.plugins.install.fromCatalog', { publisher: from.catalog.publisher, sha256: from.catalog.sha256 }),
     ...(installed && typeof installed.version === 'string' ? [t('settings.plugins.install.replaces', { version: installed.version })] : []),
     ...(str(inspection.description) !== '' ? [str(inspection.description)] : []),
     ...(capabilities.length > 0 ? [t('settings.plugins.install.capabilities', { list: capabilities.join(', ') })] : []),
@@ -70,7 +92,17 @@ export function installPrompt(
   return {
     title: t('settings.plugins.install.title', { name: str(inspection.displayName) || str(inspection.id) }),
     body: lines.join('\n'),
-    footer: [permissions.length > 0 ? t('settings.plugins.install.uncheck') : t('settings.plugins.install.noPermissions'), '', t('settings.plugins.install.trust')].join('\n'),
+    footer: [
+      permissions.length > 0 ? t('settings.plugins.install.uncheck') : t('settings.plugins.install.noPermissions'),
+      '',
+      // ADR-008: a UI-only plugin is never introduced as trusted code, and a plugin with code always is; a themes-only one
+      // runs no code and shows no page (Phase 2 remaining)
+      inspection.trust === 'restricted-ui'
+        ? t('settings.plugins.install.restrictedUi')
+        : inspection.trust === 'declarative'
+          ? t('settings.plugins.install.declarative')
+          : t('settings.plugins.install.trust')
+    ].join('\n'),
     confirmLabel: t('settings.plugins.install.button'),
     choices: permissions.map((p) => ({
       id: p,
@@ -175,6 +207,11 @@ export function failureLine(r: { ok: false; code: string; message: string; reaso
     case 'PLUGIN_NPM_FETCH_FAILED':
       // Only the reason the Host gives on its own: the rest of its sentence is the advice the app's words give.
       return t('settings.plugins.fail.npmFailed', { message: r.reason ?? r.message })
+    // What was picked is no plugin at all, most often a folder picked by mistake (test matrix T17 screen check)
+    case 'PLUGIN_NO_PACKAGE':
+      return t('settings.plugins.fail.noPackage')
+    case 'PLUGIN_NOT_A_PLUGIN':
+      return t('settings.plugins.fail.notPlugin')
     default:
       return r.message
   }

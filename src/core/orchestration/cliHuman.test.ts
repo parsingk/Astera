@@ -136,22 +136,29 @@ describe('humanFor', () => {
   })
 
   // Plugin Phase 5 C6: what each plugin offers, so a person finds the plugin:<id> a Task's checks can name
-  it('plugins list puts the status first in capitals, then the id, the version, what was granted and what it offers', () => {
+  it('plugins list puts the status first in capitals, then the id, the version, the trust level, what was granted and what it offers', () => {
     expect(
       humanFor('plugins-list', {
         plugins: [
-          { id: '@acme/astera-jira', version: '1.0.0', status: 'stopped', permissions: ['jobs.read', 'jobs.create'], capabilities: ['completion-check'] },
+          { id: '@acme/astera-jira', version: '1.0.0', status: 'stopped', trust: 'trusted', permissions: ['jobs.read', 'jobs.create'], capabilities: ['completion-check'] },
           { id: 'astera-hello', version: '0.1.0', status: 'incompatible', permissions: [], capabilities: ['event', 'job-source'], reason: 'this Astera does not run event plugins yet' },
-          { id: 'astera-plain', version: '0.1.0', status: 'running', permissions: [] }
+          { id: 'hello-panel', version: '0.1.0', status: 'ready', trust: 'restricted-ui', permissions: ['panels.register'] },
+          { id: 'dusk-theme', version: '1.0.0', status: 'ready', trust: 'declarative', permissions: ['themes.register'] }
         ]
       })
     ).toBe(
       [
-        'STOPPED       @acme/astera-jira  1.0.0  jobs.read,jobs.create  completion-check',
-        `INCOMPATIBLE  astera-hello       0.1.0  -${' '.repeat(22)}event,job-source  this Astera does not run event plugins yet`,
-        `RUNNING       astera-plain       0.1.0  -${' '.repeat(22)}-`
+        'STOPPED       @acme/astera-jira  1.0.0  trusted        jobs.read,jobs.create  completion-check',
+        `INCOMPATIBLE  astera-hello       0.1.0  trusted        -${' '.repeat(22)}event,job-source  this Astera does not run event plugins yet`,
+        `READY         hello-panel        0.1.0  restricted-ui  panels.register${' '.repeat(8)}-`,
+        `READY         dusk-theme         1.0.0  declarative    themes.register${' '.repeat(8)}-`
       ].join('\n')
     )
+  })
+
+  // Screen check of the Phase 2 gate: an empty list printed nothing at all
+  it('plugins list says when nothing is installed', () => {
+    expect(humanFor('plugins-list', { plugins: [] })).toBe('no plugins installed')
   })
 
   // Agent Profiles design §6: a row per profile, its state first as plugins list does, then its id, name, permission,
@@ -176,9 +183,100 @@ describe('humanFor', () => {
     expect(humanFor('agent-profiles-delete', { id: 'ap_1', name: 'Reviewer', deleted: true })).toContain('ap_1')
   })
 
+  // Phase 3 Part 1: what a repair request did, or would do
+  it('tasks repair says the attempt it opened, or how the Task would take one', () => {
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'reopen', repairDispatchId: 'dsp_2', asked: 3 })).toBe('asked task t1 to fix 3 findings (attempt dsp_2)')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'reopen', repairDispatchId: 'dsp_2', asked: 1 })).toBe('asked task t1 to fix 1 finding (attempt dsp_2)')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'failed' })).toBe('task t1 can take a repair: it failed')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'reopen' })).toBe('task t1 can take a repair: it is completed and nothing has moved on from it')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'exhausted-gate' })).toBe('task t1 can take a repair: through its exhausted repairs question')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'failed', asked: 20 })).toBe('task t1 can take a repair: it failed (20 findings would go)')
+  })
+
+  // Phase 3 Part 1b
+  it('tasks findings lists each finding on its line, and dismiss and undismiss say how many', () => {
+    expect(humanFor('tasks-dismiss', { taskId: 't1', dismissed: 2 })).toBe('dismissed 2 findings of task t1')
+    expect(humanFor('tasks-undismiss', { taskId: 't1', undismissed: 1 })).toBe('undismissed 1 finding of task t1')
+    const findings = [
+      { ref: 'check:t1:a', state: 'open', text: 'error a', changes: 0 },
+      { ref: 'review:t1:b', state: 'dismissed', text: 'warning b', note: 'known', changes: 1 },
+      { ref: 'check:t1:c', state: 'verified', changes: 2 }
+    ]
+    expect(humanFor('tasks-findings', { taskId: 't1', findings })).toBe(
+      ['check:t1:a  open  error a', 'review:t1:b  dismissed  warning b  (note: known)', 'check:t1:c  verified'].join('\n')
+    )
+    expect(humanFor('tasks-findings', { taskId: 't1', findings: [] })).toBe('task t1 has no findings')
+  })
+
   it('plugins logs prints the lines, and says when there are none', () => {
     expect(humanFor('plugins-logs', { id: 'x', file: 'f', lines: ['one', 'two'] })).toBe('one' + String.fromCharCode(10) + 'two')
     expect(humanFor('plugins-logs', { id: 'x', file: 'f', lines: [] })).toBe('no log yet')
+  })
+
+  // Phase 2 gate: one record a line, on the person's clock, what is absent left out
+  it('plugins audit prints a record a line on the local clock, and says when there are none', () => {
+    const at = new Date(2026, 10, 26, 9, 5, 3).getTime()
+    expect(
+      humanFor('plugins-audit', {
+        entries: [
+          { at, plugin: 'acme.hello', event: 'updated', by: 'cli', version: '1.1.0', detail: 'was 1.0.0; restricted-ui; granted nothing', repeated: 3 },
+          { at: at + 1000, plugin: 'acme.hello', event: 'enabled' }
+        ]
+      })
+    ).toBe(
+      [
+        '2026-11-26 09:05:03  acme.hello  updated 1.1.0  was 1.0.0; restricted-ui; granted nothing  (by cli)  (3 times)',
+        '2026-11-26 09:05:04  acme.hello  enabled'
+      ].join(String.fromCharCode(10))
+    )
+    expect(humanFor('plugins-audit', { entries: [] })).toBe('no audit records yet')
+  })
+
+  // Final review M5: a time no date can hold, from a Host that is not this one, is shown as it came rather than failing
+  it('plugins audit shows a time no date can hold as it came, and the rest as usual', () => {
+    expect(humanFor('plugins-audit', { entries: [{ at: 1e20, plugin: 'p', event: 'enabled' }] })).toBe('100000000000000000000  p  enabled')
+  })
+
+  // Phase 2 step 4a: a folder that would install says which plugin it is and how it is trusted
+  it('plugins validate names the plugin, its version and trust when nothing is wrong', () => {
+    expect(humanFor('plugins-validate', { valid: true, plugin: { id: 'dusk', name: 'dusk', version: '1.0.0', trust: 'declarative' }, problems: [] })).toBe('dusk 1.0.0, themes only: no problem found')
+    expect(humanFor('plugins-validate', { valid: true, plugin: { id: 'hello', name: 'hello', version: '0.1.0', trust: 'restricted-ui' }, problems: [] })).toBe(
+      'hello 0.1.0, restricted UI: no problem found'
+    )
+    expect(humanFor('plugins-validate', { valid: true, plugin: { id: 'run', name: 'run', version: '1.0.0', trust: 'trusted' }, problems: [] })).toBe(
+      'run 1.0.0, trusted code: no problem found'
+    )
+    // What an install takes but this Astera would not run is a warning line under it
+    expect(
+      humanFor('plugins-validate', { valid: true, plugin: { id: 'run', version: '1.0.0', trust: 'trusted' }, problems: [], warnings: [{ code: 'INCOMPATIBLE', message: 'the plugin needs Astera >=9.0.0; this is 1.6.0' }] })
+    ).toBe(['run 1.0.0, trusted code: no problem found', 'warning INCOMPATIBLE: the plugin needs Astera >=9.0.0; this is 1.6.0'].join(String.fromCharCode(10)))
+  })
+
+  it('plugins init says where it wrote the plugin, then what to run next', () => {
+    expect(humanFor('plugins-init', { folder: '/w/my-plugin', template: 'ui', files: [], next: ['astera plugins validate --path /w/my-plugin', 'astera plugins install --path /w/my-plugin'] })).toBe(
+      ['wrote /w/my-plugin (ui)', 'next: astera plugins validate --path /w/my-plugin', 'next: astera plugins install --path /w/my-plugin'].join(String.fromCharCode(10))
+    )
+  })
+
+  it('plugins pack says where the package is, its checksum, and what it left out', () => {
+    expect(humanFor('plugins-pack', { file: '/w/a-0.1.0.tgz', files: 4, bytes: 900, sha256: 'ab12', leftOut: ['.env'] })).toBe(
+      ['wrote /w/a-0.1.0.tgz (4 files, 900 bytes)', 'sha256 ab12', 'left out: .env'].join(String.fromCharCode(10))
+    )
+    expect(humanFor('plugins-pack', { file: '/w/a-0.1.0.tgz', files: 4, bytes: 900, sha256: 'ab12', leftOut: [] })).not.toContain('left out')
+    expect(humanFor('plugins-pack', { file: '/w/a.tgz', files: 4, bytes: 900, sha256: 'ab12', leftOut: [], skipped: 1 })).toContain('not packed: 1 file outside files or in node_modules')
+    expect(humanFor('plugins-pack', { file: '/w/a.tgz', files: 4, bytes: 900, sha256: 'ab12', leftOut: [], skipped: 3 })).toContain('not packed: 3 files outside files or in node_modules')
+  })
+
+  it('plugins test says a plugin this Astera would not run under its checks', () => {
+    expect(humanFor('plugins-test', { plugin: { id: 'x' }, ok: true, checks: [{ name: 'page', ok: true, detail: 'fine' }], warnings: [{ code: 'INCOMPATIBLE', message: 'the plugin needs Astera >=9.0.0; this is 1.6.0' }] })).toBe(
+      ['ok  page  fine', 'warning INCOMPATIBLE: the plugin needs Astera >=9.0.0; this is 1.6.0'].join(String.fromCharCode(10))
+    )
+  })
+
+  it('plugins test prints one line per check, a failure in capitals', () => {
+    expect(humanFor('plugins-test', { plugin: { id: 'x', version: '0.1.0' }, ok: true, checks: [{ name: 'starts', ok: true, detail: 'running' }, { name: 'stops', ok: true, detail: 'stopped when asked' }] })).toBe(
+      ['ok  starts  running', 'ok  stops   stopped when asked'].join(String.fromCharCode(10))
+    )
   })
 
   it('plugins doctor prints one line per check, a failure in capitals', () => {
@@ -1240,5 +1338,75 @@ describe('runtimes get and ping', () => {
   it('runtimes-ping says it answers with the version and OS, or does not answer with the code', () => {
     expect(humanFor('runtimes-ping', { runtimeId: 'rt_a', answers: true, asteraVersion: '1.5.1', platform: 'linux' })).toBe('Answers: Astera 1.5.1 on linux')
     expect(humanFor('runtimes-ping', { runtimeId: 'rt_a', answers: false, code: 'RUNTIME_OFFLINE' })).toBe('Does not answer (RUNTIME_OFFLINE)')
+  })
+})
+
+// Phase 4: the catalog, Safe Mode and the registry tools as a person reads them
+describe('humanFor and the catalog', () => {
+  it('plugins catalog says where it is from and when it was read, then a row per plugin', () => {
+    const out = humanFor('plugins-catalog', {
+      configured: true,
+      url: 'https://x.invalid/index.json',
+      sequence: 4,
+      fetchedAt: Date.UTC(2026, 10, 27, 9, 0, 0),
+      expired: false,
+      plugins: [
+        { id: 'astera-hello-panel', publisher: 'example', trustLevel: 'restricted-ui', latest: { version: '0.2.0' }, installed: { version: '0.1.0', enabled: true, fromCatalog: true }, newPermissions: ['workspace.read'] },
+        { id: 'astera-dusk-theme', publisher: 'example', trustLevel: 'declarative', latest: null, installed: null }
+      ]
+    })
+    expect(out).toContain('catalog https://x.invalid/index.json, index 4')
+    expect(out).toMatch(/astera-hello-panel\s+0\.2\.0\s+0\.1\.0\s+restricted UI\s+example\s+update asks for workspace\.read/)
+    expect(out).toMatch(/astera-dusk-theme\s+-\s+-\s+themes only\s+example/)
+  })
+
+  it('says when no catalog is set, when the index expired, and why the last refresh failed', () => {
+    expect(humanFor('plugins-catalog', { configured: false })).toBe('no catalog is set: astera plugins catalog-configure --url <index> --key <id=publicKey>')
+    const out = humanFor('plugins-catalog', { configured: true, url: '/r/index.json', sequence: 1, expired: true, problem: 'the index is not a file', plugins: [] })
+    expect(out).toContain('the index expired: it installs nothing until it is refreshed')
+    expect(out).toContain('the last refresh failed: the index is not a file')
+  })
+
+  it('plugins safe-mode says what it is now', () => {
+    expect(humanFor('plugins-safe-mode', { safeMode: true, changed: true })).toBe('Safe Mode is on: no plugin runs')
+    expect(humanFor('plugins-safe-mode', { safeMode: false, changed: false })).toBe('Safe Mode is off: enabled plugins run')
+    expect(humanFor('plugins-safe-mode', { safeMode: true, changed: true, offline: true })).toBe('Safe Mode is on: no plugin runs (set in the profile; no Host was running)')
+  })
+
+  it('plugins publish prints the entry, and says nothing was uploaded', () => {
+    const out = humanFor('plugins-publish', { entry: { id: 'a' }, file: '/p/a-1.0.0.tgz', sha256: 'f'.repeat(64), uploaded: false })
+    expect(out).toContain('wrote /p/a-1.0.0.tgz')
+    expect(out).toContain('nothing was uploaded')
+    expect(out).toContain('"id": "a"')
+  })
+
+  it('plugins registry-keygen prints the public key and where the private one is', () => {
+    expect(humanFor('plugins-registry-keygen', { keyId: 'main', publicKey: 'PUB', privateKeyFile: '/k/main.pem' })).toBe('key main\npublic key PUB\nprivate key /k/main.pem (keep it private)')
+  })
+})
+
+// Phase 4 screen check: the catalog's changes as a person reads them, not as JSON
+describe('humanFor the catalog changes', () => {
+  it('plugins catalog-install reads as an install, and catalog-configure says what is set', () => {
+    expect(humanFor('plugins-catalog-install', { id: 'astera-dusk-theme', version: '0.1.0', status: 'ready', permissions: ['themes.register'] })).toBe(
+      humanFor('plugins-install', { id: 'astera-dusk-theme', version: '0.1.0', status: 'ready', permissions: ['themes.register'] })
+    )
+    expect(humanFor('plugins-catalog-configure', { configured: true, url: '/r/index.json', keys: ['main', 'next'], changed: true })).toBe('catalog set: /r/index.json, checked with keys main, next')
+    expect(humanFor('plugins-catalog-configure', { configured: false, changed: true })).toBe('catalog forgotten')
+  })
+})
+
+// Phase 4 final review I6: the list says a catalog install and a revoked version
+describe('plugins list and the catalog', () => {
+  it('marks a catalog install and a revoked version, before the reason it does not run', () => {
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { id: 'a', version: '1.0.0', status: 'stopped', trust: 'restricted-ui', permissions: [], source: { kind: 'catalog' }, revoked: 'leaks a token', reason: 'disabled' },
+        { id: 'b', version: '1.0.0', status: 'ready', trust: 'restricted-ui', permissions: [], source: { kind: 'folder', path: '/b' } }
+      ]
+    }) as string
+    const [a, b] = out.split('\n')
+    expect(a).toMatch(/from the catalog\s+revoked: leaks a token\s+disabled$/)
+    expect(b).not.toContain('catalog')
   })
 })

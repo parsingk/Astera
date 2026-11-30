@@ -75,10 +75,12 @@ function killGitTree(child: ChildProcess): void {
  *
  *  The deadline (`timeoutMs`) ends a call the same way — tree killed, answered at git's exit — with
  *  `timedOut` set and no exitCode. Node's own execFile timeout killed git alone and then waited for
- *  the pipes, so a hook or helper git had started kept both the process and the caller alive. */
+ *  the pipes, so a hook or helper git had started kept both the process and the caller alive.
+ *
+ *  `env` is laid over this process's environment, for a call whose words are read (`LC_ALL: 'C'`). */
 export function git(
   args: string[],
-  opts?: { cwd?: string; timeoutMs?: number; trim?: boolean; signal?: AbortSignal }
+  opts?: { cwd?: string; timeoutMs?: number; trim?: boolean; signal?: AbortSignal; env?: Record<string, string> }
 ): Promise<GitResult> {
   const signal = opts?.signal
   const cancelledResult = (): GitResult => ({ ok: false, stdout: '', stderr: 'cancelled', cancelled: true })
@@ -121,7 +123,7 @@ export function git(
         child = execFile(
           windowsExecutable('git'),
           args,
-          { cwd: opts?.cwd, windowsHide: true, maxBuffer: GIT_MAX_BUFFER_BYTES },
+          { cwd: opts?.cwd, windowsHide: true, maxBuffer: GIT_MAX_BUFFER_BYTES, ...(opts?.env ? { env: { ...process.env, ...opts.env } } : {}) },
           (err, stdout, stderr) => {
             signal?.removeEventListener('abort', onAbort)
             if (deadline) clearTimeout(deadline)
@@ -378,8 +380,25 @@ export interface GitWorktreeRow {
   locked?: true
 }
 
-export async function listGitWorktrees(repo: string): Promise<GitWorktreeRow[]> {
-  const r = await git(['worktree', 'list', '--porcelain'], { cwd: repo })
+/** git could not read another worktree's admin file: one an add is still writing, in this process or another
+ *  (turns.ts). A moment later the file is whole. */
+export function isAdminFileRace(stderr: string): boolean {
+  return /failed to read .*worktrees[\\/]/.test(stderr)
+}
+
+/** How many times a listing is read again after an admin-file race, and the pause before each. */
+const LIST_RACE_RETRIES = 3
+const LIST_RACE_PAUSE_MS = 150
+/** The race is told by git's English words, and a git that speaks the person's language never said them (a Mac in
+ *  Korean, the Mac check of 2026-11-30): a listing is asked for in English. The porcelain itself is the same. */
+const LIST_ENV = { LC_ALL: 'C' }
+
+export async function listGitWorktrees(repo: string, run: typeof git = git): Promise<GitWorktreeRow[]> {
+  let r = await run(['worktree', 'list', '--porcelain'], { cwd: repo, env: LIST_ENV })
+  for (let i = 0; i < LIST_RACE_RETRIES && !r.ok && isAdminFileRace(r.stderr); i++) {
+    await new Promise((resolve) => setTimeout(resolve, LIST_RACE_PAUSE_MS))
+    r = await run(['worktree', 'list', '--porcelain'], { cwd: repo, env: LIST_ENV })
+  }
   if (!r.ok) throw new Error(`GIT_REMOVE_FAILED: worktree listing failed (${r.stderr})`)
   const rows: GitWorktreeRow[] = []
   let current: GitWorktreeRow | null = null

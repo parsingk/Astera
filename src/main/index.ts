@@ -4,7 +4,7 @@ import {
   Tray,
   Menu,
   nativeImage,
-  ipcMain,
+  session,
   shell,
   webContents,
   Notification,
@@ -17,6 +17,9 @@ import { clearUpdateHold, UPDATE_HOLD_MS, writeUpdateHold } from '../core/remote
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { existsSync, readFileSync, promises as fsp } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { UPDATER_CACHE_DIR } from '../core/sandbox/locations'
 import type { AppUpdater } from 'electron-updater'
 import iconAsset from '../../resources/icon.png?asset'
 import trayAsset from '../../resources/tray.png?asset'
@@ -33,7 +36,14 @@ import { registerIpc, parseAllowedExternalUrl, type OrchHandle } from './ipc'
 import { handleMediaRequest } from './media/protocol'
 import { mediaAllowlist } from './media/allowlist'
 import { MEDIA_SCHEME } from '../core/files/media'
+import { PLUGIN_SCHEME } from '../core/plugins/panelGuest'
+import { createPanelGuests } from './plugins/panelGuests'
+import { pageKeys } from './pageKeys'
+import { AUDIT_APP_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
+import { pluginsRoot } from '../host/plugins/registry'
 import { isOwnDocument } from './navigationGuard'
+import { ipcMain, trustPluginGuest, trustWebContents, untrustPluginGuest } from './ipcGuard'
+import { randomBytes } from 'node:crypto'
 import { installPreviewGuards } from './preview/guest'
 import { AgentGuestRegistry } from './agentBrowser/registry'
 import { registerPreviewDevTools } from './preview/devtools'
@@ -68,7 +78,9 @@ import { loadPolicy, nextCheckDelayMs, parsePolicyUrl, shouldApplyCampaign } fro
 import {
   NOTHING_STAGED,
   extractForManualInstall,
+  installCopyToApplications,
   installRoute,
+  manualInstallCopyOf,
   reduceStaging,
   type StagingEvent,
   type StagingState
@@ -88,6 +100,7 @@ import {
 } from '../core/update/checkTimeout'
 import { providerOf } from '../core/providers/meta'
 import { USAGE_GATE_MAX_AGE_MS } from '../core/usage/rateLimitFetcher'
+import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
 // The dev (unpackaged) app uses a different userData folder than the installed one. The installer
 // writes to %APPDATA%\Astera, and because Windows is case-insensitive the dev build (app name
@@ -100,6 +113,14 @@ import { USAGE_GATE_MAX_AGE_MS } from '../core/usage/rateLimitFetcher'
 // The same rule applies on macOS: APFS is case-insensitive by default, so 'Astera' and 'astera'
 // resolve to the same folder under ~/Library/Application Support.
 if (!app.isPackaged) app.setPath('userData', app.getPath('userData') + '-dev')
+
+// An app started from the Finder or the Dock has no LANG or LC_*, and the Host, its sessions and terminals inherit
+// that: under the C locale pbcopy turns any non-ASCII text into an empty clipboard, so a Claude Code selection said
+// "copied" and pasted nothing (core/terminal/utf8Locale.ts). Set before anything is spawned.
+{
+  const ctype = utf8CtypeFor(process.env, process.platform)
+  if (ctype) process.env.LC_CTYPE = ctype
+}
 
 // Under WSLg, running on XWayland is what puts the window off the screen edge and makes clicks land
 // away from what they are drawn on. ozone.ts carries the measurements, the dead ends, and why this is
@@ -119,7 +140,10 @@ const ENTER = String.fromCharCode(13)
 // name this scheme in media-src/img-src rather than have it slip past. No supportFetchAPI either:
 // only <video> and <img> load it and nothing fetch()es it, so the privilege would only widen access.
 protocol.registerSchemesAsPrivileged([
-  { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } }
+  { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } },
+  // A plugin's pages (ADR-008): standard for a host per plugin, secure for an origin of its own; handled on each plugin's
+  // session only, never on the app's
+  { scheme: PLUGIN_SCHEME, privileges: { standard: true, secure: true } }
 ])
 
 let core: Core | null = null
@@ -234,6 +258,29 @@ function buildMacMenu(): Menu {
  *  guest belongs to an agent — the guard would let an agent's tab walk off this machine. */
 const agentGuests = new AgentGuestRegistry((id) => webContents.fromId(id))
 
+/** The panel guests' own log: a wipe or an audit write that failed, which nobody asked about (Phase 2 gate final review M6). */
+const pluginPanelsLog = lineLog(path.join(app.getPath('userData'), 'plugin-panels.log'))
+/** The app's half of the plugin audit log (Workspace & Plugin Platform V2 spec E3), beside the Host's, which reads both.
+ *  Drained at quit, as Electron waits on no promise there (final review I1). */
+const pluginAudit = createPluginAudit({
+  file: path.join(pluginsRoot(app.getPath('userData')), AUDIT_APP_FILE),
+  onError: (m) => pluginPanelsLog(`plugins audit: ${m}`)
+})
+
+/** Plugin panel guests (ADR-008), built here for the same reason as agentGuests: createWindow's attach guard asks it, and
+ *  registerIpc gives it the Host's plugin list and answers its bridge. */
+const panelGuests = createPanelGuests({
+  fromPartition: (partition) => session.fromPartition(partition) as never,
+  bridgePreload: path.join(__dirname, '../preload/pluginBridge.js'),
+  trustGuest: trustPluginGuest,
+  untrustGuest: untrustPluginGuest,
+  now: Date.now,
+  token: () => randomBytes(16).toString('hex'),
+  audit: pluginAudit,
+  log: pluginPanelsLog,
+  watchKeys: (guest) => pageKeys.watch(guest)
+})
+
 /** Loads the app's own page into the window. Split from createWindow because on macOS/Linux the
  *  window opens before core exists (startup.ts) and shows a start-up page until this runs — which it
  *  does right where the window used to be created, ahead of registerIpc with no await in between. */
@@ -283,7 +330,16 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
     // session, which is exactly the regression a217ac1 was written to prevent.
     // webviewTag: the browser tab's <webview> (renderer/components/BrowserPane.tsx). Off by default
     // in Electron; installPreviewGuards below is what makes turning it on safe.
-    webPreferences: { preload: path.join(__dirname, '../preload/index.js'), sandbox: false, webviewTag: true }
+    // contextIsolation and nodeIntegration are Electron 41's defaults, named so a default that moves
+    // cannot loosen them; sandbox keeps the preload to the few modules a sandboxed renderer gets (the
+    // clipboard is answered by main for that reason). Spec E3, the Phase 2 entry gate.
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webviewTag: true
+    }
   })
   if (startingText === null) loadApp(win)
   else loadInto(win, { url: startingPageUrl(startingText, theme) }, (m) => console.log(m))
@@ -322,10 +378,14 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
     const parsed = parseAllowedExternalUrl(url)
     if (parsed) void shell.openExternal(parsed.toString())
   })
+  // The handlers answer this window, and only while its top frame shows the app's own document (ipcGuard.ts): the same
+  // test as the reload above, so the start-up page and anything the window is moved to get refused.
+  trustWebContents(win.webContents, (url) => isOwnDocument(url, process.env['ELECTRON_RENDERER_URL'], indexFileUrl))
   // The guest id the guard is handed is the webContents id of the <webview>, which is the same number
   // BrowserPane reports through preview.registerAgentGuest — so the agent's tab, and only it, is held
   // to the loopback rule.
-  installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id))
+  // A page in any of the window's <webview>s gives the app its keys (main/pageKeys.ts)
+  installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests, pageKeys)
   // Hosts the preview's DevTools in a window this app creates, so it carries the app icon and a
   // title naming the page — Electron's own DevTools window carries neither.
   registerPreviewDevTools(APP_ICON)
@@ -445,6 +505,9 @@ app.whenReady().then(async () => {
   // what it does and does not bind). On the default session, which is the main
   // window's; the preview webviews run in their own partitions and never see this scheme.
   protocol.handle(MEDIA_SCHEME, (req) => handleMediaRequest(req, { allowed: (p) => mediaAllowlist.has(p) }))
+  // The app's own session asks for permissions as before, except openExternal: main opens links itself (shell.openExternal
+  // after its own checks), so a page or frame never hands a scheme to the operating system (plugin panels review M1)
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))
   // Windows delivers a toast against the process's AppUserModelID and silently drops it when that
   // does not match a shortcut's — indistinguishable from the OS-refusal case DesktopNotifierDeps's
   // `show` already expects to swallow (design doc §9). Called unconditionally rather than guarded to
@@ -1280,7 +1343,8 @@ app.whenReady().then(async () => {
         hostClientRetireRef = retire
         hostSurvivesUpdateRef = survivesUpdate
       }
-    }
+    },
+    panelGuests
   )
   // No tray on Linux. With close quitting for real there is nothing to hide, so the menu's
   // Open/Quit would only repeat what the window and its close button already do — while tying the
@@ -1311,6 +1375,36 @@ app.whenReady().then(async () => {
   // Its sibling `update:dismissCampaign` stays inside on purpose. Dismissing needs a campaign to
   // have been shown, which cannot happen without the updater, so nothing ever calls it in dev.
   ipcMain.handle('update:campaignState', () => updateCampaign)
+
+  // The manual-install copy this app runs from, when it does (manualInstallCopyOf says how a person ends up there): the
+  // renderer says so and offers to install it into /Applications. Outside the isPackaged block for the reason above —
+  // the renderer asks on every mount, and a dev build's answer is simply null.
+  const runningCopy =
+    process.platform === 'darwin' && app.isPackaged ? manualInstallCopyOf(app.getPath('exe'), UPDATER_CACHE_DIR) : null
+  ipcMain.handle('update:copyLocation', () => runningCopy)
+  // Installs the copy and arranges the relaunch from /Applications; the renderer then quits, as on the manual install
+  // path, and the relaunch happens when this process has exited (so the single-instance lock is free by then).
+  ipcMain.handle('update:installCopy', async (): Promise<{ ok: true } | { ok: false; message: string }> => {
+    const ulog = lineLog(path.join(app.getPath('userData'), 'updater.log'))
+    if (runningCopy === null) return { ok: false, message: 'not running from a manual-install copy' }
+    try {
+      const installed = await installCopyToApplications({
+        bundle: runningCopy,
+        io: {
+          exists: (p) => fsp.access(p).then(() => true, () => false),
+          trash: (p) => shell.trashItem(p),
+          run: async (file, args) => void (await promisify(execFile)(file, args))
+        }
+      })
+      app.relaunch({ execPath: path.join(installed, 'Contents', 'MacOS', path.basename(app.getPath('exe'))) })
+      ulog(`manual-install copy installed: ${runningCopy} -> ${installed}`)
+      return { ok: true }
+    } catch (e) {
+      const message = (e as Error)?.message ?? String(e)
+      ulog(`ERROR installing the manual-install copy failed: ${message}`)
+      return { ok: false, message }
+    }
+  })
 
   // Auto-update: pulled from public GitHub Releases with no credentials. Progress is surfaced both
   // to a file log (userData/updater.log) and to the renderer (shown in the title bar).
@@ -1578,6 +1672,8 @@ app.on('before-quit', () => {
   // What the logs hold so far, written now (stage 3, task 3): a quit that never reaches will-quit (a
   // crash in a window's teardown) still leaves them on disk. Synchronous, once — acceptable at quit.
   flushAllLogsSync()
+  // And the plugin audit's records and the counts still open in their windows, the same way
+  pluginAudit.drainSync()
 })
 // win32 quits once every window is closed. macOS has the opposite convention, and it genuinely fits
 // this app — sessions keep running in the background, and rolling and Slack notifications need to
@@ -1676,4 +1772,5 @@ app.on('will-quit', () => {
 // flight, so no line goes into a file that is being renamed.
 app.on('will-quit', () => {
   flushAllLogsSync()
+  pluginAudit.drainSync()
 })

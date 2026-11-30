@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, clipboard, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   RendererApi,
   CoreEventChannel,
@@ -42,6 +42,11 @@ const EVENT_CHANNELS = [
   'accounts:ghostsChanged',
   'files:changed',
   'files:changedBatch',
+  'problems:changed',
+  'plugins:changed',
+  'keys:fromPage',
+  'tests:changed',
+  'lsp:state',
   'files:opProgress',
   'worktree:createProgress',
   'git:changed',
@@ -257,6 +262,10 @@ const api = {
     setGithubPolling: invoke('settings.setGithubPolling'),
     getDesktopNotify: invoke('settings.getDesktopNotify'),
     setDesktopNotify: invoke('settings.setDesktopNotify'),
+    getWorkspaceFeatures: invoke('settings.getWorkspaceFeatures'),
+    setWorkspaceFeatures: invoke('settings.setWorkspaceFeatures'),
+    getLanguageServers: invoke('settings.getLanguageServers'),
+    setLanguageServers: invoke('settings.setLanguageServers'),
     getGenerator: invoke('settings.getGenerator'),
     setGenerator: invoke('settings.setGenerator'),
     listModels: invoke('settings.listModels'),
@@ -289,6 +298,23 @@ const api = {
     getDefaultSessionKind: invoke('settings.getDefaultSessionKind'),
     setDefaultSessionKind: invoke('settings.setDefaultSessionKind')
   },
+  problems: {
+    list: invoke('problems.list')
+  },
+  tests: {
+    list: invoke('tests.list'),
+    rerun: invoke('tests.rerun')
+  },
+  lsp: {
+    setOpen: invoke('lsp.setOpen'),
+    saved: invoke('lsp.saved'),
+    status: invoke('lsp.status'),
+    install: invoke('lsp.install'),
+    remove: invoke('lsp.remove'),
+    restart: invoke('lsp.restart'),
+    log: invoke('lsp.log'),
+    venvFor: invoke('lsp.venvFor')
+  },
   files: {
     list: invoke('files.list'),
     read: invoke('files.read'),
@@ -305,9 +331,12 @@ const api = {
     pathForFile: (file: File) => webUtils.getPathForFile(file),
     reveal: invoke('files.reveal'),
     countEntries: invoke('files.countEntries'),
+    quickOpen: invoke('files.quickOpen'),
+    searchText: invoke('files.searchText'),
     resolveLink: invoke('files.resolveLink'),
     openFolder: invoke('files.openFolder'),
-    admitMedia: invoke('files.admitMedia')
+    admitMedia: invoke('files.admitMedia'),
+    exists: invoke('files.exists')
   },
   media: {
     stat: invoke('media.stat'),
@@ -367,11 +396,15 @@ const api = {
     agentStop: invoke('preview.agentStop')
   },
   clipboard: {
-    readText: () => clipboard.readText(),
-    writeText: (text: string) => clipboard.writeText(text),
-    // Chromium maps a Windows CF_HDROP (and the mac/linux equivalent) onto this format name. It is
-    // the presence that is usable, not the content: reading the format back gives an empty buffer.
-    hasFiles: () => clipboard.availableFormats().includes('text/uri-list'),
+    // A sandboxed preload has no clipboard module, and the terminal's key handler needs these answers at
+    // once (xterm takes a boolean back synchronously), so main answers them through synchronous IPC.
+    // A call the guard refuses answers null (main/ipcGuard.ts), so these still hand back a string and a boolean
+    readText: (): string => {
+      const text: unknown = ipcRenderer.sendSync('clipboard.readTextSync')
+      return typeof text === 'string' ? text : ''
+    },
+    writeText: (text: string): void => void ipcRenderer.sendSync('clipboard.writeTextSync', text),
+    hasFiles: (): boolean => ipcRenderer.sendSync('clipboard.hasFilesSync') === true,
     requestFilePaste: invoke('clipboard.requestFilePaste'),
     writeFiles: invoke('clipboard.writeFiles')
   },
@@ -394,7 +427,10 @@ const api = {
     dismissCampaign: (id: string) => ipcRenderer.invoke('update:dismissCampaign', id),
     check: () => ipcRenderer.invoke('update:check'),
     download: () => ipcRenderer.invoke('update:download'),
-    install: () => ipcRenderer.invoke('update:install')
+    install: () => ipcRenderer.invoke('update:install'),
+    /** The manual-install copy in the update cache this app runs from, or null (main: manualInstallCopyOf). */
+    copyLocation: (): Promise<string | null> => ipcRenderer.invoke('update:copyLocation'),
+    installCopy: (): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('update:installCopy')
   },
   rolling: {
     forceRoll: invoke('rolling.forceRoll'),
@@ -408,7 +444,8 @@ const api = {
   keys: {
     get: invoke('keys.get'),
     set: invoke('keys.set'),
-    reset: invoke('keys.reset')
+    reset: invoke('keys.reset'),
+    forPages: fire('keys.forPages')
   },
   orch: {
     list: invoke('orch.list'),
@@ -423,11 +460,20 @@ const api = {
   },
   plugins: {
     list: invoke('plugins.list'),
+    preparePanel: invoke('plugins.preparePanel'),
     inspect: invoke('plugins.inspect'),
     install: invoke('plugins.install'),
     setEnabled: invoke('plugins.setEnabled'),
     remove: invoke('plugins.remove'),
     logs: invoke('plugins.logs'),
+    get: invoke('plugins.get'),
+    doctor: invoke('plugins.doctor'),
+    audit: invoke('plugins.audit'),
+    catalog: invoke('plugins.catalog'),
+    catalogInspect: invoke('plugins.catalogInspect'),
+    catalogConfigure: invoke('plugins.catalogConfigure'),
+    catalogInstall: invoke('plugins.catalogInstall'),
+    safeMode: invoke('plugins.safeMode'),
     settings: invoke('plugins.settings'),
     configure: invoke('plugins.configure')
   },

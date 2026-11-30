@@ -5,6 +5,10 @@ import { RunPanel } from './RunPanel'
 import { RunTabStrip } from './RunTabStrip'
 import { RunToolRail } from './RunToolRail'
 import { TerminalBody } from './TerminalBody'
+import { ProblemsPanel } from './ProblemsPanel'
+import { TestsPanel } from './TestsPanel'
+import type { TestRunResult } from '../../../core/tests/model'
+import { problemCounts, type Diagnostic } from '../../../core/problems/diagnostic'
 import { FileIcon } from './FileIcon'
 import { KubeLogPanel } from './kube/KubeLogPanel'
 import { KubeSegments, type KubeSegment } from './kube/KubeSegments'
@@ -36,6 +40,18 @@ export function BottomPanel({
   onOpenFolder,
   onOpenUrl,
   onOpenPreview,
+  onSendRunLog,
+  contextEnabled,
+  problemsEnabled,
+  problemsRoot,
+  problems,
+  onOpenProblem,
+  problemActions,
+  onRefreshProblems,
+  testsEnabled,
+  testResults,
+  onOpenTest,
+  onRerunTests,
   terminals,
   terminalCwd,
   activeTab,
@@ -86,6 +102,25 @@ export function BottomPanel({
   onOpenUrl: (url: string, ev: MouseEvent) => void
   /** Open a running server's address in a preview tab — the run tab's globe button. */
   onOpenPreview: (url: string) => void
+  /** The rail's send-to-agent for a run (spec W4): App opens the context preview from what its console holds. */
+  onSendRunLog: (runId: string) => void
+  /** Sending to an agent is turned on in Settings > General (Phase 1 gate); off, the rail has no send button. */
+  contextEnabled: boolean
+  /** The Problems tab (spec W5): whether it is turned on in Settings > General, the explorer's project, its problems
+   *  (null when they could not be read), and what a row and the refresh button do. */
+  problemsEnabled: boolean
+  problemsRoot: string | null
+  problems: Diagnostic[] | null | undefined
+  onOpenProblem: (path: string, line?: number, column?: number) => void
+  onRefreshProblems: () => void
+  /** Sending chosen problems to an agent and fixing them (Phase 3 Part 1); absent with the bridge off. */
+  problemActions?: React.ComponentProps<typeof ProblemsPanel>['actions']
+  /** The Tests tab (Phase 3 Part 2): turned on in Settings > General, the project's results (undefined while asked),
+   *  where a case opens, and a rerun of a configuration, whole or only its failures. */
+  testsEnabled: boolean
+  testResults: TestRunResult[] | undefined
+  onOpenTest: (path: string, line?: number) => void
+  onRerunTests: (configId: string, failuresOnly: boolean) => void
   terminals: TerminalBuffer[]
   /** The folder the terminals were opened in — a relative path link in one resolves against it */
   terminalCwd: string | null
@@ -151,6 +186,11 @@ export function BottomPanel({
   }, [activeTab])
 
   const kubeFailures = kubeFailureCount(kubeLog)
+  /** The Problems tab counts what needs a look: errors and warnings, not notes. */
+  const problemTally = problemCounts(problems ?? [])
+  const problemsShown = problemTally.error + problemTally.warning
+  /** Failing cases of this run's own results, for the Tests tab's badge: a stale or unread one counts none. */
+  const testsFailing = (testResults ?? []).reduce((n, r) => (r.stale || (r.outcome !== 'failed' && r.outcome !== 'passed') ? n : n + r.counts.failed + r.counts.errored), 0)
   const selectedRun = runs.find((r) => r.runId === selectedRunId) ?? null
   // The tab's own Enter/Space. A tab that holds a ✕ cannot be a <button> (no button inside a button),
   // so it is a span and keyboard access is wired by hand. A key that bubbled up from the nested ✕ has
@@ -180,6 +220,44 @@ export function BottomPanel({
             >
               {anyRunning && <span className="run-live-dot" />}
               {t('run.panel.tab')}
+            </span>
+          )}
+          {runAvailable && problemsEnabled && (
+            // The project's problems (spec W5), beside its runs: both are the project's, and both need one
+            <span
+              role="tab"
+              data-tab-id="problems"
+              aria-selected={activeTab === 'problems'}
+              tabIndex={0}
+              className={activeTab === 'problems' ? 'bottom-tab on' : 'bottom-tab'}
+              onClick={() => onSelectTab('problems')}
+              onKeyDown={tabKeyDown('problems')}
+            >
+              {t('problems.tab')}
+              {problemsShown > 0 && (
+                <span
+                  className={`bottom-tab-badge${problemTally.error === 0 ? ' quiet' : ''}`}
+                  title={t('problems.tabCount', { errors: problemTally.error, warnings: problemTally.warning })}
+                  aria-label={t('problems.tabCount', { errors: problemTally.error, warnings: problemTally.warning })}
+                >
+                  {problemsShown}
+                </span>
+              )}
+            </span>
+          )}
+          {runAvailable && testsEnabled && (
+            // The project's tests (Phase 3 Part 2), beside its problems: both read its runs
+            <span
+              role="tab"
+              data-tab-id="tests"
+              aria-selected={activeTab === 'tests'}
+              tabIndex={0}
+              className={activeTab === 'tests' ? 'bottom-tab on' : 'bottom-tab'}
+              onClick={() => onSelectTab('tests')}
+              onKeyDown={tabKeyDown('tests')}
+            >
+              {t('tests.tab')}
+              {testsFailing > 0 && <span className="bottom-tab-badge">{testsFailing}</span>}
             </span>
           )}
           {kubeAvailable && (
@@ -332,6 +410,7 @@ export function BottomPanel({
               onScrollToEnd={() => selectedRunId && bump(setScrollNonces, selectedRunId)}
               onClear={() => selectedRunId && bump(setClearNonces, selectedRunId)}
               onToggleFind={() => selectedRunId && setFindOpen((prev) => ({ ...prev, [selectedRunId]: !prev[selectedRunId] }))}
+              onSendToAgent={contextEnabled ? onSendRunLog : undefined}
             />
             <div className="run-main">
               <RunTabStrip runs={runs} selectedId={selectedRunId} now={now} onSelect={onSelectRun} onDismiss={onDismissRun} onOpenPreview={onOpenPreview} />
@@ -363,6 +442,22 @@ export function BottomPanel({
             hidden wraps at that width, but opening the tab makes the ResizeObserver refit and corrects it
             — cosmetic and self-correcting. The same applies to a RunPanel mounted for a tab that is not
             selected. */}
+        {runAvailable && problemsEnabled && (
+          <div className="bottom-body problems-body" style={{ display: activeTab === 'problems' ? 'flex' : 'none' }}>
+            <ProblemsPanel
+              projectRoot={problemsRoot}
+              problems={problems}
+              onOpen={onOpenProblem}
+              onRefresh={onRefreshProblems}
+              actions={problemActions}
+            />
+          </div>
+        )}
+        {runAvailable && testsEnabled && (
+          <div className="bottom-body tests-body" style={{ display: activeTab === 'tests' ? 'flex' : 'none' }}>
+            <TestsPanel results={testResults} onOpen={onOpenTest} onRerun={onRerunTests} />
+          </div>
+        )}
         {kubeAvailable && (
           <div className="bottom-body kube-body" style={{ display: activeTab === 'kube' ? 'flex' : 'none' }}>
             <KubeSegments

@@ -18,6 +18,7 @@ import { createProber, defaultGateProbe, type Probe, type ProbePool } from '../s
 import { runFsWork, FS_WORK_TIMEOUT_MS } from './fsWork'
 import { detachLinks } from './detachLinks'
 import { askUntilAnswered, defaultActionPresenceCheck, type PresenceCheck } from './presence'
+import { inTurn, takeTurn, turnKeyOf } from './turns'
 
 const WORKTREE_ADD_TIMEOUT_MS = 180_000
 
@@ -358,6 +359,17 @@ export async function createWorktree(args: {
     if (remains.length === 0) await takeBackRepoDir()
     return afterRollback(cause, remains, wtPath, branch)
   }
+  // One add at a time in this repo (turns.ts). Cancelled while it waits, nothing of git's was made: the repo's
+  // folder is taken back when this call made it and nothing else is in it.
+  const turnKey = await turnKeyOf(repo)
+  let endTurn: () => void
+  try {
+    endTurn = await takeTurn(turnKey, signal)
+  } catch (err) {
+    release()
+    await takeBackRepoDir()
+    throw err
+  }
   try {
     throwIfCancelled(signal)
     report({ stage: 'checkout' })
@@ -380,18 +392,27 @@ export async function createWorktree(args: {
     // git answered with an error (the folder already exists, say): what is there is not this call's
     // to take, so nothing is rolled back.
     if (!add.ok) throw new Error(`GIT_ADD_FAILED: ${add.stderr || add.stdout}`)
+  } catch (err) {
+    endTurn()
+    throw err
   } finally {
     release()
   }
 
   try {
-    // follow-up configuration only produces warnings
-    const setBase = await git(['config', '--local', `branch.${branch}.base`, fullBase], { cwd: repo })
-    if (!setBase.ok) warnings.push({ key: 'worktree.create.baseRecordFailed' })
-    const autoSetup = await git(['config', '--get', 'push.autoSetupRemote'], { cwd: repo })
-    if (!autoSetup.ok) {
-      const set = await git(['config', '--local', 'push.autoSetupRemote', 'true'], { cwd: repo })
-      if (!set.ok) warnings.push({ key: 'worktree.create.autoSetupRemoteFailed' })
+    // The follow-up configuration, still in the repo's turn: git rewrites .git/config by renaming a new copy over it,
+    // and on Windows another git opening it at that moment is refused ("unable to access '.git/config': Permission
+    // denied", CI, windows node 22), so the next add waits for these too. Only warnings come of them.
+    try {
+      const setBase = await git(['config', '--local', `branch.${branch}.base`, fullBase], { cwd: repo })
+      if (!setBase.ok) warnings.push({ key: 'worktree.create.baseRecordFailed' })
+      const autoSetup = await git(['config', '--get', 'push.autoSetupRemote'], { cwd: repo })
+      if (!autoSetup.ok) {
+        const set = await git(['config', '--local', 'push.autoSetupRemote', 'true'], { cwd: repo })
+        if (!set.ok) warnings.push({ key: 'worktree.create.autoSetupRemoteFailed' })
+      }
+    } finally {
+      endTurn()
     }
     throwIfCancelled(signal)
     warnings.push(
@@ -415,7 +436,8 @@ export async function createWorktree(args: {
     return { info, warnings }
   } catch (err) {
     // rollback: do not leave behind the worktree and branch that were just created — and say so when
-    // some of it could not be taken back
-    throw await rollBack(err)
+    // some of it could not be taken back. Its `worktree remove` and `branch -D` read every worktree, so it
+    // waits for the repo's turn too.
+    throw await inTurn(turnKey, () => rollBack(err))
   }
 }

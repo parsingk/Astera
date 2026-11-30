@@ -2,21 +2,28 @@
 // `<profile>/plugins`, and the changes a person makes to it. Every change runs after the one before it finished, so two
 // installs never write the registry over each other. 2a runs no plugin: an enabled, compatible plugin is `stopped`.
 import { promises as fs } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
-import { capabilityPermissionProblem, incompatibility, isSemver, parseManifest, pluginFolderName, type PluginCapability, type PluginManifest, type PluginPermission } from '../../core/plugins/manifest'
+import { capabilityPermissionProblem, incompatibility, isSemver, parseManifest, pluginFolderName, type PluginManifest, type PluginPermission, contributionPermissionProblem, type PluginUiPermission, PLUGIN_SERVED_CAPABILITIES, satisfiesRange, trustWords } from '../../core/plugins/manifest'
 import { PluginCopyRefused, copyPluginFolder, layoutProblem } from './copyFolder'
+import { readPackage } from './packageFile'
+import type { PluginCalls } from '../../core/plugins/pluginCalls'
+import { entryMismatch, isRevoked, latestCompatible, type CatalogEntry, type CatalogVersion } from '../../core/plugins/catalog'
+import { catalogSourceProblem, createCatalogStore } from './catalogStore'
+import type { CatalogKey } from './catalogVerify'
 import { parseNpmSpec } from '../../core/plugins/npmSpec'
 import { NpmFailed, NpmMissing, createNpm, installDependencies, packAndExtract, type NpmRun, type NpmRunner } from './npm'
 import { NpmUnavailable } from './ownNpm'
-import { PackageRefused } from './tarball'
+import { PackageRefused, extractPackage } from './tarball'
 import { RegistryUnreadable, pluginsRoot, readRegistry, writeRegistry, type PluginRecord } from './registry'
 import { moveRetrying, type Rename } from './moves'
 import { REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
 import { PluginSettingsUnreadable, forgetPluginData, pluginSecrets, readSettings, writeSettings } from './pluginData'
+import { AUDIT_APP_FILE, AUDIT_FILE, readPluginAudit } from '../../core/plugins/pluginAudit'
 
-export type PluginStatus = 'disabled' | 'incompatible' | 'stopped' | 'starting' | 'running' | 'failed'
+/** `ready`: an enabled UI-only plugin (Plugin API 2, ADR-008) with nothing to start and nothing missing. */
+export type PluginStatus = 'disabled' | 'incompatible' | 'stopped' | 'starting' | 'running' | 'failed' | 'ready'
 
 /** A Host answer: an HTTP-like status and a body, `{ error }` when it is not 2xx. */
 export interface PluginsAnswer {
@@ -26,9 +33,9 @@ export interface PluginsAnswer {
 
 export interface PluginManager {
   /** What a folder (`path`) or an npm package (`npm`, plugins 2e) holds, before it is approved. */
-  inspect(a: { path?: unknown; npm?: unknown }): Promise<PluginsAnswer>
+  inspect(a: { path?: unknown; npm?: unknown; file?: unknown }): Promise<PluginsAnswer>
   /** From a folder (`path`) or an npm package (`npm`, plugins 2e); an npm install needs `expect`. */
-  install(a: { path?: unknown; npm?: unknown; grant: unknown; expect?: unknown }): Promise<PluginsAnswer>
+  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown }): Promise<PluginsAnswer>
   list(): Promise<PluginsAnswer>
   /** What `list` answers, read beside a change in progress rather than after it: a person picking a job source's item
    *  must not wait for an npm install (plugin Phase 4, 4a final review I4). It changes nothing, so it needs no turn. */
@@ -42,6 +49,9 @@ export interface PluginManager {
   startAll(): Promise<void>
   /** The last lines of a plugin's log (design P13). */
   logs(id: unknown, lines: unknown): Promise<PluginsAnswer>
+  /** The last records of the audit log, the Host's and the app's merged by time, of one plugin when `id` names one,
+   *  installed or not (Workspace & Plugin Platform V2 spec E3). */
+  audit(id: unknown, lines: unknown): Promise<PluginsAnswer>
   /** What could keep a plugin from running, one check at a time (spec §12 `doctor`). */
   doctor(id: unknown): Promise<PluginsAnswer>
   /** A plugin's settings as a person may see them: secret ones say only whether they are set (spec §23-§24). */
@@ -50,7 +60,25 @@ export interface PluginManager {
   stopNpm(): void
   /** Sets and unsets a plugin's settings, and restarts it if it runs. */
   configure(id: unknown, set: unknown, unset: unknown): Promise<PluginsAnswer>
+  /** Phase 4: the catalog's plugins from its last verified index, fetched again first with `refresh`; a revoked version
+   *  installed from it is turned off when a fetched index names it. */
+  catalog(a: { refresh?: unknown }): Promise<PluginsAnswer>
+  /** Sets the catalog source (`url`, `keys`) or forgets it (`clear`). */
+  catalogConfigure(a: { url?: unknown; keys?: unknown; clear?: unknown }): Promise<PluginsAnswer>
+  /** What installing `id` at `version` (the newest this Astera runs when absent) would install, from its artifact. */
+  catalogInspect(a: { id?: unknown; version?: unknown }): Promise<PluginsAnswer>
+  /** Installs that exact version, as `catalogInspect` showed it (`expect`), with `grant`. */
+  catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown }): Promise<PluginsAnswer>
+  /** Phase 4 (spec M3): Safe Mode on stops every plugin and starts none until it is off; off starts the enabled ones. It
+   *  is a file in the plugins folder, so a Host that starts with it on starts nothing, and the CLI can set it with no
+   *  Host. */
+  safeMode(a: { on?: unknown }): Promise<PluginsAnswer>
 }
+
+/** The file whose presence is Safe Mode (Phase 4): `<profile>/plugins/safe-mode`. */
+export const SAFE_MODE_FILE = 'safe-mode'
+const SAFE_MODE_REASON = 'Safe Mode is on: no plugin runs'
+const SAFE_MODE_STILL_RUNNING = 'Safe Mode is on, but this plugin was already running: turn Safe Mode off and on again, or restart the Host, to stop it'
 
 /** A plugin's settings as stored, read against its installed schema (manager's settingsState). */
 type SettingsState =
@@ -77,25 +105,18 @@ const refused = (status: number, error: string, code?: string, reason?: string):
   body: { error, ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) }
 })
 
-/** The manifest a folder's package.json holds, or the sentence saying why it holds none. */
-async function readManifest(folder: string): Promise<{ ok: true; manifest: PluginManifest } | { ok: false; error: string }> {
-  const file = path.join(folder, 'package.json')
-  let text: string
-  try {
-    text = await fs.readFile(file, 'utf8')
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ok: false, error: `no package.json in ${folder}` }
-    return { ok: false, error: `${file} cannot be read: ${(e as Error).message}` }
-  }
-  let pkg: unknown
-  try {
-    // A byte order mark first, as Windows PowerShell 5.1 and older Notepad write one, is skipped as npm skips it
-    pkg = JSON.parse(text.replace(/^\uFEFF/, ''))
-  } catch {
-    return { ok: false, error: `${file} is not JSON` }
-  }
-  const parsed = parseManifest(pkg)
-  return parsed.ok ? parsed : { ok: false, error: `${file}: ${parsed.problems.join('; ')}` }
+/** The manifest a folder's package.json holds, or the sentence saying why it holds none. `notPlugin` codes the two ways
+ *  a folder is no plugin at all, which the app says in its own words (test matrix T17 screen check): no package.json, or
+ *  one with no astera section. A plugin's own mistakes are the developer's sentence alone. */
+async function readManifest(
+  folder: string
+): Promise<{ ok: true; manifest: PluginManifest } | { ok: false; error: string; notPlugin?: 'PLUGIN_NO_PACKAGE' | 'PLUGIN_NOT_A_PLUGIN' }> {
+  const read = await readPackage(folder)
+  if (!read.ok) return { ok: false, error: read.error, ...(read.missing ? { notPlugin: 'PLUGIN_NO_PACKAGE' as const } : {}) }
+  const parsed = parseManifest(read.pkg)
+  if (parsed.ok) return parsed
+  const noSection = typeof read.pkg === 'object' && read.pkg !== null && !Array.isArray(read.pkg) && (read.pkg as Record<string, unknown>).astera === undefined
+  return { ok: false, error: `${path.join(folder, 'package.json')}: ${parsed.problems.join('; ')}`, ...(noSection ? { notPlugin: 'PLUGIN_NOT_A_PLUGIN' as const } : {}) }
 }
 
 const isFolder = (p: string): Promise<boolean> => fs.stat(p).then((s) => s.isDirectory(), () => false)
@@ -126,10 +147,13 @@ const stranded = (first: unknown, retired: string): Error =>
 /** Removes a folder the Host no longer needs; a failure leaves it behind rather than failing the change it followed. */
 const discard = (p: string): Promise<void> => fs.rm(p, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
 
-/** The plugin capabilities this Host serves (design P8): `event` and `notification` from plugin Phase 3, `job-source`
- *  from Phase 4, `completion-check` from Phase 5. A plugin that names another one installs and does not run;
- *  docs/plugins.md names each of those as not yet (pluginsDoc.test.ts). */
-export const PLUGIN_SERVED_CAPABILITIES: readonly PluginCapability[] = ['event', 'notification', 'job-source', 'completion-check']
+/** The largest package file `install --file` reads: the most a package may unpack to (tarball.ts), as no gzip of it is
+ *  larger. */
+const PACKAGE_FILE_MAX = 256 * 1024 * 1024
+
+/** The plugin capabilities this Host serves: core/plugins/manifest.ts holds the list, which the CLI's folder check
+ *  (`plugins validate`) reads too. */
+export { PLUGIN_SERVED_CAPABILITIES }
 
 export function createPluginManager(d: {
   profileDir: string
@@ -148,6 +172,10 @@ export function createPluginManager(d: {
   runtime?: Pick<PluginRuntime, 'start' | 'restart' | 'stop' | 'status' | 'forget'>
   /** The Host's log: what no caller is there to hear, such as plugins that could not be started at the Host's start. */
   log?: (m: string) => void
+  /** A plugin's Host command calls and refusals since the Host started (Phase 2 remaining, Plugin Inspector). */
+  calls?: Pick<PluginCalls, 'of' | 'forget'>
+  /** For tests: how an https catalog and its artifacts are fetched (Phase 4). */
+  fetch?: typeof fetch
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
@@ -158,6 +186,7 @@ export function createPluginManager(d: {
   // The person's npm, or where there is none Astera's own, run on the Host's own Node (plugins 2e-2).
   const npm = d.npm ?? createNpm({ profileDir: d.profileDir, env: process.env, node: process.execPath })
   const now = d.now ?? Date.now
+  const catalogStore = createCatalogStore({ root, now, ...(d.fetch ? { fetch: d.fetch } : {}) })
   let queue: Promise<unknown> = Promise.resolve()
   /** Moves a folder, trying again while the system refuses for a moment. */
   const move = (from: string, to: string): Promise<void> =>
@@ -259,7 +288,7 @@ export function createPluginManager(d: {
    *  did not run event plugins (1.4.12, 1.4.13) installed one whatever was granted. It is held back rather than
    *  started into a failure, with what to do. */
   const ungranted = (r: PluginRecord, m: PluginManifest): string | null => {
-    const problem = capabilityPermissionProblem(m.capabilities, r.granted)
+    const problem = capabilityPermissionProblem(m.capabilities, r.granted) ?? contributionPermissionProblem(m.contributes, r.granted)
     return problem === null ? null : `${problem}, which it was not granted: install it again and grant it`
   }
 
@@ -271,7 +300,8 @@ export function createPluginManager(d: {
       version: m.version,
       folder: r.folder,
       dir,
-      entry: path.resolve(dir, m.entry),
+      // runnable hands over only a plugin with a host entry
+      entry: path.resolve(dir, m.entry ?? ''),
       granted: r.granted,
       capabilities: m.capabilities,
       // The plugin is trusted (design P1): it gets its secret settings beside the plain ones.
@@ -285,30 +315,47 @@ export function createPluginManager(d: {
   async function runnable(r: PluginRecord): Promise<PluginLaunch | null> {
     if (!r.enabled) return null
     const read = await readManifest(path.join(installed, r.folder))
-    if (!read.ok || incompatibility(read.manifest, host) !== null || ungranted(r, read.manifest) !== null) return null
+    // A UI-only plugin has no program to start (ADR-008)
+    if (!read.ok || read.manifest.entry === undefined || incompatibility(read.manifest, host) !== null || ungranted(r, read.manifest) !== null) return null
     const state = await settingsState(r, read.manifest)
     if (!state.ok || heldBack(r, state) !== null) return null
     return launchOf(r, read.manifest, state)
   }
 
   /** Starts the record's plugin when it is enabled and runs here. */
+  const inSafeMode = (): Promise<boolean> => fs.stat(path.join(root, SAFE_MODE_FILE)).then(() => true, () => false)
   const startIfRunnable = async (r: PluginRecord): Promise<void> => {
+    if (await inSafeMode()) return
     if (!d.runtime) return
     const launch = await runnable(r)
     if (launch) d.runtime.start(launch)
   }
 
   /** A record as a person sees it, read with its installed copy's manifest and, while it runs, the runtime's word. */
-  async function view(r: PluginRecord): Promise<Record<string, unknown>> {
+  /** `revokedOf` lets a list read the catalog once for every row (final review m3). */
+  async function view(r: PluginRecord, revokedOf?: (r: PluginRecord) => string | null): Promise<Record<string, unknown>> {
+    const revoked = revokedOf ? revokedOf(r) : await revokedReason(r)
     const dir = path.join(installed, r.folder)
     const read = await readManifest(dir)
     const m = read.ok ? read.manifest : null
     const incompatible = m ? incompatibility(m, host) : `the installed copy cannot be read: ${read.ok ? '' : read.error}`
-    const run = r.enabled && incompatible === null ? d.runtime?.status(r.id) : undefined
-    const status: PluginStatus = !r.enabled ? 'disabled' : incompatible !== null ? 'incompatible' : (run?.status ?? 'stopped')
+    const uiOnly = m !== null && m.entry === undefined
+    const run = r.enabled && incompatible === null && !uiOnly ? d.runtime?.status(r.id) : undefined
+    let status: PluginStatus = !r.enabled ? 'disabled' : incompatible !== null ? 'incompatible' : (run?.status ?? 'stopped')
     let reason = incompatible ?? run?.reason ?? null
     // A plugin that is not running may be waiting for a grant or for its settings: say which.
     if (m && r.enabled && incompatible === null && status === 'stopped') reason = ungranted(r, m) ?? heldBack(r, await settingsState(r, m)) ?? reason
+    // A UI-only plugin with nothing missing is ready: it has nothing to start
+    if (uiOnly && status === 'stopped' && reason === null) status = 'ready'
+    // Safe Mode: nothing of an enabled plugin runs or draws (Phase 4). One still running (Safe Mode set with no Host
+    // answering) is said to be running, and how to stop it (final review m9)
+    if (r.enabled && incompatible === null && (await inSafeMode())) {
+      if (run?.status === 'running' || run?.status === 'starting') reason = SAFE_MODE_STILL_RUNNING
+      else {
+        status = 'stopped'
+        reason = SAFE_MODE_REASON
+      }
+    }
     return {
       id: r.id,
       name: m?.name ?? r.id,
@@ -319,10 +366,15 @@ export function createPluginManager(d: {
       status,
       ...(reason !== null ? { reason } : {}),
       ...(run?.pid !== undefined ? { pid: run.pid } : {}),
+      trust: m?.trust ?? 'trusted',
+      ...(revoked !== null ? { revoked } : {}),
+      ...(m?.ui !== undefined ? { ui: m.ui } : {}),
+      ...(m?.apiVersion === '2' ? { contributes: m.contributes } : {}),
       capabilities: m?.capabilities ?? [],
       permissions: r.granted,
       requested: m?.permissions ?? [],
       installedAt: r.installedAt,
+      ...(r.installId !== undefined ? { installId: r.installId } : {}),
       dir,
       source: r.source
     }
@@ -334,16 +386,28 @@ export function createPluginManager(d: {
     return r
   }
 
-  /** Where an install comes from: a folder on this machine, or a package on npm (plugins 2e). */
-  async function sourceOf(cmd: string, a: { path?: unknown; npm?: unknown }): Promise<{ kind: 'folder'; folder: string } | { kind: 'npm'; spec: string; name: string }> {
-    if (a.path !== undefined && a.npm !== undefined) throw new Refused(400, `${cmd} takes --path or --npm, not both`)
+  /** Where an install comes from: a folder on this machine, a package on npm (plugins 2e), or a package file on this
+   *  machine (`plugins pack`, Phase 2 step 4a). */
+  async function sourceOf(
+    cmd: string,
+    a: { path?: unknown; npm?: unknown; file?: unknown }
+  ): Promise<{ kind: 'folder'; folder: string } | { kind: 'npm'; spec: string; name: string } | { kind: 'file'; file: string }> {
+    if ([a.path, a.npm, a.file].filter((v) => v !== undefined).length > 1) throw new Refused(400, `${cmd} takes one of --path, --npm and --file`)
+    if (a.file !== undefined) {
+      if (typeof a.file !== 'string' || !path.isAbsolute(a.file)) throw new Refused(400, `${cmd}: ${String(a.file)} is not an absolute path`)
+      const st = await fs.stat(a.file).catch(() => null)
+      if (!st?.isFile()) throw new Refused(400, `${cmd}: ${a.file} is not a file`)
+      // Refused by its size before it is read into the Host: no package unpacks to more than the npm path's limit
+      if (st.size > PACKAGE_FILE_MAX) throw new Refused(400, `${cmd}: ${a.file} is larger than any plugin package (${PACKAGE_FILE_MAX / 1024 / 1024} MiB)`)
+      return { kind: 'file', file: a.file }
+    }
     if (a.npm !== undefined) {
       // Checked before npm runs: only a registry name and a version ever reach it (design P14).
       const spec = parseNpmSpec(a.npm)
       if (!spec.ok) throw new Refused(400, spec.problem)
       return { kind: 'npm', spec: a.npm as string, name: spec.name }
     }
-    if (a.path === undefined) throw new Refused(400, `${cmd} needs --path <folder> or --npm <package>`)
+    if (a.path === undefined) throw new Refused(400, `${cmd} needs --path <folder>, --npm <package> or --file <package.tgz>`)
     return { kind: 'folder', folder: await folderOf(cmd, a.path) }
   }
 
@@ -378,9 +442,36 @@ export function createPluginManager(d: {
     }
   }
 
-  async function inspect(a: { path?: unknown; npm?: unknown }): Promise<PluginsAnswer> {
+  /** Reads the package file once, into a staging folder of its own: its sha256 is of the bytes that are then extracted,
+   *  with the npm path's own extractor and limits, so a file changed meanwhile cannot slip in. `use` gets the extracted
+   *  package; the folder goes when `use` is done. */
+  async function fromFile<T>(file: string, use: (folder: string, sha256: string) => Promise<T>): Promise<T> {
+    await fs.mkdir(installed, { recursive: true })
+    const staging = path.join(installed, `.staging-file-${hex()}`)
+    await fs.mkdir(staging)
+    try {
+      const bytes = await fs.readFile(file)
+      const sha256 = createHash('sha256').update(bytes).digest('hex')
+      const copy = path.join(staging, 'package.tgz')
+      await fs.writeFile(copy, bytes)
+      const folder = path.join(staging, 'package')
+      try {
+        await extractPackage(copy, folder)
+      } catch (e) {
+        if (e instanceof PackageRefused) throw new Refused(400, `cannot install from ${file}: ${e.message}`)
+        throw e
+      }
+      return await use(folder, sha256)
+    } finally {
+      await discard(staging)
+    }
+  }
+
+  async function inspect(a: { path?: unknown; npm?: unknown; file?: unknown }): Promise<PluginsAnswer> {
     const source = await sourceOf('plugins-inspect', a)
     if (source.kind === 'folder') return { status: 200, body: await inspection(source.folder, source.folder) }
+    if (source.kind === 'file')
+      return fromFile(source.file, async (folder, sha256) => ({ status: 200, body: { ...(await inspection(folder, source.file)), source: { file: source.file, sha256 } } }))
     return fromNpm(source.spec, async (folder, got) => {
       if (got.name !== source.name) throw new Refused(400, `npm answered ${source.spec} with a package that says it is ${got.name}@${got.version}`)
       return { status: 200, body: { ...(await inspection(folder, `${source.spec} from npm`)), source: { npm: source.spec, version: got.version } } }
@@ -392,7 +483,7 @@ export function createPluginManager(d: {
     const layout = await layoutProblem(folder)
     if (layout !== null) throw new Refused(400, `cannot install from ${shownAs}: ${layout}`)
     const read = await readManifest(folder)
-    if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs))
+    if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs), read.notPlugin)
     const m = read.manifest
     const installed = (await readRegistry(root)).find((r) => r.id === m.id)
     const reason = incompatibility(m, host)
@@ -403,10 +494,14 @@ export function createPluginManager(d: {
       version: m.version,
       ...(m.description !== undefined ? { description: m.description } : {}),
       apiVersion: m.apiVersion,
-      entry: m.entry,
+      trust: m.trust,
+      ...(m.entry !== undefined ? { entry: m.entry } : {}),
+      ...(m.ui !== undefined ? { ui: m.ui } : {}),
+      ...(m.apiVersion === '2' ? { contributes: m.contributes } : {}),
       capabilities: m.capabilities,
       permissions: m.permissions,
       ...(m.minAsteraVersion !== undefined ? { minAsteraVersion: m.minAsteraVersion } : {}),
+      ...(m.engines !== undefined ? { engines: m.engines } : {}),
       compatible: reason === null,
       ...(reason !== null ? { reason } : {}),
       ...(installed ? { installed: { version: installed.version, enabled: installed.enabled } } : {})
@@ -419,28 +514,33 @@ export function createPluginManager(d: {
     folder: string,
     shownAs: string,
     grant: readonly string[],
-    expected: { name: string; version: string } | undefined
-  ): Promise<{ manifest: PluginManifest; granted: PluginPermission[] }> {
+    expected: { name: string; version: string; trust?: string } | undefined
+  ): Promise<{ manifest: PluginManifest; granted: (PluginPermission | PluginUiPermission)[] }> {
     const read = await readManifest(folder)
-    if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs))
+    if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs), read.notPlugin)
     const m = read.manifest
     if (expected !== undefined && (expected.name !== m.name || expected.version !== m.version))
       throw new Refused(409, `the folder changed after it was shown: it now holds ${m.name}@${m.version}; run the install again`)
-    const granted: PluginPermission[] = []
+    // A folder that gained a host entry while a restricted UI prompt was open must not install as trusted code (final review
+    // M7); an expect without a trust level, from an older caller, is checked as before
+    if (expected?.trust !== undefined && expected.trust !== m.trust)
+      throw new Refused(409, `the folder changed after it was shown: it now holds ${m.name}@${m.version} as ${trustWords(m.trust)}; run the install again`)
+    const granted: (PluginPermission | PluginUiPermission)[] = []
     for (const g of grant) {
       if (!(m.permissions as string[]).includes(g))
         throw new Refused(400, `${g} is not one the plugin asks for; it asks for: ${m.permissions.length > 0 ? m.permissions.join(', ') : 'nothing'}`)
       if (!granted.includes(g as PluginPermission)) granted.push(g as PluginPermission)
     }
     // Plugin Phase 3 N4: refused before anything is copied, with the reason the manifest's own check gives
-    const needs = capabilityPermissionProblem(m.capabilities, granted)
+    const needs = capabilityPermissionProblem(m.capabilities, granted) ?? contributionPermissionProblem(m.contributes, granted)
     if (needs !== null) throw new Refused(400, needs)
-    const entry = await fs.stat(path.join(folder, m.entry)).then((s) => s.isFile(), () => false)
-    if (!entry) throw new Refused(400, `the entry ${m.entry} is not a file in the plugin`)
+    const isFile = (rel: string): Promise<boolean> => fs.stat(path.join(folder, rel)).then((s) => s.isFile(), () => false)
+    if (m.entry !== undefined && !(await isFile(m.entry))) throw new Refused(400, `the entry ${m.entry} is not a file in the plugin`)
+    if (m.ui !== undefined && !(await isFile(m.ui))) throw new Refused(400, `the ui ${m.ui} is not a file in the plugin`)
     return { manifest: m, granted }
   }
 
-  async function install(a: { path?: unknown; npm?: unknown; grant: unknown; expect?: unknown }): Promise<PluginsAnswer> {
+  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown }): Promise<PluginsAnswer> {
     const source = await sourceOf('plugins-install', a)
     const grant = a.grant
     if (!Array.isArray(grant) || !grant.every((g) => typeof g === 'string'))
@@ -451,7 +551,10 @@ export function createPluginManager(d: {
       (typeof want !== 'object' || want === null || typeof (want as Record<string, unknown>).name !== 'string' || typeof (want as Record<string, unknown>).version !== 'string')
     )
       throw new Refused(400, 'expect must be { name, version }')
-    const expected = want as { name: string; version: string } | undefined
+    const trustShown = want !== undefined ? (want as Record<string, unknown>).trust : undefined
+    if (trustShown !== undefined && trustShown !== 'trusted' && trustShown !== 'restricted-ui' && trustShown !== 'declarative')
+      throw new Refused(400, 'expect.trust must be trusted, restricted-ui or declarative')
+    const expected = want as { name: string; version: string; trust?: string } | undefined
     if (source.kind === 'folder') {
       // Read before anything is copied: a registry that cannot be read refuses the change with nothing written.
       const records = await readRegistry(root)
@@ -459,6 +562,18 @@ export function createPluginManager(d: {
       // again, because the copy is what will run (design P6).
       await installable(source.folder, source.folder, grant as string[], expected)
       return place(source.folder, source.folder, grant as string[], expected, records, { kind: 'folder', path: source.folder })
+    }
+    if (source.kind === 'file') {
+      // Exactly the bytes that were shown: the sha256 the inspect answered, checked against the copy that is extracted
+      const sha256 = (want as Record<string, unknown> | undefined)?.sha256
+      if (expected === undefined || typeof sha256 !== 'string')
+        throw new Refused(400, 'plugins-install --file needs expect: the { name, version, sha256 } its inspect showed')
+      const records = await readRegistry(root)
+      return fromFile(source.file, async (folder, got) => {
+        if (got !== sha256) throw new Refused(409, `${source.file} changed after it was shown; run the install again`)
+        await installable(folder, source.file, grant as string[], expected)
+        return place(folder, source.file, grant as string[], expected, records, { kind: 'file', path: source.file, sha256: got })
+      })
     }
     // From npm, exactly the version that was shown: an npm version never changes, so the code installed is the code
     // approved (design P14).
@@ -535,6 +650,7 @@ export function createPluginManager(d: {
         enabled: previous?.enabled ?? true,
         granted,
         installedAt: now(),
+        installId: previous?.installId ?? hex(),
         source
       }
       try {
@@ -555,12 +671,17 @@ export function createPluginManager(d: {
     const want = idOf(enabled ? 'plugins-enable' : 'plugins-disable', id)
     const records = await readRegistry(root)
     const r = find(records, want)
+    // Phase 4: a version the catalog revoked is not turned on again; it is updated or removed
+    const revoked = enabled ? await revokedReason(r) : null
+    if (revoked !== null) throw new Refused(409, `${r.id} ${r.version} was revoked by the catalog (${revoked}); update or remove it`)
     if (r.enabled === enabled) {
+      // Safe Mode has one door: nothing starts again while it is on, a failed plugin included (Phase 4 final review I1)
+      if (enabled && (await inSafeMode())) return { status: 200, body: { ...(await view(r)), changed: false, reason: SAFE_MODE_REASON } }
       // Enabling a plugin that failed starts it again (design P11): a change, though the flag stays as it was.
       const launch = enabled && d.runtime?.status(r.id)?.status === 'failed' ? await runnable(r) : null
       if (launch && d.runtime) {
         d.runtime.restart(launch)
-        return { status: 200, body: { ...(await view(r)), changed: true } }
+        return { status: 200, body: { ...(await view(r)), changed: true, restarted: true } }
       }
       return { status: 200, body: { ...(await view(r)), changed: false } }
     }
@@ -573,9 +694,7 @@ export function createPluginManager(d: {
 
   async function logs(id: unknown, lines: unknown): Promise<PluginsAnswer> {
     const want = idOf('plugins-logs', id)
-    const n = lines === undefined ? LOG_LINES_DEFAULT : typeof lines === 'string' && /^\d+$/.test(lines) ? Number(lines) : lines
-    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > LOG_LINES_MAX)
-      throw new Refused(400, `plugins-logs --lines must be a whole number from 1 to ${LOG_LINES_MAX}`)
+    const n = linesOf('plugins-logs', lines)
     const r = find(await readRegistry(root), want)
     const file = pluginLogFile(d.profileDir, r.folder)
     const read = (f: string): Promise<string[]> =>
@@ -585,6 +704,21 @@ export function createPluginManager(d: {
       )
     const all = [...(await read(`${file}.1`)), ...(await read(file))]
     return { status: 200, body: { id: r.id, file, lines: all.slice(-n) } }
+  }
+
+  /** A `--lines` value: a whole number from 1 to LOG_LINES_MAX, LOG_LINES_DEFAULT when absent; a 400 otherwise. */
+  const linesOf = (cmd: string, lines: unknown): number => {
+    const n = lines === undefined ? LOG_LINES_DEFAULT : typeof lines === 'string' && /^\d+$/.test(lines) ? Number(lines) : lines
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > LOG_LINES_MAX) throw new Refused(400, `${cmd} --lines must be a whole number from 1 to ${LOG_LINES_MAX}`)
+    return n
+  }
+
+  async function audit(id: unknown, lines: unknown): Promise<PluginsAnswer> {
+    // Not looked up in the registry: the history of a plugin removed is what the log is for
+    if (id !== undefined && (typeof id !== 'string' || id === '')) throw new Refused(400, 'plugins-audit --id must name a plugin')
+    const n = linesOf('plugins-audit', lines)
+    const entries = await readPluginAudit([path.join(root, AUDIT_FILE), path.join(root, AUDIT_APP_FILE)], { ...(id !== undefined ? { plugin: id } : {}), lines: n })
+    return { status: 200, body: { entries } }
   }
 
   async function doctor(id: unknown): Promise<PluginsAnswer> {
@@ -602,8 +736,15 @@ export function createPluginManager(d: {
     checks.push({ name: 'manifest', ok: true, detail: `${m.name} ${m.version}, Plugin API ${m.apiVersion}` })
     const incompatible = incompatibility(m, host)
     checks.push({ name: 'compatible', ok: incompatible === null, detail: incompatible ?? 'this Astera runs it' })
-    const entry = await fs.stat(path.resolve(dir, m.entry)).then((st) => st.isFile(), () => false)
-    checks.push({ name: 'entry', ok: entry, detail: entry ? m.entry : `${m.entry} is not a file in the installed copy` })
+    const fileIn = (rel: string): Promise<boolean> => fs.stat(path.resolve(dir, rel)).then((st) => st.isFile(), () => false)
+    if (m.entry !== undefined) {
+      const entry = await fileIn(m.entry)
+      checks.push({ name: 'entry', ok: entry, detail: entry ? m.entry : `${m.entry} is not a file in the installed copy` })
+    }
+    if (m.ui !== undefined) {
+      const ui = await fileIn(m.ui)
+      checks.push({ name: 'ui', ok: ui, detail: ui ? m.ui : `${m.ui} is not a file in the installed copy` })
+    }
     const grant = ungranted(r, m)
     if (grant !== null) checks.push({ name: 'permissions', ok: false, detail: grant })
     // Design P2: plugins run on the Node inside Astera. An addon loads there only if it was built for it, as N-API addons
@@ -635,7 +776,9 @@ export function createPluginManager(d: {
     )
     const run = r.enabled && incompatible === null ? d.runtime?.status(r.id) : undefined
     checks.push(
-      !r.enabled
+      m.entry === undefined
+        ? { name: 'runtime', ok: true, detail: 'none: a UI-only plugin starts no program' }
+        : !r.enabled
         ? { name: 'runtime', ok: true, detail: 'disabled' }
         : incompatible !== null
           ? { name: 'runtime', ok: true, detail: 'not started' }
@@ -764,6 +907,8 @@ export function createPluginManager(d: {
     // Its log goes with it, the rotated generation too: nothing can read it once the plugin is gone. Let go of first, so
     // a line still buffered cannot write it again.
     await d.runtime?.forget(r.folder)
+    d.calls?.forget(r.id)
+    if (r.source.kind === 'catalog') await pruneDownloads()
     const log = pluginLogFile(d.profileDir, r.folder)
     await Promise.all([fs.rm(log, { force: true }), fs.rm(`${log}.1`, { force: true })]).catch(() => {})
     // And its settings and secrets (spec §23: a plugin's secrets are its own, and go with it). What cannot be deleted is
@@ -785,14 +930,228 @@ export function createPluginManager(d: {
     }
   }
 
+  /** `fn` with refusals answered as the queue answers them, without waiting in it: for network work (m4). */
+  async function besideQueue<T>(fn: () => Promise<T>): Promise<T | PluginsAnswer> {
+    try {
+      return await fn()
+    } catch (e) {
+      if (e instanceof Refused) return refused(e.status, e.message, e.code, e.reason)
+      return refused(500, e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** Downloads the package an inspect or install names before it waits in the queue; the queued step finds it in
+   *  `.downloads` by its sha256 and checks it again. */
+  async function catalogPrefetch(cmd: string, a: { id?: unknown; version?: unknown }): Promise<{ ready: true }> {
+    const { entry, version } = await catalogPick(cmd, a)
+    await catalogFile(entry, version)
+    return { ready: true }
+  }
+
+  /** Why the catalog revoked `r`'s version, for a plugin installed from it, or null. The last verified index decides,
+   *  expired or not: an expired index still knows what it revoked. */
+  async function revokedReason(r: PluginRecord): Promise<string | null> {
+    if (r.source.kind !== 'catalog') return null
+    const c = await catalogStore.current()
+    return c.configured && c.catalog ? isRevoked(c.catalog, r.id, r.version) : null
+  }
+
+  async function catalogRead(fetched: { ok: true } | { ok: false; problem: string } | null): Promise<PluginsAnswer> {
+    const source = await catalogStore.source()
+    if (source === null) return { status: 200, body: { configured: false } }
+    const c = await catalogStore.current()
+    if (!c.configured) return { status: 200, body: { configured: false } }
+    const records = await readRegistry(root)
+    // A fetched index that revokes a version installed from it turns that plugin off: it is not deleted (design call 6)
+    const disabled: string[] = []
+    if (fetched?.ok === true && c.catalog)
+      for (const r of records)
+        if (r.enabled && r.source.kind === 'catalog' && isRevoked(c.catalog, r.id, r.version) !== null) {
+          await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
+          await d.runtime?.stop(r.id)
+          disabled.push(r.id)
+        }
+    const now = await readRegistry(root)
+    const plugins = (c.catalog?.plugins ?? []).map((e) => {
+      const rec = now.find((r) => r.id === e.id)
+      const latest = latestCompatible(e, host.version, (v) => (c.catalog ? isRevoked(c.catalog, e.id, v) : null))
+      const newPermissions = latest && rec ? latest.permissions.filter((p) => !(rec.granted as string[]).includes(p)) : []
+      return {
+        ...e,
+        latest,
+        installed: rec ? { version: rec.version, enabled: rec.enabled, fromCatalog: rec.source.kind === 'catalog' } : null,
+        ...(rec && c.catalog && isRevoked(c.catalog, e.id, rec.version) !== null ? { installedRevoked: isRevoked(c.catalog, e.id, rec.version) } : {}),
+        ...(rec && latest && newPermissions.length > 0 ? { newPermissions } : {})
+      }
+    })
+    const problem = fetched && !fetched.ok ? fetched.problem : c.problem
+    return {
+      status: 200,
+      body: {
+        configured: true,
+        url: c.url,
+        keys: source.keys.map((k) => k.id),
+        ...(c.catalog ? { sequence: c.catalog.sequence, expires: c.catalog.expires } : {}),
+        ...(c.fetchedAt !== undefined ? { fetchedAt: c.fetchedAt } : {}),
+        expired: c.expired === true,
+        ...(problem !== undefined ? { problem } : {}),
+        plugins,
+        ...(disabled.length > 0 ? { disabled } : {})
+      }
+    }
+  }
+
+  async function catalogConfigure(a: { url?: unknown; keys?: unknown; clear?: unknown }): Promise<PluginsAnswer> {
+    if (a.clear === true) {
+      await catalogStore.clearSource()
+      return { status: 200, body: { configured: false, changed: true } }
+    }
+    const problem = catalogSourceProblem({ url: a.url, keys: a.keys })
+    if (problem !== null) throw new Refused(400, problem)
+    await catalogStore.setSource({ url: a.url as string, keys: a.keys as CatalogKey[] })
+    return { status: 200, body: { configured: true, url: a.url, keys: (a.keys as CatalogKey[]).map((k) => k.id), changed: true } }
+  }
+
+  /** The catalog entry and exact version an install names, from the last verified index that has not expired. */
+  async function catalogPick(cmd: string, a: { id?: unknown; version?: unknown }): Promise<{ entry: CatalogEntry; version: CatalogVersion }> {
+    const c = await catalogStore.current()
+    if (!c.configured) throw new Refused(400, 'no catalog is set: configure one first')
+    if (!c.catalog) throw new Refused(409, `the catalog has no verified index yet${c.problem ? ` (${c.problem})` : ''}; refresh it`)
+    if (c.expired) throw new Refused(409, 'the catalog index expired; refresh it before installing')
+    if (typeof a.id !== 'string' || a.id === '') throw new Refused(400, `${cmd} needs --id`)
+    const entry = c.catalog.plugins.find((e) => e.id === a.id)
+    if (!entry) throw new Refused(404, `the catalog lists no plugin ${a.id}`)
+    const catalog = c.catalog
+    const revoked = (v: string): string | null => isRevoked(catalog, entry.id, v)
+    const version = a.version === undefined ? latestCompatible(entry, host.version, revoked) : entry.versions.find((v) => v.version === a.version)
+    if (!version) throw new Refused(404, a.version === undefined ? `the catalog has no version of ${entry.id} this Astera runs` : `the catalog lists no version ${String(a.version)} of ${entry.id}`)
+    const why = revoked(version.version)
+    if (why !== null) throw new Refused(409, `${entry.id} ${version.version} was revoked by the catalog (${why})`)
+    // An exact version this Astera does not run is refused, not installed to sit idle (Phase 4 gate)
+    if (satisfiesRange(host.version, version.asteraRange) !== true)
+      throw new Refused(409, `${entry.id} ${version.version} runs on Astera ${version.asteraRange}, and this is ${host.version}`)
+    return { entry, version }
+  }
+
+  /** The artifact downloaded and checked against the index, refusals said as the install's. */
+  async function catalogFile(entry: CatalogEntry, version: CatalogVersion): Promise<string> {
+    try {
+      return await catalogStore.download(version)
+    } catch (e) {
+      throw new Refused(400, `${entry.id} ${version.version} from the catalog: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  /** The package's manifest is the entry's: id, version and trust, asking for no more than it lists. */
+  async function catalogMatch(folder: string, entry: CatalogEntry, version: CatalogVersion): Promise<void> {
+    const read = await readManifest(folder)
+    if (!read.ok) throw new Refused(400, `${entry.id} ${version.version} from the catalog: ${read.error.split(folder).join('the package')}`)
+    const mismatch = entryMismatch(read.manifest, entry, version)
+    if (mismatch !== null) throw new Refused(400, `${entry.id} ${version.version} from the catalog: ${mismatch}`)
+    // The package's own range and capabilities too: one this Astera will not run is refused, not installed idle (m15)
+    const wontRun = incompatibility(read.manifest, host)
+    if (wontRun !== null) throw new Refused(409, `${entry.id} ${version.version} from the catalog will not run here: ${wontRun}`)
+  }
+
+  async function catalogInspect(a: { id?: unknown; version?: unknown }): Promise<PluginsAnswer> {
+    const { entry, version } = await catalogPick('plugins-catalog-inspect', a)
+    const file = await catalogFile(entry, version)
+    return fromFile(file, async (folder, sha256) => {
+      await catalogMatch(folder, entry, version)
+      const shown = await inspection(folder, `${entry.id} ${version.version} from the catalog`)
+      return {
+        status: 200,
+        body: {
+          ...shown,
+          catalog: {
+            version: version.version,
+            sha256,
+            artifactUrl: version.artifactUrl,
+            publisher: entry.publisher,
+            ...(entry.license !== undefined ? { license: entry.license } : {}),
+            ...(entry.sourceUrl !== undefined ? { sourceUrl: entry.sourceUrl } : {}),
+            ...(version.releaseNotes !== undefined ? { releaseNotes: version.releaseNotes } : {})
+          }
+        }
+      }
+    })
+  }
+
+  async function catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown }): Promise<PluginsAnswer> {
+    const c = await catalogStore.current()
+    if (!c.configured) throw new Refused(400, 'no catalog is set: configure one first')
+    if (typeof a.version !== 'string') throw new Refused(400, 'plugins-catalog-install needs --version: the exact version its inspect showed')
+    const { entry, version } = await catalogPick('plugins-catalog-install', a)
+    const grant = a.grant
+    if (!Array.isArray(grant) || !grant.every((g) => typeof g === 'string'))
+      throw new Refused(400, 'plugins-catalog-install needs a grant: the permissions you approve, from those the plugin asks for')
+    const want = a.expect as Record<string, unknown> | undefined
+    if (typeof want !== 'object' || want === null || typeof want.name !== 'string' || typeof want.version !== 'string' || typeof want.sha256 !== 'string')
+      throw new Refused(400, 'plugins-catalog-install needs expect: the { name, version, sha256, trust } its inspect showed')
+    // What was shown is what the index names, byte for byte
+    if (want.sha256 !== version.sha256) throw new Refused(409, `the catalog's ${entry.id} ${version.version} changed after it was shown; run the install again`)
+    const expected = { name: want.name, version: want.version, ...(typeof want.trust === 'string' ? { trust: want.trust } : {}) }
+    const records = await readRegistry(root)
+    const file = await catalogFile(entry, version)
+    return fromFile(file, async (folder, got) => {
+      if (got !== version.sha256) throw new Refused(409, `${entry.id} ${version.version} from the catalog changed after it was shown; run the install again`)
+      await catalogMatch(folder, entry, version)
+      const shownAs = `${entry.id} ${version.version} from the catalog`
+      await installable(folder, shownAs, grant as string[], expected)
+      return place(folder, shownAs, grant as string[], expected, records, { kind: 'catalog', id: entry.id, version: version.version, sha256: got, url: version.artifactUrl })
+    }).finally(pruneDownloads)
+  }
+
+  /** Keeps in `.downloads` only the packages catalog installs name (final review m5). */
+  async function pruneDownloads(): Promise<void> {
+    const keep = (await readRegistry(root).catch(() => [] as PluginRecord[])).flatMap((r) => (r.source.kind === 'catalog' ? [r.source.sha256] : []))
+    await catalogStore.prune(keep)
+  }
+
+  /** The list's answer: every plugin, and Safe Mode when it is on. */
+  async function listBody(): Promise<Record<string, unknown>> {
+    const records = await readRegistry(root)
+    // The catalog read once, only when a catalog install is listed: its verification is not repeated per row (m3)
+    const c = records.some((r) => r.source.kind === 'catalog') ? await catalogStore.current() : null
+    const revokedOf = (r: PluginRecord): string | null => (r.source.kind === 'catalog' && c?.configured && c.catalog ? isRevoked(c.catalog, r.id, r.version) : null)
+    const plugins = await Promise.all(records.map((r) => view(r, revokedOf)))
+    return { plugins, ...((await inSafeMode()) ? { safeMode: true } : {}) }
+  }
+
+  async function safeMode(a: { on?: unknown }): Promise<PluginsAnswer> {
+    if (typeof a.on !== 'boolean') throw new Refused(400, 'plugins-safe-mode needs on: true or false')
+    const was = await inSafeMode()
+    if (was === a.on) return { status: 200, body: { safeMode: a.on, changed: false } }
+    const file = path.join(root, SAFE_MODE_FILE)
+    if (a.on) {
+      await fs.mkdir(root, { recursive: true })
+      await fs.writeFile(file, '')
+      for (const r of await readRegistry(root)) if (d.runtime?.status(r.id)?.status === 'running' || d.runtime?.status(r.id)?.status === 'starting') await d.runtime.stop(r.id)
+    } else {
+      await fs.rm(file, { force: true })
+      for (const r of await readRegistry(root)) await startIfRunnable(r)
+    }
+    return { status: 200, body: { safeMode: a.on, changed: true } }
+  }
+
   return {
+    safeMode: (a) => serial(() => safeMode(a)),
+    // The network work (a refresh's fetch, a package's download) runs beside the queue, so the plugin list the app and
+    // the panels read every few seconds does not wait on it; what reads or changes the registry runs in the queue
+    // (final review m4)
+    catalog: async (a) => {
+      const fetched = a.refresh === true && (await catalogStore.source()) !== null ? await catalogStore.refresh() : null
+      return serial(() => catalogRead(fetched))
+    },
+    catalogConfigure: (a) => serial(() => catalogConfigure(a)),
+    catalogInspect: (a) => besideQueue(() => catalogPrefetch('plugins-catalog-inspect', a)).then((pre) => ('status' in pre ? pre : serial(() => catalogInspect(a)))),
+    catalogInstall: (a) => besideQueue(() => catalogPrefetch('plugins-catalog-install', a)).then((pre) => ('status' in pre ? pre : serial(() => catalogInstall(a)))),
     inspect: (p) => serial(() => inspect(p)),
     install: (a) => serial(() => install(a)),
-    list: () =>
-      serial(async () => ({ status: 200, body: { plugins: await Promise.all((await readRegistry(root)).map(view)) } })),
+    list: () => serial(async () => ({ status: 200, body: await listBody() })),
     listNow: async () => {
       try {
-        return { status: 200, body: { plugins: await Promise.all((await readRegistry(root)).map(view)) } }
+        return { status: 200, body: await listBody() }
       } catch (e) {
         return refused(500, e instanceof Error ? e.message : String(e))
       }
@@ -800,11 +1159,14 @@ export function createPluginManager(d: {
     get: (id) =>
       serial(async () => {
         const want = idOf('plugins-get', id)
-        return { status: 200, body: await view(find(await readRegistry(root), want)) }
+        const r = find(await readRegistry(root), want)
+        // The counts ride on one plugin's answer only: the list main watches would otherwise change with every call
+        return { status: 200, body: { ...(await view(r)), ...(d.calls ? { calls: d.calls.of(r.id) } : {}) } }
       }),
     setEnabled: (id, enabled) => serial(() => setEnabled(id, enabled)),
     remove: (id) => serial(() => remove(id)),
     logs: (id, lines) => serial(() => logs(id, lines)),
+    audit: (id, lines) => serial(() => audit(id, lines)),
     doctor: (id) => serial(() => doctor(id)),
     settings: (id) => serial(() => settings(id)),
     configure: (id, set, unset) => serial(() => configure(id, set, unset)),

@@ -32,6 +32,7 @@ import {
   type OrchState
 } from '../core/orchestration/state'
 import { outcomeOf } from '../core/orchestration/view'
+import type { FindingRecord } from '../core/orchestration/types'
 import type { HostChecks } from './checks'
 import { codeForStatus, exitCodeFor } from '../core/orchestration/cliOutput'
 import type { OrchCaller } from '../core/host/orchProtocol'
@@ -130,6 +131,48 @@ describe('createHostOrch', () => {
       expect((await orch.call({ cmd: 'plugins-list', args: {}, sessionId: '', from: pluginCaller(['jobs.read']) })).status).toBe(403)
       expect((await orch.call({ cmd: 'state-put', args: { state: emptyState() }, sessionId: '', from: pluginCaller(['jobs.create']) })).status).toBe(403)
     })
+    // Phase 2 gate, spec E3 "audit": a refused call and a call that changes something are recorded, a read is not
+    it('records its refused calls and its sensitive calls, each under one key per command, and nothing for its reads', async () => {
+      const { jobId } = await seed()
+      const recs: [unknown, string | undefined][] = []
+      const orch = orchOver({ pluginAudit: { record: (e, key) => void recs.push([e, key]), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
+      await orch.ready()
+      for (let i = 0; i < 2; i++)
+        await orch.call({ cmd: 'jobs-create', args: { objective: 'x', cwd: 'D:/p' }, sessionId: '', from: pluginCaller(['jobs.read']) })
+      expect((await orch.call({ cmd: 'jobs-run', args: { id: jobId }, sessionId: '', from: pluginCaller(['jobs.run']) })).status).toBe(200)
+      expect((await orch.call({ cmd: 'projects-list', args: {}, sessionId: '', from: pluginCaller(['projects.read']) })).status).toBe(200)
+      const refusal = { plugin: 'astera-hello', event: 'call-refused', detail: 'jobs-create needs the jobs.create permission, which plugin astera-hello was not granted' }
+      expect(recs).toEqual([
+        [refusal, 'astera-hello call-refused jobs-create'],
+        [refusal, 'astera-hello call-refused jobs-create'],
+        [{ plugin: 'astera-hello', event: 'call', detail: 'jobs-run' }, 'astera-hello call jobs-run']
+      ])
+    })
+    // Phase 2 remaining (Plugin Inspector): every admitted call and every refusal counted, by command
+    it('counts its admitted calls and its refusals by command, a command no plugin may send as unlisted', async () => {
+      await seed()
+      const counted: [string, string, boolean][] = []
+      const orch = orchOver({ pluginCalls: { count: (p, m, ok) => void counted.push([p, m, ok]) } })
+      await orch.ready()
+      await orch.call({ cmd: 'projects-list', args: {}, sessionId: '', from: pluginCaller(['projects.read']) })
+      await orch.call({ cmd: 'jobs-create', args: { objective: 'x', cwd: 'D:/p' }, sessionId: '', from: pluginCaller(['jobs.read']) })
+      await orch.call({ cmd: 'made-up', args: {}, sessionId: '', from: pluginCaller([]) })
+      expect(counted).toEqual([
+        ['astera-hello', 'projects-list', true],
+        ['astera-hello', 'jobs-create', false],
+        ['astera-hello', 'unlisted', false]
+      ])
+    })
+    // Final review M3: a plugin that varies the name of a command no plugin may send is still one burst
+    it('groups its refused calls to commands no plugin may send under one key', async () => {
+      await seed()
+      const keys: (string | undefined)[] = []
+      const orch = orchOver({ pluginAudit: { record: (_e, key) => void keys.push(key), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
+      await orch.ready()
+      for (const cmd of ['state-put', 'made-up-1', 'made-up-2']) await orch.call({ cmd, args: {}, sessionId: '', from: pluginCaller([]) })
+      expect(keys).toEqual(['astera-hello call-refused unlisted', 'astera-hello call-refused unlisted', 'astera-hello call-refused unlisted'])
+    })
+
     it('commits under its own name, with no session whatever it named', async () => {
       const { jobId } = await seed()
       const actors: unknown[] = []
@@ -3522,7 +3565,7 @@ describe('Host-local spawn (S2)', () => {
   })
   /** The six HOST_DRIVES names as no-ops, and the rest of HostChecks beside them so the type holds. */
   const noChecks = (): HostChecks => ({
-    startValidation: vi.fn(), startReview: vi.fn(), startRepair: vi.fn(),
+    startValidation: vi.fn(), startReview: vi.fn(), startRepair: vi.fn(), startExternalWork: vi.fn(),
     repairTargetFor: vi.fn(() => null), repairOnce: vi.fn(async () => ({ ok: true as const })), lang: vi.fn(async () => 'en' as const),
     stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), dispose: vi.fn(), checking: vi.fn(() => false), resumeSweep: vi.fn(), langNow: vi.fn(() => 'en' as const),
     accounts: vi.fn(async () => []), loginStatus: vi.fn(async () => false), settleHandedOff: vi.fn(async () => {})
@@ -5003,6 +5046,68 @@ describe('a Run’s end at the commit points', () => {
     const bare = orchOver({ now: () => LATER })
     expect((await bare.call({ cmd: 'state-put', args: { state: finished }, sessionId: '', from: app })).status).toBe(200)
     expect(bare.state().runs[0].endedAt).toBe(NOW)
+  })
+
+  // Phase 3 Part 1b: finding states move at the same commit points, and the app's mirror cannot take them away
+  it('a worker_done commit moves a person’s asked finding to resolved-pending-verification, and a state-put cannot take it away', async () => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!job.ok) throw new Error(job.error)
+    const run = startJobRun(job.state, job.value.id, NOW)
+    if (!run.ok) throw new Error(run.error)
+    const task = createTask(run.state, { runId: run.value.id, title: 't', spec: 's', deps: [] }, NOW)
+    if (!task.ok) throw new Error(task.error)
+    const ref = `check:${task.value.id}:aaaaaaaaaaaa`
+    const dsp = openDispatch(
+      task.state,
+      { taskId: task.value.id, provider: 'codex', accountId: 'accA', sessionId: 'ses_w', cwd: 'D:/p', specPath: 'D:/p/s.md', repair: 'check-failure', askedFindings: [{ ref, text: 'error a.ts:1 Lint: x' }] },
+      NOW
+    )
+    if (!dsp.ok) throw new Error(dsp.error)
+    const asked: FindingRecord = { kind: 'check', source: 'c1', state: 'repair-requested', history: [{ at: NOW, by: 'person', from: null, to: 'repair-requested' }] }
+    const seeded: OrchState = { ...dsp.state, tasks: dsp.state.tasks.map((t) => ({ ...t, findingStates: { [ref]: asked } })) }
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(seeded), 'utf8')
+    const orch = orchOver({ now: () => LATER, aliveSessionIds: () => new Set(['ses_w']) })
+    const send = { cmd: 'send', args: { type: 'worker_done', taskId: task.value.id, dispatchId: dsp.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, sessionId: 'ses_w' }
+    expect((await orch.call(send)).status).toBe(200)
+    const after = orch.state().tasks[0].findingStates?.[ref]
+    expect(after?.state).toBe('resolved-pending-verification')
+    expect(after?.history.at(-1)).toMatchObject({ at: LATER, by: 'astera', from: 'repair-requested', to: 'resolved-pending-verification' })
+    // The app's mirror without the records: the Host keeps its own
+    const got = await stateNow(orch)
+    const mirror: OrchState = { ...got.state, tasks: got.state.tasks.map(({ findingStates: _unheard, ...t }) => ({ ...t, title: 'renamed' })) }
+    expect((await orch.call({ cmd: 'state-put', args: { state: mirror, version: got.version }, sessionId: '', from: app })).status).toBe(200)
+    expect(orch.state().tasks[0].title).toBe('renamed')
+    expect(orch.state().tasks[0].findingStates?.[ref]).toEqual(after)
+  })
+
+  // The app sends a person's dismissal as the Host command (main routes it), since a put's records are not taken
+  it('keeps an app’s dismissal sent as a command, and a state-put cannot take it away or forge one', async () => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!job.ok) throw new Error(job.error)
+    const run = startJobRun(job.state, job.value.id, NOW)
+    if (!run.ok) throw new Error(run.error)
+    const task = createTask(run.state, { runId: run.value.id, title: 't', spec: 's', deps: [] }, NOW)
+    if (!task.ok) throw new Error(task.error)
+    const id = task.value.id
+    const withCheck: OrchState = {
+      ...task.state,
+      tasks: task.state.tasks.map((t) => ({ ...t, checks: [{ configId: 'c1', name: 'Lint', status: 'failed', endedAt: NOW, diagnostics: [{ file: 'a.ts', line: 1, message: 'x' }] }] }))
+    }
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(withCheck), 'utf8')
+    const orch = orchOver({ now: () => LATER })
+    const listed = (await orch.call({ cmd: 'tasks-findings', args: { task: id }, sessionId: '', from: app })).body as { findings: { ref: string }[] }
+    const ref = listed.findings[0].ref
+    expect((await orch.call({ cmd: 'tasks-dismiss', args: { task: id, finding: [ref], note: 'known' }, sessionId: '', from: app })).status).toBe(200)
+    expect(orch.state().tasks[0].findingStates?.[ref]).toMatchObject({ state: 'dismissed', note: 'known' })
+    const got = await stateNow(orch)
+    const mirror: OrchState = { ...got.state, tasks: got.state.tasks.map(({ findingStates: _unheard, ...t }) => t) }
+    expect((await orch.call({ cmd: 'state-put', args: { state: mirror, version: got.version }, sessionId: '', from: app })).status).toBe(200)
+    expect(orch.state().tasks[0].findingStates?.[ref]?.state).toBe('dismissed')
+    // A put that carries a record of its own changes nothing
+    const again = await stateNow(orch)
+    const forged: OrchState = { ...again.state, tasks: again.state.tasks.map((t) => ({ ...t, findingStates: {} })) }
+    expect((await orch.call({ cmd: 'state-put', args: { state: forged, version: again.version }, sessionId: '', from: app })).status).toBe(200)
+    expect(orch.state().tasks[0].findingStates?.[ref]?.state).toBe('dismissed')
   })
 })
 

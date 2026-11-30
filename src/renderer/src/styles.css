@@ -294,10 +294,16 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
 .workbench { display: flex; flex: 1; min-height: 0; }
 
 /* ---------- title bar ---------- */
+/* Three columns: the brand, the palette's door in the middle (.tb-search), and the run widget, update notice and window
+   buttons at the right end (.tb-end). The two sides share what is left equally, so the box sits in the window's middle
+   while both fit; the right end never goes below what it needs, and the box gets its width before the brand does
+   (minmax(0, auto) is filled before the fr columns grow), so on a narrow window the brand gives way first, then the box.
+   Each child names its column: the first-run screens draw no box, and the right end must not slide into the middle. */
 .titlebar {
   height: 34px;
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
   align-items: center;
   background: var(--rail);
   border-bottom: 1px solid var(--line);
@@ -308,10 +314,40 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
    margins ≈ 78px. Paired with trafficLightPosition x=12 in main/index.ts — change only one and
    they overlap or float. */
 .titlebar--mac .tb-brand { padding-left: 78px; }
-/* flex:1 로 남는 폭을 브랜드가 먹는다 — 그래야 뒤따르는 것들(실행 위젯, 업데이트 알림, 창 버튼)이
-   오른쪽에 차례로 붙는다. 그 요소들이 각자 갖고 있는 margin-left:auto 는 남는 폭이 없어져 0이 되므로
-   서로 밀어내지 않는다. min-width:0 은 창이 좁아질 때 이름이 아니라 브랜드 칸이 먼저 줄게 한다 */
-.tb-brand { display: flex; align-items: center; gap: 8px; padding-left: 10px; flex: 1; min-width: 0; }
+/* min-width:0 은 창이 좁아질 때 브랜드 칸이 먼저 줄게 하고, overflow:hidden 은 줄어든 칸 밖으로 로고와
+   이름이 가운데 검색창 위에 겹쳐 그려지지 않게 한다 */
+.tb-brand { grid-column: 1; display: flex; align-items: center; gap: 8px; padding-left: 10px; min-width: 0; overflow: hidden; }
+/* The right end: what follows packs against the window's edge, the run widget beside the update notice and the window
+   buttons as before. Their own margin-left:auto would split this group's spare width between them, so it is 0 here */
+.tb-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
+.tb-end > .tb-controls, .tb-end > .tb-update, .tb-end > .tb-update-btn { margin-left: 0; }
+/* The palette's door (components/TitlebarSearch.tsx), drawn as a search field one step lighter than the title bar, as
+   the run widget is, and no-drag for the same reason as .tb-run or a press would move the window. Its width follows the
+   window up to a field's; on a narrow one the label gives way to its ellipsis before the key does */
+.tb-search {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: clamp(180px, 30vw, 380px);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 6px 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.tb-search:hover { background: var(--elevated); color: var(--text); }
+.tb-search:focus-visible { outline: none; border-color: var(--accent); }
+.tb-search svg { flex: none; }
+.tb-search-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.tb-search-chord { flex: none; font-family: inherit; font-size: 11px; line-height: 1.4; color: var(--text-dim); background: var(--elevated); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 5px; white-space: nowrap; }
 .tb-logo {
   width: 20px;
   height: 20px;
@@ -410,7 +446,7 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
 .rail-settings { margin-bottom: 10px; }
 
 /* ---------- sidebar / main ---------- */
-.sidebar { width: 280px; flex: none; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
+.sidebar { width: 280px; max-width: calc(100vw - 360px); flex: none; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
 .resizer { width: 5px; flex: none; cursor: col-resize; background: transparent; }
 .resizer:hover, .resizer:active { background: var(--accent); }
 body.resizing { cursor: col-resize; user-select: none; }
@@ -1174,7 +1210,7 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .settings-history { display: flex; flex-direction: column; gap: 8px; }
 /* ---------- 모양 탭: 테마 카드 ---------- */
 .settings-theme { display: flex; flex-direction: column; gap: 8px; }
-.theme-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 /* 카드는 자기 테마의 값으로 그린다(인라인 스타일) — 앱 토큰을 쓰면 일곱 장이 전부 같아 보인다.
    그래서 여기서는 색을 정하지 않고 배치만 정한다. */
 .theme-card { display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
@@ -1184,6 +1220,7 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .theme-card-bars { display: flex; width: 100%; height: 18px; border-radius: inherit; overflow: hidden; }
 .theme-card-bars i { flex: 1; }
 .theme-card-name { font-weight: 600; }
+.theme-card-by { font-size: 11px; }
 /* ---------- 일반·에이전트·How It Works 탭: 기능 묶음 ---------- */
 /* 토글마다 설명이 붙는 탭들의 배치다. .settings-content 의 18px gap 은 '제목과 그 설명 사이'와
    '기능과 기능 사이'에 똑같이 들어가 전부 한 덩어리로 읽혔다. 그 둘을 가른다: .settings-group 이
@@ -1319,6 +1356,10 @@ input.settings-reviewer-line { color: var(--text); }
 .plugin-status.is-running { color: var(--ok); background: var(--ok-bg); }
 .plugin-status.is-starting { color: var(--info); background: var(--info-bg); }
 .plugin-status.is-failed, .plugin-status.is-incompatible { color: var(--danger); background: var(--danger-bg); }
+.plugin-status.is-ready { color: var(--ok); background: var(--ok-bg); }
+/* The plugin's trust level (ADR-008): trusted code runs with the person's rights, restricted UI only shows pages */
+.plugin-trust { flex-shrink: 0; font-size: 11px; padding: 1px 6px; border-radius: var(--radius-sm); border: 1px solid var(--line); color: var(--text-dim); }
+.plugin-trust.is-trusted { color: var(--warn); }
 .plugin-facts { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12.5px; }
 .plugin-facts > span:last-child { color: var(--text); overflow-wrap: anywhere; }
 /* Settings › Extensions: one scrolling list per kind, rows collapsed to their name until opened */
@@ -2173,6 +2214,131 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .rtp-item { flex: none; display: flex; align-items: center; gap: 7px; width: 100%; box-sizing: border-box; white-space: nowrap; text-align: left; background: transparent; border: 0; border-radius: var(--radius); padding: 4px 8px; font-size: 12px; color: var(--text); cursor: pointer; }
 .rtp-item .fi { flex: none; }
 .rtp-item:hover { background: var(--elevated); }
+
+/* Command palette (CommandPalette.tsx): a modal near the top of the window, like every editor's. The box keeps focus;
+   the selected row is marked here, not by DOM focus. A blocked row stays listed, dimmed, with its reason. */
+.palette-backdrop { align-items: flex-start; padding-top: 12vh; }
+.palette { width: 560px; max-width: calc(100vw - 32px); max-height: 60vh; box-sizing: border-box; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: 6px; }
+.palette-input { flex: none; width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 7px 9px; font-size: 13px; margin-bottom: 4px; }
+.palette-input:focus { outline: none; border-color: var(--accent); }
+.palette-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; }
+.palette-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius); font-size: 12.5px; color: var(--text); cursor: pointer; }
+.palette-row.selected { background: var(--elevated); }
+.palette-row.blocked .palette-title { color: var(--text-dim); }
+.palette-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-reason { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-faint); }
+.palette-chord { flex: none; font-family: inherit; font-size: 11px; line-height: 1.4; color: var(--text-dim); background: var(--elevated); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: var(--radius-sm); padding: 0 5px; white-space: nowrap; }
+.palette-row.selected .palette-chord { background: var(--panel); }
+/* A file row (Quick Open): the name keeps its width and the folder after it takes what is left, dimmed */
+.palette-row.file .palette-title { flex: none; max-width: 60%; }
+.palette-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-faint); }
+/* A plugin command's plugin: dimmed after its title, kept whole, the title giving way first */
+.palette-source { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-faint); }
+/* A line of text (text search): the code takes the row in the code face, spaces as written, with its file and line number
+   after it, dimmed and never wider than two fifths. The matches are marked in the accent, faint enough to read through. */
+.palette-row.text .palette-title { font-family: var(--mono); font-size: 12px; white-space: pre; tab-size: 4; }
+.palette-row.text .palette-detail { flex: none; max-width: 40%; }
+.palette-mark { background: color-mix(in srgb, var(--accent) 32%, transparent); color: inherit; border-radius: 2px; }
+/* Context on its way to an agent (ContextPreview.tsx): where it is from, the session, and the exact text that will be
+   pasted, in the code face and scrolled rather than stretched, then what was masked or cut and any warning. */
+.modal.context-preview { width: 640px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 8px; }
+.context-preview-source { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-preview-text { margin: 0; max-height: 40vh; overflow: auto; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 8px 10px; font-family: var(--mono); font-size: 11.5px; white-space: pre; tab-size: 4; }
+.modal-hint.warn { color: var(--warn, var(--git-modified)); }
+/* The Problems tab (ProblemsPanel.tsx): toggles with counts, a filter and a sort on one bar, the list below scrolling on
+   its own. A row reads severity, message, place, source; a stale one is dimmed with its mark. */
+.problems-body { flex-direction: column; min-height: 0; }
+/* The Tests tab (Phase 3 Part 2) */
+.tests-body { flex-direction: column; min-height: 0; }
+.tests-panel { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px; font-size: 12px; }
+.tests-list, .tests-tree { list-style: none; margin: 0; padding: 0; }
+.tests-config { border-bottom: 1px solid var(--border); padding: 4px 0; }
+.tests-config-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tests-config-toggle { display: inline-flex; align-items: center; gap: 4px; background: none; border: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+.tests-counts, .tests-time { color: var(--text-dim); white-space: nowrap; }
+.tests-note { margin: 2px 0 0 18px; color: var(--text-dim); }
+.tests-note.warn { color: var(--warn); }
+.tests-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
+.tests-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tests-name.link { background: none; border: none; color: var(--text); font: inherit; cursor: pointer; padding: 0; text-align: left; }
+.tests-name.link:hover { text-decoration: underline; }
+.tests-open { margin-left: auto; }
+.tests-failure { margin: 2px 0 4px 20px; padding: 6px 8px; background: var(--elevated); border-radius: var(--radius-sm); white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto; }
+.test-icon { flex: none; }
+/* Settings > language servers (Phase 3 Part 3) */
+.lsp-server { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.lsp-server-root { display: flex; flex-direction: column; gap: 2px; margin-left: 16px; }
+.lsp-root { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.lsp-log { margin: 2px 0 4px; padding: 6px 8px; background: var(--elevated); border-radius: var(--radius-sm); white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto; }
+.test-icon.passed { color: var(--ok); }
+.test-icon.failed { color: var(--danger); }
+.test-icon.skipped { color: var(--text-dim); }
+.problems-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; font-size: 12px; }
+.problems-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line-soft); }
+.problems-toggle { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; font-size: 11.5px; opacity: 0.55; white-space: nowrap; }
+.problems-toggle.on { opacity: 1; }
+.problems-filter { flex: 1; min-width: 120px; max-width: 320px; background: var(--bg); color: var(--text); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 2px 8px; font-size: 12px; }
+.problems-sort { width: 120px; }
+/* Phase 3 Part 1: what the bar does with the chosen rows */
+/* A narrow panel wraps the bar to a second line rather than folding a button's words */
+.problems-action { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; font-size: 11.5px; white-space: nowrap; }
+.problems-action:disabled { opacity: 0.45; cursor: default; }
+.problem-choose { flex: none; margin: 0; }
+.problems-scope { flex: none; margin: 0; padding: 2px 10px; font-size: 11px; color: var(--text-faint); }
+.problems-note { margin: 0; padding: 10px; color: var(--text-faint); }
+.problems-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0 4px 4px; }
+.problem-row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: var(--radius-sm); }
+.problem-row.openable { cursor: pointer; }
+.problem-row.openable:hover { background: var(--elevated); }
+.problem-row.stale .problem-message { color: var(--text-dim); }
+.problem-icon { flex: none; }
+.problem-icon.error { color: var(--danger); }
+.problem-icon.warning { color: var(--warn); }
+.problem-icon.info { color: var(--accent); }
+.problem-message { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.problem-where { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11.5px; color: var(--text-dim); }
+.problem-source { flex: none; font-size: 11px; color: var(--text-faint); }
+.problem-where.unresolved { font-style: italic; color: var(--text-faint); }
+.bottom-tab-badge.quiet { background: var(--elevated); color: var(--warn); }
+.problem-row.openable:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.layout-presets { width: 440px; max-width: calc(100vw - 32px); }
+.layout-presets-name-row { display: flex; gap: 8px; }
+.layout-presets-name-row input { flex: 1; min-width: 0; }
+.layout-preset-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow-y: auto; }
+.layout-preset-list li { display: flex; align-items: center; gap: 8px; }
+.layout-preset-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.held-tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; background: var(--bg); color: var(--text-dim); text-align: center; }
+.held-tab-note { margin: 0; font-size: 12px; }
+.held-tab-name { margin: 0; font-size: 13px; color: var(--text); word-break: break-all; max-width: 100%; }
+/* A plugin's panel (Phase 2 step 3): its guest fills the slot; while it opens, or when it cannot be shown, a note in the held tab's place */
+.plugin-view { flex: 1; min-width: 0; height: 100%; }
+/* A plugin's sidebar view (Phase 2 remaining): its title over the same guest a panel tab draws */
+.sidebar-plugin { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sidebar-plugin-head { flex: none; padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--line-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-plugin > .plugin-view, .sidebar-plugin > .plugin-panel-note { flex: 1; min-height: 0; height: auto; }
+.plugin-panel-note { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; background: var(--bg); color: var(--text-dim); text-align: center; font-size: 12px; }
+.plugin-panel-note p { margin: 0; max-width: 480px; }
+.problem-stale { flex: none; font-size: 10.5px; color: var(--warn); border: 1px solid currentColor; border-radius: var(--radius-sm); padding: 0 4px; }
+/* Where a finding a person acted on stands (Phase 3 Part 1b): a chip that opens its changes under the row */
+.problem-finding { flex: none; font: inherit; font-size: 10.5px; color: var(--accent); background: none; border: 1px solid currentColor; border-radius: var(--radius-sm); padding: 0 4px; cursor: pointer; white-space: nowrap; }
+.problem-finding.verified { color: var(--ok); }
+.problem-finding.open { color: var(--warn); }
+.problem-finding.dismissed { color: var(--text-dim); }
+.problem-finding:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.problem-row.dismissed { opacity: 0.55; }
+.problem-history-row { list-style: none; }
+.problem-history { margin: 0 0 4px 32px; padding: 0; list-style: none; font-size: 11px; color: var(--text-dim); }
+.problem-history li { padding: 1px 0; }
+.problem-history-note { margin-left: 8px; color: var(--text); }
+.problem-history-revision { margin-left: 8px; color: var(--text-dim); font-family: var(--font-mono, monospace); }
+/* Quick Open's search scope under the box: the project's folder name, and a note when a large one is cut */
+.palette-scope { flex: none; padding: 0 9px 4px; font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-empty { padding: 10px 8px; font-size: 12px; color: var(--text-faint); }
+/* The other two lists, offered while the box is empty on files (components/PaletteHints.tsx), with their keys */
+.palette-hints { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 6px; }
+.palette-hint { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 2px 6px 2px 8px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.palette-hint:hover { background: var(--elevated); color: var(--text); }
+.palette-hint-prefix { font-family: var(--mono); color: var(--accent); }
 /* RunConfigForm's "add optional field" menu — same shape as .rtp-menu but a flat list, so it gets its
    own (short) rule set rather than sharing .rtp-menu's grouped layout. */
 .rcm-add-option { position: relative; align-self: flex-start; }
@@ -2354,6 +2520,14 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 }
 .statusbar .status-host-outdated:hover { background: var(--warn-bg); }
 .statusbar .status-host-outdated:disabled { cursor: default; opacity: 0.6; }
+/* A plugin's status item (Phase 2 remaining): plain text in the bar's own ink, a button only by its hover */
+.statusbar .status-plugin {
+  flex: none; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 6px; font: inherit; line-height: 1.4; color: inherit; background: none; border: 0;
+  border-radius: var(--radius-sm); cursor: pointer;
+}
+.statusbar .status-plugin:hover { background: rgba(255, 255, 255, 0.08); }
+.statusbar .status-plugin:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 /* The Host runtime being put in place (stage 3 task 2). Plain text and the shared spinner while it
    works — nothing is wrong, it is only slow — and the same amber outline as the notices above if it
    failed, because that is the same kind of fact: worth a look, not broken. */
@@ -2708,6 +2882,12 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .changed-file-from { margin-left: 6px; color: var(--text-dim); }
 .changed-file-counts { flex: 0 0 auto; color: var(--text-dim); font-family: var(--font-mono, monospace); }
 .changed-file-diff { margin: 4px 0 8px; }
+/* Phase 3 Part 4: one attempt's range, the range read, and who changed each file */
+.changed-files-scope { margin: 4px 0; max-width: 360px; }
+.changed-files-ranges { display: flex; flex-wrap: wrap; gap: 10px; font-family: var(--font-mono, monospace); }
+.changed-file-attr { flex: 0 0 auto; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line-soft); font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.changed-file-attr.is-agent { color: var(--accent); border-color: var(--accent); }
+.changed-file-attr.is-mixed { color: var(--warn, #d29922); border-color: var(--warn, #d29922); }
 .changed-files-reported-head { margin: 6px 0 0; font-size: 12px; color: var(--text-dim); }
 .changed-files-reported { margin: 0; padding-left: 18px; font-size: 12px; font-family: var(--font-mono, monospace); color: var(--text); }
 .diff-view { max-height: 360px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--bg); }
@@ -2717,6 +2897,22 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .diff-add { background: rgba(63, 185, 80, 0.15); }
 .diff-del { background: rgba(248, 81, 73, 0.15); }
 .diff-hunk td { color: var(--accent); background: var(--elevated); }
+/* A hunk header's repair draft (spec W4): small, at the row's end, in the sans face so it reads as a control, not code */
+/* Phase 3 Part 4: review findings under their line, and above the rows when found elsewhere */
+.diff-findings-above { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line-soft); }
+.diff-finding-row td { padding: 2px 6px 4px 48px; background: var(--elevated); }
+.diff-finding { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-family: var(--sans); font-size: 12px; color: var(--text); }
+.diff-finding.is-dismissed { opacity: 0.6; }
+.diff-finding-where { color: var(--text-dim); }
+.diff-finding-severity { padding: 0 5px; border-radius: 6px; border: 1px solid var(--line-soft); font-size: 11px; color: var(--text-dim); }
+.diff-finding-severity.is-critical, .diff-finding-severity.is-high { color: var(--danger); border-color: var(--danger); }
+.diff-finding-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.diff-finding-state { color: var(--text-dim); }
+.diff-finding-toggle, .diff-finding-fix { padding: 0 6px; font-size: 11px; line-height: 1.5; }
+.diff-finding-history { flex-basis: 100%; margin: 2px 0 0; padding-left: 18px; color: var(--text-dim); }
+.diff-finding-revision, .diff-finding-note { margin-left: 8px; }
+.diff-finding-revision { font-family: var(--font-mono, monospace); }
+.diff-draft { float: right; margin-left: 8px; padding: 0 6px; font-family: var(--sans); font-size: 11px; line-height: 1.5; white-space: nowrap; }
 .diff-meta td { color: var(--text-dim); }
 .detail-completion-checks, .detail-completion-issues, .detail-completion-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .detail-completion-checks > li, .detail-completion-issues > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
@@ -3312,7 +3508,7 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .md-preview .tok-invalid { color: #ffffff; background: #e06c75; }
 
 /* ---------- Run panel ---------- */
-.run-panel { flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--term-bg); height: var(--run-panel-h, 220px); min-height: 120px; }
+.run-panel { flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--term-bg); height: var(--run-panel-h, 220px); min-height: 120px; max-height: calc(100vh - 200px); }
 .run-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--run); flex: none; box-shadow: 0 0 0 2px rgba(63, 185, 80, .18); }
 .run-panel-actions { display: flex; gap: 2px; }
 .run-panel-btn { width: 22px; height: 22px; display: grid; place-items: center; background: transparent; border: 0; border-radius: var(--radius); color: var(--text-dim); font-size: 12px; padding: 0; cursor: pointer; }
@@ -3851,3 +4047,29 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .kube-forward-actions { text-align: right; white-space: nowrap; }
 .kube-forward-actions .icon-btn { display: inline-grid; width: 22px; height: 22px; }
 .kube-forward-slot { display: inline-block; width: 22px; height: 22px; vertical-align: middle; }
+
+/* The Plugin Inspector (Phase 2 remaining): facts in two columns, then short lists */
+.plugin-inspector { padding: 8px 12px 12px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+.plugin-inspector h4 { margin: 6px 0 0; font-size: 11px; font-weight: 600; color: var(--text-dim); text-transform: none; }
+.plugin-inspector ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+.plugin-inspector-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+.plugin-inspector-facts dt { color: var(--text-dim); }
+.plugin-inspector-facts dd { margin: 0; overflow-wrap: anywhere; }
+.plugin-inspector-dim { color: var(--text-faint); }
+.plugin-inspector .is-refused { color: var(--danger); }
+.plugin-inspector .is-warn { color: var(--warn); }
+.plugin-inspector-audit { max-height: 200px; overflow-y: auto; }
+
+/* Settings, Plugins: Safe Mode and the catalog (Phase 4) */
+.settings-subhead { margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: var(--text); }
+.plugin-catalog { display: flex; flex-direction: column; gap: 8px; }
+.plugin-catalog-head, .plugin-catalog-filter, .plugin-catalog-source { gap: 8px; flex-wrap: wrap; }
+.plugin-catalog-from { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.plugin-catalog-filter .settings-gen-input, .plugin-catalog-source .settings-gen-input { flex: 1; min-width: 160px; }
+.plugin-catalog-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12px; }
+.plugin-catalog-card > button { align-self: flex-start; margin-top: 4px; }
+.plugin-catalog-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.plugin-catalog-facts { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-dim); }
+.plugin-catalog-desc, .plugin-catalog-perms, .plugin-catalog-notes, .plugin-catalog-link { margin: 0; overflow-wrap: anywhere; }
+.plugin-catalog-notes { color: var(--text-dim); white-space: pre-wrap; }
+.plugin-catalog-link { color: var(--text-faint); }

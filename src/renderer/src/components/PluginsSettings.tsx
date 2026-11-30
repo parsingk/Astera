@@ -5,8 +5,12 @@ import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal, confirmModalWithChoices } from '../lib/confirm'
 import { Select } from './Select'
-import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, statusLabel } from './pluginsText'
+import { PluginInspector } from './PluginInspector'
+import { PluginCatalog } from './PluginCatalog'
+import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
+import { useFocusBack } from '../lib/focusBack'
+import { restoreTarget } from '../lib/dialogFocus'
 
 type Plugin = Record<string, unknown>
 type Shown = { fields: SettingField[]; values: Record<string, unknown>; secrets: Record<string, unknown> }
@@ -40,6 +44,8 @@ const without = <V,>(o: Record<string, V>, key: string): Record<string, V> => {
 export function PluginsSettings(): React.JSX.Element {
   const { t } = useI18n()
   const [plugins, setPlugins] = useState<Plugin[] | null>(null)
+  /** Safe Mode, as the Host's list says (Phase 4). */
+  const [safeMode, setSafeMode] = useState(false)
   /** Why the last list could not be read; the list before it stays (review focus 1). */
   const [listFailure, setListFailure] = useState<Failure | null>(null)
   /** The install button's state: a folder being read and shown, or the install itself. */
@@ -48,7 +54,25 @@ export function PluginsSettings(): React.JSX.Element {
   const [installingFrom, setInstallingFrom] = useState<'folder' | 'npm'>('folder')
   /** Plugins with a change in flight. */
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
-  const [open, setOpen] = useState<Record<string, 'settings' | 'logs'>>({})
+  /** The control an install or a change starts from gets the focus back when the tab is idle again: it is turned off
+   *  meanwhile, which leaves the focus on nothing (test matrix T17, a plugin installed by keys alone). A removal takes the
+   *  row it was pressed in, so the install button has it then. */
+  const installButton = useRef<HTMLButtonElement | null>(null)
+  const markFocus = useFocusBack(installing === 'idle' && busy.size === 0, () => installButton.current)
+  /** A plugin removed here takes its row, and the focus with it: the change is over before the list is read again, so
+   *  the removal's button had it back by then. The install button takes it when the plugin leaves the list and the
+   *  focus is left on nothing; a list that comes back shorter for another reason (a Host starting again, the CLI) moves
+   *  no focus. */
+  const removedHere = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const ids = new Set((plugins ?? []).map((p) => str(p.id)))
+    const gone = [...removedHere.current].filter((id) => !ids.has(id))
+    for (const id of gone) removedHere.current.delete(id)
+    if (gone.length > 0 && restoreTarget(installButton.current, document.activeElement, document.body)) installButton.current?.focus()
+  }, [plugins])
+  const [open, setOpen] = useState<Record<string, 'settings' | 'logs' | 'inspect'>>({})
+  /** Bumped each time a plugin's Inspector opens, so it reads the plugin afresh (Phase 2 remaining). */
+  const [inspectNonce, setInspectNonce] = useState(0)
   const [shown, setShown] = useState<Record<string, Shown>>({})
   /** What the person typed, by plugin: kept across the list's refreshes until it is saved (review focus 5). */
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
@@ -83,9 +107,10 @@ export function PluginsSettings(): React.JSX.Element {
     () =>
       createPluginsPoller({
         read: () => window.api.plugins.list().catch(failed),
-        onList: (listed) => {
+        onList: (listed, body) => {
           setListFailure(null)
           setPlugins(listed)
+          setSafeMode(body.safeMode === true)
           // A plugin removed from elsewhere (the CLI) takes its form, typing and log with it (M3).
           const ids = new Set(listed.map((p) => str(p.id)))
           setOpen((o) => keepOnly(o, ids))
@@ -115,6 +140,7 @@ export function PluginsSettings(): React.JSX.Element {
 
   /** Shows what `source` holds and asks, then installs it; says whether it was installed. */
   const install = async (source: PluginSource): Promise<boolean> => {
+    markFocus()
     setInstalling('reading')
     setInstallingFrom('path' in source ? 'folder' : 'npm')
     try {
@@ -134,7 +160,14 @@ export function PluginsSettings(): React.JSX.Element {
       setInstalling('installing')
       // What was shown is what the Host checks the copy against (design P6), and from npm the version it fetches.
       const r = await during(() =>
-        window.api.plugins.install({ ...source, grant: answer.checked, expect: { name: str(seen.body.name), version: str(seen.body.version) } }).catch(failed)
+        window.api.plugins
+          .install({
+            ...source,
+            grant: answer.checked,
+            // The trust level shown too, so a folder that changed it in between is refused (final review M7)
+            expect: { name: str(seen.body.name), version: str(seen.body.version), ...(str(seen.body.trust) !== '' ? { trust: str(seen.body.trust) } : {}) }
+          })
+          .catch(failed)
       )
       if (!r.ok) {
         toast.error(installFailureLine(r, t))
@@ -154,6 +187,7 @@ export function PluginsSettings(): React.JSX.Element {
   /** One change to one plugin at a time, then the list again. */
   const change = async (id: string, work: () => Promise<PluginsCallAnswer>, done?: (body: Record<string, unknown>) => void): Promise<void> => {
     if (busy.has(id)) return
+    markFocus()
     setBusy((s) => new Set(s).add(id))
     try {
       const r = await during(() => work().catch(failed))
@@ -181,6 +215,7 @@ export function PluginsSettings(): React.JSX.Element {
         if (typeof body.warning === 'string') toast.error(t('settings.plugins.remove.left', { name, warning: body.warning }))
         else toast.success(t('settings.plugins.remove.done', { name }))
         forget(id)
+        removedHere.current.add(id)
       }
     )
   }
@@ -198,9 +233,10 @@ export function PluginsSettings(): React.JSX.Element {
     if (!r.ok) return void toast.error(failureLine(r, t, { read: true }))
     setLogs((l) => ({ ...l, [id]: list(r.body.lines) }))
   }
-  const toggleOpen = (id: string, what: 'settings' | 'logs'): void => {
+  const toggleOpen = (id: string, what: 'settings' | 'logs' | 'inspect'): void => {
     if (open[id] === what) return setOpen((o) => without(o, id))
     setOpen((o) => ({ ...o, [id]: what }))
+    if (what === 'inspect') return setInspectNonce((n) => n + 1)
     void (what === 'settings' ? readShown(id) : readLogs(id))
   }
 
@@ -229,7 +265,7 @@ export function PluginsSettings(): React.JSX.Element {
       <p className="settings-hint">{t('settings.extensions.pluginsLink')}</p>
       <div className="remote-actions">
         {/* Nothing to install into with no Host, or one that runs no plugins (M5). */}
-        <button className="primary" disabled={installing !== 'idle' || installBlocked(listFailure?.code ?? null)} onClick={() => void installFolder()}>
+        <button ref={installButton} className="primary" disabled={installing !== 'idle' || installBlocked(listFailure?.code ?? null)} onClick={() => void installFolder()}>
           {installing === 'installing' && installingFrom === 'folder' ? t('settings.plugins.installing') : t('settings.plugins.installFolder')}
         </button>
       </div>
@@ -280,6 +316,7 @@ export function PluginsSettings(): React.JSX.Element {
               onStartAgain={() => void change(id, () => window.api.plugins.setEnabled(id, true))}
               onRemove={() => void remove(p)}
               onLogs={() => toggleOpen(id, 'logs')}
+              onInspect={() => toggleOpen(id, 'inspect')}
             />
             {open[id] === 'settings' && view && (
               <PluginSettingsForm
@@ -303,9 +340,33 @@ export function PluginsSettings(): React.JSX.Element {
               />
             )}
             {open[id] === 'logs' && <PluginLogs lines={logs[id] ?? null} onRefresh={() => void readLogs(id)} />}
+            {open[id] === 'inspect' && <PluginInspector id={id} nonce={inspectNonce} />}
           </div>
         )
       })}
+      {/* Phase 4: Safe Mode, and the catalog */}
+      <h3 className="settings-subhead">{t('settings.plugins.safeMode.title')}</h3>
+      {safeMode && <p className="settings-hint is-warning">{t('settings.plugins.safeMode.banner')}</p>}
+      <p className="settings-hint">{t('settings.plugins.safeMode.hint')}</p>
+      <div className="remote-actions">
+        <button
+          className="settings-gen-refresh"
+          disabled={installBlocked(listFailure?.code ?? null)}
+          onClick={() =>
+            void window.api.plugins
+              .safeMode(!safeMode)
+              .catch(failed)
+              .then((r) => {
+                if (!r.ok) toast.error(failureLine(r, t))
+                reload()
+              })
+          }
+        >
+          {safeMode ? t('settings.plugins.safeMode.turnOff') : t('settings.plugins.safeMode.turnOn')}
+        </button>
+      </div>
+      <h3 className="settings-subhead">{t('settings.plugins.catalog.title')}</h3>
+      <PluginCatalog installed={plugins} onChanged={reload} />
     </div>
   )
 }
@@ -318,7 +379,8 @@ export function PluginCard({
   onToggle,
   onStartAgain,
   onRemove,
-  onLogs
+  onLogs,
+  onInspect
 }: {
   plugin: Record<string, unknown>
   /** A change to it, or an install, is in flight: its buttons wait, Logs too, since a read would wait behind it. */
@@ -329,6 +391,8 @@ export function PluginCard({
   onStartAgain: () => void
   onRemove: () => void
   onLogs: () => void
+  /** Opens the Plugin Inspector (Phase 2 remaining); absent: no button. */
+  onInspect?: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const id = str(plugin.id)
@@ -341,12 +405,16 @@ export function PluginCard({
     <>
       <div className="plugin-head">
         <span className="plugin-name">{str(plugin.displayName) || id}</span>
+        <span className={`plugin-trust is-${trustClass(plugin.trust)}`}>{trustLabel(plugin.trust, t)}</span>
         <span className={`plugin-status is-${status}`}>{statusLabel(status, t)}</span>
       </div>
       <span className="settings-hint">
         {id} · {t('settings.plugins.version', { version: str(plugin.version) })}
       </span>
       {str(plugin.description) !== '' && <span className="settings-hint">{str(plugin.description)}</span>}
+      {/* Phase 4: where it came from, and a version the catalog revoked */}
+      {(plugin.source as { kind?: unknown } | undefined)?.kind === 'catalog' && <span className="settings-hint">{t('settings.plugins.fromCatalog')}</span>}
+      {typeof plugin.revoked === 'string' && <span className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: plugin.revoked })}</span>}
       {reason !== '' && <span className={`settings-hint${status === 'failed' || status === 'incompatible' ? ' is-warning' : ''}`}>{reasonLine(reason, t)}</span>}
       {capabilities.length > 0 && (
         <div className="plugin-facts">
@@ -382,6 +450,11 @@ export function PluginCard({
         <button className="settings-gen-refresh" disabled={busy} onClick={onLogs}>
           {t('settings.plugins.logs')}
         </button>
+        {onInspect && (
+          <button className="settings-gen-refresh" disabled={busy} onClick={onInspect}>
+            {t('settings.plugins.inspect')}
+          </button>
+        )}
         <button className="ghost danger" disabled={busy} onClick={onRemove}>
           {t('settings.plugins.remove')}
         </button>

@@ -82,7 +82,7 @@ const NUMERIC = new Set(['timeoutMs', 'limit'])
 const JSON_ARRAY = new Set(['deps'])
 /** Flags that may appear more than once and always arrive as an array. Everything else keeps the
  *  last value, which is what every existing caller expects. */
-const REPEATABLE = new Set(['check', 'set', 'unset'])
+const REPEATABLE = new Set(['check', 'set', 'unset', 'finding'])
 
 /** `astera browser <sub>`. Exported because cliUsage.ts prints usage for both of them, and a second
  *  copy of the list would drift from this one. */
@@ -123,7 +123,7 @@ export const NOUNS = {
   // `create-from-source` (plugin Phase 4 J21) is answered before handleCommand's switch, with the `sources` commands.
   jobs: ['list', 'get', 'wait', 'run', 'create', 'create-from-source'],
   runs: ['list', 'get', 'wait', 'follow', 'stop', 'resume', 'checks', 'reconverge'],
-  tasks: ['list', 'add', 'dispatch'],
+  tasks: ['list', 'add', 'dispatch', 'repair', 'findings', 'dismiss', 'undismiss'],
   questions: ['list', 'get', 'answer'],
   // `jobs create --coordinator-account` 와 `tasks add --account` 에 넣을 id 가 여기서 나온다.
   // 동사 없는 `accounts` 는 가이드가 가르치는 세션 명령 그대로다(BARE_NOUNS).
@@ -139,6 +139,9 @@ export const NOUNS = {
   // **Answered in the CLI process** (Agent Control Plane release 1 design §4.6): reads the profile's shared extension
   // registry and puts its skills, commands and agents into every account itself (cli/extensions.ts), no Host.
   ext: ['list', 'sync'],
+  // **Answered in the CLI process** (Phase 5 A1): what each kind of worker can do, from the provider contract
+  // (core/providers/capabilities.ts), no Host.
+  agents: ['capabilities'],
   // **Answered by the Host** (Agent Profiles design §6), like `sessions`: its `agent-profiles-*` commands, which the CLI
   // reaches through cli/agentProfiles.ts (a name resolved to the id first, MCP server names to their ids). Changes are
   // refused to an agent's shell, as `ext sync` and the extension changes are. `audit` is the findings (lifecycle design
@@ -181,7 +184,36 @@ export const NOUNS = {
   runtimes: ['add', 'list', 'remove', 'get', 'ping', 'expect'],
   // **Answered by the Host's plugin manager** (plugin runtime design P5): this machine's app and CLI install, list and
   // switch plugins. `install` asks the Host to inspect the folder first and needs --yes or --grant (cli/plugins.ts).
-  plugins: ['install', 'list', 'get', 'enable', 'disable', 'remove', 'logs', 'doctor', 'settings', 'configure'],
+  // `validate`, `init` and `pack` are the plugin author's, answered in the CLI process without a Host (cli/pluginDev.ts);
+  // `dev` installs as the folder changes, a Host call each time (cli/pluginDevWatch.ts); `test` runs it against a fake
+  // Host in this process (cli/pluginTest.ts).
+  plugins: [
+    'install',
+    'list',
+    'get',
+    'enable',
+    'disable',
+    'remove',
+    'logs',
+    'audit',
+    'doctor',
+    'settings',
+    'configure',
+    'validate',
+    'init',
+    'pack',
+    'dev',
+    'test',
+    // Phase 4: the signed catalog, Safe Mode, and the registry's author and maintainer tools
+    'catalog',
+    'catalog-configure',
+    'catalog-install',
+    'safe-mode',
+    'publish',
+    'registry-validate',
+    'registry-sign',
+    'registry-keygen'
+  ],
   // **The job sources** (plugin Phase 4 J21): GitHub issues and the job-source plugins, a page of a source's items, one
   // item read whole. Answered by the Host before handleCommand's switch (src/core/orchestration/commandSources.ts).
   sources: ['list', 'items', 'show']
@@ -192,7 +224,8 @@ export const NOUNS = {
  *  refused as before. cliUsage.ts prints it in the usage line, and cliUsage.test.ts holds the two to the same names. */
 export const OPERANDS: Readonly<Record<string, string>> = {
   'agent-profiles-audit-ignore': 'key',
-  'agent-profiles-audit-unignore': 'key'
+  'agent-profiles-audit-unignore': 'key',
+  'plugins-init': 'name'
 }
 
 /** The argument `cmd` takes as its one loose word, or undefined. Guarded like `verbsOf`: the name is whatever was typed. */

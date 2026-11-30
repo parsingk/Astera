@@ -12,6 +12,7 @@ import { git, gitVersionAtLeast, isCleanWorktree, listGitWorktrees, GIT_WRITE_TI
 const write = (cwd: string): { cwd: string; timeoutMs: number } => ({ cwd, timeoutMs: GIT_WRITE_TIMEOUT_MS })
 import type { WorktreeStore } from './registry'
 import { askUntilAnswered, defaultActionPresenceCheck, type PresenceCheck } from './presence'
+import { inTurn, turnKeyOf } from './turns'
 import { detachLinks, type DetachResult } from './detachLinks'
 
 /** What the index says about this worktree: the paths git tracks as symlinks (mode 120000), relative
@@ -206,15 +207,25 @@ export async function removeWorktree(args: {
   if (!info) throw new Error(`NOT_MANAGED: not a worktree created by this app (${args.id})`)
   const presence = args.presence ?? defaultActionPresenceCheck
 
-  const inUse = args.isPathInUse(info.path)
-  if (inUse) throw new Error(`IN_USE: ${inUse}`)
+  /** Throws IN_USE while a session has the folder open. Asked again after each wait for the repo's turn: a session
+   *  may have started there meanwhile. */
+  const stillFree = (): void => {
+    const inUse = args.isPathInUse(info.path)
+    if (inUse) throw new Error(`IN_USE: ${inUse}`)
+  }
+  stillFree()
   if (isDangerousRemovalPath(info.path, info.repoPath, os.homedir()))
     throw new Error(`DANGEROUS_PATH: ${info.path}`)
+  // git's reads of every worktree of the repo (list, remove, prune, branch -d) each wait for the repo's turn
+  // (turns.ts), so none meets an add's admin files half written; the folder work between them and the merge check's
+  // fetch do not hold it.
+  const turnKey = await turnKeyOf(info.repoPath)
+  const inRepoTurn = <T>(work: () => Promise<T>): Promise<T> => inTurn(turnKey, work)
 
   // Re-query the source of truth — when the repo itself is gone and the directory is gone too, just clean up
   let rows
   try {
-    rows = await listGitWorktrees(info.repoPath)
+    rows = await inRepoTurn(() => listGitWorktrees(info.repoPath))
   } catch {
     if ((await folderState(info.path, presence)) === 'missing') {
       await pruneEmptyRepoDir(info.path, args.registry.getRoot())
@@ -224,13 +235,14 @@ export async function removeWorktree(args: {
     throw new Error(`ORPHAN_UNPROVEN: cannot inspect the original repo (${info.repoPath})`)
   }
   const row = rows.find((r) => isSamePath(r.path, info.path))
+  stillFree()
 
   let branchDeleted = false
   let branchPreserved: { branch: string; head: string } | undefined
 
   if (!row) {
     // git has forgotten it
-    await git(['worktree', 'prune'], write(info.repoPath))
+    await inRepoTurn(() => git(['worktree', 'prune'], write(info.repoPath)))
     if ((await folderState(info.path, presence)) === 'present') {
       if (!(await isProvenOrphanDir(info.path, info.repoPath))) {
         // Without proof there is no telling our worktree from an unrelated directory — but an empty one
@@ -276,21 +288,26 @@ export async function removeWorktree(args: {
     const removeArgs = args.force
       ? ['worktree', 'remove', '--force', info.path]
       : ['worktree', 'remove', info.path]
-    let rm = await removeGit(removeArgs, write(info.repoPath))
+    const gitRemove = (): ReturnType<typeof git> =>
+      inRepoTurn(async () => {
+        stillFree()
+        return removeGit(removeArgs, write(info.repoPath))
+      })
+    let rm = await gitRemove()
     // Files the sandbox's user wrote can be read-only to this one (Windows only), which fails the
     // removal with a permission error part-way. Clearing the attribute and trying once more is
     // enough; a second failure is reported as it is.
     if (!rm.ok && isPermissionFailure(`${rm.stderr}\n${rm.stdout}`) && (await clear(info.path)) > 0)
-      rm = await removeGit(removeArgs, write(info.repoPath))
+      rm = await gitRemove()
     if (!rm.ok) throw new Error(`GIT_REMOVE_FAILED: ${rm.stderr || rm.stdout}`)
-    await git(['worktree', 'prune'], write(info.repoPath))
+    await inRepoTurn(() => git(['worktree', 'prune'], write(info.repoPath)))
   }
 
   // Branch deletion: -d → squash detection → -D; on failure the branch is preserved
-  const del = await git(['branch', '-d', '--', info.branch], write(info.repoPath))
+  const del = await inRepoTurn(() => git(['branch', '-d', '--', info.branch], write(info.repoPath)))
   if (del.ok) branchDeleted = true
   else if (await isBranchMerged(info.repoPath, info.branch)) {
-    branchDeleted = (await git(['branch', '-D', '--', info.branch], write(info.repoPath))).ok
+    branchDeleted = (await inRepoTurn(() => git(['branch', '-D', '--', info.branch], write(info.repoPath)))).ok
   }
   if (!branchDeleted) {
     const head = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${info.branch}`], {

@@ -112,6 +112,75 @@ export interface ReviewIssue {
 
 /** 왜 이 Dispatch 가 열렸는가 — check 가 실패했거나 검토가 blocking 이슈를 냈다 */
 export type RepairReason = 'check-failure' | 'review-failure'
+
+/** A finding a person chose for a repair (Phase 3 Part 1): its reference (core/problems/findingRef.ts) and what it says,
+ *  as one line; bounded by taskRepair.ts capAsked. */
+export interface AskedFinding {
+  ref: string
+  text: string
+}
+/** Where a finding a person acted on stands (Phase 3 Part 1b, design §5 Part 1 item 5). A person's repair asks it
+ *  (`repair-requested`), the repair ending well waits on the next round (`resolved-pending-verification`), a round that
+ *  ran over it without it proves it gone (`verified`, never a person's), one that still has it opens it again (`open`).
+ *  `dismissed` is a person's, with a note, and no round moves it. Whether its file changed since is the row's `stale`,
+ *  a separate flag. */
+export type FindingState = 'open' | 'repair-requested' | 'resolved-pending-verification' | 'verified' | 'dismissed'
+/** One change of a finding's state: when, who (a person's act, or `astera` for a change a round or an attempt's end
+ *  made), from what (null for the first), to what, the attempt's head then, and a dismissal's note. */
+export interface FindingChange {
+  at: string
+  by: ActorGroup
+  from: FindingState | null
+  to: FindingState
+  revision?: string
+  note?: string
+}
+/** A finding a person acted on, by its reference (core/problems/findingRef.ts) on its Task. `source` is a check's
+ *  configuration, the round that can prove it gone; `note` the current dismissal's. */
+export interface FindingRecord {
+  kind: 'check' | 'review'
+  source?: string
+  state: FindingState
+  note?: string
+  history: FindingChange[]
+}
+/** Where a review finding was made (Phase 3 Part 4): the diff shows it on its line only when the diff is of this head and
+ *  the hunk holding its line has this fingerprint; once a later attempt of its Task records another head, it is stale by
+ *  revision. */
+export interface FindingAnchor {
+  /** The review attempt it came from. */
+  review: string
+  /** The issue that made it (ReviewIssue.id, new every round): a finding is anchored again only when a new round reissued
+   *  it (final review I2). */
+  issue: string
+  /** The head the review began at: that attempt's recorded git.base. */
+  head: string
+  /** As the issue named it. */
+  file: string
+  line?: number
+  /** core/git/hunks.ts DiffHunk.fingerprint of the hunk holding `line` in the Task's base..head; absent when no
+   *  committed hunk holds it. */
+  hunk?: string
+  at: string
+}
+/** The anchors a Task keeps, the newest. */
+export const TASK_FINDING_ANCHORS_MAX = 100
+
+/** The newest changes a finding keeps, the records a Task keeps (verified ones go first), and a note's length. */
+export const FINDING_HISTORY_MAX = 20
+export const TASK_FINDING_STATES_MAX = 100
+export const FINDING_NOTE_MAX = 300
+/** Why a Task does not take a person's repair (taskRepair.ts repairEligibility): `tasks-repair` answers 409 with it as
+ *  `reason`, the CLI carries it in `details.reason`, and the app says each in a sentence of its own. */
+export type RepairRefusal =
+  | 'unknown-task'
+  | 'busy'
+  | 'run-ended'
+  | 'dependents-started'
+  | 'folder-gone'
+  | 'folder-in-use'
+  | 'blocked-by-gate'
+  | 'not-repairable'
 /** 앱이 특별히 다루는 Gate. exhausted 의 해소는 retry-once / mark-failed 로 갈라지고(server.ts 의
  *  gate-resolve), blocked 는 보통 Gate 처럼 풀린다 — 질문이 왜 막혔는지 말한다 */
 export type GateKind = 'convergence-exhausted' | 'convergence-blocked' | 'check-unavailable' | GitHubGateKind
@@ -428,6 +497,9 @@ export interface Task {
    *  그대로 실패해 Gate 를 열고, 첫 계정을 쓸 수 있으면 **뒤 계정** 중 못 쓰는 것만 순서를 지키며
    *  제자리에서 빠진다. */
   accountIds?: string[]
+  /** Phase 5 A1: the external agent (an ACP agent registered in Settings, Agents, `ext_<8 hex>`) that works this Task
+   *  instead of accounts. A Task names one or the other; it is placed by the dispatch loop like any Task. */
+  externalAgentId?: string
   /** The agent profile this Task's workers run as (Agent Profiles design §6), its real id. When the Task was made from
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each
    *  spawn, and one deleted since falls back to implicit there. */
@@ -455,6 +527,13 @@ export interface Task {
   lastFailure?: string
   /** 마지막 검토의 이슈 전부, blocking 여부 포함 */
   reviewIssues?: ReviewIssue[]
+  /** 사람이 손댄 발견(수리 요청·무시)의 상태와 기록, 발견 참조별(Phase 3 Part 1b). 자동 변화는 Host 커밋 스탬프
+   *  (core/problems/findingStates.ts stampFindings) 가 만든다. 앱이 몰아가는 장부라 공개 DTO 에는 없다(TASK_HIDDEN) */
+  findingStates?: Record<string, FindingRecord>
+  /** Where each review finding was made (Phase 3 Part 4), by finding reference: the head its review began at and the
+   *  hunk holding its line. Recorded by the Host alone (`tasks-anchors-record`, host/findingAnchors.ts); kept back from
+   *  the public DTO (TASK_HIDDEN). */
+  findingAnchors?: Record<string, FindingAnchor>
   /** The last review that gave a verdict ran with Claude Code's file-tool protection only (Task K fix round 1): its work was
    *  sandboxed, and Claude Code on Windows without its shell route into Codex's sandbox has none, so its reviewer started
    *  with the deny rules only (E2), its shell unrestricted. Shown beside the review, as a check's `outsideSandbox` is. */
@@ -625,6 +704,9 @@ export interface Dispatch {
    *  is `acp:<8 hex>`, `provider` is the implementer's and `accountId` is `''`, and nothing shows them. Absent for
    *  every other Dispatch. */
   externalReviewer?: { id: string; name: string }
+  /** Phase 5 A1: the external agent working this Dispatch's Task over ACP (its session id starts `acp:`, its account is
+   *  empty, its provider a placeholder). Its name is filled when the run reads the registry. */
+  externalAgent?: { id: string; name: string }
   /** 이 Dispatch 가 구현이 아니라 수리인가, 그리고 왜. review 와 배타적이다. 직전 시도는 retryOf 가
    *  가리킨다 — attempt = Dispatch 라는 기존 모델 그대로다(설계 D4) */
   repair?: RepairReason
@@ -636,6 +718,9 @@ export interface Dispatch {
    *  적을 수 있어(`LostAttempt.grantedExtra`), "사람이 허락했다" 는 문구가 재시작을 거쳐도 참으로
    *  남는다. */
   grantedExtra?: true
+  /** A repair a person asked for (`tasks-repair`, Phase 3 Part 1), with the findings they chose: the worker reads them
+   *  first, and the repair is outside the automatic budget (repairCountIn skips it). */
+  askedFindings?: AskedFinding[]
 }
 
 export interface Message {

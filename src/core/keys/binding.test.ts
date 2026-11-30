@@ -10,6 +10,7 @@ import {
   resolveBindings,
   riskyReasonKey
 } from './binding'
+import { CATALOGS } from '../i18n'
 
 // binding.ts exposes makeActions(platform) rather than a ready-made list precisely so a test can pin the
 // platform (see the note in renderer/src/lib/actions.ts) — the defaults differ per OS, and asserting on
@@ -197,6 +198,12 @@ describe('riskyReasonKey — 터미널에서 쓰이는 키 경고', () => {
     expect(riskyReasonKey(parseChord('Shift+Tab')!)).toBe('shortcut.risk.cliMode')
   })
 
+  // 셸의 이전·다음 명령 키. 빠른 열기의 Ctrl+P 는 터미널에 양보하지만, 다른 동작을 이 키에 묶으면 경고해야 한다
+  it('Ctrl+P·Ctrl+N 도 줄 편집 키로 경고한다', () => {
+    expect(riskyReasonKey(parseChord('Ctrl+P')!)).toBe('shortcut.risk.readline')
+    expect(riskyReasonKey(parseChord('Ctrl+N')!)).toBe('shortcut.risk.readline')
+  })
+
   it('무해한 키는 null', () => {
     expect(riskyReasonKey(parseChord('Ctrl+PageUp')!)).toBeNull()
     expect(riskyReasonKey(parseChord('F4')!)).toBeNull()
@@ -282,6 +289,139 @@ describe('run shortcuts', () => {
   it('never yields to the terminal', () => {
     for (const a of makeActions('win32').filter((x) => RUN_IDS.includes(x.id as typeof RUN_IDS[number]))) {
       expect(a.yieldsToTerminal, a.id).toBe(false)
+    }
+  })
+})
+
+describe('actions with no default key, and the palette', () => {
+  it('new session, new Job and Kubernetes are actions with no default key', () => {
+    for (const platform of ['win32', 'darwin']) {
+      const actions = makeActions(platform)
+      for (const id of ['session.new', 'job.new', 'kube.open', 'context.attachSelection']) {
+        const a = actions.find((x) => x.id === id)
+        expect(a, `${platform} ${id}`).toBeDefined()
+        expect(a!.defaults, `${platform} ${id}`).toEqual([])
+      }
+    }
+  })
+
+  // Ctrl+Shift+P is what every editor with a palette binds; Astera binds nothing to it, and the shell's
+  // previous-history key is Ctrl+P without Shift.
+  it('opens the palette with Ctrl+Shift+P, Cmd+Shift+P on macOS, over a focused terminal too', () => {
+    const win = makeActions('win32').find((a) => a.id === 'palette.open')!
+    const mac = makeActions('darwin').find((a) => a.id === 'palette.open')!
+    expect(win.defaults).toEqual(['Ctrl+Shift+P'])
+    expect(mac.defaults).toEqual(['Cmd+Shift+P'])
+    expect(win.yieldsToTerminal).toBe(false)
+  })
+
+  // Ctrl+P is the shell's previous-history key, so with a terminal focused it stays the shell's on Windows and Linux.
+  // Cmd+P has no competitor in a terminal.
+  it('goes to a file with Ctrl+P, Cmd+P on macOS, and leaves Ctrl+P to a focused terminal', () => {
+    for (const platform of ['win32', 'linux']) {
+      const a = makeActions(platform).find((x) => x.id === 'file.quickOpen')
+      expect(a?.defaults, platform).toEqual(['Ctrl+P'])
+      expect(a?.yieldsToTerminal, platform).toBe(true)
+      expect(a?.swallowsWhenBlocked, platform).toBe(false)
+    }
+    const mac = makeActions('darwin').find((x) => x.id === 'file.quickOpen')
+    expect(mac?.defaults).toEqual(['Cmd+P'])
+    expect(mac?.yieldsToTerminal).toBe(false)
+  })
+
+  // What every editor binds to finding in files. Nothing in Astera takes it: the find bars are Ctrl+F without Shift, and
+  // so is the shell's forward-char, which a focused terminal keeps.
+  it('finds in files with Ctrl+Shift+F, Cmd+Shift+F on macOS, over a focused terminal too', () => {
+    for (const platform of ['win32', 'linux']) {
+      const a = makeActions(platform).find((x) => x.id === 'search.text')
+      expect(a?.defaults, platform).toEqual(['Ctrl+Shift+F'])
+      expect(a?.yieldsToTerminal, platform).toBe(false)
+      expect(a?.swallowsWhenBlocked, platform).toBe(false)
+    }
+    expect(makeActions('darwin').find((x) => x.id === 'search.text')?.defaults).toEqual(['Cmd+Shift+F'])
+  })
+
+  // VS Code's key for its Problems panel. Nothing in Astera takes it, and the shell sees Ctrl+M (Enter) only without Shift.
+  it('shows problems with Ctrl+Shift+M, Cmd+Shift+M on macOS, over a focused terminal too', () => {
+    const win = makeActions('win32').find((a) => a.id === 'problems.open')
+    expect(win?.defaults).toEqual(['Ctrl+Shift+M'])
+    expect(win?.yieldsToTerminal).toBe(false)
+    expect(makeActions('darwin').find((a) => a.id === 'problems.open')?.defaults).toEqual(['Cmd+Shift+M'])
+  })
+
+  // Spec W3: the layout presets are palette actions; none takes a key until the person gives it one
+  it('lists the layout presets with no default key', () => {
+    const ids = ['layout.coding', 'layout.review', 'layout.agents', 'layout.devops', 'layout.reset', 'layout.presets']
+    for (const platform of ['win32', 'darwin']) {
+      const actions = makeActions(platform)
+      for (const id of ids) {
+        const a = actions.find((x) => x.id === id)
+        expect(a, `${platform} ${id}`).toMatchObject({ defaults: [], descKey: `shortcut.${id}`, yieldsToTerminal: false })
+      }
+    }
+  })
+
+  it('no two actions share a default key, on any platform', () => {
+    for (const platform of ['win32', 'linux', 'darwin']) {
+      const actions = makeActions(platform)
+      expect(findConflicts(resolveBindings({}, actions), actions), platform).toEqual([])
+    }
+  })
+
+  // A blocked action normally lets its key go on to whatever has focus. These two families keep it: an
+  // unclaimed F-key reaches a terminal as an escape sequence, and Ctrl+\ is SIGQUIT there.
+  it('keeps the key for a blocked action only for the run and split chords', () => {
+    const swallowing = makeActions('win32').filter((a) => a.swallowsWhenBlocked).map((a) => a.id)
+    expect(swallowing.sort()).toEqual(
+      ['pane.splitDown', 'pane.splitRight', 'run.rerun', 'run.run', 'run.selectConfig', 'run.stop'].sort()
+    )
+  })
+})
+
+describe('action wording', () => {
+  it('every action and every blocked reason is worded in every language', () => {
+    const keys = [
+      ...makeActions('win32').map((a) => a.descKey),
+      'action.blocked.noHandler',
+      'action.blocked.noProject',
+      'action.blocked.noRunConfig',
+      'action.blocked.nothingRunning',
+      'action.blocked.noSelectedRun',
+      'action.blocked.noTarget',
+      'action.blocked.noClosableTab',
+      'action.blocked.notMarkdown',
+      'action.blocked.noCli',
+      'action.blocked.noLocalCli',
+      'action.blocked.noKubectl',
+      'action.blocked.noSelection',
+      'action.blocked.featureOff',
+      'quickOpen.placeholder',
+      'quickOpen.empty',
+      'quickOpen.indexing',
+      'quickOpen.unavailable',
+      'textSearch.hint',
+      'textSearch.searching',
+      'textSearch.empty',
+      'textSearch.scope',
+      'textSearch.truncated',
+      'textSearch.fileCut',
+      'textSearch.tooLong'
+    ]
+    for (const [lang, { messages: catalog }] of Object.entries(CATALOGS)) {
+      for (const key of keys) expect((catalog as Record<string, string | undefined>)[key], `${lang} ${key}`).toBeTruthy()
+    }
+  })
+
+  // The box's one line of help names its three lists: a file name, > for a command, % for text in files.
+  it('the palette placeholder names the > and % prefixes, and the scope lines take their values', () => {
+    for (const [lang, { messages: catalog }] of Object.entries(CATALOGS)) {
+      const c = catalog as Record<string, string>
+      expect(c['quickOpen.placeholder'], lang).toContain('>')
+      expect(c['quickOpen.placeholder'], lang).toContain('%')
+      expect(c['textSearch.scope'], lang).toContain('{name}')
+      expect(c['textSearch.truncated'], lang).toContain('{count}')
+      expect(c['textSearch.fileCut'], lang).toContain('{count}')
+      expect(c['textSearch.tooLong'], lang).toContain('{max}')
     }
   })
 })

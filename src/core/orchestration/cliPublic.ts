@@ -104,7 +104,11 @@ const TASK_HIDDEN = [
   'ciWait',
   'ciUnknowns',
   // Who forced the completion, for the Host's run report: not a script's to read or send
-  'completionOverrideBy'
+  'completionOverrideBy',
+  // A person's findings and their states (Phase 3 Part 1b): `tasks findings` says them, the DTO does not carry them
+  'findingStates',
+  // Where each review finding was made (Phase 3 Part 4): the Host's own record, read by the diff and Problems
+  'findingAnchors'
 ] as const
 
 /** A question's field kept back on purpose: who answered it, the Host's own record for its run report. */
@@ -113,7 +117,8 @@ const QUESTION_HIDDEN = ['resolvedBy'] as const
 /** A followed event's message body (pages long) and the app's link from an event to a tab. */
 // `github` (G7b): a GitHub line's facts for the app's timeline; the public line says them in its summary
 // `externalReviewer`: the app's chip for a review by an external reviewer; the public line says the name in its summary
-const FOLLOW_EVENT_HIDDEN = ['body', 'sessionId', 'github', 'externalReviewer'] as const
+// `externalAgent` (Phase 5 A1): the same, for an external agent working a Task
+const FOLLOW_EVENT_HIDDEN = ['body', 'sessionId', 'github', 'externalReviewer', 'externalAgent'] as const
 
 // A Job's and a Run's derived fields (the package's DERIVED_FIELDS: outcome, progress, questionsOpen) are not fields
 // of the objects, so they are on neither side of these checks.

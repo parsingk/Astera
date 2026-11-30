@@ -4,6 +4,7 @@
 import { REMOTE_SESSION_CHANGES, REMOTE_SESSION_READS, type RemoteSessions } from './remoteSessions'
 import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
+import { LSP_COMMANDS, lspCommand } from './lsp/commands'
 import { AGENT_PROFILE_COMMANDS, type HostAgentProfiles } from './agentProfiles/commands'
 import { POLICY_COMMANDS, type HostPolicies } from './audit/policyCommands'
 import { CREDENTIAL_COMMANDS, type HostCredentials } from './credentials/commands'
@@ -32,7 +33,9 @@ import type { ControllerKind, OrchCall, OrchCaller } from '../core/host/orchProt
 import { mcpRefusal } from '../core/host/mcpGate'
 import { controllerRefusal } from '../core/host/controllerGate'
 import type { ControlPlaneReport } from '../core/controlPlane/report'
-import { pluginRefusal } from '../core/host/pluginGate'
+import { PLUGIN_COMMAND_PERMISSIONS, PLUGIN_SENSITIVE_COMMANDS, pluginRefusal } from '../core/host/pluginGate'
+import type { PluginAudit } from '../core/plugins/pluginAudit'
+import type { PluginCalls } from '../core/plugins/pluginCalls'
 import { sanitizeForController } from '../core/remote/sanitize'
 import { t } from '../core/i18n'
 import type { GatewayState } from '../core/remote/gatewayState'
@@ -66,6 +69,7 @@ import type { HostWorkUnits } from './hostWorkUnits'
 import { ensureProject, findProject } from '../core/orchestration/projects'
 import type { SessionWorkUnit } from '../core/workUnit/types'
 import { justFinished, runRecordInputOf, stampRunEnds } from '../core/orchestration/runRecord'
+import { stampFindings } from '../core/problems/findingStates'
 import { stampRunReports } from '../core/runReport/stamp'
 import { actorGroupOf, stampActedBy } from '../core/orchestration/actedBy'
 import type { WorkspaceManager } from './workspace/manager'
@@ -441,11 +445,11 @@ const REVOKE_PAUSE_RETRY_MARGIN_MS = 5_000
 /** The records only the Host itself writes: its git ranges and what it read of a Run's pull request (GitHub lifecycle),
  *  and the drivers' own lifecycle steps (G3a: starting a lifecycle Task, keeping its handed-off round). A socket that
  *  names itself the Host's caller is refused them. */
-const HOST_OWN_RECORDS: ReadonlySet<string> = new Set(['runs-git-record', 'runs-github-record', 'lifecycle-start', 'lifecycle-ci-begin', 'lifecycle-ci-wait', 'lifecycle-gate'])
+const HOST_OWN_RECORDS: ReadonlySet<string> = new Set(['runs-git-record', 'tasks-anchors-record', 'runs-github-record', 'lifecycle-start', 'lifecycle-ci-begin', 'lifecycle-ci-wait', 'lifecycle-gate', 'external-work-start'])
 /** Under the app's caller id, taken only from the app's connection: the app's own dispatch-loop step, and a send, which
  *  from the app is a person's prompt and ends what a finished Run's or an ended attempt's session still holds (observe
  *  final review). */
-const APP_OWN_STEPS: ReadonlySet<string> = new Set(['lifecycle-start', 'sessions-send'])
+const APP_OWN_STEPS: ReadonlySet<string> = new Set(['lifecycle-start', 'sessions-send', 'external-work-start'])
 
 export function createHostOrch(a: {
   profileDir: string
@@ -596,6 +600,8 @@ export function createHostOrch(a: {
   readUnderstanding?: OrchServerDeps['readUnderstanding']
   /** A Run's changed files and diffs from this Host's git (remote runtime design Phase 10). */
   changes?: OrchServerDeps['changes']
+  /** The files this Host's observe audit saw a Task write (Phase 3 Part 4). */
+  auditWrites?: OrchServerDeps['auditWrites']
   /** The Host's Job Journal (hostJournal.ts). Absent: nothing is journaled here, `journal-append` and
    *  `journal-reload` answer 501, and `runs follow` shows no journal rows. */
   journal?: (Pick<HostJournal, 'committed' | 'loaded' | 'append' | 'reload' | 'timeline'> & Partial<Pick<HostJournal, 'busy'>>) | null
@@ -617,9 +623,17 @@ export function createHostOrch(a: {
   /** The plugins this profile has installed (plugin runtime design P4, P5): every `plugins-*` command, for this
    *  machine's app and CLI, below the receipt line. Absent: all of them answer 501. */
   plugins?: PluginManager
+  /** The plugin audit log (Workspace & Plugin Platform V2 spec E3): a plugin's refused calls and the calls it makes that
+   *  change something, and the plugin changes the app and the CLI make. Absent: nothing is recorded. */
+  pluginAudit?: PluginAudit
+  /** Each plugin's admitted calls and refusals by command (Phase 2 remaining, Plugin Inspector). */
+  pluginCalls?: Pick<PluginCalls, 'count'>
   /** The shared extensions (Agent Control Plane release 1): every `extensions-*` command, for this machine's app and
    *  CLI, below the receipt line like the plugins. Absent: all of them answer 501. */
   extensions?: Pick<HostExtensions, 'command'>
+  /** The language servers (Phase 3 Part 3): every `lsp-*` command, for this machine's app and CLI, routed like the
+   *  extensions. Absent: all of them answer 501. */
+  lsp?: Pick<Parameters<typeof lspCommand>[0], 'installer' | 'manager'>
   /** The agent profiles (Agent Profiles design §4): every `agent-profiles-*` command, for this machine's app and CLI,
    *  routed like the extensions. Absent: all of them answer 501. */
   agentProfiles?: Pick<HostAgentProfiles, 'command'>
@@ -874,7 +888,10 @@ export function createHostOrch(a: {
         // The diff base, read before the save moves memory: each commit is journaled once, from here.
         const prev = store.get()
         // A Run this commit finishes is stamped with when (observe deferred minor b), and every later commit keeps it.
-        const next = stampRunReports(prev, stampRunEnds(prev, stampActedBy(prev, sent, group), a.now()), { spent: a.spentTokens })
+        // The findings a person acted on move with what the commit moved (Phase 3 Part 1b).
+        const next = stampRunReports(prev, stampRunEnds(prev, stampFindings(prev, stampActedBy(prev, sent, group), group, a.now()), a.now()), {
+          spent: a.spentTokens
+        })
         // Reserved before the write, for `reserveVersion`'s reason and for one that is this path's
         // own: a `state-put` arriving while this commit is still writing would otherwise read the
         // pre-commit number, pass the check, and land a whole state that does not contain this
@@ -934,6 +951,7 @@ export function createHostOrch(a: {
       // starts work as a profile that runs without permission checks (Agent Profiles final review)
       appWideYolo: async () => (await readAgentPermissionMode(path.join(a.profileDir, 'app-settings.json'))) === 'yolo',
       ...(a.changes ? { changes: a.changes } : {}),
+      ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
       ...(a.jobSources ? { jobSources: a.jobSources } : {}),
       ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
       ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
@@ -1115,7 +1133,10 @@ export function createHostOrch(a: {
     // Who answered a Gate or forced a completion is stamped the same way: the app's write is a person's, and a group the
     // Host stamped before is kept over the mirror that lacks it. A put that stands in for the load keeps what it carries.
     const acted = hadState ? stampActedBy(prev, state, 'person') : state
-    const ended = stampRunEnds(prev, acted, a.now(), { standsInForLoad: !hadState })
+    // The findings a person acted on move with what the put moved, from the Host's own records: the app changes them only
+    // through the Host's commands, so a mirror that lacks or alters them changes nothing (Phase 3 Part 1b).
+    const found = hadState ? stampFindings(prev, acted, 'person', a.now(), { fromApp: true }) : acted
+    const ended = stampRunEnds(prev, found, a.now(), { standsInForLoad: !hadState })
     // The report of a Run this put finishes is built here, in the same commit; one the Host stored is kept over the mirror.
     const landed = stampRunReports(prev, ended, { spent: a.spentTokens, standsInForLoad: !hadState })
     // Taken here, not after the write lands — the whole of `reserveVersion`'s note.
@@ -1842,9 +1863,18 @@ export function createHostOrch(a: {
         }
         // **And plugins pass theirs** (plugin runtime design P12), with the permissions the person granted, which the
         // Host's runtime put on the call from its own record: refused before receipts and before any command.
+        // Recorded in the audit log, a burst as one line: a refusal, and an admitted call that changes something.
         if (from?.role === 'plugin') {
           const refused = pluginRefusal(cmd, from.plugin)
-          if (refused) return refused
+          if (refused) {
+            // A command no plugin may send is one kind, whatever name the plugin chose (final review M3)
+            const kind = Object.hasOwn(PLUGIN_COMMAND_PERMISSIONS, cmd) ? cmd : 'unlisted'
+            if (from.plugin) a.pluginAudit?.record({ plugin: from.plugin.id, event: 'call-refused', detail: refused.body.error }, `${from.plugin.id} call-refused ${kind}`)
+            if (from.plugin) a.pluginCalls?.count(from.plugin.id, kind, false)
+            return refused
+          }
+          if (from.plugin) a.pluginCalls?.count(from.plugin.id, cmd, true)
+          if (from.plugin && PLUGIN_SENSITIVE_COMMANDS.has(cmd)) a.pluginAudit?.record({ plugin: from.plugin.id, event: 'call', detail: cmd }, `${from.plugin.id} call ${cmd}`)
         }
         // **A key presented on these two is refused, not dropped.** They answer above the receipt
         // line below, so a `request` sent with one would be accepted and silently ignored — which is
@@ -2271,7 +2301,8 @@ export function createHostOrch(a: {
             args,
             role: from?.role,
             ...(agentShell(from, sessionId) ? { agentRefusal: AGENT_REFUSAL(cmd) } : {}),
-            marks
+            marks,
+            ...(a.pluginAudit ? { audit: a.pluginAudit } : {})
           })
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }
@@ -2287,6 +2318,20 @@ export function createHostOrch(a: {
                 marks
               })
             : { status: 501, body: { error: 'this Host does not keep shared extensions' } }
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        // **Language servers**, for this machine's app and CLI (Phase 3 Part 3), the same way: no gate lists them, and an
+        // agent's shell may read their states but not install or remove one.
+        if (LSP_COMMANDS.has(cmd)) {
+          const answered = a.lsp
+            ? await lspCommand({
+                cmd,
+                args,
+                installer: a.lsp.installer,
+                manager: a.lsp.manager,
+                ...(agentShell(from, sessionId) ? { agentRefusal: AGENT_REFUSAL(cmd) } : {})
+              })
+            : { status: 501, body: { error: 'this Host does not run language servers' } }
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }
         // **The findings** (lifecycle design §7, §8), the same way, before the agent profiles: the names are theirs to

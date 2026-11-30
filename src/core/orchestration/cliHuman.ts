@@ -17,6 +17,7 @@ import { observeNote, unreadLine } from '../findings/note'
 import type { FindingSource, ObserveHistory } from '../findings/types'
 import type { RuntimeDetail } from '../types'
 import type { ComparisonRow, ComparisonState } from '../controlPlane/compare'
+import { trustWords } from '../plugins/manifest'
 
 /** 상태 한 낱말. **파생값과 플래그를 한 낱말로 접는다** — 사람이 목록에서 훑는 것이 이것이고,
  *  훑으려면 한 칸에 있어야 한다.
@@ -462,6 +463,10 @@ function runtimeDetailText(d: RuntimeDetail): string {
 /** `args`: the flags the command was typed with, as the parser keys them, for an answer that names how to ask again;
  *  `shell`, the family a hint is quoted for (this machine's). The CLI's words differ from the screen's (strings in
  *  en.ts) for decisions, coverage classes and levels: they are the flag words and terse column heads a script reads back. */
+/** A plugin check's warnings, one line each: what an install takes but this Astera would not run. */
+const warningLines = (data: Record<string, unknown>): string[] =>
+  (Array.isArray(data.warnings) ? (data.warnings as Record<string, unknown>[]) : []).map((w) => `warning ${String(w.code)}: ${String(w.message)}`)
+
 export function humanFor(
   cmd: string,
   data: Record<string, unknown>,
@@ -582,9 +587,58 @@ export function humanFor(
     case 'policies-rules-move':
     case 'policies-rules-reset':
       return policyText(data)
+    // Phase 3 Part 1: the attempt a person's repair request opened, or how the task would take one
+    case 'tasks-repair': {
+      if (typeof data.repairDispatchId === 'string') {
+        const n = typeof data.asked === 'number' ? data.asked : 0
+        return `asked task ${str(data.taskId)} to fix ${n} finding${n === 1 ? '' : 's'} (attempt ${data.repairDispatchId})`
+      }
+      const how =
+        data.via === 'failed'
+          ? 'it failed'
+          : data.via === 'reopen'
+            ? 'it is completed and nothing has moved on from it'
+            : data.via === 'exhausted-gate'
+              ? 'through its exhausted repairs question'
+              : str(data.via)
+      const would = typeof data.asked === 'number' ? ` (${data.asked} finding${data.asked === 1 ? '' : 's'} would go)` : ''
+      return `task ${str(data.taskId)} can take a repair: ${how}${would}`
+    }
+    // Phase 3 Part 1b: a task's findings, one line each, and how many a person set aside or took back
+    case 'tasks-findings': {
+      const findings = Array.isArray(data.findings) ? (data.findings as Record<string, unknown>[]) : []
+      if (findings.length === 0) return `task ${str(data.taskId)} has no findings`
+      return findings
+        .map((f) => [str(f.ref), str(f.state), ...(typeof f.text === 'string' ? [f.text] : []), ...(typeof f.note === 'string' ? [`(note: ${f.note})`] : [])].join('  '))
+        .join('\n')
+    }
+    case 'tasks-dismiss':
+    case 'tasks-undismiss': {
+      const n = Number(data.dismissed ?? data.undismissed ?? 0)
+      return `${data.dismissed !== undefined ? 'dismissed' : 'undismissed'} ${n} finding${n === 1 ? '' : 's'} of task ${str(data.taskId)}`
+    }
     case 'plugins-logs': {
       const lines = Array.isArray(data.lines) ? (data.lines as unknown[]).map(str) : []
       return lines.length > 0 ? lines.join('\n') : 'no log yet'
+    }
+    // Phase 2 gate: a record a line, its time on the person's clock, what a record does not hold left out
+    case 'plugins-audit': {
+      const entries = asList(data, 'entries')
+      if (entries.length === 0) return 'no audit records yet'
+      return entries
+        .map((e) =>
+          [
+            // A time no date can hold is shown as it came, not thrown on (final review M5)
+            typeof e.at === 'number' && Number.isFinite(new Date(e.at).getTime()) ? localTime(new Date(e.at).toISOString()) : str(e.at),
+            str(e.plugin),
+            [str(e.event), ...(typeof e.version === 'string' ? [e.version] : [])].join(' '),
+            ...(typeof e.detail === 'string' ? [e.detail] : []),
+            ...(typeof e.by === 'string' ? [`(by ${e.by})`] : []),
+            // How many times it came since the line before of its kind (final review M5: "more" read as one too many)
+            ...(typeof e.repeated === 'number' ? [`(${e.repeated} times)`] : [])
+          ].join('  ')
+        )
+        .join('\n')
     }
     case 'plugins-settings':
     case 'plugins-configure': {
@@ -610,10 +664,28 @@ export function humanFor(
       const next = data.status === 'failed' ? `; start it again with astera plugins enable --id ${str(data.id)}` : ''
       return `${rows}\n(${data.status}${reason}${next})`
     }
+    // Phase 2 step 4a: a folder that would install says which plugin it is and how it is trusted; problems are the error's
+    case 'plugins-validate': {
+      const p = (typeof data.plugin === 'object' && data.plugin !== null ? data.plugin : {}) as Record<string, unknown>
+      return [`${str(p.id)} ${str(p.version)}, ${trustWords(p.trust)}: no problem found`, ...warningLines(data)].join('\n')
+    }
+    // A new plugin folder: where it is, then what to run next
+    case 'plugins-init':
+      return [`wrote ${str(data.folder)} (${str(data.template)})`, ...(Array.isArray(data.next) ? (data.next as unknown[]).map((l) => `next: ${str(l)}`) : [])].join('\n')
+    // A package: where it is, its checksum, and what was left out of it
+    case 'plugins-pack': {
+      const left = Array.isArray(data.leftOut) ? (data.leftOut as unknown[]).map(str) : []
+      const skipped = typeof data.skipped === 'number' && data.skipped > 0 ? [`not packed: ${data.skipped} ${data.skipped === 1 ? 'file' : 'files'} outside files or in node_modules`] : []
+      return [`wrote ${str(data.file)} (${str(data.files)} files, ${str(data.bytes)} bytes)`, `sha256 ${str(data.sha256)}`, ...(left.length > 0 ? [`left out: ${left.join(', ')}`] : []), ...skipped, ...warningLines(data)].join('\n')
+    }
     case 'plugins-doctor':
-      return columns(
-        (Array.isArray(data.checks) ? (data.checks as Record<string, unknown>[]) : []).map((c) => [c.ok !== true ? 'FAIL' : c.warn === true ? 'warn' : 'ok', str(c.name), str(c.detail)])
-      )
+    case 'plugins-test':
+      return [
+        columns(
+          (Array.isArray(data.checks) ? (data.checks as Record<string, unknown>[]) : []).map((c) => [c.ok !== true ? 'FAIL' : c.warn === true ? 'warn' : 'ok', str(c.name), str(c.detail)])
+        ),
+        ...warningLines(data)
+      ].join('\n')
     // Agent Profiles design §6: its state first, as plugins list puts it, then what a person picks it by. The sandbox
     // switch (sandbox design §6) as `on`/`off`; a Host from before it sends none, which is off
     case 'agent-profiles-list':
@@ -631,6 +703,7 @@ export function humanFor(
         })
       )
     case 'plugins-list':
+      if (asList(data, 'plugins').length === 0) return 'no plugins installed'
       return columns(
         asList(data, 'plugins').map((p) => {
           const granted = Array.isArray(p.permissions) ? (p.permissions as unknown[]).map(str) : []
@@ -640,11 +713,16 @@ export function humanFor(
             str(p.status).toUpperCase(),
             str(p.id),
             str(p.version),
+            // ADR-008: a Host from before Plugin API 2 runs only trusted code
+            p.trust === 'restricted-ui' || p.trust === 'declarative' ? p.trust : 'trusted',
             granted.length > 0 ? granted.join(',') : '-',
             offers.length > 0 ? offers.join(',') : '-'
           ]
+          // Phase 4: a catalog install, and a version the catalog revoked, before why it does not run
+          const source = p.source as { kind?: unknown } | undefined
+          const marks = [...(source?.kind === 'catalog' ? ['from the catalog'] : []), ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : [])]
           // Why it does not run, as docs/cli.md promises the list says.
-          return typeof p.reason === 'string' ? [...row, p.reason] : row
+          return typeof p.reason === 'string' ? [...row, ...marks, p.reason] : [...row, ...marks]
         })
       )
     // Plugin Phase 4 J21. Four cells on every row, the reason empty when there is none, so the names line up.
@@ -859,6 +937,7 @@ export function humanFor(
     case 'agent-profiles-restore':
     case 'agent-profiles-delete':
     case 'plugins-install':
+    case 'plugins-catalog-install':
     case 'plugins-enable':
     case 'plugins-disable':
     case 'plugins-remove':
@@ -877,6 +956,37 @@ export function humanFor(
     case 'host-stop':
     case 'mcp-status':
       return fields(data)
+    // Phase 4: the signed catalog, Safe Mode and the registry tools
+    case 'plugins-catalog': {
+      if (data.configured !== true) return 'no catalog is set: astera plugins catalog-configure --url <index> --key <id=publicKey>'
+      const when = typeof data.fetchedAt === 'number' ? `, read ${new Date(data.fetchedAt).toISOString().slice(0, 19).replace('T', ' ')}` : ''
+      const head = `catalog ${str(data.url)}${typeof data.sequence === 'number' ? `, index ${data.sequence}` : ''}${when}`
+      const rows = asList(data, 'plugins').map((p) => {
+        const latest = (p.latest ?? null) as Record<string, unknown> | null
+        const installed = (p.installed ?? null) as Record<string, unknown> | null
+        const asks = Array.isArray(p.newPermissions) && p.newPermissions.length > 0 ? `update asks for ${(p.newPermissions as unknown[]).map(str).join(',')}` : ''
+        const revoked = typeof p.installedRevoked === 'string' ? `installed version revoked: ${p.installedRevoked}` : ''
+        return [str(p.id), latest ? str(latest.version) : '-', installed ? str(installed.version) : '-', trustWords(p.trustLevel), str(p.publisher), revoked || asks].filter((c, i) => i < 5 || c !== '')
+      })
+      return [
+        head,
+        ...(data.expired === true ? ['the index expired: it installs nothing until it is refreshed'] : []),
+        ...(typeof data.problem === 'string' ? [`the last refresh failed: ${data.problem}`] : []),
+        ...(rows.length > 0 ? [columns(rows)] : ['the index lists no plugin'])
+      ].join('\n')
+    }
+    case 'plugins-catalog-configure':
+      return data.configured === true ? `catalog set: ${str(data.url)}, checked with keys ${(Array.isArray(data.keys) ? data.keys : []).map(str).join(', ')}` : 'catalog forgotten'
+    case 'plugins-safe-mode':
+      return `${data.safeMode === true ? 'Safe Mode is on: no plugin runs' : 'Safe Mode is off: enabled plugins run'}${data.offline === true ? ' (set in the profile; no Host was running)' : ''}`
+    case 'plugins-publish':
+      return [`wrote ${str(data.file)}`, `sha256 ${str(data.sha256)}`, 'nothing was uploaded: serve the package at the artifact address, and add this entry to the registry index in a pull request', JSON.stringify(data.entry, null, 2)].join('\n')
+    case 'plugins-registry-keygen':
+      return [`key ${str(data.keyId)}`, `public key ${str(data.publicKey)}`, `private key ${str(data.privateKeyFile)} (keep it private)`].join('\n')
+    case 'plugins-registry-sign':
+      return `wrote ${str(data.signature)} (key ${str(data.keyId)}, index sha256 ${str(data.sha256)})`
+    case 'plugins-registry-validate':
+      return `index ${str(data.sequence)}: ${str(data.plugins)} plugins, ${str(data.artifactsChecked)} packages checked, no problem found`
     default:
       return null
   }

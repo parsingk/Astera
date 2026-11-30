@@ -609,18 +609,59 @@ astera plugins install --path ./my-plugin            shows what it is and asks f
 astera plugins install --path ./my-plugin --yes      approves what it asks for and installs it
 astera plugins install --path ./my-plugin --grant jobs.read   approves only jobs.read
 astera plugins install --npm @acme/astera-jira --yes            the same, for a plugin published on npm
+astera plugins install --file ./my-plugin-0.1.0.tgz --yes        the same, for a package plugins pack made
 astera plugins list                                  what is installed, its status, what it was granted and what it offers
 astera plugins disable --id <pluginId>               keep it installed but do not run it
 astera plugins remove --id <pluginId>                uninstall it and delete its copy
 astera plugins logs --id <pluginId>                  the last lines of its log
+astera plugins audit [--id <pluginId>]               what happened to plugins, a removed one too
 astera plugins doctor --id <pluginId>                what could keep it from running; exit 1 if anything does
 astera plugins settings --id <pluginId>              its settings; a secret one only as set or not
 astera plugins configure --id <pluginId> --set baseUrl=https://jira.example.com
 printf %s "$TOKEN" | astera plugins configure --id <pluginId> --stdin token   a secret, off the command line
+astera plugins validate --path ./my-plugin           checks the folder as an install would; exit 1 naming each problem
+astera plugins init my-plugin --template ui          writes ./my-plugin: ui, host, check or source
+astera plugins pack --path ./my-plugin               writes my-plugin-0.1.0.tgz beside it, with its sha256
+astera plugins dev --path ./my-plugin --yes          installs it, then again each time it changes; Ctrl+C stops
+astera plugins test --path ./my-plugin               runs it against a fake Host; exit 1 naming each failed check
 ```
 
-**Plugins run trusted code on this machine.** A plugin can do anything you can, and its permissions limit only what
-it asks Astera for: they are not a sandbox. Install plugins you trust, as you would any program.
+`plugins test` runs a copy of the folder in Astera's plugin runtime against a fake Host, without the app, and checks that
+it starts, answers its capability (a job source lists, reads and builds a Job; a completion check answers; an event or
+notification plugin keeps running after one), keeps running when the calls it was not granted are refused, and stops
+within 5 seconds of being asked. A restricted UI plugin's page is checked against what a panel allows, and a themes
+only plugin's themes are said to keep the theme rules. `--set
+key=value` gives the settings it needs. It runs the plugin's code on this machine, as an install would.
+
+`plugins dev` installs a folder as `install` does, with your approval, then watches it: once a change has settled it
+checks the folder as `validate` does and installs it again with the same grant, and an open panel of the plugin takes the
+new page by itself. A folder with problems is not installed, and one that asks for a new permission, capability or trust
+level waits for you to run `dev` again. Ctrl+C stops it and leaves the last install in place. Like every install, it is
+refused inside an agent session.
+
+`plugins validate`, `plugins init` and `plugins pack` are for whoever writes a plugin: they start no Host and change
+nothing in Astera, so they work without the app and inside an agent session.
+
+`validate` names each problem by a code (`MANIFEST_INVALID`, `ENTRY_MISSING`, `UI_MISSING`, `COPY_REFUSED`,
+`LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), the manifest field it is about when there is one, and the sentence an install
+would give. A plugin this Astera would not run, which an install still takes, is a warning (`INCOMPATIBLE`), not a
+problem.
+
+`init` writes a new folder from a template (`ui`, a panel; `host`, a plugin Astera runs; `check`, a completion check;
+`source`, a job source) and refuses a folder that already holds files.
+
+`pack` makes a package of a folder that validates: the same bytes each time the same Astera packs it (npm's layout,
+entries in order, one fixed time). What goes in follows npm: `files` in package.json chooses the files (package.json, a
+README, a LICENSE and the entry and ui always go in), and `node_modules` stays out but for what `bundleDependencies`
+names. A dependency the package would not carry is refused (`DEPENDENCIES_NOT_PACKED`), since `install --file` fetches
+nothing. It reads the package back as `install --file` will before writing it, leaves out and names `.git`, OS junk and
+credentials anywhere (`.env` but `.env.example`, `.npmrc`, `.netrc`, SSH keys and the like) and, outside bundled
+packages, keys and certificates, and answers its sha256 and npm integrity.
+
+**A plugin with a host entry runs trusted code on this machine.** It can do anything you can, and its permissions
+limit only what it asks Astera for: they are not a sandbox. Install plugins you trust, as you would any program. A
+restricted UI plugin (Plugin API 2, a `ui` page and no entry) starts no program, and its install says so instead; a
+themes only plugin (neither) runs no code and shows no page.
 
 Without --yes or --grant, `install` installs nothing and exits 2, printing what the plugin is, what it asks for and
 what it would replace. `--grant ""` grants no permission at all.
@@ -748,14 +789,28 @@ astera runtimes expect --id <runtimeId|name> [--add <ids>] [--remove <ids>]
 
 astera plugins list
 astera plugins get     --id <pluginId>
-astera plugins install [--path <folder>] [--npm <package>] [--yes] [--grant <list>]
+astera plugins install [--path <folder>] [--npm <package>] [--file <package.tgz>] [--yes] [--grant <list>]
 astera plugins enable  --id <pluginId>
-astera plugins disable --id <pluginId>
+astera plugins disable [--id <pluginId>] [--all]
 astera plugins remove  --id <pluginId>
 astera plugins logs    --id <pluginId> [--lines <n>]
+astera plugins audit   [--id <pluginId>] [--lines <n>]
 astera plugins doctor  --id <pluginId>
 astera plugins settings  --id <pluginId>
 astera plugins configure --id <pluginId> [--set <key=value>] [--unset <key>] [--stdin <key>]
+astera plugins validate --path <folder>
+astera plugins init <name> --template <kind>
+astera plugins pack --path <folder> [--out <file>]
+astera plugins dev --path <folder> [--yes] [--grant <list>]
+astera plugins test --path <folder> [--set <key=value>]
+astera plugins catalog [--refresh]
+astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear]
+astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>]
+astera plugins safe-mode [--on] [--off]
+astera plugins publish --path <folder> --artifact-url <url> --publisher <name> [--category <category>] [--out <file>]
+astera plugins registry-validate --path <index.json>
+astera plugins registry-sign --path <index.json> --key-file <pem> --key-id <id>
+astera plugins registry-keygen --out <folder> --key-id <id>
 
 astera sources list
 astera sources items --source <sourceId> [--query <text>] [--cursor <cursor>] [--project <projectId>]
@@ -783,8 +838,12 @@ astera runs    checks --id <runId>
 astera runs    reconverge --id <runId>
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
-astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review]
+astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review]
 astera tasks   dispatch --id <taskId>
+astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
+astera tasks   findings --task <taskId>
+astera tasks   dismiss --task <taskId> --finding <ref> --note <text>
+astera tasks   undismiss --task <taskId> --finding <ref>
 
 astera accounts list  [--agent <claude|codex>]
 
@@ -798,6 +857,7 @@ astera higgsfield use --account <id|label|email>
 
 astera ext     list
 astera ext     sync
+astera agents  capabilities
 
 astera agent-profiles list
 astera agent-profiles show    --id <profileId|name>
@@ -1099,6 +1159,63 @@ Retry with the same `--request-id` (the one the 7 hands back) and the retry answ
 rather than placing a second worker. With `--request-id` a
 retry does not place a second worker; a refusal leaves no receipt, so the same id works once the cause
 is fixed.
+
+**`tasks repair --task <taskId> [--finding <ref>]... [--dry-run]` asks a task to fix the findings a
+person chose**, the app's **Fix with an agent** on the Problems tab. A finding is named by its reference, the
+form the app's Problems rows carry (`check:<taskId>:<hex>`, `review:<taskId>:<hex>`); it stays the same
+whether the check wrote the file's path relative or absolute within the task's folder. With no `--finding` the request names every
+finding the task has now. At most 20 ride on one repair, and the answer's `asked` says how many did. The
+repair runs in the folder of the task's last attempt, its worker reads the findings first, and the task's
+checks run again after it. A person's repair is not counted in the automatic repair budget.
+
+```json
+{"ok":true,"data":{"taskId":"tsk_2","via":"reopen","repairDispatchId":"dsp_7","asked":3}}
+```
+
+A failed task takes it; so does a task blocked by its exhausted repairs question (the same as answering
+that question with one more try), and a completed task while its run has not ended and no task built on it,
+down the whole chain, has started. Reopening a completed task sends the tasks waiting on it back to
+`pending` until it completes again, so none starts on the result being repaired. Anything else is refused
+with 6 and nothing changes, `error.details.reason` saying why:
+
+- `run-ended`: the completed task's run has ended;
+- `dependents-started`: a task built on it has started;
+- `folder-gone`: the folder of its last attempt is not there any more (often removed after a merge);
+- `folder-in-use`: another task's attempt is working in that folder right now;
+- `blocked-by-gate`: it waits on another question;
+- `busy`: it is working now;
+- `not-repairable`: any other state, or a task with no attempt to repair (a lifecycle task).
+
+An unknown task is a 4, and a `--finding` the task does not have is a 2. It is for a person, so an agent
+session, an MCP client and a plugin are refused with 5. `--dry-run` answers whether the task would take it,
+and how many findings would go, and changes nothing.
+
+**`tasks findings --task <taskId>` says where each of a task's findings stands**, one line each: its
+reference, its state and its words. The task's findings now come first, open unless a person acted on them,
+then the ones a person acted on that the task no longer has. A finding a person asked to repair is
+`repair-requested`; when that repair ends well it is `resolved-pending-verification` until the task's checks
+or review run again; a round that ran over it without it makes it `verified`, and one that still has it
+makes it `open` again. Astera never reads a finding that simply stopped showing as fixed: a check that did
+not run, could not run, timed out, failed without listing its findings, or counted more findings than it
+listed leaves the state as it was, and so does a review that rejected the work without listing its issues.
+A repair that never started, or that ended without success, sends its findings back to `open`. No person sets
+`verified`.
+
+```json
+{"ok":true,"data":{"taskId":"tsk_2","findings":[{"ref":"check:tsk_2:3f9a1c0b7e21","state":"resolved-pending-verification","text":"error src/a.ts:3 Lint: x is not defined","changes":2}]}}
+```
+
+**`tasks dismiss --task <taskId> --finding <ref>... --note <text>` sets findings aside.** The note is
+required and kept as one line of at most 300 characters. A dismissed finding stays on the app's Problems
+list, dimmed and out of the counts, stays dismissed when a later round finds it again, and is left out of a
+`tasks repair` that names no finding. It changes no verdict: a failed check still fails, a blocking review
+issue still blocks, and the automatic repairs still see it. Only what the task's Problems rows show can be
+dismissed, the row for a check's unlisted findings included. **`tasks undismiss --task <taskId> --finding
+<ref>...`** takes it back to what still holds: `repair-requested` while a repair carrying it runs,
+`resolved-pending-verification` while the checks after its repair run, else `open`, which the next round
+settles. A reference the task's rows do not show (for `undismiss`, one that is not dismissed) is a 2 and an
+unknown task a 4. Both are for a person: an agent session, an MCP
+client and a plugin are refused with 5, since an agent could hide a problem this way.
 
 **`run-configs list --job <jobId>` prints `id`, `name` and `type`** for each run configuration of the
 Job's folder: the ones the app's Run menu shows there, saved and detected. Nothing else about a

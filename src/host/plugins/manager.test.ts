@@ -3,11 +3,14 @@ import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createPluginManager, type PluginManager } from './manager'
+import { pluginsCommand } from './commands'
+import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import type { PluginLaunch, PluginRunStatus, PluginRuntime } from './runtime'
-import { pluginsRoot } from './registry'
+import { pluginsRoot, readRegistry, writeRegistry } from './registry'
 import { pluginSecrets } from './pluginData'
 import { NpmMissing, type NpmRun } from './npm'
 import { NpmUnavailable } from './ownNpm'
+import type { PluginCallCounts } from '../../core/plugins/pluginCalls'
 import { tgzOf } from './tarballFixture'
 
 /** A Host from before plugin Phase 5, which serves every capability but completion-check: what an unserved one does. */
@@ -77,6 +80,7 @@ describe('inspect', () => {
       displayName: 'Jira',
       version: '1.0.0',
       apiVersion: '1',
+      trust: 'trusted',
       entry: './dist/plugin.js',
       capabilities: [],
       permissions: ['jobs.read', 'jobs.create'],
@@ -112,12 +116,27 @@ describe('inspect', () => {
     expect(await manager.inspect({ path: missing })).toEqual({ status: 400, body: { error: `not a folder on this machine: ${missing}` } })
     const empty = path.join(dir, 'empty')
     await fs.mkdir(empty)
-    expect(await manager.inspect({ path: empty })).toEqual({ status: 400, body: { error: `no package.json in ${empty}` } })
+    // With a code the app says in its own words (test matrix T17 screen check: the dev app showed this sentence in English)
+    expect(await manager.inspect({ path: empty })).toEqual({ status: 400, body: { error: `no package.json in ${empty}`, code: 'PLUGIN_NO_PACKAGE' } })
     const broken = await plugin('broken')
     await fs.writeFile(path.join(broken, 'package.json'), '{ nope')
     expect(await manager.inspect({ path: broken })).toEqual({ status: 400, body: { error: `${path.join(broken, 'package.json')} is not JSON` } })
     const bad = await plugin('bad', { permissions: ['jobs.write'] })
     expect(body(await manager.inspect({ path: bad })).error).toMatch(/package\.json: astera\.permissions: jobs\.write is not a permission/)
+    // A plugin's own mistake is the developer's to read: the Host's sentence, with no code
+    expect(body(await manager.inspect({ path: bad })).code).toBeUndefined()
+  })
+
+  // Test matrix T17 screen check: the folder a person picks by mistake is most often some other project, one with a
+  // package.json that is no plugin. Said with a code, as no package.json at all is, so the app words it.
+  it('says with a code that a package.json with no astera section is no plugin', async () => {
+    const project = path.join(dir, 'project')
+    await fs.mkdir(project)
+    await fs.writeFile(path.join(project, 'package.json'), JSON.stringify({ name: 'some-app', version: '1.0.0' }))
+    const r = await manager.inspect({ path: project })
+    expect(r.status).toBe(400)
+    expect(body(r).code).toBe('PLUGIN_NOT_A_PLUGIN')
+    expect(body(r).error).toMatch(/astera is missing/)
   })
 
   // 2f final review: Windows PowerShell 5.1's `Set-Content -Encoding UTF8`, and older Notepad, start the file with a
@@ -143,10 +162,12 @@ describe('install', () => {
       version: '1.0.0',
       enabled: true,
       status: 'stopped',
+      trust: 'trusted',
       capabilities: [],
       permissions: ['jobs.read', 'jobs.create'],
       requested: ['jobs.read', 'jobs.create'],
       installedAt: 1_000,
+      installId: expect.stringMatching(/^[0-9a-f]{12}$/),
       dir: dirOf,
       source: { kind: 'folder', path: src }
     })
@@ -281,14 +302,29 @@ describe('install', () => {
     expect(await leftovers()).toEqual([])
   })
 
+  // Final review I2: an identity an update keeps and a removal does not, so the app can tell a plugin installed again
+  // under the same id from an update, whenever it looks
+  it('gives an install an id that an update keeps and a removal and install again does not', async () => {
+    const src = await plugin(FOLDER)
+    const first = body(await manager.install({ path: src, grant: [] })).installId
+    expect(first).toMatch(/^[0-9a-f]{12}$/)
+    await plugin(FOLDER, { version: '1.1.0' })
+    expect(body(await manager.install({ path: src, grant: [] })).installId).toBe(first)
+    expect(body(await manager.get('@acme/astera-jira')).installId).toBe(first)
+    await manager.remove('@acme/astera-jira')
+    const again = body(await manager.install({ path: src, grant: [] })).installId
+    expect(again).toMatch(/^[0-9a-f]{12}$/)
+    expect(again).not.toBe(first)
+  })
+
   it('installs a plugin this Astera will not run, and says why', async () => {
     const newer = await plugin(FOLDER, { astera: { minAsteraVersion: '1.10.0' } })
     expect(await manager.install({ path: newer, grant: [] })).toMatchObject({
       status: 200,
       body: { status: 'incompatible', reason: 'the plugin needs Astera 1.10.0 or newer; this is 1.5.0' }
     })
-    const api2 = await plugin('api two', { name: 'api-two', astera: { apiVersion: '2' } })
-    expect(body(await manager.install({ path: api2, grant: [] }))).toMatchObject({ status: 'incompatible', reason: 'this Astera speaks Plugin API 1; the plugin needs 2' })
+    const api3 = await plugin('api three', { name: 'api-three', astera: { apiVersion: '3' } })
+    expect(body(await manager.install({ path: api3, grant: [] }))).toMatchObject({ status: 'incompatible', reason: 'this Astera speaks Plugin API 1, 2; the plugin needs 3' })
   })
 
   it('finishes two installs started together, keeping both', async () => {
@@ -398,6 +434,23 @@ describe('get, enable, disable, remove', () => {
     expect(await manager.setEnabled('', true)).toEqual({ status: 400, body: { error: 'plugins-enable needs --id' } })
     expect(await manager.setEnabled(3, false)).toEqual({ status: 400, body: { error: 'plugins-disable needs --id' } })
     expect(await manager.remove(undefined)).toEqual({ status: 400, body: { error: 'plugins-remove needs --id' } })
+  })
+})
+
+// Phase 2 remaining (Plugin Inspector): a plugin's calls ride on plugins-get only, so the list main watches does not
+// change with every call
+describe('plugins-get calls', () => {
+  it('answers the call counts with one plugin, never in the list', async () => {
+    const forgotten: string[] = []
+    const calls = { of: (id: string): PluginCallCounts => (id === '@acme/astera-jira' ? { 'jobs-list': { ok: 3, refused: 1 } } : {}), forget: (id: string) => void forgotten.push(id) }
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', now: () => clock, calls })
+    await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })
+    expect((await m.get('@acme/astera-jira')).body).toMatchObject({ calls: { 'jobs-list': { ok: 3, refused: 1 } } })
+    const list = (await m.list()).body as { plugins: Record<string, unknown>[] }
+    expect(list.plugins[0]).not.toHaveProperty('calls')
+    // A plugin removed takes its counts along: one installed again starts from none
+    await m.remove('@acme/astera-jira')
+    expect(forgotten).toEqual(['@acme/astera-jira'])
   })
 })
 
@@ -645,7 +698,7 @@ describe('with a runtime (plugin runtime design P11)', () => {
     expect(await m.setEnabled('@acme/astera-jira', true)).toMatchObject({ body: { status: 'running', changed: true } })
     rt.statuses.set('@acme/astera-jira', { status: 'failed', reason: 'activate threw: x' })
     expect(await m.list()).toMatchObject({ body: { plugins: [{ status: 'failed', reason: 'activate threw: x' }] } })
-    expect(await m.setEnabled('@acme/astera-jira', true)).toMatchObject({ body: { status: 'running', changed: true } })
+    expect(await m.setEnabled('@acme/astera-jira', true)).toMatchObject({ body: { status: 'running', changed: true, restarted: true } })
     expect(rt.calls).toEqual(['start @acme/astera-jira', 'stop @acme/astera-jira', 'start @acme/astera-jira', 'restart @acme/astera-jira'])
   })
 
@@ -693,6 +746,33 @@ describe('logs and doctor', () => {
     for (const bad of [0, 1001, 2.5, 'x', -1])
       expect(await manager.logs('@acme/astera-jira', bad)).toEqual({ status: 400, body: { error: 'plugins-logs --lines must be a whole number from 1 to 1000' } })
     expect((await manager.logs('nope', undefined)).status).toBe(404)
+  })
+
+  // Phase 2 gate, spec E3 "audit": the Host's and the app's files, read together, for a plugin removed long ago too
+  it('answers the audit log, both files merged by time, of one plugin or all, whether or not it is installed', async () => {
+    const root = pluginsRoot(profile)
+    await fs.mkdir(root, { recursive: true })
+    const line = (e: object): string => `${JSON.stringify(e)}\n`
+    await fs.writeFile(
+      path.join(root, 'audit.jsonl'),
+      line({ at: 1, plugin: 'gone', event: 'installed', by: 'cli', version: '1.0.0' }) + line({ at: 3, plugin: 'gone', event: 'removed' }) + line({ at: 4, plugin: 'other', event: 'enabled' })
+    )
+    await fs.writeFile(path.join(root, 'audit-app.jsonl'), line({ at: 2, plugin: 'gone', event: 'panel-opened', detail: 'panel main' }))
+    expect(await manager.audit('gone', undefined)).toEqual({
+      status: 200,
+      body: {
+        entries: [
+          { at: 1, plugin: 'gone', event: 'installed', by: 'cli', version: '1.0.0' },
+          { at: 2, plugin: 'gone', event: 'panel-opened', detail: 'panel main' },
+          { at: 3, plugin: 'gone', event: 'removed' }
+        ]
+      }
+    })
+    expect((await manager.audit(undefined, '2')).body).toEqual({ entries: [{ at: 3, plugin: 'gone', event: 'removed' }, { at: 4, plugin: 'other', event: 'enabled' }] })
+    for (const bad of [0, 1001, 2.5, 'x', -1])
+      expect(await manager.audit(undefined, bad)).toEqual({ status: 400, body: { error: 'plugins-audit --lines must be a whole number from 1 to 1000' } })
+    expect(await manager.audit('', undefined)).toEqual({ status: 400, body: { error: 'plugins-audit --id must name a plugin' } })
+    expect(await manager.audit(5, undefined)).toEqual({ status: 400, body: { error: 'plugins-audit --id must name a plugin' } })
   })
 
   it('finds nothing wrong with a healthy plugin', async () => {
@@ -1095,8 +1175,8 @@ describe('installing from npm', () => {
       status: 400,
       body: { error: 'https://example.com/x.tgz is not an npm package: give a package name, with @version or @tag if you like' }
     })
-    expect(await m.inspect({ npm: ID, path: dir })).toEqual({ status: 400, body: { error: 'plugins-inspect takes --path or --npm, not both' } })
-    expect(await m.inspect({})).toEqual({ status: 400, body: { error: 'plugins-inspect needs --path <folder> or --npm <package>' } })
+    expect(await m.inspect({ npm: ID, path: dir })).toEqual({ status: 400, body: { error: 'plugins-inspect takes one of --path, --npm and --file' } })
+    expect(await m.inspect({})).toEqual({ status: 400, body: { error: 'plugins-inspect needs --path <folder>, --npm <package> or --file <package.tgz>' } })
     expect(npm.calls).toEqual([])
   })
 
@@ -1168,5 +1248,302 @@ describe('installing from npm', () => {
     expect(r.status).toBe(400)
     expect(body(r).error).toContain('@acme/astera-jira from npm')
     expect(body(r).error).not.toContain('.staging-')
+  })
+})
+
+// Plugin API 2 (ADR-008): a plugin with a UI page and no host entry runs no program; it is installed, listed and checked
+describe('a UI-only plugin', () => {
+  const UI_PERMS = ['commands.register', 'panels.register']
+  const contributes = { commands: [{ id: 'open', title: 'Open Hello', panel: 'main' }], panels: [{ id: 'main', title: 'Hello' }] }
+  /** A Plugin API 2 folder with dist/ui/index.html; `entry` adds a host entry beside the UI. */
+  const uiPlugin = async (folder: string, o: { entry?: boolean; page?: boolean; permissions?: string[] } = {}): Promise<string> => {
+    const at = await plugin(folder, {
+      name: 'hello-panel',
+      permissions: o.permissions ?? UI_PERMS,
+      astera: { apiVersion: '2', entry: o.entry ? './dist/plugin.js' : undefined, ui: 'dist/ui/index.html', contributes }
+    })
+    if (o.page !== false) {
+      await fs.mkdir(path.join(at, 'dist', 'ui'), { recursive: true })
+      await fs.writeFile(path.join(at, 'dist', 'ui', 'index.html'), '<!doctype html><title>hello</title>')
+    }
+    return at
+  }
+
+  it('shows its trust level, page and contributions before it is installed', async () => {
+    const r = body(await manager.inspect({ path: await uiPlugin('hello') }))
+    expect(r).toMatchObject({ id: 'hello-panel', apiVersion: '2', trust: 'restricted-ui', ui: 'dist/ui/index.html', contributes, compatible: true })
+    expect(r.entry).toBeUndefined()
+  })
+
+  // Phase 2 gate: a Host the app is not running beside runs no UI extension; the import fence keeps src/main, where a
+  // page is served, out of the Host bundle (src/host/importFence.test.ts)
+  it('starts nothing for a UI-only plugin when the Host starts, so a Host without the app runs no UI extension', async () => {
+    await manager.install({ path: await uiPlugin('hello'), grant: UI_PERMS })
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    await m.startAll()
+    expect(rt.calls).toEqual([])
+    expect(body(await m.list()).plugins).toMatchObject([{ id: 'hello-panel', status: 'ready' }])
+  })
+
+  // Phase 2 gate: removal deletes the plugin's log and settings, and its audit history stays readable
+  it('leaves the audit history of a removed plugin readable after its log and settings are gone', async () => {
+    const audit = createPluginAudit({ file: path.join(pluginsRoot(profile), AUDIT_FILE), now: () => clock })
+    const call = (cmd: string, args: Record<string, unknown>) => pluginsCommand({ manager, cmd, args, role: 'cli', marks: { effects: 0 }, audit, now: () => clock })
+    expect((await call('plugins-install', { path: await uiPlugin('hello'), grant: UI_PERMS })).status).toBe(200)
+    const log = path.join(pluginsRoot(profile), 'logs', 'hello-panel.log')
+    await fs.mkdir(path.dirname(log), { recursive: true })
+    await fs.writeFile(log, 'a line\n')
+    clock = 2_000
+    expect((await call('plugins-remove', { id: 'hello-panel' })).status).toBe(200)
+    await audit.flushed()
+    expect(existsSync(log)).toBe(false)
+    expect(body(await manager.audit('hello-panel', undefined)).entries).toEqual([
+      { at: 1_000, plugin: 'hello-panel', event: 'installed', by: 'cli', version: '1.0.0', detail: expect.stringMatching(/^restricted-ui; granted commands\.register, panels\.register; from /) },
+      { at: 2_000, plugin: 'hello-panel', event: 'removed', by: 'cli', version: '1.0.0' }
+    ])
+  })
+
+  it('installs, and is ready rather than stopped, with nothing handed to the runtime', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    const r = body(await m.install({ path: await uiPlugin('hello'), grant: UI_PERMS }))
+    expect(r).toMatchObject({ id: 'hello-panel', enabled: true, status: 'ready', trust: 'restricted-ui', ui: 'dist/ui/index.html', contributes })
+    expect(rt.calls).toEqual([])
+    await m.setEnabled('hello-panel', false)
+    await m.setEnabled('hello-panel', true)
+    // Disabling asks the runtime to stop it, which runs nothing for it; nothing is ever started
+    expect(rt.calls.filter((c) => !c.startsWith('stop '))).toEqual([])
+    expect(body(await m.get('hello-panel'))).toMatchObject({ status: 'ready' })
+  })
+
+  it('refuses a page that is not a file in the plugin', async () => {
+    const r = await manager.install({ path: await uiPlugin('hello', { page: false }), grant: UI_PERMS })
+    expect(r.status).toBe(400)
+    expect(body(r).error).toBe('the ui dist/ui/index.html is not a file in the plugin')
+  })
+
+  it('refuses an install whose grant leaves out what its contributions need, before anything is copied', async () => {
+    const r = await manager.install({ path: await uiPlugin('hello'), grant: ['commands.register'] })
+    expect(r.status).toBe(400)
+    expect(body(r).error).toBe('contributing panels needs the panels.register permission')
+    expect(await listed()).toEqual([])
+  })
+
+  it('is checked for its page and has no program to run', async () => {
+    await manager.install({ path: await uiPlugin('hello'), grant: UI_PERMS })
+    const checks = body(await manager.doctor('hello-panel')).checks as { name: string; ok: boolean; detail: string }[]
+    expect(checks.find((c) => c.name === 'ui')).toEqual({ name: 'ui', ok: true, detail: 'dist/ui/index.html' })
+    expect(checks.find((c) => c.name === 'entry')).toBeUndefined()
+    expect(checks.find((c) => c.name === 'runtime')).toEqual({ name: 'runtime', ok: true, detail: 'none: a UI-only plugin starts no program' })
+  })
+
+  it('with a host entry too, is trusted, needs both files and runs its entry', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    const both = await uiPlugin('both', { entry: true })
+    expect(body(await m.inspect({ path: both }))).toMatchObject({ trust: 'trusted', entry: './dist/plugin.js', ui: 'dist/ui/index.html' })
+    expect(body(await m.install({ path: both, grant: UI_PERMS }))).toMatchObject({ trust: 'trusted', status: 'running' })
+    expect(rt.calls).toEqual(['start hello-panel'])
+    const checks = body(await m.doctor('hello-panel')).checks as { name: string }[]
+    expect(checks.map((c) => c.name)).toEqual(expect.arrayContaining(['entry', 'ui']))
+  })
+
+  it('lists an API 1 plugin as trusted, as it always was', async () => {
+    await manager.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })
+    expect((await listed())[0]).toMatchObject({ trust: 'trusted', status: 'stopped' })
+  })
+})
+
+describe('a UI-only plugin: final review fixes', () => {
+  const contributes = { commands: [{ id: 'open', title: 'Open Hello', panel: 'main' }], panels: [{ id: 'main', title: 'Hello' }] }
+  const uiPlugin = async (folder: string, entry = false): Promise<string> => {
+    const at = await plugin(folder, {
+      name: 'hello-panel',
+      permissions: ['commands.register', 'panels.register'],
+      astera: { apiVersion: '2', entry: entry ? './dist/plugin.js' : undefined, ui: 'dist/ui/index.html', contributes }
+    })
+    await fs.mkdir(path.join(at, 'dist', 'ui'), { recursive: true })
+    await fs.writeFile(path.join(at, 'dist', 'ui', 'index.html'), '<!doctype html><title>hello</title>')
+    return at
+  }
+
+  // M7: the trust level shown is part of what the install checks the folder against
+  it('refuses a folder that gained a host entry after it was shown as restricted UI', async () => {
+    const at = await uiPlugin('hello')
+    await uiPlugin('hello', true)
+    const r = await manager.install({ path: at, grant: ['commands.register', 'panels.register'], expect: { name: 'hello-panel', version: '1.0.0', trust: 'restricted-ui' } })
+    expect(r.status).toBe(409)
+    expect(body(r).error).toBe('the folder changed after it was shown: it now holds hello-panel@1.0.0 as trusted code; run the install again')
+    // An expect without a trust level, from an older caller, is checked as before
+    expect((await manager.install({ path: at, grant: ['commands.register', 'panels.register'], expect: { name: 'hello-panel', version: '1.0.0' } })).status).toBe(200)
+  })
+
+  // Phase 2 remaining: a themes-only plugin is shown, and installed, as declarative
+  it('installs a themes-only plugin shown as declarative, and refuses an unknown trust level', async () => {
+    const at = path.join(dir, 'dusk')
+    await fs.mkdir(at, { recursive: true })
+    await fs.writeFile(
+      path.join(at, 'package.json'),
+      JSON.stringify({
+        name: 'dusk-theme',
+        version: '1.0.0',
+        astera: { apiVersion: '2', permissions: ['themes.register'], contributes: { themes: [{ id: 'dusk', title: 'Dusk', base: 'vega', colors: { accent: '#3fa7d6' } }] } }
+      })
+    )
+    // Final review M3: a folder shown as restricted UI that turned themes only is named for what it is now
+    const shownAsUi = await manager.install({ path: at, grant: ['themes.register'], expect: { name: 'dusk-theme', version: '1.0.0', trust: 'restricted-ui' } })
+    expect(body(shownAsUi).error).toBe('the folder changed after it was shown: it now holds dusk-theme@1.0.0 as themes only; run the install again')
+    const bad = await manager.install({ path: at, grant: ['themes.register'], expect: { name: 'dusk-theme', version: '1.0.0', trust: 'sandboxed' } })
+    expect(bad.status).toBe(400)
+    expect(body(bad).error).toBe('expect.trust must be trusted, restricted-ui or declarative')
+    const r = await manager.install({ path: at, grant: ['themes.register'], expect: { name: 'dusk-theme', version: '1.0.0', trust: 'declarative' } })
+    expect(r.status).toBe(200)
+    expect(body(r)).toMatchObject({ id: 'dusk-theme', trust: 'declarative', status: 'ready' })
+  })
+
+  // M9: Review Focus 4, a grant a contribution needs that the record lacks
+  it('is not ready when a contribution’s permission is missing from what was granted, and says which', async () => {
+    await manager.install({ path: await uiPlugin('hello'), grant: ['commands.register', 'panels.register'] })
+    const root = pluginsRoot(profile)
+    const records = await readRegistry(root)
+    await writeRegistry(root, records.map((r) => ({ ...r, granted: ['commands.register'] })))
+    expect(body(await manager.get('hello-panel'))).toMatchObject({
+      status: 'stopped',
+      reason: 'contributing panels needs the panels.register permission, which it was not granted: install it again and grant it'
+    })
+  })
+})
+
+// Phase 2 step 4a: a package `astera plugins pack` made, installed from its file. The archive is read once: its sha256 is
+// of the bytes that are extracted, and an install must name the sha256 its inspect showed.
+describe('install from a package file', () => {
+  const packOf = async (src: string, file: string): Promise<string> => {
+    const { packFolder } = await import('./pack')
+    const out = path.join(dir, file)
+    await fs.writeFile(out, (await packFolder(src)).tgz)
+    return out
+  }
+  const sha256Of = async (file: string): Promise<string> => {
+    const { createHash } = await import('node:crypto')
+    return createHash('sha256').update(await fs.readFile(file)).digest('hex')
+  }
+
+  it('shows what the package holds and asks for, with its sha256', async () => {
+    const file = await packOf(await plugin(FOLDER), 'jira-1.0.0.tgz')
+    const r = await manager.inspect({ file })
+    expect(r.status).toBe(200)
+    expect(body(r)).toMatchObject({ id: '@acme/astera-jira', version: '1.0.0', permissions: ['jobs.read', 'jobs.create'], source: { file, sha256: await sha256Of(file) } })
+    expect(await leftovers()).toEqual([])
+  })
+
+  it('installs the package it was shown, recording the file and its sha256', async () => {
+    const file = await packOf(await plugin(FOLDER), 'jira-1.0.0.tgz')
+    const sha256 = await sha256Of(file)
+    const r = await manager.install({ file, grant: ['jobs.read'], expect: { name: '@acme/astera-jira', version: '1.0.0', trust: 'trusted', sha256 } })
+    expect(r.status).toBe(200)
+    expect(body(r)).toMatchObject({ id: '@acme/astera-jira', permissions: ['jobs.read'], source: { kind: 'file', path: file, sha256 } })
+    expect(await fs.readFile(path.join(installed(), '@acme+astera-jira', 'dist', 'plugin.js'), 'utf8')).toBe('export default {}')
+    expect((await readRegistry(pluginsRoot(profile)))[0].source).toEqual({ kind: 'file', path: file, sha256 })
+    expect(await leftovers()).toEqual([])
+  })
+
+  it('refuses a package that changed after it was shown, and an install that names no sha256', async () => {
+    const file = await packOf(await plugin(FOLDER), 'jira-1.0.0.tgz')
+    const shown = await sha256Of(file)
+    await packOf(await plugin('other', { permissions: ['jobs.read'] }), 'jira-1.0.0.tgz')
+    const changed = await manager.install({ file, grant: ['jobs.read'], expect: { name: '@acme/astera-jira', version: '1.0.0', sha256: shown } })
+    expect(changed).toMatchObject({ status: 409, body: { error: expect.stringMatching(/changed after it was shown/) } })
+    const none = await manager.install({ file, grant: ['jobs.read'], expect: { name: '@acme/astera-jira', version: '1.0.0' } })
+    expect(none).toMatchObject({ status: 400, body: { error: 'plugins-install --file needs expect: the { name, version, sha256 } its inspect showed' } })
+    expect(await listed()).toEqual([])
+    expect(await leftovers()).toEqual([])
+  })
+
+  it('refuses --file beside --path or --npm, a relative path and a file that is not there', async () => {
+    const file = await packOf(await plugin(FOLDER), 'jira-1.0.0.tgz')
+    expect((await manager.inspect({ file, path: dir })).status).toBe(400)
+    expect((await manager.inspect({ file, npm: 'x' })).status).toBe(400)
+    expect(await manager.inspect({ file: 'jira-1.0.0.tgz' })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/not an absolute path/) } })
+    expect(await manager.inspect({ file: path.join(dir, 'none.tgz') })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/is not a file/) } })
+  })
+
+  it('refuses an archive whose entry leaves the package, or holds a link, before anything is installed', async () => {
+    const pkg = JSON.stringify({ name: 'evil', version: '1.0.0', astera: { apiVersion: '1', entry: 'index.js', permissions: [] } })
+    const escape = path.join(dir, 'escape.tgz')
+    await fs.writeFile(escape, tgzOf([{ name: 'package/package.json', body: pkg }, { name: 'package/../../evil.js', body: 'x' }]))
+    expect(await manager.inspect({ file: escape })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/^cannot install from .*escape\.tgz: the package has an entry that leaves the package/) } })
+    const link = path.join(dir, 'link.tgz')
+    await fs.writeFile(link, tgzOf([{ name: 'package/package.json', body: pkg }, { name: 'package/index.js', type: '2', linkname: '/etc/passwd' }]))
+    expect(await manager.inspect({ file: link })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/holds a link or a device/) } })
+    expect(existsSync(path.join(dir, 'evil.js'))).toBe(false)
+    expect(await listed()).toEqual([])
+    expect(await leftovers()).toEqual([])
+  })
+})
+
+describe('install from a package file, final review', () => {
+  // m5: refused by its size before it is read into the Host
+  it('refuses a file larger than any package could be', async () => {
+    const big = path.join(dir, 'big.tgz')
+    const h = await fs.open(big, 'w')
+    await h.truncate(257 * 1024 * 1024)
+    await h.close()
+    expect(await manager.inspect({ file: big })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/is larger than any plugin package/) } })
+  })
+})
+
+// Phase 4 (spec M3): Safe Mode runs no third-party plugin, and turning it off brings them back as they were
+describe('Safe Mode', () => {
+  it('stops every running plugin when it goes on, starts none while it is on, and starts the enabled ones when it goes off', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })
+    rt.calls.length = 0
+    expect(body(await m.safeMode({ on: true }))).toMatchObject({ safeMode: true, changed: true })
+    expect(rt.calls).toEqual(['stop @acme/astera-jira'])
+    await m.startAll()
+    expect((await m.setEnabled('@acme/astera-jira', true)).status).toBe(200)
+    expect(rt.calls).toEqual(['stop @acme/astera-jira'])
+    const listed = body(await m.list())
+    expect(listed.safeMode).toBe(true)
+    expect((listed.plugins as Record<string, unknown>[])[0]).toMatchObject({ enabled: true, status: 'stopped', reason: 'Safe Mode is on: no plugin runs' })
+    expect(body(await m.safeMode({ on: false }))).toMatchObject({ safeMode: false, changed: true })
+    expect(rt.calls).toEqual(['stop @acme/astera-jira', 'start @acme/astera-jira'])
+    expect(body(await m.list()).safeMode).toBeUndefined()
+  })
+
+  it('reads Safe Mode from the profile, so a Host that starts with it on starts nothing', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })
+    await fs.writeFile(path.join(pluginsRoot(profile), 'safe-mode'), '')
+    rt.calls.length = 0
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime }).startAll()
+    expect(rt.calls).toEqual([])
+  })
+})
+
+// Phase 4 final review I1, m9: Safe Mode has one door, and says only what is true
+describe('Safe Mode, final review fixes', () => {
+  it('does not start a failed plugin again when it is enabled while Safe Mode is on', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })
+    await m.safeMode({ on: true })
+    rt.statuses.set('@acme/astera-jira', { status: 'failed', reason: 'it kept crashing' })
+    rt.calls.length = 0
+    const r = await m.setEnabled('@acme/astera-jira', true)
+    expect(rt.calls).toEqual([])
+    expect(body(r)).toMatchObject({ changed: false, reason: 'Safe Mode is on: no plugin runs' })
+  })
+
+  it('says a plugin still running when Safe Mode was set with no Host answering is running, and why', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })
+    await fs.writeFile(path.join(pluginsRoot(profile), 'safe-mode'), '')
+    const listed = (body(await m.list()).plugins as Record<string, unknown>[])[0]
+    expect(listed).toMatchObject({ status: 'running', reason: 'Safe Mode is on, but this plugin was already running: turn Safe Mode off and on again, or restart the Host, to stop it' })
   })
 })

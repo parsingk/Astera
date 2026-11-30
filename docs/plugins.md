@@ -6,6 +6,9 @@ a client from [the SDK](sdk.md) that the Host answers within the permissions you
 Astera's events somewhere, to react to a failed Run, or to connect Astera to a tool of your own, without keeping a
 script running yourself.
 
+This guide is about those plugins. Astera also reads Plugin API 2 manifests, which add a plugin that runs no program
+and only shows pages in Astera panels: see [Plugin API 2](#plugin-api-2).
+
 Where it stands:
 
 - A plugin is installed from a folder or from npm, and runs in the background: Astera calls its `activate` and lets it
@@ -16,7 +19,7 @@ Where it stands:
   ([Completion check plugins](#completion-check-plugins)).
 - `@astera-app/plugin-sdk` holds the plugin's types and `definePlugin`. A plugin needs nothing from it to run:
   [the sample](../examples/plugins/webhook-notifier) is plain JavaScript and uses its types for the editor only.
-- The Plugin API is version `1`.
+- The Plugin API is version `1`; Astera also reads version `2` ([Plugin API 2](#plugin-api-2)).
 
 ## Plugins are trusted code
 
@@ -30,6 +33,12 @@ Astera shows this warning, with what the plugin asks for, before you approve an 
 from `astera plugins install` without `--yes`.
 
 ## Quick start
+
+From a template instead, the whole loop is five commands: `astera plugins init my-panel --template ui`, `plugins
+validate --path my-panel`, `plugins test --path my-panel`, `plugins pack --path my-panel` and `plugins install --file
+my-panel-0.1.0.tgz --yes`, then `plugins remove --id my-panel`. Measured on 2026-11-27 on Windows 11 Enterprise with
+an Intel Core i7-12700F and 32 GB, with Astera's Host already running, they took 2.4 seconds together; the time to
+write the plugin is yours.
 
 A plugin is a folder with a `package.json`. Make a folder named `hello-astera` with this `package.json`:
 
@@ -88,7 +97,7 @@ The manifest is `package.json`: npm's own fields, and an `astera` field for Aste
 | `version` | A semver version. |
 | `displayName` | Optional. What the app shows, up to 64 characters. |
 | `description` | Optional. Shown when you install it: its first 500 characters. |
-| `astera.apiVersion` | The Plugin API it is written for: `"1"`. |
+| `astera.apiVersion` | The Plugin API it is written for: `"1"` (or `"2"`, see [Plugin API 2](#plugin-api-2)). |
 | `astera.entry` | The file Astera starts, relative to the folder: an ES module (`.mjs`, or `.js` with `"type": "module"`) or CommonJS. |
 | `astera.permissions` | What it asks Astera for ([Permissions](#permissions)). A person may grant fewer. |
 | `astera.settingsSchema` | Optional. The settings a person gives it ([Settings and secrets](#settings-and-secrets)). |
@@ -500,6 +509,39 @@ the log and in the reason `plugins list` gives, each line of a secret that runs 
 than 4 characters is not hidden, as it would take ordinary words out of every line. Only the value itself is found: a
 token the plugin encodes, splits or puts in a URL of its own is not, so do not log secrets in any form.
 
+## Audit
+
+`astera plugins audit` prints what happened to plugins, oldest first: `--id <id>` for one plugin, installed or not, and
+`--lines <n>` for more than the last 100. A removed plugin keeps its history: its log goes with it, its audit records do
+not.
+
+The Host writes them to `<profile>/plugins/audit.jsonl` and the app to `<profile>/plugins/audit-app.jsonl`, each file
+kept to 1 MiB, with one older file beside it. Each line is a JSON record with its time, the plugin and the event, and
+when there is one, who made the change (`app` or `cli`), the version and a detail:
+
+- the changes made from the app or the CLI: `installed` and `updated`, with the trust level, the permissions granted
+  and where it came from; `enabled`, `disabled` and `removed`; `configured`, with the keys set and unset; and
+  `change-refused`, such as an install an agent's shell tried;
+- its process: `started`, `exited` when it ended on its own, `stopped` when Astera stopped it, and `failed` when Astera
+  gave up starting it again;
+- its calls to the Host: `call-refused`, with the Host's sentence, and `call` for the ones that change something:
+  `jobs-create`, `jobs-run`, `runs-stop`, `runs-resume`, `tasks-add` and `questions-answer`. Reads are not recorded;
+- its panels: `panel-opened`, `bridge-refused` for a call the panel's bridge refused, and `attach-refused` for a page
+  that was not the one Astera prepared.
+
+A record holds names only, never a setting value or what a call carried; a `failed` record's reason is the plugin's own
+words, with its secret settings hidden as in its log. The same refusal or exit again within 1 minute is not written
+again: the line after it says how many more times it came.
+
+## Inspector
+
+Settings, Plugins, **Inspect** on a plugin shows what it is doing: its state and why, its version, trust level, process
+and when it was installed; the permissions granted, and the ones it asked for that were not; how many commands, panels,
+sidebar views, status bar items and themes it adds; how many times it called each Host command since the Host started,
+and how many of those were refused; the checks `astera plugins doctor` runs; and its last 50 audit records. It shows no
+secret and nothing a call carried, only names, counts and what the doctor says; its log is under **Logs**, with its
+secret settings hidden.
+
 ## Settings and secrets
 
 **Settings** are what a person gives the plugin: a URL, a project, a token. The manifest declares them in
@@ -612,6 +654,33 @@ move, or bundle. Keep the package small with `files` in `package.json`. Astera r
 scopes, tokens) applies; without it, Astera fetches an npm of its own ([the `astera` command](cli.md#plugins) says
 how).
 
+### From a package file
+
+`astera plugins pack --path <folder>` makes a package of a folder that validates: npm's rules for what goes in, npm's
+layout and file name
+(`<name>-<version>.tgz`, beside the folder unless `--out` says where), the same bytes each time the same Astera packs
+it, and its sha256 and npm integrity in the answer, to publish beside it. It reads the package back as `install --file`
+will before writing it, so a package it writes is one Astera installs. It leaves out, and names, a `.git` folder and OS
+junk (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._` files, `npm-debug.log`), credentials anywhere (`.env` files but
+`.env.example`, `.envrc`, `.npmrc`, `.netrc`, `.pypirc`, `.yarnrc.yml`, `.git-credentials`, SSH keys, whatever is under
+`.ssh` or `.aws`), and outside `node_modules` keys and certificates and an old package at the top.
+What goes in follows npm. `files` in package.json chooses the files, as npm reads it (a folder, a glob, a later `!`
+taking files back out), and package.json, a README, a LICENSE and the `astera` entry and ui always go in; list a ui's
+folder in `files` so its scripts and styles go with its page. `node_modules` stays out but for the packages
+`bundleDependencies` names (or every dependency for `"bundleDependencies": true`) and the packages those need. Since
+installing from the file fetches nothing, a package missing one of its `dependencies` is refused
+(`DEPENDENCIES_NOT_PACKED`): bundle the plugin into its entry (see below) and keep what the bundle holds in
+`devDependencies`, or list the dependency in `bundleDependencies`.
+
+```sh
+astera plugins pack --path ./my-plugin
+astera plugins install --file ./my-plugin-0.1.0.tgz --yes
+```
+
+Installing from the file reads it once: the Host extracts that copy with the limits an npm package has (no entry that
+leaves the package, no link or device, at most 20,000 entries and 256 MiB), shows what it holds with its sha256, and
+installs only those bytes. No npm runs and no dependency is fetched.
+
 ### TypeScript, and bundling
 
 Install the plugin SDK for its types, as a dev dependency. npm installs `@astera-app/client` beside it, whose types
@@ -660,7 +729,29 @@ Bundle to CommonJS, as here, and point `astera.entry` at `dist/index.cjs`. Many 
 
 ## Developing a plugin
 
-Edit, install again, read the log:
+`astera plugins init <name> --template <kind>` writes a starting folder: `ui` (a panel, Plugin API 2), `host` (a
+plugin Astera runs), `check` (a completion check) or `source` (a job source), each the smallest that installs, in plain
+JavaScript with no dependency. `astera plugins validate --path <folder>` checks a folder the way an install would and
+names each problem by a code (`MANIFEST_INVALID` with the field it is about, `ENTRY_MISSING`, `UI_MISSING`,
+`COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), exit 1 when there is one; that this Astera would not run it is
+a warning (`INCOMPATIBLE`), since an install still takes it. Neither starts a Host
+or changes anything in Astera.
+
+```sh
+astera plugins init my-plugin --template host
+astera plugins validate --path ./my-plugin
+```
+
+`astera plugins test --path .` runs the plugin in Astera's plugin runtime against a fake Host, without the app: it starts,
+answers what its capability is asked, keeps running when a call it was not granted is refused, and stops when asked; a
+UI page is checked against what a panel allows. Each check that fails is named, with why. Each answer is read as
+Astera reads it, so one Astera would refuse fails here. A job source's or a check's calls are its real code: a source
+that reads a service needs that service, and a setting it needs is given with `--set key=value`.
+
+`astera plugins dev --path . --yes` installs the folder, then installs it again each time it changes, with the
+permissions you approved; an open panel of the plugin shows the new page by itself. It does not install a folder with
+problems, and waits for you to run it again when the folder asks for something new. Or, by hand, edit, install again,
+read the log:
 
 ```sh
 astera plugins install --path . --yes
@@ -681,8 +772,11 @@ Astera's plugin runtime.
 `astera plugins list` gives each plugin's status, and the reason when there is one.
 
 **`incompatible`.** This Astera will not run it, and the reason says why: a Plugin API it does not speak, a
-`minAsteraVersion` newer than this Astera, or a capability it does not run yet. Update Astera, or take the
-capability out of the manifest.
+`minAsteraVersion` newer than this Astera, an `engines.astera` range this Astera is outside of, or a capability it
+does not run yet. Update Astera, or take the capability out of the manifest.
+
+**`ready`.** A restricted UI plugin ([Plugin API 2](#plugin-api-2)) that is enabled with what it needs granted. It has
+no program to run.
 
 **`stopped`, needs settings.** A required setting has no value. Set it with `astera plugins configure`.
 
@@ -704,7 +798,140 @@ install Node.js, or install from a folder. [The `astera` command](cli.md#plugins
 **A child process starts Astera** (on macOS or Linux). It was started from `process.execPath` without
 `ELECTRON_RUN_AS_NODE=1` ([The Node a plugin runs on](#the-node-a-plugin-runs-on)).
 
+## Plugin API 2
+
+Astera reads Plugin API 2 manifests (`"apiVersion": "2"`), which carry what
+[ADR-008](../knowledge/decisions/ADR-008-plugin-ui-runs-in-a-sandboxed-guest.md) decided for plugin UI:
+
+- `astera.entry` becomes optional, and `astera.ui` names the `.html` page the plugin's panels show: a relative path
+  with `/` between folders, and no `..`, `%`, `\`, `?`, `#` or URL.
+- `astera.contributes.panels` lists panels, `{ "id", "title" }`, and `astera.contributes.commands` lists commands,
+  `{ "id", "title", "panel" }`, each opening one of the panels. An id is lower-case letters, digits and `. _ -`, up to
+  64; a title is up to 64 characters. At most 20 panels and 50 commands.
+- `astera.contributes.sidebar`, `astera.contributes.statusBar` and `astera.contributes.themes` add
+  [sidebar views](#sidebar-views), [status bar items](#status-bar-items) and [themes](#themes).
+- Four permissions are for the UI: `commands.register` and `panels.register`, which commands, panels, sidebar views and
+  status bar items need; `themes.register`, which themes need; and `workspace.read`.
+- `engines.astera`, at the top of package.json as npm's own field, is a range of comparators such as
+  `">=1.7.0 <2.0.0"` that this Astera must satisfy.
+
+A plugin with an `astera.entry` is trusted code, as every API 1 plugin is. A plugin with a `ui` and no entry is
+**restricted UI**: it starts no program, declares no capabilities or settings, and asks only for the UI permissions. A
+plugin with neither, only themes, is **declarative**: it runs no code and shows no page, and asks only for
+`themes.register`. Astera lists either as `ready` once it is enabled with what it needs granted, and its install prompt
+says what it is instead of the trusted code warning.
+
+### Panels
+
+A contributed command is listed in the app's command palette, after Astera's own actions and named by its plugin, while
+the plugin is enabled and ready. Running it opens its panel as a tab in the workbench, or brings that tab forward when it
+is already open; the tab comes back after a restart, loaded when it is selected, unless the plugin was removed or no
+longer contributes the panel.
+
+The panel's page runs in a sandboxed guest of its own, never in Astera's window, with a session of its own that keeps
+nothing after the app quits:
+
+- It loads only files inside the plugin's folder, from `astera-plugin://<plugin>/`. Its Content-Security-Policy allows
+  its own scripts, styles, images and fonts, inline styles, and `data:` images and fonts; an inline `<script>`, an
+  inline handler such as `onclick`, a frame, and every request to the network are refused.
+- It has no Node, opens no window, navigates nowhere outside its own pages, downloads nothing, and gets no permission
+  (camera, notifications, devices and the rest).
+- `window.astera.context()` answers `{ plugin, panel, project }`, with `project` (`{ root, name }`) only when the plugin
+  has `workspace.read` and a project was open when the panel opened. It is the bridge's one method for now, answered at
+  most 20 times a second.
+- Every Astera theme is dark, and the page does not follow it on its own: a page that follows the system's light mode
+  stands white beside the app. Declaring `color-scheme: dark`, as the sample does, keeps it dark.
+
+Turning the plugin off, removing it or installing it again closes its open panels, from the app at once and from the CLI
+within a few seconds; each tab then asks again by itself, so a plugin installed again shows its new page and one turned
+off or removed says so. Removing the plugin, from the app or the CLI, also clears what its pages stored, so it starts
+with nothing when installed again; turning it off or updating it keeps that. A page that crashes is not opened again by itself: its tab says it stopped and offers to open
+it. [Hello panel](../examples/plugins/hello-panel) is a plugin with one panel to start from.
+
+### Sidebar views
+
+`astera.contributes.sidebar` lists `{ "id", "title", "panel" }`: each shows one of the plugin's panels in the sidebar.
+At most 2 a plugin, and they need `panels.register`. Each gets a button on the left rail, after How It Works, with one
+puzzle icon for every plugin and its title and plugin as the tooltip; a plugin's own icon is never drawn. Pressing it
+shows the panel in the sidebar, and pressing it again folds the sidebar, as the rail's other views do.
+
+The view is the same sandboxed guest as the panel's tab, with the same page, rules and `window.astera.context()`. Its
+choice is remembered with the window's layout; while the plugin is off, removed or not ready the sidebar shows the
+session list, and the view comes back when the plugin does.
+
+### Status bar items
+
+`astera.contributes.statusBar` lists `{ "id", "text", "command" }`: a text in the status bar that runs one of the
+plugin's contributed commands, which opens its panel. The text is up to 24 characters, with no control, invisible or
+direction-changing character. At most 2 a plugin, and they need `commands.register`. The bar shows them after the
+session count, in plugin id order, at most 6 in all, while the plugin can open its panel. The text is fixed: a plugin
+cannot change it while it runs.
+
+### Themes
+
+`astera.contributes.themes` lists `{ "id", "title", "base", "colors" }`: a colour theme over one of Astera's own
+(`vega`, `orion`, `umbra`, `aurora`, `antares`, `quasar` or `sirius`). At most 4 a plugin, and they need
+`themes.register`, which needs no `ui`. A theme is picked in Settings, Appearance, under Plugin themes, named with
+its plugin.
+
+`colors` sets any of `bg`, `rail`, `panel`, `elevated`, `surfaceHover`, `termBg`, `line`, `lineSoft`, `text`,
+`textDim`, `textFaint`, `railIcon`, `accent`, `accentInk`, `statusBg`, `statusInk` and `mdLink`, each a `#rrggbb`
+colour; the rest are the base's. Nothing else reaches the app: no `url()`, no variable, no font or corner, no CSS.
+Astera refuses a theme, at install and again before it applies it, when:
+
+- a surface it sets (`bg`, `rail`, `panel`, `elevated`, `surfaceHover`, `termBg`) is brighter than #303236, since the
+  colours every theme shares (file icons, git, warnings) are made for dark surfaces;
+- its colours read under the floors Astera's own themes keep: text on bg 7:1, text on panel 4.5:1, text on elevated
+  4.5:1, text-dim on elevated 4.5:1, text-faint on elevated 3:1, rail-icon on rail 4.5:1, accent on bg 3:1, accent-ink
+  on accent 4.5:1, status-ink on status-bg 4.5:1, md-link on bg 4.5:1, text-dim on bg 3:1, text-dim on panel 3:1.
+
+Turning the plugin off or removing it shows the default theme and keeps the choice, so turning it on again brings the
+theme back. [Dusk theme](../examples/plugins/dusk-theme) is a themes-only plugin to start from.
+
+## Catalog
+
+A catalog lists plugins at exact versions in a signed index, and Astera installs from it only the bytes the index
+names. Astera ships with no catalog and no key: set one you trust with `astera plugins catalog-configure --url <index>
+--key <id=publicKey>` (an https address, or the path of an index.json on this computer), or in Settings, Plugins,
+Catalog. [The registry guide](plugin-registry.md) says how a catalog is laid out, signed, reviewed and revoked.
+
+- The index is fetched with its signature and taken only if one of the keys you set signed its exact bytes. Astera
+  keeps the last one it verified: an older index, or another index of the same number, is refused, and a network
+  failure keeps the copy it had and says so. An index past its expiry is shown and installs nothing.
+- `astera plugins catalog [--refresh]` lists each plugin with the newest version this Astera runs and the one
+  installed. `astera plugins catalog-install --id <id> [--version <v>]` downloads that version (https, or a path beside
+  a local index; at most the size the index names and never over 50 MiB), checks its sha256 and size, checks that the
+  package is the one listed (the same id, version and trust level, asking for no more permissions than the index
+  lists), then shows it for your approval as any install does. A failed download or install keeps the installed
+  version. An update asking for a permission it was not granted asks you again.
+- A version the catalog revokes is never offered; one installed from the catalog is turned off when a verified index
+  names it, cannot be turned on, and is not deleted. There is no automatic update.
+- Catalog installs are told apart from folder, npm and package-file installs, which stay as they were.
+
+## Safe Mode
+
+`astera plugins safe-mode --on` stops every plugin, and none starts or draws anything in the app (no panel, sidebar
+view, status item or theme) until `astera plugins safe-mode --off`, which starts the enabled ones again. It is kept in
+the profile, so a Host that starts with it on starts none, and it can be set with no Host running, for when the app
+does not open. Settings, Plugins has the same switch. `astera plugins disable --all` turns every plugin off instead.
+
+## Compatibility and support
+
+A plugin names the Plugin API it is written for (`apiVersion`, 1 or 2) and, for API 2, the Astera versions it runs on
+(`engines.astera`). Astera keeps running every Plugin API it has shipped: an API 1 plugin runs unchanged. A change that
+would break a plugin comes as a new Plugin API, with the old one kept and its removal announced in the release notes
+at least one minor release ahead. The SDK packages follow semantic versioning on their own, apart from the app's
+version.
+
 ## Not yet
 
 - The `github` and `how-it-works` commands for plugins, which their permissions are already named for.
-- A folder for each plugin's own data, and a development mode that reloads a plugin as you edit it.
+- A folder for each plugin's own data.
+- Further extension points, deferred until there is demand for each and the means to maintain it, each in a release of
+  its own: custom editors (a file type or URI opened in an isolated view, with open, save, dirty and undo), debug
+  adapters (DAP launch and attach, breakpoints, stepping, variables), workflow triggers (a signed, idempotent outside
+  event that makes an approved Job), lifecycle hooks (before and after steps that cannot bypass a required approval or
+  check), and a remote editor inside a Remote Runtime's file permissions.
+- A plugin that adds a kind of worker. An agent that speaks ACP already works a Task without one: register it in
+  Settings, Agents, and give the Task `--external-agent` ([jobs.md](jobs.md)). `astera agents capabilities` says what
+  such a worker can do.

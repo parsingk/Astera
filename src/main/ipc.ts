@@ -1,4 +1,11 @@
-import { ipcMain, dialog, app, shell, session, webContents, type BrowserWindow, type WebContents } from 'electron'
+import { dialog, app, shell, session, webContents, clipboard, type BrowserWindow, type WebContents } from 'electron'
+// Every handler here answers only the app's own window (ipcGuard.ts)
+import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
+import { randomBytes } from 'node:crypto'
+import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
+import { pageKeys } from './pageKeys'
+import { createPluginListWatch } from './plugins/pluginListWatch'
+import { inSafeMode, pluginRowsOf } from '../core/plugins/pluginRows'
 import { killProcessTree } from '../core/run/kill'
 import { cachedByStamp } from '../core/stampCache'
 import fsSync, { promises as fs, existsSync, readFileSync } from 'node:fs'
@@ -26,6 +33,7 @@ import { codexRolloutFromNote, noteRolloutPath, type CodexRolloutWatcher } from 
 import type { DesktopNotifier } from './desktopNotifier'
 import type { SessionSignalForwarder } from './sessionSignals'
 import type { DesktopNotifySettings } from '../core/notify/settings'
+import type { WorkspaceFeatures } from '../core/settings/workspaceFeatures'
 import type { AttentionState, Attention } from '../core/sessions/attention'
 import { createRendererGate } from './rendererGate'
 import type { PendingPromptState } from '../core/sessions/pendingPrompt'
@@ -77,6 +85,12 @@ import { createFindingsRoute } from './host/findingsRoute'
 import { createAppPullRequests } from './host/appPullRequests'
 import { createSourcesRoute } from './host/sourcesRoute'
 import { createHostGitHubRoute } from './host/hostGitHubRoute'
+import { createHostRoute } from './host/hostRoute'
+import { hostWritesFinding, stampFindings } from '../core/problems/findingStates'
+import { createTestResults, resultOfRun, type TestRunResult } from './testResults'
+import { readTestReport } from '../core/tests/read'
+import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
+import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
@@ -109,6 +123,7 @@ import { createMirrorStore, OrchStateConflict } from './orchestration/mirrorStor
 import { createResumeSweep, type ResumeSweep } from '../core/orchestration/exec/resumeSweep'
 import { createOrchCommitHook } from './orchestration/commitHook'
 import { createReviewStarter } from '../core/orchestration/exec/review'
+import { createExternalWorks } from '../core/orchestration/exec/externalWork'
 import { externalReviewIo } from '../core/orchestration/exec/externalReviewIo'
 import { probeReviewer, type ReviewerProbe } from '../core/acp/probe'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
@@ -122,6 +137,7 @@ import { appDiscardRunWorktree, appTimerTick, stopRunFromPanel } from './orchest
 import { HOST_UNRESPONSIVE_MS } from '../core/host/unresponsive'
 import { readUnderstandingFile } from '../core/understanding/read'
 import { readChanges, readFileDiff, readRangeDiff, trackedTreeState } from '../core/git/changes'
+import { auditWriteTargets } from '../core/review/auditWrites'
 import { readWorkUnitsFile } from '../core/workUnit/store'
 import { HandoffStore } from './handoff/store'
 import { createAppJournal } from './continuity/appJournal'
@@ -239,6 +255,12 @@ import { buildResumeNote, buildResumePacket, buildTabResumeText } from '../core/
 import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/statusline'
 import { listCodexMentions } from './codexMentions'
 import { createFileIndex } from './fileIndex'
+import { createQuickOpen } from './quickOpen'
+import { createTextSearch } from './textSearch'
+import { completionProducer, createProblems, createProblemsPing, lspProducer, statMtime, testProducer } from './problems'
+import { createHostLspView, createInterpreterLookup, venvInterpreterFor } from './host/hostLsp'
+import { interpreterPathProblem, languageServerPathProblem, type LanguageServerSettings } from '../core/settings/languageServers'
+import type { LspOpenFile } from '../core/lsp/model'
 import { filterFilePaths } from '../core/files/fileMatch'
 import { sortEntries, isPathWithin, isSamePath, renamePlan, resolveProjectRootFrom } from '../core/files/tree'
 import { OUTSIDE_ROOT, writeWithinRoot } from '../core/files/atomicWrite'
@@ -279,11 +301,11 @@ import {
 } from '../core/worktrees/git'
 import { readPushState } from '../core/worktrees/push'
 import { t, isLang, type MessageKey } from '../core/i18n'
-import { isThemeId } from '../core/theme/themes'
+import { isStoredThemeId } from '../core/plugins/pluginThemes'
 import type { LangPreference } from '../core/i18n'
 import { pickInitialLang } from '../core/i18n/locale'
 import { listJdks } from './jdkScanner'
-import { listPythonInterpreters } from './pythonScanner'
+import { listOutsidePythonInterpreters, listPythonInterpreters } from './pythonScanner'
 import { hasPythonProject } from '../core/run/python'
 import { listComposeServices } from './composeScanner'
 import { listDotnetProjects } from './dotnetScanner'
@@ -293,6 +315,7 @@ import { executeLaunch } from './run/launch'
 import { agentDirOf, folderToOpen, resolveConsolePath, resolveExistingPath } from './run/resolveLink'
 import { mediaAllowlist } from './media/allowlist'
 import { admitProjectMedia } from './media/admit'
+import { existsInProject } from './projectFileExists'
 import { mediaKindOf } from '../core/files/media'
 import { saveConfigsBatch } from './run/saveConfigs'
 import { planFileRun } from './run/runFile'
@@ -307,7 +330,8 @@ import { createLiveWrites } from './kube/liveWrites'
 import { createWatchRegistry } from './kube/clusterWatch'
 import { createLogRegistry } from './kube/logStreams'
 import { createShellRegistry } from './kube/shells'
-import { createForwardRegistry, pickLocalPort, realPortProbe, realAnyFreePort } from './kube/forwards'
+import { createForwardRegistry, pickLocalPort, realPoke, realPortProbe, realAnyFreePort } from './kube/forwards'
+import { createForwardPodWatch } from './kube/forwardPods'
 import { nodePtyFactory } from '../core/sessions/nodePtyFactory'
 import { kubectlBin } from '../core/kube/kubectl'
 import { streamKubectl } from '../core/kube/stream'
@@ -426,6 +450,13 @@ export interface HostWiring {
 /** The most this will write for one dropped or pasted file. A prompt attachment is a screenshot or a
  *  document, not a disk image, and the cap is what keeps a stray drop from filling a disk. */
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+/** How long sessions.list({ afterTakeBack: true }) waits for the Host's startup take back before answering anyway. */
+const SESSIONS_TAKEN_BACK_WAIT_MS = 5000
+/** How often an open plugin panel's plugin is checked against the Host's list, to catch one turned off from the CLI. */
+const PANEL_WATCH_MS = 5000
+const afterTakeBack = (opts: unknown): boolean =>
+  typeof opts === 'object' && opts !== null && (opts as { afterTakeBack?: unknown }).afterTakeBack === true
 
 // The same string core's handleCommand lets send the driving loop's own calls (APP_CALLER).
 const UI_CALLER = APP_CALLER
@@ -912,7 +943,10 @@ export function registerIpc(
    *  fills it lives here. Optional so the existing harnesses keep compiling; a missing one is built. */
   agentGuestsIn?: AgentGuestRegistry<WebContents>,
   /** index.ts's share of the Astera Host — see HostWiring. */
-  hostWiring?: HostWiring
+  hostWiring?: HostWiring,
+  /** Plugin panel guests (ADR-008), built in index.ts beside agentGuests: its attach guard asks them. A missing one is
+   *  built, as agentGuests is. */
+  panelGuestsIn?: PanelGuests
 ): void {
   const agentGuests = agentGuestsIn ?? new AgentGuestRegistry<WebContents>((id) => webContents.fromId(id))
   // 재생 데이터는 렌더러가 귀를 열 때까지 게이트가 붙잡는다. `webContents.send` 는 들을 사람이
@@ -1305,7 +1339,12 @@ export function registerIpc(
    *  store-shaped facade it builds over this, and `startHostClient` fills it from every `orch-state`
    *  push. Constructed unconditionally, because the pushes arrive whether or not the Jobs feature is
    *  switched on in this app, and an empty mirror costs nothing. */
-  const orchMirror = createMirrorStore({ call: orchCall })
+  // The Host's finding stamp run over main's own writes too (Phase 3 Part 1b): a repair asked here marks its findings at
+  // once, without waiting for the Host's next push
+  const orchMirror = createMirrorStore({
+    call: orchCall,
+    stamp: (prev, next) => stampFindings(prev, next, 'person', new Date().toISOString(), { fromApp: true })
+  })
   /** Refills the mirror from the Host after a handshake, so a commit pushed while the socket was down
    *  is not simply missed. Null until `bootOrch` has run — the first handshake needs no refill,
    *  because `bootOrch` fills the mirror itself and waits for that handshake to do it. */
@@ -1565,7 +1604,106 @@ export function registerIpc(
     send: (snapshot) => send('orch:state', snapshot),
     log: orchLog
   })
-  const pushOrchState = (state: OrchState): void => orchPushes.push(state)
+  // The Problems list asks again when what it is made of moved, whatever view is open (main/problems.ts)
+  const problemsPing = createProblemsPing({ send: () => send('problems:changed', null) })
+  // The last test result of each configuration a person runs (Phase 3 Part 2): written as a run ends, read by the Tests
+  // tab and the Problems list
+  const testResults = createTestResults({ dir: path.join(app.getPath('userData'), 'test-results') })
+  /** The project's configurations that name a test report, by id with their name now: the results it lists (final
+   *  review M5 and M6) */
+  const testConfigsOf = (project: string): Map<string, string> =>
+    new Map(core.runConfig.get(project).filter((c) => c.testReport !== undefined).map((c) => [c.id, c.name]))
+  /** The runs tests.rerun started on part of a configuration's tests, each with the result it reran, until it really ends */
+  const rerunBases = new Map<string, TestRunResult>()
+  const recordTestRun = async (e: RunStatus): Promise<void> => {
+    try {
+      const config = core.runConfig.get(e.projectPath).find((c) => c.id === e.configId)
+      const r = await resultOfRun({ status: e, config, cwd: core.run.cwdOf(e.runId) ?? e.projectPath, read: readTestReport })
+      // A rerun of the failures is merged into the result it reran. An exit the app lost sight of is not its end: the mark
+      // waits for the real one (final review M1)
+      const base = rerunBases.get(e.runId)
+      if (e.exitCode !== PTY_LOST_SIGHT_EXIT_CODE) rerunBases.delete(e.runId)
+      if (!r) return
+      await testResults.record(base ? { ...r, scope: 'failures' } : r, base)
+      problemsPing.touch()
+      send('tests:changed', e.projectPath)
+    } catch (err) {
+      console.error(`test result of run ${e.runId} not kept: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  ipcMain.handle('tests.list', async (_e, project: string) => {
+    await assertAllowedPath(project)
+    return testResults.load(project, testConfigsOf(project))
+  })
+  // Language servers (Phase 3 Part 3): the window's open files and saves go to the Host through whatever client is up;
+  // its problems come back for the Problems list, its servers' states to Settings (main/host/hostLsp.ts). pyright's
+  // interpreter is found without running anything inside the project (final review C1)
+  const fileExists = (p: string): Promise<boolean> => fs.access(p).then(() => true, () => false)
+  const interpreterLookup = createInterpreterLookup({ exists: fileExists, listOutside: listOutsidePythonInterpreters, platform: process.platform })
+  const lspView = createHostLspView({
+    status: () => hostClient?.status() ?? { connected: false, features: [] },
+    send: (m) => hostClient?.send(m) ?? false,
+    interpreterFor: (root) => interpreterLookup(root, core.appSettings.getLanguageServers()),
+    changed: () => problemsPing.touch(),
+    stateChanged: (servers) => send('lsp:state', servers),
+    log: orchLog
+  })
+  const lspRoute = createHostRoute({ call: (m) => orchCall(m), notRunning: 'The Astera Host is not running, and it runs the language servers. Start it and try again.' })
+  // An install fetches up to 31 MB a package and checks it: well past the usual deadline
+  const lspInstallRoute = createHostRoute({ call: (m) => orchCall(m), timeoutMs: 10 * 60_000, notRunning: 'The Astera Host is not running, and it installs the language servers. Start it and try again.' })
+  const lspAnswer = async (route: typeof lspRoute, cmd: string, args: Record<string, unknown>): Promise<unknown> => {
+    const r = await route(cmd, args)
+    if (r.status === 200) return r.body
+    const body = (typeof r.body === 'object' && r.body !== null ? r.body : {}) as { error?: unknown; code?: unknown }
+    throw new Error(`${typeof body.code === 'string' ? `${body.code}: ` : ''}${typeof body.error === 'string' ? body.error : `${cmd} failed (${r.status})`}`)
+  }
+  ipcMain.handle('lsp.setOpen', async (_e, files: unknown) => {
+    const allowed = new Map<string, boolean>()
+    const ok: LspOpenFile[] = []
+    for (const f of Array.isArray(files) ? files : []) {
+      const o = (typeof f === 'object' && f !== null ? f : {}) as { path?: unknown; root?: unknown }
+      // isPathWithin resolves `..`, as the files IPC does (final review M7)
+      if (typeof o.path !== 'string' || typeof o.root !== 'string' || !isPathWithin(o.root, o.path)) continue
+      if (!allowed.has(o.root)) allowed.set(o.root, await assertAllowedPath(o.root).then(() => true, () => false))
+      if (allowed.get(o.root)) ok.push({ path: o.path, root: o.root })
+    }
+    await lspView.setOpen(ok)
+  })
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string') : [])
+  ipcMain.handle('lsp.saved', (_e, paths: unknown, deleted: unknown) => {
+    lspView.saved(strings(paths), strings(deleted))
+  })
+  ipcMain.handle('lsp.status', () => lspAnswer(lspRoute, 'lsp-status', {}))
+  ipcMain.handle('lsp.install', (_e, server: string) => lspAnswer(lspInstallRoute, 'lsp-install', { server }))
+  ipcMain.handle('lsp.remove', (_e, server: string) => lspAnswer(lspRoute, 'lsp-remove', { server }))
+  ipcMain.handle('lsp.restart', (_e, server: string, root: string) => lspAnswer(lspRoute, 'lsp-restart', { server, root }))
+  ipcMain.handle('lsp.log', (_e, server: string, root: string) => lspAnswer(lspRoute, 'lsp-log', { server, root }))
+  // The virtual environment found inside a project, which the person may allow pyright to use there
+  ipcMain.handle('lsp.venvFor', async (_e, project: string) => {
+    await assertAllowedPath(project)
+    return venvInterpreterFor(project, fileExists, process.platform)
+  })
+  ipcMain.handle('settings.getLanguageServers', () => core.appSettings.getLanguageServers())
+  ipcMain.handle('settings.setLanguageServers', async (_e, next: LanguageServerSettings) => {
+    // A path that cannot replace the install is refused, not dropped: the person typed it
+    for (const [server, p] of [['typescript', next?.typescript?.path], ['python', next?.python?.path]] as const) {
+      if (typeof p !== 'string' || p === '') continue
+      const problem = languageServerPathProblem(server, p)
+      if (problem !== null) throw new Error(`INVALID_LANGUAGE_SERVER_PATH: ${problem}`)
+    }
+    if (typeof next?.python?.interpreter === 'string' && next.python.interpreter !== '') {
+      const problem = interpreterPathProblem(next.python.interpreter)
+      if (problem !== null) throw new Error(`INVALID_INTERPRETER_PATH: ${problem}`)
+    }
+    await core.appSettings.setLanguageServers(next)
+    // A language turned on or off, another interpreter or another path reaches the Host with the open set again, marked
+    // for a refresh: what that changed starts again (final review C2)
+    await lspView.refresh()
+  })
+  const pushOrchState = (state: OrchState): void => {
+    orchPushes.push(state)
+    problemsPing.onState(state)
+  }
   /** Why the Jobs view has nothing to draw, when the reason is the Host (see `OrchHostGate`). Null
    *  whenever the snapshot's own emptiness is the honest answer: before `bootOrch` runs at all (every
    *  toggle off — nobody is waiting on anything), and again once it has succeeded. */
@@ -1968,6 +2106,8 @@ export function registerIpc(
     runBatcher.flush()
     if (e.status === 'exited') runEnds.delete(e.runId)
     send('run:status', e)
+    // A person's run of a configuration with a test report leaves its result (Phase 3 Part 2)
+    if (e.status === 'exited' && e.validation !== true) void recordTestRun(e)
     // A validation run's exit comes through this one channel too — RunManager has one onStatus.
     // Every other run's exit flows in as well; TaskValidator ignores a runId that is not a queue head.
     if (e.status === 'exited') orchValidator?.onRunExit({ runId: e.runId, exitCode: e.exitCode ?? 1 })
@@ -3314,6 +3454,26 @@ export function registerIpc(
         treeState: trackedTreeState
       }
     })
+    // Phase 5 A1: an external agent working a Task runs as this process's own child too, beside the external reviewers,
+    // through the same door; its permission requests follow the permission mode in Settings, read at each one
+    const externalWorks = createExternalWorks({
+      getState: () => store.get(),
+      setState: (next) => deps.setState(next),
+      now: () => new Date().toISOString(),
+      log: orchLog,
+      specsDir,
+      external: {
+        settings: async () => core.appSettings.getReviewerSettings(),
+        handle: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args),
+        spawn: nodeProcFactory,
+        env: (cwd) => core.sessions.checkEnv(process.env, cwd).env,
+        platform: process.platform,
+        clientVersion: app.getVersion(),
+        ...externalReviewIo(orchLog),
+        treeState: trackedTreeState,
+        permissionMode: async () => core.appSettings.getAgentPermissionMode()
+      }
+    })
 
     /** What reapWorktree (core/orchestration/exec/integrateGit.ts) may close and ask in the app.
      *  `isPathInUse` is called through a wrapper: it is declared further down registerIpc, and is
@@ -3431,7 +3591,14 @@ export function registerIpc(
       completionChecks: createAppCompletionChecks({ call: (m) => orchCall(m) }),
       // A local Run's changed files and diffs (remote runtime design Phase 10), from this machine's git, as the Host
       // reads them for a remote one.
-      changes: { read: (repo, base, head) => readChanges(repo, base, head), diff: (repo, base, head, f) => readFileDiff(repo, base, head, f) },
+      changes: {
+        read: (repo, base, head) => readChanges(repo, base, head),
+        diff: (repo, base, head, f) => readFileDiff(repo, base, head, f),
+        // Phase 3 Part 4: a range that is not a fast-forward is attributed to no one
+        isAncestor: (repo, base, head) => isAncestorOf(repo, base, head)
+      },
+      // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit"
+      auditWrites: (a) => auditWriteTargets(app.getPath('userData'), a),
       // Passed in a form that is definitely awaited — the caller's await contract stays. save() itself
       // now serialises writes too, but what that prevents is inversion when two flows overlap; within a
       // single flow, waiting for the previous write before re-reading is still the caller's
@@ -3731,6 +3898,8 @@ export function registerIpc(
           orchLog(`startReview failed task=${taskId}: ${String(e)}`)
         )
       },
+      // Phase 5 A1: the run of an external agent on the Dispatch external-work-start just opened. It never throws.
+      startExternalWork: (a) => externalWorks.start(a),
       // 검토 판정이 읽는 구조화된 결과(server.ts 의 send worker_done, 검토 분기). **완성된 경로를
       // 받는다** — suffix(`.review.json`)를 붙이는 자리는 그 호출부 하나뿐이다(그쪽 주석). 여기서
       // 또 붙이면 `….md.review.json.review.json` 을 찾다가 조용히 못 찾아 구조화된 판정 기능이
@@ -4130,6 +4299,8 @@ export function registerIpc(
       stop: () => {
         // The external reviewers' agents die with the app and record nothing: their Dispatches stay open for the Host.
         startReview.disposeExternal()
+        // An external agent's work the same: its Dispatch stays open for the Host's orphan close, which puts it to a person
+        externalWorks.dispose()
         // The journal's handle goes with the server it was opened for; reopened by the next boot.
         closeContinuity()
         // 미뤄 둔 exit 를 버린다. 남겨 두면 서버가 내려간 뒤에 setState 가 돌 수 있다.
@@ -4236,7 +4407,15 @@ export function registerIpc(
   // Both managers' sessions, in one list: the renderer draws one row per SessionInfo and reads `kind`
   // to decide which pane goes in it (core/sessions/kind.ts), so a second call would only give it two
   // lists to merge itself.
-  ipcMain.handle('sessions.list', () => allSessions())
+  // The layout restore (spec W3) asks with `{ afterTakeBack: true }`: at a restart a session the Host still runs is in
+  // the list only once the startup take back has settled (hostSessionsTakenBack's own note), and a session missing from
+  // it would lose the place the window had kept for it. Bounded, so a Host that never answers does not hold the
+  // restore; anything later still arrives as session:created.
+  ipcMain.handle('sessions.list', async (_e, opts?: unknown) => {
+    if (afterTakeBack(opts))
+      await Promise.race([hostSessionsTakenBack, new Promise((r) => setTimeout(r, SESSIONS_TAKEN_BACK_WAIT_MS))])
+    return allSessions()
+  })
   // Renaming a tab. The renderer holds the sessions list it draws from, so it applies the returned
   // title itself — no broadcast, because the rename starts there and this app has one window.
   //
@@ -4501,6 +4680,16 @@ export function registerIpc(
       if (typeof o[k] !== 'boolean') throw new Error(`INVALID_DESKTOP_NOTIFY: ${k}=${String(o[k])}`)
     await core.appSettings.setDesktopNotify(next as DesktopNotifySettings)
   })
+  // The Phase 1 gate's switches (core/settings/workspaceFeatures.ts), read and written as one record
+  ipcMain.handle('settings.getWorkspaceFeatures', () => core.appSettings.getWorkspaceFeatures())
+  ipcMain.handle('settings.setWorkspaceFeatures', async (_e, next: unknown) => {
+    if (next === null || typeof next !== 'object' || Array.isArray(next))
+      throw new Error(`INVALID_WORKSPACE_FEATURES: ${String(next)}`)
+    const o = next as Record<string, unknown>
+    for (const k of ['layoutMemory', 'problemsTab', 'contextBridge', 'testsTab', 'languageServers'])
+      if (typeof o[k] !== 'boolean') throw new Error(`INVALID_WORKSPACE_FEATURES: ${k}=${String(o[k])}`)
+    await core.appSettings.setWorkspaceFeatures(next as WorkspaceFeatures)
+  })
 
   // usage — an active session's context, 5-hour and weekly %. The two CLIs keep those figures in
   // different places, so the source is picked per session: claude writes them into the statusLine
@@ -4602,15 +4791,20 @@ export function registerIpc(
     redact: redactKubectlStderr,
     emit: (m) => send('kube:shell', m)
   })
+  const forwardStream: Parameters<typeof createForwardRegistry>[0]['stream'] = (args, h) =>
+    streamKubectl(args, {
+      bin: kubectlBin(core.appSettings.getKubectlPath()),
+      env: kubeEnv(core.appSettings.getKubeconfigFiles(), process.env, os.homedir()),
+      ...h
+    })
   const kubeForwards = createForwardRegistry({
-    stream: (args, h) =>
-      streamKubectl(args, {
-        bin: kubectlBin(core.appSettings.getKubectlPath()),
-        env: kubeEnv(core.appSettings.getKubeconfigFiles(), process.env, os.homedir()),
-        ...h
-      }),
+    stream: forwardStream,
     redact: redactKubectlStderr,
-    emit: (m) => send('kube:forward', m)
+    emit: (m) => send('kube:forward', m),
+    probe: realPortProbe,
+    watchPods: createForwardPodWatch({ get: (ref) => kubeCluster.get(ref), stream: forwardStream, now: Date.now }),
+    poke: realPoke,
+    now: Date.now
   })
   const kubeWrites = createLiveWrites({ run: kubeService.kubectl, counts: kubeCluster.counts, now: () => new Date() })
   registerKubeIpc(ipcMain, {
@@ -4906,6 +5100,10 @@ export function registerIpc(
   // The app's GitHub commands go to the Host (GitHub lifecycle G7a, `needsHostGitHub`): this process's copy of the
   // command layer has no gh, so a lifecycle Job made here or a GitHub question's continue or rerun answered 409.
   const hostGitHub = createHostGitHubRoute({ call: (m) => orchCall(m) })
+  const hostFindings = createHostRoute({
+    call: (m) => orchCall(m),
+    notRunning: "The Astera Host is not running, and it keeps the findings' states. Start it and try again."
+  })
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       await assertAllowedPath(projectPath)
       // The server is not up — a boot that failed, or one still in flight. Not 'orchestration is
@@ -4936,6 +5134,8 @@ export function registerIpc(
       }
       // After the ownership check, which holds for the Host's commands as for this process's own
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
+      // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
+      if (hostWritesFinding(cmd)) return hostFindings(cmd, args ?? {})
       try {
         return await orchHandleCommand(orch.deps, { sessionId: UI_CALLER }, cmd, args ?? {})
       } catch (err) {
@@ -5073,11 +5273,87 @@ export function registerIpc(
   ipcMain.handle('findings.ignore', (_e, key: unknown, note: unknown) => findings.ignore(key as string, typeof note === 'string' ? note : undefined))
   ipcMain.handle('findings.unignore', (_e, key: unknown) => findings.unignore(key as string))
   ipcMain.handle('plugins.list', () => plugins.list())
+  // Plugin panels (ADR-008): the panel guests read the Host's plugin list, the renderer prepares a panel before its tab
+  // draws the guest, and a guest's bridge is answered through the guard's guest channel, by the guest it is
+  const panelGuests =
+    panelGuestsIn ??
+    createPanelGuests({
+      fromPartition: (partition) => session.fromPartition(partition) as never,
+      bridgePreload: path.join(__dirname, '../preload/pluginBridge.js'),
+      trustGuest: trustPluginGuest,
+      untrustGuest: untrustPluginGuest,
+      now: Date.now,
+      token: () => randomBytes(16).toString('hex'),
+      watchKeys: (guest) => pageKeys.watch(guest)
+    })
+  panelGuests.listFrom(async () => {
+    const r = await plugins.list()
+    // A Host that cannot answer is not a Host saying the plugin is gone (plugin panels review M3), and Safe Mode hides
+    // plugins without removing them, so neither reads as an empty list here, which would wipe every panel's storage
+    return r.ok ? (inSafeMode(r.body) ? 'safeMode' : pluginRowsOf(r.body)) : null
+  })
+  // The plugin list, read on a timer and at once after a change made here, since the Host's list has no change event
+  // (Phase 2 remaining). A difference tells the renderer, whose sidebar views, status items and themes follow it, and
+  // refreshes the panel guests while anything is served or open: a plugin turned off or removed outside this app (the
+  // CLI) is caught here. One timed read for both (final review M14).
+  const pluginListWatch = createPluginListWatch({
+    list: async () => {
+      const r = await plugins.list()
+      return r.ok ? pluginRowsOf(r.body) : null
+    },
+    send: () => {
+      send('plugins:changed', null)
+      if (panelGuests.active()) void panelGuests.refresh()
+    }
+  })
+  setInterval(() => void pluginListWatch.check(), PANEL_WATCH_MS).unref()
+  const afterChange = <T,>(answer: Promise<T>): Promise<T> => answer.finally(() => void pluginListWatch.check())
+  ipcMain.handle('plugins.preparePanel', (_e, pluginId: unknown, panelId: unknown, projectRoot: unknown) =>
+    typeof pluginId === 'string' && typeof panelId === 'string'
+      ? panelGuests.prepare(pluginId, panelId, typeof projectRoot === 'string' && path.isAbsolute(projectRoot) ? projectRoot : null)
+      : { ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }
+  )
+  ipcMain.handleGuest('plugin-ui.call', (e, _guest, method: unknown, payload: unknown) => panelGuests.call(e.sender.id, method, payload))
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))
-  ipcMain.handle('plugins.install', (_e, a: unknown) => plugins.install(a as Parameters<typeof plugins.install>[0]))
-  ipcMain.handle('plugins.setEnabled', (_e, id: unknown, enabled: unknown) => plugins.setEnabled(id as string, enabled === true))
-  ipcMain.handle('plugins.remove', (_e, id: unknown) => plugins.remove(id as string))
+  // Turning a plugin off, removing or replacing it closes its panels first (ADR-008 §6, plugin panels review I2)
+  ipcMain.handle('plugins.install', (_e, a: unknown) => {
+    const replaces = (a as { expect?: { name?: unknown } } | null)?.expect?.name
+    if (typeof replaces === 'string') {
+      panelGuests.forget(replaces)
+      return afterChange(panelGuests.hold(replaces, plugins.install(a as Parameters<typeof plugins.install>[0])))
+    }
+    return afterChange(plugins.install(a as Parameters<typeof plugins.install>[0]))
+  })
+  ipcMain.handle('plugins.setEnabled', (_e, id: unknown, enabled: unknown) => {
+    if (typeof id !== 'string') return plugins.setEnabled(id as string, enabled === true)
+    if (enabled !== true) panelGuests.forget(id)
+    return afterChange(panelGuests.hold(id, plugins.setEnabled(id as string, enabled === true)))
+  })
+  ipcMain.handle('plugins.remove', async (_e, id: unknown) => {
+    if (typeof id !== 'string') return plugins.remove(id as string)
+    panelGuests.forget(id)
+    const answer = await afterChange(panelGuests.hold(id, plugins.remove(id)))
+    // Removed: its panel storage goes too, so the plugin installed again starts with nothing (Phase 2 gate)
+    if (answer.ok) panelGuests.forget(id, { wipe: true })
+    return answer
+  })
   ipcMain.handle('plugins.logs', (_e, id: unknown, lines: unknown) => plugins.logs(id as string, lines as number))
+  ipcMain.handle('plugins.get', (_e, id: unknown) => plugins.get(id as string))
+  ipcMain.handle('plugins.doctor', (_e, id: unknown) => plugins.doctor(id as string))
+  ipcMain.handle('plugins.audit', (_e, id: unknown, lines: unknown) => plugins.audit(id as string, lines as number))
+  // Phase 4: the catalog and Safe Mode. A catalog install changes what is installed, as an install does: the list watch
+  // reads it after
+  ipcMain.handle('plugins.catalog', (_e, refresh: unknown) => afterChange(plugins.catalog(refresh === true)))
+  ipcMain.handle('plugins.catalogInspect', (_e, a: unknown) => plugins.catalogInspect(a as Parameters<typeof plugins.catalogInspect>[0]))
+  ipcMain.handle('plugins.catalogConfigure', (_e, a: unknown) => plugins.catalogConfigure(a as Parameters<typeof plugins.catalogConfigure>[0]))
+  ipcMain.handle('plugins.catalogInstall', (_e, a: unknown) => {
+    const id = (a as { id?: unknown } | null)?.id
+    if (typeof id === 'string') panelGuests.forget(id)
+    return afterChange(typeof id === 'string' ? panelGuests.hold(id, plugins.catalogInstall(a as Parameters<typeof plugins.catalogInstall>[0])) : plugins.catalogInstall(a as Parameters<typeof plugins.catalogInstall>[0]))
+  })
+  // Safe Mode's panels close by the list it changes: once the Host agreed, the list watch finds no plugin and the panel
+  // guests forget every one (final review m19)
+  ipcMain.handle('plugins.safeMode', (_e, on: unknown) => afterChange(plugins.safeMode(on === true)))
   ipcMain.handle('plugins.settings', (_e, id: unknown) => plugins.settings(id as string))
   ipcMain.handle('plugins.configure', (_e, id: unknown, set: unknown, unset: unknown) =>
     plugins.configure(id as string, set as Record<string, string | boolean>, unset as string[])
@@ -5160,6 +5436,34 @@ export function registerIpc(
   ipcMain.handle('orch.completion', (_e, projectPath: string, runId: string, taskId: string, runtimeId?: string) =>
     orchRouter.completion(projectPath, runId, taskId, runtimeId)
   )
+  // The Problems list (spec W5): what this project's Jobs' completion found, read from the state main holds, behind the
+  // files path guard; LSP, build, lint and test producers join `producers` later (main/problems.ts).
+  const problems = createProblems({
+    producers: [
+      completionProducer({
+        state: () => orch?.deps.getState() ?? null,
+        runIdsOf: (p) => {
+          const s = orch?.deps.getState()
+          return s ? idsOfProject(s, repoPathOf(core.worktrees.list(), p), core.worktrees.list()) : new Set<string>()
+        },
+        stat: statMtime
+      }),
+      // A person's failed tests (Phase 3 Part 2), from the configurations the project still has
+      testProducer({
+        results: (p) => testResults.load(p, testConfigsOf(p)),
+        stat: statMtime
+      }),
+      // The language servers' problems for the open files (Phase 3 Part 3), while their switch is on
+      lspProducer({
+        files: (p) => (core.appSettings.getWorkspaceFeatures().languageServers ? lspView.files(p) : []),
+        servers: () => (core.appSettings.getWorkspaceFeatures().languageServers ? lspView.servers() : []),
+        stat: statMtime
+      })
+    ],
+    allowedRoot: assertAllowedPath,
+    log: orchLog
+  })
+  ipcMain.handle('problems.list', (_e, project: unknown) => problems(project))
   ipcMain.handle('orch.command', (_e, projectPath: string, cmd: string, args: Record<string, unknown>, runtimeId?: string) =>
     orchRouter.command(projectPath, cmd, args, runtimeId)
   )
@@ -5467,7 +5771,9 @@ export function registerIpc(
   /** Plan a launch and run it. Both ▶ (run.start) and running a file from the tree (run.runFile) go
    *  through here, so a file's configuration honours a before-launch chain exactly as any other does.
    *  Resolves with the run the panel should open on — the chain's first step. */
-  const startChain = async (projectPath: string, configId: string): Promise<RunStatus> => {
+  // `append` is added to the root configuration's own command only: a rerun of its failures (Phase 3 Part 2, tests.rerun),
+  // which `onRoot` hears the root's own run of, whenever a before-launch chain gets to it (final review I1)
+  const startChain = async (projectPath: string, configId: string, append = '', onRoot?: (root: RunStatus) => void): Promise<RunStatus> => {
     const tr = (key: string, params?: Record<string, string | number>): string =>
       t(core.lang, key as MessageKey, params)
     // The plan and every step's command, before anything starts: a chain with a broken step must not
@@ -5485,9 +5791,11 @@ export function registerIpc(
       startOne: async (stepId) => {
         const step = prepared.get(stepId)
         if (!step) throw new Error(`NO_CONFIG: ${stepId}`)
-        const opts = { projectPath, projectName, config: step.config, command: step.command }
+        const opts = { projectPath, projectName, config: step.config, command: stepId === configId && append !== '' ? `${step.command}${append}` : step.command }
         const decision = decideStart(core.run.listByProject(projectPath), step.config)
-        return decision.action === 'restart' ? core.run.restart(decision.runId, opts) : core.run.start(opts)
+        const started = decision.action === 'restart' ? await core.run.restart(decision.runId, opts) : core.run.start(opts)
+        if (stepId === configId) onRoot?.(started)
+        return started
       },
       whenExited: (runId) => core.run.whenExited(runId),
       onFocus: (status) => send('run:focus', { runId: status.runId, projectPath: status.projectPath }),
@@ -5502,6 +5810,28 @@ export function registerIpc(
   ipcMain.handle('run.start', async (_e, projectPath: string, configId: string) => {
     await assertAllowedPath(projectPath)
     return startChain(projectPath, configId)
+  })
+
+  // A configuration run again from the Tests tab (Phase 3 Part 2): whole, or only what failed, which main works out from
+  // the stored result and the configuration (core/tests/rerun.ts), never from text the renderer sends
+  ipcMain.handle('tests.rerun', async (_e, projectPath: string, configId: string, failuresOnly: boolean) => {
+    await assertAllowedPath(projectPath)
+    const stored = core.runConfig.get(projectPath)
+    const config = stored.find((c) => c.id === configId)
+    if (!config) throw new Error(`NO_CONFIG: ${configId}`)
+    let plan: RerunPlan = { append: '', scope: 'all' }
+    let base: TestRunResult | undefined
+    if (failuresOnly) {
+      ;[base] = await testResults.load(projectPath, new Map([[configId, config.name]]))
+      if (base) {
+        const { files } = await loadRunConfigs({ projectPath, stored, assertAllowedPath })
+        plan = rerunArgs(config, base, buildRunContext(files, process.platform))
+      } else plan = { append: '', scope: 'all', why: 'not-narrowable' }
+    }
+    // The mark goes on the root configuration's own run, not on a before-launch step's (final review I1)
+    const reran = plan.scope !== 'all' ? base : undefined
+    const status = await startChain(projectPath, configId, plan.append, reran ? (root) => rerunBases.set(root.runId, reran) : undefined)
+    return { runId: status.runId, scope: plan.scope, ...(plan.why !== undefined ? { why: plan.why } : {}) }
   })
 
   // Running a file straight from the tree. One call rather than a renderer-composed list: the file
@@ -5639,6 +5969,11 @@ export function registerIpc(
   ipcMain.handle('files.admitMedia', (_e, p: unknown) =>
     admitProjectMedia(p as string, { assertAllowedPath, stat: (f) => fs.stat(f), allowlist: mediaAllowlist })
   )
+  // Whether a saved file tab or a record tab's project folder can come back (spec W3): only inside an opened project,
+  // never a stat of a path a stored record names elsewhere (main/projectFileExists.ts).
+  ipcMain.handle('files.exists', (_e, p: unknown, kind: unknown) =>
+    existsInProject(p, kind, { assertAllowedPath, stat: (f) => fs.stat(f) })
+  )
   // The media viewer's own calls. Each is checked against the media allowlist rather than
   // assertAllowedPath: the file was admitted when its link resolved, and it is usually outside every
   // project (an agent's output folder), where the project guard would refuse the very file on screen.
@@ -5679,7 +6014,20 @@ export function registerIpc(
   // project guard is here, as for every other run handler; the per-item checks are inside.
   ipcMain.handle('run.saveConfigs', async (_e, projectPath: string, configs: RunConfig[]) => {
     await assertAllowedPath(projectPath)
-    return saveConfigsBatch({ projectPath, configs, platform: process.platform, assertConfigCwd, store: core.runConfig })
+    const reporting = [...testConfigsOf(projectPath).keys()]
+    const saved = await saveConfigsBatch({ projectPath, configs, platform: process.platform, assertConfigCwd, store: core.runConfig })
+    // A configuration removed, or no longer naming a test report, takes its last result with it (final review M6)
+    const still = testConfigsOf(projectPath)
+    const gone = reporting.filter((id) => !still.has(id))
+    if (gone.length > 0) {
+      void Promise.all(gone.map((id) => testResults.forget(id)))
+        .then(() => {
+          problemsPing.touch()
+          send('tests:changed', projectPath)
+        })
+        .catch((err: unknown) => console.error(`test results not forgotten: ${err instanceof Error ? err.message : String(err)}`))
+    }
+    return saved
   })
 
   // Project terminals. open and list take a path and so must pass assertAllowedPath — that stops a shell
@@ -5707,6 +6055,11 @@ export function registerIpc(
   // watching an arbitrary path is refused.
   const fileWatcher = new FileWatcher((batch) => {
     kubeService.invalidate(batch.changes)
+    // Quick Open and the composer's `@` answer from the file index: a deleted file leaves it now, a new one is found on
+    // the next ask (main/fileIndex.ts noteChanges).
+    fileIndex.noteChanges(batch.changes)
+    // A file changed under the explorer: a problem found in it may be stale now
+    problemsPing.touch()
     send('files:changedBatch', batch)
   })
   ipcMain.handle('files.watch', async (_e, root: string) => {
@@ -5716,6 +6069,16 @@ export function registerIpc(
     await fileWatcher.watch(root)
   })
   ipcMain.handle('files.unwatch', () => fileWatcher.unwatch())
+  // Quick Open (spec W2): files under the explorer's project matching what was typed, from the same index as `@`, behind
+  // the same path guard as every files IPC (main/quickOpen.ts).
+  const quickOpen = createQuickOpen({ index: fileIndex, allowedRoot: assertAllowedPath })
+  ipcMain.handle('files.quickOpen', (_e, root: unknown, query: unknown, refresh?: unknown) => quickOpen(root, query, refresh))
+  // Text search (spec W2): lines of the files that same index lists, behind the same guard; one search per renderer, which
+  // a newer query or an empty one stops (main/textSearch.ts). A new document runs no cleanup and keeps its webContents id,
+  // so its searches are stopped here, as the kube registries are.
+  const textSearch = createTextSearch({ index: fileIndex, allowedRoot: assertAllowedPath })
+  ipcMain.handle('files.searchText', (e, root: unknown, query: unknown, refresh?: unknown) => textSearch.ask(e.sender.id, root, query, refresh))
+  onNewDocument.push(() => textSearch.stopAll())
 
   // ---- git status. A path-to-state map for inline display in the tree.
   // --no-optional-locks is required: without it, status updates .git/index, which fires GitWatcher again
@@ -5951,6 +6314,21 @@ export function registerIpc(
     await assertAllowedPath(to)
     await withFileOp(opId, [to], (c) => copyTree(from, to, c ? () => c.entry('copy') : undefined))
     return to
+  })
+
+  // The clipboard for the sandboxed preload, answered synchronously: the terminal's key handler asks while a key is
+  // down and needs the answer at once (preload/index.ts ClipboardApi).
+  ipcMain.on('clipboard.readTextSync', (e) => {
+    e.returnValue = clipboard.readText()
+  })
+  ipcMain.on('clipboard.writeTextSync', (e, text: unknown) => {
+    if (typeof text === 'string') clipboard.writeText(text)
+    e.returnValue = true
+  })
+  ipcMain.on('clipboard.hasFilesSync', (e) => {
+    // Chromium maps a Windows CF_HDROP (and the mac/linux equivalent) onto this format name. It is
+    // the presence that is usable, not the content: reading the format back gives an empty buffer.
+    e.returnValue = clipboard.availableFormats().includes('text/uri-list')
   })
 
   /** Sends the calling window a paste. The explorer's Paste **menu item** is the only caller: what the
@@ -6499,7 +6877,7 @@ export function registerIpc(
   ipcMain.handle('settings.getTheme', () => core.appSettings.getTheme())
   ipcMain.handle('settings.setTheme', async (_e, id: unknown) => {
     // 신뢰 경계는 스토어가 다시 본다. 여기서 먼저 걸러 잘못된 값이 디스크까지 가지 않게 한다.
-    if (!isThemeId(id)) return core.appSettings.getTheme()
+    if (!isStoredThemeId(id)) return core.appSettings.getTheme()
     await core.appSettings.setTheme(id)
     return core.appSettings.getTheme()
   })
@@ -6769,6 +7147,12 @@ export function registerIpc(
     client.onMessage((m) => workspaceView.pushed(m))
     client.onConnect(() => void workspaceView.connected())
     client.onStatusChange((s) => workspaceView.status(s))
+
+    // Language servers (Phase 3 Part 3): the Host's pushes, the whole open set again after each handshake, and nothing
+    // kept once it goes. None of these callbacks throws (hostLsp.ts).
+    client.onMessage((m) => lspView.pushed(m))
+    client.onConnect(() => void lspView.connected())
+    client.onStatusChange(() => lspView.status())
 
     // MCP over HTTP (design §4): a Host that announced `mcp-http` pushes its entrance state to every
     // greeted client; after each handshake the view asks for it, and a dropped connection reads as no
@@ -8369,6 +8753,10 @@ export function registerIpc(
   ipcMain.handle('keys.reset', async (_e, actionId: unknown) => {
     await core.keybindings.reset(typeof actionId === 'string' ? actionId : undefined)
   })
+  // The app's keys in a page shown in a <webview> (main/pageKeys.ts; test matrix T17, finding A1): the renderer says which
+  // keys are the app's right now, main keeps a press of one from the page and hands it back here
+  ipcMain.on('keys.forPages', (_e, list: unknown) => pageKeys.set(list))
+  pageKeys.to((chord) => send('keys:fromPage', chord))
 
   // window chrome (not core — Electron window control)
   ipcMain.on('win.minimize', () => win.minimize())

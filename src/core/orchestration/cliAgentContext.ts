@@ -156,7 +156,11 @@ const SESSION = {
     summary: 'the files a run, or one of its tasks, changed, from git',
     detail:
       '`git.files` lists each file the run changed since it began, from git on the machine it runs on: `id` (what `runs-diff` takes), `path`, `oldPath` for a rename, `status` (added, modified, deleted or renamed), and `additions` and `deletions`, or `binary`. While the run is still at work it includes uncommitted edits to tracked files. `reported` is what its workers said they changed. `git` is null with `unavailable` when there is no git list: not-recorded for a run from before this was kept, git-failed when git could not read it.',
-    flags: [{ name: 'id', value: '<runId>', required: true, about: 'the run' }, { name: 'task', value: '<taskId>', about: 'only what this task changed' }]
+    flags: [
+      { name: 'id', value: '<runId>', required: true, about: 'the run' },
+      { name: 'task', value: '<taskId>', about: 'only what this task changed' },
+      { name: 'dispatch', value: '<dispatchId>', about: "one attempt's own range, from its base to its head" }
+    ]
   },
   'runs-diff': {
     summary: 'the diff of one changed file, as git diff prints it',
@@ -164,7 +168,16 @@ const SESSION = {
     flags: [
       { name: 'id', value: '<runId>', required: true, about: 'the run' },
       { name: 'file', value: '<fileId>', required: true, about: 'the id from runs-changed-files' },
-      { name: 'task', value: '<taskId>', about: 'the task the list was read for' }
+      { name: 'task', value: '<taskId>', about: 'the task the list was read for' },
+      { name: 'dispatch', value: '<dispatchId>', about: 'the attempt the list was read for' }
+    ]
+  },
+  'tasks-anchors-record': {
+    summary: 'record where review findings were made',
+    detail: 'The Host records it itself when a review ends; anyone else is refused. Each finding reference names the review attempt, the head the review began at, the file, its line and the fingerprint of the hunk holding it.',
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task the findings are of' },
+      { name: 'anchors', value: '<json>', required: true, about: 'by finding reference: review, head, file, line, hunk' }
     ]
   },
   'runs-git-record': {
@@ -184,6 +197,11 @@ const SESSION = {
       { name: 'runId', value: '<runId>', about: 'the run to record it on' },
       { name: 'patch', value: '<object>', about: 'what was read; the Host passes it in-process' }
     ]
+  },
+  'external-work-start': {
+    summary: 'start the external agent that works a Task, in its run’s folder',
+    detail: 'The dispatch loop starts it itself (Phase 5): it opens the Dispatch and runs the agent over ACP; anyone else is refused.',
+    flags: [req('task', '<taskId>', 'the Task an external agent works')]
   },
   'lifecycle-start': {
     summary: "start a GitHub lifecycle Task's checks in its run's root",
@@ -607,6 +625,7 @@ const NOT_SWITCHED = [
   'higgsfield-use',
   'ext-list',
   'ext-sync',
+  'agents-capabilities',
   'mcp-serve',
   'mcp-status',
   // Remote runtime: `projects add` is Host-answered beside `pair-create` (src/host/orch.ts), and the runtime commands
@@ -634,9 +653,28 @@ const NOT_SWITCHED = [
   'plugins-disable',
   'plugins-remove',
   'plugins-logs',
+  'plugins-audit',
   'plugins-doctor',
   'plugins-settings',
   'plugins-configure',
+  // Phase 4: the signed catalog and Safe Mode, answered by the Host's plugin manager
+  'plugins-catalog',
+  'plugins-catalog-configure',
+  'plugins-catalog-install',
+  'plugins-safe-mode',
+  // The registry's author and maintainer tools, answered in the CLI process (src/cli/pluginRegistry.ts)
+  'plugins-publish',
+  'plugins-registry-validate',
+  'plugins-registry-sign',
+  'plugins-registry-keygen',
+  // The plugin author's, answered in the CLI process (src/cli/pluginDev.ts)
+  'plugins-validate',
+  'plugins-init',
+  'plugins-pack',
+  // Installs as the folder changes, one Host call each time (src/cli/pluginDevWatch.ts)
+  'plugins-dev',
+  // Runs a plugin against a fake Host in the CLI process (src/cli/pluginTest.ts)
+  'plugins-test',
   // Answered before the switch by the job-source commands (plugin Phase 4, src/core/orchestration/commandSources.ts).
   'sources-list',
   'sources-items',

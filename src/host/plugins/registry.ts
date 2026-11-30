@@ -3,7 +3,7 @@
 import { promises as fs } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
-import type { PluginPermission } from '../../core/plugins/manifest'
+import type { PluginPermission, PluginUiPermission } from '../../core/plugins/manifest'
 import { moveRetrying, type Rename } from './moves'
 
 export interface PluginRecord {
@@ -13,12 +13,21 @@ export interface PluginRecord {
   /** The folder under `<profile>/plugins/installed` (`pluginFolderName`). */
   folder: string
   enabled: boolean
-  /** What the person approved: a subset of what the plugin asks for (spec §11). */
-  granted: PluginPermission[]
+  /** What the person approved: a subset of what the plugin asks for (spec §11); a Plugin API 2 plugin's UI permissions too. */
+  granted: (PluginPermission | PluginUiPermission)[]
   installedAt: number
-  /** Where it was installed from: a folder, or an npm package by the spec the person gave and the version it was
-   *  (plugins 2e). */
-  source: { kind: 'folder'; path: string } | { kind: 'npm'; spec: string; version: string }
+  /** Minted when the plugin is installed with no record before it and kept by every update, so a plugin removed and
+   *  installed again under the same id is told apart from an update (the app wipes its panel storage then; Phase 2 gate
+   *  final review I2). A record from an Astera before it has none, and gets one at its next install. */
+  installId?: string
+  /** Where it was installed from: a folder, an npm package by the spec the person gave and the version it was
+   *  (plugins 2e), or a package file (`plugins pack`, Phase 2 step 4a) by its path and the sha256 of the bytes installed. */
+  source:
+    | { kind: 'folder'; path: string }
+    | { kind: 'npm'; spec: string; version: string }
+    | { kind: 'file'; path: string; sha256: string }
+    /** Phase 4: an exact version from a signed catalog, by the artifact's address and sha256. */
+    | { kind: 'catalog'; id: string; version: string; sha256: string; url: string }
 }
 
 const FILE = 'plugins.json'
@@ -49,7 +58,13 @@ const isRecord = (v: unknown): v is PluginRecord =>
   typeof v.installedAt === 'number' &&
   isObject(v.source) &&
   ((v.source.kind === 'folder' && typeof v.source.path === 'string') ||
-    (v.source.kind === 'npm' && typeof v.source.spec === 'string' && typeof v.source.version === 'string'))
+    (v.source.kind === 'npm' && typeof v.source.spec === 'string' && typeof v.source.version === 'string') ||
+    (v.source.kind === 'file' && typeof v.source.path === 'string' && typeof v.source.sha256 === 'string') ||
+    (v.source.kind === 'catalog' &&
+      typeof v.source.id === 'string' &&
+      typeof v.source.version === 'string' &&
+      typeof v.source.sha256 === 'string' &&
+      typeof v.source.url === 'string'))
 
 export async function readRegistry(root: string): Promise<PluginRecord[]> {
   const file = path.join(root, FILE)

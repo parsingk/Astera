@@ -3,7 +3,8 @@ import path from 'node:path'
 import { isLang, type Lang } from '../core/i18n'
 import { sanitizeFontFamily } from '../core/terminal/font'
 import type { TerminalFont } from '../core/terminal/font'
-import { DEFAULT_THEME_ID, isThemeId, type ThemeId } from '../core/theme/themes'
+import { DEFAULT_THEME_ID } from '../core/theme/themes'
+import { isStoredThemeId } from '../core/plugins/pluginThemes'
 import type { AgentPermissionMode, McpAccess, ResumeStrategy, SessionKind } from '../core/types'
 import { applyContinuityToggle } from '../core/continuity/settings'
 import {
@@ -27,7 +28,14 @@ import { EMPTY_REVIEWER_SETTINGS, reviewerSettingsOf, type ReviewerSettings } fr
 import { githubLifecycleDefaultsOf, type GitHubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { GITHUB_LIFECYCLE_DEFAULTS } from '../core/github/lifecycle'
 import { MCP_HTTP_DEFAULT_PORT, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
+import { languageServersOf, type LanguageServerSettings } from '../core/settings/languageServers'
 import { RepairNeeded } from '../core/settings/repairNeeded'
+import {
+  WORKSPACE_FEATURES_DEFAULTS,
+  readWorkspaceFeatures,
+  writableWorkspaceFeatures,
+  type WorkspaceFeatures
+} from '../core/settings/workspaceFeatures'
 
 /** The three settings that gate Astera's agent skills when the file does not say otherwise — a
  *  missing file, a corrupt one, or an absent key. */
@@ -137,11 +145,13 @@ export class AppSettingsStore {
   private githubLifecycle: GitHubLifecycleDefaults = { ...GITHUB_LIFECYCLE_DEFAULTS }
   /** MCP over HTTP (MCP HTTP design §2). Off by default; written only while a field differs from its default. */
   private mcpHttp: McpHttpSettings = mcpHttpOf(undefined)
+  private languageServers: LanguageServerSettings = languageServersOf(undefined)
   /** The registered external reviewers and the chosen one (`externalReviewers`, `reviewBy`). Empty means the built-in
    *  review; written only while it is not empty. The Host reads the file (readReviewerSettings). */
   private reviewerSettings: ReviewerSettings = { ...EMPTY_REVIEWER_SETTINGS }
   private terminalFont: TerminalFont = { latin: null, hangul: null }
-  private theme: ThemeId = DEFAULT_THEME_ID
+  /** A built-in theme id, or a plugin theme's (`plugin:<id>:<theme>`), kept while its plugin is off. */
+  private theme: string = DEFAULT_THEME_ID
   /** Which kind the new-session and resume dialogs open on — a terminal session or a 대화 one. It
    *  seeds the dialog's own selection and nothing more: changing the kind inside the dialog applies
    *  to that session alone and is not written back here.
@@ -166,6 +176,7 @@ export class AppSettingsStore {
   /** Desktop notifications, one flag per event. Written and read as one object, so the four move
    *  together and there is one place that knows what a missing file means. */
   private desktopNotify: DesktopNotifySettings = { ...DESKTOP_NOTIFY_DEFAULTS }
+  private workspaceFeatures: WorkspaceFeatures = { ...WORKSPACE_FEATURES_DEFAULTS }
   /** Whether the last load recovered from a damaged file and the person has not been told yet. */
   private recoveryNotice = false
 
@@ -207,6 +218,7 @@ export class AppSettingsStore {
       // Narrowed on read, like generator and terminalFont and for the same reason: the file is
       // user-editable, and the narrowing is per flag's own default (see readDesktopNotify).
       this.desktopNotify = readDesktopNotify((parsed as { desktopNotify?: unknown }).desktopNotify)
+      this.workspaceFeatures = readWorkspaceFeatures((parsed as { workspaceFeatures?: unknown }).workspaceFeatures)
       // Sanitised on read like terminalFont, and for the same reason: the file is user-editable and
       // these values become CLI arguments. Anything that does not survive reads as "not set", which
       // means the CLI default (or, for the account, no generation at all).
@@ -228,6 +240,8 @@ export class AppSettingsStore {
       this.githubLifecycle = githubLifecycleDefaultsOf((parsed as { githubLifecycle?: unknown }).githubLifecycle)
       // The same function the Host's readMcpHttp uses, so the two cannot differ.
       this.mcpHttp = mcpHttpOf((parsed as { mcpHttp?: unknown }).mcpHttp)
+      // The same narrowing the Host's readLanguageServers uses (Phase 3 Part 3)
+      this.languageServers = languageServersOf((parsed as { languageServers?: unknown }).languageServers)
       // The same function the Host's readReviewerSettings uses, so the two cannot differ.
       this.reviewerSettings = reviewerSettingsOf(parsed)
       // Sanitised on read as well as on write: the file is user-editable, and the value ends up in a
@@ -241,7 +255,7 @@ export class AppSettingsStore {
             }
           : { latin: null, hangul: null }
       const theme = (parsed as { theme?: unknown }).theme
-      this.theme = isThemeId(theme) ? theme : DEFAULT_THEME_ID
+      this.theme = isStoredThemeId(theme) ? theme : DEFAULT_THEME_ID
       // Narrowed to === 'chat' — the file is user-editable, so anything else reads as the default
       // 'terminal', the same one-sided narrowing agentPermissionMode uses above. With the new key
       // absent the old one it replaced is read instead: its 'conversation' meant "open on the
@@ -276,6 +290,7 @@ export class AppSettingsStore {
         this.kubectlPath = null
         this.kubeconfigFiles = []
         this.desktopNotify = { ...DESKTOP_NOTIFY_DEFAULTS }
+        this.workspaceFeatures = { ...WORKSPACE_FEATURES_DEFAULTS }
         this.generator = {}
         this.resumeStrategy = SKILL_SETTINGS_DEFAULTS.resumeStrategy
         this.agentPermissionMode = 'yolo'
@@ -284,6 +299,7 @@ export class AppSettingsStore {
         this.mcpGithubWrite = false
         this.githubLifecycle = { ...GITHUB_LIFECYCLE_DEFAULTS }
         this.mcpHttp = mcpHttpOf(undefined)
+        this.languageServers = languageServersOf(undefined)
         this.reviewerSettings = { ...EMPTY_REVIEWER_SETTINGS }
         this.terminalFont = { latin: null, hangul: null }
         this.theme = DEFAULT_THEME_ID
@@ -311,6 +327,7 @@ export class AppSettingsStore {
       this.kubectlPath = null
       this.kubeconfigFiles = []
       this.desktopNotify = { ...DESKTOP_NOTIFY_DEFAULTS }
+      this.workspaceFeatures = { ...WORKSPACE_FEATURES_DEFAULTS }
       this.generator = {}
       this.resumeStrategy = SKILL_SETTINGS_DEFAULTS.resumeStrategy
       // **The narrower side, not the default** (I2). The file may have said 'manual', and the 'yolo'
@@ -325,6 +342,8 @@ export class AppSettingsStore {
       // The narrower side too (G7a final review M4): the file may have said "do not rerun", and the Host reads this one
       this.githubLifecycle = { ...GITHUB_LIFECYCLE_DEFAULTS, autoRerunInfrastructureFailures: false, postRunReport: false }
       this.mcpHttp = mcpHttpOf(undefined)
+      // The narrower side too: the file may have turned a language off, so both are off until the person says
+      this.languageServers = { typescript: { enabled: false }, python: { enabled: false, venvProjects: [] } }
       // The narrower side too: no external reviewer, so every review stays the built-in one.
       this.reviewerSettings = { ...EMPTY_REVIEWER_SETTINGS }
       this.terminalFont = { latin: null, hangul: null }
@@ -516,6 +535,16 @@ export class AppSettingsStore {
     await this.persist()
   }
 
+  getLanguageServers(): LanguageServerSettings {
+    return languageServersOf(this.languageServers)
+  }
+
+  /** The "언어 서버" settings (Phase 3 Part 3), narrowed as the Host reads them; the Host reads the file at each start. */
+  async setLanguageServers(next: LanguageServerSettings): Promise<void> {
+    this.languageServers = languageServersOf(next)
+    await this.persist()
+  }
+
   getGithubPolling(): boolean {
     return this.githubPolling
   }
@@ -554,6 +583,17 @@ export class AppSettingsStore {
    *  with readGeneratorSettings). */
   async setDesktopNotify(next: DesktopNotifySettings): Promise<void> {
     this.desktopNotify = readDesktopNotify(next)
+    await this.persist()
+  }
+
+  getWorkspaceFeatures(): WorkspaceFeatures {
+    return { ...this.workspaceFeatures }
+  }
+
+  /** The three are written together, as setDesktopNotify writes its record; the value arrives from the renderer, so it
+   *  goes through the same narrowing as the file. */
+  async setWorkspaceFeatures(next: WorkspaceFeatures): Promise<void> {
+    this.workspaceFeatures = readWorkspaceFeatures(next)
     await this.persist()
   }
 
@@ -606,12 +646,12 @@ export class AppSettingsStore {
     await this.persist()
   }
 
-  getTheme(): ThemeId {
+  getTheme(): string {
     return this.theme
   }
 
-  async setTheme(id: ThemeId): Promise<void> {
-    this.theme = isThemeId(id) ? id : DEFAULT_THEME_ID
+  async setTheme(id: string): Promise<void> {
+    this.theme = isStoredThemeId(id) ? id : DEFAULT_THEME_ID
     await this.persist()
   }
 
@@ -668,6 +708,7 @@ export class AppSettingsStore {
       kubectlPath?: string
       kubeconfigFiles?: string[]
       desktopNotify?: DesktopNotifySettings
+      workspaceFeatures?: WorkspaceFeatures
       generator?: GeneratorSettings
       resumeStrategy?: ResumeStrategy
       agentPermissionMode?: AgentPermissionMode
@@ -676,10 +717,11 @@ export class AppSettingsStore {
       mcpGithubWrite?: true
       githubLifecycle?: GitHubLifecycleDefaults
       mcpHttp?: McpHttpSettings
+      languageServers?: LanguageServerSettings
       externalReviewers?: ReviewerSettings['reviewers']
       reviewBy?: string
       terminalFont?: TerminalFont
-      theme?: ThemeId
+      theme?: string
       defaultSessionKind?: SessionKind
       firstRunAsked?: false
     } = {}
@@ -720,12 +762,16 @@ export class AppSettingsStore {
     if (JSON.stringify(this.githubLifecycle) !== JSON.stringify(githubLifecycleDefaultsOf(undefined))) data.githubLifecycle = { ...this.githubLifecycle }
     const h = this.mcpHttp
     if (h.enabled || h.lan || h.port !== MCP_HTTP_DEFAULT_PORT || h.hosts.length > 0) data.mcpHttp = h
+    // Left out while at the defaults
+    if (JSON.stringify(this.languageServers) !== JSON.stringify(languageServersOf(undefined))) data.languageServers = languageServersOf(this.languageServers)
     if (this.reviewerSettings.reviewers.length > 0) data.externalReviewers = this.reviewerSettings.reviewers
     if (this.reviewerSettings.reviewBy !== null) data.reviewBy = this.reviewerSettings.reviewBy
     // Every flag at its default leaves the key out of the file entirely; load reconstructs those
     // defaults from an absent key, so nothing is lost.
     const desktopNotify = writableDesktopNotify(this.desktopNotify)
     if (desktopNotify) data.desktopNotify = desktopNotify
+    const workspaceFeatures = writableWorkspaceFeatures(this.workspaceFeatures)
+    if (workspaceFeatures) data.workspaceFeatures = workspaceFeatures
     // 비어 있으면 키 자체를 남기지 않는다 — 위 falsy 규칙 그대로다
     const generator = writableGeneratorSettings(this.generator)
     if (generator) data.generator = generator

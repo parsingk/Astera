@@ -185,6 +185,39 @@ what to check when an explanation is missing.
   and the run console, leaving the panes where they are
 - The other two sidebar views have a key each — `Ctrl`/`Cmd`+`Shift`+`J` for Jobs and
   `Ctrl`/`Cmd`+`Shift`+`H` for How It Works
+- **Command palette:** `Ctrl`/`Cmd`+`Shift`+`P` lists every action with its key and runs the one you
+  type, from inside a terminal too. An action that cannot run right now stays in the list and says why
+- **Go to file:** `Ctrl`/`Cmd`+`P` finds a file of the open project by part of its name and opens it.
+  Type `>` first and the same box becomes the command palette. With a terminal focused, `Ctrl`+`P` stays the
+  shell's
+- **Find in files:** `Ctrl`/`Cmd`+`Shift`+`F` (or `%` in the same box) finds text in the open project's files and
+  opens the file at the matching line. Binaries, files over 1 MB and credential files such as `.env` are left out;
+  to leave out more, name it in a `.ignore` file at the project root, the file ripgrep and VS Code also read. Go to
+  file and the chat box's `@` leave it out too
+- **Send the selection to an agent:** from the command palette, the editor's selection, or a run's log (from the
+  button on the console's rail), goes to a session working in that project after a preview. Values that look like
+  secrets are masked, a credential file is never sent, and the text is only put in the session's input: you send it.
+  In a Job's diff, each hunk can open a new Job draft to fix it
+- **Show problems:** `Ctrl`/`Cmd`+`Shift`+`M` opens the Problems tab of the bottom panel: what the checks and reviews
+  of the project's Jobs found, by file and line, with filters and sorting. A row opens its file at the line, and a
+  problem whose file changed since it was found is marked
+- **Test results:** a run configuration that names its test report (JUnit XML or Vitest JSON) shows each run's result
+  in the Tests tab of the bottom panel, with **Run again** and **Run failures again**; failed tests also appear in the
+  Problems tab, and a Job's check lists them among its findings
+- **Language server diagnostics:** TypeScript, JavaScript and Python files open in the editor are checked by language
+  servers you install in Settings › Language servers after approving their exact packages; their problems appear in the
+  Problems tab with line and column. Completion, rename, formatting and other editor features are not provided
+- **Agent review:** a Run's changed files say which agent attempt changed each file, from the ranges the Host recorded
+  (never the git author), and can show one attempt's own range; a Task's review findings show on the diff line they
+  were made on, with their state and history, and an agent can fix one through the Task's repair request
+- **Layout:** the window comes back as you left it: splits, tabs, the sidebar and the bottom panel. A session
+  comes back only while it still runs, and a preview or a cluster object tab waits for a click before it loads.
+  From the command palette, **Layout: Coding**, **Layout: Agent Review**, **Layout: Multi-agent** and
+  **Layout: DevOps** arrange the open tabs, **Layout: Reset to Default** goes back to the start, and
+  **Layout: Saved Presets** keeps your own under a name
+- **Turning them off:** in Settings › General, **Remember the layout**, **Problems tab**, **Send to an agent**,
+  **Tests tab**, **Language server diagnostics** and **Agent review** each turn their feature off. The command palette, go to file and find in files are one box opened only
+  by their keys: in Settings › Shortcuts, **Remove key** on all three turns it off, and **Default** brings a key back
 - One tab bar per pane, holding both kinds of tab: a file sits beside the session that is changing
   it, a split shows the two at once, and `Ctrl`+`Tab` walks the active pane's row
 - A real editor, not a text box: CodeMirror with syntax highlighting for TypeScript, JavaScript,
@@ -197,7 +230,7 @@ what to check when an explanation is missing.
   recoverable. Kept 30 days, up to 200 MB per project
 - Every shortcut is remappable in settings, defaulting to `Cmd` on macOS and `Ctrl` elsewhere:
   splitting panes, moving focus between them, cycling sessions, closing a file tab, opening a
-  sidebar view
+  sidebar view, starting a new session or Job, opening the Kubernetes panel
 
 **Appearance**
 - Seven themes — Vega, Orion, Umbra, Aurora, Antares, Quasar and Sirius — picked from cards that each draw
@@ -415,7 +448,8 @@ and a full bundle build.
 - [The `astera` command](docs/cli.md) — driving Jobs from a shell or CI: install, commands, JSON, exit codes
 - [MCP](docs/mcp.md) — letting an MCP client create, run, and monitor Jobs: connecting, the tools, and MCP access
 - [The SDK](docs/sdk.md) — the TypeScript client for building integrations on the Host: Jobs, Runs, questions, and events
-- [Plugins](docs/plugins.md) — writing, installing, and debugging the programs Astera runs beside its Host
+- [Plugins](docs/plugins.md) — writing, installing, and debugging plugins: programs beside the Host, panels, sidebar views, status bar items and themes, a signed catalog and Safe Mode
+- [Plugin registry](docs/plugin-registry.md) — laying out, signing, reviewing and revoking a plugin catalog
 - [Slack bot setup](docs/slack-bot-setup.md) — creating the app, tokens, and permissions
 - [Releasing](docs/releasing.md) — how a version gets cut and published
 - [Code signing policy](docs/code-signing.md) — who signs the releases, what is signed, and privacy

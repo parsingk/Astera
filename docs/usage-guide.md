@@ -121,6 +121,12 @@ Open **Explorer** to browse files and their git status. File tabs and session ta
 split right or down to keep a file beside the session changing it. Use the project terminal for
 commands you want to run yourself.
 
+Click the search box in the middle of the title bar, or press **Ctrl/Cmd + P**, to go to a project
+file by name. Type `>` first to find any command (**Ctrl/Cmd + Shift + P** opens it there), or `%`
+first to find text in the project's files (**Ctrl/Cmd + Shift + F**). Commands without a default
+key, such as the layout presets and sending an editor selection to an agent, are run from there.
+With no project open, the box opens on the commands.
+
 A Markdown file can be shown as an editor, split editor/preview, or preview alone. Press
 **Ctrl/Cmd + Shift + V** to cycle these modes. The split views follow each other's scrolling.
 
@@ -139,6 +145,74 @@ in italics until you edit it and save it as your own.
 Choose the appropriate configuration kind when adding one: Shell, npm, Node.js, Gradle, Maven,
 cargo, go, Python, pytest, Docker Compose, Dockerfile, .NET, or Compound. Use its fields for that
 tool rather than manually assembling every command. Read the Run console for output and errors.
+
+### Test results
+
+Add **Test report** to a configuration that runs tests: the format (JUnit XML or Vitest JSON) and where the run writes
+it, relative to the configuration's working folder. A file or, for JUnit XML, a folder of `*.xml` files works:
+
+- Vitest: `--reporter=junit --outputFile=report.xml`, or `--reporter=json --outputFile=report.json` with Vitest JSON
+- pytest: `--junitxml=report.xml`
+- Gradle: `build/test-results/test`
+- Maven: `target/surefire-reports`
+
+After each run you start, the **Tests** tab of the bottom panel shows the result: counts, how long it took, and the
+cases by file and suite, failing first. Open a case to read its failure, or **Open** to go to its line. Failed tests
+also appear in the Problems tab, where you can send them to an agent or start a Job to fix them.
+
+**Run again** reruns the configuration. **Run failures again** runs only what failed and updates the result: pytest by
+the failing tests, and a configuration with a Vitest JSON report (Node.js, Shell, or an npm, pnpm or yarn script) by
+the failing files and test names. When it cannot narrow that far, it runs the failing files (a file that failed outside
+its tests, a test name a shell cannot pass safely, a pnpm script on Windows whose test names need escaping, or more
+failures than one command line holds) or the whole configuration (any other configuration or report, a pytest
+configuration that names a target, a Shell command that chains or pipes commands, a bun script, or more failing files
+than one command line holds), and the message says why.
+
+A report left by an earlier run, a run you stopped, and a report that cannot be read or was cut short are never shown as
+passed: the tab says what happened instead, and such results do not reach the Problems tab. On a drive that keeps file
+times in two second steps (FAT or exFAT, and some network shares), the report of a run that ends within a second or two
+can read as an earlier run's. A Job's check that runs the
+configuration lists its failures among the check's findings, so the repair sees exactly which tests failed. Turn the tab
+off in Settings › General › **Tests tab**.
+
+### Language server diagnostics
+
+TypeScript, JavaScript and Python files you open in the editor are checked by a language server, and their problems
+appear in the Problems tab with the line and column; a row opens its file there, and can be sent to an agent or made
+into a new Job draft like any other.
+
+Install the servers in Settings › **Language servers**. Each **Install** first shows the packages it fetches (name,
+exact version, licence, size, and the folder they go to); Astera uses a package only after checking it is the exact one
+it pinned. Nothing is fetched until you approve it.
+
+| Server | Checks | Packages |
+|---|---|---|
+| TypeScript | TS and JS projects on TypeScript 6 or later, or with no TypeScript of their own | TypeScript 7.0.2's own language server (Apache-2.0, about 28 MB) |
+| TypeScript 5 | projects whose own TypeScript is below 6 | typescript-language-server 6.1.0 with TypeScript 5.9.3 (Apache-2.0, about 26 MB) |
+| Python | Python files | pyright 1.1.414 (MIT, about 19 MB) |
+
+Which TypeScript a project uses is read from its `node_modules/typescript/package.json`, or else from the `typescript`
+range in its `package.json`; nothing of the project runs. A project below TypeScript 6 is checked by TypeScript 7 when
+only that server is installed, and the server's status says so. A setting path replaces an installed server (TypeScript
+7's `tsc`, or pyright's `langserver.index.js`); a project's own `node_modules` is never used.
+
+The servers run in this computer's Astera Host: one for each project and language with an open file, at most four at
+once, each stopped a minute after its last file closes. When a project is not being checked (its server is not
+installed, was stopped to make room for another, or stopped after crashing three times), the Problems tab says so in
+one row; saving a file in a project stopped to make room starts its server again, and **Restart** in Settings ›
+**Language servers** starts either again. A file over 2 MB is not checked, and the Problems tab says that too. A file is
+checked as it is on disk: after you save it, or when an agent changes it; pyright also hears of Python files changed or
+deleted on disk that are not open.
+
+pyright is always given an absolute interpreter: a project's virtual environment once you choose **Use in this
+project** for it, else the interpreter you set, else the first one found on this computer outside the project. With
+none, problems about packages that are not installed are not shown, since they would not be real. Nothing inside the
+project is run to find the interpreter. An interpreter you set must be an absolute path, and a `.bat` or `.cmd` one is
+refused.
+
+Not supported, by design: completion, rename, formatting, code actions, hover, go to definition, inlay hints, an
+underline in the editor, and language servers on a remote runtime. Turn the feature off in Settings › General ›
+**Language server diagnostics**.
 
 ## Isolate work and open a pull request
 
@@ -169,6 +243,19 @@ through a flow, and read console and network errors. This browser is restricted 
 - **Jobs:** enable **Agent orchestration**, then use **Jobs → New job** for an objective with
   workers, dependencies, and completion checks. See the [Job lifecycle](jobs.md) for worktrees,
   repair attempts, manual merging, and the differences between normal and scheduled Jobs.
+- **Agent review:** in a Run's changed files, pick a Task to see its whole range or one attempt's own (first try,
+  retry or repair), with the commits it was read over named. Each file says who changed it from the ranges the Host
+  recorded (read in the project folder once a merge removed the worktree), never the git author or a file time: an
+  agent (with the attempts and their evidence, confirmed by the observe audit when it saw the writes), mixed (another
+  worker was in the same folder at the same time), or unknown (no recorded range holds it, some attempt's range could
+  not be read, the range was rebased, or it was read up to the working tree of the project folder). Commits a person
+  made in the same folder, and changes merged into a range, are not told apart. Opening a file shows the Task's review
+  findings under the line they were made on; a diff of another revision (the Run's whole view included) lists them
+  above the file as found on another revision, and once a later attempt of the Task records a new revision the Problems
+  row says the revision changed, with the finding's state unchanged. Each shows its state and history, and **Fix with
+  an agent** sends it as the Task's repair request, after asking, or offers a new Job draft when the Task cannot take
+  one. Settings › General ›
+  **Agent review** turns it off. See the [Job lifecycle](jobs.md) for the details.
 - **How It Works:** enable **Work unit tracking**, choose an **Explanation account**, and use
   `/astera-task` in a new session. See the [How It Works guide](how-it-works.md) for reading records,
   flow diagrams, decision sources, and verification results.
@@ -176,13 +263,17 @@ through a flow, and read console and network errors. This browser is restricted 
 ## Adjust appearance, language, and shortcuts
 
 - **Settings → Appearance:** choose a theme and terminal font. Theme changes apply to open
-  terminals without clearing their scrollback.
+  terminals without clearing their scrollback. Installed plugin themes are listed under Plugin themes; turning their
+  plugin off shows the default theme and keeps your choice.
 - **Settings → General → Language:** choose English, Korean, Japanese, Spanish, or System.
 - **Settings → Shortcuts:** inspect and remap the controls. The defaults use Cmd on macOS and
   Ctrl on other systems.
 
 | Action | Default shortcut |
 | --- | --- |
+| Go to file | Ctrl/Cmd + P |
+| Command palette | Ctrl/Cmd + Shift + P |
+| Find in files | Ctrl/Cmd + Shift + F |
 | Explorer | Ctrl/Cmd + Shift + E |
 | Jobs | Ctrl/Cmd + Shift + J |
 | How It Works | Ctrl/Cmd + Shift + H |
