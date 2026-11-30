@@ -392,19 +392,27 @@ export async function createWorktree(args: {
     // git answered with an error (the folder already exists, say): what is there is not this call's
     // to take, so nothing is rolled back.
     if (!add.ok) throw new Error(`GIT_ADD_FAILED: ${add.stderr || add.stdout}`)
+  } catch (err) {
+    endTurn()
+    throw err
   } finally {
     release()
-    endTurn()
   }
 
   try {
-    // follow-up configuration only produces warnings
-    const setBase = await git(['config', '--local', `branch.${branch}.base`, fullBase], { cwd: repo })
-    if (!setBase.ok) warnings.push({ key: 'worktree.create.baseRecordFailed' })
-    const autoSetup = await git(['config', '--get', 'push.autoSetupRemote'], { cwd: repo })
-    if (!autoSetup.ok) {
-      const set = await git(['config', '--local', 'push.autoSetupRemote', 'true'], { cwd: repo })
-      if (!set.ok) warnings.push({ key: 'worktree.create.autoSetupRemoteFailed' })
+    // The follow-up configuration, still in the repo's turn: git rewrites .git/config by renaming a new copy over it,
+    // and on Windows another git opening it at that moment is refused ("unable to access '.git/config': Permission
+    // denied", CI, windows node 22), so the next add waits for these too. Only warnings come of them.
+    try {
+      const setBase = await git(['config', '--local', `branch.${branch}.base`, fullBase], { cwd: repo })
+      if (!setBase.ok) warnings.push({ key: 'worktree.create.baseRecordFailed' })
+      const autoSetup = await git(['config', '--get', 'push.autoSetupRemote'], { cwd: repo })
+      if (!autoSetup.ok) {
+        const set = await git(['config', '--local', 'push.autoSetupRemote', 'true'], { cwd: repo })
+        if (!set.ok) warnings.push({ key: 'worktree.create.autoSetupRemoteFailed' })
+      }
+    } finally {
+      endTurn()
     }
     throwIfCancelled(signal)
     warnings.push(

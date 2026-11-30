@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { promises as fs, existsSync } from 'node:fs'
+import { promises as fs, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createWorktree, rollbackAdd, probedRollbackFs, resolveRepo, type RollbackFs } from './create'
+import { takeTurn, turnKeyOf } from './turns'
 import type { WorktreeCreateProgress } from '../types'
 import { WorktreeRegistry } from './registry'
 import { git, localBranchExists } from './git'
@@ -559,26 +560,43 @@ describe('createWorktree — one worktree add at a time in a repo', () => {
   }, 40_000)
 
   it('a creation cancelled while it waits for its turn ends cancelled at once and leaves nothing behind', async () => {
-    const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
-    await turnHook(log, 4)
-    const first = createWorktree({ repoPath: repo, name: 'first', registry: reg })
+    // The test holds the repo's turn, so the creation cannot reach its add however its name checks are timed.
+    const endHeld = await takeTurn(await turnKeyOf(repo))
     const ac = new AbortController()
     let reachedAdd = false
     const waiting = createWorktree({
       repoPath: repo, name: 'waiting', registry: reg, signal: ac.signal,
       onProgress: (p) => { if (p.stage === 'checkout') reachedAdd = true }
     }).then(() => 'made', (e: Error) => e.message)
-    // the first add is under way (its hook has started) before the second is cancelled
-    for (let i = 0; i < 200 && !existsSync(log); i++) await new Promise((r) => setTimeout(r, 50))
-    const cancelledAt = Date.now()
+    // its name checks are done by then and it waits for the turn
+    await new Promise((r) => setTimeout(r, 1500))
     ac.abort()
-    expect(await waiting).toMatch(/WORKTREE_CANCELLED/)
-    // well inside the first add's four seconds still to go: it did not wait for them
-    expect(Date.now() - cancelledAt).toBeLessThan(2500)
+    // it ends while the turn is still held: it did not wait for it
+    const result = await Promise.race([waiting, new Promise((r) => setTimeout(() => r('still waiting'), 5000))])
+    endHeld()
+    expect(result).toMatch(/WORKTREE_CANCELLED/)
     expect(reachedAdd).toBe(false)
-    expect((await first).info.name).toBe('first')
     expect(await localBranchExists(repo, 'Test-User/waiting')).toBe(false)
-    expect(reg.list().map((w) => w.name)).toEqual(['first'])
+    expect(reg.list()).toEqual([])
+    // the repo's folder under the root, which this creation made, is taken back
+    expect(existsSync(path.join(root, path.basename(repo)))).toBe(false)
+  }, 40_000)
+
+  it("keeps the turn through the follow-up git config, which on Windows refuses another git reading .git/config", async () => {
+    // CI, windows node 22: the next add failed with "unable to access '.git/config': Permission denied" while this
+    // one's `git config --local` renamed a new copy over it. Whoever asks for the turn during this add gets it only
+    // once the base is recorded.
+    const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
+    await turnHook(log)
+    const making = createWorktree({ repoPath: repo, name: 'cfg', registry: reg })
+    for (let i = 0; i < 200 && !existsSync(log); i++) await new Promise((r) => setTimeout(r, 50))
+    const endNext = await takeTurn(await turnKeyOf(repo))
+    // read at the very moment the turn is given, without starting a process that would give a late write time to land
+    const config = readFileSync(path.join(repo, '.git', 'config'), 'utf8')
+    endNext()
+    expect(config).toContain('[branch "Test-User/cfg"]')
+    expect(config).toMatch(/base = refs.heads.main/)
+    expect((await making).info.name).toBe('cfg')
   }, 40_000)
 })
 
