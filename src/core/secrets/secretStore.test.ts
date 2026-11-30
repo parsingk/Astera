@@ -38,7 +38,9 @@ describe('SecretStore (remote runtime design §4.6)', () => {
     await fs.writeFile(path.join(dir, 'lock'), JSON.stringify({ pid: 999999, startedAt: Date.now() }))
     const t = Date.now()
     await s.withLock((tx) => tx.write('a', 'x'))
-    expect(Date.now() - t).toBeLessThan(1000)
+    // well under the five seconds a lock it did not break would be waited out (lockWaitMs), with room for the full
+    // suite's load: a second was once 1124 ms there
+    expect(Date.now() - t).toBeLessThan(3000)
     expect(await s.read('a')).toBe('x')
   })
   it('waits out a live lock and then answers SECRET_STORE_BUSY', async () => {
