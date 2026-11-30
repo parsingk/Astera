@@ -362,28 +362,20 @@ Las sesiones que ejecutaba ese Host terminan con él. Para todo lo demás, consu
 Descarga la última versión desde
 **[Releases](https://github.com/parsingk/Astera/releases/latest)** y ejecútala:
 `astera-<version>-setup.exe` en Windows, `astera-<version>-universal.dmg` en macOS, y
-`astera-<version>-x86_64.AppImage` o `astera-<version>-amd64.deb` en Linux. En Windows la
-aplicación se actualiza sola a partir de ahí, preguntando antes de descargar.
+`astera-<version>-x86_64.AppImage` o `astera-<version>-amd64.deb` en Linux. En Windows, y en macOS
+desde la 1.5.6, la aplicación se actualiza sola a partir de ahí: una versión nueva se descarga en
+segundo plano y se instala cuando pulsas **Instalar ahora**.
 
-> **Las compilaciones de macOS aún no están notarizadas**, y eso cuesta dos cosas. Gatekeeper bloquea
-> el primer arranque, así que después de arrastrar la aplicación a Aplicaciones, quita la marca de
-> cuarentena que macOS le puso:
+> **Desde la 1.5.6, las compilaciones de macOS están firmadas con un Apple Developer ID y
+> notarizadas**, así que la aplicación se abre sin el aviso de Gatekeeper y se actualiza sola. A un
+> Mac con la 1.5.5 o anterior le queda un paso: esas compilaciones se firmaban ad-hoc, y macOS rechaza
+> una actualización cuya firma no coincide con la de la aplicación en marcha, así que pasa a la 1.5.6
+> a mano una vez — la aplicación ofrece la instalación manual cuando se rechaza su actualización, o
+> vuelve a descargar el dmg. Las actualizaciones siguientes son automáticas.
 >
-> ```bash
-> xattr -cr /Applications/Astera.app
-> ```
->
-> Eso elimina la marca de «descargado de internet», que es lo único que estorba: la aplicación en sí
-> está firmada (ad-hoc), así que nada más cambia. Ajustes del Sistema → **Privacidad y seguridad** →
-> **Abrir igualmente** también funciona si prefieres hacer clic; el atajo Control-clic → **Abrir**
-> no, macOS 15 (Sequoia) lo eliminó.
->
-> Y la actualización automática seguirá desactivada hasta que la compilación esté notarizada, así que
-> una versión nueva significa volver a descargar el dmg. En Windows, SmartScreen puede advertirte en
-> el primer arranque: pulsa **Más información → Ejecutar de todas formas**.
->
-> Se está preparando la firma mediante el programa de código abierto de la SignPath Foundation
-> (Windows) y un Apple Developer ID (macOS) — consulta la
+> En Windows, SmartScreen puede advertirte en el primer arranque: pulsa **Más información →
+> Ejecutar de todas formas**. Se está preparando la firma mediante el programa de código abierto de
+> la SignPath Foundation (Windows) — consulta la
 > [política de firma de código](docs/code-signing.md) para saber quién firma qué, y
 > [docs/releasing.md](docs/releasing.md) para el procedimiento.
 
@@ -470,11 +462,10 @@ Los issues y los pull requests son bienvenidos. Un par de cosas que conviene sab
   [Orca](https://github.com/stablyai/orca). La implementación aquí es propia.
 - La cadena de firma de código para Windows sigue el flujo fail-open de SignPath que Orca usa para
   sus versiones — consulta [docs/releasing.md](docs/releasing.md).
-- Las versiones de macOS están pensadas para firmarse y notarizarse con un Apple Developer ID, y el
-  workflow ya está listo para ello. A diferencia del camino de Windows, este no es opcional: sin él,
-  la actualización automática de `electron-updater` en macOS (construida sobre Squirrel.Mac) se niega
-  a instalar actualizaciones — así que hasta que el certificado esté en su sitio, las compilaciones
-  se publican con firma ad-hoc y no se actualizan solas.
+- Las versiones de macOS se firman y notarizan con un Apple Developer ID desde la 1.5.6. A diferencia
+  del camino de Windows, este no es opcional: sin él, la actualización automática de
+  `electron-updater` en macOS (construida sobre Squirrel.Mac) se niega a instalar actualizaciones —
+  por eso las versiones anteriores a la 1.5.6, firmadas ad-hoc, no se actualizaban solas.
 
 ## Licencia
 

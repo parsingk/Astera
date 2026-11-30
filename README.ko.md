@@ -337,27 +337,20 @@ astera runs wait --id <runId>
 **[Releases](https://github.com/parsingk/Astera/releases/latest)** 에서 최신 릴리스를 내려받아
 실행합니다. Windows는 `astera-<version>-setup.exe`, macOS는 `astera-<version>-universal.dmg`,
 Linux는 `astera-<version>-x86_64.AppImage` 또는 `astera-<version>-amd64.deb`를 사용합니다.
-Windows에서는 이후 업데이트를 자동으로 확인하고, 내려받기 전에 묻습니다.
+Windows와, 1.5.6부터는 macOS에서도 이후 업데이트를 앱이 스스로 합니다. 새 버전은 뒤에서 내려받고,
+**지금 설치**를 누르면 설치합니다.
 
-> **macOS 빌드는 아직 공증(notarize)되지 않았습니다.** 따라서 Gatekeeper가 첫 실행을 막을 수 있습니다.
-> 앱을 Applications로 옮긴 뒤 macOS가 붙인 격리 플래그를 지워 주세요.
+> **macOS 빌드는 1.5.6부터 Apple Developer ID로 서명하고 공증(notarize)합니다.** 그래서 Gatekeeper
+> 경고 없이 열리고, 스스로 업데이트합니다. 1.5.5 이하를 쓰는 Mac에는 한 단계가 남아 있습니다. 그
+> 빌드들은 ad-hoc 서명이라, macOS가 실행 중인 앱과 서명이 다른 업데이트를 거절합니다. 그래서 1.5.6으로는
+> 한 번만 손으로 옮겨야 합니다. 업데이트가 거절되면 앱이 수동 설치를 제안하고, dmg를 다시 받아도
+> 됩니다. 그 뒤의 업데이트는 자동입니다.
 >
-> ```bash
-> xattr -cr /Applications/Astera.app
-> ```
->
-> 이 명령은 "인터넷에서 다운로드됨" 표시만 제거합니다. 그 표시가 유일한 실행 차단 요인이며, 앱은
-> ad-hoc 서명 상태로 유지됩니다. 클릭으로 처리하고 싶다면 시스템 설정 → **개인정보 보호 및 보안** →
-> **확인 없이 열기**를 사용해도 됩니다. Control-클릭 → **열기** 방식은 macOS 15 (Sequoia)에서
-> 없어져 더 이상 동작하지 않습니다.
->
-> 그리고 공증 전까지는 자동 업데이트가 꺼져 있어, 새 버전이 나오면 dmg를 다시 받아야 합니다.
 > Windows에서는 첫 실행 때 SmartScreen 경고가 뜰 수 있습니다 — **추가 정보 → 실행** 을 누르세요.
->
-> SignPath Foundation 오픈소스 프로그램(Windows)과 Apple Developer ID(macOS)를 통한 서명을
-> 준비하고 있습니다 — 누가 무엇에 서명하는지는 [코드 서명 정책](docs/code-signing.md), 구체적인
-> 절차는 [docs/releasing.md](docs/releasing.md)를 보세요. Linux 빌드는 서명하지 않습니다. Linux
-> 배포 환경에서는 일반적인 방식입니다.
+> SignPath Foundation 오픈소스 프로그램(Windows)을 통한 서명을 준비하고 있습니다 — 누가 무엇에
+> 서명하는지는 [코드 서명 정책](docs/code-signing.md), 구체적인 절차는
+> [docs/releasing.md](docs/releasing.md)를 보세요. Linux 빌드는 서명하지 않습니다. Linux 배포
+> 환경에서는 일반적인 방식입니다.
 
 > **Linux에서는** 두 파일 모두 다운로드만으로는 사용할 수 없습니다. AppImage에는 실행 권한을 주세요.
 >
@@ -434,10 +427,10 @@ npm run dist:linux # Linux AppImage + deb
   이 프로젝트의 것입니다.
 - Windows 코드 서명 파이프라인은 Orca가 릴리스에 쓰는 fail-open SignPath 흐름을 따릅니다 —
   [docs/releasing.md](docs/releasing.md)를 보세요.
-- macOS 릴리스는 Apple Developer ID로 서명·공증하도록 되어 있고 워크플로도 준비되어 있습니다.
-  Windows와 달리 이쪽은 선택이 아닙니다. 서명이 없으면 `electron-updater`의 macOS 자동
-  업데이트(Squirrel.Mac 기반)가 업데이트 설치를 아예 거부하기 때문입니다 — 그래서 인증서가
-  준비될 때까지는 ad-hoc 서명으로 배포되며 자동 업데이트가 되지 않습니다.
+- macOS 릴리스는 1.5.6부터 Apple Developer ID로 서명·공증합니다. Windows와 달리 이쪽은 선택이
+  아닙니다. 서명이 없으면 `electron-updater`의 macOS 자동 업데이트(Squirrel.Mac 기반)가 업데이트
+  설치를 아예 거부하기 때문입니다 — 그래서 ad-hoc 서명이던 1.5.6 이전 릴리스는 자동 업데이트가
+  되지 않았습니다.
 
 ## 라이선스
 

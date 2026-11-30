@@ -368,28 +368,21 @@ running end with it. See [the `astera` command](docs/cli.md) for everything else
 Download the latest release from
 **[Releases](https://github.com/parsingk/Astera/releases/latest)** and run it — `astera-<version>-setup.exe`
 on Windows, `astera-<version>-universal.dmg` on macOS, and `astera-<version>-x86_64.AppImage` or
-`astera-<version>-amd64.deb` on Linux. On Windows the app updates itself from there afterwards,
-asking before it downloads.
+`astera-<version>-amd64.deb` on Linux. On Windows, and on macOS from 1.5.6, the app updates itself
+from there afterwards: a new version downloads in the background and installs when you press
+**Install now**.
 
-> **macOS builds are not notarized yet**, which costs you two things. Gatekeeper blocks the first
-> launch, so after dragging the app to Applications, clear the quarantine flag macOS put on it:
+> **macOS builds are signed with an Apple Developer ID and notarized from 1.5.6**, so the app opens
+> without Gatekeeper's warning and updates itself. One step is left for a Mac running 1.5.5 or
+> earlier: those builds were signed ad-hoc, and macOS refuses an update whose signature does not
+> match the running app's, so move to 1.5.6 by hand once — the app offers the manual install when
+> its update is refused, or download the dmg again. Updates after that are automatic.
 >
-> ```bash
-> xattr -cr /Applications/Astera.app
-> ```
->
-> That removes the "downloaded from the internet" marker, which is the only thing standing in the way
-> — the app itself is signed (ad-hoc), so nothing else about it changes. System Settings →
-> **Privacy & Security** → **Open Anyway** works too if you prefer clicking; the Control-click →
-> **Open** shortcut does not, macOS 15 (Sequoia) removed it.
->
-> And auto-update stays off until the build is notarized, so a new version means downloading the dmg
-> again. On Windows, SmartScreen may warn on first run — click **More info → Run anyway**.
->
-> Signing through the SignPath Foundation's open-source program (Windows) and an Apple Developer ID
-> (macOS) is being set up — see the [Code signing policy](docs/code-signing.md) for who signs what,
-> and [docs/releasing.md](docs/releasing.md) for the mechanics. The Linux builds are unsigned, which
-> is what that channel expects.
+> On Windows, SmartScreen may warn on first run — click **More info → Run anyway**. Signing through
+> the SignPath Foundation's open-source program (Windows) is being set up — see the
+> [Code signing policy](docs/code-signing.md) for who signs what, and
+> [docs/releasing.md](docs/releasing.md) for the mechanics. The Linux builds are unsigned, which is
+> what that channel expects.
 
 > **On Linux**, neither artifact runs straight from the download. Give the AppImage the executable
 > bit:
@@ -474,10 +467,10 @@ Issues and pull requests are welcome. A couple of things worth knowing before yo
   [Orca](https://github.com/stablyai/orca)'s agent orchestration. The implementation here is our own.
 - The Windows code-signing pipeline follows the fail-open SignPath flow Orca uses for its releases —
   see [docs/releasing.md](docs/releasing.md).
-- macOS releases are meant to be signed and notarized with an Apple Developer ID, and the workflow is
-  ready for it. Unlike the Windows path, this one is not optional: without it, `electron-updater`'s
-  macOS auto-update (built on Squirrel.Mac) refuses to install updates at all — so until the
-  certificate is in place, builds ship ad-hoc signed and do not auto-update.
+- macOS releases are signed and notarized with an Apple Developer ID, from 1.5.6. Unlike the Windows
+  path, this one is not optional: without it, `electron-updater`'s macOS auto-update (built on
+  Squirrel.Mac) refuses to install updates at all — which is why releases before 1.5.6, signed
+  ad-hoc, did not auto-update.
 
 ## License
 
