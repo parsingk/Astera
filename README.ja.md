@@ -335,28 +335,19 @@ astera runs wait --id <runId>
 **[Releases](https://github.com/parsingk/Astera/releases/latest)** から最新リリースを
 ダウンロードして実行してください — Windows は `astera-<version>-setup.exe`、macOS は
 `astera-<version>-universal.dmg`、Linux は `astera-<version>-x86_64.AppImage` または
-`astera-<version>-amd64.deb` です。Windows ではその後アプリ自身が更新を行い、ダウンロードの
-前に確認します。
+`astera-<version>-amd64.deb` です。Windows と、1.5.6 からは macOS でも、その後アプリ自身が更新を
+行います。新しいバージョンはバックグラウンドでダウンロードされ、**今すぐインストール** を押すと
+インストールされます。
 
-> **macOS ビルドはまだ notarize されていません。** そのため 2 つの制約があります。まず Gatekeeper が
-> 初回起動をブロックするので、アプリを Applications に移したあと、macOS が付けた隔離フラグを
-> 外してください。
+> **macOS ビルドは 1.5.6 から Apple Developer ID で署名し、notarize しています。** そのため
+> Gatekeeper の警告なしで開き、自動で更新されます。1.5.5 以前を使っている Mac には一手間だけ
+> 残ります。それらのビルドは ad-hoc 署名のため、macOS は実行中のアプリと署名が合わない更新を拒否
+> します。1.5.6 へは一度だけ手動で移ってください — 更新が拒否されるとアプリが手動インストールを
+> 案内しますし、dmg を再度ダウンロードしても構いません。その後の更新は自動です。
 >
-> ```bash
-> xattr -cr /Applications/Astera.app
-> ```
->
-> これは「インターネットからダウンロードされた」という印を消すだけで、その印だけが障害です —
-> アプリ自体は（ad-hoc で）署名済みなので、ほかは何も変わりません。クリック操作が好みなら
-> システム設定 → **プライバシーとセキュリティ** → **このまま開く** でも構いません。Control クリック →
-> **開く** は macOS 15 (Sequoia) で削除されたため使えません。
->
-> また notarize されるまで自動更新は無効なので、新しいバージョンが出たら dmg を再度ダウンロードする
-> ことになります。Windows では初回起動時に SmartScreen の警告が出ることがあります —
-> **詳細情報 → 実行** を選んでください。
->
-> SignPath Foundation のオープンソースプログラム（Windows）と Apple Developer ID（macOS）による
-> 署名を準備中です — 誰が何に署名するのかは[コード署名ポリシー](docs/code-signing.md)、手順は
+> Windows では初回起動時に SmartScreen の警告が出ることがあります — **詳細情報 → 実行** を
+> 選んでください。SignPath Foundation のオープンソースプログラム（Windows）による署名を準備中です —
+> 誰が何に署名するのかは[コード署名ポリシー](docs/code-signing.md)、手順は
 > [docs/releasing.md](docs/releasing.md) を参照してください。Linux ビルドは署名しません。その配布
 > 経路ではそれが通例です。
 
@@ -442,10 +433,10 @@ Issue と Pull Request を歓迎します。始める前に知っておくとよ
   実装は本プロジェクト独自のものです。
 - Windows のコード署名パイプラインは、Orca がリリースに用いている fail-open な SignPath の流れに
   従っています — [docs/releasing.md](docs/releasing.md) を参照してください。
-- macOS リリースは Apple Developer ID で署名・notarize する想定で、ワークフローも準備済みです。
-  Windows と違い、こちらは任意ではありません。署名がないと `electron-updater` の macOS 自動更新
-  （Squirrel.Mac ベース）が更新のインストールを一切拒否するためです — そのため証明書が用意される
-  までは ad-hoc 署名で配布され、自動更新は行われません。
+- macOS リリースは 1.5.6 から Apple Developer ID で署名・notarize しています。Windows と違い、
+  こちらは任意ではありません。署名がないと `electron-updater` の macOS 自動更新（Squirrel.Mac
+  ベース）が更新のインストールを一切拒否するためです — そのため ad-hoc 署名だった 1.5.6 より前の
+  リリースは自動更新されませんでした。
 
 ## ライセンス
 
