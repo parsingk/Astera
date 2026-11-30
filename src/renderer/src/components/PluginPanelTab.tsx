@@ -88,6 +88,18 @@ export function PluginPanelTab({
     }
   }, [nonce])
 
+  // Safe Mode hides the panel without removing its plugin: a change of the plugin list (Safe Mode turned off) asks main
+  // again by itself, taking no focus, as for a guest main ended; any other refusal waits for the person, as before
+  useEffect(() => {
+    if (state.phase !== 'refused' || state.code !== 'safeMode') return
+    return window.api.on('plugins:changed', () => {
+      if (!mounted.current) return
+      askedFrom.current = null
+      auto.current = true
+      setAttempt((n) => n + 1)
+    })
+  }, [state])
+
   useEffect(() => {
     // React.StrictMode runs this twice: the answer to the first ask is dropped, so only one guest ever mounts
     let current = true

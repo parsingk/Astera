@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { panelCommands, panelInfo, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
+import { inSafeMode, panelCommands, panelInfo, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
 
 const row = (over: Partial<PluginRow> = {}): PluginRow => ({
   id: 'hello-panel',
@@ -29,6 +29,17 @@ describe('pluginRowsOf', () => {
       { id: 'old', enabled: true, status: 'running', dir: '/p/old', permissions: [] }
     ])
     expect(pluginRowsOf(null)).toEqual([])
+  })
+})
+
+// Safe Mode hides plugins, it does not remove them: main's panels tell the two apart by this, where the rows alone are
+// the same empty list for both
+describe('inSafeMode', () => {
+  it('reads the Host’s list as in Safe Mode only when it says so', () => {
+    expect(inSafeMode({ plugins: [], safeMode: true })).toBe(true)
+    expect(inSafeMode({ plugins: [] })).toBe(false)
+    expect(inSafeMode({ plugins: [], safeMode: 'yes' })).toBe(false)
+    expect(inSafeMode(null)).toBe(false)
   })
 })
 

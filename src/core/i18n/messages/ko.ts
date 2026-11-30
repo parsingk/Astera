@@ -1613,6 +1613,7 @@ export const ko = {
   'plugin.panel.refused.noPanel': '이 플러그인은 이제 이 패널을 제공하지 않습니다.',
   'plugin.panel.refused.address': '플러그인 이름이 주소처럼 읽혀 패널을 열 수 없습니다. 플러그인 이름을 바꿔야 합니다.',
   'plugin.panel.refused.invalid': '어느 플러그인의 어떤 패널인지 알 수 없어 열지 못했습니다.',
+  'plugin.panel.refused.safeMode': 'Safe Mode 가 켜져 있어 플러그인 패널을 보여 주지 않습니다. 패널에 저장된 것은 그대로 있고, Safe Mode 를 끄면 다시 열립니다.',
   'shortcut.layout.coding': '레이아웃: 코딩',
   'shortcut.layout.review': '레이아웃: 에이전트 검토',
   'shortcut.layout.agents': '레이아웃: 여러 에이전트',

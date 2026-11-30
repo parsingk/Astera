@@ -1472,6 +1472,7 @@ export const ja: Catalog = {
   'plugin.panel.refused.noPanel': 'このプラグインはこのパネルをもう提供していません。',
   'plugin.panel.refused.address': 'プラグイン名がアドレスとして読み取られるため、パネルを開けません。プラグイン名を変更する必要があります。',
   'plugin.panel.refused.invalid': 'どのプラグインのどのパネルか分からないため、開けませんでした。',
+  'plugin.panel.refused.safeMode': 'Safe Mode がオンのため、プラグインのパネルは表示されません。パネルに保存された内容はそのまま残り、Safe Mode をオフにすると再び開きます。',
   'shortcut.layout.coding': 'レイアウト: コーディング',
   'shortcut.layout.review': 'レイアウト: エージェントのレビュー',
   'shortcut.layout.agents': 'レイアウト: 複数エージェント',

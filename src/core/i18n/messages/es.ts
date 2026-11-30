@@ -1484,6 +1484,7 @@ export const es: Catalog = {
   'plugin.panel.refused.noPanel': 'Este plugin ya no ofrece este panel.',
   'plugin.panel.refused.address': 'El panel no se puede abrir porque el nombre del plugin se lee como una dirección. El plugin necesita otro nombre.',
   'plugin.panel.refused.invalid': 'No se pudo abrir porque no indica de qué plugin y qué panel se trata.',
+  'plugin.panel.refused.safeMode': 'Safe Mode está activado, así que no se muestra ningún panel de plugin. Lo que el panel guardó se conserva, y se vuelve a abrir al desactivar Safe Mode.',
   'shortcut.layout.coding': 'Distribución: Programación',
   'shortcut.layout.review': 'Distribución: Revisión de agentes',
   'shortcut.layout.agents': 'Distribución: Varios agentes',

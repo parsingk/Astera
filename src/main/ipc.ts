@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
 import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
-import { pluginRowsOf } from '../core/plugins/pluginRows'
+import { inSafeMode, pluginRowsOf } from '../core/plugins/pluginRows'
 import { killProcessTree } from '../core/run/kill'
 import { cachedByStamp } from '../core/stampCache'
 import fsSync, { promises as fs, existsSync, readFileSync } from 'node:fs'
@@ -5288,8 +5288,9 @@ export function registerIpc(
     })
   panelGuests.listFrom(async () => {
     const r = await plugins.list()
-    // A Host that cannot answer is not a Host saying the plugin is gone (plugin panels review M3)
-    return r.ok ? pluginRowsOf(r.body) : null
+    // A Host that cannot answer is not a Host saying the plugin is gone (plugin panels review M3), and Safe Mode hides
+    // plugins without removing them, so neither reads as an empty list here, which would wipe every panel's storage
+    return r.ok ? (inSafeMode(r.body) ? 'safeMode' : pluginRowsOf(r.body)) : null
   })
   // The plugin list, read on a timer and at once after a change made here, since the Host's list has no change event
   // (Phase 2 remaining). A difference tells the renderer, whose sidebar views, status items and themes follow it, and

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createPanelGuests } from './panelGuests'
 import type { PluginRow } from '../../core/plugins/pluginRows'
 import { PLUGIN_UI_CSP } from '../../core/plugins/panelGuest'
@@ -574,6 +575,76 @@ describe('final review fixes', () => {
     expect((await never.guests.prepare('hello-panel', 'main', null)).ok).toBe(false)
     never.guests.forget('hello-panel', { wipe: true })
     expect(never.sessions.wiped).toEqual([])
+  })
+})
+
+// Safe Mode hides every plugin without removing any (docs/plugins.md, Safe Mode): its panels close as for a plugin turned
+// off, and what their pages kept is still there when Safe Mode is turned off. The Mac check of 2026-11-30 found Safe
+// Mode read as an empty list, so every panel opened in that app run had its storage wiped.
+describe('Safe Mode', () => {
+  const guestOf = (id: number, partition: string) => {
+    const g = {
+      id,
+      closed: false,
+      session: currentSessions!.sessionOf(partition),
+      forcefullyCrashRenderer: () => {},
+      close: () => void (g.closed = true),
+      setWindowOpenHandler: () => {},
+      on: () => {},
+      once: () => {}
+    }
+    return g
+  }
+  const open = async (m: ReturnType<typeof make>, id: number) => {
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = guestOf(id, p.partition)
+    m.guests.attached(g as never)
+    return g
+  }
+
+  it('closes a plugin’s panels without wiping their storage, and shows them again once it is off', async () => {
+    const rows = [row({ installId: 'aaaaaaaaaaaa' })]
+    const m = make(rows)
+    const g = await open(m, 61)
+    m.guests.listFrom(async () => 'safeMode')
+    await m.guests.refresh()
+    expect(g.closed).toBe(true)
+    expect(m.guests.active()).toBe(false)
+    expect(m.sessions.wiped).toEqual([])
+    m.guests.listFrom(async () => rows)
+    await m.guests.refresh()
+    expect(await m.guests.prepare('hello-panel', 'main', null)).toMatchObject({ ok: true })
+    expect(m.sessions.wiped).toEqual([])
+  })
+
+  it('refuses a panel asked for while it is on, as Safe Mode, wiping nothing', async () => {
+    const m = make([row({ installId: 'aaaaaaaaaaaa' })])
+    await open(m, 62)
+    m.guests.listFrom(async () => 'safeMode')
+    expect(await m.guests.prepare('hello-panel', 'main', null)).toEqual({ ok: false, code: 'safeMode', reason: 'Safe Mode is on: no plugin draws' })
+    expect(m.guests.active()).toBe(false)
+    expect(m.sessions.wiped).toEqual([])
+  })
+
+  // What Safe Mode hid is still known: a plugin removed, or removed and installed again, while it was on is wiped once
+  // the list shows it
+  it('still wipes a plugin removed while it was on, once the list shows the removal', async () => {
+    const rows = [row({ installId: 'aaaaaaaaaaaa' })]
+    const m = make(rows)
+    await open(m, 63)
+    m.guests.listFrom(async () => 'safeMode')
+    await m.guests.refresh()
+    m.guests.listFrom(async () => [])
+    await m.guests.refresh()
+    expect(m.sessions.wiped).toEqual(['plugin-hello-panel storage', 'plugin-hello-panel cache'])
+  })
+
+  // ipc.ts starts a whole process, so its wiring is pinned by its text
+  it('is told apart from an empty list where main reads the Host’s list for panels', async () => {
+    const ipc = await fs.readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ipc.ts'), 'utf8')
+    expect(ipc).toMatch(/panelGuests\.listFrom\(async \(\) => \{\s*const r = await plugins\.list\(\)[\s\S]*?return r\.ok \? \(inSafeMode\(r\.body\) \? 'safeMode' : pluginRowsOf\(r\.body\)\) : null\s*\}\)/)
   })
 })
 

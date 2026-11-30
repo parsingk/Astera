@@ -1529,6 +1529,7 @@ export const en: Record<keyof typeof ko, string> = {
   'plugin.panel.refused.noPanel': 'This plugin no longer provides this panel.',
   'plugin.panel.refused.address': 'The panel cannot open because the plugin’s name reads as an address. The plugin needs another name.',
   'plugin.panel.refused.invalid': 'This could not open because it does not say which plugin and panel it is.',
+  'plugin.panel.refused.safeMode': 'Safe Mode is on, so no plugin panel is shown. What the panel stored is kept, and it opens again when Safe Mode is turned off.',
   'shortcut.layout.coding': 'Layout: Coding',
   'shortcut.layout.review': 'Layout: Agent Review',
   'shortcut.layout.agents': 'Layout: Multi-agent',

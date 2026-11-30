@@ -49,10 +49,16 @@ function contributionsOf(v: unknown): PluginContributions | undefined {
   return out
 }
 
+/** Whether the Host's `plugins-list` answer says Safe Mode is on: every plugin hidden, none removed. A panel tells the
+ *  two apart by this, as the rows alone are the same empty list for both. */
+export function inSafeMode(body: unknown): boolean {
+  return typeof body === 'object' && body !== null && (body as { safeMode?: unknown }).safeMode === true
+}
+
 /** The rows of the Host's `plugins-list` answer a panel needs; a malformed row is left out. */
 export function pluginRowsOf(body: unknown): PluginRow[] {
   // Safe Mode (Phase 4): nothing of a plugin draws, so no row reaches a panel, a sidebar view, a status item or a theme
-  if (typeof body === 'object' && body !== null && (body as { safeMode?: unknown }).safeMode === true) return []
+  if (inSafeMode(body)) return []
   const list = typeof body === 'object' && body !== null ? (body as { plugins?: unknown }).plugins : undefined
   if (!Array.isArray(list)) return []
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -79,9 +85,9 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
 }
 
 /** Why a panel was not shown, as the renderer words it: the Host could not list plugins, the plugin is not installed,
- *  turned off, not ready, has no page, does not contribute that panel, its id reads as an address, or the request named
- *  no plugin and panel. */
-export type PanelRefusalCode = 'host' | 'missing' | 'disabled' | 'notReady' | 'noUi' | 'noPanel' | 'address' | 'invalid'
+ *  turned off, not ready, has no page, does not contribute that panel, its id reads as an address, the request named
+ *  no plugin and panel, or Safe Mode hides every plugin. */
+export type PanelRefusalCode = 'host' | 'missing' | 'disabled' | 'notReady' | 'noUi' | 'noPanel' | 'address' | 'invalid' | 'safeMode'
 
 /** Why a plugin cannot show a panel now, or null; `reason` is main's English for logs. */
 export function unusablePlugin(pluginId: string, p: PluginRow | undefined): { code: PanelRefusalCode; reason: string } | null {

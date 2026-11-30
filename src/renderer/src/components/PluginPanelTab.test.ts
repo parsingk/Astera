@@ -35,7 +35,7 @@ describe('PluginPanelView', () => {
   })
 
   it('says why a panel was refused, by its code, and offers to ask again', () => {
-    for (const code of ['host', 'missing', 'disabled', 'notReady', 'noUi', 'noPanel', 'address', 'invalid'] as const) {
+    for (const code of ['host', 'missing', 'disabled', 'notReady', 'noUi', 'noPanel', 'address', 'invalid', 'safeMode'] as const) {
       const html = view({ phase: 'refused', code })
       expect(html).toContain(`plugin.panel.refused.${code}`)
       expect(html).toContain('plugin.panel.reopen')
@@ -80,7 +80,7 @@ describe('PluginPanelTab wiring', () => {
 describe('the panel tab’s words', () => {
   it('has each in ko, en, ja and es', async () => {
     const { CATALOGS, LANGS } = await import('../../../core/i18n')
-    const keys = ['preparing', 'gone', 'reopen', ...['host', 'missing', 'disabled', 'notReady', 'noUi', 'noPanel', 'address', 'invalid'].map((c) => `refused.${c}`)]
+    const keys = ['preparing', 'gone', 'reopen', ...['host', 'missing', 'disabled', 'notReady', 'noUi', 'noPanel', 'address', 'invalid', 'safeMode'].map((c) => `refused.${c}`)]
     for (const lang of LANGS) for (const k of keys) expect((CATALOGS[lang].messages as Record<string, string>)[`plugin.panel.${k}`], `${lang}:${k}`).toBeTruthy()
   })
 })
@@ -104,6 +104,15 @@ describe('a guest main ended', () => {
     expect(src).toMatch(/view\.addEventListener\('destroyed', ended\)/)
     expect(src).toMatch(/view\.addEventListener\('render-process-gone', gone\)/)
     expect(src).toMatch(/view\.addEventListener\('dom-ready', loaded\)/)
+  })
+})
+
+// Safe Mode hides a plugin's panel (main/plugins/panelGuests.ts): a tab refused for it asks main again by itself when the
+// plugin list changes, as when Safe Mode is turned off, and takes no focus for that ask; any other refusal waits for the
+// person, as before
+describe('a panel Safe Mode hid', () => {
+  it('asks again on each plugin list change while refused for Safe Mode, and listens to nothing otherwise', () => {
+    expect(src).toMatch(/useEffect\(\(\) => \{\s*if \(state\.phase !== 'refused' \|\| state\.code !== 'safeMode'\) return\s*return window\.api\.on\('plugins:changed', \(\) => \{\s*if \(!mounted\.current\) return\s*askedFrom\.current = null\s*auto\.current = true\s*setAttempt\(\(n\) => n \+ 1\)\s*\}\)\s*\}, \[state\]\)/)
   })
 })
 

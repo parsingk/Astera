@@ -89,9 +89,13 @@ const DEAD_PROXY = { proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loop
 type Prepared = PreparedPanel & { host: string; project?: { root: string; name: string }; at: number; installedAt?: number }
 type Snapshot = { pluginId: string; panelId: string; host: string; project?: { root: string; name: string }; installedAt?: number }
 
+/** The Host's plugin list as panels read it: its rows, 'safeMode' when Safe Mode hides every plugin (none removed), or
+ *  null when it could not be read. */
+export type PanelPluginList = PluginRow[] | 'safeMode' | null
+
 export function createPanelGuests(d: {
-  /** The Host's plugin list, or null when it could not be read. */
-  listPlugins?: () => Promise<PluginRow[] | null>
+  /** The Host's plugin list. */
+  listPlugins?: () => Promise<PanelPluginList>
   fromPartition: (partition: string) => SessionLike
   bridgePreload: string
   trustGuest: (contents: { id: number; once: (event: 'destroyed', fn: () => void) => unknown }, guest: GuestIdentity) => void
@@ -212,7 +216,7 @@ export function createPanelGuests(d: {
     },
 
     /** Where the Host's plugin list comes from (ipc.ts, once its plugins route exists). */
-    listFrom(fn: () => Promise<PluginRow[] | null>): void {
+    listFrom(fn: () => Promise<PanelPluginList>): void {
       listPlugins = fn
     },
 
@@ -226,6 +230,11 @@ export function createPanelGuests(d: {
       const list = await listPlugins()
       // A Host that cannot answer says nothing about the plugin: nothing is forgotten (review M3)
       if (list === null) return { ok: false, code: 'host', reason: 'the Host’s plugin list could not be read' }
+      // Safe Mode hides the plugin, it does not remove it: its panels close as for one turned off, keeping its storage
+      if (list === 'safeMode') {
+        forget(pluginId)
+        return { ok: false, code: 'safeMode', reason: 'Safe Mode is on: no plugin draws' }
+      }
       const p = list.find((r) => r.id === pluginId)
       const why = unusablePlugin(pluginId, p)
       if (why !== null || !p) {
@@ -372,6 +381,16 @@ export function createPanelGuests(d: {
     async refresh(): Promise<void> {
       const list = await listPlugins()
       if (list === null) return
+      // Safe Mode: every panel closes and no file is served, as for plugins turned off. Nothing is wiped, and what this run
+      // prepared stays known, so a plugin removed while Safe Mode was on is wiped once a list shows the removal
+      if (list === 'safeMode') {
+        const hidden = new Set<string>()
+        for (const g of guests.values()) hidden.add(g.snapshot.pluginId)
+        for (const p of prepared.values()) hidden.add(p.pluginId)
+        for (const k of known.values()) hidden.add(k.pluginId)
+        for (const id of hidden) forget(id)
+        return
+      }
       const watched = new Set<string>()
       for (const g of guests.values()) watched.add(g.snapshot.pluginId)
       for (const p of prepared.values()) watched.add(p.pluginId)
