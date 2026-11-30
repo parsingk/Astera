@@ -18,6 +18,7 @@ import { createProber, defaultGateProbe, type Probe, type ProbePool } from '../s
 import { runFsWork, FS_WORK_TIMEOUT_MS } from './fsWork'
 import { detachLinks } from './detachLinks'
 import { askUntilAnswered, defaultActionPresenceCheck, type PresenceCheck } from './presence'
+import { inTurn, takeTurn } from './turns'
 
 const WORKTREE_ADD_TIMEOUT_MS = 180_000
 
@@ -358,6 +359,16 @@ export async function createWorktree(args: {
     if (remains.length === 0) await takeBackRepoDir()
     return afterRollback(cause, remains, wtPath, branch)
   }
+  // One add at a time in this repo (turns.ts). Cancelled while it waits, nothing of git's was made: the repo's
+  // folder is taken back when this call made it and nothing else is in it.
+  let endTurn: () => void
+  try {
+    endTurn = await takeTurn(repo, signal)
+  } catch (err) {
+    release()
+    await takeBackRepoDir()
+    throw err
+  }
   try {
     throwIfCancelled(signal)
     report({ stage: 'checkout' })
@@ -382,6 +393,7 @@ export async function createWorktree(args: {
     if (!add.ok) throw new Error(`GIT_ADD_FAILED: ${add.stderr || add.stdout}`)
   } finally {
     release()
+    endTurn()
   }
 
   try {
@@ -415,7 +427,8 @@ export async function createWorktree(args: {
     return { info, warnings }
   } catch (err) {
     // rollback: do not leave behind the worktree and branch that were just created — and say so when
-    // some of it could not be taken back
-    throw await rollBack(err)
+    // some of it could not be taken back. Its `worktree remove` and `branch -D` read every worktree, so it
+    // waits for the repo's turn too.
+    throw await inTurn(repo, () => rollBack(err))
   }
 }

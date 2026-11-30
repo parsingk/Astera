@@ -12,6 +12,7 @@ import { git, gitVersionAtLeast, isCleanWorktree, listGitWorktrees, GIT_WRITE_TI
 const write = (cwd: string): { cwd: string; timeoutMs: number } => ({ cwd, timeoutMs: GIT_WRITE_TIMEOUT_MS })
 import type { WorktreeStore } from './registry'
 import { askUntilAnswered, defaultActionPresenceCheck, type PresenceCheck } from './presence'
+import { inTurn } from './turns'
 import { detachLinks, type DetachResult } from './detachLinks'
 
 /** What the index says about this worktree: the paths git tracks as symlinks (mode 120000), relative
@@ -211,95 +212,99 @@ export async function removeWorktree(args: {
   if (isDangerousRemovalPath(info.path, info.repoPath, os.homedir()))
     throw new Error(`DANGEROUS_PATH: ${info.path}`)
 
-  // Re-query the source of truth — when the repo itself is gone and the directory is gone too, just clean up
-  let rows
-  try {
-    rows = await listGitWorktrees(info.repoPath)
-  } catch {
-    if ((await folderState(info.path, presence)) === 'missing') {
-      await pruneEmptyRepoDir(info.path, args.registry.getRoot())
-      await args.registry.removeEntry(args.id)
-      return { removed: true, branchDeleted: false }
-    }
-    throw new Error(`ORPHAN_UNPROVEN: cannot inspect the original repo (${info.repoPath})`)
-  }
-  const row = rows.find((r) => isSamePath(r.path, info.path))
-
-  let branchDeleted = false
-  let branchPreserved: { branch: string; head: string } | undefined
-
-  if (!row) {
-    // git has forgotten it
-    await git(['worktree', 'prune'], write(info.repoPath))
-    if ((await folderState(info.path, presence)) === 'present') {
-      if (!(await isProvenOrphanDir(info.path, info.repoPath))) {
-        // Without proof there is no telling our worktree from an unrelated directory — but an empty one
-        // has nothing to lose, and demanding proof there left the row undeletable forever
-        if ((await countOrphanEntries(info.path, { countGitDir: true })) > 0)
-          throw new Error(`ORPHAN_UNPROVEN: ownership cannot be proven, so nothing is deleted (${info.path})`)
-      } else if (!args.force) {
-        const entryCount = await countOrphanEntries(info.path)
-        if (entryCount > 0) throw new Error(`ORPHAN_UNVERIFIABLE: ${info.path}`)
+  // From git's list on, in the repo's turn (turns.ts): `worktree list`, `worktree remove` and `branch -d` read every
+  // worktree of the repo, and beside an add they could read its admin files still empty.
+  return inTurn(info.repoPath, async () => {
+    // Re-query the source of truth — when the repo itself is gone and the directory is gone too, just clean up
+    let rows
+    try {
+      rows = await listGitWorktrees(info.repoPath)
+    } catch {
+      if ((await folderState(info.path, presence)) === 'missing') {
+        await pruneEmptyRepoDir(info.path, args.registry.getRoot())
+        await args.registry.removeEntry(args.id)
+        return { removed: true, branchDeleted: false }
       }
-      try {
-        await rmDir(info.path)
-      } catch (err) {
-        // The same one retry as for git's removal below, after the read-only attribute is cleared.
-        let failure = err
-        if (isPermissionFailure(err) && (await clear(info.path)) > 0) {
-          try {
-            await rmDir(info.path)
-            failure = null
-          } catch (again) {
-            failure = again
-          }
+      throw new Error(`ORPHAN_UNPROVEN: cannot inspect the original repo (${info.repoPath})`)
+    }
+    const row = rows.find((r) => isSamePath(r.path, info.path))
+
+    let branchDeleted = false
+    let branchPreserved: { branch: string; head: string } | undefined
+
+    if (!row) {
+      // git has forgotten it
+      await git(['worktree', 'prune'], write(info.repoPath))
+      if ((await folderState(info.path, presence)) === 'present') {
+        if (!(await isProvenOrphanDir(info.path, info.repoPath))) {
+          // Without proof there is no telling our worktree from an unrelated directory — but an empty one
+          // has nothing to lose, and demanding proof there left the row undeletable forever
+          if ((await countOrphanEntries(info.path, { countGitDir: true })) > 0)
+            throw new Error(`ORPHAN_UNPROVEN: ownership cannot be proven, so nothing is deleted (${info.path})`)
+        } else if (!args.force) {
+          const entryCount = await countOrphanEntries(info.path)
+          if (entryCount > 0) throw new Error(`ORPHAN_UNVERIFIABLE: ${info.path}`)
         }
-        if (failure) throw new Error(`GIT_REMOVE_FAILED: ${failure instanceof Error ? failure.message : String(failure)}`)
+        try {
+          await rmDir(info.path)
+        } catch (err) {
+          // The same one retry as for git's removal below, after the read-only attribute is cleared.
+          let failure = err
+          if (isPermissionFailure(err) && (await clear(info.path)) > 0) {
+            try {
+              await rmDir(info.path)
+              failure = null
+            } catch (again) {
+              failure = again
+            }
+          }
+          if (failure) throw new Error(`GIT_REMOVE_FAILED: ${failure instanceof Error ? failure.message : String(failure)}`)
+        }
       }
-    }
-  } else {
-    // If the directory is already gone, git status itself is impossible and there is nothing to inspect — skip the cleanliness check.
-    // Force or not, the folder is asked about first: before git removes it, its links are taken out
-    // (detachBeforeRemove — git would delete through a junction into the folder it points at), and
-    // that walk is not run on a folder that did not answer. Unreachable throws; nothing is removed.
-    // A locked worktree is refused by git without force; refused here first, before the link walk
-    // would have taken its node_modules links out for nothing.
-    if (!args.force && row.locked)
-      throw new Error(`WORKTREE_LOCKED: the worktree is locked (git worktree lock), nothing was removed (${info.path})`)
-    if ((await folderState(info.path, presence)) === 'present') {
-      if (!args.force) {
-        const { clean, changedCount } = await isCleanWorktree(info.path)
-        if (!clean) throw new Error(`DIRTY: ${changedCount}`)
+    } else {
+      // If the directory is already gone, git status itself is impossible and there is nothing to inspect — skip the cleanliness check.
+      // Force or not, the folder is asked about first: before git removes it, its links are taken out
+      // (detachBeforeRemove — git would delete through a junction into the folder it points at), and
+      // that walk is not run on a folder that did not answer. Unreachable throws; nothing is removed.
+      // A locked worktree is refused by git without force; refused here first, before the link walk
+      // would have taken its node_modules links out for nothing.
+      if (!args.force && row.locked)
+        throw new Error(`WORKTREE_LOCKED: the worktree is locked (git worktree lock), nothing was removed (${info.path})`)
+      if ((await folderState(info.path, presence)) === 'present') {
+        if (!args.force) {
+          const { clean, changedCount } = await isCleanWorktree(info.path)
+          if (!clean) throw new Error(`DIRTY: ${changedCount}`)
+        }
+        await detachBeforeRemove(info.path, args.force === true, args.detach ?? detachLinks)
       }
-      await detachBeforeRemove(info.path, args.force === true, args.detach ?? detachLinks)
+      const removeArgs = args.force
+        ? ['worktree', 'remove', '--force', info.path]
+        : ['worktree', 'remove', info.path]
+      let rm = await removeGit(removeArgs, write(info.repoPath))
+      // Files the sandbox's user wrote can be read-only to this one (Windows only), which fails the
+      // removal with a permission error part-way. Clearing the attribute and trying once more is
+      // enough; a second failure is reported as it is.
+      if (!rm.ok && isPermissionFailure(`${rm.stderr}\n${rm.stdout}`) && (await clear(info.path)) > 0)
+        rm = await removeGit(removeArgs, write(info.repoPath))
+      if (!rm.ok) throw new Error(`GIT_REMOVE_FAILED: ${rm.stderr || rm.stdout}`)
+      await git(['worktree', 'prune'], write(info.repoPath))
     }
-    const removeArgs = args.force
-      ? ['worktree', 'remove', '--force', info.path]
-      : ['worktree', 'remove', info.path]
-    let rm = await removeGit(removeArgs, write(info.repoPath))
-    // Files the sandbox's user wrote can be read-only to this one (Windows only), which fails the
-    // removal with a permission error part-way. Clearing the attribute and trying once more is
-    // enough; a second failure is reported as it is.
-    if (!rm.ok && isPermissionFailure(`${rm.stderr}\n${rm.stdout}`) && (await clear(info.path)) > 0)
-      rm = await removeGit(removeArgs, write(info.repoPath))
-    if (!rm.ok) throw new Error(`GIT_REMOVE_FAILED: ${rm.stderr || rm.stdout}`)
-    await git(['worktree', 'prune'], write(info.repoPath))
-  }
 
-  // Branch deletion: -d → squash detection → -D; on failure the branch is preserved
-  const del = await git(['branch', '-d', '--', info.branch], write(info.repoPath))
-  if (del.ok) branchDeleted = true
-  else if (await isBranchMerged(info.repoPath, info.branch)) {
-    branchDeleted = (await git(['branch', '-D', '--', info.branch], write(info.repoPath))).ok
-  }
-  if (!branchDeleted) {
-    const head = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${info.branch}`], {
-      cwd: info.repoPath
-    })
-    if (head.ok) branchPreserved = { branch: info.branch, head: head.stdout }
-  }
+    // Branch deletion: -d → squash detection → -D; on failure the branch is preserved
+    const del = await git(['branch', '-d', '--', info.branch], write(info.repoPath))
+    if (del.ok) branchDeleted = true
+    else if (await isBranchMerged(info.repoPath, info.branch)) {
+      branchDeleted = (await git(['branch', '-D', '--', info.branch], write(info.repoPath))).ok
+    }
+    if (!branchDeleted) {
+      const head = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${info.branch}`], {
+        cwd: info.repoPath
+      })
+      if (head.ok) branchPreserved = { branch: info.branch, head: head.stdout }
+    }
 
-  await pruneEmptyRepoDir(info.path, args.registry.getRoot())
-  await args.registry.removeEntry(args.id)
-  return { removed: true, branchDeleted, ...(branchPreserved ? { branchPreserved } : {}) }
+    await pruneEmptyRepoDir(info.path, args.registry.getRoot())
+    await args.registry.removeEntry(args.id)
+    return { removed: true, branchDeleted, ...(branchPreserved ? { branchPreserved } : {}) }
+  })
 }

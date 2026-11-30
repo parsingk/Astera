@@ -512,3 +512,22 @@ describe('removeWorktree without force, refused before the link walk', () => {
     expect(reg.get(info.id)).not.toBeNull()
   })
 })
+
+describe('removeWorktree waits for an add running in the same repo', () => {
+  // `worktree remove` and `branch -d` read every worktree of the repo, so beside an add they could read its admin
+  // files still empty (see `turns` in turns.ts). The hook holds the add's checkout open for three seconds.
+  it('a removal asked while another worktree is being made finishes only after that add has', async () => {
+    const { info } = await createWorktree({ repoPath: repo, name: 'old', registry: reg })
+    const log = path.join(await tempDir('astera-wt-rmturn-'), 'turns.log')
+    const hook = path.join(repo, '.git', 'hooks', 'post-checkout')
+    const to = log.split(path.sep).join('/')
+    await fs.writeFile(hook, `#!/bin/sh\necho "start $(basename "$PWD")" >> "${to}"\nsleep 3\necho "end $(basename "$PWD")" >> "${to}"\n`, 'utf8')
+    await fs.chmod(hook, 0o755)
+    const making = createWorktree({ repoPath: repo, name: 'new', registry: reg })
+    for (let i = 0; i < 200 && !existsSync(log); i++) await new Promise((r) => setTimeout(r, 50))
+    const r = await removeWorktree({ id: info.id, force: true, registry: reg, isPathInUse: noUse })
+    expect(r.removed).toBe(true)
+    expect(await fs.readFile(log, 'utf8')).toContain('end new')
+    expect((await making).info.name).toBe('new')
+  }, 40_000)
+})

@@ -517,6 +517,56 @@ describe('createWorktree — worktree add 가 실패할 때', () => {
   }, 40_000)
 })
 
+describe('createWorktree — one worktree add at a time in a repo', () => {
+  // git writes a new worktree's commondir by opening it and then writing it, so another `worktree add` in the same repo
+  // can read it empty in between and stop with "failed to read .git/worktrees/<name>/commondir" (CI, Windows, node 24).
+  // The hook records each add's checkout start and end; two adds in one repo must not overlap.
+  const turnHook = async (log: string, secs = 1): Promise<void> => {
+    const hook = path.join(repo, '.git', 'hooks', 'post-checkout')
+    const to = log.split(path.sep).join('/')
+    await fs.writeFile(hook, `#!/bin/sh\necho "start $(basename "$PWD")" >> "${to}"\nsleep ${secs}\necho "end $(basename "$PWD")" >> "${to}"\n`, 'utf8')
+    await fs.chmod(hook, 0o755)
+  }
+
+  it('a second creation in the same repo starts its add only once the first has finished', async () => {
+    const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
+    await turnHook(log)
+    const [one, two] = await Promise.all([
+      createWorktree({ repoPath: repo, name: 'one', registry: reg }),
+      createWorktree({ repoPath: repo, name: 'two', registry: reg })
+    ])
+    const lines = (await fs.readFile(log, 'utf8')).trim().split(/\r?\n/)
+    const first = lines[0].replace('start ', '')
+    const second = first === 'one' ? 'two' : 'one'
+    expect(lines).toEqual([`start ${first}`, `end ${first}`, `start ${second}`, `end ${second}`])
+    expect(reg.list().map((w) => w.name).sort()).toEqual(['one', 'two'])
+    expect(existsSync(one.info.path) && existsSync(two.info.path)).toBe(true)
+  }, 40_000)
+
+  it('a creation cancelled while it waits for its turn ends cancelled at once and leaves nothing behind', async () => {
+    const log = path.join(await tempDir('astera-wt-turns-'), 'turns.log')
+    await turnHook(log, 4)
+    const first = createWorktree({ repoPath: repo, name: 'first', registry: reg })
+    const ac = new AbortController()
+    let reachedAdd = false
+    const waiting = createWorktree({
+      repoPath: repo, name: 'waiting', registry: reg, signal: ac.signal,
+      onProgress: (p) => { if (p.stage === 'checkout') reachedAdd = true }
+    }).then(() => 'made', (e: Error) => e.message)
+    // the first add is under way (its hook has started) before the second is cancelled
+    for (let i = 0; i < 200 && !existsSync(log); i++) await new Promise((r) => setTimeout(r, 50))
+    const cancelledAt = Date.now()
+    ac.abort()
+    expect(await waiting).toMatch(/WORKTREE_CANCELLED/)
+    // well inside the first add's four seconds still to go: it did not wait for them
+    expect(Date.now() - cancelledAt).toBeLessThan(2500)
+    expect(reachedAdd).toBe(false)
+    expect((await first).info.name).toBe('first')
+    expect(await localBranchExists(repo, 'Test-User/waiting')).toBe(false)
+    expect(reg.list().map((w) => w.name)).toEqual(['first'])
+  }, 40_000)
+})
+
 describe('rollbackAdd — 이 호출이 만든 것만', () => {
   it('git 이 모르는 폴더에 내용이 있으면 지우지 않고 남았다고 알린다', async () => {
     const theirs = path.join(root, 'someone')
