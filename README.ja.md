@@ -43,11 +43,11 @@ Astera は Claude Code と Codex のためのデスクトップアプリです�
 </div>
 
 **Jobs**
-- Job は互いに依存する Task のグラフです。Task はどちらのベンダーでも動き、ビルド、テスト、ベンダー横断レビューを完了
-  チェックとして付けます。チェックに失敗するとワーカーに戻して直させ、通るかリトライ上限に達するまで繰り返します
-  ([Jobs](https://astera.run/guide.html#jobs))
-- GitHub の Issue から始めると、CI が通り、レビューで止める指摘がない Pull Request まで Astera が進めます。マージは
-  ご自身で判断します ([GitHub](https://astera.run/guide.html#github-lifecycle))
+- Job は互いに依存する Task のグラフです。Task ごとにどちらのベンダーでも動かせ、ビルド、テスト、ベンダー横断レビューを
+  完了チェックとして付けられます。**通過するまで自動修正** をオンにすると、チェックに失敗した Task をワーカーに戻して
+  直させ、通るかリトライ上限に達するまで繰り返します ([Jobs](https://astera.run/guide.html#jobs))
+- GitHub の Issue から始めると、CI が通り、レビューでマージを止める指摘がない Pull Request まで Astera が進めます。
+  マージするかどうかは自分で決めます ([GitHub](https://astera.run/guide.html#github-lifecycle))
 - 目標だけを渡し、`astera-orchestration` スキルでエージェントにワーカーの調整を任せることもできます
   ([オーケストレーション](https://astera.run/guide.html#orchestration))
 
@@ -82,13 +82,13 @@ Astera は Claude Code と Codex のためのデスクトップアプリです�
   読み取った実行構成、worktree と Pull Request、Web ページの要素を選んでエージェントに見せる Design Mode
   ([ワークスペース](https://astera.run/guide.html#workspace))
 - タイトルバーの検索ボックスから開くコマンドパレット、ファイルへ移動、ファイル内を検索。チェック、レビュー、言語サーバーが
-  見つけた問題とテスト結果は下のパネルに集まります ([問題](https://astera.run/guide.html#findings))
-- エージェントが開発サーバーのページを自分で開いて確かめるエージェントブラウザ
-  ([エージェントブラウザ](https://astera.run/guide.html#optional))
+  見つけた問題とテスト結果は下のパネルに集まります ([新機能](https://astera.run/guide.html#development-preview))
+- エージェントが開発サーバーのページを自分で開いて確かめるエージェントブラウザー
+  ([エージェントブラウザー](https://astera.run/guide.html#optional))
 - Kubernetes パネル: マニフェストの横に実際のクラスターを表示し、Pod のログ、コンテナのシェル、ポートフォワードを使えます
   ([Kubernetes](https://astera.run/guide.html#kubernetes))
-- パネル、サイドバーのビュー、ステータスバーの項目、テーマ、Job のソースを加えるプラグイン
-  ([プラグイン](https://astera.run/guide.html#plugins))
+- 通知、イベント、Job のソース、完了チェックで Astera をほかのツールとつなぎ ([プラグイン](https://astera.run/guide.html#plugins))、
+  パネル、サイドバーのビュー、ステータスバーの項目、テーマを加えるプラグイン ([新機能](https://astera.run/guide.html#development-preview))
 - 七つのテーマ、韓国語・英語・日本語・スペイン語の UI、変更できるショートカット、GitHub Releases からの更新
   ([設定](https://astera.run/guide.html#preferences))
 
@@ -103,10 +103,10 @@ Astera は Claude Code と Codex のためのデスクトップアプリです�
 | Ubuntu 22.04 / Debian 12 以降 | `astera-<version>-x86_64.AppImage` または `astera-<version>-amd64.deb` |
 
 Astera は [Claude Code](https://claude.com/claude-code) と Codex CLI を置き換えず、それらを実行します。どちらか、または
-両方を `PATH` に置いてください。インストール後は、Windows と macOS ではアプリが自分で更新します。
+両方を `PATH` に置いてください。インストール後はアプリが自分で更新します。Windows は最初から、macOS は 1.5.6 からです。
 
-- **macOS:** 1.5.6 から署名し、notarize しています。1.5.5 以前を使っている Mac は、1.5.6 へ一度だけ手動で移ってください。
-  更新が拒否されると、アプリが手動インストールを案内します。
+- **macOS:** 1.5.6 から署名し、公証(notarization)を受けています。1.5.5 以前を使っている Mac は、1.5.6 へ一度だけ手動で
+  更新してください。更新が拒否されるとアプリが手動インストールを案内します。dmg をもう一度ダウンロードしてもかまいません。
 - **Windows:** 初回起動時に SmartScreen の警告が出ることがあります。**詳細情報 → 実行** を押してください。
   [コード署名ポリシー](docs/code-signing.md)も参照してください。
 - **Linux:** AppImage には `chmod +x astera-<version>-x86_64.AppImage` で実行権限を与え、deb は依存関係も一緒に入るように

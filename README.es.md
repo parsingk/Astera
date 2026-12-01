@@ -44,8 +44,9 @@ Cada punto enlaza con su parte de la [guía](https://astera.run/guide.html) (en 
 
 **Jobs**
 - Un Job es un grafo de tareas dependientes que se ejecutan con cualquiera de los dos proveedores, con compilaciones,
-  pruebas y revisiones cruzadas entre proveedores como comprobaciones de finalización. Una comprobación fallida vuelve al
-  trabajador para que la repare, hasta que pasa o se alcanza el límite de reintentos ([Jobs](https://astera.run/guide.html#jobs))
+  pruebas y revisiones cruzadas entre proveedores como comprobaciones de finalización. Con
+  **Corregir automáticamente hasta superar las comprobaciones** activado, una comprobación fallida vuelve al trabajador
+  para que la repare, hasta que pasa o se alcanza el límite de reintentos ([Jobs](https://astera.run/guide.html#jobs))
 - Empieza uno desde un issue de GitHub y Astera lo lleva hasta un pull request con el CI en verde y una revisión sin nada
   que lo bloquee. La fusión sigue siendo decisión tuya ([GitHub](https://astera.run/guide.html#github-lifecycle))
 - O pásale el objetivo a un agente con la skill `astera-orchestration` y deja que coordine a los trabajadores
@@ -66,7 +67,7 @@ Cada punto enlaza con su parte de la [guía](https://astera.run/guide.html) (en 
   código ([CLI](https://astera.run/guide.html#headless-cli), [MCP](https://astera.run/guide.html#mcp),
   [SDK](https://astera.run/guide.html#sdk))
 - Las sesiones y los Jobs pueden ejecutarse en otro ordenador a través de tu propia LAN, VPN o Tailscale, sin ninguna nube
-  de Astera de por medio ([Remote Runtime](https://astera.run/guide.html#remote-runtime))
+  de Astera de por medio ([Runtime remoto](https://astera.run/guide.html#remote-runtime))
 
 **How It Works**
 - Entiende un cambio terminado sin leer todos los archivos: qué hace, qué notarán los usuarios, su flujo y los archivos
@@ -83,13 +84,14 @@ Cada punto enlaza con su parte de la [guía](https://astera.run/guide.html) (en 
   señalarle al agente partes de tu página web ([Espacio de trabajo](https://astera.run/guide.html#workspace))
 - Una paleta de comandos, Ir a un archivo y Buscar en los archivos, abiertos desde el cuadro de búsqueda de la barra de
   título; los problemas de comprobaciones, revisiones y servidores de lenguaje, y los resultados de las pruebas, en el
-  panel inferior ([Problemas](https://astera.run/guide.html#findings))
+  panel inferior ([Novedades](https://astera.run/guide.html#development-preview))
 - Un navegador del agente, en el que el agente abre las páginas de tu servidor de desarrollo y las comprueba él mismo
   ([Navegador del agente](https://astera.run/guide.html#optional))
 - Un panel de Kubernetes: el clúster en vivo junto a tus manifiestos, registros de pods, una shell en un contenedor y
   redirección de puertos ([Kubernetes](https://astera.run/guide.html#kubernetes))
-- Plugins que añaden paneles, vistas de la barra lateral, elementos de la barra de estado, temas y fuentes de Jobs
-  ([Plugins](https://astera.run/guide.html#plugins))
+- Plugins que conectan Astera con tus herramientas mediante notificaciones, eventos, fuentes de Jobs y comprobaciones de
+  finalización ([Plugins](https://astera.run/guide.html#plugins)), y añaden paneles, vistas de la barra lateral, elementos
+  de la barra de estado y temas ([Novedades](https://astera.run/guide.html#development-preview))
 - Siete temas, una interfaz en coreano, inglés, japonés y español, atajos que puedes reasignar y actualizaciones desde
   GitHub Releases ([Preferencias](https://astera.run/guide.html#preferences))
 
@@ -104,10 +106,10 @@ Descarga la última versión desde **[Releases](https://github.com/parsingk/Aste
 | Ubuntu 22.04 / Debian 12 o posterior | `astera-<version>-x86_64.AppImage` o `astera-<version>-amd64.deb` |
 
 Astera ejecuta [Claude Code](https://claude.com/claude-code) y la CLI de Codex, no los sustituye, así que pon uno de
-ellos o los dos en tu `PATH`. Después, en Windows y macOS, la aplicación se actualiza sola.
+ellos o los dos en tu `PATH`. Una vez instalada, la aplicación se actualiza sola en Windows, y en macOS desde la 1.5.6.
 
 - **macOS:** firmada y notarizada desde la 1.5.6. Un Mac con la 1.5.5 o anterior pasa a la 1.5.6 a mano una sola vez:
-  la aplicación ofrece la instalación manual cuando se rechaza su actualización.
+  la aplicación ofrece la instalación manual cuando se rechaza su actualización, o vuelve a descargar el dmg.
 - **Windows:** SmartScreen puede advertirte en el primer arranque. Pulsa **Más información → Ejecutar de todas formas**.
   Consulta la [política de firma de código](docs/code-signing.md).
 - **Linux:** dale al AppImage el bit de ejecución con `chmod +x astera-<version>-x86_64.AppImage`, o instala el deb con
@@ -137,7 +139,7 @@ Los documentos siguientes están en inglés.
 - [El comando `astera`](docs/cli.md): manejar Jobs desde una shell o un CI
 - [MCP](docs/mcp.md): dejar que un cliente MCP cree, ejecute y supervise Jobs
 - [El SDK](docs/sdk.md): el cliente de TypeScript para construir sobre el Host
-- [Remote Runtime](docs/remote-runtime.md): ejecutar sesiones y Jobs en otro ordenador
+- [Runtime remoto](docs/remote-runtime.md): ejecutar sesiones y Jobs en otro ordenador
 - [Plugins](docs/plugins.md) y el [registro de plugins](docs/plugin-registry.md): escribir, instalar y publicar plugins
 - [Configuración del bot de Slack](docs/slack-bot-setup.md): crear la app, tokens y permisos
 - [Publicación de versiones](docs/releasing.md) y la [política de firma de código](docs/code-signing.md)

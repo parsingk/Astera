@@ -142,7 +142,7 @@ A couple of things worth knowing before you change code:
   because the key is assembled from a string and no type can check it). It only lands under
   "detected in this project" if something supplies the evidence — a seed configuration, a boolean
   derived from the project's root file list, or a scan. The usage guide (`docs/usage-guide.md`) names
-  the kinds one by one under running your project, so a new one belongs there as well; nothing checks
+  the kinds one by one under "Run a dev server, build, or test", so a new one belongs there as well; nothing checks
   that list.
 - The README ships in the same four languages, as `README.md` (English, the source), `README.ko.md`,
   `README.ja.md` and `README.es.md`, each linking to the others under the badges. A change to the

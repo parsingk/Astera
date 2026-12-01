@@ -43,11 +43,11 @@ Astera는 Claude Code와 Codex를 위한 데스크톱 앱입니다. 여러 계�
 </div>
 
 **Jobs**
-- Job은 서로 의존하는 Task들의 그래프입니다. Task는 어느 벤더로든 돌고 빌드와 테스트, 교차 벤더 리뷰를 완료 검사로
-  붙입니다. 검사에 실패하면 워커에게 돌려보내 고치게 하고 통과하거나 재시도 한도에 이를 때까지 반복합니다
-  ([Jobs](https://astera.run/guide.ko.html#jobs))
-- GitHub 이슈에서 시작하면, CI를 통과하고 리뷰에서 막히는 지적이 없는 풀 리퀘스트까지 Astera가 진행합니다. 병합은
-  직접 결정합니다 ([GitHub](https://astera.run/guide.ko.html#github-lifecycle))
+- Job은 서로 의존하는 Task들의 그래프입니다. Task마다 어느 벤더로든 돌릴 수 있고 빌드와 테스트, 교차 벤더 리뷰를
+  완료 검사로 붙일 수 있습니다. **통과할 때까지 자동 수정**을 켜면 검사에 실패한 Task를 워커에게 돌려보내 고치게 하고
+  통과하거나 재시도 한도에 이를 때까지 반복합니다 ([Jobs](https://astera.run/guide.ko.html#jobs))
+- GitHub 이슈에서 시작하면, CI를 통과하고 리뷰에서 병합을 막을 지적이 없는 풀 리퀘스트까지 Astera가 진행합니다.
+  병합은 직접 결정합니다 ([GitHub](https://astera.run/guide.ko.html#github-lifecycle))
 - 목표만 주고 `astera-orchestration` 스킬로 에이전트에게 워커 조율을 맡길 수도 있습니다
   ([오케스트레이션](https://astera.run/guide.ko.html#orchestration))
 
@@ -60,7 +60,7 @@ Astera는 Claude Code와 Codex를 위한 데스크톱 앱입니다. 여러 계�
 - 세션을 정해 둔 시각에 시작하고 Slack으로 지켜봅니다. 턴이 끝나거나 한도에 걸리면 알림이 오고 Slack에서 보낸 답장은
   세션으로 들어갑니다 ([예약 실행](https://astera.run/guide.ko.html#scheduling),
   [Slack](https://astera.run/guide.ko.html#slack), [▶ 영상](https://github.com/parsingk/Astera/blob/main/assets/astera-demo-schedule.mp4))
-- 백그라운드 프로세스인 Astera Host가 세션과 Job을 맡고 있어서 창을 닫아도 계속 돕니다
+- 백그라운드 프로세스인 Astera Host가 세션과 Job을 맡고 있어서 창을 닫아도 계속 돌아갑니다
   ([Host](https://astera.run/guide.ko.html#host))
 - `astera` 명령, MCP, TypeScript SDK로 같은 Job을 터미널, CI, 에이전트, 직접 짠 코드에서 다룹니다
   ([CLI](https://astera.run/guide.ko.html#headless-cli), [MCP](https://astera.run/guide.ko.html#mcp),
@@ -82,13 +82,13 @@ Astera는 Claude Code와 Codex를 위한 데스크톱 앱입니다. 여러 계�
   실행 구성, worktree와 풀 리퀘스트, 웹 페이지의 요소를 골라 에이전트에게 보여 주는 Design Mode
   ([작업 공간](https://astera.run/guide.ko.html#workspace))
 - 타이틀바 검색창에서 여는 명령 팔레트, 파일로 이동, 파일 내용에서 찾기. 검사와 리뷰, 언어 서버가 찾은 문제와 테스트
-  결과는 아래쪽 패널에 모입니다 ([문제](https://astera.run/guide.ko.html#findings))
+  결과는 아래쪽 패널에 모입니다 ([새 기능](https://astera.run/guide.ko.html#development-preview))
 - 에이전트가 개발 서버의 페이지를 직접 열어 확인하는 에이전트 브라우저
   ([에이전트 브라우저](https://astera.run/guide.ko.html#optional))
-- Kubernetes 창: 매니페스트 옆에 실제 클러스터를 띄우고 Pod 로그와 컨테이너 셸, 포트 포워딩을 씁니다
+- Kubernetes 패널: 매니페스트 옆에 실제 클러스터를 띄우고 Pod 로그와 컨테이너 셸, 포트 포워딩을 씁니다
   ([Kubernetes](https://astera.run/guide.ko.html#kubernetes))
-- 패널, 사이드바 뷰, 상태 표시줄 항목, 테마, Job 소스를 더하는 플러그인
-  ([플러그인](https://astera.run/guide.ko.html#plugins))
+- 알림, 이벤트, Job 소스, 완료 검사로 Astera를 다른 도구와 잇고 ([플러그인](https://astera.run/guide.ko.html#plugins)),
+  패널, 사이드바 뷰, 상태 표시줄 항목, 테마를 더하는 플러그인 ([새 기능](https://astera.run/guide.ko.html#development-preview))
 - 테마 7개, 한국어·영어·일본어·스페인어 UI, 바꿀 수 있는 단축키, GitHub Releases에서 받는 업데이트
   ([환경 설정](https://astera.run/guide.ko.html#preferences))
 
@@ -103,10 +103,10 @@ Astera는 Claude Code와 Codex를 위한 데스크톱 앱입니다. 여러 계�
 | Ubuntu 22.04 / Debian 12 이상 | `astera-<version>-x86_64.AppImage` 또는 `astera-<version>-amd64.deb` |
 
 Astera는 [Claude Code](https://claude.com/claude-code)와 Codex CLI를 대체하지 않고 실행만 합니다. 둘 중 하나 이상을
-`PATH`에 두세요. 설치한 뒤에는 Windows와 macOS에서 앱이 스스로 업데이트합니다.
+`PATH`에 두세요. 설치한 뒤에는 앱이 스스로 업데이트합니다. Windows는 처음부터, macOS는 1.5.6부터입니다.
 
-- **macOS:** 1.5.6부터 서명하고 공증합니다. 1.5.5 이하를 쓰는 Mac은 1.5.6으로 한 번만 손으로 옮겨야 합니다. 업데이트가
-  거절되면 앱이 수동 설치를 제안합니다.
+- **macOS:** 1.5.6부터 서명하고 공증합니다. 1.5.5 이하를 쓰는 Mac은 1.5.6으로 한 번만 직접 업데이트해야 합니다.
+  업데이트가 거절되면 앱이 수동 설치를 제안합니다. dmg를 다시 받아 설치해도 됩니다.
 - **Windows:** 첫 실행 때 SmartScreen 경고가 뜰 수 있습니다. **추가 정보 → 실행**을 누르세요.
   [코드 서명 정책](docs/code-signing.md)도 참고하세요.
 - **Linux:** AppImage는 `chmod +x astera-<version>-x86_64.AppImage`로 실행 권한을 주고 deb는 의존성도 함께 설치되도록

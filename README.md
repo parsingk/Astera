@@ -44,7 +44,8 @@ Each item links to its part of the [guide](https://astera.run/guide.html), which
 
 **Jobs**
 - A Job is a graph of dependent tasks that run under either vendor, with builds, tests and cross-vendor reviews as
-  completion checks. A failed check goes back to the worker for repair until it passes or the retry limit is reached
+  completion checks. With **Auto-fix until the checks pass** on, a failed check goes back to the worker for repair until
+  it passes or the retry limit is reached
   ([Jobs](https://astera.run/guide.html#jobs))
 - Start one from a GitHub issue and Astera carries it to a pull request whose CI is green and whose review found
   nothing blocking. Merging stays your call ([GitHub](https://astera.run/guide.html#github-lifecycle))
@@ -82,13 +83,15 @@ Each item links to its part of the [guide](https://astera.run/guide.html), which
   from your build files, worktrees and pull requests, and Design Mode for pointing the agent at parts of your web page
   ([Workspace](https://astera.run/guide.html#workspace))
 - A command palette, go to file and find in files, opened from the search box in the title bar; problems from checks,
-  reviews and language servers, and test results, in the bottom panel ([Findings](https://astera.run/guide.html#findings))
+  reviews and language servers, and test results, in the bottom panel
+  ([What's new](https://astera.run/guide.html#development-preview))
 - An agent browser, in which the agent opens your dev server's pages and checks them itself
   ([Agent browser](https://astera.run/guide.html#optional))
 - A Kubernetes panel: the live cluster beside your manifests, pod logs, a shell in a container and port forwarding
   ([Kubernetes](https://astera.run/guide.html#kubernetes))
-- Plugins that add panels, sidebar views, status bar items, themes and Job sources
-  ([Plugins](https://astera.run/guide.html#plugins))
+- Plugins that connect Astera to your tools through notifications, events, Job sources and completion checks
+  ([Plugins](https://astera.run/guide.html#plugins)), and add panels, sidebar views, status bar items and themes
+  ([What's new](https://astera.run/guide.html#development-preview))
 - Seven themes, a UI in Korean, English, Japanese and Spanish, shortcuts you can remap, and updates from GitHub
   Releases ([Preferences](https://astera.run/guide.html#preferences))
 
@@ -103,10 +106,10 @@ Download the latest release from **[Releases](https://github.com/parsingk/Astera
 | Ubuntu 22.04 / Debian 12 or later | `astera-<version>-x86_64.AppImage` or `astera-<version>-amd64.deb` |
 
 Astera runs [Claude Code](https://claude.com/claude-code) and the Codex CLI rather than replacing them, so put either
-or both on your `PATH`. On Windows and macOS the app then updates itself.
+or both on your `PATH`. Once installed, the app updates itself on Windows, and on macOS from 1.5.6.
 
 - **macOS:** signed and notarized from 1.5.6. A Mac on 1.5.5 or earlier moves to 1.5.6 by hand once: the app offers
-  the manual install when its update is refused.
+  the manual install when its update is refused, or download the dmg again.
 - **Windows:** SmartScreen may warn on first run. Click **More info → Run anyway**. See the
   [code signing policy](docs/code-signing.md).
 - **Linux:** give the AppImage the executable bit with `chmod +x astera-<version>-x86_64.AppImage`, or install the deb
