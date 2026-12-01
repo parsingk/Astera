@@ -90,16 +90,23 @@ describe('runtimes ping exit', () => {
     expect(read('docs/remote-runtime.md')).toMatch(/`ping` exits 0\s+whether the Runtime answers or not, and non-zero when the Runtime no longer accepts this pairing/))
 })
 
+/** The README is a short landing page since 2026-12-01: one line promises that no Astera cloud sits between the two
+ *  computers, and the guide and docs/remote-runtime.md carry the rest. Whitespace is dropped before comparing, so a
+ *  line break inside a phrase (the Japanese README wraps mid-sentence) does not matter. */
+const README_REMOTE: [file: string, name: string, noCloud: string][] = [
+  ['README.md', 'Remote Runtime', 'with no Astera cloud in between'],
+  ['README.ko.md', '원격 Runtime', '중간에 Astera 클라우드를 거치지 않습니다'],
+  ['README.ja.md', 'リモート Runtime', '間に Astera のクラウドは入りません'],
+  ['README.es.md', 'Runtime remoto', 'sin ninguna nube de Astera de por medio']
+]
+const squash = (s: string): string => s.replace(/\s+/g, '')
+
 describe('README', () => {
-  it('the English README names Remote runtimes and needs no relay', () => {
-    const readme = read('README.md')
-    expect(readme).toMatch(/\*\*Remote runtimes\*\*/)
-    expect(readme).toContain('No Astera relay or cloud service is required.')
-  })
-  for (const f of ['README.ko.md', 'README.ja.md', 'README.es.md'])
-    it(`${f} has the Remote runtimes paragraph and links the guide`, () => {
-      const readme = read(f)
-      expect(readme).toMatch(/\*\*Remote runtime/i)
-      expect(readme).toContain('docs/remote-runtime.md')
+  for (const [f, name, noCloud] of README_REMOTE)
+    it(`${f} says the Remote Runtime needs no Astera cloud and links its guide section and docs/remote-runtime.md`, () => {
+      const readme = squash(read(f))
+      expect(readme).toContain(squash(noCloud))
+      expect(readme).toContain(squash(`[${name}](docs/remote-runtime.md)`))
+      expect(readme).toContain('#remote-runtime)')
     })
 })
