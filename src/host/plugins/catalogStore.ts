@@ -90,7 +90,7 @@ export function signatureUrl(indexUrl: string): string {
   return u.href
 }
 
-export function createCatalogStore(d: { root: string; now: () => number; fetch?: typeof fetch; idleMs?: number }): CatalogStore {
+export function createCatalogStore(d: { root: string; now: () => number; fetch?: typeof fetch; idleMs?: number; startMs?: number }): CatalogStore {
   const sourceFile = path.join(d.root, CATALOG_SOURCE_FILE)
   const cacheFile = path.join(d.root, CATALOG_CACHE_FILE)
   const downloads = path.join(d.root, CATALOG_DOWNLOADS)
@@ -116,14 +116,28 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
   }
 
   const idleMs = d.idleMs ?? IDLE_MS
+  const startMs = d.startMs ?? FETCH_TIMEOUT_MS
+
+  /** One request whose answer must start within `startMs`. The time limit ends once the answer has started: fetch cuts
+   *  the body too when its signal fires, so a signal that still fired later would end a download that is still coming
+   *  (AbortSignal.timeout did, at 20 s in all). The body's own limit is the idle wait in fetchBytes. */
+  async function fetchStarted(at: string): Promise<Response> {
+    const started = new AbortController()
+    const timer = setTimeout(() => started.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), startMs)
+    try {
+      return await doFetch(at, { signal: started.signal, redirect: 'manual' })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   /** At most `max` bytes from an https address. Each redirect is followed by hand and must stay https (final review
-   *  m1); the answer may take FETCH_TIMEOUT_MS to start, then must keep coming (`idleMs` with nothing is too long). */
+   *  m1); the answer may take `startMs` to start, then must keep coming (`idleMs` with nothing is too long). */
   async function fetchBytes(url: string, max: number, what: string): Promise<Buffer> {
     let at = url
     let res: Response | null = null
     for (let hop = 0; ; hop++) {
-      res = await doFetch(at, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), redirect: 'manual' })
+      res = await fetchStarted(at)
       if (res.status < 300 || res.status >= 400) break
       const location = res.headers.get('location')
       if (location === null) throw new Error(`${what} answered ${res.status} with no address to go to`)

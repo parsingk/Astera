@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { catalogSourceProblem, createCatalogStore } from './catalogStore'
@@ -238,6 +240,52 @@ describe('createCatalogStore, final review fixes', () => {
     await store.setSource(SOURCE('https://example.invalid/index.json'))
     await expect(store.download({ version: '0.1.0', asteraRange: '>=1.0.0', artifactUrl: 'https://a.invalid/x.tgz', sha256: SHA, sizeBytes: 100, permissions: [] })).rejects.toThrow(
       'https://a.invalid/x.tgz stopped sending for 50 ms'
+    )
+  })
+
+  it('lets a download that keeps coming take longer than the wait for it to start', async () => {
+    // Node's own fetch, not a fake: its body is cut by the signal it was given, and a fake that does not do that is how
+    // a 20 s limit on the whole download went unnoticed
+    const chunks = 8
+    const body = Buffer.alloc(chunks * 1024, 7)
+    const sha = createHash('sha256').update(body).digest('hex')
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' })
+      let n = 0
+      const t = setInterval(() => {
+        res.write(body.subarray(n * 1024, (n + 1) * 1024))
+        if (++n === chunks) {
+          clearInterval(t)
+          res.end()
+        }
+      }, 40)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+    // The store sees an https address; the bytes come from the local server, through the signal the store passed
+    const viaLocal = (async (_url: string, init?: RequestInit) => {
+      const r = await fetch(local, init)
+      return new Response(r.body, { status: r.status, headers: r.headers })
+    }) as unknown as typeof fetch
+    try {
+      const store = createCatalogStore({ root, now: () => 0, fetch: viaLocal, startMs: 100, idleMs: 1000 })
+      await store.setSource(SOURCE('https://example.invalid/index.json'))
+      const file = await store.download({ version: '0.1.0', asteraRange: '>=1.0.0', artifactUrl: 'https://a.invalid/x.tgz', sha256: sha, sizeBytes: body.length, permissions: [] })
+      expect(await fs.readFile(file)).toEqual(body)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('still gives up on an answer that does not start in time', async () => {
+    const silent = ((_url: string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+      })) as unknown as typeof fetch
+    const store = createCatalogStore({ root, now: () => 0, fetch: silent, startMs: 50 })
+    await store.setSource(SOURCE('https://example.invalid/index.json'))
+    await expect(store.download({ version: '0.1.0', asteraRange: '>=1.0.0', artifactUrl: 'https://a.invalid/x.tgz', sha256: SHA, sizeBytes: 100, permissions: [] })).rejects.toThrow(
+      /timeout/i
     )
   })
 
