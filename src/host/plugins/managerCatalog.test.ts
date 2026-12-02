@@ -15,6 +15,7 @@ import { removeFixture } from '../../core/testFixtures'
 
 const examples = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../examples/plugins')
 const key = generateCatalogKey()
+const root = generateCatalogKey()
 let dir: string
 let profile: string
 let registry: string
@@ -57,6 +58,11 @@ async function publish(sequence: number, versions: Record<string, unknown>[], ov
   return path.join(registry, 'index.json')
 }
 const body = (r: { body: unknown }): Record<string, unknown> => r.body as Record<string, unknown>
+const OFFICIAL = (): { url: string; rootEpoch: number; rootKeys: { id: string; publicKey: string }[] } => ({
+  url: path.join(dir, 'official', 'index.json'),
+  rootEpoch: 1,
+  rootKeys: [{ id: 'root-a', publicKey: root.publicKey }]
+})
 const configure = async (): Promise<void> => {
   const r = await manager.catalogConfigure({ url: path.join(registry, 'index.json'), keys: [{ id: 'main', publicKey: key.publicKey }] })
   expect(r.status).toBe(200)
@@ -74,20 +80,22 @@ beforeEach(async () => {
   registry = path.join(dir, 'registry')
   await fs.mkdir(registry, { recursive: true })
   clock = 1_000
-  manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock })
+  // The official catalog is a local address with nothing published there, so no test reaches the network
+  manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock, officialCatalog: OFFICIAL() })
 })
 afterEach(async () => {
   await removeFixture(dir)
 })
 
 describe('the plugin catalog in the manager', () => {
-  it('says no catalog is set until one is, then lists its plugins with the newest version this Astera runs', async () => {
-    expect(body(await manager.catalog({}))).toEqual({ configured: false })
+  // PE-C: the official catalog is the source when none is set
+  it('uses the official catalog until one is set, then lists that one’s plugins with the newest version this Astera runs', async () => {
+    expect(body(await manager.catalog({}))).toEqual({ configured: true, official: true, url: OFFICIAL().url, expired: false, plugins: [], unavailable: [] })
     const p = await pack('0.1.0')
     await publish(1, [versionEntry('0.1.0', p)])
     await configure()
     const read = body(await manager.catalog({ refresh: true }))
-    expect(read).toMatchObject({ configured: true, sequence: 1, expired: false, keys: ['main'] })
+    expect(read).toMatchObject({ configured: true, official: false, sequence: 1, expired: false, keys: ['main'], unavailable: [] })
     expect(read.plugins).toEqual([expect.objectContaining({ id: 'astera-hello-panel', latest: expect.objectContaining({ version: '0.1.0' }), installed: null })])
   })
 
@@ -128,8 +136,8 @@ describe('the plugin catalog in the manager', () => {
     expect(body(tampered).error).toMatch(/is not the package the catalog names: its sha256 differs$/)
   })
 
-  it('installs nothing from an expired index, nor with no catalog set', async () => {
-    expect(body(await manager.catalogInstall({ id: 'astera-hello-panel', version: '0.1.0', grant: [], expect: {} })).error).toBe('no catalog is set: configure one first')
+  it('installs nothing from an expired index, nor before the catalog has a verified index', async () => {
+    expect(body(await manager.catalogInstall({ id: 'astera-hello-panel', version: '0.1.0', grant: [], expect: {} })).error).toBe('the catalog has no verified index yet; refresh it')
     const p = await pack('0.1.0')
     await publish(1, [versionEntry('0.1.0', p)], { expires: '2020-01-01T00:00:00Z' })
     clock = Date.parse('2030-01-01T00:00:00Z')
@@ -184,13 +192,36 @@ describe('the plugin catalog in the manager', () => {
     expect((read.plugins as unknown[]).length).toBe(1)
   })
 
-  it('clears the source and its copy', async () => {
+  it('goes back to the official catalog when cleared, and says whether anything changed', async () => {
     const p = await pack('0.1.0')
     await publish(1, [versionEntry('0.1.0', p)])
     await configure()
-    expect((await manager.catalogConfigure({ clear: true })).status).toBe(200)
-    expect(body(await manager.catalog({}))).toEqual({ configured: false })
+    expect(body(await manager.catalogConfigure({ clear: true }))).toEqual({ configured: true, official: true, url: OFFICIAL().url, changed: true })
+    expect(body(await manager.catalogConfigure({ clear: true }))).toEqual({ configured: true, official: true, url: OFFICIAL().url, changed: false })
+    expect(body(await manager.catalog({}))).toMatchObject({ official: true, url: OFFICIAL().url, plugins: [] })
     expect(body(await manager.catalogConfigure({ url: 'http://x.invalid/index.json', keys: [] })).error).toBe('url must be an https address or the absolute path of a .json index on this computer')
+  })
+
+  // PE-C: an entry or version that needs a newer Astera is listed as such, and refused by name
+  it('refuses an exact version the catalog marks unavailable, saying it needs a newer Astera', async () => {
+    const p = await pack('0.1.0')
+    await publish(1, [versionEntry('0.1.0', p), { ...versionEntry('0.2.0', p), apiVersion: '9' }])
+    await configure()
+    const read = body(await manager.catalog({ refresh: true }))
+    expect(read.unavailable).toEqual([{ id: 'astera-hello-panel', version: '0.2.0', reason: 'needs a newer Astera (apiVersion 9)' }])
+    const r = await manager.catalogInspect({ id: 'astera-hello-panel', version: '0.2.0' })
+    expect(r.status).toBe(409)
+    expect(body(r).error).toBe('astera-hello-panel 0.2.0 needs a newer Astera (apiVersion 9)')
+  })
+
+  it('refuses a package whose Plugin API is not the one its catalog version lists', async () => {
+    const p = await pack('0.1.0')
+    await publish(1, [{ ...versionEntry('0.1.0', p), apiVersion: '1' }])
+    await configure()
+    await manager.catalog({ refresh: true })
+    const r = await manager.catalogInspect({ id: 'astera-hello-panel', version: '0.1.0' })
+    expect(r.status).toBe(400)
+    expect(body(r).error).toContain('the package speaks Plugin API 2, the catalog lists 1')
   })
 })
 

@@ -1360,8 +1360,11 @@ describe('humanFor and the catalog', () => {
     expect(out).toMatch(/astera-dusk-theme\s+-\s+-\s+themes only\s+example/)
   })
 
-  it('says when no catalog is set, when the index expired, and why the last refresh failed', () => {
-    expect(humanFor('plugins-catalog', { configured: false })).toBe('no catalog is set: astera plugins catalog-configure --url <index> --key <id=publicKey>')
+  it('names the official catalog, says when the index expired, and why the last refresh failed', () => {
+    expect(humanFor('plugins-catalog', { configured: true, official: true, url: 'https://o.invalid/index.json', sequence: 2, plugins: [] })?.split('\n')[0]).toBe(
+      'official catalog https://o.invalid/index.json, index 2'
+    )
+    expect(humanFor('plugins-catalog', { configured: true, official: true, url: 'u', plugins: [], unavailable: [{ id: 'a', reason: 'r' }] })).toContain('1 entry needs a newer Astera')
     const out = humanFor('plugins-catalog', { configured: true, url: '/r/index.json', sequence: 1, expired: true, problem: 'the index is not a file', plugins: [] })
     expect(out).toContain('the index expired: it installs nothing until it is refreshed')
     expect(out).toContain('the last refresh failed: the index is not a file')
@@ -1392,7 +1395,7 @@ describe('humanFor the catalog changes', () => {
       humanFor('plugins-install', { id: 'astera-dusk-theme', version: '0.1.0', status: 'ready', permissions: ['themes.register'] })
     )
     expect(humanFor('plugins-catalog-configure', { configured: true, url: '/r/index.json', keys: ['main', 'next'], changed: true })).toBe('catalog set: /r/index.json, checked with keys main, next')
-    expect(humanFor('plugins-catalog-configure', { configured: false, changed: true })).toBe('catalog forgotten')
+    expect(humanFor('plugins-catalog-configure', { configured: true, official: true, url: 'https://o.invalid/index.json', changed: true })).toBe('using the official catalog: https://o.invalid/index.json')
   })
 })
 

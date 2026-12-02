@@ -11,6 +11,7 @@ import type { PluginCalls } from '../../core/plugins/pluginCalls'
 import { entryMismatch, isRevoked, latestCompatible, type CatalogEntry, type CatalogVersion } from '../../core/plugins/catalog'
 import { catalogSourceProblem, createCatalogStore } from './catalogStore'
 import type { CatalogKey } from './catalogVerify'
+import type { OfficialCatalog } from './trustRoot'
 import { parseNpmSpec } from '../../core/plugins/npmSpec'
 import { NpmFailed, NpmMissing, createNpm, installDependencies, packAndExtract, type NpmRun, type NpmRunner } from './npm'
 import { NpmUnavailable } from './ownNpm'
@@ -176,6 +177,8 @@ export function createPluginManager(d: {
   calls?: Pick<PluginCalls, 'of' | 'forget'>
   /** For tests: how an https catalog and its artifacts are fetched (Phase 4). */
   fetch?: typeof fetch
+  /** For tests: the official catalog in place of the one compiled in (PE-C). */
+  officialCatalog?: OfficialCatalog
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
@@ -186,7 +189,7 @@ export function createPluginManager(d: {
   // The person's npm, or where there is none Astera's own, run on the Host's own Node (plugins 2e-2).
   const npm = d.npm ?? createNpm({ profileDir: d.profileDir, env: process.env, node: process.execPath })
   const now = d.now ?? Date.now
-  const catalogStore = createCatalogStore({ root, now, ...(d.fetch ? { fetch: d.fetch } : {}) })
+  const catalogStore = createCatalogStore({ root, now, ...(d.fetch ? { fetch: d.fetch } : {}), ...(d.officialCatalog ? { official: d.officialCatalog } : {}) })
   let queue: Promise<unknown> = Promise.resolve()
   /** Moves a folder, trying again while the system refuses for a moment. */
   const move = (from: string, to: string): Promise<void> =>
@@ -996,6 +999,8 @@ export function createPluginManager(d: {
         expired: c.expired === true,
         ...(problem !== undefined ? { problem } : {}),
         plugins,
+        // Entries and versions only a newer Astera can use (PE-C): listed, never offered
+        unavailable: c.catalog?.unavailable ?? [],
         ...(disabled.length > 0 ? { disabled } : {})
       }
     }
@@ -1003,8 +1008,9 @@ export function createPluginManager(d: {
 
   async function catalogConfigure(a: { url?: unknown; keys?: unknown; clear?: unknown }): Promise<PluginsAnswer> {
     if (a.clear === true) {
-      await catalogStore.clearSource()
-      return { status: 200, body: { configured: false, changed: true } }
+      // Back to the official catalog, whose floor clearing never drops (PE-C)
+      const { changed } = await catalogStore.clearSource()
+      return { status: 200, body: { configured: true, official: true, url: (await catalogStore.source()).url, changed } }
     }
     const problem = catalogSourceProblem({ url: a.url, keys: a.keys })
     if (problem !== null) throw new Refused(400, problem)
@@ -1018,6 +1024,9 @@ export function createPluginManager(d: {
     if (!c.catalog) throw new Refused(409, `the catalog has no verified index yet${c.problem ? ` (${c.problem})` : ''}; refresh it`)
     if (c.expired) throw new Refused(409, 'the catalog index expired; refresh it before installing')
     if (typeof a.id !== 'string' || a.id === '') throw new Refused(400, `${cmd} needs --id`)
+    // An entry or exact version only a newer Astera can use is refused by name, not as missing (PE-C)
+    const unusable = c.catalog.unavailable.find((u) => u.id === a.id && (u.version === undefined || u.version === a.version))
+    if (unusable) throw new Refused(409, `${unusable.id}${unusable.version !== undefined ? ` ${unusable.version}` : ''} ${unusable.reason}`)
     const entry = c.catalog.plugins.find((e) => e.id === a.id)
     if (!entry) throw new Refused(404, `the catalog lists no plugin ${a.id}`)
     const catalog = c.catalog

@@ -92,7 +92,7 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
         plugin: '*',
         event: 'configured',
         by,
-        detail: body.configured === true ? `catalog set: ${str(body.url) ?? '?'}, keys ${list(body.keys).join(', ')}` : 'catalog forgotten'
+        detail: body.official === true ? 'catalog set back to the official one' : `catalog set: ${str(body.url) ?? '?'}, keys ${list(body.keys).join(', ')}`
       }
     case 'plugins-safe-mode':
       return { plugin: '*', event: body.safeMode === true ? 'disabled' : 'enabled', by, detail: body.safeMode === true ? 'Safe Mode on' : 'Safe Mode off' }

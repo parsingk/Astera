@@ -958,9 +958,10 @@ export function humanFor(
       return fields(data)
     // Phase 4: the signed catalog, Safe Mode and the registry tools
     case 'plugins-catalog': {
-      if (data.configured !== true) return 'no catalog is set: astera plugins catalog-configure --url <index> --key <id=publicKey>'
       const when = typeof data.fetchedAt === 'number' ? `, read ${new Date(data.fetchedAt).toISOString().slice(0, 19).replace('T', ' ')}` : ''
-      const head = `catalog ${str(data.url)}${typeof data.sequence === 'number' ? `, index ${data.sequence}` : ''}${when}`
+      // PE-C: the official catalog is the source when none is set
+      const head = `${data.official === true ? 'official catalog' : 'catalog'} ${str(data.url)}${typeof data.sequence === 'number' ? `, index ${data.sequence}` : ''}${when}`
+      const unavailable = Array.isArray(data.unavailable) ? data.unavailable.length : 0
       const rows = asList(data, 'plugins').map((p) => {
         const latest = (p.latest ?? null) as Record<string, unknown> | null
         const installed = (p.installed ?? null) as Record<string, unknown> | null
@@ -972,11 +973,14 @@ export function humanFor(
         head,
         ...(data.expired === true ? ['the index expired: it installs nothing until it is refreshed'] : []),
         ...(typeof data.problem === 'string' ? [`the last refresh failed: ${data.problem}`] : []),
+        ...(unavailable > 0 ? [`${unavailable} ${unavailable === 1 ? 'entry needs' : 'entries need'} a newer Astera`] : []),
         ...(rows.length > 0 ? [columns(rows)] : ['the index lists no plugin'])
       ].join('\n')
     }
     case 'plugins-catalog-configure':
-      return data.configured === true ? `catalog set: ${str(data.url)}, checked with keys ${(Array.isArray(data.keys) ? data.keys : []).map(str).join(', ')}` : 'catalog forgotten'
+      return data.official === true
+        ? `using the official catalog: ${str(data.url)}`
+        : `catalog set: ${str(data.url)}, checked with keys ${(Array.isArray(data.keys) ? data.keys : []).map(str).join(', ')}`
     case 'plugins-safe-mode':
       return `${data.safeMode === true ? 'Safe Mode is on: no plugin runs' : 'Safe Mode is off: enabled plugins run'}${data.offline === true ? ' (set in the profile; no Host was running)' : ''}`
     case 'plugins-publish':
