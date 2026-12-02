@@ -1,0 +1,42 @@
+// @astera-app/plugin-sdk/panel: a panel page's `window.astera`, typed as the app answers it (PE-B part 2). The SDK's own
+// tsconfig has no DOM, so `window` is declared here; the type checks sit in a function that is never called, and the
+// app's side (src/main/plugins/panelSdk.test.ts) checks the two lists against the bridge it runs.
+import { describe, it, expect } from 'vitest'
+import { PANEL_ERROR_CODES, PANEL_METHODS, type AsteraPanelBridge, type PanelErrorCode } from './panel.js'
+
+declare const window: Window
+
+const typed = async (): Promise<void> => {
+  const a: AsteraPanelBridge = window.astera
+  const r = await a.net.request({ method: 'GET', url: 'https://api.example.com/x' })
+  const enc: 'text' | 'base64' = r.bodyEncoding
+  const { secrets } = await a.secrets.list()
+  const first: string[] = secrets[0].origins
+  const f = await a.files.pick({ extensions: ['mmd'] })
+  if (f) await a.files.save(f.handle, 'x', { revision: (await a.files.read(f.handle)).revision })
+  const made = await a.files.create({ suggestedName: 'diagram.mmd' })
+  if (made) await a.files.save(made.handle, 'graph TD', { revision: null })
+  const off: () => void = a.host.onMessage((m: unknown) => void m)
+  const opened: () => void = a.files.onOpen((file) => void file.handle)
+  const keys: string[] = await a.storage.keys()
+  const ctx = await a.context()
+  const root: string | undefined = ctx.project?.root
+  void [enc, first, off, opened, keys, root]
+  // @ts-expect-error a request names its url
+  await a.net.request({ method: 'GET' })
+  // @ts-expect-error files.save needs the revision it last read or saved
+  await a.files.save('h', 'x')
+  // @ts-expect-error files.create needs a suggested name
+  await a.files.create({})
+  // @ts-expect-error not a refusal code
+  const c: PanelErrorCode = 'NOPE'
+  void c
+}
+
+describe('@astera-app/plugin-sdk/panel', () => {
+  it('lists the bridge’s methods and the refusal codes it rejects with', () => {
+    void typed
+    expect(PANEL_METHODS).toHaveLength(17)
+    for (const c of ['NO_GESTURE', 'NOT_GRANTED', 'NOT_ANSWERED', 'BUSY', 'REFUSED', 'CONFLICT', 'UNSAVED_IN_EDITOR', 'SAVE_FAILED']) expect(PANEL_ERROR_CODES).toContain(c)
+  })
+})
