@@ -113,10 +113,11 @@ describe('plugin panel guest decisions', () => {
       expect(bridgeRefusal(calls, 'context', {}, 1000)).toBeNull()
       expect(bridgeRefusal(calls, 'files.delete', {}, 1001)).toBe('UNKNOWN_METHOD: files.delete')
       expect(bridgeRefusal(calls, 'context', 'x'.repeat(BRIDGE_MAX_PAYLOAD), 1002)).toBe(`PAYLOAD_TOO_LARGE: at most ${BRIDGE_MAX_PAYLOAD} bytes as JSON`)
-      // An unserializable payload is refused, not thrown
+      // An unserializable payload is refused, not thrown, and named code first as every refusal is (PE-B part 2)
       const loop: Record<string, unknown> = {}
       loop.self = loop
-      expect(bridgeRefusal(calls, 'context', loop, 1003)).toBe('PAYLOAD_NOT_JSON')
+      expect(bridgeRefusal(calls, 'context', loop, 1003)).toBe('PAYLOAD_NOT_JSON: the payload cannot be sent as JSON')
+      expect(bridgeRefusal(calls, 'context', { n: 1n }, 1004)).toMatch(/^PAYLOAD_NOT_JSON: /)
     })
     it('refuses past the calls a second allows, and allows again once the second has passed', () => {
       const calls: number[] = []

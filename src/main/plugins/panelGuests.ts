@@ -429,7 +429,8 @@ export function createPanelGuests(d: {
       case 'net.cancel':
         return hostCall('net-cancel', { plugin, key: `${guestId}:${String(p.id)}` })
       case 'secrets.list':
-        return (await hostCall('secrets-list', { plugin })).secrets
+        // The same shape as secrets.request and secrets.delete answer (PE-B part 2), before any release has the broker
+        return { secrets: (await hostCall('secrets-list', { plugin })).secrets }
       case 'secrets.request':
         return secretRequest(guestId, g, p)
       case 'secrets.delete':

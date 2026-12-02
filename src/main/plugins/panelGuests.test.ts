@@ -872,6 +872,14 @@ describe('the panel broker in main', () => {
     expect(host.calls).toEqual([{ op: 'net-cancel', args: { plugin: 'hello-panel', key: '1:r9' } }])
   })
 
+  // PE-B part 2: the three secret calls answer the same shape, as the SDK types them
+  it('secrets.list answers { secrets }, each with its name and origins', async () => {
+    const host = hostOf({ 'secrets-list': () => okBody({ secrets: [{ name: 'token', origins: ['https://a.com'] }] }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'secrets.list', null)).toEqual({ secrets: [{ name: 'token', origins: ['https://a.com'] }] })
+    expect(host.calls).toEqual([{ op: 'secrets-list', args: { plugin: 'hello-panel' } }])
+  })
+
   it('secrets.request never answers the value', async () => {
     const host = hostOf({
       'origins-held': () => okBody({ held: ['https://a.com'] }),

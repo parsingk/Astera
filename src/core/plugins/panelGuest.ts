@@ -166,7 +166,7 @@ export function bridgeRefusal(calls: number[], method: unknown, payload: unknown
   try {
     size = (JSON.stringify(payload ?? null) ?? '').length
   } catch {
-    return 'PAYLOAD_NOT_JSON'
+    return 'PAYLOAD_NOT_JSON: the payload cannot be sent as JSON'
   }
   const max = BRIDGE_RULES[method].maxPayload
   if (size > max) return `PAYLOAD_TOO_LARGE: at most ${max} bytes as JSON`
