@@ -527,7 +527,9 @@ describe('docs/plugins.md', () => {
   // Phase 4: the catalog and Safe Mode as the Host enforces them, and the registry guide beside this one
   it('says how a catalog install is checked and what Safe Mode does, as the Host does it', () => {
     const market = prose(section(guide, '## Catalog'))
-    expect(market).toContain('ships with no catalog and no key')
+    // PE-C: the official catalog is the source when none is set; --clear goes back to it
+    expect(market).toContain('official catalog')
+    expect(market).toContain('--clear')
     expect(market).toContain('an older index, or another index of the same number, is refused')
     expect(market).toContain(`never over ${CATALOG_ARTIFACT_MAX_BYTES / 1024 / 1024} MiB`)
     expect(market).toContain('no automatic update')
@@ -539,6 +541,9 @@ describe('docs/plugins.md', () => {
     for (const field of ['schemaVersion', 'sequence', 'expires', 'trustLevel', 'artifactUrl', 'sha256', 'sizeBytes', 'revoked']) expect(registry, field).toContain(`\`${field}\``)
     expect(registry).toContain('`astera plugins registry-sign`')
     expect(registry).toContain('not operated')
+    // PE-C: the two key roles, the floor, the operated workflows and what to do when a key is stolen
+    for (const word of ['keys.json', 'minIndexSequence', 'rootEpoch', 'catalog-signing', 'registry-keys-sign', 'registry-stamp']) expect(registry, word).toContain(word)
+    expect(registry).toContain('## Compromise and recovery')
     expect(read('examples/plugin-registry/README.md')).toContain('docs/plugin-registry.md')
     expect(read('docs/plugin-authoring-agent.md')).toContain('astera plugins validate')
   })

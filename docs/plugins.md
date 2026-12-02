@@ -891,13 +891,17 @@ theme back. [Dusk theme](../examples/plugins/dusk-theme) is a themes-only plugin
 ## Catalog
 
 A catalog lists plugins at exact versions in a signed index, and Astera installs from it only the bytes the index
-names. Astera ships with no catalog and no key: set one you trust with `astera plugins catalog-configure --url <index>
---key <id=publicKey>` (an https address, or the path of an index.json on this computer), or in Settings, Plugins,
-Catalog. [The registry guide](plugin-registry.md) says how a catalog is laid out, signed, reviewed and revoked.
+names. Astera ships with the official catalog: its address and root keys are built in, so Settings, Plugins, Catalog
+lists it with no setup. To use a catalog you trust instead, set it with `astera plugins catalog-configure --url <index>
+--key <id=publicKey>` (an https address, or the path of an index.json on this computer), or with the form under "Use my
+own catalog instead" in Settings; `astera plugins catalog-configure --clear` goes back to the official catalog.
+[The registry guide](plugin-registry.md) says how a catalog is laid out, signed, reviewed and revoked.
 
-- The index is fetched with its signature and taken only if one of the keys you set signed its exact bytes. Astera
-  keeps the last one it verified: an older index, or another index of the same number, is refused, and a network
-  failure keeps the copy it had and says so. An index past its expiry is shown and installs nothing.
+- The index is fetched with its signature and taken only if a key Astera trusts signed its exact bytes: for the
+  official catalog, a catalog key its root-signed key list names; for your own, one of the keys you set. Astera keeps
+  the last one it verified: an older index, or another index of the same number, is refused, and a network failure
+  keeps the copy it had and says so. An index past its expiry is shown and installs nothing. An entry that needs a
+  newer Astera is listed as such and not offered.
 - `astera plugins catalog [--refresh]` lists each plugin with the newest version this Astera runs and the one
   installed. `astera plugins catalog-install --id <id> [--version <v>]` downloads that version (https, or a path beside
   a local index; at most the size the index names and never over 50 MiB), checks its sha256 and size, checks that the

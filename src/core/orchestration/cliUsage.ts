@@ -309,17 +309,17 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-catalog': {
     summary: "the plugins in the configured catalog, from its last verified index: each one's newest version this Astera runs and the one installed",
     detail:
-      'Reads the copy of the index the Host last verified; --refresh fetches it again first, with its signature, and keeps the copy it had when that fails (offline, an older index, a bad signature), saying why. An index past its expiry is shown and installs nothing. A version the catalog revoked is never offered, and one installed from it is turned off. No catalog is set until you set one with catalog-configure.',
+      'Reads the copy of the index the Host last verified; --refresh fetches it again first, with its signature, and keeps the copy it had when that fails (offline, an older index, a bad signature), saying why. An index past its expiry is shown and installs nothing. A version the catalog revoked is never offered, and one installed from it is turned off. With no catalog set it is the official catalog Astera ships with; catalog-configure sets another.',
     flags: [{ name: 'refresh', about: 'fetch and verify the index again first' }]
   },
   'plugins-catalog-configure': {
-    summary: 'set the catalog: the address of its index and the keys its index must be signed with, or forget it',
+    summary: 'use a catalog of your own instead of the official one: the address of its index and the keys it must be signed with, or go back',
     detail:
-      'The address is an https URL or the absolute path of an index.json on this computer, its signature beside it as index.json.sig. Each key is an Ed25519 public key (base64), named by the id the signature gives; two let a registry rotate its key. Astera ships with no catalog and no key. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'The address is an https URL or the absolute path of an index.json on this computer, its signature beside it as index.json.sig. Each key is an Ed25519 public key (base64), named by the id the signature gives; two let a registry rotate its key. Astera ships with the official catalog, its address and root keys built in; a catalog set here replaces it until --clear. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
     flags: [
       { name: 'url', value: '<index>', about: 'the index: an https address, or the absolute path of an index.json' },
       { name: 'key', value: '<id=publicKey>', about: 'the keys the index may be signed with, comma separated' },
-      { name: 'clear', about: 'forget the catalog and its copy of the index' }
+      { name: 'clear', about: 'forget your catalog and its copy of the index, and go back to the official catalog' }
     ]
   },
   'plugins-catalog-install': {
