@@ -480,3 +480,24 @@ describe('the broker commands', () => {
     expect(a.status).toBe(501)
   })
 })
+
+// PE-B part 1: astera plugins grants --revoke-origin and --delete-secret take one back, as plugins-revoke does
+describe('plugins grants with a flag that takes one back', () => {
+  const m = (): PluginManager & { calls: string[] } => fake()
+  it('takes an origin back as plugins-revoke, and a secret', async () => {
+    const mm = m()
+    expect((await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x', revokeOrigin: 'https://a.com' }, role: 'cli', marks: { effects: 0 } })).status).toBe(200)
+    expect(mm.revoke).toHaveBeenCalledWith({ id: 'x', origin: 'https://a.com', secret: undefined, storage: undefined })
+    await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x', deleteSecret: 'token' }, role: 'cli', marks: { effects: 0 } })
+    expect(mm.revoke).toHaveBeenLastCalledWith({ id: 'x', origin: undefined, secret: 'token', storage: undefined })
+    expect(mm.grants).not.toHaveBeenCalled()
+  })
+  it('is refused to an agent shell, and with both flags', async () => {
+    const mm = m()
+    expect((await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x', revokeOrigin: 'https://a.com' }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).status).toBe(403)
+    expect((await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x', revokeOrigin: 'https://a.com', deleteSecret: 't' }, role: 'cli', marks: { effects: 0 } })).status).toBe(400)
+    expect(mm.revoke).not.toHaveBeenCalled()
+    // Reading the grants stays open to an agent's shell
+    expect((await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x' }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).status).toBe(200)
+  })
+})

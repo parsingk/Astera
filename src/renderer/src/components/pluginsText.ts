@@ -26,7 +26,11 @@ const PERMISSIONS: Record<string, MessageKey> = {
   'commands.register': 'settings.plugins.perm.commands.register',
   'panels.register': 'settings.plugins.perm.panels.register',
   'workspace.read': 'settings.plugins.perm.workspace.read',
-  'themes.register': 'settings.plugins.perm.themes.register'
+  'themes.register': 'settings.plugins.perm.themes.register',
+  // The panel broker's (PE-B part 1)
+  'network.request': 'settings.plugins.perm.network.request',
+  'files.read': 'settings.plugins.perm.files.read',
+  'files.write': 'settings.plugins.perm.files.write'
 }
 
 const STATUSES: Record<string, MessageKey> = {
@@ -57,6 +61,11 @@ export const trustClass = (trust: unknown): 'trusted' | 'restricted-ui' | 'decla
   trust === 'restricted-ui' || trust === 'declarative' ? trust : 'trusted'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+/** The `{ origin, access }` entries of a list the Host answered, others left out. */
+const originsOf = (v: unknown): { origin: string; access: string }[] =>
+  Array.isArray(v)
+    ? v.filter((x): x is { origin: string; access: string } => typeof x === 'object' && x !== null && typeof (x as { origin?: unknown }).origin === 'string').map((x) => ({ origin: x.origin, access: String(x.access) }))
+    : []
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 
 /** The install warning (spec §31) for what `plugins.inspect` answered about `folder`: what it is, one choice a
@@ -69,7 +78,7 @@ export function installPrompt(
   /** The folder it is installed from, the npm package (plugins 2e), or the catalog (Phase 4). */
   from: string | { npm: string } | { catalog: { publisher: string; sha256: string } },
   t: T,
-  previous?: { permissions?: unknown; requested?: unknown }
+  previous?: { permissions?: unknown; requested?: unknown; origins?: unknown; network?: unknown }
 ): { title: string; body: string; footer: string; confirmLabel: string; choices: { id: string; label: string; hint: string; defaultChecked: boolean }[] } {
   const permissions = list(inspection.permissions)
   const capabilities = list(inspection.capabilities)
@@ -89,6 +98,12 @@ export function installPrompt(
   const granted = installed && previous ? list(previous.permissions) : null
   const asked = installed && previous ? list(previous.requested) : []
   const withheld = (p: string): boolean => granted !== null && asked.includes(p) && !granted.includes(p)
+  // The origins it declares (PE-B part 1), each a choice beside the permissions: one declared before and not granted
+  // then starts unchecked, as a withheld permission does
+  const declared = originsOf(inspection.network)
+  const declaredBefore = installed && previous ? originsOf(previous.network).map((o) => o.origin) : []
+  const grantedOrigins = installed && previous ? originsOf(previous.origins).map((o) => o.origin) : []
+  const originWithheld = (o: string): boolean => declaredBefore.includes(o) && !grantedOrigins.includes(o)
   return {
     title: t('settings.plugins.install.title', { name: str(inspection.displayName) || str(inspection.id) }),
     body: lines.join('\n'),
@@ -104,12 +119,23 @@ export function installPrompt(
           : t('settings.plugins.install.trust')
     ].join('\n'),
     confirmLabel: t('settings.plugins.install.button'),
-    choices: permissions.map((p) => ({
-      id: p,
-      label: permissionLabel(p, t),
-      hint: withheld(p) ? `${p} · ${t('settings.plugins.install.notGrantedBefore')}` : p,
-      defaultChecked: !withheld(p)
-    }))
+    choices: [
+      ...permissions.map((p) => ({
+        id: p,
+        label: permissionLabel(p, t),
+        hint: withheld(p) ? `${p} · ${t('settings.plugins.install.notGrantedBefore')}` : p,
+        defaultChecked: !withheld(p)
+      })),
+      ...declared.map((o) => ({
+        id: `origin:${o.origin}`,
+        label: t('settings.plugins.install.origin', {
+          origin: o.origin,
+          access: t(o.access === 'send' ? 'settings.plugins.install.origin.send' : 'settings.plugins.install.origin.read')
+        }),
+        hint: originWithheld(o.origin) ? `${o.origin} · ${t('settings.plugins.install.notGrantedBefore')}` : o.origin,
+        defaultChecked: !originWithheld(o.origin)
+      }))
+    ]
   }
 }
 

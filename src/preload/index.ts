@@ -478,6 +478,8 @@ const api = {
     safeMode: invoke('plugins.safeMode'),
     settings: invoke('plugins.settings'),
     configure: invoke('plugins.configure'),
+    grants: invoke('plugins.grants'),
+    revoke: invoke('plugins.revoke'),
     answer: invoke('plugins.answer'),
     openFileIn: invoke('plugins.openFileIn')
   },

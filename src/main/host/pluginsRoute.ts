@@ -66,6 +66,9 @@ export function createPluginsRoute(d: { call: Call }): PluginsHostApi {
     catalogInstall: (a) => send('plugins-catalog-install', { ...a }, true),
     safeMode: (on) => send('plugins-safe-mode', { on: on === true }, true),
     settings: (id) => send('plugins-settings', { id }),
-    configure: (id, set, unset) => send('plugins-configure', { id, set, unset }, true)
+    configure: (id, set, unset) => send('plugins-configure', { id, set, unset }, true),
+    // PE-B part 1: what a plugin's panels were allowed, and taking one of them back (a change, as configure is)
+    grants: (id) => send('plugins-grants', { id }),
+    revoke: (id, what) => send('plugins-revoke', { id, ...what }, true)
   }
 }

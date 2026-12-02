@@ -5384,6 +5384,8 @@ export function registerIpc(
   // guests forget every one (final review m19)
   ipcMain.handle('plugins.safeMode', (_e, on: unknown) => afterChange(plugins.safeMode(on === true)))
   ipcMain.handle('plugins.settings', (_e, id: unknown) => plugins.settings(id as string))
+  ipcMain.handle('plugins.grants', (_e, id: unknown) => plugins.grants(id as string))
+  ipcMain.handle('plugins.revoke', (_e, id: unknown, what: unknown) => plugins.revoke(id as string, what as Parameters<typeof plugins.revoke>[1]))
   ipcMain.handle('plugins.configure', (_e, id: unknown, set: unknown, unset: unknown) =>
     plugins.configure(id as string, set as Record<string, string | boolean>, unset as string[])
   )

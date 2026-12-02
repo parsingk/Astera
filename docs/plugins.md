@@ -840,8 +840,8 @@ nothing after the app quits:
 - It has no Node, opens no window, navigates nowhere outside its own pages, downloads nothing, and gets no permission
   (camera, notifications, devices and the rest).
 - `window.astera.context()` answers `{ plugin, panel, project }`, with `project` (`{ root, name }`) only when the plugin
-  has `workspace.read` and a project was open when the panel opened. It is the bridge's one method for now, answered at
-  most 20 times a second.
+  has `workspace.read` and a project was open when the panel opened. The bridge's other methods are the panel broker's,
+  below; it answers at most 20 times a second.
 - Every Astera theme is dark, and the page does not follow it on its own: a page that follows the system's light mode
   stands white beside the app. Declaring `color-scheme: dark`, as the sample does, keeps it dark.
 
@@ -850,6 +850,69 @@ within a few seconds; each tab then asks again by itself, so a plugin installed 
 off or removed says so. Removing the plugin, from the app or the CLI, also clears what its pages stored, so it starts
 with nothing when installed again; turning it off or updating it keeps that. A page that crashes is not opened again by itself: its tab says it stopped and offers to open
 it. [Hello panel](../examples/plugins/hello-panel) is a plugin with one panel to start from.
+
+#### The panel broker
+
+A panel reaches the network, files, secrets, a lasting store and its plugin's own Host code only through
+`window.astera`, which Astera answers. Astera decides which plugin a call is from by the panel that sent it, never by
+what the call says, and checks each call: the permission the person granted, and, for a method marked below, a key press
+or click in that panel within the last 5 seconds. A refused call rejects with an error whose message starts with a
+code, such as `NO_GESTURE: ...` or `NOT_GRANTED: ...`, and is recorded in the audit.
+
+Three permissions open it, each needing `astera.ui`: `network.request` (requests to the addresses the person allows,
+and the secrets entered for them), `files.read` (files the person picks or opens in the panel) and `files.write` (saving
+those, and new files the person names). The manifest may add:
+
+- `astera.network.origins`: at most 20 `{ "origin": "https://api.example.com", "access": "read" | "send" }`, the addresses
+  the plugin always needs. An origin is `https://` or `http://`, a host and an optional port, with no path. Each is a
+  choice in the install prompt beside the permissions, and needs `network.request`.
+- `fileTypes` on a panel (`astera.contributes.panels`): at most 20 extensions, lower case and without a dot, such as
+  `["mmd", "md"]`. The file tree's menu and a file tab's menu then offer "Open in" that panel for those files; it needs
+  `files.read`.
+
+| Method | Needs | Key press or click |
+|---|---|---|
+| `net.request({ method, url, headers?, body?, timeoutMs?, id? })` answers `{ status, headers, body, bodyEncoding, ms, truncated?, redirectedTo? }` | `network.request` | yes |
+| `net.cancel(id)` | `network.request` | no |
+| `secrets.list()` answers each secret's name and origins | `network.request` | no |
+| `secrets.request(name, label, { origins })` | `network.request` | yes |
+| `secrets.delete(name)` | `network.request` | yes |
+| `files.pick({ extensions? })` answers `{ handle, name }` or null | `files.read` | yes |
+| `files.read(handle)` answers `{ text, revision }` | `files.read` | no |
+| `files.create({ suggestedName, extensions? })` answers `{ handle, name }` or null | `files.write` | yes |
+| `files.save(handle, text, { revision })` answers `{ revision }` | `files.write` | yes |
+| `files.onOpen(listener)` | `files.read` | no |
+| `storage.get(key)`, `storage.set(key, value)`, `storage.delete(key)`, `storage.keys()` | nothing | no |
+| `host.send(message)` answers the plugin's reply | Host code | no |
+| `host.onMessage(listener)` | Host code | no |
+
+- **Network.** The first request to an origin the plugin may not reach yet asks the person: allow reading (GET and
+  HEAD), allow sending too, or refuse. The answer is kept for the plugin; a refusal holds until Astera starts again. The
+  Host resolves the address itself and connects to the address it checked. Link-local and cloud metadata addresses are
+  never reached, and this computer or the local network only when the person allowed that origin as such. Redirects are
+  followed by Astera, at most 5, each to an origin the plugin holds; one that leaves them stops with `redirectedTo`. TLS
+  is always verified. There are no cookies of Astera's own: a `Cookie` or `Authorization` header the panel sets is sent
+  as it is. A request body is text, at most 10 MiB; a response past 20 MiB is cut off with `truncated`; a request waits
+  30 seconds, or `timeoutMs` up to 120; at most 6 run at once for a plugin. The audit records each request's method,
+  origin, status, size and time, never its path, query or body.
+- **Secrets.** `secrets.request` shows a prompt with a password field and the origins the secret may go to, each one the
+  plugin already holds. A request names it as `{{secret:<name>}}` in a header value, a query value or the body; Astera
+  puts the value in just before sending, and only to an origin it was bound to, and never follows a redirect to another
+  origin while carrying one. The panel never reads a value: every secret of the plugin is replaced with `[redacted]` in
+  what comes back.
+- **Files.** A file comes as a handle, never a path, for a file in the project the panel was opened in. `files.read`
+  answers UTF-8 text, at most 5 MiB, and its `revision`. `files.save` needs the revision the panel last read or saved
+  (`CONFLICT` otherwise). A file open in an editor tab with unsaved changes is refused; one open with none takes the text
+  as one edit, which the editor's undo reverts. `files.create` asks the person for a folder and a name inside the
+  project; its first save takes `revision: null`.
+- **Storage.** JSON values by key, keys of at most 128 characters, at most 5 MiB a plugin, kept across restarts and
+  removed with the plugin.
+- **Host code.** For a plugin with a host entry: `host.send` reaches its `onPanelMessage(message, { panel }, ctx)`, whose
+  answer is the reply, and its `ctx.panels.post(message, { panel? })` reaches the panels listening with
+  `host.onMessage`. JSON, at most 64 KiB each way and 20 a second.
+
+What the panels were allowed is shown, and can be taken back, in Settings › Plugins › Access, and with
+`astera plugins grants`.
 
 ### Sidebar views
 

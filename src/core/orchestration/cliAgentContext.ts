@@ -655,6 +655,7 @@ const NOT_SWITCHED = [
   'plugins-logs',
   'plugins-audit',
   'plugins-doctor',
+  'plugins-grants',
   'plugins-settings',
   'plugins-configure',
   // Phase 4: the signed catalog and Safe Mode, answered by the Host's plugin manager

@@ -6,6 +6,7 @@ import { toast } from '../lib/toast'
 import { confirmModal, confirmModalWithChoices } from '../lib/confirm'
 import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
+import { PluginAccess } from './PluginAccess'
 import { PluginCatalog } from './PluginCatalog'
 import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
@@ -70,7 +71,7 @@ export function PluginsSettings(): React.JSX.Element {
     for (const id of gone) removedHere.current.delete(id)
     if (gone.length > 0 && restoreTarget(installButton.current, document.activeElement, document.body)) installButton.current?.focus()
   }, [plugins])
-  const [open, setOpen] = useState<Record<string, 'settings' | 'logs' | 'inspect'>>({})
+  const [open, setOpen] = useState<Record<string, 'settings' | 'logs' | 'inspect' | 'access'>>({})
   /** Bumped each time a plugin's Inspector opens, so it reads the plugin afresh (Phase 2 remaining). */
   const [inspectNonce, setInspectNonce] = useState(0)
   const [shown, setShown] = useState<Record<string, Shown>>({})
@@ -233,10 +234,10 @@ export function PluginsSettings(): React.JSX.Element {
     if (!r.ok) return void toast.error(failureLine(r, t, { read: true }))
     setLogs((l) => ({ ...l, [id]: list(r.body.lines) }))
   }
-  const toggleOpen = (id: string, what: 'settings' | 'logs' | 'inspect'): void => {
+  const toggleOpen = (id: string, what: 'settings' | 'logs' | 'inspect' | 'access'): void => {
     if (open[id] === what) return setOpen((o) => without(o, id))
     setOpen((o) => ({ ...o, [id]: what }))
-    if (what === 'inspect') return setInspectNonce((n) => n + 1)
+    if (what === 'inspect' || what === 'access') return setInspectNonce((n) => n + 1)
     void (what === 'settings' ? readShown(id) : readLogs(id))
   }
 
@@ -317,6 +318,8 @@ export function PluginsSettings(): React.JSX.Element {
               onRemove={() => void remove(p)}
               onLogs={() => toggleOpen(id, 'logs')}
               onInspect={() => toggleOpen(id, 'inspect')}
+              // A plugin with panels: what they were allowed (PE-B part 1)
+              {...(str(p.ui) !== '' ? { onAccess: () => toggleOpen(id, 'access') } : {})}
             />
             {open[id] === 'settings' && view && (
               <PluginSettingsForm
@@ -341,6 +344,7 @@ export function PluginsSettings(): React.JSX.Element {
             )}
             {open[id] === 'logs' && <PluginLogs lines={logs[id] ?? null} onRefresh={() => void readLogs(id)} />}
             {open[id] === 'inspect' && <PluginInspector id={id} nonce={inspectNonce} />}
+            {open[id] === 'access' && <PluginAccess id={id} name={str(p.displayName) || id} nonce={inspectNonce} />}
           </div>
         )
       })}
@@ -380,7 +384,8 @@ export function PluginCard({
   onStartAgain,
   onRemove,
   onLogs,
-  onInspect
+  onInspect,
+  onAccess
 }: {
   plugin: Record<string, unknown>
   /** A change to it, or an install, is in flight: its buttons wait, Logs too, since a read would wait behind it. */
@@ -393,6 +398,8 @@ export function PluginCard({
   onLogs: () => void
   /** Opens the Plugin Inspector (Phase 2 remaining); absent: no button. */
   onInspect?: () => void
+  /** Opens what its panels were allowed (PE-B part 1); absent: no button. */
+  onAccess?: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const id = str(plugin.id)
@@ -453,6 +460,11 @@ export function PluginCard({
         {onInspect && (
           <button className="settings-gen-refresh" disabled={busy} onClick={onInspect}>
             {t('settings.plugins.inspect')}
+          </button>
+        )}
+        {onAccess && (
+          <button className="settings-gen-refresh" disabled={busy} onClick={onAccess}>
+            {t('settings.plugins.access')}
           </button>
         )}
         <button className="ghost danger" disabled={busy} onClick={onRemove}>

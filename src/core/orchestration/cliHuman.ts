@@ -678,6 +678,25 @@ export function humanFor(
       const skipped = typeof data.skipped === 'number' && data.skipped > 0 ? [`not packed: ${data.skipped} ${data.skipped === 1 ? 'file' : 'files'} outside files or in node_modules`] : []
       return [`wrote ${str(data.file)} (${str(data.files)} files, ${str(data.bytes)} bytes)`, `sha256 ${str(data.sha256)}`, ...(left.length > 0 ? [`left out: ${left.join(', ')}`] : []), ...skipped, ...warningLines(data)].join('\n')
     }
+    // PE-B part 1: what a plugin's panels were allowed, never a secret's value
+    case 'plugins-grants':
+    case 'plugins-revoke': {
+      const origins = asList(data, 'origins')
+      const secrets = asList(data, 'secrets')
+      const lines = [
+        ...(origins.length === 0
+          ? ['no addresses allowed']
+          : origins.map(
+              (o) =>
+                `${str(o.origin)}  ${o.access === 'send' ? 'read and send' : 'read'}${o.private === true ? ', this computer or local network' : ''}  (${o.by === 'install' ? 'allowed at install' : 'allowed when asked'})`
+            )),
+        ...(secrets.length === 0
+          ? ['no secrets']
+          : secrets.map((x) => `secret ${str(x.name)}: sent to ${Array.isArray(x.origins) ? (x.origins as unknown[]).map(str).join(', ') : ''}`)),
+        `stored panel state: ${typeof data.storageBytes === 'number' ? data.storageBytes : 0} bytes`
+      ]
+      return lines.join('\n')
+    }
     case 'plugins-doctor':
     case 'plugins-test':
       return [

@@ -616,6 +616,8 @@ astera plugins remove --id <pluginId>                uninstall it and delete its
 astera plugins logs --id <pluginId>                  the last lines of its log
 astera plugins audit [--id <pluginId>]               what happened to plugins, a removed one too
 astera plugins doctor --id <pluginId>                what could keep it from running; exit 1 if anything does
+astera plugins grants --id <pluginId>                what its panels were allowed: addresses, secrets by name, stored state
+astera plugins grants --id <pluginId> --revoke-origin https://api.example.com   takes that address back
 astera plugins settings --id <pluginId>              its settings; a secret one only as set or not
 astera plugins configure --id <pluginId> --set baseUrl=https://jira.example.com
 printf %s "$TOKEN" | astera plugins configure --id <pluginId> --stdin token   a secret, off the command line
@@ -796,6 +798,7 @@ astera plugins remove  --id <pluginId>
 astera plugins logs    --id <pluginId> [--lines <n>]
 astera plugins audit   [--id <pluginId>] [--lines <n>]
 astera plugins doctor  --id <pluginId>
+astera plugins grants  --id <pluginId> [--revoke-origin <origin>] [--delete-secret <name>]
 astera plugins settings  --id <pluginId>
 astera plugins configure --id <pluginId> [--set <key=value>] [--unset <key>] [--stdin <key>]
 astera plugins validate --path <folder>

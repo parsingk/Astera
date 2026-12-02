@@ -183,6 +183,7 @@ const NOT_SWITCHED = [
   'plugins-logs',
   'plugins-audit',
   'plugins-doctor',
+  'plugins-grants',
   'plugins-settings',
   'plugins-configure',
   'sources-list',

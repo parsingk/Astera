@@ -483,6 +483,16 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'set', value: '<key=value>', about: 'a setting it starts with; repeat for more' }
     ]
   },
+  'plugins-grants': {
+    summary: "what a plugin's panels were allowed: the addresses they may reach, the secrets entered for them, and their stored state",
+    detail:
+      'Names and addresses only, never a secret value. --revoke-origin takes one address back (the next request to it asks again); --delete-secret deletes one secret entered for the panels. Either is refused inside an agent session (ASTERA_SESSION is set). Removing the plugin takes all of it.',
+    flags: [
+      ID('<pluginId>', 'the plugin (from `plugins list`)'),
+      { name: 'revoke-origin', value: '<origin>', about: 'take back an address its panels may reach' },
+      { name: 'delete-secret', value: '<name>', about: 'delete a secret entered for its panels' }
+    ]
+  },
   'plugins-doctor': {
     summary: 'what could keep a plugin from running: its manifest, compatibility, entry, native addons and its last run',
     detail: 'Exits 1 when a check fails, naming each failing check.',

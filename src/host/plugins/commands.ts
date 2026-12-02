@@ -134,7 +134,20 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
   }
 }
 
-export async function pluginsCommand(a: {
+/** `astera plugins grants` with --revoke-origin or --delete-secret takes one back: it is `plugins-revoke` then, a change
+ *  an agent's shell is refused, recorded as one (PE-B part 1). Both flags at once are a 400 of their own. */
+function asRevoke<T extends { cmd: string; args: Record<string, unknown> }>(a: T): T | { refused: PluginsAnswer } {
+  if (a.cmd !== 'plugins-grants' || (a.args.revokeOrigin === undefined && a.args.deleteSecret === undefined)) return a
+  if (a.args.revokeOrigin !== undefined && a.args.deleteSecret !== undefined)
+    return { refused: { status: 400, body: { error: 'plugins grants takes one of --revoke-origin and --delete-secret' } } }
+  return {
+    ...a,
+    cmd: 'plugins-revoke',
+    args: { id: a.args.id, ...(a.args.revokeOrigin !== undefined ? { origin: a.args.revokeOrigin } : { secret: a.args.deleteSecret }) }
+  }
+}
+
+export async function pluginsCommand(input: {
   manager: PluginManager | undefined
   cmd: string
   args: Record<string, unknown>
@@ -149,6 +162,9 @@ export async function pluginsCommand(a: {
   /** For tests: the clock a change's record takes its time from. */
   now?: () => number
 }): Promise<PluginsAnswer> {
+  const shaped = asRevoke(input)
+  if ('refused' in shaped) return shaped.refused
+  const a = shaped
   // A change starts or stops the plugin before it is answered: recorded at the moment it was asked for, what it caused
   // reads after it
   const asked = (a.now ?? Date.now)()

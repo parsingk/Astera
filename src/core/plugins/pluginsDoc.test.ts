@@ -495,6 +495,9 @@ describe('docs/plugins.md', () => {
     ])
     expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project }`')
     expect(panels).toContain(`at most ${BRIDGE_MAX_CALLS_PER_SECOND} times a second`)
+    // PE-B part 1: every broker method, the three permissions and the manifest fields are in the guide
+    for (const m of BRIDGE_METHODS.filter((x) => x !== 'context')) expect(panels, m).toContain(`\`${m}(`)
+    for (const p of ['network.request', 'files.read', 'files.write', 'astera.network.origins', 'fileTypes']) expect(panels, p).toContain(`\`${p}\``)
     expect(panels).not.toContain('not shown yet')
     expect(guide).toContain('](../examples/plugins/hello-panel)')
     expect(read('examples/plugins/hello-panel/README.md')).toContain('docs/plugins.md#plugin-api-2)')

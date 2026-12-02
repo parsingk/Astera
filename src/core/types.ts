@@ -2262,6 +2262,10 @@ export interface PluginsApi {
   safeMode(on: boolean): Promise<PluginsCallAnswer>
   settings(id: string): Promise<PluginsCallAnswer>
   configure(id: string, set: Record<string, string | boolean>, unset: string[]): Promise<PluginsCallAnswer>
+  /** PE-B part 1: what a plugin's panels were allowed (its origins, its panel secrets by name and their origins, the
+   *  size of its stored state), and taking one of them back. */
+  grants(id: string): Promise<PluginsCallAnswer>
+  revoke(id: string, what: { origin: string } | { secret: string } | { storage: true }): Promise<PluginsCallAnswer>
   /** PE-B part 1: the window's answer to a plugin panel's ask, by its id. */
   answer(id: string, answer: PanelAnswer): Promise<void>
   /** "Open in <panel>": the panel gets the file once it listens. */

@@ -215,7 +215,9 @@ export const NOUNS = {
     'registry-keygen',
     // PE-C: the official catalog's key list and the signing run's stamp
     'registry-keys-sign',
-    'registry-stamp'
+    'registry-stamp',
+    // PE-B part 1: what a plugin's panels were allowed, and taking one back
+    'grants'
   ],
   // **The job sources** (plugin Phase 4 J21): GitHub issues and the job-source plugins, a page of a source's items, one
   // item read whole. Answered by the Host before handleCommand's switch (src/core/orchestration/commandSources.ts).

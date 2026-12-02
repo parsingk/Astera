@@ -1425,3 +1425,27 @@ describe('plugins list and the catalog', () => {
     expect(b).not.toContain('catalog')
   })
 })
+
+// PE-B part 1: astera plugins grants
+describe('plugins grants, for a person', () => {
+  it('lists origins, secrets and stored size', () => {
+    const body = {
+      id: 'http-client',
+      origins: [
+        { origin: 'https://api.example.com', access: 'send', private: false, at: 1, by: 'install' },
+        { origin: 'http://localhost:3000', access: 'read', private: true, at: 2, by: 'prompt' }
+      ],
+      secrets: [{ name: 'token', origins: ['https://api.example.com'] }],
+      storageBytes: 2048
+    }
+    expect(humanFor('plugins-grants', body)).toBe(
+      [
+        'https://api.example.com  read and send  (allowed at install)',
+        'http://localhost:3000  read, this computer or local network  (allowed when asked)',
+        'secret token: sent to https://api.example.com',
+        'stored panel state: 2048 bytes'
+      ].join('\n')
+    )
+    expect(humanFor('plugins-grants', { id: 'x', origins: [], secrets: [], storageBytes: 2 })).toBe(['no addresses allowed', 'no secrets', 'stored panel state: 2 bytes'].join('\n'))
+  })
+})

@@ -314,3 +314,28 @@ describe('the Plugins tab hint', () => {
     }
   })
 })
+
+// PE-B part 1: the origins a plugin declares are asked for with its permissions
+describe('installPrompt and declared origins', () => {
+  const UI = { id: 'http-client', displayName: 'HTTP', version: '1.0.0', trust: 'restricted-ui', permissions: ['panels.register', 'network.request'] }
+  it('an install shows a choice per declared origin', () => {
+    const p = installPrompt({ ...UI, network: [{ origin: 'https://api.example.com', access: 'send' }, { origin: 'http://localhost:3000', access: 'read' }] }, 'D:/work/http', en)
+    expect(p.choices.slice(2)).toEqual([
+      { id: 'origin:https://api.example.com', label: 'Connect to https://api.example.com (read and send)', hint: 'https://api.example.com', defaultChecked: true },
+      { id: 'origin:http://localhost:3000', label: 'Connect to http://localhost:3000 (read)', hint: 'http://localhost:3000', defaultChecked: true }
+    ])
+    expect(p.choices[1]).toMatchObject({ id: 'network.request', label: 'Make network requests you allow' })
+  })
+  it('an update leaves unchecked an origin declared before and not granted', () => {
+    const p = installPrompt(
+      { ...UI, installed: { version: '0.9.0', enabled: true }, network: [{ origin: 'https://a.com', access: 'read' }, { origin: 'https://b.com', access: 'read' }] },
+      'D:/work/http',
+      en,
+      { permissions: ['panels.register', 'network.request'], requested: ['panels.register', 'network.request'], network: [{ origin: 'https://a.com', access: 'read' }], origins: [] }
+    )
+    expect(p.choices.slice(2).map((c) => [c.id, c.defaultChecked])).toEqual([
+      ['origin:https://a.com', false],
+      ['origin:https://b.com', true]
+    ])
+  })
+})

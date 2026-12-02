@@ -57,11 +57,13 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
       'configure',
       'doctor',
       'get',
+      'grants',
       'inspect',
       'install',
       'list',
       'logs',
       'remove',
+      'revoke',
       'safeMode',
       'setEnabled',
       'settings'
@@ -179,5 +181,22 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     status = 500
     body = 'x'
     expect(await route.list()).toEqual({ ok: false, code: 'FAILED', message: 'the Host answered 500' })
+  })
+})
+
+// PE-B part 1: what a plugin's panels were allowed, seen and taken back from Settings
+describe('the broker grants through the route', () => {
+  it('grants and revoke send their Host commands, revoke as a change', async () => {
+    const { route, sent } = host()
+    await route.grants('http-client')
+    await route.revoke('http-client', { origin: 'https://a.com' })
+    await route.revoke('http-client', { secret: 'token' })
+    await route.revoke('http-client', { storage: true })
+    expect(sent.map((s) => [s.cmd, s.args, s.timeoutMs])).toEqual([
+      ['plugins-grants', { id: 'http-client' }, undefined],
+      ['plugins-revoke', { id: 'http-client', origin: 'https://a.com' }, PLUGIN_CHANGE_DEADLINE_MS],
+      ['plugins-revoke', { id: 'http-client', secret: 'token' }, PLUGIN_CHANGE_DEADLINE_MS],
+      ['plugins-revoke', { id: 'http-client', storage: true }, PLUGIN_CHANGE_DEADLINE_MS]
+    ])
   })
 })

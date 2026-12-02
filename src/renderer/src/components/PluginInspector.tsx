@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
 import { failureLine, permissionLabel, reasonLine, statusLabel, trustLabel } from './pluginsText'
+import { PluginAccessView } from './PluginAccess'
 
 /** How many recent records the Inspector asks for. */
 const AUDIT_LINES = 50
@@ -14,6 +15,8 @@ export interface InspectorData {
   get: unknown
   doctor: unknown
   audit: unknown
+  /** What its panels were allowed (PE-B part 1), shown read only; absent from a Host before it. */
+  grants?: unknown
   /** Why the plugin could not be read, when it could not. */
   error?: string
 }
@@ -96,6 +99,12 @@ export function PluginInspectorView({ data }: { data: InspectorData }): React.JS
           </li>
         ))}
       </ul>
+      {isObject(data.grants) && (
+        <>
+          <h4>{t('settings.plugins.inspector.access')}</h4>
+          <PluginAccessView data={data.grants} busy={false} readOnly onRemoveOrigin={() => {}} onDeleteSecret={() => {}} onClear={() => {}} />
+        </>
+      )}
       {checks.length > 0 && (
         <>
           <h4>{t('settings.plugins.inspector.checks')}</h4>
@@ -130,12 +139,18 @@ export function PluginInspector({ id, nonce }: { id: string; nonce: number }): R
   const [data, setData] = useState<InspectorData>({ get: null, doctor: null, audit: null })
   useEffect(() => {
     let current = true
-    void Promise.all([window.api.plugins.get(id), window.api.plugins.doctor(id), window.api.plugins.audit(id, AUDIT_LINES)])
-      .then(([g, d, a]) => {
+    void Promise.all([
+      window.api.plugins.get(id),
+      window.api.plugins.doctor(id),
+      window.api.plugins.audit(id, AUDIT_LINES),
+      // What its panels were allowed (PE-B part 1); a Host from before it answers nothing here, and that is no fault
+      window.api.plugins.grants(id).catch(() => null)
+    ])
+      .then(([g, d, a, gr]) => {
         if (!current) return
         setData(
           g.ok
-            ? { get: g.body, doctor: d.ok ? d.body : null, audit: a.ok ? a.body : null }
+            ? { get: g.body, doctor: d.ok ? d.body : null, audit: a.ok ? a.body : null, grants: gr?.ok ? gr.body : null }
             : { get: null, doctor: null, audit: null, error: failureLine(g, t, { read: true }) }
         )
       })
