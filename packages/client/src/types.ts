@@ -427,6 +427,8 @@ export interface CompletionCheckDetail {
   readonly diagnosticsTotal?: number
   readonly externalUrl?: string
   readonly skipped?: true
+  /** It ran but could not tell whether the work passes; its status is `error`. */
+  readonly unknown?: true
   readonly outsideSandbox?: true
   readonly hiddenEnv?: readonly string[]
 }

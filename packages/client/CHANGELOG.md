@@ -3,6 +3,16 @@
 `@astera-app/client` is versioned apart from the Astera app. [docs/sdk.md](https://github.com/parsingk/Astera/blob/main/docs/sdk.md)
 is the guide.
 
+## 0.7.0
+
+- `CheckResult.unknown` and `CompletionCheckDetail.unknown` (the Astera that ships them or later; an older one never
+  sends them): `unknown: true` on a check whose `status` is `error` means it ran but could not tell whether the work
+  passes: a completion check plugin said so, its result was for another commit or for a folder holding changes in no
+  commit, or it was still pending after 30 minutes. The Task waits on the same `check-unavailable` question as for a
+  check that could not be made.
+
+Migration: nothing to change. The field is optional.
+
 ## 0.6.0
 
 - External agent workers (the Astera that ships them or later, which announces the `external-agents` feature; against

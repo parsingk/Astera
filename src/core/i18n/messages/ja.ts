@@ -2634,6 +2634,7 @@ export const ja: Catalog = {
   'jobs.convergence.gate.paused': '完了チェックの実行中にこのRunが一時停止され、チェックはまだ失敗しています: {failures}',
   'jobs.convergence.gate.repairFailed': '修正ワーカーを起動できませんでした: {reason}',
   'jobs.checks.gate.unavailable': 'チェックを実行できませんでした: {check}: {reason}',
+  'jobs.checks.gate.unknown': 'この作業が通るかどうか、チェックは判断できませんでした: {check}: {reason}',
   'jobs.checks.sandbox.docker': 'このタスクのワーカーが動いたサンドボックスの中では Docker のチェックを実行できません: Docker はサンドボックスの外に届きます。このチェックをスキップするか、タスクを失敗にしてください。',
   'jobs.checks.sandbox.cannot': 'このプロセスはこの Task のワーカーが動いたサンドボックスにチェックを入れられないため、チェックをサンドボックスの外では実行しませんでした。チェックをやり直しても変わりません: このチェックなしで進めるか、Task を失敗にしてください。',
   'jobs.checks.sandbox.windowsSetup': 'この Task のワーカーが動いた Codex アカウント {account} の Windows サンドボックスが設定されていないか動かなくなっているため、チェックをサンドボックスの外では実行しませんでした。設定 › エージェントプロファイルで、サンドボックスのプロファイルの下にある {account} の「設定する」を押してから、チェックをやり直してください。',

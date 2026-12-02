@@ -1020,7 +1020,8 @@ export function applyValidationResult(
       {
         taskId: task.id,
         // One line, as every list of questions shows it; the result keeps the reason as the plugin wrote it
-        question: t(lang, 'jobs.checks.gate.unavailable', { check: unavailableCheck.name, reason: oneLine(unavailableCheck.summary ?? '') }),
+        // One that ran but could not tell (PE-B part 2) is asked in its own words, with the same answers
+        question: t(lang, unavailableCheck.unknown ? 'jobs.checks.gate.unknown' : 'jobs.checks.gate.unavailable', { check: unavailableCheck.name, reason: oneLine(unavailableCheck.summary ?? '') }),
         // Skipping GitHub CI would let the round pass with CI unproven (GitHub lifecycle S10)
         options: unavailableCheck.configId === GITHUB_CI_CHECK ? CHECK_UNAVAILABLE_OPTIONS.filter((o) => o !== 'skip-check') : [...CHECK_UNAVAILABLE_OPTIONS],
         kind: 'check-unavailable'

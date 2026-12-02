@@ -2657,6 +2657,7 @@ export const es: Catalog = {
   'jobs.convergence.gate.paused': 'Esta ejecución se pausó mientras corrían sus comprobaciones, y siguen fallando: {failures}',
   'jobs.convergence.gate.repairFailed': 'La aplicación no pudo iniciar un worker de reparación: {reason}',
   'jobs.checks.gate.unavailable': 'No se pudo realizar la comprobación: {check}: {reason}',
+  'jobs.checks.gate.unknown': 'La comprobación no pudo determinar si este trabajo pasa: {check}: {reason}',
   'jobs.checks.sandbox.docker': 'Una comprobación de Docker no puede ejecutarse en el sandbox en el que trabajaron los workers de esta tarea: Docker llega fuera de él. Omite esta comprobación o marca la tarea como fallida.',
   'jobs.checks.sandbox.cannot': 'Este proceso no puede meter comprobaciones en el sandbox donde trabajaron los workers de esta tarea, así que la comprobación no se ejecutó fuera de él. Repetir las comprobaciones no lo cambia: sigue sin esta comprobación o marca la tarea como fallida.',
   'jobs.checks.sandbox.windowsSetup': 'El sandbox de Windows de la cuenta de Codex {account}, en el que trabajaron los workers de esta tarea, no está configurado o ya no funciona, así que la comprobación no se ejecutó fuera de él. Pulsa Configurar junto a {account} bajo un perfil con sandbox en Configuración › Perfiles de agente y vuelve a ejecutar las comprobaciones.',

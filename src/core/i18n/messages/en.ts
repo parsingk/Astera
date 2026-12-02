@@ -2604,6 +2604,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.convergence.gate.paused': 'This Run was paused while its completion checks ran, and they still fail: {failures}',
   'jobs.convergence.gate.repairFailed': 'The app could not start a repair worker: {reason}',
   'jobs.checks.gate.unavailable': 'The check could not be made: {check}: {reason}',
+  'jobs.checks.gate.unknown': 'The check could not tell whether this work passes: {check}: {reason}',
   'jobs.checks.sandbox.docker': "A Docker check cannot run in the sandbox this Task's workers ran in: Docker reaches outside it. Skip this check or mark the Task failed.",
   'jobs.checks.sandbox.cannot': "This process cannot put checks in the sandbox this Task's workers ran in, so the check was not run outside it. Running the checks again will not change that: go on without this check or mark the Task failed.",
   'jobs.checks.sandbox.windowsSetup': "The Windows sandbox of the Codex account {account}, which this Task's workers ran in, is not set up or no longer works, so the check was not run outside it. Press Set up beside {account} under a sandboxed profile in Settings › Agent profiles, then run the checks again.",

@@ -1161,6 +1161,25 @@ describe('applyValidationResult — a plugin check (plugin Phase 5 C9, C10)', ()
       expect(gate.question).toBe('The check could not be made: D: service down')
     })
 
+  // PE-B part 2: a check that ran but could not tell asks the same question with the same answers, in its own words
+  for (const convergence of [false, true])
+    it(`puts a check that could not tell to a person in its own words${convergence ? ' in a convergence Job' : ''}, spending nothing`, () => {
+      const { s, taskId } = armed(convergence, { consecutiveFailures: 1 })
+      const unknown: CheckResult = { configId: 'plugin:d', name: 'Sonar', status: 'error', unknown: true, summary: 'still pending after 30 minutes (the plugin said: queued)' }
+      const r = unwrap<Task>(applyValidationResult(s, { taskId, results: round(unknown), repair: SAME }, NOW) as never)
+      expect(r.value.status).toBe('blocked')
+      expect(r.value.consecutiveFailures).toBe(1)
+      expect(r.value.checks?.[1]).toEqual(unknown)
+      expect(r.state.dispatches.filter((d) => d.repair !== undefined)).toEqual([])
+      const gate = r.state.gates.find((g) => g.taskId === taskId && g.status === 'open')!
+      expect(gate.kind).toBe('check-unavailable')
+      expect(gate.options).toEqual(['retry', 'skip-check', 'mark-failed'])
+      expect(gate.question).toBe('The check could not tell whether this work passes: Sonar: still pending after 30 minutes (the plugin said: queued)')
+      expect(unwrap<Task>(applyValidationResult(s, { taskId, results: round(unknown), lang: 'ko' }, NOW) as never).state.gates.find((g) => g.taskId === taskId)!.question).toBe(
+        t('ko', 'jobs.checks.gate.unknown', { check: 'Sonar', reason: unknown.summary! })
+      )
+    })
+
   // 5b final review M8: a question is one line in every list it shows in, whatever line breaks the plugin's reason holds
   it('puts the reason on one line in the question', () => {
     const { s, taskId } = armed(false)

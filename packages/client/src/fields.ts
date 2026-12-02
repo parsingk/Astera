@@ -215,6 +215,7 @@ export const COMPLETION_CHECK_FIELDS = Object.freeze([
   'diagnosticsTotal',
   'externalUrl',
   'skipped',
+  'unknown',
   'outsideSandbox',
   'hiddenEnv'
 ] as const)

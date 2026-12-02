@@ -2821,6 +2821,7 @@ export const ko = {
   'jobs.convergence.gate.paused': '완료 검사가 도는 동안 이 Run 이 멈췄고, 검사는 아직 실패합니다: {failures}',
   'jobs.convergence.gate.repairFailed': '수정할 워커를 띄울 수 없었습니다: {reason}',
   'jobs.checks.gate.unavailable': '검사를 할 수 없었습니다: {check}: {reason}',
+  'jobs.checks.gate.unknown': '이 작업이 통과하는지 검사가 판단하지 못했습니다: {check}: {reason}',
   'jobs.checks.sandbox.docker': '이 Task 의 워커가 돈 sandbox 안에서는 Docker 검사를 돌릴 수 없습니다: Docker 는 sandbox 밖에 닿습니다. 이 검사를 건너뛰거나 Task 를 실패로 표시하세요.',
   'jobs.checks.sandbox.cannot': '이 프로세스는 이 Task 의 워커가 돈 sandbox 에 검사를 넣을 수 없어서, 검사를 sandbox 밖에서 돌리지 않았습니다. 검사를 다시 돌려도 달라지지 않습니다: 이 검사 없이 진행하거나 Task 를 실패로 표시하세요.',
   'jobs.checks.sandbox.windowsSetup': '이 Task 의 워커가 돈 Codex 계정 {account} 의 Windows sandbox 가 설정되지 않았거나 더는 동작하지 않아서, 검사를 sandbox 밖에서 돌리지 않았습니다. 설정 › 에이전트 프로필에서 sandbox 프로필 아래 {account} 옆의 설정하기를 누른 뒤 검사를 다시 돌리세요.',

@@ -550,6 +550,8 @@ export interface JobCheck {
   unstable?: true
   /** A person let the round go on without it (plugin Phase 5 C9 skip-check); its status is not-run */
   skipped?: true
+  /** It ran but could not tell whether the work passes (CheckResult.unknown, PE-B part 2); its status is error */
+  unknown?: true
   /** It ran outside any sandbox though the Task's workers were sandboxed (CheckResult.outsideSandbox, Task K) */
   outsideSandbox?: true
 }

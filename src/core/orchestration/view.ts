@@ -239,6 +239,7 @@ function jobTaskOf(
             ...(c.startedAt && c.endedAt ? { durationMs: Date.parse(c.endedAt) - Date.parse(c.startedAt) } : {}),
             ...(c.unstable ? { unstable: true as const } : {}),
             ...(c.skipped ? { skipped: true as const } : {}),
+            ...(c.unknown ? { unknown: true as const } : {}),
             ...(c.outsideSandbox ? { outsideSandbox: true as const } : {})
           }))
         }
