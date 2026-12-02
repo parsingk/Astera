@@ -103,7 +103,8 @@ describe('a panel’s files, by handle', () => {
     const h = (await f.pick(guest(), {}))!.handle
     const { revision } = await f.read(guest(), h)
     expect(await code(f.save(guest(), h, 'new', { revision }))).toBe('UNSAVED_IN_EDITOR')
-    expect(asks[1]).toEqual({ kind: 'editorSave', path: path.join(await fs.realpath(project), 'docs', 'flow.mmd'), text: 'new' })
+    // By the path as picked, which an editor tab names it by (final review I6), not the real one
+    expect(asks[1]).toEqual({ kind: 'editorSave', path: path.join(project, 'docs', 'flow.mmd'), text: 'new' })
     expect(await fs.readFile(path.join(project, 'docs', 'flow.mmd'), 'utf8')).toBe('graph TD\nA-->B\n')
   })
 
