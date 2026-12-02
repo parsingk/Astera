@@ -14,6 +14,10 @@ import { pluginsRoot } from './registry'
 export const settingsFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'settings', `${folder}.json`)
 export const secretsDir = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'secrets', folder)
 export const cursorFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'cursors', `${folder}.json`)
+/** The origins each panel-entered secret is bound to (PE-B part 1); the values stay in the plugin's SecretStore. */
+export const panelBindingsFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'panel', `${folder}.json`)
+/** A plugin's lasting panel state (PE-B part 1). */
+export const storageFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'storage', `${folder}.json`)
 
 const VERSION = 1
 
@@ -119,7 +123,9 @@ export const SECRET_VALUE_MAX = 64 * 1024
 /** A name a plugin can give: what the store accepts after the prefix, and nothing that could leave the folder. */
 const NAME = new RegExp(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,${SECRET_NAME_MAX - 1}}$`)
 
-export type PluginSecrets = { secret: SecretSpace; setting: SecretSpace; values(): Promise<string[]> }
+/** `panel`: the secrets a person entered for the plugin's panels (PE-B part 1), which a panel names by reference and
+ *  never reads. */
+export type PluginSecrets = { secret: SecretSpace; setting: SecretSpace; panel: SecretSpace; values(): Promise<string[]> }
 
 /** The store of each plugin folder (5d, from the performance review): a store caches the ACL and SID checks Windows
  *  needs (icacls and whoami, three processes), so one opened per call ran them on every secret a plugin read. */
@@ -167,6 +173,7 @@ function openPluginSecrets(profileDir: string, folder: string): PluginSecrets {
   return {
     secret: space('secret-'),
     setting: space('setting-'),
+    panel: space('panel-'),
     values: async () => {
       const out: string[] = []
       for (const n of await all()) {
@@ -178,11 +185,139 @@ function openPluginSecrets(profileDir: string, folder: string): PluginSecrets {
   }
 }
 
-/** Deletes a plugin's settings file, its event cursor and its secrets, for `plugins remove`. Nothing there is no
- *  error. */
+/** Each file's writes, one after another: the plugin manager (a revoke) and the panel broker (a secret entered) write
+ *  the same bindings file from two queues, and a read, change and write of one must not cross the other's. */
+const chains = new Map<string, Promise<unknown>>()
+function inOrder<T>(file: string, fn: () => Promise<T>): Promise<T> {
+  const run = (chains.get(file) ?? Promise.resolve()).then(fn, fn)
+  const settled = run.catch(() => {})
+  chains.set(file, settled)
+  void settled.then(() => {
+    if (chains.get(file) === settled) chains.delete(file)
+  })
+  return run
+}
+
+/** A JSON file of this kind, or null when it is not there or cannot be read: a broken one is written whole again at the
+ *  next change. Neither kind is worth refusing over: a panel secret left unbound is refused, never sent wide. */
+async function readKind(file: string, field: 'secrets' | 'values'): Promise<Record<string, unknown> | null> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(await fs.readFile(file, 'utf8'))
+  } catch {
+    return null
+  }
+  return isObject(parsed) && parsed.version === VERSION && isObject(parsed[field]) ? (parsed[field] as Record<string, unknown>) : null
+}
+
+export type PanelBindings = Record<string, { origins: string[] }>
+
+export async function readPanelBindings(profileDir: string, folder: string): Promise<PanelBindings> {
+  const raw = (await readKind(panelBindingsFile(profileDir, folder), 'secrets')) ?? {}
+  const out: PanelBindings = {}
+  for (const [name, b] of Object.entries(raw))
+    if (isObject(b) && Array.isArray(b.origins)) out[name] = { origins: b.origins.filter((o): o is string => typeof o === 'string') }
+  return out
+}
+
+export function writePanelBindings(profileDir: string, folder: string, bindings: PanelBindings): Promise<void> {
+  const file = panelBindingsFile(profileDir, folder)
+  return inOrder(file, () => writeWhole(file, { version: VERSION, secrets: bindings }))
+}
+
+/** Reads, changes and writes the bindings as one step against every other write of them. */
+export function updatePanelBindings(profileDir: string, folder: string, change: (b: PanelBindings) => PanelBindings): Promise<PanelBindings> {
+  const file = panelBindingsFile(profileDir, folder)
+  return inOrder(file, async () => {
+    const next = change(await readPanelBindings(profileDir, folder))
+    await writeWhole(file, { version: VERSION, secrets: next })
+    return next
+  })
+}
+
+/** A write the panel store refuses. */
+export class PluginStorageRefused extends Error {
+  constructor(
+    readonly code: 'STORAGE_FULL' | 'BAD_KEY' | 'BAD_VALUE',
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+export const STORAGE_MAX_BYTES = 5 * 1024 * 1024
+export const STORAGE_KEY_MAX = 128
+
+export interface PluginStorage {
+  get(key: string): Promise<unknown>
+  set(key: string, value: unknown): Promise<void>
+  delete(key: string): Promise<void>
+  keys(): Promise<string[]>
+  /** The bytes of its values as JSON, `{}` being 2. */
+  bytes(): Promise<number>
+  clear(): Promise<void>
+}
+
+const stores = new Map<string, PluginStorage>()
+
+/** A plugin's lasting panel state (PE-B part 1): JSON values by key, at most STORAGE_MAX_BYTES in all, one store per
+ *  folder, its writes in order and each one the whole file. */
+export function pluginStorage(profileDir: string, folder: string): PluginStorage {
+  const file = storageFile(profileDir, folder)
+  let store = stores.get(file)
+  if (store) return store
+  let values: Record<string, unknown> | null = null
+  const load = async (): Promise<Record<string, unknown>> => (values ??= (await readKind(file, 'values')) ?? {})
+  const keyOf = (key: unknown): string => {
+    if (typeof key !== 'string' || key.length === 0 || key.length > STORAGE_KEY_MAX)
+      throw new PluginStorageRefused('BAD_KEY', `a storage key is text of 1 to ${STORAGE_KEY_MAX} characters`)
+    return key
+  }
+  const size = (v: Record<string, unknown>): number => Buffer.byteLength(JSON.stringify(v))
+  store = {
+    get: (key) => inOrder(file, async () => (await load())[keyOf(key)]),
+    set: (key, value) =>
+      inOrder(file, async () => {
+        const k = keyOf(key)
+        const text = JSON.stringify(value)
+        if (text === undefined) throw new PluginStorageRefused('BAD_VALUE', 'a stored value is JSON')
+        const next = { ...(await load()), [k]: JSON.parse(text) as unknown }
+        if (size(next) > STORAGE_MAX_BYTES) throw new PluginStorageRefused('STORAGE_FULL', `a plugin stores at most ${STORAGE_MAX_BYTES / 1024 / 1024} MiB`)
+        await writeWhole(file, { version: VERSION, values: next })
+        values = next
+      }),
+    delete: (key) =>
+      inOrder(file, async () => {
+        const k = keyOf(key)
+        const now = await load()
+        if (!Object.hasOwn(now, k)) return
+        const next = { ...now }
+        delete next[k]
+        await writeWhole(file, { version: VERSION, values: next })
+        values = next
+      }),
+    keys: () => inOrder(file, async () => Object.keys(await load()).sort()),
+    bytes: () => inOrder(file, async () => size(await load())),
+    clear: () =>
+      inOrder(file, async () => {
+        await fs.rm(file, { force: true })
+        values = {}
+      })
+  }
+  stores.set(file, store)
+  return store
+}
+
+/** Deletes a plugin's settings file, its event cursor, its secrets, its panel secret bindings and its panel storage, for
+ *  `plugins remove`. Nothing there is no error. */
 export async function forgetPluginData(profileDir: string, folder: string): Promise<void> {
   opened.delete(secretsDir(profileDir, folder))
+  const bindings = panelBindingsFile(profileDir, folder)
+  const storage = storageFile(profileDir, folder)
+  stores.delete(storage)
   await fs.rm(settingsFile(profileDir, folder), { force: true })
   await fs.rm(cursorFile(profileDir, folder), { force: true })
+  await inOrder(bindings, () => fs.rm(bindings, { force: true }))
+  await inOrder(storage, () => fs.rm(storage, { force: true }))
   await fs.rm(secretsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 })
 }

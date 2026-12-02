@@ -24,7 +24,12 @@ export const PLUGIN_COMMANDS: ReadonlySet<string> = new Set([
   'plugins-catalog-configure',
   'plugins-catalog-inspect',
   'plugins-catalog-install',
-  'plugins-safe-mode'
+  'plugins-safe-mode',
+  // PE-B part 1: the panel broker
+  'plugins-grants',
+  'plugins-revoke',
+  'plugins-grant-origin',
+  'plugins-panel'
 ])
 
 /** The ones that change what is installed or whether it runs. */
@@ -36,8 +41,21 @@ export const PLUGIN_CHANGES: ReadonlySet<string> = new Set([
   'plugins-configure',
   'plugins-catalog-configure',
   'plugins-catalog-install',
-  'plugins-safe-mode'
+  'plugins-safe-mode',
+  'plugins-revoke',
+  'plugins-grant-origin'
 ])
+
+/** Asked by the app alone: a grant made by the person answering a panel's prompt, and a panel's own calls, whose plugin
+ *  main decided from the guest that sent them. */
+const APP_ONLY: ReadonlySet<string> = new Set(['plugins-grant-origin', 'plugins-panel'])
+
+/** What answers a panel's calls for the app (host/plugins/panelBroker.ts). */
+export interface PanelCommands {
+  command(args: Record<string, unknown>): Promise<PluginsAnswer>
+  /** Cancels a plugin's requests in flight, or every plugin's. */
+  cancelAll(plugin?: string): void
+}
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -96,6 +114,21 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
       }
     case 'plugins-safe-mode':
       return { plugin: '*', event: body.safeMode === true ? 'disabled' : 'enabled', by, detail: body.safeMode === true ? 'Safe Mode on' : 'Safe Mode off' }
+    // Names only: the origin and the access, the secret's name, never its value
+    case 'plugins-grant-origin':
+      return {
+        plugin: str(args.id) ?? plugin,
+        event: 'access-granted',
+        by,
+        detail: `${str(args.origin) ?? '?'} ${str(args.access) ?? '?'}${args.private === true ? ' private' : ''}`
+      }
+    case 'plugins-revoke':
+      return {
+        plugin: str(args.id) ?? plugin,
+        event: 'access-removed',
+        by,
+        detail: args.origin !== undefined ? `origin ${str(args.origin) ?? '?'}` : args.secret !== undefined ? `secret ${str(args.secret) ?? '?'}` : 'stored state'
+      }
     default:
       return null
   }
@@ -111,6 +144,8 @@ export async function pluginsCommand(a: {
   marks: { effects: number }
   /** The Host's plugin audit log: each change made and each change refused is recorded there. */
   audit?: PluginAudit
+  /** What answers `plugins-panel` (PE-B part 1); absent, it is not answered. */
+  broker?: PanelCommands
   /** For tests: the clock a change's record takes its time from. */
   now?: () => number
 }): Promise<PluginsAnswer> {
@@ -132,6 +167,7 @@ export async function pluginsCommand(a: {
 async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 'now'>): Promise<PluginsAnswer> {
   const { cmd, args, manager } = a
   if (a.role !== 'app' && a.role !== 'cli') return { status: 403, body: { error: `${cmd} is for this machine's app and CLI only` } }
+  if (APP_ONLY.has(cmd) && a.role !== 'app') return { status: 403, body: { error: `${cmd} is for the app's panels only` } }
   if (PLUGIN_CHANGES.has(cmd) && a.agentRefusal !== undefined) return { status: 403, body: { error: a.agentRefusal } }
   if (!manager) return { status: 501, body: { error: 'this Host does not run plugins' } }
   let answer: PluginsAnswer
@@ -152,6 +188,16 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
       return manager.audit(args.id, args.lines)
     case 'plugins-catalog':
       return manager.catalog({ refresh: args.refresh })
+    case 'plugins-grants':
+      return manager.grants(args.id)
+    case 'plugins-panel':
+      return a.broker ? a.broker.command(args) : { status: 501, body: { error: 'this Host does not answer panel calls' } }
+    case 'plugins-grant-origin':
+      answer = await manager.grantOrigin({ id: args.id, origin: args.origin, access: args.access, private: args.private })
+      break
+    case 'plugins-revoke':
+      answer = await manager.revoke({ id: args.id, origin: args.origin, secret: args.secret, storage: args.storage })
+      break
     case 'plugins-catalog-inspect':
       return manager.catalogInspect({ id: args.id, version: args.version })
     case 'plugins-catalog-configure':

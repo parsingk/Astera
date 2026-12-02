@@ -7,7 +7,7 @@ import { pluginsCommand } from './commands'
 import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import type { PluginLaunch, PluginRunStatus, PluginRuntime } from './runtime'
 import { pluginsRoot, readRegistry, writeRegistry } from './registry'
-import { pluginSecrets } from './pluginData'
+import { panelBindingsFile, pluginSecrets, pluginStorage, storageFile, writePanelBindings } from './pluginData'
 import { NpmMissing, type NpmRun } from './npm'
 import { NpmUnavailable } from './ownNpm'
 import type { PluginCallCounts } from '../../core/plugins/pluginCalls'
@@ -1545,5 +1545,110 @@ describe('Safe Mode, final review fixes', () => {
     await fs.writeFile(path.join(pluginsRoot(profile), 'safe-mode'), '')
     const listed = (body(await m.list()).plugins as Record<string, unknown>[])[0]
     expect(listed).toMatchObject({ status: 'running', reason: 'Safe Mode is on, but this plugin was already running: turn Safe Mode off and on again, or restart the Host, to stop it' })
+  })
+})
+
+// PE-B part 1: network grants, granted with the install for declared origins or by the person answering a prompt
+describe('network grants', () => {
+  const ID = 'http-client'
+  const ORIGINS = [
+    { origin: 'https://api.example.com', access: 'send' },
+    { origin: 'http://localhost:3000', access: 'read' }
+  ]
+  async function uiPlugin(o: { version?: string; origins?: unknown[]; permissions?: string[] } = {}): Promise<string> {
+    const at = await plugin(`ui ${o.version ?? '1.0.0'}`, {
+      name: ID,
+      version: o.version ?? '1.0.0',
+      permissions: o.permissions ?? ['panels.register', 'network.request'],
+      astera: { apiVersion: '2', entry: undefined, ui: 'ui/index.html', network: { origins: o.origins ?? ORIGINS }, contributes: { panels: [{ id: 'main', title: 'HTTP' }] } }
+    })
+    await fs.mkdir(path.join(at, 'ui'), { recursive: true })
+    await fs.writeFile(path.join(at, 'ui', 'index.html'), '<!doctype html>')
+    return at
+  }
+  const grantsOf = async (): Promise<Record<string, unknown>> => {
+    const r = await manager.grants(ID)
+    expect(r.status).toBe(200)
+    return body(r)
+  }
+
+  it('grants a declared origin with the install', async () => {
+    clock = 7
+    const r = await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://api.example.com'] })
+    expect(r.status).toBe(200)
+    expect(body(r).origins).toEqual([{ origin: 'https://api.example.com', access: 'send', private: false, at: 7, by: 'install' }])
+    expect(body(r).network).toEqual(ORIGINS)
+    expect((await readRegistry(pluginsRoot(profile)))[0].origins).toEqual([{ origin: 'https://api.example.com', access: 'send', private: false, at: 7, by: 'install' }])
+  })
+  it('shows the declared origins before an install', async () => {
+    const r = await manager.inspect({ path: await uiPlugin() })
+    expect(body(r).network).toEqual(ORIGINS)
+  })
+  it('refuses an origin grant the manifest does not declare', async () => {
+    const r = await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://other.com'] })
+    expect(r.status).toBe(400)
+    expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+  })
+  it('marks a declared localhost origin private', async () => {
+    const r = await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:http://localhost:3000'] })
+    expect(body(r).origins).toEqual([expect.objectContaining({ origin: 'http://localhost:3000', access: 'read', private: true, by: 'install' })])
+  })
+  it('keeps prompt grants across an update and recomputes install grants', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://api.example.com'] })
+    await manager.grantOrigin({ id: ID, origin: 'https://other.example.com', access: 'read', private: false })
+    const r = await manager.install({ path: await uiPlugin({ version: '1.1.0' }), grant: ['panels.register', 'network.request', 'origin:http://localhost:3000'] })
+    expect(r.status).toBe(200)
+    expect((body(r).origins as { origin: string; by: string }[]).map((g) => `${g.origin} ${g.by}`).sort()).toEqual([
+      'http://localhost:3000 install',
+      'https://other.example.com prompt'
+    ])
+  })
+  it('grantOrigin widens read to send and never narrows', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request'] })
+    clock = 20
+    expect((await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'read', private: false })).status).toBe(200)
+    clock = 21
+    await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'send', private: true })
+    await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'read', private: false })
+    expect((await grantsOf()).origins).toEqual([{ origin: 'https://a.example.com', access: 'send', private: true, at: 21, by: 'prompt' }])
+  })
+  it('grantOrigin refuses an origin that is not one, and a plugin without network.request', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request'] })
+    expect((await manager.grantOrigin({ id: ID, origin: 'https://a.example.com/x', access: 'read', private: false })).status).toBe(400)
+    expect((await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'write', private: false })).status).toBe(400)
+    await manager.install({ path: await uiPlugin({ version: '1.2.0', origins: [], permissions: ['panels.register', 'network.request'] }), grant: ['panels.register'] })
+    expect((await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'read', private: false })).status).toBe(403)
+  })
+  it('revoke removes one origin, one panel secret, or the stored state', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://api.example.com'] })
+    const folder = (await readRegistry(pluginsRoot(profile)))[0].folder
+    await pluginSecrets(profile, folder).panel.set('token', 'secret-value-1')
+    await writePanelBindings(profile, folder, { token: { origins: ['https://api.example.com'] } })
+    await pluginStorage(profile, folder).set('history', [1, 2, 3])
+    const g = await grantsOf()
+    expect(g).toEqual({
+      id: ID,
+      origins: [expect.objectContaining({ origin: 'https://api.example.com' })],
+      secrets: [{ name: 'token', origins: ['https://api.example.com'] }],
+      storageBytes: Buffer.byteLength(JSON.stringify({ history: [1, 2, 3] }))
+    })
+    expect(JSON.stringify(g)).not.toContain('secret-value-1')
+    expect(body(await manager.revoke({ id: ID, origin: 'https://api.example.com' }))).toMatchObject({ origins: [], changed: true })
+    expect(body(await manager.revoke({ id: ID, secret: 'token' }))).toMatchObject({ secrets: [], changed: true })
+    expect(await pluginSecrets(profile, folder).panel.get('token')).toBeUndefined()
+    expect(body(await manager.revoke({ id: ID, storage: true }))).toMatchObject({ storageBytes: 2, changed: true })
+    expect(body(await manager.revoke({ id: ID, origin: 'https://api.example.com' }))).toMatchObject({ changed: false })
+    expect((await manager.revoke({ id: ID })).status).toBe(400)
+    expect((await manager.revoke({ id: ID, origin: 'https://a.com', secret: 'x' })).status).toBe(400)
+  })
+  it('remove takes the grants, panel secrets and storage with it', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://api.example.com'] })
+    const folder = (await readRegistry(pluginsRoot(profile)))[0].folder
+    await writePanelBindings(profile, folder, { token: { origins: ['https://api.example.com'] } })
+    await pluginStorage(profile, folder).set('a', 1)
+    await manager.remove(ID)
+    expect(existsSync(panelBindingsFile(profile, folder))).toBe(false)
+    expect(existsSync(storageFile(profile, folder))).toBe(false)
+    expect(await readRegistry(pluginsRoot(profile))).toEqual([])
   })
 })

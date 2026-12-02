@@ -87,3 +87,27 @@ describe('the plugin registry', () => {
     }
   })
 })
+
+// PE-B part 1: the origins a plugin may reach live in its record
+describe('a record with network grants', () => {
+  it('reads a record with origins', async () => {
+    const origins = [
+      { origin: 'https://api.example.com', access: 'send' as const, private: false, at: 5, by: 'install' as const },
+      { origin: 'http://localhost:3000', access: 'read' as const, private: true, at: 6, by: 'prompt' as const }
+    ]
+    await writeRegistry(dir, [record({ origins })])
+    expect((await readRegistry(dir))[0].origins).toEqual(origins)
+  })
+  it('refuses a record whose origin is not canonical', async () => {
+    await fs.mkdir(dir, { recursive: true })
+    const bad = { ...record(), origins: [{ origin: 'https://API.example.com/x', access: 'read', private: false, at: 1, by: 'prompt' }] }
+    await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [bad] }))
+    await expect(readRegistry(dir)).rejects.toBeInstanceOf(RegistryUnreadable)
+  })
+  it('refuses a grant with an unknown access or source', async () => {
+    await fs.mkdir(dir, { recursive: true })
+    const bad = { ...record(), origins: [{ origin: 'https://a.com', access: 'write', private: false, at: 1, by: 'prompt' }] }
+    await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [bad] }))
+    await expect(readRegistry(dir)).rejects.toBeInstanceOf(RegistryUnreadable)
+  })
+})

@@ -20,7 +20,8 @@ import { RegistryUnreadable, pluginsRoot, readRegistry, writeRegistry, type Plug
 import { moveRetrying, type Rename } from './moves'
 import { REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
-import { PluginSettingsUnreadable, forgetPluginData, pluginSecrets, readSettings, writeSettings } from './pluginData'
+import { PluginSettingsUnreadable, forgetPluginData, pluginSecrets, pluginStorage, readPanelBindings, readSettings, updatePanelBindings, writeSettings } from './pluginData'
+import { isPrivateLiteral, originOf, type OriginAccess, type OriginGrant } from '../../core/plugins/broker'
 import { AUDIT_APP_FILE, AUDIT_FILE, readPluginAudit } from '../../core/plugins/pluginAudit'
 
 /** `ready`: an enabled UI-only plugin (Plugin API 2, ADR-008) with nothing to start and nothing missing. */
@@ -74,6 +75,13 @@ export interface PluginManager {
    *  is a file in the plugins folder, so a Host that starts with it on starts nothing, and the CLI can set it with no
    *  Host. */
   safeMode(a: { on?: unknown }): Promise<PluginsAnswer>
+  /** PE-B part 1: what a plugin's panels were allowed: its origins, its panel secrets by name with their origins, and the
+   *  size of its stored state. Never a secret value. */
+  grants(id: unknown): Promise<PluginsAnswer>
+  /** A grant the person made answering a panel's prompt: widens an origin's access, never narrows it. */
+  grantOrigin(a: { id: unknown; origin: unknown; access: unknown; private: unknown }): Promise<PluginsAnswer>
+  /** Takes back one origin, one panel secret, or the stored state. */
+  revoke(a: { id: unknown; origin?: unknown; secret?: unknown; storage?: unknown }): Promise<PluginsAnswer>
 }
 
 /** The file whose presence is Safe Mode (Phase 4): `<profile>/plugins/safe-mode`. */
@@ -155,6 +163,26 @@ const PACKAGE_FILE_MAX = 256 * 1024 * 1024
 /** The plugin capabilities this Host serves: core/plugins/manifest.ts holds the list, which the CLI's folder check
  *  (`plugins validate`) reads too. */
 export { PLUGIN_SERVED_CAPABILITIES }
+
+/** The origins a record keeps after an install: this install's declared origins it was granted (`by: 'install'`), and
+ *  the prompt grants the record had, an origin both name taking the wider of the two. The earlier install's grants go:
+ *  this install's approval replaces them, as its permissions replace the earlier ones. */
+function installGrants(granted: readonly { origin: string; access: OriginAccess }[], before: readonly OriginGrant[], at = Date.now()): OriginGrant[] {
+  const out: OriginGrant[] = granted.map((o) => ({ origin: o.origin, access: o.access, private: isPrivateLiteral(o.origin), at, by: 'install' }))
+  for (const g of before) {
+    if (g.by !== 'prompt') continue
+    const same = out.find((o) => o.origin === g.origin)
+    if (!same) out.push(g)
+    else {
+      if (g.access === 'send') same.access = 'send'
+      if (g.private) same.private = true
+    }
+  }
+  return out
+}
+
+/** The record's `origins` field: absent when there are none, as a record from before PE-B has none. */
+const originsField = (origins: OriginGrant[]): { origins?: OriginGrant[] } => (origins.length > 0 ? { origins } : {})
 
 export function createPluginManager(d: {
   profileDir: string
@@ -376,6 +404,8 @@ export function createPluginManager(d: {
       capabilities: m?.capabilities ?? [],
       permissions: r.granted,
       requested: m?.permissions ?? [],
+      ...(r.origins !== undefined && r.origins.length > 0 ? { origins: r.origins } : {}),
+      ...(m?.network !== undefined ? { network: m.network.origins } : {}),
       installedAt: r.installedAt,
       ...(r.installId !== undefined ? { installId: r.installId } : {}),
       dir,
@@ -503,6 +533,7 @@ export function createPluginManager(d: {
       ...(m.apiVersion === '2' ? { contributes: m.contributes } : {}),
       capabilities: m.capabilities,
       permissions: m.permissions,
+      ...(m.network !== undefined ? { network: m.network.origins } : {}),
       ...(m.minAsteraVersion !== undefined ? { minAsteraVersion: m.minAsteraVersion } : {}),
       ...(m.engines !== undefined ? { engines: m.engines } : {}),
       compatible: reason === null,
@@ -518,7 +549,7 @@ export function createPluginManager(d: {
     shownAs: string,
     grant: readonly string[],
     expected: { name: string; version: string; trust?: string } | undefined
-  ): Promise<{ manifest: PluginManifest; granted: (PluginPermission | PluginUiPermission)[] }> {
+  ): Promise<{ manifest: PluginManifest; granted: (PluginPermission | PluginUiPermission)[]; origins: { origin: string; access: OriginAccess }[] }> {
     const read = await readManifest(folder)
     if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs), read.notPlugin)
     const m = read.manifest
@@ -529,7 +560,20 @@ export function createPluginManager(d: {
     if (expected?.trust !== undefined && expected.trust !== m.trust)
       throw new Refused(409, `the folder changed after it was shown: it now holds ${m.name}@${m.version} as ${trustWords(m.trust)}; run the install again`)
     const granted: (PluginPermission | PluginUiPermission)[] = []
+    // A declared origin is granted as `origin:<origin>` beside the permissions (PE-B part 1), so every install path asks
+    // for it the way it asks for them
+    const origins: { origin: string; access: OriginAccess }[] = []
+    const declared = m.network?.origins ?? []
     for (const g of grant) {
+      if (!g.startsWith('origin:')) continue
+      const want = originOf(g.slice('origin:'.length))
+      const d = declared.find((o) => o.origin === want)
+      if (!d)
+        throw new Refused(400, `${g} is not an origin the plugin declares; it declares: ${declared.length > 0 ? declared.map((o) => o.origin).join(', ') : 'none'}`)
+      if (!origins.some((o) => o.origin === d.origin)) origins.push(d)
+    }
+    for (const g of grant) {
+      if (g.startsWith('origin:')) continue
       if (!(m.permissions as string[]).includes(g))
         throw new Refused(400, `${g} is not one the plugin asks for; it asks for: ${m.permissions.length > 0 ? m.permissions.join(', ') : 'nothing'}`)
       if (!granted.includes(g as PluginPermission)) granted.push(g as PluginPermission)
@@ -540,7 +584,7 @@ export function createPluginManager(d: {
     const isFile = (rel: string): Promise<boolean> => fs.stat(path.join(folder, rel)).then((s) => s.isFile(), () => false)
     if (m.entry !== undefined && !(await isFile(m.entry))) throw new Refused(400, `the entry ${m.entry} is not a file in the plugin`)
     if (m.ui !== undefined && !(await isFile(m.ui))) throw new Refused(400, `the ui ${m.ui} is not a file in the plugin`)
-    return { manifest: m, granted }
+    return { manifest: m, granted, origins }
   }
 
   async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown }): Promise<PluginsAnswer> {
@@ -621,7 +665,7 @@ export function createPluginManager(d: {
         if (e instanceof PluginCopyRefused) throw new Refused(400, `cannot install from ${shownAs}: ${e.message}`)
         throw e
       }
-      const { manifest: m, granted } = await installable(staging, shownAs, grant, expected)
+      const { manifest: m, granted, origins } = await installable(staging, shownAs, grant, expected)
       const folder = pluginFolderName(m.id)
       const final = path.join(installed, folder)
       const previous = records.find((r) => r.id === m.id)
@@ -654,7 +698,8 @@ export function createPluginManager(d: {
         granted,
         installedAt: now(),
         installId: previous?.installId ?? hex(),
-        source
+        source,
+        ...originsField(installGrants(origins, previous?.origins ?? [], now()))
       }
       try {
         await writeRegistry(root, [...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
@@ -933,6 +978,86 @@ export function createPluginManager(d: {
     }
   }
 
+  /** What the record's panels were allowed (PE-B part 1): names and origins, never a secret's value. */
+  async function grantsBody(r: PluginRecord): Promise<Record<string, unknown>> {
+    const bindings = await readPanelBindings(d.profileDir, r.folder)
+    const names = await pluginSecrets(d.profileDir, r.folder).panel.names()
+    return {
+      id: r.id,
+      origins: r.origins ?? [],
+      secrets: names.map((name) => ({ name, origins: bindings[name]?.origins ?? [] })),
+      storageBytes: await pluginStorage(d.profileDir, r.folder).bytes()
+    }
+  }
+
+  async function grants(id: unknown): Promise<PluginsAnswer> {
+    const r = find(await readRegistry(root), idOf('plugins-grants', id))
+    return { status: 200, body: await grantsBody(r) }
+  }
+
+  async function grantOrigin(a: { id: unknown; origin: unknown; access: unknown; private: unknown }): Promise<PluginsAnswer> {
+    const want = idOf('plugins-grant-origin', a.id)
+    const origin = originOf(a.origin)
+    if (origin === null) throw new Refused(400, `plugins-grant-origin: ${String(a.origin)} is not an origin`)
+    if (a.access !== 'read' && a.access !== 'send') throw new Refused(400, 'plugins-grant-origin needs access read or send')
+    if (typeof a.private !== 'boolean') throw new Refused(400, 'plugins-grant-origin needs private: true or false')
+    const records = await readRegistry(root)
+    const r = find(records, want)
+    if (!(r.granted as string[]).includes('network.request')) throw new Refused(403, `${r.id} was not granted network.request`)
+    const before = r.origins ?? []
+    const same = before.find((g) => g.origin === origin)
+    const grant: OriginGrant = {
+      origin,
+      access: same?.access === 'send' || a.access === 'send' ? 'send' : 'read',
+      private: same?.private === true || a.private,
+      at: now(),
+      by: same?.by ?? 'prompt'
+    }
+    const unchanged = same !== undefined && same.access === grant.access && same.private === grant.private
+    const next: PluginRecord = { ...r, origins: [...before.filter((g) => g.origin !== origin), grant] }
+    if (!unchanged) await writeRegistry(root, records.map((x) => (x.id === r.id ? next : x)))
+    return { status: 200, body: { ...(await grantsBody(unchanged ? r : next)), changed: !unchanged } }
+  }
+
+  async function revoke(a: { id: unknown; origin?: unknown; secret?: unknown; storage?: unknown }): Promise<PluginsAnswer> {
+    const want = idOf('plugins-revoke', a.id)
+    const asked = [a.origin, a.secret, a.storage].filter((v) => v !== undefined)
+    if (asked.length !== 1 || (a.storage !== undefined && a.storage !== true))
+      throw new Refused(400, 'plugins-revoke takes one of origin, secret and storage')
+    const records = await readRegistry(root)
+    const r = find(records, want)
+    let changed = false
+    let now_ = r
+    if (a.origin !== undefined) {
+      const origin = originOf(a.origin) ?? String(a.origin)
+      const before = r.origins ?? []
+      const left = before.filter((g) => g.origin !== origin)
+      changed = left.length !== before.length
+      if (changed) {
+        const { origins: _gone, ...rest } = r
+        now_ = { ...rest, ...originsField(left) }
+        await writeRegistry(root, records.map((x) => (x.id === r.id ? now_ : x)))
+      }
+    } else if (a.secret !== undefined) {
+      const store = pluginSecrets(d.profileDir, r.folder).panel
+      const name = typeof a.secret === 'string' ? a.secret.toLowerCase() : ''
+      changed = (await store.names()).includes(name)
+      if (changed) {
+        await store.delete(name)
+        await updatePanelBindings(d.profileDir, r.folder, (b) => {
+          const next = { ...b }
+          delete next[name]
+          return next
+        })
+      }
+    } else {
+      const st = pluginStorage(d.profileDir, r.folder)
+      changed = (await st.keys()).length > 0
+      await st.clear()
+    }
+    return { status: 200, body: { ...(await grantsBody(now_)), changed } }
+  }
+
   /** `fn` with refusals answered as the queue answers them, without waiting in it: for network work (m4). */
   async function besideQueue<T>(fn: () => Promise<T>): Promise<T | PluginsAnswer> {
     try {
@@ -1147,6 +1272,9 @@ export function createPluginManager(d: {
 
   return {
     safeMode: (a) => serial(() => safeMode(a)),
+    grants: (id) => serial(() => grants(id)),
+    grantOrigin: (a) => serial(() => grantOrigin(a)),
+    revoke: (a) => serial(() => revoke(a)),
     // The network work (a refresh's fetch, a package's download) runs beside the queue, so the plugin list the app and
     // the panels read every few seconds does not wait on it; what reads or changes the registry runs in the queue
     // (final review m4)

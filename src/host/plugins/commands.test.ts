@@ -33,7 +33,10 @@ const fake = (): PluginManager & { calls: string[] } => {
     catalogConfigure: vi.fn(ok('catalogConfigure', { configured: true, changed: true })),
     catalogInspect: vi.fn(ok('catalogInspect')),
     catalogInstall: vi.fn(ok('catalogInstall')),
-    safeMode: vi.fn(ok('safeMode', { safeMode: true, changed: true }))
+    safeMode: vi.fn(ok('safeMode', { safeMode: true, changed: true })),
+    grants: vi.fn(ok('grants', { id: 'x', origins: [], secrets: [], storageBytes: 2 })),
+    grantOrigin: vi.fn(ok('grantOrigin', { id: 'x', origins: [] })),
+    revoke: vi.fn(ok('revoke', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true }))
   }
 }
 
@@ -44,7 +47,7 @@ const run = (o: Partial<Parameters<typeof pluginsCommand>[0]> & { cmd: string })
 }
 
 describe('pluginsCommand', () => {
-  it('names the seventeen commands', () => {
+  it('names the twenty-one commands', () => {
     expect([...PLUGIN_COMMANDS]).toEqual([
       'plugins-inspect',
       'plugins-install',
@@ -62,7 +65,11 @@ describe('pluginsCommand', () => {
       'plugins-catalog-configure',
       'plugins-catalog-inspect',
       'plugins-catalog-install',
-      'plugins-safe-mode'
+      'plugins-safe-mode',
+      'plugins-grants',
+      'plugins-revoke',
+      'plugins-grant-origin',
+      'plugins-panel'
     ])
   })
 
@@ -417,5 +424,59 @@ describe('pluginsCommand records the catalog source', () => {
       { plugin: '*', event: 'configured', by: 'cli', detail: 'catalog set back to the official one' }
     ])
     expect(JSON.stringify(recs)).not.toContain('SECRETISH')
+  })
+})
+
+// PE-B part 1: what a plugin was allowed, seen and taken back; a grant from a prompt and the panel's calls come from the app
+describe('the broker commands', () => {
+  const withBroker = (): PluginManager & { calls: string[] } => {
+    const m = fake()
+    const ok = (name: string, body: unknown) => async () => {
+      m.calls.push(name)
+      return { status: 200, body }
+    }
+    return Object.assign(m, {
+      grants: vi.fn(ok('grants', { id: 'x', origins: [], secrets: [], storageBytes: 2 })),
+      grantOrigin: vi.fn(ok('grantOrigin', { id: 'x', origins: [{ origin: 'https://a.com', access: 'read', private: false, at: 1, by: 'prompt' }] })),
+      revoke: vi.fn(ok('revoke', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true }))
+    })
+  }
+  it('plugins-grant-origin and plugins-panel are refused to the CLI', async () => {
+    for (const cmd of ['plugins-grant-origin', 'plugins-panel']) {
+      const a = await pluginsCommand({ manager: withBroker(), cmd, args: { id: 'x' }, role: 'cli', marks: { effects: 0 } })
+      expect(a.status, cmd).toBe(403)
+      expect((a.body as { error: string }).error).toBe(`${cmd} is for the app's panels only`)
+    }
+  })
+  it('plugins-revoke is refused to an agent shell', async () => {
+    const m = withBroker()
+    const a = await pluginsCommand({ manager: m, cmd: 'plugins-revoke', args: { id: 'x', origin: 'https://a.com' }, role: 'cli', agentRefusal: 'not from an agent', marks: { effects: 0 } })
+    expect(a.status).toBe(403)
+    expect(m.calls).not.toContain('revoke')
+  })
+  it('lists grants for the CLI and the app', async () => {
+    const m = withBroker()
+    const a = await pluginsCommand({ manager: m, cmd: 'plugins-grants', args: { id: 'x' }, role: 'cli', marks: { effects: 0 } })
+    expect(a.status).toBe(200)
+    expect(m.grants).toHaveBeenCalledWith('x')
+  })
+  it('a grant and a revoke are audited by name', async () => {
+    const records: PluginAuditRecord[] = []
+    const audit: PluginAudit = { record: (e) => void records.push(e), flushed: async () => {}, drain: async () => {}, drainSync: () => {} }
+    const m = withBroker()
+    await pluginsCommand({ manager: m, cmd: 'plugins-grant-origin', args: { id: 'x', origin: 'https://a.com', access: 'read', private: true }, role: 'app', marks: { effects: 0 }, audit })
+    await pluginsCommand({ manager: m, cmd: 'plugins-revoke', args: { id: 'x', origin: 'https://a.com' }, role: 'cli', marks: { effects: 0 }, audit })
+    await pluginsCommand({ manager: m, cmd: 'plugins-revoke', args: { id: 'x', secret: 'token' }, role: 'app', marks: { effects: 0 }, audit })
+    await pluginsCommand({ manager: m, cmd: 'plugins-revoke', args: { id: 'x', storage: true }, role: 'app', marks: { effects: 0 }, audit })
+    expect(records.map((r) => `${r.plugin} ${r.event} ${r.by} ${r.detail}`)).toEqual([
+      'x access-granted app https://a.com read private',
+      'x access-removed cli origin https://a.com',
+      'x access-removed app secret token',
+      'x access-removed app stored state'
+    ])
+  })
+  it('answers plugins-panel with 501 when no broker serves it', async () => {
+    const a = await pluginsCommand({ manager: withBroker(), cmd: 'plugins-panel', args: { op: 'storage' }, role: 'app', marks: { effects: 0 } })
+    expect(a.status).toBe(501)
   })
 })

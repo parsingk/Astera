@@ -15,5 +15,11 @@ export const AUDIT_EVENTS = [
   'call-refused',
   'panel-opened',
   'bridge-refused',
-  'attach-refused'
+  'attach-refused',
+  // The panel broker (PE-B part 1)
+  'access-granted',
+  'access-removed',
+  'network',
+  'network-refused',
+  'file-saved'
 ] as const

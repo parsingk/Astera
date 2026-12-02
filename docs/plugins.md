@@ -527,7 +527,10 @@ when there is one, who made the change (`app` or `cli`), the version and a detai
 - its calls to the Host: `call-refused`, with the Host's sentence, and `call` for the ones that change something:
   `jobs-create`, `jobs-run`, `runs-stop`, `runs-resume`, `tasks-add` and `questions-answer`. Reads are not recorded;
 - its panels: `panel-opened`, `bridge-refused` for a call the panel's bridge refused, and `attach-refused` for a page
-  that was not the one Astera prepared.
+  that was not the one Astera prepared;
+- what its panels were allowed and did through the broker: `access-granted` and `access-removed` for an origin or a
+  panel secret, `network` for each request answered (its method, origin, status, size and time, never its path, query
+  or body), `network-refused` for one refused, and `file-saved` for a file a panel saved.
 
 A record holds names only, never a setting value or what a call carried; a `failed` record's reason is the plugin's own
 words, with its secret settings hidden as in its log. The same refusal or exit again within 1 minute is not written

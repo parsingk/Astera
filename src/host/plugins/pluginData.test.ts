@@ -4,6 +4,12 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   PluginCursorUnreadable,
+  PluginStorageRefused,
+  panelBindingsFile,
+  pluginStorage,
+  readPanelBindings,
+  storageFile,
+  writePanelBindings,
   PluginSecretRefused,
   PluginSettingsUnreadable,
   cursorFile,
@@ -154,5 +160,72 @@ describe('pluginCursor (plugin Phase 3 N6)', () => {
     await pluginCursor(profile, 'p').write('ev_aaaaaaaaaaaa_1')
     await forgetPluginData(profile, 'p')
     expect(existsSync(cursorFile(profile, 'p'))).toBe(false)
+  })
+})
+
+// PE-B part 1: secrets a person entered for a panel, the origins each is bound to, and the panel's lasting state
+describe('a plugin’s panel data', () => {
+  it('keeps panel secrets apart from secret and setting entries', async () => {
+    const s = pluginSecrets(profile, 'http-client')
+    await s.panel.set('token', 'p-value-1234')
+    await s.secret.set('token', 's-value-1234')
+    expect(await s.panel.names()).toEqual(['token'])
+    expect(await s.secret.names()).toEqual(['token'])
+    expect(await s.setting.names()).toEqual([])
+    expect(await s.panel.get('token')).toBe('p-value-1234')
+    expect((await s.values()).sort()).toEqual(['p-value-1234', 's-value-1234'])
+  })
+  it('keeps the origins each panel secret is bound to, empty before any', async () => {
+    expect(panelBindingsFile(profile, 'http-client')).toBe(path.join(profile, 'plugins', 'panel', 'http-client.json'))
+    expect(await readPanelBindings(profile, 'http-client')).toEqual({})
+    await writePanelBindings(profile, 'http-client', { token: { origins: ['https://api.example.com'] } })
+    expect(await readPanelBindings(profile, 'http-client')).toEqual({ token: { origins: ['https://api.example.com'] } })
+  })
+  it('storage keeps values across a new store', async () => {
+    const st = pluginStorage(profile, 'http-client')
+    await st.set('history', [{ url: 'https://a.com', status: 200 }])
+    await st.set('env', { base: 'x' })
+    expect(await st.get('history')).toEqual([{ url: 'https://a.com', status: 200 }])
+    expect(await st.keys()).toEqual(['env', 'history'])
+    expect(storageFile(profile, 'http-client')).toBe(path.join(profile, 'plugins', 'storage', 'http-client.json'))
+    expect(JSON.parse(await fs.readFile(storageFile(profile, 'http-client'), 'utf8'))).toEqual({
+      version: 1,
+      values: { history: [{ url: 'https://a.com', status: 200 }], env: { base: 'x' } }
+    })
+    // Another profile path's store reads its own file: what this one wrote is on disk, not only in memory
+    await st.delete('env')
+    expect(await st.keys()).toEqual(['history'])
+    expect(await st.bytes()).toBe(Buffer.byteLength(JSON.stringify({ history: [{ url: 'https://a.com', status: 200 }] })))
+  })
+  it('storage refuses a write past 5 MiB with STORAGE_FULL', async () => {
+    const st = pluginStorage(profile, 'big')
+    await st.set('a', 'x'.repeat(4 * 1024 * 1024))
+    const e = await st.set('b', 'y'.repeat(1024 * 1024)).catch((x: unknown) => x)
+    expect(e).toBeInstanceOf(PluginStorageRefused)
+    expect((e as PluginStorageRefused).code).toBe('STORAGE_FULL')
+    expect(await st.keys()).toEqual(['a'])
+  })
+  it('storage refuses a key longer than 128 or empty', async () => {
+    const st = pluginStorage(profile, 'keys')
+    for (const key of ['', 'k'.repeat(129), 7]) {
+      const e = await st.set(key as string, 1).catch((x: unknown) => x)
+      expect((e as PluginStorageRefused).code, String(key)).toBe('BAD_KEY')
+    }
+    await st.set('k'.repeat(128), 1)
+  })
+  it('storage clears whole', async () => {
+    const st = pluginStorage(profile, 'clear')
+    await st.set('a', 1)
+    await st.clear()
+    expect(await st.keys()).toEqual([])
+    expect(await st.bytes()).toBe(2)
+  })
+  it('forgetPluginData removes the panel bindings and the storage', async () => {
+    await writePanelBindings(profile, 'gone', { token: { origins: ['https://a.com'] } })
+    await pluginStorage(profile, 'gone').set('a', 1)
+    await forgetPluginData(profile, 'gone')
+    expect(existsSync(panelBindingsFile(profile, 'gone'))).toBe(false)
+    expect(existsSync(storageFile(profile, 'gone'))).toBe(false)
+    expect(await pluginStorage(profile, 'gone').keys()).toEqual([])
   })
 })

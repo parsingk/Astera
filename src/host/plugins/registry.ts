@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { PluginPermission, PluginUiPermission } from '../../core/plugins/manifest'
+import { originOf, type OriginGrant } from '../../core/plugins/broker'
 import { moveRetrying, type Rename } from './moves'
 
 export interface PluginRecord {
@@ -28,6 +29,9 @@ export interface PluginRecord {
     | { kind: 'file'; path: string; sha256: string }
     /** Phase 4: an exact version from a signed catalog, by the artifact's address and sha256. */
     | { kind: 'catalog'; id: string; version: string; sha256: string; url: string }
+  /** The origins its panels may reach (PE-B part 1): granted with the install for an origin its manifest declares, or by
+   *  the person answering a prompt. Absent when there are none. */
+  origins?: OriginGrant[]
 }
 
 const FILE = 'plugins.json'
@@ -47,6 +51,15 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isFolderName = (v: unknown): v is string =>
   typeof v === 'string' && v !== '' && v !== '.' && v !== '..' && !/[\\/]/.test(v)
 
+const isGrant = (g: unknown): g is OriginGrant =>
+  isObject(g) &&
+  typeof g.origin === 'string' &&
+  originOf(g.origin) === g.origin &&
+  (g.access === 'read' || g.access === 'send') &&
+  typeof g.private === 'boolean' &&
+  typeof g.at === 'number' &&
+  (g.by === 'install' || g.by === 'prompt')
+
 const isRecord = (v: unknown): v is PluginRecord =>
   isObject(v) &&
   typeof v.id === 'string' &&
@@ -56,6 +69,7 @@ const isRecord = (v: unknown): v is PluginRecord =>
   Array.isArray(v.granted) &&
   v.granted.every((g) => typeof g === 'string') &&
   typeof v.installedAt === 'number' &&
+  (v.origins === undefined || (Array.isArray(v.origins) && v.origins.every(isGrant))) &&
   isObject(v.source) &&
   ((v.source.kind === 'folder' && typeof v.source.path === 'string') ||
     (v.source.kind === 'npm' && typeof v.source.spec === 'string' && typeof v.source.version === 'string') ||
