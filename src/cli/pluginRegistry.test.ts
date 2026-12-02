@@ -316,6 +316,43 @@ describe('PE-C registry tools', () => {
     expect(code(await runAt('plugins-registry-keys-sign', { path: 'keys.json', keyFile: 'keys/main.pem', keyId: 'main', previous: true }))).toBe('INVALID_ARGUMENTS')
   })
 
+  // PE-C review follow-up m10: a key list a pull request brings is checked, and the run signs only with a key it names
+  it('registry-validate --key-list checks the key list is root-signed, unexpired, and not behind the deployed one', async () => {
+    const rootA = generateCatalogKey()
+    const official = { url: 'https://o.invalid/index.json', rootEpoch: 1, rootKeys: [{ id: 'root-a', publicKey: rootA.publicKey }] }
+    const keys = keysList({ version: 2, minIndexSequence: 1 })
+    await signed('keys.json', keys, 'root-a', rootA.privateKeyPem)
+    await write('index.json', idx())
+    const check = (more: Record<string, unknown> = {}) => runAt('plugins-registry-validate', { path: 'index.json', keyList: 'keys.json', ...more }, { official })
+    expect((await check()).ok).toBe(true)
+    await signed('keys.json', keys, 'root-a', generateCatalogKey().privateKeyPem)
+    expect(message(await check())).toContain('the key list')
+    await signed('keys.json', keysList({ version: 2, minIndexSequence: 1, expires: '2026-12-01T00:00:00Z' }), 'root-a', rootA.privateKeyPem)
+    expect(message(await check())).toContain('expired')
+    await signed('deployed/keys.json', keys, 'root-a', rootA.privateKeyPem)
+    await signed('deployed/index.json', idx({ sequence: 3 }))
+    await signed('keys.json', keysList({ version: 1, minIndexSequence: 1 }), 'root-a', rootA.privateKeyPem)
+    expect(message(await check({ previous: 'deployed/index.json' }))).toContain('older than version 2')
+    await signed('keys.json', keysList({ version: 2, minIndexSequence: 2 }), 'root-a', rootA.privateKeyPem)
+    expect(message(await check({ previous: 'deployed/index.json' }))).toContain('as the one already read')
+    await signed('keys.json', keys, 'root-a', rootA.privateKeyPem)
+    expect((await check({ previous: 'deployed/index.json' })).ok).toBe(true)
+  })
+
+  it('registry-sign --key-list refuses to sign with a key the key list does not name, writing no signature', async () => {
+    const rootA = generateCatalogKey()
+    const official = { url: 'https://o.invalid/index.json', rootEpoch: 1, rootKeys: [{ id: 'root-a', publicKey: rootA.publicKey }] }
+    await signed('keys.json', keysList({ version: 1, minIndexSequence: 1 }), 'root-a', rootA.privateKeyPem)
+    await okAt('plugins-registry-keygen', { out: 'keys', keyId: 'other' })
+    await write('index.json', idx())
+    const r = await runAt('plugins-registry-sign', { path: 'index.json', keyFile: 'keys/other.pem', keyId: 'other', keyList: 'keys.json' }, { official })
+    expect(message(r)).toContain('not one this Astera trusts')
+    await expect(fs.stat(path.join(dir, 'index.json.sig'))).rejects.toThrow()
+    await write('keys/main.pem', cat.privateKeyPem)
+    expect((await runAt('plugins-registry-sign', { path: 'index.json', keyFile: 'keys/main.pem', keyId: 'main', keyList: 'keys.json' }, { official })).ok).toBe(true)
+    expect((await runAt('plugins-registry-sign', { path: 'index.json', keyFile: 'keys/main.pem', keyId: 'main', keyList: true }, { official })).ok).toBe(false)
+  })
+
   it('registry-sign --reviewed signs only the reviewed index with the three stamped fields changed', async () => {
     await okAt('plugins-registry-keygen', { out: 'keys', keyId: 'main' })
     await write('reviewed.json', idx())

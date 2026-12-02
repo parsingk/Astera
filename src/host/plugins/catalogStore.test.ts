@@ -580,8 +580,47 @@ describe('the official catalog', () => {
     expect(r.ok === false && r.problem).toContain('larger than')
   })
 
+  // PE-C review follow-up m5: an older Astera reading the catalog does not lower the stored root epoch
+  it('never lowers the stored root epoch when an older Astera reads the catalog, so the next upgrade keeps the floor', async () => {
+    await publishOfficial({ keysBy: ['root-b', rootB.privateKeyPem], index: officialIndex({ sequence: 5 }) })
+    const newer = officialStore({ rootEpoch: 2, rootKeys: [{ id: 'root-b', publicKey: rootB.publicKey }] })
+    expect(await newer.refresh()).toEqual({ ok: true })
+    expect(await officialStore().refresh()).toEqual({ ok: true })
+    await publishOfficial({ keysBy: ['root-b', rootB.privateKeyPem], index: officialIndex({ sequence: 4 }) })
+    expect(await newer.refresh()).toEqual({ ok: false, problem: older(4, 5) })
+  })
+
   it('refuses the official url as an own source', async () => {
     const store = officialStore()
     await expect(store.setSource({ url: path.join(official, 'index.json'), keys: [{ id: 'main', publicKey: key.publicKey }] })).rejects.toThrow('that is the official catalog')
+  })
+})
+
+// PE-C review follow-up m2: what reads and writes the floor runs one at a time, and a refresh whose source changed while
+// its index was on the way is dropped, so a source cleared meanwhile does not come back with a floor
+describe('the catalog store, one change at a time', () => {
+  it('drops a refresh whose source was cleared while its index was being read, leaving no floor behind', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const text = indexText({ sequence: 3 })
+    const sig = signIndex(Buffer.from(text), 'main', key.privateKeyPem)
+    const slow = (async (input: string | URL | Request) => {
+      if (String(input).endsWith('.sig')) return new Response(sig, { status: 200 })
+      await gate
+      return new Response(text, { status: 200 })
+    }) as typeof fetch
+    const url = 'https://own.invalid/index.json'
+    const store = createCatalogStore({ root, now: () => 0, fetch: slow, official: { url: 'https://o.invalid/index.json', rootEpoch: 1, rootKeys: [{ id: 'r', publicKey: key.publicKey }] } })
+    await store.setSource({ url, keys: [{ id: 'main', publicKey: key.publicKey }] })
+    const pending = store.refresh()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await store.clearSource()).toEqual({ changed: true })
+    release()
+    const r = await pending
+    expect(r.ok).toBe(false)
+    const floors = JSON.parse(await fs.readFile(path.join(root, 'catalog-floor.json'), 'utf8').catch(() => '{}')) as Record<string, unknown>
+    expect(Object.keys(floors)).not.toContain(url)
   })
 })

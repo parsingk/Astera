@@ -50,7 +50,7 @@ jobs:
           previous=()
           if [ "$FOUND" = true ]; then previous=(--previous deployed/index.json --same-stamp); fi
           set +e
-          node tooling/out/main/cli.js --human plugins registry-validate --path registry/index.json --official --fetch-artifacts "${previous[@]}" > result.txt 2>&1
+          node tooling/out/main/cli.js --human plugins registry-validate --path registry/index.json --key-list registry/keys.json --official --fetch-artifacts "${previous[@]}" > result.txt 2>&1
           status=$?
           set -e
           cat result.txt

@@ -364,7 +364,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'previous', value: '<index.json>', about: 'the deployed signed index, its .sig beside it, and keys.json with its .sig unless --key is given' },
       { name: 'key', value: '<id=publicKey>', about: 'the keys the previous index is signed with, for a catalog signed without a key list' },
       { name: 'same-stamp', about: 'with --previous: sequence, generatedAt and expires must be the previous index\'s (a pull request)' },
-      { name: 'fetch-artifacts', about: 'download https packages and check them as packages beside the index are checked' }
+      { name: 'fetch-artifacts', about: 'download https packages and check them as packages beside the index are checked' },
+      { name: 'key-list', value: '<keys.json>', about: 'the key list to be deployed: root-signed, unexpired, and not behind the one beside --previous' }
     ]
   },
   'plugins-registry-sign': {
@@ -379,7 +380,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'official', about: 'as registry-validate --official' },
       { name: 'previous', value: '<index.json>', about: 'as registry-validate --previous' },
       { name: 'key', value: '<id=publicKey>', about: 'as registry-validate --key' },
-      { name: 'fetch-artifacts', about: 'as registry-validate --fetch-artifacts' }
+      { name: 'fetch-artifacts', about: 'as registry-validate --fetch-artifacts' },
+      { name: 'key-list', value: '<keys.json>', about: 'as registry-validate --key-list, and refuse to sign with a key it does not name' }
     ]
   },
   'plugins-registry-keygen': {

@@ -32,6 +32,7 @@ describe('the registry template’s workflows (PE-T23)', () => {
     expect(runs(w)).toMatch(/registry-validate[^\n]*--official/)
     expect(runs(w)).toContain('--previous')
     expect(runs(w)).toContain('--same-stamp')
+    expect(runs(w)).toMatch(/registry-validate[^\n]*--key-list registry\/keys\.json/)
   })
 
   it('signs only when started by hand on main, in the catalog-signing environment, with the catalog key its only secret', () => {
@@ -45,6 +46,7 @@ describe('the registry template’s workflows (PE-T23)', () => {
     expect([...new Set(text(`${REGISTRY}sign.yml`).match(/secrets\.[A-Za-z_]+/g))]).toEqual(['secrets.CATALOG_SIGNING_KEY'])
     expect(runs(w)).toContain('registry-stamp')
     expect(runs(w)).toMatch(/registry-sign[^\n]*--reviewed/)
+    expect(runs(w)).toMatch(/registry-sign[^\n]*--key-list keys\.json/)
     expect(Object.values(w.jobs).some((j) => j.uses === './.github/workflows/pages.yml')).toBe(true)
   })
 

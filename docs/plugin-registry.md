@@ -165,10 +165,11 @@ is trusted for its sha256 in a signed index, never for where it was downloaded f
   `--key` for a catalog signed directly), requires `sequence` to grow, and lists for a maintainer every new plugin or
   publisher, publisher, trust level or `official` change, and permission a version asks for beyond the previous index.
   `--same-stamp` instead requires `sequence`, `generatedAt` and `expires` to be unchanged, as a pull request leaves
-  them.
+  them. `--key-list <keys.json>` checks the key list that will be deployed: signed by a root key, readable, unexpired,
+  and, beside `--previous`, not behind the deployed one (a rotation brings a higher `version`).
 - `astera plugins registry-sign --path index.json --key-file <pem> --key-id <id> [--reviewed <index.json>]` writes
   `index.json.sig` after validating with the same flags. `--reviewed` refuses unless the index is that one with only the
-  three stamped fields changed. Sign last: any byte changed after signing makes Astera refuse the index.
+  three stamped fields changed; with `--key-list` it refuses to sign with a key the key list does not name. Sign last: any byte changed after signing makes Astera refuse the index.
 - People set a catalog of their own with its public keys: `astera plugins catalog-configure --url <index>
   --key main=<publicKey>`. Its keys sign the index directly; it needs no keys.json.
 
@@ -203,7 +204,8 @@ person's rights. Packages are installed without running any install script.
 
 - **Validation** (`validate.yml`) runs on every pull request with read-only permissions and no secret. It builds the
   Astera tooling from a commit of parsingk/astera pinned in the workflow, never from the pull request, fetches the
-  deployed signed index, and runs `registry-validate --official --previous … --same-stamp --fetch-artifacts`. The items
+  deployed signed index, and runs `registry-validate --key-list keys.json --official --previous … --same-stamp
+  --fetch-artifacts`, so a key list a pull request brings must be root-signed and not behind the deployed one. The items
   for review go to the job summary. No code from a submitted package runs.
 - **Signing** (`sign.yml`) is started by hand by the maintainer on main and runs in the `catalog-signing` environment,
   whose required reviewer is the maintainer. It checks out the merged commit, stamps `sequence`, `generatedAt` and

@@ -18,7 +18,7 @@ import { CATALOG_CATEGORIES, CATALOG_EXPIRES_CEILING_DAYS, entryMismatch, genera
 import { parseKeyList } from '../core/plugins/keyList'
 import { parseManifest } from '../core/plugins/manifest'
 import { parseStrictJson } from '../core/plugins/strictJson'
-import { generateCatalogKey, isEd25519PublicKey, signIndex, verifyIndex, type CatalogKey } from '../host/plugins/catalogVerify'
+import { acceptKeyList, generateCatalogKey, isEd25519PublicKey, signIndex, verifyIndex, type CatalogKey } from '../host/plugins/catalogVerify'
 import { createFetcher } from '../host/plugins/fetchBytes'
 import { PackageRefused, extractPackage } from '../host/plugins/tarball'
 import { OFFICIAL_CATALOG, keysUrl, type OfficialCatalog } from '../host/plugins/trustRoot'
@@ -181,6 +181,38 @@ function reviewItems(prev: Catalog, next: Catalog): string[] {
   return out
 }
 
+/** Why the key list `--key-list` names may not be deployed, or null (PE-C review follow-up m10): it must be signed by a
+ *  root key Astera trusts, readable, unexpired, with Ed25519 catalog keys, and, beside a `--previous` index, not behind
+ *  the deployed list (a lower version, or the same version with other bytes). A rotation brings a higher version. */
+async function keyListProblem(a: Ctx): Promise<string | null> {
+  const name = String(a.args.keyList)
+  const file = path.resolve(a.cwd, name)
+  const bytes = await fs.readFile(file).catch(() => null)
+  const sig = await fs.readFile(`${file}.sig`, 'utf8').catch(() => null)
+  if (bytes === null || sig === null) return `the key list ${name} or its signature (${name}.sig) cannot be read`
+  const verified = verifyIndex(bytes, sig, a.official.rootKeys, 'the key list')
+  if (!verified.ok) return `the key list: ${verified.problem}`
+  const parsed = parseKeyList(bytes.toString('utf8'))
+  if (!parsed.ok) return `the key list cannot be read: ${parsed.problems.join('; ')}`
+  const notKeys = parsed.list.catalogKeys.filter((k) => !isEd25519PublicKey(k.publicKey)).map((k) => k.id)
+  if (notKeys.length > 0) return `the key list: ${notKeys.join(', ')} ${notKeys.length === 1 ? 'is' : 'are'} not an Ed25519 public key`
+  if (parsed.list.expires <= a.now()) return 'the key list has expired: sign a renewed one with a root key'
+  if (typeof a.args.previous === 'string') {
+    const deployedFile = keysUrl(path.resolve(a.cwd, a.args.previous))
+    const deployed = await fs.readFile(deployedFile).catch(() => null)
+    const before = deployed === null ? null : parseKeyList(deployed.toString('utf8'))
+    if (deployed !== null && before !== null && before.ok) {
+      const accepted = acceptKeyList(
+        { rootEpoch: a.official.rootEpoch, keysVersion: before.list.version, keysSha256: createHash('sha256').update(deployed).digest('hex') },
+        a.official.rootEpoch,
+        { version: parsed.list.version, sha256: createHash('sha256').update(bytes).digest('hex') }
+      )
+      if (!accepted.ok) return accepted.problem
+    }
+  }
+  return null
+}
+
 async function validate(a: Ctx): Promise<Outcome> {
   if (typeof a.args.path !== 'string' || a.args.path === '') return invalid('plugins registry-validate needs --path <index.json>')
   const file = path.resolve(a.cwd, a.args.path)
@@ -200,6 +232,10 @@ async function validate(a: Ctx): Promise<Outcome> {
   if (a.args.official === true) {
     problems.push(...officialProblems(parsed.catalog, a.now()))
     for (const e of parsed.catalog.plugins) if (e.license === undefined) problems.push(`${e.id}: a plugin in the official catalog needs a license`)
+  }
+  if (a.args.keyList !== undefined) {
+    const problem = await keyListProblem(a)
+    if (problem !== null) problems.push(problem)
   }
   if (a.args.previous !== undefined) {
     const prev = await previousIndex(a)
@@ -299,6 +335,7 @@ async function signFile(a: Ctx): Promise<Outcome> {
     return invalid('plugins registry-sign needs --path <index.json>, --key-file <pem> and --key-id <id>')
   // A gate given with no file must stop the run, not be skipped (final review m6)
   if (reviewed !== undefined && typeof reviewed !== 'string') return invalid('--reviewed needs the reviewed index.json')
+  if (a.args.keyList !== undefined && typeof a.args.keyList !== 'string') return invalid('--key-list needs the keys.json that will be deployed')
   const file = path.resolve(a.cwd, index)
   // The signing run signs the reviewed content and nothing else it did not set itself (PE-C)
   if (typeof reviewed === 'string') {
@@ -311,8 +348,16 @@ async function signFile(a: Ctx): Promise<Outcome> {
   if (!checked.ok) return failed(`${index} does not validate, so it was not signed: ${checked.error.message}`, checked.error.details)
   const bytes = await fs.readFile(file)
   const pem = await fs.readFile(path.resolve(a.cwd, keyFile), 'utf8')
+  const signed = signIndex(bytes, keyId, pem)
+  // An index signed by a key the deployed key list does not name would be refused by every Astera the moment it is
+  // deployed: it is not written (PE-C review follow-up m10)
+  if (typeof a.args.keyList === 'string') {
+    const list = parseKeyList(await fs.readFile(path.resolve(a.cwd, a.args.keyList), 'utf8'))
+    const trusted = list.ok ? verifyIndex(bytes, signed, list.list.catalogKeys) : { ok: false as const, problem: 'the key list cannot be read' }
+    if (!trusted.ok) return failed(`${index} was not signed: ${trusted.problem}`)
+  }
   const signature = `${file}.sig`
-  await fs.writeFile(signature, signIndex(bytes, keyId, pem))
+  await fs.writeFile(signature, signed)
   return { ok: true, body: { signature, keyId, sha256: createHash('sha256').update(bytes).digest('hex') } }
 }
 

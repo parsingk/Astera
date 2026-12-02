@@ -16,7 +16,8 @@ parsingk/astera is set in both.
 - `keys.json`: the catalog keys that may sign `index.json`, signed by a root key into `keys.json.sig` with
   `astera plugins registry-keys-sign`. Astera checks it with the root public keys compiled into the app.
 - `.github/workflows/validate.yml`: checks every pull request against the deployed signed index with
-  `astera plugins registry-validate --official --previous … --same-stamp`, read-only and with no secret.
+  `astera plugins registry-validate --key-list keys.json --official --previous … --same-stamp`, read-only and with no
+  secret. A key list a pull request brings must be root-signed and not behind the deployed one.
 - `.github/workflows/sign.yml`: started by hand on main, in the `catalog-signing` environment whose only secret is
   `CATALOG_SIGNING_KEY` (and whose variable `CATALOG_KEY_ID` names it). It stamps, checks the result against the
   reviewed commit, signs, commits and deploys.

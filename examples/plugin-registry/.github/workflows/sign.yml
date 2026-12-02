@@ -72,7 +72,7 @@ jobs:
           previous=()
           if [ "$FOUND" = true ]; then previous=(--previous ../deployed/index.json); fi
           status=0
-          node ../tooling/out/main/cli.js --human plugins registry-sign --path index.json --key-file "$RUNNER_TEMP/catalog.pem" --key-id "$CATALOG_KEY_ID" --reviewed "$RUNNER_TEMP/reviewed.json" --official --fetch-artifacts "${previous[@]}" || status=$?
+          node ../tooling/out/main/cli.js --human plugins registry-sign --path index.json --key-file "$RUNNER_TEMP/catalog.pem" --key-id "$CATALOG_KEY_ID" --reviewed "$RUNNER_TEMP/reviewed.json" --key-list keys.json --official --fetch-artifacts "${previous[@]}" || status=$?
           rm -f "$RUNNER_TEMP/catalog.pem"
           exit $status
       - name: Commit the signed index
