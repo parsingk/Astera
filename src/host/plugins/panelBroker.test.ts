@@ -283,3 +283,41 @@ describe('the Host relaying a panel to its Host code', () => {
     expect(body(threw)).toMatchObject({ code: 'PLUGIN_FAILED', error: 'onPanelMessage threw: boom' })
   })
 })
+
+// Final review: refusals counted as refusals, Safe Mode, and a burst of the same request as one audit line and a count
+describe('the Host broker after the final review', () => {
+  it('counts a net-check that refuses as refused', async () => {
+    await writeRegistry(pluginsRoot(profile), [record()])
+    const calls: string[] = []
+    const broker = createPanelBroker({
+      profileDir: profile,
+      records: async () => [record()],
+      net: { ...fakeNet(), check: async () => ({ ok: false as const, code: 'BLOCKED_ADDRESS' as const, message: 'no' }) },
+      calls: { count: (plugin, method, ok) => void calls.push(`${plugin} ${method} ${ok ? 'ok' : 'refused'}`) }
+    })
+    await broker.command({ op: 'net-check', plugin: 'http-client', request: { method: 'GET', url: 'http://169.254.169.254/' } })
+    expect(calls).toEqual(['http-client panel:net-check refused'])
+  })
+
+  it('answers no panel call while Safe Mode is on', async () => {
+    const { broker } = await setUp()
+    await fs.writeFile(path.join(pluginsRoot(profile), 'safe-mode'), '')
+    const r = await broker.command({ op: 'storage', plugin: 'http-client', action: 'keys' })
+    expect(r.status).toBe(409)
+    expect(body(r).code).toBe('SAFE_MODE')
+  })
+
+  it('records a burst of the same request under one key', async () => {
+    await writeRegistry(pluginsRoot(profile), [record()])
+    const recs: [PluginAuditRecord, string | undefined][] = []
+    const broker = createPanelBroker({
+      profileDir: profile,
+      records: async () => [record()],
+      net: fakeNet(),
+      audit: { record: (e, k) => void recs.push([e, k]), flushed: async () => {}, drain: async () => {}, drainSync: () => {} }
+    })
+    await broker.command({ op: 'net', plugin: 'http-client', key: 'a', request: { method: 'GET', url: `${API}/x` } })
+    await broker.command({ op: 'net', plugin: 'http-client', key: 'b', request: { method: 'GET', url: `${API}/y` } })
+    expect(recs.map(([, k]) => k)).toEqual([`http-client network GET ${API} 200`, `http-client network GET ${API} 200`])
+  })
+})

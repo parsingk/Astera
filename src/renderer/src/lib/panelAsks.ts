@@ -21,11 +21,12 @@ export function originConfirm(ask: Extract<PanelAsk, { kind: 'origin' }>, t: T):
     choices: [{ id: 'send', label: t('plugins.ask.origin.allowSend'), defaultChecked: ask.need === 'send' }],
     confirmLabel: t('plugins.ask.origin.allow'),
     cancelLabel: t('plugins.ask.origin.refuse'),
-    focusCancel: true
+    focusNone: true
   }
 }
 
-export const originAnswer = (a: ConfirmAnswer): PanelAnswer => ({ origin: !a.ok ? 'refuse' : a.checked.includes('send') ? 'send' : 'read' })
+/** Allow (with sending when checked), a click on Refuse, or closed with no answer (Escape, outside it), which is not held. */
+export const originAnswer = (a: ConfirmAnswer): PanelAnswer => ({ origin: a.ok ? (a.checked.includes('send') ? 'send' : 'read') : a.dismissed ? 'later' : 'refuse' })
 
 /** A secret the panel asks for: a password field, and the origins it may go to, each checked. */
 export function secretConfirm(ask: Extract<PanelAsk, { kind: 'secret' }>, t: T): ConfirmRequest {
@@ -35,7 +36,7 @@ export function secretConfirm(ask: Extract<PanelAsk, { kind: 'secret' }>, t: T):
     input: { label: t('plugins.ask.secret.input', { name: ask.name }), maxLength: 64 * 1024, secret: true },
     choices: ask.origins.map((o) => ({ id: o, label: o, defaultChecked: true, group: t('plugins.ask.secret.origins') })),
     confirmLabel: t('plugins.ask.secret.save'),
-    focusCancel: true
+    focusNone: true
   }
 }
 

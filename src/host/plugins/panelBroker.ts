@@ -9,6 +9,7 @@ import { PluginSecretRefused, PluginStorageRefused, pluginSecrets, pluginStorage
 import { PanelNetRefused, type createPanelNet } from './panelNet'
 import { PluginRequestFailed, type PluginRuntime } from './runtime'
 import path from 'node:path'
+import { promises as fs } from 'node:fs'
 import { pluginsRoot } from './registry'
 import { readPackage } from './packageFile'
 import { parseManifest } from '../../core/plugins/manifest'
@@ -107,7 +108,7 @@ export function createPanelBroker(d: {
     const grants = r.origins ?? []
     switch (op) {
       case 'net-check':
-        return { status: 200, body: await d.net.check({ grants, url: String(args.url), method: String(args.method) }) }
+        return { status: 200, body: await d.net.check({ grants, req: args.request as Parameters<Net['request']>[0]['req'] }) }
       case 'net': {
         const key = str(args.key)
         if (key === undefined) return no('BAD_REQUEST', 'plugins-panel net needs a key')
@@ -117,11 +118,16 @@ export function createPanelBroker(d: {
           const result = await d.net.request({ plugin: r.id, key, grants, secrets, redact, req })
           const bytes = Buffer.byteLength(result.body, result.bodyEncoding === 'base64' ? 'base64' : 'utf8')
           const method = typeof req?.method === 'string' ? req.method : '?'
-          d.audit?.record({
-            plugin: r.id,
-            event: 'network',
-            detail: `${method} ${originOfUrl(req?.url)} ${result.status} ${bytes}B ${result.ms}ms${result.redirectedTo !== undefined ? ` stopped at a redirect to ${result.redirectedTo}` : ''}`
-          })
+          // The same request again within a minute is one line and a count, so one plugin cannot rotate the others' records
+          // out of the shared audit (final review m14)
+          d.audit?.record(
+            {
+              plugin: r.id,
+              event: 'network',
+              detail: `${method} ${originOfUrl(req?.url)} ${result.status} ${bytes}B ${result.ms}ms${result.redirectedTo !== undefined ? ` stopped at a redirect to ${result.redirectedTo}` : ''}`
+            },
+            `${r.id} network ${method} ${originOfUrl(req?.url)} ${result.status}`
+          )
           return { status: 200, body: result as unknown as Record<string, unknown> }
         } catch (e) {
           if (!(e instanceof PanelNetRefused)) throw e
@@ -238,8 +244,12 @@ export function createPanelBroker(d: {
       if (!r) a = no('NOT_INSTALLED', `no plugin ${plugin} is installed`)
       else if (!r.enabled) a = no('PLUGIN_OFF', `${plugin} is turned off`)
       else if (NETWORK_OPS.has(op) && !(r.granted as string[]).includes('network.request')) a = no('NO_PERMISSION', `${plugin} was not granted network.request`)
+      // Safe Mode: nothing of a plugin runs or draws, its panels' calls included, whoever turned it on (final review m10)
+      else if (await fs.stat(path.join(pluginsRoot(d.profileDir), 'safe-mode')).then(() => true, () => false)) a = no('SAFE_MODE', 'Safe Mode is on: no plugin runs', 409)
       else a = await answer(op, r, args)
-      d.calls?.count(plugin, `panel:${op}`, a.status === 200)
+      // A check that says the request may not go is a refusal too (final review I3)
+      const refusedCheck = op === 'net-check' && (a.body as { ok?: unknown } | undefined)?.ok === false
+      d.calls?.count(plugin, `panel:${op}`, a.status === 200 && !refusedCheck)
       return a
     },
     cancelAll(plugin) {

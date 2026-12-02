@@ -887,9 +887,12 @@ those, and new files the person names). The manifest may add:
 | `host.onMessage(listener)` | Host code | no |
 
 - **Network.** The first request to an origin the plugin may not reach yet asks the person: allow reading (GET and
-  HEAD), allow sending too, or refuse. The answer is kept for the plugin; a refusal holds until Astera starts again. The
-  Host resolves the address itself and connects to the address it checked. Link-local and cloud metadata addresses are
-  never reached, and this computer or the local network only when the person allowed that origin as such. Redirects are
+  HEAD), allow sending too, or refuse. Nothing about that origin is looked up before the person allows it. An allowed
+  answer is kept for the plugin; a click on Refuse holds until Astera starts again, and a prompt closed without an
+  answer asks again next time. A plugin has one prompt or picker open at a time: another call needing one meanwhile is
+  refused `BUSY`. The Host resolves the address itself and connects to the address it checked. Link-local and cloud
+  metadata addresses are never reached; a name that turns out to be this computer or the local network is asked about
+  again, and reached only once allowed as such. Redirects are
   followed by Astera, at most 5, each to an origin the plugin holds; one that leaves them stops with `redirectedTo`. TLS
   is always verified. There are no cookies of Astera's own: a `Cookie` or `Authorization` header the panel sets is sent
   as it is. A request body is text, at most 10 MiB; a response past 20 MiB is cut off with `truncated`; a request waits
@@ -898,7 +901,8 @@ those, and new files the person names). The manifest may add:
 - **Secrets.** `secrets.request` shows a prompt with a password field and the origins the secret may go to, each one the
   plugin already holds. A request names it as `{{secret:<name>}}` in a header value, a query value or the body; Astera
   puts the value in just before sending, and only to an origin it was bound to, and never follows a redirect to another
-  origin while carrying one. The panel never reads a value: every secret of the plugin is replaced with `[redacted]` in
+  origin while carrying one. Such a request sets no `Range`, `If-Range` or `Accept-Charset` header and asks for its
+  answer unencoded; a compressed answer is unpacked before the secret is looked for. The panel never reads a value: every secret of the plugin is replaced with `[redacted]` in
   what comes back.
 - **Files.** A file comes as a handle, never a path, for a file in the project the panel was opened in. `files.read`
   answers UTF-8 text, at most 5 MiB, and its `revision`. `files.save` needs the revision the panel last read or saved

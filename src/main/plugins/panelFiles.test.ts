@@ -187,3 +187,60 @@ describe('a panel’s files, by handle', () => {
     expect(await code(f.read(guest(), 'h1'))).toBe('BAD_HANDLE')
   })
 })
+
+// Final review: the editor is told the path as the person picked it, a failed write says no path, and an editor that
+// does not answer refuses the save
+describe('a panel’s files after the final review', () => {
+  it('tells the editor the path as picked, not as resolved through a link', async (ctx) => {
+    const real = path.join(dir, 'real project')
+    await fs.mkdir(real)
+    await fs.writeFile(path.join(real, 'a.mmd'), 'x')
+    const linked = path.join(dir, 'linked')
+    try {
+      await fs.symlink(real, linked, 'junction')
+    } catch {
+      ctx.skip()
+    }
+    const asks: PanelAsk[] = []
+    const f = createPanelFiles({
+      assertAllowedPath: async () => linked,
+      write: (root, file, text) => writeWithinRoot(root, file, text),
+      ask: async (a) => {
+        asks.push(a)
+        return a.kind === 'pick' ? { path: path.join(linked, 'a.mmd') } : { editor: 'dirty' }
+      },
+      token: () => 'h'
+    })
+    const g = { id: 1, pluginName: 'M', panelTitle: 'E', root: linked }
+    const h = await f.pick(g, {})
+    const { revision } = await f.read(g, h!.handle)
+    expect(await code(f.save(g, h!.handle, 'y', { revision }))).toBe('UNSAVED_IN_EDITOR')
+    expect(asks[1]).toEqual({ kind: 'editorSave', path: path.join(linked, 'a.mmd'), text: 'y' })
+  })
+
+  it('a write that fails says SAVE_FAILED and no path', async () => {
+    const f = createPanelFiles({
+      assertAllowedPath: async () => project,
+      write: async () => {
+        throw new Error('WRITE_OUTSIDE_ROOT: C:\\Users\\someone\\secret\\x.mmd')
+      },
+      ask: async (a) => (a.kind === 'pick' ? { path: path.join(project, 'docs', 'flow.mmd') } : { editor: 'absent' }),
+      token: () => 'h'
+    })
+    const h = await f.pick(guest(), {})
+    const { revision } = await f.read(guest(), h!.handle)
+    const e = await f.save(guest(), h!.handle, 'y', { revision }).catch((x: unknown) => x as Error)
+    expect((e as Error).message).toMatch(/^SAVE_FAILED: /)
+    expect((e as Error).message).not.toContain('someone')
+  })
+
+  it('an editor that does not answer refuses the save; with no window the file is written', async () => {
+    let answer: unknown = null
+    const { f } = files((a) => (a.kind === 'pick' ? { path: path.join(project, 'docs', 'flow.mmd') } : (answer as never)))
+    const h = await f.pick(guest(), {})
+    const { revision } = await f.read(guest(), h!.handle)
+    expect(await code(f.save(guest(), h!.handle, 'y', { revision }))).toBe('SAVE_FAILED')
+    answer = { noWindow: true }
+    expect(await f.save(guest(), h!.handle, 'y', { revision })).toEqual({ revision: sha('y') })
+  })
+})

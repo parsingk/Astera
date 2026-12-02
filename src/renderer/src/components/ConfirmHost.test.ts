@@ -148,3 +148,27 @@ describe('ConfirmHost and the focus', () => {
     )
   })
 })
+
+// PE-B part 1 final review: a plugin panel's prompt tells a click on its Cancel from a prompt closed with Escape or a
+// click outside it, and holds no button in the focus, so a stray Enter answers nothing
+describe('a prompt closed without an answer', () => {
+  it('settles as dismissed from Escape and the backdrop, as refused from the Cancel button', async () => {
+    const { confirmModalWithChoices, settle } = await import('../lib/confirm')
+    const a = confirmModalWithChoices({ title: 't', body: 'b' })
+    settle(false, [], undefined, true)
+    expect(await a).toEqual({ ok: false, checked: [], dismissed: true })
+    const b = confirmModalWithChoices({ title: 't', body: 'b' })
+    settle(false)
+    expect(await b).toEqual({ ok: false, checked: [] })
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ConfirmHost.tsx'), 'utf8')
+    expect(src).toContain('backdropProps(() => settle(false, [], undefined, true))')
+    expect(src).toMatch(/if \(e\.key !== 'Escape'\) return[\s\S]{0,200}settle\(false, \[\], undefined, true\)/)
+  })
+
+  it('autofocuses no button of a prompt that holds none', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, { pending: { title: 'T', body: 'B', focusNone: true, resolve: () => {} }, checked: [], onChecked: () => {} })
+    )
+    expect(html).not.toMatch(/<button[^>]*autofocus/i)
+  })
+})

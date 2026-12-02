@@ -27,14 +27,46 @@ describe('asking the person for a panel', () => {
 
   it('times out to null and tells the window the ask is gone', async () => {
     const gone: string[] = []
-    const a = createPanelAsker({ send: () => true, token: () => 'x', timeoutMs: 20, gone: (id) => void gone.push(id) })
+    const a = createPanelAsker({ send: () => true, token: () => 'x', queueMs: 20, gone: (id) => void gone.push(id) })
     expect(await a.ask(ORIGIN)).toBeNull()
     expect(gone).toEqual(['x'])
   })
 
-  it('answers null when no window takes it', async () => {
+  it('answers noWindow when no window takes it', async () => {
     const a = createPanelAsker({ send: () => false, token: () => 'x' })
-    expect(await a.ask(ORIGIN)).toBeNull()
+    expect(await a.ask(ORIGIN)).toEqual({ noWindow: true })
+  })
+
+  it('lets an ask wait in the window’s queue, and times it out only once it is shown', async () => {
+    const gone: string[] = []
+    const a = createPanelAsker({ send: () => true, token: () => 'q', queueMs: 400, timeoutMs: 40, gone: (id) => void gone.push(id) })
+    let settled = false
+    const p = a.ask(ORIGIN).then((v) => {
+      settled = true
+      return v
+    })
+    await new Promise((r) => setTimeout(r, 100))
+    expect(settled).toBe(false)
+    a.shown('q')
+    expect(await p).toBeNull()
+    expect(gone).toEqual(['q'])
+  })
+
+  it('ends an ask whose panel went, and takes it off the screen', async () => {
+    const gone: string[] = []
+    const a = createPanelAsker({ send: () => true, token: () => 's', gone: (id) => void gone.push(id) })
+    const ctl = new AbortController()
+    const p = a.ask(ORIGIN, { signal: ctl.signal })
+    ctl.abort()
+    expect(await p).toBeNull()
+    expect(gone).toEqual(['s'])
+  })
+
+  it('reads a dismissed origin prompt as no answer, not a refusal', async () => {
+    const a = createPanelAsker({ send: () => true, token: () => 'd' })
+    const p = a.ask(ORIGIN)
+    a.answer('d', { origin: 'later' })
+    expect(await p).toEqual({ origin: 'later' })
   })
 
   it('drops a malformed answer', async () => {

@@ -275,7 +275,13 @@ export function pluginStorage(profileDir: string, folder: string): PluginStorage
   }
   const size = (v: Record<string, unknown>): number => Buffer.byteLength(JSON.stringify(v))
   store = {
-    get: (key) => inOrder(file, async () => (await load())[keyOf(key)]),
+    // Its own keys only: `constructor` and `__proto__` are not values a panel stored
+    get: (key) =>
+      inOrder(file, async () => {
+        const k = keyOf(key)
+        const now = await load()
+        return Object.hasOwn(now, k) ? now[k] : undefined
+      }),
     set: (key, value) =>
       inOrder(file, async () => {
         const k = keyOf(key)

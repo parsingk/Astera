@@ -22,3 +22,10 @@ export function applyPanelEdit(o: {
   const base = o.cached?.state ?? o.build()
   return { kind: 'cached', state: base.update({ changes: { from: 0, to: base.doc.length, insert: o.text }, userEvent: 'input.plugin' }).state }
 }
+
+/** What a panel's save meets in a tab (final review m13): none, or a tab still loading or read only (too large, binary),
+ *  which edits nothing, so the file is main's to write; a tab with unsaved changes; or a clean one, which takes it. */
+export function tabForSave(buf: { loading: boolean; readOnly: boolean; content: string; savedContent: string } | undefined): 'absent' | 'dirty' | 'clean' {
+  if (!buf || buf.loading || buf.readOnly) return 'absent'
+  return buf.content !== buf.savedContent ? 'dirty' : 'clean'
+}

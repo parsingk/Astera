@@ -597,7 +597,7 @@ export const es: Catalog = {
   'plugins.ask.origin.network': 'Esta dirección está en tu red local.',
   'plugins.ask.origin.read': 'El panel quiere leer de ella (GET, HEAD).',
   'plugins.ask.origin.send': 'El panel quiere enviarle datos (POST, PUT, DELETE y similares).',
-  'plugins.ask.origin.remember': 'Tu respuesta queda guardada para este plugin. Puedes retirarla en Ajustes › Plugins › Acceso.',
+  'plugins.ask.origin.remember': 'Lo que permitas queda guardado para este plugin y puedes retirarlo en Ajustes › Plugins › Acceso. Si rechazas, no se vuelve a preguntar hasta que Astera se reinicie.',
   'plugins.ask.origin.allowSend': 'Permitir también enviar (POST, PUT, DELETE y similares)',
   'plugins.ask.origin.allow': 'Permitir',
   'plugins.ask.origin.refuse': 'Rechazar',

@@ -173,9 +173,12 @@ function installGrants(granted: readonly { origin: string; access: OriginAccess 
     if (g.by !== 'prompt') continue
     const same = out.find((o) => o.origin === g.origin)
     if (!same) out.push(g)
-    else {
-      if (g.access === 'send') same.access = 'send'
-      if (g.private) same.private = true
+    else if ((g.access === 'send' && same.access !== 'send') || (g.private && !same.private)) {
+      // The person's prompt allowed more than the install: the grant stays theirs, so the next update keeps it too
+      same.access = g.access === 'send' ? 'send' : same.access
+      same.private = same.private || g.private
+      same.by = 'prompt'
+      same.at = g.at
     }
   }
   return out
@@ -1011,7 +1014,8 @@ export function createPluginManager(d: {
       access: same?.access === 'send' || a.access === 'send' ? 'send' : 'read',
       private: same?.private === true || a.private,
       at: now(),
-      by: same?.by ?? 'prompt'
+      // A prompt that widens an install grant makes it the person's: an update recomputing install grants keeps it
+      by: 'prompt'
     }
     const unchanged = same !== undefined && same.access === grant.access && same.private === grant.private
     const next: PluginRecord = { ...r, origins: [...before.filter((g) => g.origin !== origin), grant] }

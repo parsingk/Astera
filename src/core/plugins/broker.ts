@@ -153,6 +153,13 @@ export function addressClass(ip: string): AddressClass | null {
   if (w.slice(0, 5).every((x) => x === 0) && w[5] === 0xffff) return classV4([w[6] >> 8, w[6] & 0xff, w[7] >> 8, w[7] & 0xff])
   if (w.every((x) => x === 0)) return 'blocked'
   if (w.slice(0, 7).every((x) => x === 0) && w[7] === 1) return 'loopback'
+  // An IPv4 address carried inside: IPv4-compatible (::a.b.c.d), SIIT (::ffff:0:a.b.c.d), NAT64 (64:ff9b::/96) and 6to4
+  // (2002::/16) reach that IPv4 address, so they are read by it
+  const v4 = (hi: number, lo: number): AddressClass => classV4([hi >> 8, hi & 0xff, lo >> 8, lo & 0xff])
+  if (w.slice(0, 6).every((x) => x === 0)) return v4(w[6], w[7])
+  if (w.slice(0, 4).every((x) => x === 0) && w[4] === 0xffff && w[5] === 0) return v4(w[6], w[7])
+  if (w[0] === 0x64 && w[1] === 0xff9b && w.slice(2, 6).every((x) => x === 0)) return v4(w[6], w[7])
+  if (w[0] === 0x2002) return v4(w[1], w[2])
   if ((w[0] & 0xffc0) === 0xfe80 || (w[0] & 0xff00) === 0xff00) return 'blocked'
   if (w[0] === 0xfd00 && w[1] === 0x0ec2 && w.slice(2, 7).every((x) => x === 0) && w[7] === 0x254) return 'blocked'
   if ((w[0] & 0xfe00) === 0xfc00) return 'private'
@@ -196,7 +203,10 @@ export type PanelAsk =
 
 /** The window's answer to a PanelAsk, by its kind. */
 export type PanelAnswer =
-  | { origin: 'read' | 'send' | 'refuse' }
+  /** `refuse` is a click on Refuse, held for this run; `later` is a prompt closed with no answer (Escape, outside it). */
+  | { origin: 'read' | 'send' | 'refuse' | 'later' }
+  /** No window took the ask. */
+  | { noWindow: true }
   | { secret: { value: string; origins: string[] } | null }
   | { path: string | null }
   | { editor: 'absent' | 'dirty' | 'saved' | 'failed' }

@@ -43,6 +43,9 @@ describe('plugin panel guests wiring', () => {
   it('wires the broker: the asker on its own channels, the Host route, and the Host code’s posts to the panels', () => {
     const ipc = read('ipc.ts')
     expect(ipc).toContain("ipcMain.handle('plugins.answer', (_e, id: unknown, answer: unknown) => panelAsker.answer(id, answer))")
+    // The person's time starts when the prompt is on screen, not when it was queued (final review I4)
+    expect(ipc).toContain("ipcMain.handle('plugins.askShown', (_e, id: unknown) => panelAsker.shown(id))")
+    expect(read('../renderer/src/components/PanelAsks.tsx')).toContain('window.api.plugins.askShown(')
     expect(ipc).toContain("send('plugins:ask', { id, ask })")
     expect(ipc).toContain('panelGuests.brokerFrom({')
     expect(ipc).toMatch(/if \(m\.t === 'plugin-panel-post'\) \{\s*panelGuests\.deliverHostMessage\(m\.plugin, m\.panel, m\.message\)/)

@@ -608,7 +608,7 @@ export const ko = {
   'plugins.ask.origin.network': '이 주소는 로컬 네트워크 안에 있습니다.',
   'plugins.ask.origin.read': '패널이 이 주소에서 읽어 오려고 합니다 (GET, HEAD).',
   'plugins.ask.origin.send': '패널이 이 주소로 보내려고 합니다 (POST, PUT, DELETE 등).',
-  'plugins.ask.origin.remember': '고른 답은 이 플러그인에 남습니다. 설정 › 플러그인 › 접근에서 거둘 수 있습니다.',
+  'plugins.ask.origin.remember': '허락은 이 플러그인에 남아 설정 › 플러그인 › 접근에서 거둘 수 있습니다. 거절을 누르면 Astera를 다시 시작할 때까지 묻지 않습니다.',
   'plugins.ask.origin.allowSend': '보내기도 허락 (POST, PUT, DELETE 등)',
   'plugins.ask.origin.allow': '허락',
   'plugins.ask.origin.refuse': '거절',

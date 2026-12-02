@@ -16,7 +16,7 @@ import { AppMirrorPane } from './components/AppMirrorPane'
 import type { AgentPointerState } from './components/agentOverlay'
 import { FileEditor, buildEditorState, liveEditorView } from './components/FileEditor'
 import { PanelAsks, type EditorSaveAnswer } from './components/PanelAsks'
-import { applyPanelEdit } from './lib/panelEdit'
+import { applyPanelEdit, tabForSave } from './lib/panelEdit'
 import { MarkdownSplit } from './components/MarkdownSplit'
 import { invalidateImageCache } from './components/MarkdownPreview'
 import type { EditorState, StateEffect } from '@codemirror/state'
@@ -2213,7 +2213,8 @@ export default function App(): React.JSX.Element {
     if (!tab) return 'absent'
     flushPendingEdits()
     const buf = fileBuffersRef.current[tab.id]
-    if (!buf || buf.loading || buf.readOnly || buf.content !== buf.savedContent) return 'dirty'
+    const state = tabForSave(buf)
+    if (state !== 'clean' || !buf) return state === 'dirty' ? 'dirty' : 'absent'
     const next = toLf(text)
     const cachedNow = editorCacheRef.current.get(tab.path)
     const r = applyPanelEdit({

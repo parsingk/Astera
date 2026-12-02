@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { EditorState, type TransactionSpec } from '@codemirror/state'
 import { history, undo } from '@codemirror/commands'
-import { applyPanelEdit } from './panelEdit'
+import { applyPanelEdit, tabForSave } from './panelEdit'
 
 const build = (doc: string): EditorState => EditorState.create({ doc, extensions: [history()] })
 
@@ -38,5 +38,18 @@ describe('a panel’s save into a clean editor tab', () => {
     expect(view.state.doc.toString()).toBe('xyz')
     undo({ state: view.state, dispatch: (tr) => void (view.state = tr.state) })
     expect(view.state.doc.toString()).toBe('abc')
+  })
+})
+
+
+// Final review m13: a tab still loading, or read only (too large, binary), edits nothing: the file is main's to write
+describe('which tab a panel save meets', () => {
+  it('reads a loading or read-only tab as none, unsaved changes as dirty, and the rest as clean', () => {
+    const buf = { loading: false, readOnly: false, content: 'a', savedContent: 'a' }
+    expect(tabForSave(undefined)).toBe('absent')
+    expect(tabForSave({ ...buf, loading: true })).toBe('absent')
+    expect(tabForSave({ ...buf, readOnly: true, content: 'x' })).toBe('absent')
+    expect(tabForSave({ ...buf, content: 'b' })).toBe('dirty')
+    expect(tabForSave(buf)).toBe('clean')
   })
 })

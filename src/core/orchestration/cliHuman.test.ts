@@ -1449,3 +1449,12 @@ describe('plugins grants, for a person', () => {
     expect(humanFor('plugins-grants', { id: 'x', origins: [], secrets: [], storageBytes: 2 })).toBe(['no addresses allowed', 'no secrets', 'stored panel state: 2 bytes'].join('\n'))
   })
 })
+
+// Final review m16: a revoke that matched nothing says so before the list
+describe('plugins grants --revoke-origin that matched nothing', () => {
+  it('says nothing was taken back', () => {
+    const out = humanFor('plugins-grants', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: false })
+    expect(out?.split('\n')[0]).toBe('nothing was taken back: no such address or secret')
+    expect(humanFor('plugins-grants', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true })?.split('\n')[0]).toBe('no addresses allowed')
+  })
+})

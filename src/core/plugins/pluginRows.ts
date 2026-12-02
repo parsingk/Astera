@@ -120,7 +120,7 @@ export interface PanelCommand {
 
 /** The name a plugin is shown by: its display name, or its id when it has none or its display name holds a character
  *  that could make it read as another plugin's. */
-const shownName = (p: PluginRow): string => (p.displayName !== undefined && !INVISIBLE.test(p.displayName) ? p.displayName : p.id)
+export const shownName = (p: PluginRow): string => (p.displayName !== undefined && !INVISIBLE.test(p.displayName) ? p.displayName : p.id)
 
 /** The panels "Open in <panel>" offers for a file (PE-B part 1): of plugins that can show a panel now and hold
  *  files.read, the panels whose fileTypes list the file's extension. */

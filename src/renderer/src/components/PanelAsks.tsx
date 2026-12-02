@@ -24,6 +24,8 @@ export function PanelAsks({ onEditorSave }: { onEditorSave: (path: string, text:
   editorSave.current = onEditorSave
   /** The ask the confirm modal shows now, so one main gave up on can be taken off it. */
   const inConfirm = useRef<string | null>(null)
+  /** The picker ask main was last told is on screen. */
+  const shownPicker = useRef<string | null>(null)
   const done = (id: string): void => setQueue((q) => q.filter((x) => x.id !== id))
 
   useEffect(() => subscribe((p) => setConfirmFree(p === null)), [])
@@ -49,11 +51,20 @@ export function PanelAsks({ onEditorSave }: { onEditorSave: (path: string, text:
   }, [])
 
   const head = queue[0]
+  // A picker on screen: the person's time starts now (final review I4)
   useEffect(() => {
-    if (!head || inConfirm.current === head.id || !confirmFree) return
+    if (!head || (head.ask.kind !== 'pick' && head.ask.kind !== 'create') || shownPicker.current === head.id) return
+    shownPicker.current = head.id
+    void window.api.plugins.askShown(head.id)
+  }, [head])
+  useEffect(() => {
+    // The store's own word, not this component's copy of it: a confirm opened since would answer this ask as a cancel
+    if (!head || inConfirm.current === head.id || !confirmFree || isConfirmOpen()) return
     const ask = head.ask
     if (ask.kind !== 'origin' && ask.kind !== 'secret') return
     inConfirm.current = head.id
+    // The person's time starts now, not when the ask was queued behind another (final review I4)
+    void window.api.plugins.askShown(head.id)
     void confirmModalWithChoices(ask.kind === 'origin' ? originConfirm(ask, t) : secretConfirm(ask, t)).then((a) => {
       void window.api.plugins.answer(head.id, ask.kind === 'origin' ? originAnswer(a) : secretAnswer(a))
       inConfirm.current = null

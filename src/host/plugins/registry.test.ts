@@ -98,16 +98,26 @@ describe('a record with network grants', () => {
     await writeRegistry(dir, [record({ origins })])
     expect((await readRegistry(dir))[0].origins).toEqual(origins)
   })
-  it('refuses a record whose origin is not canonical', async () => {
+  it('drops a grant whose origin is not canonical', async () => {
     await fs.mkdir(dir, { recursive: true })
     const bad = { ...record(), origins: [{ origin: 'https://API.example.com/x', access: 'read', private: false, at: 1, by: 'prompt' }] }
     await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [bad] }))
-    await expect(readRegistry(dir)).rejects.toBeInstanceOf(RegistryUnreadable)
+    expect((await readRegistry(dir))[0].origins).toBeUndefined()
   })
-  it('refuses a grant with an unknown access or source', async () => {
+  it('drops a grant with an unknown access or source', async () => {
     await fs.mkdir(dir, { recursive: true })
     const bad = { ...record(), origins: [{ origin: 'https://a.com', access: 'write', private: false, at: 1, by: 'prompt' }] }
     await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [bad] }))
-    await expect(readRegistry(dir)).rejects.toBeInstanceOf(RegistryUnreadable)
+    expect((await readRegistry(dir))[0].origins).toBeUndefined()
+  })
+})
+
+describe('a grant the registry cannot read', () => {
+  it('is dropped, and the plugin and its other grants are kept', async () => {
+    await fs.mkdir(dir, { recursive: true })
+    const good = { origin: 'https://a.com', access: 'read', private: false, at: 1, by: 'prompt' }
+    const bad = { origin: 'https://API.example.com/x', access: 'read', private: false, at: 1, by: 'prompt' }
+    await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [{ ...record(), origins: [bad, good] }] }))
+    expect((await readRegistry(dir))[0].origins).toEqual([good])
   })
 })

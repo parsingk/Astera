@@ -684,6 +684,7 @@ export function humanFor(
       const origins = asList(data, 'origins')
       const secrets = asList(data, 'secrets')
       const lines = [
+        ...(data.changed === false ? ['nothing was taken back: no such address or secret'] : []),
         ...(origins.length === 0
           ? ['no addresses allowed']
           : origins.map(

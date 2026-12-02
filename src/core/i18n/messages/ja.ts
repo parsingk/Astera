@@ -593,7 +593,7 @@ export const ja: Catalog = {
   'plugins.ask.origin.network': 'このアドレスはローカルネットワーク内にあります。',
   'plugins.ask.origin.read': 'パネルがこのアドレスから読み込もうとしています (GET、HEAD)。',
   'plugins.ask.origin.send': 'パネルがこのアドレスへ送信しようとしています (POST、PUT、DELETE など)。',
-  'plugins.ask.origin.remember': '選んだ答えはこのプラグインに残ります。設定 › プラグイン › アクセスで取り消せます。',
+  'plugins.ask.origin.remember': '許可はこのプラグインに残り、設定 › プラグイン › アクセスで取り消せます。拒否すると、Astera を再起動するまで再び尋ねません。',
   'plugins.ask.origin.allowSend': '送信も許可 (POST、PUT、DELETE など)',
   'plugins.ask.origin.allow': '許可',
   'plugins.ask.origin.refuse': '拒否',

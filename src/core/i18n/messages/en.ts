@@ -603,7 +603,7 @@ export const en: Record<keyof typeof ko, string> = {
   'plugins.ask.origin.network': 'This address is on your local network.',
   'plugins.ask.origin.read': 'The panel wants to read from it (GET, HEAD).',
   'plugins.ask.origin.send': 'The panel wants to send to it (POST, PUT, DELETE and the like).',
-  'plugins.ask.origin.remember': 'Your answer is kept for this plugin. You can take it back in Settings › Plugins › Access.',
+  'plugins.ask.origin.remember': 'An allowed answer is kept for this plugin, and you can take it back in Settings › Plugins › Access. After Refuse, it is not asked again until Astera starts again.',
   'plugins.ask.origin.allowSend': 'Allow sending too (POST, PUT, DELETE and the like)',
   'plugins.ask.origin.allow': 'Allow',
   'plugins.ask.origin.refuse': 'Refuse',

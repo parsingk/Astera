@@ -2268,13 +2268,15 @@ export interface PluginsApi {
   revoke(id: string, what: { origin: string } | { secret: string } | { storage: true }): Promise<PluginsCallAnswer>
   /** PE-B part 1: the window's answer to a plugin panel's ask, by its id. */
   answer(id: string, answer: PanelAnswer): Promise<void>
+  /** The window put that ask on screen: the person's time starts now. */
+  askShown(id: string): Promise<void>
   /** "Open in <panel>": the panel gets the file once it listens. */
   openFileIn(pluginId: string, panelId: string, path: string): Promise<{ ok: true } | { ok: false; code: string; reason: string }>
 }
 
 /** What main's Host route answers: PluginsApi without what main answers itself for the window (a panel's ask, Open in
  *  panel). */
-export type PluginsHostApi = Omit<PluginsApi, 'answer' | 'openFileIn'>
+export type PluginsHostApi = Omit<PluginsApi, 'answer' | 'askShown' | 'openFileIn'>
 
 /** Settings › Extensions (Agent Control Plane release 1 design §4.10): the Host's `extensions-*` commands, as the app.
  *  Every answer carries names only; no environment value reaches the renderer. */

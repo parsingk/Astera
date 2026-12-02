@@ -33,7 +33,7 @@ export function ConfirmHost(): React.JSX.Element | null {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
       e.stopPropagation() // keeps it from leaking to the terminal and explorer ESC handlers
-      settle(false)
+      settle(false, [], undefined, true)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -78,8 +78,8 @@ export function ConfirmView({
     if (!blank) settle(true, checked, pending.input !== undefined ? text : undefined)
   }
   return (
-    <div className="modal-backdrop" {...backdropProps(() => settle(false))}>
-      <div className="modal confirm-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" {...backdropProps(() => settle(false, [], undefined, true))}>
+      <div className="modal confirm-modal" onClick={(e) => e.stopPropagation()} {...(pending.focusNone === true ? { tabIndex: -1, autoFocus: true } : {})}>
         <h2>{pending.title}</h2>
         <p className="confirm-text confirm-body">{pending.body}</p>
         {pending.code !== undefined && <pre className="confirm-code">{pending.code}</pre>}
@@ -139,10 +139,10 @@ export function ConfirmView({
         {/* A confirmation that shows a command can open without a click (a plugin job asking, Claude plugin sharing §5.4),
             so Cancel has focus there and a stray Enter does not run the command */}
         <div className="row right">
-          <button type="button" autoFocus={(pending.code !== undefined || pending.focusCancel === true) && pending.input === undefined} onClick={() => settle(false)}>
+          <button type="button" autoFocus={pending.code !== undefined && pending.input === undefined && pending.focusNone !== true} onClick={() => settle(false)}>
             {pending.cancelLabel ?? t('common.cancel')}
           </button>
-          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.input === undefined && pending.focusCancel !== true} onClick={confirm}>
+          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.input === undefined && pending.focusNone !== true} onClick={confirm}>
             {pending.confirmLabel ?? t('common.confirm')}
           </button>
         </div>

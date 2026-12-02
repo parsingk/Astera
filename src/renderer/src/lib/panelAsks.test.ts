@@ -11,7 +11,7 @@ describe('what a panel asks the person, as the app’s confirm modal shows it', 
     expect(r.body).toContain('http://localhost:3000')
     expect(r.body).toContain(t('plugins.ask.origin.computer'))
     expect(r.choices).toEqual([expect.objectContaining({ id: 'send', defaultChecked: false })])
-    expect(r.focusCancel).toBe(true)
+    expect(r.focusNone).toBe(true)
     expect(r.confirmLabel).toBe(t('plugins.ask.origin.allow'))
     expect(r.cancelLabel).toBe(t('plugins.ask.origin.refuse'))
     const send = originConfirm({ kind: 'origin', pluginName: 'H', origin: 'https://a.com', place: 'public', need: 'send' }, t)
@@ -20,10 +20,12 @@ describe('what a panel asks the person, as the app’s confirm modal shows it', 
     expect(originConfirm({ kind: 'origin', pluginName: 'H', origin: 'http://10.0.0.2', place: 'private', need: 'read' }, t).body).toContain(t('plugins.ask.origin.network'))
   })
 
-  it('reads the origin answer: allow with or without sending, or refuse', () => {
+  it('reads the origin answer: allow with or without sending, refuse, or closed with no answer', () => {
     expect(originAnswer({ ok: true, checked: [] })).toEqual({ origin: 'read' })
     expect(originAnswer({ ok: true, checked: ['send'] })).toEqual({ origin: 'send' })
     expect(originAnswer({ ok: false, checked: [] })).toEqual({ origin: 'refuse' })
+    // Escape or a click outside the prompt is no answer: it is not held for the run
+    expect(originAnswer({ ok: false, checked: [], dismissed: true })).toEqual({ origin: 'later' })
   })
 
   it('asks for a secret in a password field, each origin a choice checked', () => {

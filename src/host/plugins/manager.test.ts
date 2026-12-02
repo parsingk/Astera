@@ -1603,6 +1603,13 @@ describe('network grants', () => {
       'https://other.example.com prompt'
     ])
   })
+  it('a prompt widening an install grant keeps it across an update', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:http://localhost:3000'] })
+    await manager.grantOrigin({ id: ID, origin: 'http://localhost:3000', access: 'send', private: true })
+    const r = await manager.install({ path: await uiPlugin({ version: '1.1.0' }), grant: ['panels.register', 'network.request', 'origin:http://localhost:3000'] })
+    expect(body(r).origins).toEqual([expect.objectContaining({ origin: 'http://localhost:3000', access: 'send' })])
+  })
+
   it('grantOrigin widens read to send and never narrows', async () => {
     await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request'] })
     clock = 20

@@ -5328,6 +5328,7 @@ export function registerIpc(
     gone: (id) => send('plugins:askGone', id)
   })
   ipcMain.handle('plugins.answer', (_e, id: unknown, answer: unknown) => panelAsker.answer(id, answer))
+  ipcMain.handle('plugins.askShown', (_e, id: unknown) => panelAsker.shown(id))
   const panelHost = hostSender({ call: (m) => orchCall(m) })
   panelGuests.brokerFrom({
     host: (op, args, timeoutMs) => panelHost('plugins-panel', { op, ...args }, timeoutMs !== undefined ? { timeoutMs } : false),

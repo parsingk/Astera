@@ -481,6 +481,7 @@ const api = {
     grants: invoke('plugins.grants'),
     revoke: invoke('plugins.revoke'),
     answer: invoke('plugins.answer'),
+    askShown: invoke('plugins.askShown'),
     openFileIn: invoke('plugins.openFileIn')
   },
   // Settings › Extensions (Agent Control Plane release 1): the Host's shared extensions, through main's route

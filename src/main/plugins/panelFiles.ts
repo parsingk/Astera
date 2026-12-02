@@ -11,7 +11,16 @@ import { BROKER_LIMITS } from '../../core/plugins/broker'
 import type { PanelAsker } from './panelAsk'
 
 /** The guest a call is from, as main recorded it: the project root is the one its tab gave. */
-export type PanelFileGuest = { id: number; pluginName: string; panelTitle: string; root: string | undefined }
+export type PanelFileGuest = {
+  id: number
+  pluginName: string
+  panelTitle: string
+  root: string | undefined
+  /** Aborted when the guest goes: its open picker leaves the screen. */
+  signal?: AbortSignal
+}
+
+type Entry = { guestId: number; root: string; file: string; shown: string; exists: boolean }
 
 const EXTENSION = /^[a-z0-9][a-z0-9+_-]{0,15}$/
 const CONTROL = /[\x00-\x1f\x7f]/
@@ -44,8 +53,9 @@ export function createPanelFiles(d: {
   ask: PanelAsker['ask']
   token: () => string
 }) {
-  /** Each handle: the guest it was given to, the project's real root, the file's real path, and whether it exists yet. */
-  const handles = new Map<string, { guestId: number; root: string; file: string; exists: boolean }>()
+  /** Each handle: the guest it was given to, the project's real root, the file's real path, the path as the person
+   *  picked or opened it (what an editor tab names it by), and whether it exists yet. */
+  const handles = new Map<string, Entry>()
 
   /** The guest's project, real, once the app knows it as one of its projects. */
   async function rootOf(g: PanelFileGuest): Promise<string> {
@@ -73,13 +83,22 @@ export function createPanelFiles(d: {
     return real
   }
 
-  const mint = (g: PanelFileGuest, root: string, file: string, exists: boolean): { handle: string; name: string } => {
+  const mint = (g: PanelFileGuest, root: string, file: string, shown: string, exists: boolean): { handle: string; name: string } => {
     const handle = d.token()
-    handles.set(handle, { guestId: g.id, root, file, exists })
+    handles.set(handle, { guestId: g.id, root, file, shown, exists })
     return { handle, name: path.basename(file) }
   }
 
-  const entryOf = (g: PanelFileGuest, handle: unknown): { guestId: number; root: string; file: string; exists: boolean } => {
+  /** A write the panel asked for, its failure said without a path (final review m2). */
+  const write = async (root: string, file: string, text: string): Promise<void> => {
+    try {
+      await d.write(root, file, text)
+    } catch {
+      throw refused('SAVE_FAILED', 'the file could not be written')
+    }
+  }
+
+  const entryOf = (g: PanelFileGuest, handle: unknown): Entry => {
     const e = typeof handle === 'string' ? handles.get(handle) : undefined
     if (!e || e.guestId !== g.id) throw refused('BAD_HANDLE', 'that is not a file this panel was given')
     return e
@@ -124,12 +143,12 @@ export function createPanelFiles(d: {
     async pick(g: PanelFileGuest, o: unknown): Promise<{ handle: string; name: string } | null> {
       const extensions = extensionsOf(o)
       const root = await rootOf(g)
-      const a = await d.ask({ kind: 'pick', pluginName: g.pluginName, panelTitle: g.panelTitle, root: g.root as string, extensions })
+      const a = await d.ask({ kind: 'pick', pluginName: g.pluginName, panelTitle: g.panelTitle, root: g.root as string, extensions }, { signal: g.signal })
       const chosen = a !== null && 'path' in a ? a.path : null
       if (chosen === null) return null
       const real = await realFileIn(root, chosen)
       if (extensions.length > 0 && !extensions.includes(extOf(real))) throw refused('WRONG_TYPE', `the panel takes ${extensions.join(', ')} files`)
-      return mint(g, root, real, true)
+      return mint(g, root, real, chosen, true)
     },
 
     async create(g: PanelFileGuest, o: unknown): Promise<{ handle: string; name: string } | null> {
@@ -138,7 +157,7 @@ export function createPanelFiles(d: {
         throw refused('BAD_REQUEST', 'suggestedName is a file name, with no folder')
       const extensions = extensionsOf(o)
       const root = await rootOf(g)
-      const a = await d.ask({ kind: 'create', pluginName: g.pluginName, panelTitle: g.panelTitle, root: g.root as string, suggestedName: suggested, extensions })
+      const a = await d.ask({ kind: 'create', pluginName: g.pluginName, panelTitle: g.panelTitle, root: g.root as string, suggestedName: suggested, extensions }, { signal: g.signal })
       const chosen = a !== null && 'path' in a ? a.path : null
       if (chosen === null) return null
       if (!path.isAbsolute(chosen)) throw refused('OUTSIDE_PROJECT', 'that is not a place in the project')
@@ -147,7 +166,7 @@ export function createPanelFiles(d: {
       if (parent === null || !isPathWithin(root, parent) || !(await fs.stat(parent)).isDirectory()) throw refused('OUTSIDE_PROJECT', 'that folder is not in the project')
       const target = path.join(parent, path.basename(chosen))
       if (await fs.lstat(target).then(() => true, () => false)) throw refused('EXISTS', 'a file is already there')
-      return mint(g, root, target, false)
+      return mint(g, root, target, chosen, false)
     },
 
     async read(g: PanelFileGuest, handle: unknown): Promise<{ text: string; revision: string }> {
@@ -172,7 +191,7 @@ export function createPanelFiles(d: {
       if (!e.exists) {
         if (revision !== null) throw refused('BAD_REQUEST', 'the first save of a new file takes revision null')
         if (await fs.lstat(e.file).then(() => true, () => false)) throw refused('CONFLICT', 'a file appeared there meanwhile')
-        await d.write(e.root, e.file, text)
+        await write(e.root, e.file, text)
         e.exists = true
         return { revision: await revisionOf(e.file) }
       }
@@ -180,11 +199,15 @@ export function createPanelFiles(d: {
       const file = await still(e)
       if ((await revisionOf(file)) !== revision) throw refused('CONFLICT', 'the file changed since the panel read it')
       // An open editor tab decides first: one with unsaved changes refuses, a clean one takes the text as one edit
-      const a = await d.ask({ kind: 'editorSave', path: file, text })
-      const editor = a !== null && 'editor' in a ? a.editor : 'absent'
+      // By the path the person picked or opened it by: an editor tab names a file the way it was opened, which a link or a
+      // mapped drive makes other than its real path (final review I6). A window that does not answer refuses: a tab there
+      // may hold unsaved changes; no window at all has no tab
+      const a = await d.ask({ kind: 'editorSave', path: e.shown, text })
+      if (a === null) throw refused('SAVE_FAILED', 'the editor did not answer; nothing was written')
+      const editor = 'editor' in a ? a.editor : 'absent'
       if (editor === 'dirty') throw refused('UNSAVED_IN_EDITOR', 'the file has unsaved changes in the editor')
       if (editor === 'failed') throw refused('SAVE_FAILED', 'the editor could not save the file')
-      if (editor === 'absent') await d.write(e.root, file, text)
+      if (editor === 'absent') await write(e.root, file, text)
       return { revision: await revisionOf(file) }
     },
 
@@ -193,7 +216,7 @@ export function createPanelFiles(d: {
     async offer(g: PanelFileGuest, file: string): Promise<{ handle: string; name: string } | null> {
       try {
         const root = await rootOf(g)
-        return mint(g, root, await realFileIn(root, file), true)
+        return mint(g, root, await realFileIn(root, file), file, true)
       } catch {
         return null
       }

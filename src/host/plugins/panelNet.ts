@@ -7,6 +7,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { promises as dnsPromises, type LookupAddress, type LookupOptions } from 'node:dns'
 import type { IncomingMessage, IncomingHttpHeaders } from 'node:http'
+import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 import {
   BROKER_LIMITS,
   BROKER_METHODS,
@@ -52,10 +53,14 @@ export class PanelNetRefused extends Error {
   }
 }
 
+/** What a request may do before it goes. NOT_GRANTED is said from the origin alone, no name resolved: nothing reaches a
+ *  name server for an origin the person has not allowed. PRIVATE_ADDRESS is a granted name that resolved to this
+ *  computer or the local network, which the person is asked about again. */
 export type PanelNetCheck =
   | { ok: true }
   | { ok: false; code: 'NOT_GRANTED'; origin: string; need: OriginAccess; place: 'public' | 'loopback' | 'private' }
-  | { ok: false; code: 'BLOCKED_ADDRESS' | 'PRIVATE_ADDRESS' | 'BAD_REQUEST' | 'NETWORK'; message: string }
+  | { ok: false; code: 'PRIVATE_ADDRESS'; origin: string; need: OriginAccess; place: 'loopback' | 'private'; message: string }
+  | { ok: false; code: 'BLOCKED_ADDRESS' | 'BAD_REQUEST' | 'NETWORK'; message: string }
 
 /** A secret the person entered for the plugin's panels, with the origins it may be sent to. */
 export interface PanelSecret {
@@ -93,7 +98,31 @@ interface Prepared {
   carriesSecret: boolean
 }
 
-function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepared {
+/** A request as the panel wrote it, checked for what it may carry: everything but its secrets. */
+interface Shape {
+  method: string
+  headersIn: Record<string, string>
+  body: string | undefined
+  timeoutMs: number
+  before: string
+  query: string
+  origin: string
+  hostname: string
+}
+
+/** Headers that would let a panel read a secret back in a form redaction cannot see: a range of bytes, another charset. */
+const SECRET_UNSAFE_HEADERS = new Set(['range', 'if-range', 'accept-charset'])
+/** Response bytes a request carrying a secret is unpacked from before its secrets are taken out. */
+const UNPACK: Record<string, (b: Buffer, o: { maxOutputLength: number }) => Buffer> = {
+  gzip: gunzipSync,
+  'x-gzip': gunzipSync,
+  deflate: inflateSync,
+  br: brotliDecompressSync
+}
+/** C0 controls but tab and the two line ends: text holding them goes as base64, which JSON does not grow sixfold. */
+const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+
+function shapeOf(req: PanelNetRequest): Shape {
   if (typeof req !== 'object' || req === null) throw refused('BAD_REQUEST', 'a request is { method, url, headers?, body?, timeoutMs? }')
   const method = req.method
   if (typeof method !== 'string' || !(BROKER_METHODS as readonly string[]).includes(method))
@@ -131,7 +160,11 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
   }
   if (probe.protocol !== 'https:' && probe.protocol !== 'http:') throw refused('BAD_REQUEST', 'a panel requests https:// or http:// only')
   if (probe.username !== '' || probe.password !== '') throw refused('BAD_REQUEST', 'a URL carries no user name or password: set a header with a secret reference')
-  const origin = probe.origin
+  return { method, headersIn, body: req.body, timeoutMs, before, query, origin: probe.origin, hostname: probe.hostname }
+}
+
+function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepared {
+  const { method, headersIn, timeoutMs, before, query, origin } = shapeOf(req)
 
   // The secrets named, each bound to this origin
   const named = new Set<string>()
@@ -153,17 +186,23 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
       const v = valueOf.get(n.toLowerCase()) as string
       return encode ? encodeURIComponent(v) : v
     })
+  const carriesSecret = named.size > 0
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(headersIn)) {
+    const lower = name.toLowerCase()
+    if (carriesSecret && SECRET_UNSAFE_HEADERS.has(lower)) throw refused('BAD_REQUEST', `a request carrying a secret sets no ${name} header`)
+    // A request carrying a secret asks for its answer as it is: redaction reads the bytes that come back
+    if (carriesSecret && lower === 'accept-encoding') continue
     const v = put(value, false)
     const why = headerRefusal(name, v)
     if (why !== null) throw refused('BAD_REQUEST', why)
     headers[name] = v
   }
+  if (carriesSecret) headers['accept-encoding'] = 'identity'
   const body = req.body !== undefined ? put(req.body, false) : undefined
   if (body !== undefined && Buffer.byteLength(body) > BROKER_LIMITS.requestBodyBytes)
     throw refused('BAD_REQUEST', `a request body is at most ${BROKER_LIMITS.requestBodyBytes / 1024 / 1024} MiB`)
-  return { url: new URL(before + put(query, true)), method, headers, body, timeoutMs, carriesSecret: named.size > 0 }
+  return { url: new URL(before + put(query, true)), method, headers, body, timeoutMs, carriesSecret }
 }
 
 /** The values to take out of a response, raw and URL-encoded, longest first. */
@@ -215,7 +254,7 @@ export function createPanelNet(d: {
   ca?: string
   now?: () => number
 } = {}): {
-  check(a: { grants: readonly OriginGrant[]; url: string; method: string }): Promise<PanelNetCheck>
+  check(a: { grants: readonly OriginGrant[]; req: PanelNetRequest }): Promise<PanelNetCheck>
   request(a: { plugin: string; key: string; grants: readonly OriginGrant[]; secrets: readonly PanelSecret[]; redact: readonly string[]; req: PanelNetRequest }): Promise<PanelNetResult>
   cancel(plugin: string, key: string): boolean
   cancelAll(plugin?: string): number
@@ -263,6 +302,8 @@ export function createPanelNet(d: {
         headers: { ...headers, ...(body !== undefined ? { 'content-length': String(Buffer.byteLength(body)) } : {}) },
         agent: false,
         signal,
+        // Not left to the environment: NODE_TLS_REJECT_UNAUTHORIZED=0 must not turn it off for a panel
+        rejectUnauthorized: true,
         lookup: pinned(at) as never,
         ...(tls && d.ca !== undefined ? { ca: d.ca } : {})
       }
@@ -310,17 +351,37 @@ export function createPanelNet(d: {
       const status = res.statusCode ?? 0
       const location = res.headers.location
       if (!REDIRECTS.has(status) || typeof location !== 'string') {
-        const { bytes, truncated } = await readBody(res)
+        const read = await readBody(res)
+        let bytes = read.bytes
+        let truncated = read.truncated
+        const headers = headersOf(res.headers, terms)
+        // A request carrying a secret asked for no encoding; a server that sent one anyway is unpacked here, so the secret
+        // is found and taken out
+        const encoding = (res.headers['content-encoding'] ?? 'identity').toLowerCase().trim()
+        if (p.carriesSecret && encoding !== 'identity' && encoding !== '') {
+          const unpack = UNPACK[encoding]
+          if (!unpack || truncated) throw refused('ENCODING', `the answer came ${truncated ? 'too large to read' : `as ${encoding}`}, which Astera cannot check for the secret`)
+          try {
+            bytes = unpack(bytes, { maxOutputLength: BROKER_LIMITS.responseBodyBytes })
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'ERR_BUFFER_TOO_LARGE') throw refused('ENCODING', `the ${encoding} answer could not be read`)
+            truncated = true
+            bytes = Buffer.alloc(0)
+          }
+          delete headers['content-encoding']
+          delete headers['content-length']
+        }
         const clean = redactBytes(bytes, terms)
         let text: string | null
         try {
           text = new TextDecoder('utf-8', { fatal: true }).decode(clean)
+          if (CONTROLS.test(text)) text = null
         } catch {
           text = null
         }
         return {
           status,
-          headers: headersOf(res.headers, terms),
+          headers,
           body: text ?? clean.toString('base64'),
           bodyEncoding: text !== null ? 'text' : 'base64',
           ms: now() - started,
@@ -354,27 +415,28 @@ export function createPanelNet(d: {
   }
 
   return {
-    async check({ grants, url, method }) {
+    async check({ grants, req }) {
       try {
-        if (!(BROKER_METHODS as readonly string[]).includes(method)) throw refused('BAD_REQUEST', `the method ${method} is not one a panel may use`)
-        let u: URL
-        try {
-          u = new URL(url)
-        } catch {
-          throw refused('BAD_REQUEST', `${String(url).slice(0, 200)} is not a URL`)
+        // Everything the request itself would be refused for, first: nobody is asked about a request that cannot go
+        const shape = shapeOf(req)
+        const need = accessFor(shape.method)
+        const host = bare(shape.hostname)
+        const literal = addressClass(host)
+        if (literal === 'blocked') throw refused('BLOCKED_ADDRESS', `${host} is an address no panel may reach`)
+        const g = holdsGrant(grants, shape.origin, need)
+        if (!g) {
+          // From the origin alone: a name is resolved only once the person allowed it, so no name server hears of it before
+          const place = host === 'localhost' || host.endsWith('.localhost') ? 'loopback' : literal === 'loopback' || literal === 'private' ? literal : 'public'
+          return { ok: false, code: 'NOT_GRANTED', origin: shape.origin, need, place }
         }
-        if (u.protocol !== 'https:' && u.protocol !== 'http:') throw refused('BAD_REQUEST', 'a panel requests https:// or http:// only')
-        if (u.username !== '' || u.password !== '') throw refused('BAD_REQUEST', 'a URL carries no user name or password')
-        const need = accessFor(method)
-        const place = worst(await addressesOf(u.hostname))
-        if (place === 'blocked') throw refused('BLOCKED_ADDRESS', `${bare(u.hostname)} points at an address no panel may reach`)
-        const g = holdsGrant(grants, u.origin, need)
-        if (!g) return { ok: false, code: 'NOT_GRANTED', origin: u.origin, need, place }
-        if (place !== 'public' && !g.private) throw refused('PRIVATE_ADDRESS', `${bare(u.hostname)} points at this computer or the local network`)
+        const place = worst(await addressesOf(shape.hostname))
+        if (place === 'blocked') throw refused('BLOCKED_ADDRESS', `${host} points at an address no panel may reach`)
+        if (place !== 'public' && !g.private)
+          return { ok: false, code: 'PRIVATE_ADDRESS', origin: shape.origin, need, place, message: `${host} points at this computer or the local network` }
         return { ok: true }
       } catch (e) {
         const r = e instanceof PanelNetRefused ? e : refused('NETWORK', messageOf(e))
-        return { ok: false, code: r.code as 'BLOCKED_ADDRESS' | 'PRIVATE_ADDRESS' | 'BAD_REQUEST' | 'NETWORK', message: r.message }
+        return { ok: false, code: r.code as 'BLOCKED_ADDRESS' | 'BAD_REQUEST' | 'NETWORK', message: r.message }
       }
     },
 

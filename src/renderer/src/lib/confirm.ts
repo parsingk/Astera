@@ -29,12 +29,14 @@ export type ConfirmRequest = {
   /** A line of text the person must type before confirming, drawn after the body: a dismissal's note (Phase 3 Part 1b).
    *  The confirm button is off while it is blank. `secret`: a password field, as a panel's secret prompt (PE-B part 1). */
   input?: { label: string; maxLength: number; secret?: boolean }
-  /** Cancel holds the focus, so a stray Enter does not allow: a plugin panel's prompt, which a key press in the panel
-   *  can open (PE-B part 1). */
-  focusCancel?: boolean
+  /** No button holds the focus, so a stray Enter answers nothing: a plugin panel's prompt, which a key press in the panel
+   *  can open (PE-B part 1). The modal itself has it, so Escape still closes it. */
+  focusNone?: boolean
 }
 /** 확인 결과. checked 는 켜진 choice 의 id 들 — 취소면 언제나 빈 배열이다. text 는 input 에 친 글, 확인했을 때만 */
-export type ConfirmAnswer = { ok: boolean; checked: string[]; text?: string }
+/** `dismissed`: closed with Escape or a click outside it rather than its Cancel button, which a plugin panel's prompt
+ *  reads as no answer (PE-B part 1). */
+export type ConfirmAnswer = { ok: boolean; checked: string[]; text?: string; dismissed?: true }
 export type PendingConfirm = ConfirmRequest & { resolve: (answer: ConfirmAnswer) => void }
 
 const listeners = new Set<(pending: PendingConfirm | null) => void>()
@@ -78,12 +80,12 @@ export function confirmModalWithInput(request: ConfirmRequest & { input: { label
   return confirmModalWithChoices(request).then((a) => (a.ok ? (a.text ?? '') : null))
 }
 
-export function settle(ok: boolean, checked: string[] = [], text?: string): void {
+export function settle(ok: boolean, checked: string[] = [], text?: string, dismissed = false): void {
   const current = pending
   if (!current) return
   pending = null
   emit()
   // 취소는 언제나 빈 배열이다 — 켜 둔 체크박스가 취소를 타고 흘러나가면 부르는 쪽이 그것을 선택으로
   // 읽을 수 있다. 친 글도 같다
-  current.resolve({ ok, checked: ok ? checked : [], ...(ok && text !== undefined ? { text } : {}) })
+  current.resolve({ ok, checked: ok ? checked : [], ...(ok && text !== undefined ? { text } : {}), ...(!ok && dismissed ? { dismissed: true as const } : {}) })
 }

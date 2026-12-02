@@ -69,7 +69,7 @@ const isRecord = (v: unknown): v is PluginRecord =>
   Array.isArray(v.granted) &&
   v.granted.every((g) => typeof g === 'string') &&
   typeof v.installedAt === 'number' &&
-  (v.origins === undefined || (Array.isArray(v.origins) && v.origins.every(isGrant))) &&
+  (v.origins === undefined || Array.isArray(v.origins)) &&
   isObject(v.source) &&
   ((v.source.kind === 'folder' && typeof v.source.path === 'string') ||
     (v.source.kind === 'npm' && typeof v.source.spec === 'string' && typeof v.source.version === 'string') ||
@@ -101,7 +101,13 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
   if (!Array.isArray(parsed.plugins)) throw unreadable('has no plugins list')
   const bad = parsed.plugins.findIndex((r) => !isRecord(r))
   if (bad >= 0) throw unreadable(`has a record it cannot read (plugins[${bad}])`)
-  return parsed.plugins as PluginRecord[]
+  // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12)
+  return (parsed.plugins as PluginRecord[]).map((r) => {
+    if (r.origins === undefined) return r
+    const origins = r.origins.filter(isGrant)
+    const { origins: _all, ...rest } = r
+    return origins.length > 0 ? { ...rest, origins } : rest
+  })
 }
 
 export async function writeRegistry(

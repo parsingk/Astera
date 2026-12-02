@@ -229,3 +229,15 @@ describe('a plugin’s panel data', () => {
     expect(await pluginStorage(profile, 'gone').keys()).toEqual([])
   })
 })
+
+describe('a panel store and the names objects already have', () => {
+  it('answers nothing for a prototype key, and keeps one set under such a name', async () => {
+    const st = pluginStorage(profile, 'proto')
+    expect(await st.get('constructor')).toBeUndefined()
+    expect(await st.get('__proto__')).toBeUndefined()
+    expect(await st.get('toString')).toBeUndefined()
+    await st.set('__proto__', { a: 1 })
+    expect(await st.get('__proto__')).toEqual({ a: 1 })
+    expect(await st.keys()).toEqual(['__proto__'])
+  })
+})

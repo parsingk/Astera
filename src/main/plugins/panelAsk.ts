@@ -7,8 +7,10 @@ import type { PanelAnswer, PanelAsk } from '../../core/plugins/broker'
 
 export type { PanelAnswer, PanelAsk }
 
-/** How long a person has for a prompt, and how long the window has to say whether a tab takes a save. */
+/** How long a person has for a prompt once it is on screen, how long an ask may wait behind others before it is, and
+ *  how long the window has to say whether a tab takes a save. */
 const PERSON_MS = 120_000
+const QUEUE_MS = 600_000
 const EDITOR_MS = 15_000
 /** The longest secret value, as the plugin's store keeps it (pluginData SECRET_VALUE_MAX). */
 const SECRET_VALUE_MAX = 64 * 1024
@@ -21,7 +23,7 @@ function answerOf(kind: PanelAsk['kind'], a: unknown): PanelAnswer | null {
   if (!isObject(a)) return null
   switch (kind) {
     case 'origin':
-      return a.origin === 'read' || a.origin === 'send' || a.origin === 'refuse' ? { origin: a.origin } : null
+      return a.origin === 'read' || a.origin === 'send' || a.origin === 'refuse' || a.origin === 'later' ? { origin: a.origin } : null
     case 'secret': {
       if (a.secret === null) return { secret: null }
       const s = a.secret
@@ -40,42 +42,51 @@ export function createPanelAsker(d: {
   /** Hands the ask to the window; false when there is no window to take it. */
   send: (id: string, ask: PanelAsk) => boolean
   token: () => string
-  /** Tells the window an ask timed out, so it takes it off the screen. */
+  /** Tells the window an ask timed out, or its panel went, so it takes it off the screen. */
   gone?: (id: string) => void
+  /** How long a person has once the ask is on screen. */
   timeoutMs?: number
-}): { ask(a: PanelAsk): Promise<PanelAnswer | null>; answer(id: unknown, answer: unknown): void } {
-  const pending = new Map<string, { kind: PanelAsk['kind']; settle: (a: PanelAnswer | null) => void }>()
+  /** How long an ask may wait in the window's queue before it is shown. */
+  queueMs?: number
+}): {
+  ask(a: PanelAsk, o?: { signal?: AbortSignal }): Promise<PanelAnswer | null>
+  answer(id: unknown, answer: unknown): void
+  /** The window put the ask on screen: the person's time starts now (final review I4). */
+  shown(id: unknown): void
+} {
+  const pending = new Map<string, { kind: PanelAsk['kind']; settle: (a: PanelAnswer | null) => void; restart: (ms: number) => void }>()
   return {
-    ask(a) {
+    ask(a, o = {}) {
       return new Promise((resolve) => {
         const id = d.token()
-        const ms = a.kind === 'editorSave' ? Math.min(EDITOR_MS, d.timeoutMs ?? EDITOR_MS) : (d.timeoutMs ?? PERSON_MS)
-        const timer = setTimeout(() => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const end = (answer: PanelAnswer | null, tellWindow: boolean): void => {
           if (!pending.delete(id)) return
-          d.gone?.(id)
-          resolve(null)
-        }, ms)
-        timer.unref?.()
-        pending.set(id, {
-          kind: a.kind,
-          settle: (answer) => {
-            clearTimeout(timer)
-            resolve(answer)
-          }
-        })
-        if (!d.send(id, a)) {
-          pending.delete(id)
           clearTimeout(timer)
-          resolve(null)
+          if (tellWindow) d.gone?.(id)
+          resolve(answer)
         }
+        const restart = (ms: number): void => {
+          clearTimeout(timer)
+          timer = setTimeout(() => end(null, true), ms)
+          timer.unref?.()
+        }
+        pending.set(id, { kind: a.kind, settle: (answer) => end(answer, false), restart })
+        restart(a.kind === 'editorSave' ? Math.min(EDITOR_MS, d.timeoutMs ?? EDITOR_MS) : (d.queueMs ?? QUEUE_MS))
+        if (o.signal?.aborted) return end(null, false)
+        o.signal?.addEventListener('abort', () => end(null, true), { once: true })
+        if (!d.send(id, a)) end({ noWindow: true }, false)
       })
+    },
+    shown(id) {
+      if (typeof id !== 'string') return
+      const p = pending.get(id)
+      if (p && p.kind !== 'editorSave') p.restart(d.timeoutMs ?? PERSON_MS)
     },
     answer(id, answer) {
       if (typeof id !== 'string') return
-      const p = pending.get(id)
-      if (!p) return
-      pending.delete(id)
-      p.settle(answerOf(p.kind, answer))
+      // end() takes it out of the pending ones as it settles
+      pending.get(id)?.settle(answerOf(pending.get(id)!.kind, answer))
     }
   }
 }
