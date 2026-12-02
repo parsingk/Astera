@@ -726,6 +726,7 @@ describe('the panel broker in main', () => {
     ask?: (a: unknown) => Promise<unknown>
     grantOrigin?: (a: unknown) => Promise<Answer>
     ids?: number[]
+    files?: unknown
   }) {
     const m = make(o.rows ?? [row({ permissions: ['panels.register', 'network.request', 'files.read', 'files.write'] })], { now: () => clock })
     const host = o.host ?? hostOf({})
@@ -740,7 +741,8 @@ describe('the panel broker in main', () => {
       ask: (async (a: unknown) => {
         asks.push(a)
         return o.ask ? o.ask(a) : null
-      }) as never
+      }) as never,
+      ...(o.files ? { files: o.files as never } : {})
     })
     const gs: ReturnType<typeof brokerGuest>[] = []
     for (const id of o.ids ?? [1]) {
@@ -926,5 +928,95 @@ describe('the panel broker in main', () => {
     m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
     m.guests.attached(brokerGuest(5, p.partition) as never)
     await expect(m.guests.call(5, 'storage.keys', null)).rejects.toThrow(/^HOST/)
+  })
+})
+
+// PE-B part 1: files by handle, and a file the person opened in the panel
+describe('files through the broker in main', () => {
+  const brokerGuest = (id: number, partition: string) => {
+    const listeners = new Map<string, ((...a: unknown[]) => void)[]>()
+    const add = (ev: string, fn: (...a: unknown[]) => void): void => void listeners.set(ev, [...(listeners.get(ev) ?? []), fn])
+    const g = {
+      id,
+      sent: [] as { channel: string; args: unknown[] }[],
+      session: currentSessions!.sessionOf(partition),
+      forcefullyCrashRenderer: () => {},
+      close: () => {},
+      setWindowOpenHandler: () => {},
+      send: (channel: string, ...args: unknown[]) => void g.sent.push({ channel, args }),
+      on: add,
+      once: add,
+      emit: (ev: string, ...a: unknown[]) => (listeners.get(ev) ?? []).forEach((f) => f(...a))
+    }
+    return g
+  }
+  const mermaid = row({
+    permissions: ['panels.register', 'files.read', 'files.write'],
+    displayName: 'Mermaid',
+    contributes: { commands: [], panels: [{ id: 'main', title: 'Editor', fileTypes: ['mmd'] }] }
+  })
+  let clock = 50_000
+  async function open(files: Record<string, unknown>) {
+    const m = make([mermaid], { now: () => clock })
+    m.guests.brokerFrom({ host: (async () => ({ ok: true, body: {} })) as never, grantOrigin: (async () => ({ ok: true, body: {} })) as never, ask: (async () => null) as never, files: files as never })
+    const p = await m.guests.prepare('hello-panel', 'main', path.resolve('/work/proj'))
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(3, p.partition)
+    m.guests.attached(g as never)
+    return { m, g }
+  }
+
+  it('hands files calls to the files with the guest it is', async () => {
+    const seen: unknown[] = []
+    const { m, g } = await open({
+      pick: async (fg: unknown, o: unknown) => {
+        seen.push(['pick', fg, o])
+        return { handle: 'h1', name: 'a.mmd' }
+      },
+      save: async (fg: unknown, h: unknown, text: unknown, o: unknown) => {
+        seen.push(['save', (fg as { id: number }).id, h, text, o])
+        return { revision: 'r2' }
+      },
+      read: async () => ({ text: 't', revision: 'r1' }),
+      forget: (id: number) => void seen.push(['forget', id])
+    })
+    g.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await m.guests.call(3, 'files.pick', { extensions: ['mmd'] })).toEqual({ handle: 'h1', name: 'a.mmd' })
+    expect(await m.guests.call(3, 'files.read', { handle: 'h1' })).toEqual({ text: 't', revision: 'r1' })
+    expect(await m.guests.call(3, 'files.save', { handle: 'h1', text: 'x', revision: 'r1' })).toEqual({ revision: 'r2' })
+    expect(seen).toEqual([
+      ['pick', { id: 3, pluginName: 'Mermaid', panelTitle: 'Editor', root: path.resolve('/work/proj') }, { extensions: ['mmd'] }],
+      ['save', 3, 'h1', 'x', { revision: 'r1' }]
+    ])
+    g.emit('destroyed')
+    expect(seen[seen.length - 1]).toEqual(['forget', 3])
+  })
+
+  it('an Open in panel reaches the guest once it listens', async () => {
+    const offered: unknown[] = []
+    const { m, g } = await open({
+      offer: async (fg: { id: number }, file: string) => {
+        offered.push({ g: fg.id, file })
+        return { handle: 'h9', name: path.basename(file) }
+      },
+      forget: () => {}
+    })
+    expect(await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/a.txt'))).toMatchObject({ ok: false, code: 'fileType' })
+    expect(await m.guests.openFileIn('hello-panel', 'side', path.resolve('/work/proj/a.mmd'))).toMatchObject({ ok: false, code: 'noPanel' })
+    expect(await m.guests.openFileIn('hello-panel', 'main', 'a.mmd')).toMatchObject({ ok: false, code: 'invalid' })
+    expect(await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/a.mmd'))).toEqual({ ok: true })
+    expect(g.sent).toEqual([])
+    await m.guests.call(3, 'files.onOpen', null)
+    expect(g.sent).toEqual([{ channel: 'plugin-ui.event', args: ['files.open', { handle: 'h9', name: 'a.mmd' }] }])
+    expect(offered).toEqual([{ g: 3, file: path.resolve('/work/proj/a.mmd') }])
+    // Already listening: a second open goes at once
+    await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/b.mmd'))
+    expect(g.sent).toHaveLength(2)
+  })
+
+  it('refuses Open in panel for a plugin without files.read', async () => {
+    const m = make([row({ contributes: { commands: [], panels: [{ id: 'main', title: 'E', fileTypes: ['mmd'] }] } })], { now: () => clock })
+    expect(await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/a.mmd'))).toMatchObject({ ok: false, code: 'noPermission' })
   })
 })

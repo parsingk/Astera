@@ -76,6 +76,7 @@ import { reattachSessions, type ReattachResult } from './host/reattach'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
 import { createPluginsRoute, hostSender } from './host/pluginsRoute'
 import { createPanelAsker } from './plugins/panelAsk'
+import { createPanelFiles } from './plugins/panelFiles'
 import { createExtensionsRoute } from './host/extensionsRoute'
 import { createAgentProfilesRoute } from './host/agentProfilesRoute'
 import { forgetReadiness } from '../core/sandbox/windowsReadiness'
@@ -5331,8 +5332,17 @@ export function registerIpc(
   panelGuests.brokerFrom({
     host: (op, args, timeoutMs) => panelHost('plugins-panel', { op, ...args }, timeoutMs !== undefined ? { timeoutMs } : false),
     grantOrigin: (a) => panelHost('plugins-grant-origin', { ...a }, true),
-    ask: panelAsker.ask
+    ask: panelAsker.ask,
+    // A panel's files: those the person picked, named or opened in it, inside a project this app knows, written as the
+    // editor writes
+    files: createPanelFiles({
+      assertAllowedPath: (p) => assertAllowedPath(p),
+      write: (root, file, text) => writeWithinRoot(root, file, text),
+      ask: panelAsker.ask,
+      token: () => randomBytes(16).toString('hex')
+    })
   })
+  ipcMain.handle('plugins.openFileIn', (_e, pluginId: unknown, panelId: unknown, file: unknown) => panelGuests.openFileIn(pluginId, panelId, file))
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))
   // Turning a plugin off, removing or replacing it closes its panels first (ADR-008 §6, plugin panels review I2)
   ipcMain.handle('plugins.install', (_e, a: unknown) => {

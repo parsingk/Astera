@@ -22,6 +22,7 @@ import { INVISIBLE, contributionKey, pluginSchemeHost } from '../../core/plugins
 import { BROKER_LIMITS, type OriginAccess } from '../../core/plugins/broker'
 import type { PluginsCallAnswer } from '../../core/types'
 import type { PanelAsker } from './panelAsk'
+import type { PanelFileGuest, PanelFiles } from './panelFiles'
 import { unusablePlugin, type PanelRefusalCode, type PluginRow } from '../../core/plugins/pluginRows'
 import type { PluginAudit } from '../../core/plugins/pluginAudit'
 import type { KeyGuest, KeyInput } from '../pageKeys'
@@ -120,7 +121,12 @@ export type PanelBroker = {
   /** The Host's `plugins-grant-origin`: a grant the person made answering a prompt. */
   grantOrigin: (a: { id: string; origin: string; access: OriginAccess; private: boolean }) => Promise<PluginsCallAnswer>
   ask: PanelAsker['ask']
+  /** The files a panel was given, by handle (panelFiles.ts). */
+  files?: Pick<PanelFiles, 'pick' | 'read' | 'create' | 'save' | 'offer' | 'forget'>
 }
+
+/** How long a file the person opened in a panel waits for that panel to listen. */
+const OPEN_WAIT_MS = 60_000
 
 /** The input main counts as the person acting in a guest: a key or a button going down (before-input-event and
  *  input-event, which page script cannot raise). */
@@ -170,6 +176,8 @@ export function createPanelGuests(d: {
   const refusedOrigins = new Map<string, Set<string>>()
   /** The consent asks open, by plugin and origin: a second request to the origin waits for the same answer. */
   const asking = new Map<string, Promise<OriginAccess | null>>()
+  /** Files the person opened in a panel ("Open in <panel>") that wait for a guest of it to listen. */
+  let pendingOpens: { pluginId: string; panelId: string; file: string; at: number }[] = []
   /** Which plugin a partition is, for an audit record of an attach refused in it. Kept after a wipe: it is only a name. */
   const pluginOfPartition = new Map<string, string>()
   /** The install each partition this run prepared was prepared from, until its storage is wiped: a plugin no longer
@@ -210,7 +218,7 @@ export function createPanelGuests(d: {
       if (g.snapshot.pluginId !== pluginId) continue
       guests.delete(id)
       d.untrustGuest(id)
-      endRequests(g)
+      endRequests(g, id)
       g.close()
     }
     // After its pages are closed, so none writes into the session as it is cleared (final review M7)
@@ -243,10 +251,36 @@ export function createPanelGuests(d: {
     throw new Error(`${HOST_GONE.has(a.code) ? 'HOST' : a.code}: ${a.message}`)
   }
 
-  /** A guest's requests in flight end with it: their answers could reach no one else. */
-  function endRequests(g: Guest): void {
+  /** A guest gone: its requests in flight end, their answers could reach no one else, and its file handles go. */
+  function endRequests(g: Guest, guestId?: number): void {
     for (const key of g.requests) void hostCall('net-cancel', { plugin: g.snapshot.pluginId, key }).catch(() => {})
     g.requests.clear()
+    if (guestId !== undefined) broker?.files?.forget(guestId)
+  }
+
+  /** The guest as the files see it: the project its tab gave. */
+  const fileGuest = (id: number, g: Guest): PanelFileGuest => ({ id, pluginName: g.snapshot.pluginName, panelTitle: g.snapshot.panelTitle, root: g.snapshot.projectRoot })
+
+  const filesOf = (): NonNullable<PanelBroker['files']> => {
+    const f = broker?.files
+    if (!f) throw new Error('HOST: files cannot be opened yet')
+    return f
+  }
+
+  /** Hands each waiting file to the newest guest of its panel that listens. */
+  async function deliverOpens(): Promise<void> {
+    const f = broker?.files
+    if (!f) return
+    const now = d.now()
+    pendingOpens = pendingOpens.filter((o) => now - o.at < OPEN_WAIT_MS)
+    for (const o of [...pendingOpens]) {
+      const target = [...guests.entries()].reverse().find(([, g]) => g.snapshot.pluginId === o.pluginId && g.snapshot.panelId === o.panelId && g.listens.files)
+      if (!target) continue
+      pendingOpens = pendingOpens.filter((x) => x !== o)
+      const [id, g] = target
+      const h = await f.offer(fileGuest(id, g), o.file)
+      if (h) g.send('plugin-ui.event', 'files.open', h)
+    }
   }
 
   /** Asks the person about an origin the plugin may not reach yet, once per plugin and origin at a time; a refusal
@@ -357,9 +391,21 @@ export function createPanelGuests(d: {
         return null
       case 'files.onOpen':
         g.listens.files = true
+        await deliverOpens()
         return null
+      case 'files.pick':
+        return filesOf().pick(fileGuest(guestId, g), p)
+      case 'files.read':
+        return filesOf().read(fileGuest(guestId, g), p.handle)
+      case 'files.create':
+        return filesOf().create(fileGuest(guestId, g), p)
+      case 'files.save': {
+        const saved = await filesOf().save(fileGuest(guestId, g), p.handle, p.text, { revision: p.revision })
+        d.audit?.record({ plugin, event: 'file-saved', detail: `panel ${s.panelId}` })
+        return saved
+      }
       default:
-        throw new Error(`NOT_SUPPORTED: ${method} is not answered yet`)
+        throw new Error(`UNKNOWN_METHOD: ${String(method)}`)
     }
   }
 
@@ -552,7 +598,7 @@ export function createPanelGuests(d: {
       guest.once('destroyed', () => {
         const rec = guests.get(guest.id)
         guests.delete(guest.id)
-        if (rec) endRequests(rec)
+        if (rec) endRequests(rec, guest.id)
       })
       return true
     },
@@ -578,6 +624,26 @@ export function createPanelGuests(d: {
     /** A plugin turned off, removed or replaced through this app: forgotten before the Host is asked (ADR-008 §6); a
      *  removal the Host agreed to wipes its panel storage too. */
     forget,
+
+    /** "Open in <panel>" for a file (the file tree, an editor tab's menu): the panel must list the file's type and its
+     *  plugin hold files.read; the file waits for a guest of that panel to listen, the newest one taking it. */
+    async openFileIn(pluginId: unknown, panelId: unknown, file: unknown): Promise<{ ok: true } | { ok: false; code: string; reason: string }> {
+      if (typeof pluginId !== 'string' || typeof panelId !== 'string' || typeof file !== 'string' || !path.isAbsolute(file))
+        return { ok: false, code: 'invalid', reason: 'plugins.openFileIn needs a plugin id, a panel id and an absolute path' }
+      const list = await listPlugins()
+      if (list === null || list === 'safeMode') return { ok: false, code: 'host', reason: 'the Host’s plugin list could not be read' }
+      const p = list.find((r) => r.id === pluginId)
+      const why = unusablePlugin(pluginId, p)
+      if (why !== null || !p) return { ok: false, ...(why ?? { code: 'missing', reason: `no plugin ${pluginId} is installed` }) }
+      const panel = p.contributes?.panels.find((x) => x.id === panelId)
+      if (!panel) return { ok: false, code: 'noPanel', reason: `${pluginId} contributes no panel ${panelId}` }
+      if (!p.permissions.includes('files.read')) return { ok: false, code: 'noPermission', reason: `${pluginId} was not granted files.read` }
+      const ext = path.extname(file).slice(1).toLowerCase()
+      if (!(panel.fileTypes ?? []).includes(ext)) return { ok: false, code: 'fileType', reason: `${panel.title} does not open .${ext} files` }
+      pendingOpens.push({ pluginId, panelId, file, at: d.now() })
+      await deliverOpens()
+      return { ok: true }
+    },
 
     /** Where the broker's calls go (ipc.ts, once its Host route and the asker exist). */
     brokerFrom(b: PanelBroker): void {
