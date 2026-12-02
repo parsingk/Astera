@@ -20,7 +20,7 @@ is the guide.
   or `failed` for another commit than `workspace.head`, or for a folder holding changes in no commit, counts as
   `unknown`. `workspace.head` is now the folder's commit when Astera asked, read at each ask.
 
-All of it needs the Astera release that ships the panel broker and these completion checks (named here when it is cut).
+All of it needs an Astera newer than 1.5.6, from the release that ships the panel broker and these completion checks.
 An older Astera answers no panel broker call and reads `pending` and `unknown` as an answer of the wrong shape, but it
 ignores `revision`: a `passed` for another commit passes there. A check that sends `revision` sets
 `astera.minAsteraVersion` to that release, so an older Astera does not run it and its check goes to a person as one that
