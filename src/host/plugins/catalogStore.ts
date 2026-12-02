@@ -4,11 +4,11 @@
 // read and accepted only if it does not go back; the copy kept is verified again with the keys set now each time it is
 // read, so changing the keys takes effect at once. A network failure keeps the copy it had. Artifacts are downloaded
 // once into `.downloads`, by the sha256 the index names, and are never trusted for any other reason than those bytes.
-import { createHash, createPublicKey, randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { CATALOG_INDEX_MAX_BYTES, isBesideIndex, isExpired, parseCatalog, type Catalog, type CatalogVersion } from '../../core/plugins/catalog'
-import { acceptIndex, verifyIndex, type CatalogKey } from './catalogVerify'
+import { acceptIndex, isEd25519PublicKey, verifyIndex, type CatalogKey } from './catalogVerify'
 
 export const CATALOG_SOURCE_FILE = 'catalog-source.json'
 export const CATALOG_CACHE_FILE = 'catalog-cache.json'
@@ -48,13 +48,6 @@ const isHttpsUrl = (v: string): boolean => {
 }
 const isLocalIndex = (v: string): boolean => path.isAbsolute(v) && v.toLowerCase().endsWith('.json') && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v)
 const sha256Of = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
-const isEd25519PublicKey = (base64: string): boolean => {
-  try {
-    return createPublicKey({ key: Buffer.from(base64, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType === 'ed25519'
-  } catch {
-    return false
-  }
-}
 
 /** Why `v` cannot be a catalog source, or null. */
 export function catalogSourceProblem(v: unknown): string | null {
