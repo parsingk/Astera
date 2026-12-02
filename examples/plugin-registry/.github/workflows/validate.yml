@@ -1,17 +1,58 @@
-# Checks a submission as Astera will read it. Runs the pull request's files with no secret and read-only permissions:
-# nothing here can sign, publish or write.
+# Checks a submission as Astera will read it. Runs on every pull request with read-only permissions and no secret:
+# nothing here can sign, publish or write. The Astera tooling comes from a commit of parsingk/astera pinned below,
+# never from the pull request, and no code from a submitted package runs: registry-validate only reads and extracts
+# packages with the Host's extractor. A pull request leaves sequence, generatedAt and expires as the deployed index has
+# them; the signing run sets them (sign.yml).
 name: validate
 on: pull_request
 permissions:
   contents: read
+env:
+  DEPLOYED: https://parsingk.github.io/astera-plugins
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      # Placeholder: this skeleton does not install the astera command. Add a step that installs it at a version you
-      # pinned (docs/cli.md says how); until then this step stops the run rather than pass without checking.
-      - name: Need the astera command
-        run: command -v astera || { echo "install the astera command at a pinned version first (docs/cli.md)"; exit 1; }
-      - name: Check the index and every package beside it
-        run: astera plugins registry-validate --path index.json
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: registry
+          persist-credentials: false
+      # The commit of parsingk/astera whose registry tooling this registry trusts. Set it when the registry is created,
+      # and move it only in a reviewed pull request of its own. The value below is a placeholder that stops the run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: parsingk/astera
+          ref: '0000000000000000000000000000000000000000'
+          path: tooling
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Build the pinned Astera tooling
+        working-directory: tooling
+        run: |
+          npm ci --ignore-scripts
+          npx electron-vite build
+      # A 404 means nothing is deployed yet (the first index); any other failure stops the check
+      - name: Fetch the deployed signed index
+        id: deployed
+        run: |
+          mkdir deployed
+          code=$(curl -sS --proto '=https' -o deployed/index.json -w '%{http_code}' "$DEPLOYED/index.json")
+          if [ "$code" = 404 ]; then echo "found=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "$code" = 200 ] || { echo "the deployed index answered $code"; exit 1; }
+          for f in index.json.sig keys.json keys.json.sig; do curl -fsS --proto '=https' -o "deployed/$f" "$DEPLOYED/$f"; done
+          echo "found=true" >> "$GITHUB_OUTPUT"
+      - name: Check the index and every package it names
+        env:
+          FOUND: ${{ steps.deployed.outputs.found }}
+        run: |
+          previous=()
+          if [ "$FOUND" = true ]; then previous=(--previous deployed/index.json --same-stamp); fi
+          set +e
+          node tooling/out/main/cli.js --human plugins registry-validate --path registry/index.json --official --fetch-artifacts "${previous[@]}" > result.txt 2>&1
+          status=$?
+          set -e
+          cat result.txt
+          { echo '## Registry check'; echo; echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status

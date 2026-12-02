@@ -19,6 +19,10 @@ on:
   # yet, swap this for a `push:` trigger scoped to that branch and take it back out afterwards.
   workflow_dispatch:
 
+# Read only: the build and its check write nothing to the repository (Plugin Ecosystem spec §4.4).
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

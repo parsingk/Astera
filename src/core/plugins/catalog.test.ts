@@ -267,4 +267,9 @@ describe('the index, PE-C additions', () => {
     ])
     expect(publisherProblems(ok(index()))).toEqual(['the index lists no publishers'])
   })
+
+  it('publisherProblems takes an empty publishers list for an index with no plugin yet', () => {
+    expect(publisherProblems(ok(index({ publishers: [], plugins: [] })))).toEqual([])
+    expect(publisherProblems(ok(index({ publishers: [] })))).toEqual(['astera-hello-panel is published as example, which the publishers list does not name'])
+  })
 })

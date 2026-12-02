@@ -1,33 +1,94 @@
-# Signs the merged index. Started by hand by a maintainer on the main branch, never by a pull request; the signing key
-# is its only secret.
+# Signs the reviewed index. Started by hand by the maintainer on main, never by a pull request. It runs in the
+# catalog-signing environment, whose required reviewer is the maintainer and whose only secret is the catalog key; the
+# root keys never enter GitHub. It sets sequence, generatedAt and expires itself, refuses to sign if anything else
+# differs from the reviewed commit, signs those exact bytes, commits the index with its signature so what was signed is
+# public, and deploys the signed files.
 name: sign
 on: workflow_dispatch
-permissions:
-  contents: write
+permissions: {}
+concurrency:
+  group: catalog-signing
+  cancel-in-progress: false
+env:
+  DEPLOYED: https://parsingk.github.io/astera-plugins
 jobs:
   sign:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: catalog-signing
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
-      # Placeholder: this skeleton does not install the astera command. Add a step that installs it at a version you
-      # pinned (docs/cli.md says how); until then this step stops the run rather than pass without checking.
-      - name: Need the astera command
-        run: command -v astera || { echo "install the astera command at a pinned version first (docs/cli.md)"; exit 1; }
-      - name: Validate before signing
-        run: astera plugins registry-validate --path index.json
-      - name: Sign
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: registry
+      # The same pinned tooling commit as validate.yml; the placeholder stops the run until it is set
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: parsingk/astera
+          ref: '0000000000000000000000000000000000000000'
+          path: tooling
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Build the pinned Astera tooling
+        working-directory: tooling
+        run: |
+          npm ci --ignore-scripts
+          npx electron-vite build
+      - name: Fetch the deployed signed index
+        id: deployed
+        run: |
+          mkdir deployed
+          code=$(curl -sS --proto '=https' -o deployed/index.json -w '%{http_code}' "$DEPLOYED/index.json")
+          if [ "$code" = 404 ]; then echo "found=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "$code" = 200 ] || { echo "the deployed index answered $code"; exit 1; }
+          for f in index.json.sig keys.json keys.json.sig; do curl -fsS --proto '=https' -o "deployed/$f" "$DEPLOYED/$f"; done
+          echo "found=true" >> "$GITHUB_OUTPUT"
+      - name: Stamp the reviewed index
+        working-directory: registry
         env:
-          REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
+          FOUND: ${{ steps.deployed.outputs.found }}
+        run: |
+          git show "$GITHUB_SHA:index.json" > "$RUNNER_TEMP/reviewed.json"
+          previous=()
+          if [ "$FOUND" = true ]; then previous=(--previous ../deployed/index.json); fi
+          node ../tooling/out/main/cli.js --human plugins registry-stamp --path index.json "${previous[@]}"
+      - name: Sign
+        working-directory: registry
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+          CATALOG_KEY_ID: ${{ vars.CATALOG_KEY_ID }}
+          FOUND: ${{ steps.deployed.outputs.found }}
         run: |
           umask 077
-          printf '%s\n' "$REGISTRY_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
-          astera plugins registry-sign --path index.json --key-file "$RUNNER_TEMP/key.pem" --key-id main
-          rm -f "$RUNNER_TEMP/key.pem"
-      - name: Commit the signature
+          printf '%s\n' "$CATALOG_SIGNING_KEY" > "$RUNNER_TEMP/catalog.pem"
+          previous=()
+          if [ "$FOUND" = true ]; then previous=(--previous ../deployed/index.json); fi
+          status=0
+          node ../tooling/out/main/cli.js --human plugins registry-sign --path index.json --key-file "$RUNNER_TEMP/catalog.pem" --key-id "$CATALOG_KEY_ID" --reviewed "$RUNNER_TEMP/reviewed.json" --official --fetch-artifacts "${previous[@]}" || status=$?
+          rm -f "$RUNNER_TEMP/catalog.pem"
+          exit $status
+      - name: Commit the signed index
+        id: commit
+        working-directory: registry
         run: |
           git config user.name "registry-signer"
           git config user.email "registry-signer@users.noreply.github.com"
-          git add index.json.sig
-          git commit -m "chore: sign index"
-          git push
+          git add index.json index.json.sig
+          git commit -m "chore: sign index $(node -p "require('./index.json').sequence")"
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: sign
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      ref: ${{ needs.sign.outputs.commit }}

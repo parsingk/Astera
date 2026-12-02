@@ -356,7 +356,8 @@ const covers = (ids: readonly string[], id: string): boolean => ids.some((x) => 
 
 /** Each plugin's publisher is listed, and that publisher's ids cover the plugin's id (PE-C, official catalog only). */
 export function publisherProblems(c: Pick<Catalog, 'plugins' | 'publishers'>): string[] {
-  if (!c.publishers || c.publishers.length === 0) return ['the index lists no publishers']
+  // The list must be there; an empty one is an index with no plugin yet, and each plugin it would hold fails on its own
+  if (c.publishers === undefined) return ['the index lists no publishers']
   const out: string[] = []
   for (const p of c.plugins) {
     const owner = c.publishers.find((x) => x.id === p.publisher)

@@ -25,6 +25,11 @@ on:
 # Node 22 and Node 24 both run. The Mac check ran on Node 24 and found Electron's install and five tests broken
 # there, which a Node 22-only CI never saw. release.yml and measure-sandbox.yml stay on Node 22: releases are built
 # on 22 only, and 22 is the floor in package.json `engines`.
+#
+# Read only: nothing here writes to the repository (Plugin Ecosystem spec §4.4).
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build (${{ matrix.os }}, node ${{ matrix.node }})
