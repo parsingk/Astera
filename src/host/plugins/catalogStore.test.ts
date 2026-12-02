@@ -176,15 +176,41 @@ describe('createCatalogStore', () => {
 describe('createCatalogStore, final review fixes', () => {
   const other = generateCatalogKey()
 
-  it('drops the rollback floor of a kept index whose key was removed, so a new key’s lower index is taken (I2)', async () => {
+  // PE-C (trust root design, "The floor"): the floor is its own record by address, so taking a key away no longer lets an
+  // older index back; only forgetting the source starts it over (this replaces the Phase 4 I2 rule)
+  it('keeps an own source’s floor when its key is removed, and starts again only after it is cleared', async () => {
     const store = createCatalogStore({ root, now: () => 0 })
-    await store.setSource(SOURCE(await publish(indexText({ sequence: 9 }))))
-    await store.refresh()
-    await publish(indexText({ sequence: 2 }), (b) => signIndex(b, 'next', other.privateKeyPem))
-    await store.setSource({ url: path.join(registry, 'index.json'), keys: [{ id: 'next', publicKey: other.publicKey }] })
+    await store.setSource(SOURCE(await publish(indexText({ sequence: 5 }))))
     expect(await store.refresh()).toEqual({ ok: true })
-    const c = await store.current()
-    expect(c.configured && c.catalog?.sequence).toBe(2)
+    await publish(indexText({ sequence: 2 }), (b) => signIndex(b, 'next', other.privateKeyPem))
+    const next = { url: path.join(registry, 'index.json'), keys: [{ id: 'next', publicKey: other.publicKey }] }
+    await store.setSource(next)
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the index is number 2, older than number 5 already read: an older index is not taken back' })
+    expect(await store.clearSource()).toEqual({ changed: true })
+    expect(await store.clearSource()).toEqual({ changed: false })
+    await store.setSource(next)
+    expect(await store.refresh()).toEqual({ ok: true })
+  })
+
+  it('seeds the floor from a kept copy that still verifies, as an install from before this release has', async () => {
+    const store = createCatalogStore({ root, now: () => 0 })
+    await store.setSource(SOURCE(await publish(indexText({ sequence: 3 }))))
+    await store.refresh()
+    await fs.rm(path.join(root, 'catalog-floor.json'), { force: true })
+    await publish(indexText({ sequence: 1 }))
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the index is number 1, older than number 3 already read: an older index is not taken back' })
+  })
+
+  it('reseeds an unreadable floor file and ignores a wrong-shaped entry, never reading it as 0', async () => {
+    const store = createCatalogStore({ root, now: () => 0 })
+    const url = await publish(indexText({ sequence: 3 }))
+    await store.setSource(SOURCE(url))
+    await store.refresh()
+    await publish(indexText({ sequence: 2 }))
+    for (const text of ['{', JSON.stringify({ [url]: { indexSequence: 'x' } }), JSON.stringify({ [url]: { indexSequence: 0, indexSha256: 'a'.repeat(64) } })]) {
+      await fs.writeFile(path.join(root, 'catalog-floor.json'), text)
+      expect(await store.refresh()).toEqual({ ok: false, problem: 'the index is number 2, older than number 3 already read: an older index is not taken back' })
+    }
   })
 
   it('reads artifacts beside a local index named with forward slashes or . and .. parts (I3)', async () => {

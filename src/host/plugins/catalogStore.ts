@@ -4,21 +4,26 @@
 // read and accepted only if it does not go back; the copy kept is verified again with the keys set now each time it is
 // read, so changing the keys takes effect at once. A network failure keeps the copy it had. Artifacts are downloaded
 // once into `.downloads`, by the sha256 the index names, and are never trusted for any other reason than those bytes.
+// The floor an index must not go below is its own record by source address (PE-C), apart from the kept copy, so taking
+// a key away does not reset it; only forgetting the source does.
 import { createHash, randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { CATALOG_INDEX_MAX_BYTES, isBesideIndex, isExpired, parseCatalog, type Catalog, type CatalogVersion } from '../../core/plugins/catalog'
 import { acceptIndex, isEd25519PublicKey, verifyIndex, type CatalogKey } from './catalogVerify'
+import { createFetcher, isHttpsUrl } from './fetchBytes'
 
 export const CATALOG_SOURCE_FILE = 'catalog-source.json'
 export const CATALOG_CACHE_FILE = 'catalog-cache.json'
+/** The floor each source's index must not go below, keyed by source address (PE-C, trust root design "The floor"). */
+export const CATALOG_FLOOR_FILE = 'catalog-floor.json'
 export const CATALOG_DOWNLOADS = '.downloads'
-/** How long an answer may take to start, and then how long it may go without sending anything: a large package on a slow
- *  link is fine as long as it keeps coming (final review m2). */
-const FETCH_TIMEOUT_MS = 20_000
-const IDLE_MS = 30_000
-const MAX_REDIRECTS = 5
 const MAX_KEYS = 8
+
+export interface OwnFloor {
+  indexSequence: number
+  indexSha256: string
+}
 
 export interface CatalogSource {
   url: string
@@ -39,13 +44,11 @@ export type CatalogView =
     }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const isHttpsUrl = (v: string): boolean => {
-  try {
-    return new URL(v).protocol === 'https:'
-  } catch {
-    return false
-  }
-}
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1
+const isSha256 = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
+/** A floor entry as written, or null for anything else: a wrong-shaped entry is never read as a floor of 0. */
+const ownFloorOf = (v: unknown): OwnFloor | null =>
+  isObject(v) && isCount(v.indexSequence) && isSha256(v.indexSha256) ? { indexSequence: v.indexSequence, indexSha256: v.indexSha256 } : null
 const isLocalIndex = (v: string): boolean => path.isAbsolute(v) && v.toLowerCase().endsWith('.json') && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v)
 const sha256Of = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
 
@@ -64,8 +67,8 @@ export function catalogSourceProblem(v: unknown): string | null {
 export interface CatalogStore {
   source(): Promise<CatalogSource | null>
   setSource(s: CatalogSource): Promise<void>
-  /** Forgets the source and the copy kept with it. */
-  clearSource(): Promise<void>
+  /** Forgets the source, the copy kept with it and its floor; `changed` says whether a source was set. */
+  clearSource(): Promise<{ changed: boolean }>
   /** Fetches, verifies and keeps a newer index; the copy kept stays when anything fails. */
   refresh(): Promise<{ ok: true } | { ok: false; problem: string }>
   current(): Promise<CatalogView>
@@ -86,8 +89,9 @@ export function signatureUrl(indexUrl: string): string {
 export function createCatalogStore(d: { root: string; now: () => number; fetch?: typeof fetch; idleMs?: number; startMs?: number }): CatalogStore {
   const sourceFile = path.join(d.root, CATALOG_SOURCE_FILE)
   const cacheFile = path.join(d.root, CATALOG_CACHE_FILE)
+  const floorFile = path.join(d.root, CATALOG_FLOOR_FILE)
   const downloads = path.join(d.root, CATALOG_DOWNLOADS)
-  const doFetch = d.fetch ?? fetch
+  const fetchBytes = createFetcher(d)
 
   const readJson = async (file: string): Promise<unknown> => {
     try {
@@ -106,65 +110,6 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
   async function source(): Promise<CatalogSource | null> {
     const v = await readJson(sourceFile)
     return catalogSourceProblem(v) === null ? (v as CatalogSource) : null
-  }
-
-  const idleMs = d.idleMs ?? IDLE_MS
-  const startMs = d.startMs ?? FETCH_TIMEOUT_MS
-
-  /** One request whose answer must start within `startMs`. The time limit ends once the answer has started: fetch cuts
-   *  the body too when its signal fires, so a signal that still fired later would end a download that is still coming
-   *  (AbortSignal.timeout did, at 20 s in all). The body's own limit is the idle wait in fetchBytes. */
-  async function fetchStarted(at: string): Promise<Response> {
-    const started = new AbortController()
-    const timer = setTimeout(() => started.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), startMs)
-    try {
-      return await doFetch(at, { signal: started.signal, redirect: 'manual' })
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-
-  /** At most `max` bytes from an https address. Each redirect is followed by hand and must stay https (final review
-   *  m1); the answer may take `startMs` to start, then must keep coming (`idleMs` with nothing is too long). */
-  async function fetchBytes(url: string, max: number, what: string): Promise<Buffer> {
-    let at = url
-    let res: Response | null = null
-    for (let hop = 0; ; hop++) {
-      res = await fetchStarted(at)
-      if (res.status < 300 || res.status >= 400) break
-      const location = res.headers.get('location')
-      if (location === null) throw new Error(`${what} answered ${res.status} with no address to go to`)
-      const next = new URL(location, at).href
-      if (!isHttpsUrl(next)) throw new Error(`${at} redirects to ${next}, not an https address`)
-      if (hop >= MAX_REDIRECTS) throw new Error(`${what} redirects more than ${MAX_REDIRECTS} times`)
-      at = next
-    }
-    if (res.url && !isHttpsUrl(res.url)) throw new Error(`${what} was answered from ${res.url}, not an https address`)
-    if (!res.ok) throw new Error(`${what} answered ${res.status}`)
-    if (!res.body) return Buffer.alloc(0)
-    const reader = res.body.getReader()
-    const parts: Buffer[] = []
-    let size = 0
-    for (;;) {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const idle = new Promise<'idle'>((resolve) => {
-        timer = setTimeout(() => resolve('idle'), idleMs)
-      })
-      const next = await Promise.race([reader.read(), idle]).finally(() => clearTimeout(timer))
-      if (next === 'idle') {
-        await reader.cancel().catch(() => {})
-        throw new Error(`${what} stopped sending for ${idleMs} ms`)
-      }
-      const { done, value } = next
-      if (done) break
-      size += value.byteLength
-      if (size > max) {
-        await reader.cancel().catch(() => {})
-        throw new Error(`${what} is larger than the ${max} bytes the catalog names`)
-      }
-      parts.push(Buffer.from(value))
-    }
-    return Buffer.concat(parts)
   }
 
   async function readLocal(file: string, max: number, what: string): Promise<Buffer> {
@@ -190,6 +135,30 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
     return parsed.ok ? { sequence: parsed.catalog.sequence, sha256: sha256Of(Buffer.from(k.index, 'utf8')) } : null
   }
 
+  /** Every source's floor; an unreadable file reads as none, and each source then reseeds its own. */
+  const floors = async (): Promise<Record<string, unknown>> => {
+    const v = await readJson(floorFile)
+    return isObject(v) ? v : {}
+  }
+  const setFloor = async (url: string, entry: OwnFloor | null): Promise<void> => {
+    const all = await floors()
+    if (entry === null) delete all[url]
+    else all[url] = entry
+    await writeJson(floorFile, all)
+  }
+
+  /** The floor of `s`'s index: its record, or, when there is none (an install from before PE-C) or it is damaged, the kept
+   *  copy while it still verifies, written down as the record. */
+  async function ownFloor(s: CatalogSource): Promise<OwnFloor | null> {
+    const recorded = ownFloorOf((await floors())[s.url])
+    if (recorded !== null) return recorded
+    const k = await verifiedKept(s)
+    if (k === null) return null
+    const seeded = { indexSequence: k.sequence, indexSha256: k.sha256 }
+    await setFloor(s.url, seeded)
+    return seeded
+  }
+
   return {
     source,
     async setSource(s) {
@@ -200,8 +169,11 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
       await writeJson(sourceFile, { url, keys: s.keys.map((k) => ({ id: k.id, publicKey: k.publicKey })) })
     },
     async clearSource() {
+      const s = await source()
       await fs.rm(sourceFile, { force: true })
       await fs.rm(cacheFile, { force: true })
+      if (s !== null) await setFloor(s.url, null)
+      return { changed: s !== null }
     },
     async refresh() {
       const s = await source()
@@ -214,12 +186,13 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
         const parsed = parseCatalog(bytes.toString('utf8'))
         if (!parsed.ok) return { ok: false, problem: `the index cannot be read: ${parsed.problems.slice(0, 3).join('; ')}` }
         const sha256 = sha256Of(bytes)
-        // The floor is the kept index only while it still verifies with the keys set now, its number read from it: a
-        // kept index whose key was taken away stops counting, so a new key can start again (final review I2)
-        const before = await verifiedKept(s)
-        const refused = acceptIndex(before, { sequence: parsed.catalog.sequence, sha256 })
+        // The floor is the source's own record, kept apart from the copy: taking a key away no longer lets an older
+        // index back (PE-C; it replaces the Phase 4 I2 rule). Only clearing the source starts it over
+        const before = await ownFloor(s)
+        const refused = acceptIndex(before && { sequence: before.indexSequence, sha256: before.indexSha256 }, { sequence: parsed.catalog.sequence, sha256 })
         if (refused !== null) return { ok: false, problem: refused }
         await writeJson(cacheFile, { url: s.url, fetchedAt: d.now(), sequence: parsed.catalog.sequence, sha256, index: bytes.toString('utf8'), sig })
+        await setFloor(s.url, { indexSequence: parsed.catalog.sequence, indexSha256: sha256 })
         return { ok: true }
       } catch (e) {
         return { ok: false, problem: e instanceof Error ? e.message : String(e) }
