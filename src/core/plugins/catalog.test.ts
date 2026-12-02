@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CATALOG_ARTIFACT_MAX_BYTES, compareVersions, entryMismatch, isExpired, isRevoked, latestCompatible, parseCatalog, type Catalog, type CatalogEntry } from './catalog'
+import { CATALOG_ARTIFACT_MAX_BYTES, compareVersions, entryMismatch, generatedAtProblem, isExpired, isRevoked, latestCompatible, officialProblems, parseCatalog, publisherProblems, type Catalog, type CatalogEntry } from './catalog'
 import type { PluginManifest } from './manifest'
 
 const SHA = 'a'.repeat(64)
@@ -57,8 +57,8 @@ describe('parseCatalog', () => {
 
   it('refuses a plugin entry with a bad id, category, trust level or address, and a repeated id', () => {
     expect(problems(index({ plugins: [plugin({ id: 'Bad Id' })] })).some((p) => p.startsWith('plugins: Bad Id'))).toBe(true)
-    expect(problems(index({ plugins: [plugin({ category: 'games' })] }))).toContain('plugins: astera-hello-panel: category games is not one of development, agents, devops, themes, quality')
-    expect(problems(index({ plugins: [plugin({ trustLevel: 'sandboxed' })] }))).toContain('plugins: astera-hello-panel: trustLevel sandboxed is not one of trusted, restricted-ui, declarative')
+    expect(problems(index({ plugins: [plugin({ category: 5 })] }))).toContain('plugins: astera-hello-panel: category 5 is not one of development, agents, devops, themes, quality')
+    expect(problems(index({ plugins: [plugin({ trustLevel: 'Not A Word' })] }))).toContain('plugins: astera-hello-panel: trustLevel Not A Word is not one of trusted, restricted-ui, declarative')
     expect(problems(index({ plugins: [plugin({ sourceUrl: 'http://example.invalid/x' })] }))).toContain('plugins: astera-hello-panel: sourceUrl must be an https address')
     expect(problems(index({ plugins: [plugin(), plugin()] }))).toContain('plugins names astera-hello-panel twice')
   })
@@ -126,6 +126,13 @@ describe('entryMismatch', () => {
     expect(entryMismatch(manifest({ trust: 'trusted' }), e, v)).toBe('the package is trusted, the catalog lists it as restricted-ui')
     expect(entryMismatch(manifest({ permissions: ['commands.register', 'workspace.read'] }), e, v)).toBe('the package asks for workspace.read, which the catalog does not list')
   })
+
+  // PE-C: the version's Plugin API is checked at install, as its id and version are
+  it('refuses a package whose Plugin API is not the one the version lists', () => {
+    expect(entryMismatch(manifest({ apiVersion: '1' }), e, { ...v, apiVersion: '2' })).toBe('the package speaks Plugin API 1, the catalog lists 2')
+    expect(entryMismatch(manifest({ apiVersion: '2' }), e, { ...v, apiVersion: '2' })).toBeNull()
+    expect(entryMismatch(manifest({ apiVersion: '1' }), e, v)).toBeNull()
+  })
 })
 
 // Phase 4 final review m6, m7
@@ -147,5 +154,117 @@ describe('catalog final review fixes', () => {
 
   it('refuses a sequence past the safest whole number', () => {
     expect(problems(index({ sequence: 1e300 }))).toContain('sequence must be a whole number of 1 or more')
+  })
+})
+
+// PE-C (trust root design, schema additions): fields the spec asks for, mapped onto schemaVersion 1
+describe('the index, PE-C additions', () => {
+  const DAY = 86_400_000
+  const GEN = Date.parse('2026-12-01T00:00:00Z')
+
+  it('refuses an index that names a key twice', () => {
+    const text = index().replace('"schemaVersion":1', '"schemaVersion":1,"schemaVersion":1')
+    expect(problems(text).join(' ')).toContain('appears twice')
+  })
+
+  it('reads generatedAt, official, tags, publishers, platforms and apiVersion', () => {
+    const c = ok(
+      index({
+        generatedAt: '2026-12-01T00:00:00Z',
+        publishers: [{ id: 'example', name: 'Example', ids: ['astera-hello-panel', '@example/*'] }],
+        plugins: [plugin({ official: true, tags: ['panel', 'hello-world'], versions: [version({ apiVersion: '2', platforms: [{ os: 'win32', arch: 'x64' }] })] })]
+      })
+    )
+    expect(c.generatedAt).toBe(GEN)
+    expect(c.publishers).toEqual([{ id: 'example', name: 'Example', ids: ['astera-hello-panel', '@example/*'] }])
+    expect(c.plugins[0].official).toBe(true)
+    expect(c.plugins[0].tags).toEqual(['panel', 'hello-world'])
+    expect(c.plugins[0].versions[0].apiVersion).toBe('2')
+    expect(c.plugins[0].versions[0].platforms).toEqual([{ os: 'win32', arch: 'x64' }])
+    expect(c.unavailable).toEqual([])
+  })
+
+  it('refuses more than 8 tags, and a tag that is not a short lower-case word', () => {
+    expect(problems(index({ plugins: [plugin({ tags: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] })] })).join(' ')).toContain('tags')
+    expect(problems(index({ plugins: [plugin({ tags: ['Has Space'] })] })).join(' ')).toContain('tags')
+    expect(problems(index({ plugins: [plugin({ tags: ['x'.repeat(25)] })] })).join(' ')).toContain('tags')
+  })
+
+  it('refuses a malformed publishers list, official flag or platform', () => {
+    expect(problems(index({ publishers: [{ id: 'Bad', name: 'x', ids: [] }] })).join(' ')).toContain('publishers')
+    expect(problems(index({ publishers: [{ id: 'example', name: 'x', ids: ['Not A Name'] }] })).join(' ')).toContain('publishers')
+    expect(problems(index({ plugins: [plugin({ official: 'yes' })] })).join(' ')).toContain('official')
+    expect(problems(index({ plugins: [plugin({ versions: [version({ platforms: [{ os: 5, arch: 'x64' }] })] })] })).join(' ')).toContain('platforms')
+  })
+
+  it('makes an entry with an unknown category or trust level unavailable, keeping the rest and revoked[]', () => {
+    const c = ok(
+      index({
+        plugins: [plugin({ id: 'a-plugin', category: 'games' }), plugin({ id: 'b-plugin' }), plugin({ id: 'c-plugin', trustLevel: 'sandboxed' })],
+        revoked: [{ id: 'a-plugin', version: '*', reason: 'r' }]
+      })
+    )
+    expect(c.plugins.map((p) => p.id)).toEqual(['b-plugin'])
+    expect(c.unavailable).toEqual([
+      { id: 'a-plugin', reason: 'needs a newer Astera (category games)' },
+      { id: 'c-plugin', reason: 'needs a newer Astera (trustLevel sandboxed)' }
+    ])
+    expect(isRevoked(c, 'a-plugin', '0.1.0')).toBe('r')
+  })
+
+  it('makes a version with an unknown apiVersion or platform unavailable', () => {
+    const c = ok(
+      index({
+        plugins: [
+          plugin({
+            versions: [version({ version: '1.0.0', apiVersion: '9' }), version({ version: '1.1.0', platforms: [{ os: 'plan9', arch: 'x64' }] }), version({ version: '1.2.0' })]
+          })
+        ]
+      })
+    )
+    expect(c.plugins[0].versions.map((v) => v.version)).toEqual(['1.2.0'])
+    expect(c.unavailable).toEqual([
+      { id: 'astera-hello-panel', version: '1.0.0', reason: 'needs a newer Astera (apiVersion 9)' },
+      { id: 'astera-hello-panel', version: '1.1.0', reason: 'needs a newer Astera (platform plan9/x64)' }
+    ])
+  })
+
+  it('keeps an entry whose every version is unavailable, with none offered', () => {
+    const c = ok(index({ plugins: [plugin({ versions: [version({ apiVersion: '9' })] })] }))
+    expect(c.plugins[0].versions).toEqual([])
+    expect(latestCompatible(c.plugins[0], '1.6.0', () => null)).toBeNull()
+  })
+
+  it('still refuses the whole index for a structural problem in an entry it cannot use', () => {
+    expect(problems(index({ plugins: [plugin({ category: 'games', versions: [version({ sha256: 'nope' })] }), plugin({ id: 'b-plugin' })] })).join(' ')).toContain('sha256')
+  })
+
+  it('generatedAtProblem refuses a generatedAt more than a day in the future', () => {
+    expect(generatedAtProblem({ generatedAt: GEN + 25 * 3_600_000 }, GEN)).toContain('in the future')
+    expect(generatedAtProblem({ generatedAt: GEN + 23 * 3_600_000 }, GEN)).toBeNull()
+    expect(generatedAtProblem({}, GEN)).toBeNull()
+  })
+
+  it('officialProblems holds expires to 180 days after generatedAt (or now), and needs publishers', () => {
+    const base = (over: Record<string, unknown>): Catalog =>
+      ok(index({ generatedAt: '2026-12-01T00:00:00Z', publishers: [{ id: 'example', name: 'Example', ids: ['astera-hello-panel'] }], ...over }))
+    expect(officialProblems(base({ expires: new Date(GEN + 180 * DAY).toISOString() }), GEN)).toEqual([])
+    expect(officialProblems(base({ expires: new Date(GEN + 181 * DAY).toISOString() }), GEN).join(' ')).toContain('180 days')
+    const noGen = ok(index({ expires: new Date(GEN + 181 * DAY).toISOString(), publishers: [{ id: 'example', name: 'Example', ids: ['astera-hello-panel'] }] }))
+    expect(officialProblems(noGen, GEN).join(' ')).toContain('180 days')
+    expect(officialProblems(base({ publishers: undefined, expires: new Date(GEN + DAY).toISOString() }), GEN).join(' ')).toContain('publishers')
+  })
+
+  it('publisherProblems: a scope covers its packages, an exact id only itself', () => {
+    const at = (id: string, ids: string[]): string[] =>
+      publisherProblems(ok(index({ publishers: [{ id: 'acme', name: 'Acme', ids }], plugins: [plugin({ id, publisher: 'acme' })] })))
+    expect(at('@acme/x', ['@acme/*'])).toEqual([])
+    expect(at('acme-x', ['@acme/*'])).toEqual(['acme-x is published as acme, whose ids do not include it'])
+    expect(at('acme-x', ['acme-x'])).toEqual([])
+    expect(at('acme-y', ['acme-x'])).toEqual(['acme-y is published as acme, whose ids do not include it'])
+    expect(publisherProblems(ok(index({ publishers: [{ id: 'other', name: 'Other', ids: ['astera-hello-panel'] }] })))).toEqual([
+      'astera-hello-panel is published as example, which the publishers list does not name'
+    ])
+    expect(publisherProblems(ok(index()))).toEqual(['the index lists no publishers'])
   })
 })
