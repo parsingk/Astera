@@ -14,7 +14,9 @@ import { type BrowserTab, type FileTab, type PluginPanelTabInfo, type RecordTab 
 import { BrowserPane, type BrowserStatePatch } from './components/BrowserPane'
 import { AppMirrorPane } from './components/AppMirrorPane'
 import type { AgentPointerState } from './components/agentOverlay'
-import { FileEditor } from './components/FileEditor'
+import { FileEditor, buildEditorState, liveEditorView } from './components/FileEditor'
+import { PanelAsks, type EditorSaveAnswer } from './components/PanelAsks'
+import { applyPanelEdit } from './lib/panelEdit'
 import { MarkdownSplit } from './components/MarkdownSplit'
 import { invalidateImageCache } from './components/MarkdownPreview'
 import type { EditorState, StateEffect } from '@codemirror/state'
@@ -170,7 +172,7 @@ import {
   type PaneNode
 } from '../../core/panes/tree'
 import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseTab, pluginTab, recordTab, sessionTab } from '../../core/panes/tabId'
-import { panelCommands, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
+import { panelCommands, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { usePluginRows } from './lib/pluginRows'
 import { useTheme } from './lib/theme'
@@ -2183,6 +2185,47 @@ export default function App(): React.JSX.Element {
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
   openPluginPanelRef.current = openPluginPanel
+
+  /** "Open in <panel>" for a file (PE-B part 1): main holds the file until a guest of that panel listens, and the panel's
+   *  tab opens or comes forward as its command would bring it. */
+  const openFileInPanel = (p: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }, path: string): void => {
+    void window.api.plugins.openFileIn(p.pluginId, p.panelId, path).then(
+      (r) => {
+        if (!r.ok) toast.error(t('plugins.openIn.failed', { reason: r.reason }))
+      },
+      (e: unknown) => toast.error(t('plugins.openIn.failed', { reason: e instanceof Error ? e.message : String(e) }))
+    )
+    openPluginPanel(p)
+  }
+  /** The "Open in <panel>" items for a file, from the plugins that can show a panel now. */
+  const openWithItems = (path: string): MenuItem[] =>
+    panelsForFile(pluginRows ?? [], path).map((p) => ({ label: t('plugins.openIn', { panel: p.panelTitle, plugin: p.pluginName }), onSelect: () => openFileInPanel(p, path) }))
+
+  /** A plugin panel's save into a file open in the editor (PE-B part 1, main/plugins/panelFiles.ts): a tab with unsaved
+   *  changes refuses; a clean one takes the text as one edit, so undo reverts it, and saves it as Ctrl+S would. A file in
+   *  no tab is main's to write. The path is the file's real one, compared as Windows compares paths on a drive. */
+  const answerEditorSave = async (path: string, text: string): Promise<EditorSaveAnswer> => {
+    const norm = (p: string): string => {
+      const s = p.replace(/\\/g, '/')
+      return /^[a-zA-Z]:/.test(s) ? s.toLowerCase() : s
+    }
+    const tab = fileTabsRef.current.find((f) => norm(f.path) === norm(path))
+    if (!tab) return 'absent'
+    flushPendingEdits()
+    const buf = fileBuffersRef.current[tab.id]
+    if (!buf || buf.loading || buf.readOnly || buf.content !== buf.savedContent) return 'dirty'
+    const next = toLf(text)
+    const cachedNow = editorCacheRef.current.get(tab.path)
+    const r = applyPanelEdit({
+      view: liveEditorView(tab.path),
+      cached: cachedNow && cachedNow.state.doc.toString() === buf.content ? cachedNow : undefined,
+      build: () => buildEditorState(tab.path, buf.content, false),
+      text: next
+    })
+    if (r.kind === 'cached') editorCacheRef.current.save(tab.path, r.state, null)
+    setBufferContent(tab.id, next)
+    return (await saveFile(tab.id)) ? 'saved' : 'failed'
+  }
 
   /** A resolved path link (a console, a terminal, a SendUserFile row): media goes to the viewer, any
    *  other file to an ordinary file tab at the line the output named. */
@@ -5837,6 +5880,7 @@ export default function App(): React.JSX.Element {
                 onPathRenamed={handlePathRenamed}
                 onPathDeleted={handlePathDeleted}
                 onRunFile={runFile}
+                openWith={openWithItems}
                 onKube={(verb, selection) => {
                   if (currentProject) void kubeEditor.explorerAction(verb, selection, currentProject, openFile)
                 }}
@@ -7150,7 +7194,11 @@ export default function App(): React.JSX.Element {
             const agentTab = parseTab(tid)?.kind === 'browser' ? browserTabsRef.current.find((b) => b.id === tid && b.agentSessionId !== undefined) : undefined
             const agentSid = agentTab?.agentSessionId
             const agentRunning = agentSid !== undefined && agentBusy[agentSid] === true
+            // A file tab's file in a plugin panel that opens its type (PE-B part 1)
+            const fileTab = tabRef?.kind === 'file' ? fileTabsRef.current.find((f) => f.id === tid) : undefined
+            const openWith = fileTab ? openWithItems(fileTab.path) : []
             return [
+              ...(openWith.length > 0 ? ([...openWith, 'separator'] as MenuItem[]) : []),
               // 세션 탭에만. 파일 탭의 라벨은 파일 이름이라 여기서 바꿀 것이 아니고, 기록 탭의
               // 라벨은 그 기록의 요청문이다. 더블클릭과 같은 자리를 연다.
               ...(isSession
@@ -7421,6 +7469,7 @@ export default function App(): React.JSX.Element {
         />
       )}
       <ConfirmHost />
+      <PanelAsks onEditorSave={answerEditorSave} />
       {/* The first-run question. Two things gate it, and the second was measured rather than guessed:
           it sits below the CLI-missing branch above, which returns early, and it waits for an account
           to exist. A genuinely fresh profile opens with the detected-accounts modal already up, and

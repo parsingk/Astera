@@ -184,3 +184,19 @@ export function secretNamesIn(text: string): string[] {
 export function holdsGrant(grants: readonly OriginGrant[], origin: string, need: OriginAccess): OriginGrant | null {
   return grants.find((g) => g.origin === origin && (need === 'read' || g.access === 'send')) ?? null
 }
+
+/** What main asks the person for a panel (main/plugins/panelAsk.ts sends it, the window shows it): a new origin, a
+ *  secret, a file to pick or to name, and whether an open editor tab takes a panel's save. */
+export type PanelAsk =
+  | { kind: 'origin'; pluginName: string; origin: string; place: 'public' | 'loopback' | 'private'; need: OriginAccess }
+  | { kind: 'secret'; pluginName: string; name: string; label: string; origins: string[] }
+  | { kind: 'pick'; pluginName: string; panelTitle: string; root: string; extensions: string[] }
+  | { kind: 'create'; pluginName: string; panelTitle: string; root: string; suggestedName: string; extensions: string[] }
+  | { kind: 'editorSave'; path: string; text: string }
+
+/** The window's answer to a PanelAsk, by its kind. */
+export type PanelAnswer =
+  | { origin: 'read' | 'send' | 'refuse' }
+  | { secret: { value: string; origins: string[] } | null }
+  | { path: string | null }
+  | { editor: 'absent' | 'dirty' | 'saved' | 'failed' }

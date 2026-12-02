@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { inSafeMode, panelCommands, panelInfo, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
+import { inSafeMode, panelCommands, panelInfo, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
 
 const row = (over: Partial<PluginRow> = {}): PluginRow => ({
   id: 'hello-panel',
@@ -238,5 +238,23 @@ describe('the broker fields of a row', () => {
         contributes: { commands: [], panels: [{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 'md'] }, { id: 'plain', title: 'Plain' }] }
       }
     ])
+  })
+})
+
+// PE-B part 1: "Open in <panel>" for a file, offered by the panels that list its type
+describe('panelsForFile', () => {
+  const mermaid = row({
+    id: 'mermaid',
+    displayName: 'Mermaid',
+    permissions: ['panels.register', 'files.read'],
+    contributes: { commands: [], panels: [{ id: 'editor', title: 'Mermaid Editor', fileTypes: ['mmd', 'md'] }, { id: 'help', title: 'Help' }] }
+  })
+  it('offers the panels that list the file’s type, of plugins with files.read that can show a panel', () => {
+    expect(panelsForFile([mermaid], '/p/docs/Flow.MMD')).toEqual([{ pluginId: 'mermaid', panelId: 'editor', panelTitle: 'Mermaid Editor', pluginName: 'Mermaid' }])
+    expect(panelsForFile([mermaid], 'C:\p\README.md')).toHaveLength(1)
+    expect(panelsForFile([mermaid], '/p/x.ts')).toEqual([])
+    expect(panelsForFile([mermaid], '/p/Makefile')).toEqual([])
+    expect(panelsForFile([{ ...mermaid, permissions: ['panels.register'] }], '/p/a.mmd')).toEqual([])
+    expect(panelsForFile([{ ...mermaid, enabled: false }], '/p/a.mmd')).toEqual([])
   })
 })

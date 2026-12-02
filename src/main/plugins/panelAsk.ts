@@ -3,20 +3,9 @@
 // (whose deadline is 15 s): it sends the ask to the window on `plugins:ask`, and the window answers on `plugins.answer`
 // by the ask's id. An ask nobody answers, a window that is not there, and an answer of the wrong shape are all null,
 // which the caller reads as a refusal.
-import type { OriginAccess } from '../../core/plugins/broker'
+import type { PanelAnswer, PanelAsk } from '../../core/plugins/broker'
 
-export type PanelAsk =
-  | { kind: 'origin'; pluginName: string; origin: string; place: 'public' | 'loopback' | 'private'; need: OriginAccess }
-  | { kind: 'secret'; pluginName: string; name: string; label: string; origins: string[] }
-  | { kind: 'pick'; pluginName: string; panelTitle: string; root: string; extensions: string[] }
-  | { kind: 'create'; pluginName: string; panelTitle: string; root: string; suggestedName: string; extensions: string[] }
-  | { kind: 'editorSave'; path: string; text: string }
-
-export type PanelAnswer =
-  | { origin: 'read' | 'send' | 'refuse' }
-  | { secret: { value: string; origins: string[] } | null }
-  | { path: string | null }
-  | { editor: 'absent' | 'dirty' | 'saved' | 'failed' }
+export type { PanelAnswer, PanelAsk }
 
 /** How long a person has for a prompt, and how long the window has to say whether a tab takes a save. */
 const PERSON_MS = 120_000

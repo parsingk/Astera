@@ -44,6 +44,8 @@ const EVENT_CHANNELS = [
   'files:changedBatch',
   'problems:changed',
   'plugins:changed',
+  'plugins:ask',
+  'plugins:askGone',
   'keys:fromPage',
   'tests:changed',
   'lsp:state',
@@ -475,7 +477,9 @@ const api = {
     catalogInstall: invoke('plugins.catalogInstall'),
     safeMode: invoke('plugins.safeMode'),
     settings: invoke('plugins.settings'),
-    configure: invoke('plugins.configure')
+    configure: invoke('plugins.configure'),
+    answer: invoke('plugins.answer'),
+    openFileIn: invoke('plugins.openFileIn')
   },
   // Settings › Extensions (Agent Control Plane release 1): the Host's shared extensions, through main's route
   extensions: {

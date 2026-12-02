@@ -1,7 +1,7 @@
 // Settings › Plugins' way to the Host (plugin runtime design P5, slice 2d): the Host's own `plugins-*` commands, sent
 // over the app's `orch-call` as the app, one method a command the tab uses, so the renderer names no other command. The
 // Host checks everything; this only says what it answered, or why nothing came back.
-import type { PluginsApi, PluginsCallAnswer } from '../../core/types'
+import type { PluginsCallAnswer, PluginsHostApi } from '../../core/types'
 import { DEFAULT_CHECK_TIMEOUT_MS } from '../../core/orchestration/types'
 import { TIMEOUT_HEADROOM_MS } from '../../core/publicContract'
 import { NO_HOST_CONNECTION, isHostDeadline } from './worktreeRoute'
@@ -46,7 +46,7 @@ export function hostSender(
   }
 }
 
-export function createPluginsRoute(d: { call: Call }): PluginsApi {
+export function createPluginsRoute(d: { call: Call }): PluginsHostApi {
   const send = hostSender(d)
   return {
     list: () => send('plugins-list', {}),

@@ -174,6 +174,7 @@ export function FileExplorer({
   onPathRenamed,
   onPathDeleted,
   onRunFile,
+  openWith,
   onKube,
   resolveKube,
   kubeFailed,
@@ -202,6 +203,8 @@ export function FileExplorer({
   /** Runs a file from the context menu. The explorer does not own the run panel, so what a started run
    *  does to the screen stays in one place — the App's own run-start path. */
   onRunFile: (path: string) => void
+  /** "Open in <panel>" items for a file: the plugin panels that open its type (PE-B part 1). */
+  openWith?: (path: string) => MenuItem[]
   /** A Kubernetes verb picked from the context menu, with the operation targets. Absent: no Kubernetes item. */
   onKube?: (verb: KubeVerb, selection: string[]) => void
   /** Asked once the Kubernetes submenu opens: the targets' heading and which of `folders` lie in a Helm chart. */
@@ -547,6 +550,9 @@ export function FileExplorer({
         onSelect: () => onRunFile(entry.path)
       })
     }
+    // The plugin panels that open this file's type, each with its file handed over once it listens (PE-B part 1)
+    const openIn = entry && !entry.isDir && openWith ? openWith(entry.path) : []
+    if (openIn.length > 0) items.push('separator', ...openIn)
     if (entry && onKube) {
       const paths = kubePathsOf(entry)
       const isDir = kubeIsDir()

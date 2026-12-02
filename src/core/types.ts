@@ -1,3 +1,4 @@
+import type { PanelAnswer, PanelAsk } from './plugins/broker'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
 import type { GitHubLifecycleDefaults } from './github/lifecycleDefaults'
@@ -1087,6 +1088,10 @@ export interface CoreEvents {
   'problems:changed': null
   /** The Host's plugin list differs from the last one main read (Phase 2 remaining): ask plugins.list again. */
   'plugins:changed': null
+  /** A plugin panel asks the person something (PE-B part 1, main/plugins/panelAsk.ts): answered with plugins.answer. */
+  'plugins:ask': { id: string; ask: PanelAsk }
+  /** Main stopped waiting for that ask: it leaves the screen. */
+  'plugins:askGone': string
   /** One of the app's keys was pressed in a page shown in a <webview> (a plugin panel, a browser tab), which never passes
    *  it to this document: main kept it from the page (main/pageKeys.ts), and the renderer runs it as from a text field
    *  (test matrix T17, finding A1). */
@@ -2257,7 +2262,15 @@ export interface PluginsApi {
   safeMode(on: boolean): Promise<PluginsCallAnswer>
   settings(id: string): Promise<PluginsCallAnswer>
   configure(id: string, set: Record<string, string | boolean>, unset: string[]): Promise<PluginsCallAnswer>
+  /** PE-B part 1: the window's answer to a plugin panel's ask, by its id. */
+  answer(id: string, answer: PanelAnswer): Promise<void>
+  /** "Open in <panel>": the panel gets the file once it listens. */
+  openFileIn(pluginId: string, panelId: string, path: string): Promise<{ ok: true } | { ok: false; code: string; reason: string }>
 }
+
+/** What main's Host route answers: PluginsApi without what main answers itself for the window (a panel's ask, Open in
+ *  panel). */
+export type PluginsHostApi = Omit<PluginsApi, 'answer' | 'openFileIn'>
 
 /** Settings › Extensions (Agent Control Plane release 1 design §4.10): the Host's `extensions-*` commands, as the app.
  *  Every answer carries names only; no environment value reaches the renderer. */

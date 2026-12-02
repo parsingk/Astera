@@ -27,8 +27,11 @@ export type ConfirmRequest = {
   cancelLabel?: string
   choices?: ConfirmChoice[]
   /** A line of text the person must type before confirming, drawn after the body: a dismissal's note (Phase 3 Part 1b).
-   *  The confirm button is off while it is blank. */
-  input?: { label: string; maxLength: number }
+   *  The confirm button is off while it is blank. `secret`: a password field, as a panel's secret prompt (PE-B part 1). */
+  input?: { label: string; maxLength: number; secret?: boolean }
+  /** Cancel holds the focus, so a stray Enter does not allow: a plugin panel's prompt, which a key press in the panel
+   *  can open (PE-B part 1). */
+  focusCancel?: boolean
 }
 /** 확인 결과. checked 는 켜진 choice 의 id 들 — 취소면 언제나 빈 배열이다. text 는 input 에 친 글, 확인했을 때만 */
 export type ConfirmAnswer = { ok: boolean; checked: string[]; text?: string }

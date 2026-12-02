@@ -122,6 +122,22 @@ export interface PanelCommand {
  *  that could make it read as another plugin's. */
 const shownName = (p: PluginRow): string => (p.displayName !== undefined && !INVISIBLE.test(p.displayName) ? p.displayName : p.id)
 
+/** The panels "Open in <panel>" offers for a file (PE-B part 1): of plugins that can show a panel now and hold
+ *  files.read, the panels whose fileTypes list the file's extension. */
+export function panelsForFile(rows: readonly PluginRow[], path: string): { pluginId: string; panelId: string; panelTitle: string; pluginName: string }[] {
+  const name = path.split(/[\\/]/).pop() ?? ''
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return []
+  const ext = name.slice(dot + 1).toLowerCase()
+  return rows.flatMap((p) =>
+    unusablePlugin(p.id, p) !== null || !p.contributes || !p.permissions.includes('files.read')
+      ? []
+      : p.contributes.panels
+          .filter((x) => (x.fileTypes ?? []).includes(ext))
+          .map((x) => ({ pluginId: p.id, panelId: x.id, panelTitle: x.title, pluginName: shownName(p) }))
+  )
+}
+
 /** The commands of the plugins that can show a panel now, in the Host's order; a command whose panel is not
  *  contributed is left out. */
 export function panelCommands(rows: readonly PluginRow[]): PanelCommand[] {

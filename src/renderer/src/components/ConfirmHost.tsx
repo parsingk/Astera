@@ -88,7 +88,9 @@ export function ConfirmView({
             <span>{pending.input.label}</span>
             <input
               className="confirm-input"
-              type="text"
+              type={pending.input.secret ? 'password' : 'text'}
+              autoComplete={pending.input.secret ? 'off' : undefined}
+              spellCheck={pending.input.secret ? false : undefined}
               autoFocus
               value={text}
               maxLength={pending.input.maxLength}
@@ -137,10 +139,10 @@ export function ConfirmView({
         {/* A confirmation that shows a command can open without a click (a plugin job asking, Claude plugin sharing §5.4),
             so Cancel has focus there and a stray Enter does not run the command */}
         <div className="row right">
-          <button type="button" autoFocus={pending.code !== undefined} onClick={() => settle(false)}>
+          <button type="button" autoFocus={(pending.code !== undefined || pending.focusCancel === true) && pending.input === undefined} onClick={() => settle(false)}>
             {pending.cancelLabel ?? t('common.cancel')}
           </button>
-          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.input === undefined} onClick={confirm}>
+          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.input === undefined && pending.focusCancel !== true} onClick={confirm}>
             {pending.confirmLabel ?? t('common.confirm')}
           </button>
         </div>
