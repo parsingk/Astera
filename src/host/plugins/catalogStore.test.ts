@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { catalogSourceProblem, createCatalogStore } from './catalogStore'
 import { generateCatalogKey, signIndex } from './catalogVerify'
+import { OFFICIAL_CATALOG, type OfficialCatalog } from './trustRoot'
 import { removeFixture } from '../../core/testFixtures'
 
 let dir: string
@@ -66,14 +67,14 @@ describe('catalogSourceProblem', () => {
 })
 
 describe('createCatalogStore', () => {
-  it('says it is not configured until a source is set, and forgets the cache with the source', async () => {
+  it('uses the official catalog until a source is set, and forgets the own copy with the source', async () => {
     const store = createCatalogStore({ root, now: () => 0 })
-    expect(await store.current()).toEqual({ configured: false })
+    expect(await store.current()).toEqual({ official: true, url: OFFICIAL_CATALOG.url, catalog: null })
     await store.setSource(SOURCE(await publish(indexText())))
     expect(await store.refresh()).toEqual({ ok: true })
-    expect((await store.current()).configured).toBe(true)
+    expect((await store.current()).official).toBe(false)
     await store.clearSource()
-    expect(await store.current()).toEqual({ configured: false })
+    expect(await store.current()).toEqual({ official: true, url: OFFICIAL_CATALOG.url, catalog: null })
     await expect(fs.stat(path.join(root, 'catalog-cache.json'))).rejects.toThrow()
   })
 
@@ -84,7 +85,7 @@ describe('createCatalogStore', () => {
     expect(await store.refresh()).toEqual({ ok: true })
     clock = 5000
     const c = await store.current()
-    if (!c.configured || !c.catalog) throw new Error(JSON.stringify(c))
+    if (!c.catalog) throw new Error(JSON.stringify(c))
     expect(c.catalog.plugins.map((p) => p.id)).toEqual(['astera-hello-panel'])
     expect(c.fetchedAt).toBe(1000)
     expect(c.expired).toBe(false)
@@ -97,7 +98,7 @@ describe('createCatalogStore', () => {
     await publish(indexText({ sequence: 2 }), () => `main:${Buffer.alloc(64).toString('base64')}`)
     expect(await store.refresh()).toEqual({ ok: false, problem: 'the signature does not match the index' })
     const c = await store.current()
-    expect(c.configured && c.catalog?.sequence).toBe(1)
+    expect(c.catalog?.sequence).toBe(1)
   })
 
   it('refuses an older index after a newer one, and another of the same number', async () => {
@@ -115,7 +116,7 @@ describe('createCatalogStore', () => {
     await store.setSource(SOURCE(await publish(indexText({ expires: '2029-01-01T00:00:00Z' }))))
     await store.refresh()
     const c = await store.current()
-    expect(c.configured && c.expired).toBe(true)
+    expect(c.expired).toBe(true)
   })
 
   it('downloads an artifact beside a local index once, checked against its sha256 and size', async () => {
@@ -123,7 +124,7 @@ describe('createCatalogStore', () => {
     await store.setSource(SOURCE(await publish(indexText())))
     await store.refresh()
     const c = await store.current()
-    if (!c.configured || !c.catalog) throw new Error('no catalog')
+    if (!c.catalog) throw new Error('no catalog')
     const file = await store.download(c.catalog.plugins[0].versions[0])
     expect(await fs.readFile(file)).toEqual(ARTIFACT)
     expect(path.dirname(file)).toBe(path.join(root, '.downloads'))
@@ -134,7 +135,7 @@ describe('createCatalogStore', () => {
     await store.setSource(SOURCE(await publish(indexText({}, { sha256: 'b'.repeat(64) }))))
     await store.refresh()
     const c = await store.current()
-    if (!c.configured || !c.catalog) throw new Error('no catalog')
+    if (!c.catalog) throw new Error('no catalog')
     await expect(store.download(c.catalog.plugins[0].versions[0])).rejects.toThrow('artifacts/hello.tgz is not the package the catalog names: its sha256 differs')
   })
 
@@ -153,7 +154,7 @@ describe('createCatalogStore', () => {
     await store.setSource(SOURCE('https://example.invalid/index.json'))
     expect(await store.refresh()).toEqual({ ok: true })
     const c = await store.current()
-    if (!c.configured || !c.catalog) throw new Error('no catalog')
+    if (!c.catalog) throw new Error('no catalog')
     const v = c.catalog.plugins[0].versions[0]
     expect(await fs.readFile(await store.download(v))).toEqual(ARTIFACT)
     answers['https://cdn.example.invalid/hello.tgz'] = { body: Buffer.concat([ARTIFACT, Buffer.from('more')]) }
@@ -220,7 +221,7 @@ describe('createCatalogStore, final review fixes', () => {
       await store.setSource(SOURCE(url))
       expect(await store.refresh(), url).toEqual({ ok: true })
       const c = await store.current()
-      if (!c.configured || !c.catalog) throw new Error(url)
+      if (!c.catalog) throw new Error(url)
       await fs.rm(path.join(root, '.downloads'), { recursive: true, force: true })
       expect(await fs.readFile(await store.download(c.catalog.plugins[0].versions[0])), url).toEqual(ARTIFACT)
       await store.clearSource()
@@ -245,7 +246,7 @@ describe('createCatalogStore, final review fixes', () => {
     await store.setSource(SOURCE('https://example.invalid/index.json'))
     await store.refresh()
     const c = await store.current()
-    if (!c.configured || !c.catalog) throw new Error('no catalog')
+    if (!c.catalog) throw new Error('no catalog')
     await expect(store.download(c.catalog.plugins[0].versions[0])).rejects.toThrow('https://a.invalid/hello.tgz redirects to http://b.invalid/hello.tgz, not an https address')
     expect(seen).not.toContain('http://b.invalid/hello.tgz')
     answers['https://a.invalid/hello.tgz'] = () => new Response(null, { status: 302, headers: { location: 'https://c.invalid/hello.tgz' } })
@@ -328,5 +329,220 @@ describe('createCatalogStore, final review fixes', () => {
     await store.setSource(SOURCE('https://example.invalid/index.json?ref=main'))
     expect(await store.refresh()).toEqual({ ok: true })
     expect(seen).toEqual(['https://example.invalid/index.json?ref=main', 'https://example.invalid/index.json.sig?ref=main'])
+  })
+})
+
+// PE-C (trust root design): the official catalog Astera trusts with no setup. Root keys sign keys.json, which names the
+// catalog keys that sign index.json; the floor survives rotation and is recovered by a new key list
+describe('the official catalog', () => {
+  const rootA = generateCatalogKey()
+  const rootB = generateCatalogKey()
+  const cat1 = generateCatalogKey()
+  const cat2 = generateCatalogKey()
+  const NOW = Date.parse('2026-12-02T00:00:00Z')
+  let official: string
+  beforeEach(async () => {
+    official = path.join(dir, 'official')
+    await fs.mkdir(path.join(official, 'artifacts'), { recursive: true })
+    await fs.writeFile(path.join(official, 'artifacts', 'hello.tgz'), ARTIFACT)
+  })
+  const OFFICIAL = (over: Partial<OfficialCatalog> = {}): OfficialCatalog => ({
+    url: path.join(official, 'index.json'),
+    rootEpoch: 1,
+    rootKeys: [
+      { id: 'root-a', publicKey: rootA.publicKey },
+      { id: 'root-b', publicKey: rootB.publicKey }
+    ],
+    ...over
+  })
+  const CAT = { 'cat-1': cat1, 'cat-2': cat2 } as const
+  const keysText = (over: Record<string, unknown> = {}, names: (keyof typeof CAT)[] = ['cat-1']): string =>
+    JSON.stringify({ schemaVersion: 1, version: 1, expires: '2099-01-01T00:00:00Z', minIndexSequence: 1, catalogKeys: names.map((id) => ({ id, publicKey: CAT[id].publicKey })), ...over })
+  const officialIndex = (over: Record<string, unknown> = {}): string =>
+    indexText({ generatedAt: '2026-12-01T00:00:00Z', expires: '2027-03-01T00:00:00Z', publishers: [{ id: 'example', name: 'Example', ids: ['astera-hello-panel'] }], ...over })
+  const withPlugin = (text: string, over: Record<string, unknown>): string => {
+    const v = JSON.parse(text) as { plugins: Record<string, unknown>[] }
+    v.plugins[0] = { ...v.plugins[0], ...over }
+    return JSON.stringify(v)
+  }
+  /** Writes the official registry: keys.json signed by `keysBy`, index.json signed by `indexBy`. */
+  const publishOfficial = async (a: { keys?: string; keysBy?: [string, string]; index?: string; indexBy?: keyof typeof CAT | [string, string] } = {}): Promise<void> => {
+    const keys = a.keys ?? keysText()
+    const [kid, kpem] = a.keysBy ?? ['root-a', rootA.privateKeyPem]
+    await fs.writeFile(path.join(official, 'keys.json'), keys)
+    await fs.writeFile(path.join(official, 'keys.json.sig'), signIndex(Buffer.from(keys), kid, kpem))
+    const index = a.index ?? officialIndex()
+    const by = a.indexBy ?? 'cat-1'
+    const [iid, ipem] = typeof by === 'string' ? [by, CAT[by].privateKeyPem] : by
+    await fs.writeFile(path.join(official, 'index.json'), index)
+    await fs.writeFile(path.join(official, 'index.json.sig'), signIndex(Buffer.from(index), iid, ipem))
+  }
+  const officialStore = (over: Partial<OfficialCatalog> = {}): ReturnType<typeof createCatalogStore> => createCatalogStore({ root, now: () => NOW, official: OFFICIAL(over) })
+  const older = (n: number, than: number): string => `the index is number ${n}, older than number ${than} already read: an older index is not taken back`
+
+  it('is the source when none is set, and a set source replaces it until it is cleared', async () => {
+    const store = officialStore()
+    expect(await store.source()).toMatchObject({ kind: 'official', url: path.join(official, 'index.json') })
+    await store.setSource(SOURCE(await publish(indexText())))
+    expect(await store.source()).toMatchObject({ kind: 'own', url: path.join(registry, 'index.json') })
+    expect(await store.clearSource()).toEqual({ changed: true })
+    expect((await store.source()).kind).toBe('official')
+  })
+
+  it('takes a root-signed key list and an index signed by a key it names', async () => {
+    await publishOfficial()
+    const store = officialStore()
+    expect(await store.refresh()).toEqual({ ok: true })
+    const c = await store.current()
+    expect(c).toMatchObject({ official: true, url: path.join(official, 'index.json'), expired: false })
+    expect(c.catalog?.sequence).toBe(1)
+  })
+
+  it('refuses a key list signed by a catalog key or an unknown key, and an index signed by a key the list does not name', async () => {
+    const store = officialStore()
+    await publishOfficial({ keysBy: ['cat-1', cat1.privateKeyPem] })
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the key list is signed by key cat-1, which is not one this Astera trusts' })
+    await publishOfficial({ keysBy: ['root-a', generateCatalogKey().privateKeyPem] })
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the signature does not match the key list' })
+    await publishOfficial({ indexBy: 'cat-2' })
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the index is signed by key cat-2, which is not one this Astera trusts' })
+    expect((await store.current()).catalog).toBeNull()
+  })
+
+  it('refuses a lower or forked key-list version, and takes a lower one after rootEpoch is raised', async () => {
+    const store = officialStore()
+    await publishOfficial({ keys: keysText({ version: 3 }) })
+    expect(await store.refresh()).toEqual({ ok: true })
+    await publishOfficial({ keys: keysText({ version: 2 }), index: officialIndex({ sequence: 2 }) })
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the key list is version 2, older than version 3 already read: an older key list is not taken back' })
+    await publishOfficial({ keys: keysText({ version: 3, expires: '2098-01-01T00:00:00Z' }), index: officialIndex({ sequence: 2 }) })
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the key list is version 3, as the one already read, but not the same: refused' })
+    await publishOfficial({ keys: keysText({ version: 1 }), index: officialIndex({ sequence: 2 }) })
+    expect(await officialStore({ rootEpoch: 2 }).refresh()).toEqual({ ok: true })
+  })
+
+  it('stops an index signed by a key removed from a newer key list', async () => {
+    const store = officialStore()
+    await publishOfficial({ keys: keysText({}, ['cat-1', 'cat-2']), indexBy: 'cat-2' })
+    expect(await store.refresh()).toEqual({ ok: true })
+    await publishOfficial({ keys: keysText({ version: 2 }, ['cat-1']), index: officialIndex({ sequence: 2 }), indexBy: 'cat-2' })
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the index is signed by key cat-2, which is not one this Astera trusts' })
+  })
+
+  it('keeps the index floor across a catalog-key rotation inside one key list (PE-T19)', async () => {
+    const store = officialStore()
+    const both = keysText({}, ['cat-1', 'cat-2'])
+    await publishOfficial({ keys: both, index: officialIndex({ sequence: 5 }), indexBy: 'cat-1' })
+    expect(await store.refresh()).toEqual({ ok: true })
+    await publishOfficial({ keys: both, index: officialIndex({ sequence: 4 }), indexBy: 'cat-2' })
+    expect(await store.refresh()).toEqual({ ok: false, problem: older(4, 5) })
+    await publishOfficial({ keys: both, index: officialIndex({ sequence: 6 }), indexBy: 'cat-2' })
+    expect(await store.refresh()).toEqual({ ok: true })
+  })
+
+  it('recovers from a pushed-up sequence with a new key list’s minIndexSequence', async () => {
+    const store = officialStore()
+    const both = keysText({}, ['cat-1', 'cat-2'])
+    await publishOfficial({ keys: both, index: officialIndex({ sequence: 1_000_000 }), indexBy: 'cat-2' })
+    expect(await store.refresh()).toEqual({ ok: true })
+    await publishOfficial({ keys: both, index: officialIndex({ sequence: 7 }) })
+    expect(await store.refresh()).toEqual({ ok: false, problem: older(7, 1_000_000) })
+    await publishOfficial({ keys: keysText({ version: 2, minIndexSequence: 7 }), index: officialIndex({ sequence: 7 }) })
+    expect(await store.refresh()).toEqual({ ok: true })
+    expect((await store.current()).catalog?.sequence).toBe(7)
+    await publishOfficial({ keys: keysText({ version: 3, minIndexSequence: 10 }), index: officialIndex({ sequence: 8 }) })
+    expect(await store.refresh()).toEqual({ ok: false, problem: 'the index is number 8, below number 10 its key list starts from' })
+  })
+
+  it('keeps the official floor when switching to an own source and back', async () => {
+    const store = officialStore()
+    await publishOfficial({ index: officialIndex({ sequence: 5 }) })
+    expect(await store.refresh()).toEqual({ ok: true })
+    await store.setSource(SOURCE(await publish(indexText())))
+    expect(await store.refresh()).toEqual({ ok: true })
+    await store.clearSource()
+    await publishOfficial({ index: officialIndex({ sequence: 4 }) })
+    expect(await store.refresh()).toEqual({ ok: false, problem: older(4, 5) })
+  })
+
+  it('says expired when the key list expired, so nothing is installed from it', async () => {
+    const store = officialStore()
+    await publishOfficial({ keys: keysText({ expires: '2026-12-01T00:00:00Z' }) })
+    expect(await store.refresh()).toEqual({ ok: true })
+    expect(await store.current()).toMatchObject({ official: true, expired: true })
+  })
+
+  it('refuses an index good for over 180 days, or with no publishers, from the official source only', async () => {
+    const store = officialStore()
+    const long = officialIndex({ expires: '2027-12-01T00:00:00Z' })
+    await publishOfficial({ index: long })
+    const r1 = await store.refresh()
+    expect(r1.ok === false && r1.problem).toContain('180 days')
+    await publishOfficial({ index: officialIndex({ publishers: undefined }) })
+    const r2 = await store.refresh()
+    expect(r2.ok === false && r2.problem).toContain('publishers')
+    const own = createCatalogStore({ root: path.join(dir, 'own-root'), now: () => NOW })
+    await own.setSource(SOURCE(await publish(indexText({ generatedAt: '2026-12-01T00:00:00Z', expires: '2027-12-01T00:00:00Z' }))))
+    expect(await own.refresh()).toEqual({ ok: true })
+  })
+
+  it('refuses an index generated more than a day in the future, from any source', async () => {
+    await publishOfficial({ index: officialIndex({ generatedAt: '2026-12-04T00:00:00Z' }) })
+    const r1 = await officialStore().refresh()
+    expect(r1.ok === false && r1.problem).toContain('in the future')
+    const own = createCatalogStore({ root: path.join(dir, 'own-root'), now: () => NOW })
+    await own.setSource(SOURCE(await publish(indexText({ generatedAt: '2026-12-04T00:00:00Z' }))))
+    const r2 = await own.refresh()
+    expect(r2.ok === false && r2.problem).toContain('in the future')
+  })
+
+  it('honours official only from the official source', async () => {
+    await publishOfficial({ index: withPlugin(officialIndex(), { official: true }) })
+    const store = officialStore()
+    expect(await store.refresh()).toEqual({ ok: true })
+    expect((await store.current()).catalog?.plugins[0].official).toBe(true)
+    const own = createCatalogStore({ root: path.join(dir, 'own-root'), now: () => NOW })
+    await own.setSource(SOURCE(await publish(withPlugin(indexText(), { official: true }))))
+    expect(await own.refresh()).toEqual({ ok: true })
+    expect((await own.current()).catalog?.plugins[0].official).toBeUndefined()
+  })
+
+  it('keeps the copy and both floors when keys.json verifies but index.json cannot be read', async () => {
+    const store = officialStore()
+    await publishOfficial({ index: officialIndex({ sequence: 3 }) })
+    expect(await store.refresh()).toEqual({ ok: true })
+    await publishOfficial({ keys: keysText({ version: 2 }), index: officialIndex({ sequence: 9 }) })
+    await fs.rm(path.join(official, 'index.json'))
+    const r = await store.refresh()
+    expect(r.ok === false && r.problem).toContain('is not a file')
+    expect((await store.current()).catalog?.sequence).toBe(3)
+    // Neither the key list's version 2 nor anything else was recorded: version 1 is still taken, and index 2 still is not
+    await publishOfficial({ index: officialIndex({ sequence: 2 }) })
+    expect(await store.refresh()).toEqual({ ok: false, problem: older(2, 3) })
+    await publishOfficial({ index: officialIndex({ sequence: 4 }) })
+    expect(await store.refresh()).toEqual({ ok: true })
+  })
+
+  it('shows no kept copy whose key list a removed root key signed, once rootEpoch is raised', async () => {
+    await publishOfficial()
+    expect(await officialStore().refresh()).toEqual({ ok: true })
+    const next = officialStore({ rootEpoch: 2, rootKeys: [{ id: 'root-b', publicKey: rootB.publicKey }] })
+    const c = await next.current()
+    expect(c.catalog).toBeNull()
+    expect(c.problem).toContain('root-a')
+    await publishOfficial({ keysBy: ['root-b', rootB.privateKeyPem] })
+    expect(await next.refresh()).toEqual({ ok: true })
+    expect((await next.current()).catalog?.sequence).toBe(1)
+  })
+
+  it('refuses a keys.json over its size before reading it', async () => {
+    await publishOfficial({ keys: keysText() + ' '.repeat(65 * 1024) })
+    const r = await officialStore().refresh()
+    expect(r.ok === false && r.problem).toContain('larger than')
+  })
+
+  it('refuses the official url as an own source', async () => {
+    const store = officialStore()
+    await expect(store.setSource({ url: path.join(official, 'index.json'), keys: [{ id: 'main', publicKey: key.publicKey }] })).rejects.toThrow('that is the official catalog')
   })
 })

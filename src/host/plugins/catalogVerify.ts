@@ -30,14 +30,15 @@ export function isEd25519PublicKey(base64: string): boolean {
   }
 }
 
-/** Whether `sigText` is a configured key's signature over exactly `bytes`. */
-export function verifyIndex(bytes: Buffer, sigText: string, keys: readonly CatalogKey[]): { ok: true; keyId: string } | { ok: false; problem: string } {
-  if (keys.length === 0) return { ok: false, problem: 'no key is set to check the index with' }
+/** Whether `sigText` is a configured key's signature over exactly `bytes`; `what` names the file in a refusal (the
+ *  official catalog's key list is checked the same way, PE-C). */
+export function verifyIndex(bytes: Buffer, sigText: string, keys: readonly CatalogKey[], what = 'the index'): { ok: true; keyId: string } | { ok: false; problem: string } {
+  if (keys.length === 0) return { ok: false, problem: `no key is set to check ${what} with` }
   const m = SIGNATURE.exec(sigText.trim())
   if (!m) return { ok: false, problem: 'the signature is not keyId:base64' }
   const [, keyId, sig] = m
   const k = keys.find((x) => x.id === keyId)
-  if (!k) return { ok: false, problem: `the index is signed by key ${keyId}, which is not one this Astera trusts` }
+  if (!k) return { ok: false, problem: `${what} is signed by key ${keyId}, which is not one this Astera trusts` }
   const key = publicKeyOf(k)
   if (key === null) return { ok: false, problem: `key ${keyId} is not an Ed25519 public key` }
   let good = false
@@ -46,7 +47,7 @@ export function verifyIndex(bytes: Buffer, sigText: string, keys: readonly Catal
   } catch {
     good = false
   }
-  return good ? { ok: true, keyId } : { ok: false, problem: 'the signature does not match the index' }
+  return good ? { ok: true, keyId } : { ok: false, problem: `the signature does not match ${what}` }
 }
 
 /** A maintainer's signature over `bytes` (`astera plugins registry sign`): `<keyId>:<base64>`. */

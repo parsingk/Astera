@@ -953,14 +953,12 @@ export function createPluginManager(d: {
   async function revokedReason(r: PluginRecord): Promise<string | null> {
     if (r.source.kind !== 'catalog') return null
     const c = await catalogStore.current()
-    return c.configured && c.catalog ? isRevoked(c.catalog, r.id, r.version) : null
+    return c.catalog ? isRevoked(c.catalog, r.id, r.version) : null
   }
 
   async function catalogRead(fetched: { ok: true } | { ok: false; problem: string } | null): Promise<PluginsAnswer> {
     const source = await catalogStore.source()
-    if (source === null) return { status: 200, body: { configured: false } }
     const c = await catalogStore.current()
-    if (!c.configured) return { status: 200, body: { configured: false } }
     const records = await readRegistry(root)
     // A fetched index that revokes a version installed from it turns that plugin off: it is not deleted (design call 6)
     const disabled: string[] = []
@@ -988,9 +986,11 @@ export function createPluginManager(d: {
     return {
       status: 200,
       body: {
+        // Always true now that the official catalog is the source when none is set: kept for readers of the old answer
         configured: true,
+        official: c.official,
         url: c.url,
-        keys: source.keys.map((k) => k.id),
+        ...(source.kind === 'own' ? { keys: source.keys.map((k) => k.id) } : {}),
         ...(c.catalog ? { sequence: c.catalog.sequence, expires: c.catalog.expires } : {}),
         ...(c.fetchedAt !== undefined ? { fetchedAt: c.fetchedAt } : {}),
         expired: c.expired === true,
@@ -1015,7 +1015,6 @@ export function createPluginManager(d: {
   /** The catalog entry and exact version an install names, from the last verified index that has not expired. */
   async function catalogPick(cmd: string, a: { id?: unknown; version?: unknown }): Promise<{ entry: CatalogEntry; version: CatalogVersion }> {
     const c = await catalogStore.current()
-    if (!c.configured) throw new Refused(400, 'no catalog is set: configure one first')
     if (!c.catalog) throw new Refused(409, `the catalog has no verified index yet${c.problem ? ` (${c.problem})` : ''}; refresh it`)
     if (c.expired) throw new Refused(409, 'the catalog index expired; refresh it before installing')
     if (typeof a.id !== 'string' || a.id === '') throw new Refused(400, `${cmd} needs --id`)
@@ -1078,8 +1077,6 @@ export function createPluginManager(d: {
   }
 
   async function catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown }): Promise<PluginsAnswer> {
-    const c = await catalogStore.current()
-    if (!c.configured) throw new Refused(400, 'no catalog is set: configure one first')
     if (typeof a.version !== 'string') throw new Refused(400, 'plugins-catalog-install needs --version: the exact version its inspect showed')
     const { entry, version } = await catalogPick('plugins-catalog-install', a)
     const grant = a.grant
@@ -1113,7 +1110,7 @@ export function createPluginManager(d: {
     const records = await readRegistry(root)
     // The catalog read once, only when a catalog install is listed: its verification is not repeated per row (m3)
     const c = records.some((r) => r.source.kind === 'catalog') ? await catalogStore.current() : null
-    const revokedOf = (r: PluginRecord): string | null => (r.source.kind === 'catalog' && c?.configured && c.catalog ? isRevoked(c.catalog, r.id, r.version) : null)
+    const revokedOf = (r: PluginRecord): string | null => (r.source.kind === 'catalog' && c?.catalog ? isRevoked(c.catalog, r.id, r.version) : null)
     const plugins = await Promise.all(records.map((r) => view(r, revokedOf)))
     return { plugins, ...((await inSafeMode()) ? { safeMode: true } : {}) }
   }

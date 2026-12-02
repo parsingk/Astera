@@ -5,13 +5,17 @@
 // read, so changing the keys takes effect at once. A network failure keeps the copy it had. Artifacts are downloaded
 // once into `.downloads`, by the sha256 the index names, and are never trusted for any other reason than those bytes.
 // The floor an index must not go below is its own record by source address (PE-C), apart from the kept copy, so taking
-// a key away does not reset it; only forgetting the source does.
+// a key away does not reset it; only forgetting the source does. With no source set, the source is the official catalog
+// compiled into Astera (trustRoot.ts): its key list is verified with the root keys first, then the index with the
+// catalog keys the list names.
 import { createHash, randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { CATALOG_INDEX_MAX_BYTES, isBesideIndex, isExpired, parseCatalog, type Catalog, type CatalogVersion } from '../../core/plugins/catalog'
-import { acceptIndex, isEd25519PublicKey, verifyIndex, type CatalogKey } from './catalogVerify'
+import { CATALOG_INDEX_MAX_BYTES, generatedAtProblem, isBesideIndex, isExpired, officialProblems, parseCatalog, type Catalog, type CatalogVersion } from '../../core/plugins/catalog'
+import { KEY_LIST_MAX_BYTES, parseKeyList, type KeyList } from '../../core/plugins/keyList'
+import { acceptIndex, acceptKeyList, isEd25519PublicKey, verifyIndex, type CatalogKey } from './catalogVerify'
 import { createFetcher, isHttpsUrl } from './fetchBytes'
+import { OFFICIAL_CATALOG, keysUrl, type OfficialCatalog } from './trustRoot'
 
 export const CATALOG_SOURCE_FILE = 'catalog-source.json'
 export const CATALOG_CACHE_FILE = 'catalog-cache.json'
@@ -25,23 +29,33 @@ export interface OwnFloor {
   indexSha256: string
 }
 
+/** The official source's floor: its key list's too, under the root epoch it was read with. */
+export interface OfficialFloor extends OwnFloor {
+  rootEpoch: number
+  keysVersion: number
+  keysSha256: string
+}
+
 export interface CatalogSource {
   url: string
   keys: CatalogKey[]
 }
 
-export type CatalogView =
-  | { configured: false }
-  | {
-      configured: true
-      url: string
-      /** The last index verified, null when none could be read yet. */
-      catalog: Catalog | null
-      fetchedAt?: number
-      expired?: boolean
-      /** Why the kept copy could not be read (its keys changed, it is damaged). */
-      problem?: string
-    }
+/** Where the index comes from: the official catalog compiled in, or one the person set instead. */
+export type ResolvedSource = { kind: 'official'; url: string; official: OfficialCatalog } | { kind: 'own'; url: string; keys: CatalogKey[] }
+
+export interface CatalogView {
+  /** Whether the source is the official catalog compiled into Astera. */
+  official: boolean
+  url: string
+  /** The last index verified, null when none could be read yet. For a person's own catalog no entry is `official`. */
+  catalog: Catalog | null
+  fetchedAt?: number
+  /** The index, or the official key list, is past its expiry: nothing is installed from it. */
+  expired?: boolean
+  /** Why the kept copy could not be read (its keys changed, it is damaged). */
+  problem?: string
+}
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1
@@ -49,6 +63,12 @@ const isSha256 = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f
 /** A floor entry as written, or null for anything else: a wrong-shaped entry is never read as a floor of 0. */
 const ownFloorOf = (v: unknown): OwnFloor | null =>
   isObject(v) && isCount(v.indexSequence) && isSha256(v.indexSha256) ? { indexSequence: v.indexSequence, indexSha256: v.indexSha256 } : null
+const officialFloorOf = (v: unknown): OfficialFloor | null => {
+  const own = ownFloorOf(v)
+  return own !== null && isObject(v) && isCount(v.rootEpoch) && isCount(v.keysVersion) && isSha256(v.keysSha256)
+    ? { ...own, rootEpoch: v.rootEpoch, keysVersion: v.keysVersion, keysSha256: v.keysSha256 }
+    : null
+}
 const isLocalIndex = (v: string): boolean => path.isAbsolute(v) && v.toLowerCase().endsWith('.json') && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v)
 const sha256Of = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
 
@@ -65,9 +85,12 @@ export function catalogSourceProblem(v: unknown): string | null {
 }
 
 export interface CatalogStore {
-  source(): Promise<CatalogSource | null>
+  /** The person's own source when one is set, else the official catalog. */
+  source(): Promise<ResolvedSource>
+  /** Sets the person's own source instead of the official one. */
   setSource(s: CatalogSource): Promise<void>
-  /** Forgets the source, the copy kept with it and its floor; `changed` says whether a source was set. */
+  /** Forgets the person's own source, the copy kept with it and its floor, going back to the official catalog (whose
+   *  floor is never dropped); `changed` says whether an own source was set. */
   clearSource(): Promise<{ changed: boolean }>
   /** Fetches, verifies and keeps a newer index; the copy kept stays when anything fails. */
   refresh(): Promise<{ ok: true } | { ok: false; problem: string }>
@@ -86,7 +109,8 @@ export function signatureUrl(indexUrl: string): string {
   return u.href
 }
 
-export function createCatalogStore(d: { root: string; now: () => number; fetch?: typeof fetch; idleMs?: number; startMs?: number }): CatalogStore {
+export function createCatalogStore(d: { root: string; now: () => number; fetch?: typeof fetch; idleMs?: number; startMs?: number; official?: OfficialCatalog }): CatalogStore {
+  const official = d.official ?? OFFICIAL_CATALOG
   const sourceFile = path.join(d.root, CATALOG_SOURCE_FILE)
   const cacheFile = path.join(d.root, CATALOG_CACHE_FILE)
   const floorFile = path.join(d.root, CATALOG_FLOOR_FILE)
@@ -107,9 +131,14 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
     await fs.rename(tmp, file)
   }
 
-  async function source(): Promise<CatalogSource | null> {
+  async function ownSource(): Promise<CatalogSource | null> {
     const v = await readJson(sourceFile)
     return catalogSourceProblem(v) === null ? (v as CatalogSource) : null
+  }
+
+  async function source(): Promise<ResolvedSource> {
+    const own = await ownSource()
+    return own !== null ? { kind: 'own', url: own.url, keys: own.keys } : { kind: 'official', url: official.url, official }
   }
 
   async function readLocal(file: string, max: number, what: string): Promise<Buffer> {
@@ -121,18 +150,31 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
 
   const read = (url: string, max: number, what: string): Promise<Buffer> => (isHttpsUrl(url) ? fetchBytes(url, max, what) : readLocal(url, max, what))
 
-  type Kept = { url: string; fetchedAt: number; sequence: number; sha256: string; index: string; sig: string }
+  /** The copy kept: the index and its signature, and for the official source the key list and its signature too. */
+  type Kept = { url: string; fetchedAt: number; sequence: number; sha256: string; index: string; sig: string; keys?: string; keysSig?: string }
   const kept = async (url: string): Promise<Kept | null> => {
     const v = await readJson(cacheFile)
     return isObject(v) && v.url === url && typeof v.index === 'string' && typeof v.sig === 'string' ? (v as unknown as Kept) : null
   }
 
-  /** The kept index's number and sha256, only when it verifies with `s`'s keys and reads as an index. */
-  async function verifiedKept(s: CatalogSource): Promise<{ sequence: number; sha256: string } | null> {
-    const k = await kept(s.url)
-    if (k === null || !verifyIndex(Buffer.from(k.index, 'utf8'), k.sig, s.keys).ok) return null
+  /** The kept copy as `src` trusts it now: for the official source its key list verified with the compiled root keys,
+   *  then the index with the catalog keys that list names; for an own source the index with its keys. */
+  function readKept(src: ResolvedSource, k: Kept): { ok: true; catalog: Catalog; list: KeyList | null } | { ok: false; problem: string } {
+    let keys: readonly CatalogKey[]
+    let list: KeyList | null = null
+    if (src.kind === 'official') {
+      if (typeof k.keys !== 'string' || typeof k.keysSig !== 'string') return { ok: false, problem: 'the kept index has no key list' }
+      const listed = verifyIndex(Buffer.from(k.keys, 'utf8'), k.keysSig, src.official.rootKeys, 'the key list')
+      if (!listed.ok) return listed
+      const parsedKeys = parseKeyList(k.keys)
+      if (!parsedKeys.ok) return { ok: false, problem: 'the kept key list cannot be read' }
+      list = parsedKeys.list
+      keys = list.catalogKeys
+    } else keys = src.keys
+    const verified = verifyIndex(Buffer.from(k.index, 'utf8'), k.sig, keys)
+    if (!verified.ok) return verified
     const parsed = parseCatalog(k.index)
-    return parsed.ok ? { sequence: parsed.catalog.sequence, sha256: sha256Of(Buffer.from(k.index, 'utf8')) } : null
+    return parsed.ok ? { ok: true, catalog: parsed.catalog, list } : { ok: false, problem: 'the kept index cannot be read' }
   }
 
   /** Every source's floor; an unreadable file reads as none, and each source then reseeds its own. */
@@ -140,7 +182,7 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
     const v = await readJson(floorFile)
     return isObject(v) ? v : {}
   }
-  const setFloor = async (url: string, entry: OwnFloor | null): Promise<void> => {
+  const setFloor = async (url: string, entry: OwnFloor | OfficialFloor | null): Promise<void> => {
     const all = await floors()
     if (entry === null) delete all[url]
     else all[url] = entry
@@ -152,12 +194,50 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
   async function ownFloor(s: CatalogSource): Promise<OwnFloor | null> {
     const recorded = ownFloorOf((await floors())[s.url])
     if (recorded !== null) return recorded
-    const k = await verifiedKept(s)
-    if (k === null) return null
-    const seeded = { indexSequence: k.sequence, indexSha256: k.sha256 }
+    const k = await kept(s.url)
+    const r = k && readKept({ kind: 'own', url: s.url, keys: s.keys }, k)
+    if (!k || !r || !r.ok) return null
+    const seeded = { indexSequence: r.catalog.sequence, indexSha256: sha256Of(Buffer.from(k.index, 'utf8')) }
     await setFloor(s.url, seeded)
     return seeded
   }
+
+  /** The official source's floor: its record, or, when it is missing or damaged, the kept copy while it still verifies
+   *  with the root keys compiled in, written down under this Astera's root epoch. */
+  async function officialFloor(): Promise<OfficialFloor | null> {
+    const recorded = officialFloorOf((await floors())[official.url])
+    if (recorded !== null) return recorded
+    const k = await kept(official.url)
+    const r = k && readKept({ kind: 'official', url: official.url, official }, k)
+    if (!k || !r || !r.ok || r.list === null) return null
+    const seeded = {
+      rootEpoch: official.rootEpoch,
+      keysVersion: r.list.version,
+      keysSha256: sha256Of(Buffer.from(k.keys as string, 'utf8')),
+      indexSequence: r.catalog.sequence,
+      indexSha256: sha256Of(Buffer.from(k.index, 'utf8'))
+    }
+    await setFloor(official.url, seeded)
+    return seeded
+  }
+
+  /** The official key list, verified with the root keys and allowed past its floor, or why not. */
+  async function readKeyList(): Promise<{ ok: true; list: KeyList; text: string; sig: string; sha256: string; raised: boolean; floor: OfficialFloor | null } | { ok: false; problem: string }> {
+    const at = keysUrl(official.url)
+    const bytes = await read(at, KEY_LIST_MAX_BYTES, 'the key list')
+    const sig = (await read(signatureUrl(at), 4096, 'the key list signature')).toString('utf8')
+    const verified = verifyIndex(bytes, sig, official.rootKeys, 'the key list')
+    if (!verified.ok) return verified
+    const parsed = parseKeyList(bytes.toString('utf8'))
+    if (!parsed.ok) return { ok: false, problem: `the key list cannot be read: ${parsed.problems.slice(0, 3).join('; ')}` }
+    const sha256 = sha256Of(bytes)
+    const floor = await officialFloor()
+    const accepted = acceptKeyList(floor, official.rootEpoch, { version: parsed.list.version, sha256 })
+    if (!accepted.ok) return accepted
+    return { ok: true, list: parsed.list, text: bytes.toString('utf8'), sig, sha256, raised: accepted.raised, floor }
+  }
+
+  const resolved = (url: string): string => (isHttpsUrl(url) ? url : path.resolve(url))
 
   return {
     source,
@@ -165,54 +245,90 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
       const problem = catalogSourceProblem(s)
       if (problem !== null) throw new Error(problem)
       // A local index is kept as one resolved path, so every later comparison reads the same form (final review I3)
-      const url = isHttpsUrl(s.url) ? s.url : path.resolve(s.url)
+      const url = resolved(s.url)
+      // One floor record per address: an own source at the official address would share the official one's
+      if (url === resolved(official.url)) throw new Error('that is the official catalog: catalog-configure --clear uses it')
       await writeJson(sourceFile, { url, keys: s.keys.map((k) => ({ id: k.id, publicKey: k.publicKey })) })
     },
     async clearSource() {
-      const s = await source()
+      const own = await ownSource()
       await fs.rm(sourceFile, { force: true })
-      await fs.rm(cacheFile, { force: true })
-      if (s !== null) await setFloor(s.url, null)
-      return { changed: s !== null }
+      if (own !== null) {
+        if ((await kept(own.url)) !== null) await fs.rm(cacheFile, { force: true })
+        if (own.url !== official.url) await setFloor(own.url, null)
+      }
+      return { changed: own !== null }
     },
     async refresh() {
-      const s = await source()
-      if (s === null) return { ok: false, problem: 'no catalog is set' }
+      const src = await source()
       try {
-        const bytes = await read(s.url, CATALOG_INDEX_MAX_BYTES, 'the index')
-        const sig = (await read(signatureUrl(s.url), 4096, 'the index signature')).toString('utf8')
-        const verified = verifyIndex(bytes, sig, s.keys)
+        // The official source: the key list first, verified with the root keys, and never behind its own floor
+        const listed = src.kind === 'official' ? await readKeyList() : null
+        if (listed !== null && !listed.ok) return { ok: false, problem: listed.problem }
+        const keys = listed !== null ? listed.list.catalogKeys : (src as { keys: CatalogKey[] }).keys
+        const bytes = await read(src.url, CATALOG_INDEX_MAX_BYTES, 'the index')
+        const sig = (await read(signatureUrl(src.url), 4096, 'the index signature')).toString('utf8')
+        const verified = verifyIndex(bytes, sig, keys)
         if (!verified.ok) return { ok: false, problem: verified.problem }
         const parsed = parseCatalog(bytes.toString('utf8'))
         if (!parsed.ok) return { ok: false, problem: `the index cannot be read: ${parsed.problems.slice(0, 3).join('; ')}` }
+        const now = d.now()
+        const future = generatedAtProblem(parsed.catalog, now)
+        if (future !== null) return { ok: false, problem: future }
         const sha256 = sha256Of(bytes)
-        // The floor is the source's own record, kept apart from the copy: taking a key away no longer lets an older
-        // index back (PE-C; it replaces the Phase 4 I2 rule). Only clearing the source starts it over
-        const before = await ownFloor(s)
-        const refused = acceptIndex(before && { sequence: before.indexSequence, sha256: before.indexSha256 }, { sequence: parsed.catalog.sequence, sha256 })
-        if (refused !== null) return { ok: false, problem: refused }
-        await writeJson(cacheFile, { url: s.url, fetchedAt: d.now(), sequence: parsed.catalog.sequence, sha256, index: bytes.toString('utf8'), sig })
-        await setFloor(s.url, { indexSequence: parsed.catalog.sequence, indexSha256: sha256 })
+        const sequence = parsed.catalog.sequence
+        if (listed !== null) {
+          const broken = officialProblems(parsed.catalog, now)
+          if (broken.length > 0) return { ok: false, problem: `the official index breaks its rules: ${broken.slice(0, 3).join('; ')}` }
+          if (sequence < listed.list.minIndexSequence) return { ok: false, problem: `the index is number ${sequence}, below number ${listed.list.minIndexSequence} its key list starts from` }
+          // The index floor restarts only under a newer key list (or a raised root epoch): rotating catalog keys inside
+          // one list keeps it (PE-T19), and a stolen key's pushed-up number is undone by the root signing a new list
+          if (!listed.raised && listed.floor !== null) {
+            const refused = acceptIndex({ sequence: listed.floor.indexSequence, sha256: listed.floor.indexSha256 }, { sequence, sha256 })
+            if (refused !== null) return { ok: false, problem: refused }
+          }
+        } else {
+          // The floor is the source's own record, kept apart from the copy: taking a key away no longer lets an older
+          // index back (PE-C; it replaces the Phase 4 I2 rule). Only clearing the source starts it over
+          const before = await ownFloor(src as CatalogSource)
+          const refused = acceptIndex(before && { sequence: before.indexSequence, sha256: before.indexSha256 }, { sequence, sha256 })
+          if (refused !== null) return { ok: false, problem: refused }
+        }
+        await writeJson(cacheFile, {
+          url: src.url,
+          fetchedAt: now,
+          sequence,
+          sha256,
+          index: bytes.toString('utf8'),
+          sig,
+          ...(listed !== null ? { keys: listed.text, keysSig: listed.sig } : {})
+        })
+        await setFloor(
+          src.url,
+          listed !== null
+            ? { rootEpoch: official.rootEpoch, keysVersion: listed.list.version, keysSha256: listed.sha256, indexSequence: sequence, indexSha256: sha256 }
+            : { indexSequence: sequence, indexSha256: sha256 }
+        )
         return { ok: true }
       } catch (e) {
         return { ok: false, problem: e instanceof Error ? e.message : String(e) }
       }
     },
     async current() {
-      const s = await source()
-      if (s === null) return { configured: false }
-      const k = await kept(s.url)
-      if (k === null) return { configured: true, url: s.url, catalog: null }
-      // Verified again with the keys set now: a key taken away stops the copy it signed
-      const verified = verifyIndex(Buffer.from(k.index, 'utf8'), k.sig, s.keys)
-      if (!verified.ok) return { configured: true, url: s.url, catalog: null, fetchedAt: k.fetchedAt, problem: verified.problem }
-      const parsed = parseCatalog(k.index)
-      if (!parsed.ok) return { configured: true, url: s.url, catalog: null, fetchedAt: k.fetchedAt, problem: 'the kept index cannot be read' }
-      return { configured: true, url: s.url, catalog: parsed.catalog, fetchedAt: k.fetchedAt, expired: isExpired(parsed.catalog, d.now()) }
+      const src = await source()
+      const view = { official: src.kind === 'official', url: src.url }
+      const k = await kept(src.url)
+      if (k === null) return { ...view, catalog: null }
+      // Verified again with the keys trusted now: a key taken away, or a root key an update dropped, stops the copy
+      const r = readKept(src, k)
+      if (!r.ok) return { ...view, catalog: null, fetchedAt: k.fetchedAt, problem: r.problem }
+      // `official` is honoured only from the official catalog
+      const catalog = src.kind === 'own' ? { ...r.catalog, plugins: r.catalog.plugins.map(({ official: _official, ...e }) => e) } : r.catalog
+      const now = d.now()
+      return { ...view, catalog, fetchedAt: k.fetchedAt, expired: isExpired(catalog, now) || (r.list !== null && now > r.list.expires) }
     },
     async download(v) {
       const s = await source()
-      if (s === null) throw new Error('no catalog is set')
       let at: string
       if (isHttpsUrl(v.artifactUrl)) at = v.artifactUrl
       else if (!isBesideIndex(v.artifactUrl)) throw new Error(`${v.artifactUrl} is not beside the index`)
