@@ -83,7 +83,7 @@ function fakeSessions() {
 }
 
 let tokens = 0
-const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: string) => void; watchKeys?: (guest: unknown) => void } = {}) => {
+const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: string) => void; watchKeys?: (guest: unknown) => void; now?: () => number } = {}) => {
   const sessions = fakeSessions()
   currentSessions = sessions
   const trusted: { id: number; guest: unknown }[] = []
@@ -94,7 +94,7 @@ const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: stri
     bridgePreload: '/out/preload/pluginBridge.js',
     trustGuest: (contents, guest) => void trusted.push({ id: contents.id, guest }),
     untrustGuest: (id) => void untrusted.push(id),
-    now: () => 1000,
+    now: o.now ?? (() => 1000),
     token: () => `tok${++tokens}`,
     ...(o.audit ? { audit: o.audit } : {}),
     ...(o.log ? { log: o.log } : {}),
@@ -239,7 +239,7 @@ describe('attaching and the bridge', () => {
     guests.decideAttach({ partition: p.partition, src: p.url }, {})
     guests.attached(guest(7, p.partition) as never)
     expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', project: { root: path.resolve('/work/proj'), name: 'proj' } })
-    await expect(guests.call(7, 'files.read', null)).rejects.toThrow('UNKNOWN_METHOD: files.read')
+    await expect(guests.call(7, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
   })
 })
 
@@ -419,12 +419,12 @@ describe('final review fixes', () => {
     const recs: [PluginAuditRecord, string | undefined][] = []
     const m = make([row()], { audit: { record: (e, k) => void recs.push([e, k]), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
     const { p } = await open(m, 21)
-    await expect(m.guests.call(21, 'files.read', null)).rejects.toThrow('UNKNOWN_METHOD: files.read')
-    await expect(m.guests.call(21, 'files.read', null)).rejects.toThrow('UNKNOWN_METHOD: files.read')
+    await expect(m.guests.call(21, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
+    await expect(m.guests.call(21, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
     const again = await m.guests.prepare('hello-panel', 'main', null)
     if (!again.ok) throw new Error(again.reason)
     expect(m.guests.decideAttach({ partition: p.partition, src: `${again.url}&x=1` }, {})).toBe('refuse')
-    const refusedCall = { plugin: 'hello-panel', event: 'bridge-refused', detail: 'UNKNOWN_METHOD: files.read' }
+    const refusedCall = { plugin: 'hello-panel', event: 'bridge-refused', detail: 'UNKNOWN_METHOD: files.delete' }
     expect(recs).toEqual([
       [{ plugin: 'hello-panel', event: 'panel-opened', detail: 'panel main' }, undefined],
       [refusedCall, 'hello-panel bridge UNKNOWN_METHOD'],
@@ -673,5 +673,258 @@ describe('the app’s keys in a panel', () => {
     const stray = guestAt(52, p.partition)
     expect(m.guests.attached(stray as never)).toBe(true)
     expect(watched).toEqual([live])
+  })
+})
+
+// PE-B part 1: main answers a panel's broker calls, by the guest that sent them, after the person's input
+describe('the panel broker in main', () => {
+  type HostCall = { op: string; args: Record<string, unknown>; timeoutMs?: number }
+  type Answer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string }
+  let clock = 100_000
+  beforeEach(() => {
+    clock = 100_000
+  })
+
+  const brokerGuest = (id: number, partition: string) => {
+    const listeners = new Map<string, ((...a: unknown[]) => void)[]>()
+    const add = (ev: string, fn: (...a: unknown[]) => void): void => void listeners.set(ev, [...(listeners.get(ev) ?? []), fn])
+    const g = {
+      id,
+      closed: false,
+      sent: [] as { channel: string; args: unknown[] }[],
+      session: currentSessions!.sessionOf(partition),
+      forcefullyCrashRenderer: () => {},
+      close: () => void (g.closed = true),
+      setWindowOpenHandler: () => {},
+      send: (channel: string, ...args: unknown[]) => void g.sent.push({ channel, args }),
+      on: add,
+      once: add,
+      emit: (ev: string, ...a: unknown[]) => (listeners.get(ev) ?? []).forEach((f) => f(...a))
+    }
+    return g
+  }
+  const press = (g: ReturnType<typeof brokerGuest>, type = 'rawKeyDown'): void => g.emit('input-event', {}, { type })
+
+  /** A Host that answers each op from `by`, recording every call. */
+  const hostOf = (by: Record<string, (args: Record<string, unknown>) => Answer | Promise<Answer>>) => {
+    const calls: HostCall[] = []
+    return {
+      calls,
+      host: async (op: string, args: Record<string, unknown>, timeoutMs?: number): Promise<Answer> => {
+        calls.push({ op, args, ...(timeoutMs !== undefined ? { timeoutMs } : {}) })
+        const f = by[op]
+        if (!f) return { ok: false, code: 'NOT_FAKED', message: op }
+        return f(args)
+      }
+    }
+  }
+  const okBody = (body: Record<string, unknown>): Answer => ({ ok: true, body })
+
+  async function open(o: {
+    rows?: PluginRow[]
+    host?: ReturnType<typeof hostOf>
+    ask?: (a: unknown) => Promise<unknown>
+    grantOrigin?: (a: unknown) => Promise<Answer>
+    ids?: number[]
+  }) {
+    const m = make(o.rows ?? [row({ permissions: ['panels.register', 'network.request', 'files.read', 'files.write'] })], { now: () => clock })
+    const host = o.host ?? hostOf({})
+    const asks: unknown[] = []
+    const grants: unknown[] = []
+    m.guests.brokerFrom({
+      host: host.host as never,
+      grantOrigin: (async (a: unknown) => {
+        grants.push(a)
+        return o.grantOrigin ? o.grantOrigin(a) : okBody({})
+      }) as never,
+      ask: (async (a: unknown) => {
+        asks.push(a)
+        return o.ask ? o.ask(a) : null
+      }) as never
+    })
+    const gs: ReturnType<typeof brokerGuest>[] = []
+    for (const id of o.ids ?? [1]) {
+      const p = await m.guests.prepare(o.rows?.[0]?.id ?? 'hello-panel', 'main', path.resolve('/work/proj'))
+      if (!p.ok) throw new Error(p.reason)
+      m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+      const g = brokerGuest(id, p.partition)
+      m.guests.attached(g as never)
+      gs.push(g)
+    }
+    return { m, host, asks, grants, g: gs[0], gs }
+  }
+
+  const NOT_GRANTED = (need: 'read' | 'send' = 'read'): Answer => okBody({ ok: false, code: 'NOT_GRANTED', origin: 'https://a.com', need, place: 'public' })
+  const RESULT = { status: 200, headers: {}, body: 'ok', bodyEncoding: 'text', ms: 1 }
+
+  it('answers a call naming another plugin in its payload as the sender', async () => {
+    const host = hostOf({ storage: () => okBody({ value: 1, found: true }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'storage.get', { key: 'a', plugin: 'other', pluginId: 'other' })).toBe(1)
+    expect(host.calls).toEqual([{ op: 'storage', args: { plugin: 'hello-panel', action: 'get', key: 'a' } }])
+  })
+
+  it('refuses net.request, files.save, files.pick and secrets.request without input in the last 5 s', async () => {
+    const { m, host } = await open({})
+    for (const method of ['net.request', 'files.save', 'files.pick', 'secrets.request'])
+      await expect(m.guests.call(1, method, {}), method).rejects.toThrow(/^NO_GESTURE/)
+    expect(host.calls).toEqual([])
+  })
+
+  it('allows them after a key down or mouse down on that guest, not on another guest', async () => {
+    const host = hostOf({ 'net-check': () => okBody({ ok: true }), net: () => okBody(RESULT) })
+    const { m, gs } = await open({ host, ids: [1, 2] })
+    press(gs[1])
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^NO_GESTURE/)
+    press(gs[0], 'mouseDown')
+    expect(await m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).toEqual(RESULT)
+    expect(host.calls.find((c) => c.op === 'net')).toEqual({
+      op: 'net',
+      args: { plugin: 'hello-panel', key: '1:r1', request: { method: 'GET', url: 'https://a.com/' } },
+      timeoutMs: 35_000
+    })
+    clock += 6_000
+    await expect(m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^NO_GESTURE/)
+  })
+
+  it('asks before the first request to an origin and records the grant', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED(), net: () => okBody(RESULT) })
+    const { m, g, asks, grants } = await open({ host, ask: async () => ({ origin: 'read' }) })
+    press(g)
+    expect(await m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/x' })).toEqual(RESULT)
+    expect(asks).toEqual([{ kind: 'origin', pluginName: 'hello-panel', origin: 'https://a.com', place: 'public', need: 'read' }])
+    expect(grants).toEqual([{ id: 'hello-panel', origin: 'https://a.com', access: 'read', private: false }])
+  })
+
+  it('a second request to an origin being asked about waits for that answer', async () => {
+    let answer: (v: unknown) => void = () => {}
+    const host = hostOf({ 'net-check': () => NOT_GRANTED(), net: () => okBody(RESULT) })
+    const { m, g, asks, grants } = await open({ host, ask: () => new Promise((r) => (answer = r)) })
+    press(g)
+    const one = m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/1' })
+    const two = m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/2' })
+    await vi.waitFor(() => expect(asks).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(asks).toHaveLength(1)
+    answer({ origin: 'send' })
+    expect(await one).toEqual(RESULT)
+    expect(await two).toEqual(RESULT)
+    expect(grants).toHaveLength(1)
+  })
+
+  it('a refusal is remembered for this run', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED() })
+    const { m, g, asks, grants } = await open({ host, ask: async () => ({ origin: 'refuse' }) })
+    press(g)
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^REFUSED/)
+    await expect(m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^REFUSED/)
+    expect(asks).toHaveLength(1)
+    expect(grants).toEqual([])
+    // An ask nobody answered (no window, timed out) is a refusal too
+  })
+
+  it('a read answer refuses a POST', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED('send'), net: () => okBody(RESULT) })
+    const { m, g, grants } = await open({ host, ask: async () => ({ origin: 'read' }) })
+    press(g)
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'POST', url: 'https://a.com/', body: 'x' })).rejects.toThrow(/^NOT_GRANTED/)
+    expect(grants).toEqual([{ id: 'hello-panel', origin: 'https://a.com', access: 'read', private: false }])
+    expect(host.calls.map((c) => c.op)).toEqual(['net-check'])
+  })
+
+  it('a Host that drops answers the guest HOST', async () => {
+    const dropped = hostOf({
+      'net-check': () => {
+        throw new Error('the connection to the Host dropped')
+      }
+    })
+    const a = await open({ host: dropped })
+    press(a.g)
+    await expect(a.m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^HOST: the connection to the Host dropped/)
+    const none = hostOf({ storage: () => ({ ok: false, code: 'HOST_NOT_RUNNING', message: 'no Host is running' }) })
+    const b = await open({ host: none })
+    await expect(b.m.guests.call(1, 'storage.keys', null)).rejects.toThrow(/^HOST: no Host is running/)
+  })
+
+  it('answers a Host refusal with its code', async () => {
+    const host = hostOf({ 'net-check': () => okBody({ ok: false, code: 'BLOCKED_ADDRESS', message: 'no panel may reach it' }) })
+    const { m, g } = await open({ host })
+    press(g)
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'http://169.254.169.254/' })).rejects.toThrow('BLOCKED_ADDRESS: no panel may reach it')
+  })
+
+  it('closing a guest cancels its requests', async () => {
+    const host = hostOf({ 'net-check': () => okBody({ ok: true }), net: () => new Promise<Answer>(() => {}), 'net-cancel': () => okBody({ cancelled: true }) })
+    const { m, g } = await open({ host })
+    press(g)
+    void m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })
+    await vi.waitFor(() => expect(host.calls.map((c) => c.op)).toContain('net'))
+    g.emit('destroyed')
+    await vi.waitFor(() => expect(host.calls.find((c) => c.op === 'net-cancel')).toEqual({ op: 'net-cancel', args: { plugin: 'hello-panel', key: '1:r1' } }))
+  })
+
+  it('cancels a request by the panel’s id, within that guest only', async () => {
+    const host = hostOf({ 'net-cancel': () => okBody({ cancelled: true }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'net.cancel', { id: 'r9' })).toEqual({ cancelled: true })
+    expect(host.calls).toEqual([{ op: 'net-cancel', args: { plugin: 'hello-panel', key: '1:r9' } }])
+  })
+
+  it('secrets.request never answers the value', async () => {
+    const host = hostOf({
+      'origins-held': () => okBody({ held: ['https://a.com'] }),
+      'secret-set': () => okBody({ secrets: [{ name: 'token', origins: ['https://a.com'] }] })
+    })
+    const { m, g, asks } = await open({ host, ask: async () => ({ secret: { value: 'v-123456', origins: ['https://a.com', 'https://evil.com'] } }) })
+    press(g)
+    const r = await m.guests.call(1, 'secrets.request', { name: 'token', label: 'API token', origins: ['https://a.com', 'https://b.com'] })
+    expect(r).toEqual({ secrets: [{ name: 'token', origins: ['https://a.com'] }] })
+    expect(JSON.stringify(r)).not.toContain('v-123456')
+    expect(asks).toEqual([{ kind: 'secret', pluginName: 'hello-panel', name: 'token', label: 'API token', origins: ['https://a.com'] }])
+    expect(host.calls.find((c) => c.op === 'secret-set')?.args).toEqual({ plugin: 'hello-panel', name: 'token', value: 'v-123456', origins: ['https://a.com'] })
+    press(g)
+    await expect(m.guests.call(1, 'secrets.request', { name: 'token', label: 'line\nbreak', origins: ['https://a.com'] })).rejects.toThrow(/^BAD_REQUEST/)
+  })
+
+  it('refuses a secret prompt for origins the plugin does not hold, and one the person cancels', async () => {
+    const host = hostOf({ 'origins-held': (a) => okBody({ held: (a.origins as string[]).includes('https://a.com') ? ['https://a.com'] : [] }) })
+    const { m, g, asks } = await open({ host, ask: async () => ({ secret: null }) })
+    press(g)
+    await expect(m.guests.call(1, 'secrets.request', { name: 't', label: 'T', origins: ['https://x.com'] })).rejects.toThrow(/^NOT_GRANTED/)
+    expect(asks).toEqual([])
+    await expect(m.guests.call(1, 'secrets.request', { name: 't', label: 'T', origins: ['https://a.com'] })).rejects.toThrow(/^REFUSED/)
+  })
+
+  it("host.send needs Host code; host messages reach only that plugin's listening guests", async () => {
+    const plain = await open({})
+    await expect(plain.m.guests.call(1, 'host.send', { message: 1 })).rejects.toThrow(/^NO_HOST_CODE/)
+    const host = hostOf({ 'host-send': () => okBody({ reply: { pong: 1 } }) })
+    const t = await open({ host, rows: [row({ trust: 'trusted' })], ids: [1, 2] })
+    expect(await t.m.guests.call(1, 'host.send', { message: { ping: 1 } })).toEqual({ pong: 1 })
+    expect(host.calls).toEqual([{ op: 'host-send', args: { plugin: 'hello-panel', panel: 'main', message: { ping: 1 } } }])
+    await t.m.guests.call(1, 'host.onMessage', null)
+    t.m.guests.deliverHostMessage('hello-panel', undefined, { hi: 1 })
+    t.m.guests.deliverHostMessage('other-plugin', undefined, { no: 1 })
+    t.m.guests.deliverHostMessage('hello-panel', 'side', { no: 2 })
+    expect(t.gs[0].sent).toEqual([{ channel: 'plugin-ui.event', args: ['host.message', { hi: 1 }] }])
+    expect(t.gs[1].sent).toEqual([])
+  })
+
+  it('storage calls need no gesture, and answer what the Host keeps', async () => {
+    const host = hostOf({ storage: (a) => okBody(a.action === 'keys' ? { keys: ['a'] } : {}) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'storage.set', { key: 'a', value: { x: 1 } })).toBeNull()
+    expect(await m.guests.call(1, 'storage.keys', null)).toEqual(['a'])
+    expect(await m.guests.call(1, 'storage.delete', { key: 'a' })).toBeNull()
+    expect(host.calls.map((c) => c.args.action)).toEqual(['set', 'keys', 'delete'])
+  })
+
+  it('refuses a broker call while no Host route is set', async () => {
+    const m = make([row({ permissions: ['panels.register', 'network.request'] })], { now: () => clock })
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    m.guests.attached(brokerGuest(5, p.partition) as never)
+    await expect(m.guests.call(5, 'storage.keys', null)).rejects.toThrow(/^HOST/)
   })
 })

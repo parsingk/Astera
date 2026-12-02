@@ -74,7 +74,8 @@ import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
-import { createPluginsRoute } from './host/pluginsRoute'
+import { createPluginsRoute, hostSender } from './host/pluginsRoute'
+import { createPanelAsker } from './plugins/panelAsk'
 import { createExtensionsRoute } from './host/extensionsRoute'
 import { createAgentProfilesRoute } from './host/agentProfilesRoute'
 import { forgetReadiness } from '../core/sandbox/windowsReadiness'
@@ -5314,6 +5315,24 @@ export function registerIpc(
       : { ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }
   )
   ipcMain.handleGuest('plugin-ui.call', (e, _guest, method: unknown, payload: unknown) => panelGuests.call(e.sender.id, method, payload))
+  // The panel broker (PE-B part 1): what main asks the person, on channels of its own (main never waits for a person
+  // inside a Host call), and where the broker's calls go once main's own checks pass
+  const panelAsker = createPanelAsker({
+    send: (id, ask) => {
+      if (win.isDestroyed()) return false
+      send('plugins:ask', { id, ask })
+      return true
+    },
+    token: () => randomBytes(8).toString('hex'),
+    gone: (id) => send('plugins:askGone', id)
+  })
+  ipcMain.handle('plugins.answer', (_e, id: unknown, answer: unknown) => panelAsker.answer(id, answer))
+  const panelHost = hostSender({ call: (m) => orchCall(m) })
+  panelGuests.brokerFrom({
+    host: (op, args, timeoutMs) => panelHost('plugins-panel', { op, ...args }, timeoutMs !== undefined ? { timeoutMs } : false),
+    grantOrigin: (a) => panelHost('plugins-grant-origin', { ...a }, true),
+    ask: panelAsker.ask
+  })
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))
   // Turning a plugin off, removing or replacing it closes its panels first (ADR-008 §6, plugin panels review I2)
   ipcMain.handle('plugins.install', (_e, a: unknown) => {
@@ -7243,6 +7262,11 @@ export function registerIpc(
         pendingOrchCalls.delete(m.call)
         clearTimeout(waiting.timer)
         waiting.resolve({ status: m.status, body: m.body })
+        return
+      }
+      // A plugin's Host code posting to its panels (ctx.panels.post, PE-B part 1)
+      if (m.t === 'plugin-panel-post') {
+        panelGuests.deliverHostMessage(m.plugin, m.panel, m.message)
         return
       }
       if (m.t !== 'orch-act') return

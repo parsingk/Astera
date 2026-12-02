@@ -29,12 +29,23 @@ describe('plugin panel guests wiring', () => {
     expect(ipc).toContain("{ ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }")
   })
 
-  it('builds the bridge preload as its own entry, exposing only astera.context on the one channel', () => {
+  it('builds the bridge preload as its own entry, exposing astera on two channels only: calls out, events in', () => {
     const config = readFileSync(path.resolve(__dirname, '../../electron.vite.config.ts'), 'utf8')
     expect(config).toMatch(/input: \{ index: 'src\/preload\/index\.ts', pluginBridge: 'src\/preload\/pluginBridge\.ts' \}/)
     const bridge = read('../preload/pluginBridge.ts')
     expect(bridge).toContain("import { contextBridge, ipcRenderer } from 'electron'")
-    expect(bridge).toMatch(/contextBridge\.exposeInMainWorld\('astera', \{\s*context: \(\) => ipcRenderer\.invoke\('plugin-ui\.call', 'context', null\)\s*\}\)/)
+    expect(bridge).toContain("contextBridge.exposeInMainWorld('astera', {")
+    // One invoke channel and one event channel, nothing else of ipcRenderer
+    expect([...bridge.matchAll(/ipcRenderer\.(\w+)\('([^']+)'/g)].map((m) => `${m[1]} ${m[2]}`).sort()).toEqual(['invoke plugin-ui.call', 'on plugin-ui.event'])
+    expect([...bridge.matchAll(/exposeInMainWorld/g)]).toHaveLength(1)
+  })
+
+  it('wires the broker: the asker on its own channels, the Host route, and the Host code’s posts to the panels', () => {
+    const ipc = read('ipc.ts')
+    expect(ipc).toContain("ipcMain.handle('plugins.answer', (_e, id: unknown, answer: unknown) => panelAsker.answer(id, answer))")
+    expect(ipc).toContain("send('plugins:ask', { id, ask })")
+    expect(ipc).toContain('panelGuests.brokerFrom({')
+    expect(ipc).toMatch(/if \(m\.t === 'plugin-panel-post'\) \{\s*panelGuests\.deliverHostMessage\(m\.plugin, m\.panel, m\.message\)/)
   })
 })
 

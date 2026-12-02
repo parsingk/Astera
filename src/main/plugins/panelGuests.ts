@@ -7,15 +7,21 @@ import path from 'node:path'
 import {
   PLUGIN_SCHEME,
   PLUGIN_UI_CSP,
+  bridgeAccessRefusal,
   bridgeRefusal,
+  isBridgeMethod,
   panelAttach,
   pluginFilePath,
   pluginHostProblem,
   pluginPageUrl,
   pluginPartition,
+  type BridgeMethod,
   type PreparedPanel
 } from '../../core/plugins/panelGuest'
-import { contributionKey, pluginSchemeHost } from '../../core/plugins/manifest'
+import { INVISIBLE, contributionKey, pluginSchemeHost } from '../../core/plugins/manifest'
+import { BROKER_LIMITS, type OriginAccess } from '../../core/plugins/broker'
+import type { PluginsCallAnswer } from '../../core/types'
+import type { PanelAsker } from './panelAsk'
 import { unusablePlugin, type PanelRefusalCode, type PluginRow } from '../../core/plugins/pluginRows'
 import type { PluginAudit } from '../../core/plugins/pluginAudit'
 import type { KeyGuest, KeyInput } from '../pageKeys'
@@ -38,8 +44,11 @@ type GuestLike = {
   setWebRTCIPHandlingPolicy?: (policy: 'disable_non_proxied_udp') => void
   on: ((event: 'will-navigate' | 'will-redirect', fn: (e: { preventDefault: () => void; url?: string }, url?: string) => void) => void) &
     ((event: 'select-bluetooth-device', fn: (e: { preventDefault: () => void }, devices: unknown, callback?: (id: string) => void) => void) => void) &
-    ((event: 'before-input-event', fn: (e: { preventDefault: () => void }, input: KeyInput) => void) => void)
+    ((event: 'before-input-event', fn: (e: { preventDefault: () => void }, input: KeyInput) => void) => void) &
+    ((event: 'input-event', fn: (e: unknown, input: { type?: string }) => void) => void)
   once: (event: 'destroyed', fn: () => void) => void
+  /** To the guest's page, on the bridge's event channel (PE-B part 1). */
+  send?: (channel: string, ...args: unknown[]) => void
   forcefullyCrashRenderer?: () => void
   close?: () => void
 }
@@ -85,9 +94,42 @@ const KEPT_PREFERENCES = new Set(['partition', 'zoomFactor'])
  *  leave the page goes nowhere (review I4, measured with the WebRTC policy below: no candidate, nothing sent). */
 const DEAD_PROXY = { proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loopback>' }
 
+/** What the broker reads of the plugin a page was prepared for (PE-B part 1): its grant, whether it has Host code, how
+ *  people know it and the panel, and the project the tab gave, whatever `workspace.read` says. */
+type BrokerFacts = { granted: string[]; hasHost: boolean; pluginName: string; panelTitle: string; projectRoot?: string }
 /** `installedAt` is the copy a page was prepared from: a reinstall since makes it stale (Phase 2 step 4b). */
-type Prepared = PreparedPanel & { host: string; project?: { root: string; name: string }; at: number; installedAt?: number }
-type Snapshot = { pluginId: string; panelId: string; host: string; project?: { root: string; name: string }; installedAt?: number }
+type Prepared = PreparedPanel & BrokerFacts & { host: string; project?: { root: string; name: string }; at: number; installedAt?: number }
+type Snapshot = BrokerFacts & { pluginId: string; panelId: string; host: string; project?: { root: string; name: string }; installedAt?: number }
+
+/** What a live guest is, and what the broker keeps of it: when main last saw the person's key press or click on it, its
+ *  requests in flight (main's keys), which pushes it listens to, and how to reach its page. */
+type Guest = {
+  snapshot: Snapshot
+  calls: number[]
+  close: () => void
+  lastInputAt: number
+  requests: Set<string>
+  listens: { files: boolean; host: boolean }
+  send: (channel: string, ...args: unknown[]) => void
+}
+
+/** Where the broker's calls go once main's own checks pass (ipc.ts sets it, beside the plugin list). */
+export type PanelBroker = {
+  /** The Host's `plugins-panel` command: an op and its arguments. */
+  host: (op: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<PluginsCallAnswer>
+  /** The Host's `plugins-grant-origin`: a grant the person made answering a prompt. */
+  grantOrigin: (a: { id: string; origin: string; access: OriginAccess; private: boolean }) => Promise<PluginsCallAnswer>
+  ask: PanelAsker['ask']
+}
+
+/** The input main counts as the person acting in a guest: a key or a button going down (before-input-event and
+ *  input-event, which page script cannot raise). */
+const GESTURE_INPUTS = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'touchStart'])
+/** Host answers that mean no Host answered: said to the panel as HOST. */
+const HOST_GONE = new Set(['HOST_NOT_RUNNING', 'HOST_LOST'])
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** The Host's plugin list as panels read it: its rows, 'safeMode' when Safe Mode hides every plugin (none removed), or
  *  null when it could not be read. */
@@ -121,7 +163,13 @@ export function createPanelGuests(d: {
   /** The attach the guard just allowed in a partition, for the guest Electron hands over in the same call. */
   const pending = new Map<string, Prepared>()
   /** Live guests: what they were prepared as, their recent call times, and how to close them. */
-  const guests = new Map<number, { snapshot: Snapshot; calls: number[]; close: () => void }>()
+  const guests = new Map<number, Guest>()
+  /** Where the broker's calls go; null until ipc.ts sets it. */
+  let broker: PanelBroker | null = null
+  /** The origins the person refused each plugin in this run: asked again only in a later run (design, consent prompt). */
+  const refusedOrigins = new Map<string, Set<string>>()
+  /** The consent asks open, by plugin and origin: a second request to the origin waits for the same answer. */
+  const asking = new Map<string, Promise<OriginAccess | null>>()
   /** Which plugin a partition is, for an audit record of an attach refused in it. Kept after a wipe: it is only a name. */
   const pluginOfPartition = new Map<string, string>()
   /** The install each partition this run prepared was prepared from, until its storage is wiped: a plugin no longer
@@ -162,6 +210,7 @@ export function createPanelGuests(d: {
       if (g.snapshot.pluginId !== pluginId) continue
       guests.delete(id)
       d.untrustGuest(id)
+      endRequests(g)
       g.close()
     }
     // After its pages are closed, so none writes into the session as it is cleared (final review M7)
@@ -178,6 +227,139 @@ export function createPanelGuests(d: {
       })
       // Wiped once: a refresh after this does not find it again
       known.delete(partition)
+    }
+  }
+
+  /** The Host's answer to a broker op, or the error the guest gets: `CODE: sentence`, HOST when no Host answered. */
+  async function hostCall(op: string, args: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown>> {
+    if (!broker) throw new Error('HOST: the Host cannot be asked yet')
+    let a: PluginsCallAnswer
+    try {
+      a = await broker.host(op, args, timeoutMs)
+    } catch (e) {
+      throw new Error(`HOST: ${messageOf(e)}`)
+    }
+    if (a.ok) return a.body
+    throw new Error(`${HOST_GONE.has(a.code) ? 'HOST' : a.code}: ${a.message}`)
+  }
+
+  /** A guest's requests in flight end with it: their answers could reach no one else. */
+  function endRequests(g: Guest): void {
+    for (const key of g.requests) void hostCall('net-cancel', { plugin: g.snapshot.pluginId, key }).catch(() => {})
+    g.requests.clear()
+  }
+
+  /** Asks the person about an origin the plugin may not reach yet, once per plugin and origin at a time; a refusal
+   *  holds for this run. Throws REFUSED, or NOT_GRANTED when reading was allowed and the request sends. */
+  async function consent(g: Guest, origin: string, need: OriginAccess, place: 'public' | 'loopback' | 'private'): Promise<void> {
+    const s = g.snapshot
+    const plugin = s.pluginId
+    const refusedLine = `REFUSED: the person did not allow ${s.pluginName} to reach ${origin}`
+    if (refusedOrigins.get(plugin)?.has(origin)) throw new Error(refusedLine)
+    const key = `${plugin} ${origin}`
+    let asked = asking.get(key)
+    if (!asked) {
+      const b = broker
+      asked = (async (): Promise<OriginAccess | null> => {
+        const a = b ? await b.ask({ kind: 'origin', pluginName: s.pluginName, origin, place, need }) : null
+        const access = a !== null && 'origin' in a ? a.origin : 'refuse'
+        if (access === 'refuse' || !b) {
+          let set = refusedOrigins.get(plugin)
+          if (!set) refusedOrigins.set(plugin, (set = new Set()))
+          set.add(origin)
+          d.audit?.record({ plugin, event: 'network-refused', detail: `REFUSED ${origin}` }, `${plugin} network-refused REFUSED`)
+          return null
+        }
+        const r = await b.grantOrigin({ id: plugin, origin, access, private: place !== 'public' })
+        if (!r.ok) throw new Error(`${HOST_GONE.has(r.code) ? 'HOST' : r.code}: ${r.message}`)
+        return access
+      })()
+      asking.set(key, asked)
+      const done = (): void => {
+        if (asking.get(key) === asked) asking.delete(key)
+      }
+      asked.then(done, done)
+    }
+    const access = await asked
+    if (access === null) throw new Error(refusedLine)
+    if (need === 'send' && access === 'read') throw new Error(`NOT_GRANTED: ${origin} was allowed for reading only`)
+  }
+
+  async function netRequest(guestId: number, g: Guest, p: Record<string, unknown>): Promise<unknown> {
+    const plugin = g.snapshot.pluginId
+    const id = p.id
+    if (typeof id !== 'string' || id === '' || id.length > 64) throw new Error('BAD_REQUEST: a request needs an id of 1 to 64 characters')
+    const request: Record<string, unknown> = {}
+    for (const k of ['method', 'url', 'headers', 'body', 'timeoutMs']) if (p[k] !== undefined) request[k] = p[k]
+    const check = await hostCall('net-check', { plugin, url: request.url, method: request.method })
+    if (check.ok !== true) {
+      if (check.code !== 'NOT_GRANTED') throw new Error(`${String(check.code)}: ${String(check.message)}`)
+      await consent(g, String(check.origin), check.need === 'send' ? 'send' : 'read', check.place === 'loopback' || check.place === 'private' ? check.place : 'public')
+    }
+    const key = `${guestId}:${id}`
+    g.requests.add(key)
+    try {
+      const timeout = typeof request.timeoutMs === 'number' ? Math.min(request.timeoutMs, BROKER_LIMITS.timeoutMaxMs) : BROKER_LIMITS.timeoutMs
+      return await hostCall('net', { plugin, key, request }, timeout + 5_000)
+    } finally {
+      g.requests.delete(key)
+    }
+  }
+
+  async function secretRequest(g: Guest, p: Record<string, unknown>): Promise<unknown> {
+    const s = g.snapshot
+    const plugin = s.pluginId
+    const { name, label } = p
+    if (typeof name !== 'string' || name === '') throw new Error('BAD_REQUEST: secrets.request needs the secret’s name')
+    if (typeof label !== 'string' || label.trim() === '' || label.length > BROKER_LIMITS.secretLabelMax || CONTROL.test(label) || INVISIBLE.test(label))
+      throw new Error(`BAD_REQUEST: a secret’s label is 1 to ${BROKER_LIMITS.secretLabelMax} characters on one line`)
+    if (!Array.isArray(p.origins) || p.origins.length === 0) throw new Error('BAD_REQUEST: secrets.request needs the origins the secret may be sent to')
+    const held = ((await hostCall('origins-held', { plugin, origins: p.origins })).held ?? []) as string[]
+    if (held.length === 0) throw new Error(`NOT_GRANTED: none of those origins is one ${s.pluginName} may reach`)
+    const a = broker ? await broker.ask({ kind: 'secret', pluginName: s.pluginName, name, label: label.trim(), origins: held }) : null
+    const entered = a !== null && 'secret' in a ? a.secret : null
+    if (!entered) throw new Error(`REFUSED: the person did not enter ${name}`)
+    const origins = entered.origins.filter((o) => held.includes(o))
+    if (origins.length === 0) throw new Error(`REFUSED: the person left no origin for ${name}`)
+    return { secrets: (await hostCall('secret-set', { plugin, name, value: entered.value, origins })).secrets }
+  }
+
+  /** A broker method, once main's checks passed (the plugin is the guest's, never the payload's). */
+  async function brokerCall(guestId: number, g: Guest, method: BridgeMethod, payload: unknown): Promise<unknown> {
+    const s = g.snapshot
+    const plugin = s.pluginId
+    const p = isObject(payload) ? payload : {}
+    switch (method) {
+      case 'net.request':
+        return netRequest(guestId, g, p)
+      case 'net.cancel':
+        return hostCall('net-cancel', { plugin, key: `${guestId}:${String(p.id)}` })
+      case 'secrets.list':
+        return (await hostCall('secrets-list', { plugin })).secrets
+      case 'secrets.request':
+        return secretRequest(g, p)
+      case 'secrets.delete':
+        return { secrets: (await hostCall('secret-delete', { plugin, name: p.name })).secrets }
+      case 'storage.get':
+        return (await hostCall('storage', { plugin, action: 'get', key: p.key })).value
+      case 'storage.set':
+        await hostCall('storage', { plugin, action: 'set', key: p.key, value: p.value })
+        return null
+      case 'storage.delete':
+        await hostCall('storage', { plugin, action: 'delete', key: p.key })
+        return null
+      case 'storage.keys':
+        return (await hostCall('storage', { plugin, action: 'keys' })).keys
+      case 'host.send':
+        return (await hostCall('host-send', { plugin, panel: s.panelId, message: p.message })).reply
+      case 'host.onMessage':
+        g.listens.host = true
+        return null
+      case 'files.onOpen':
+        g.listens.files = true
+        return null
+      default:
+        throw new Error(`NOT_SUPPORTED: ${method} is not answered yet`)
     }
   }
 
@@ -242,8 +424,8 @@ export function createPanelGuests(d: {
         return { ok: false, ...(why ?? { code: 'missing', reason: `no plugin ${pluginId} is installed` }) }
       }
       // An unknown panel of a usable plugin is refused alone: its other panels and its files stay as they were
-      if (!p.contributes?.panels.some((x) => x.id === panelId))
-        return { ok: false, code: 'noPanel', reason: `${pluginId} contributes no panel ${panelId}` }
+      const panel = p.contributes?.panels.find((x) => x.id === panelId)
+      if (!panel) return { ok: false, code: 'noPanel', reason: `${pluginId} contributes no panel ${panelId}` }
       const host = pluginSchemeHost(pluginId)
       const addressProblem = pluginHostProblem(pluginId)
       if (addressProblem !== null) return { ok: false, code: 'address', reason: addressProblem }
@@ -269,6 +451,11 @@ export function createPanelGuests(d: {
         url,
         host,
         at: now,
+        granted: [...p.permissions],
+        hasHost: p.trust === 'trusted',
+        pluginName: p.displayName ?? pluginId,
+        panelTitle: panel.title,
+        ...(projectRoot !== null ? { projectRoot } : {}),
         ...(project ? { project } : {}),
         ...(p.installedAt !== undefined ? { installedAt: p.installedAt } : {})
       })
@@ -326,6 +513,11 @@ export function createPanelGuests(d: {
         pluginId: entry.pluginId,
         panelId: entry.panelId,
         host: entry.host,
+        granted: entry.granted,
+        hasHost: entry.hasHost,
+        pluginName: entry.pluginName,
+        panelTitle: entry.panelTitle,
+        ...(entry.projectRoot !== undefined ? { projectRoot: entry.projectRoot } : {}),
         ...(entry.project ? { project: entry.project } : {}),
         ...(entry.installedAt !== undefined ? { installedAt: entry.installedAt } : {})
       }
@@ -336,7 +528,16 @@ export function createPanelGuests(d: {
         close: () => {
           guest.forcefullyCrashRenderer?.()
           guest.close?.()
-        }
+        },
+        lastInputAt: -Infinity,
+        requests: new Set(),
+        listens: { files: false, host: false },
+        send: (channel, ...args) => guest.send?.(channel, ...args)
+      })
+      // The person acting in this guest, as main sees it: a page's script cannot raise these (PE-B part 1, gesture)
+      guest.on('input-event', (_e, input) => {
+        const rec = guests.get(guest.id)
+        if (rec && typeof input?.type === 'string' && GESTURE_INPUTS.has(input.type)) rec.lastInputAt = d.now()
       })
       d.trustGuest(guest as never, { pluginId: entry.pluginId, host: entry.host })
       d.audit?.record({ plugin: entry.pluginId, event: 'panel-opened', detail: `panel ${entry.panelId}` })
@@ -348,7 +549,11 @@ export function createPanelGuests(d: {
       guest.on('will-redirect', hold)
       // A key pressed in the page never reaches the app's document (test matrix T17, finding A1): the app's are taken from it
       d.watchKeys?.(guest)
-      guest.once('destroyed', () => guests.delete(guest.id))
+      guest.once('destroyed', () => {
+        const rec = guests.get(guest.id)
+        guests.delete(guest.id)
+        if (rec) endRequests(rec)
+      })
       return true
     },
 
@@ -356,20 +561,37 @@ export function createPanelGuests(d: {
     async call(guestId: number, method: unknown, payload: unknown): Promise<unknown> {
       const g = guests.get(guestId)
       if (!g) throw new Error('PANEL_GONE')
-      const refusal = bridgeRefusal(g.calls, method, payload, d.now())
+      const s = g.snapshot
+      const refusal =
+        bridgeRefusal(g.calls, method, payload, d.now()) ??
+        (isBridgeMethod(method) ? bridgeAccessRefusal(method, { granted: s.granted, hasHost: s.hasHost, lastInputAt: g.lastInputAt }, d.now()) : null)
       if (refusal !== null) {
-        const plugin = g.snapshot.pluginId
+        const plugin = s.pluginId
         d.audit?.record({ plugin, event: 'bridge-refused', detail: refusal }, `${plugin} bridge ${refusal.split(':')[0]}`)
         throw new Error(refusal)
       }
-      // context, the one method in Phase 2: what this guest was prepared as, whatever was prepared since (review I3)
-      const s = g.snapshot
-      return { plugin: s.pluginId, panel: s.panelId, ...(s.project ? { project: s.project } : {}) }
+      // context: what this guest was prepared as, whatever was prepared since (review I3)
+      if (method === 'context') return { plugin: s.pluginId, panel: s.panelId, ...(s.project ? { project: s.project } : {}) }
+      return brokerCall(guestId, g, method as BridgeMethod, payload)
     },
 
     /** A plugin turned off, removed or replaced through this app: forgotten before the Host is asked (ADR-008 §6); a
      *  removal the Host agreed to wipes its panel storage too. */
     forget,
+
+    /** Where the broker's calls go (ipc.ts, once its Host route and the asker exist). */
+    brokerFrom(b: PanelBroker): void {
+      broker = b
+    },
+
+    /** A message the plugin's Host code posted (`ctx.panels.post`): to each of its guests listening, or the named
+     *  panel's. A guest not listening, or closed, gets nothing. */
+    deliverHostMessage(plugin: string, panel: string | undefined, message: unknown): void {
+      for (const g of guests.values()) {
+        if (g.snapshot.pluginId !== plugin || !g.listens.host || (panel !== undefined && g.snapshot.panelId !== panel)) continue
+        g.send('plugin-ui.event', 'host.message', message)
+      }
+    },
 
     /** Whether anything is served or open, so the watch below has something to do. */
     active(): boolean {
