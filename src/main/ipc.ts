@@ -6724,13 +6724,14 @@ export function registerIpc(
     try {
       account = core.accounts.get(accountId)
     } catch {
-      return { models: [], error: 'ACCOUNT_GONE' }
+      return { models: [], error: t(core.lang, 'settings.gen.listError.accountGone') }
     }
     const d = descriptorOf(core.descriptors, account)
+    const lang = core.lang
     const result =
       providerOf(account) === 'codex'
-        ? await listCodexModels(d.cliFile, account.configDir)
-        : await listClaudeModels(d.cliFile, account.configDir)
+        ? await listCodexModels(d.cliFile, account.configDir, lang)
+        : await listClaudeModels(d.cliFile, account.configDir, lang)
     // 실패는 캐시하지 않는다 — 로그인하고 다시 열면 바로 보여야 한다
     if (!result.error) modelCache.set(accountId, result)
     return result

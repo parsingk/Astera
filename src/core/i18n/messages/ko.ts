@@ -978,7 +978,15 @@ export const ko = {
   'settings.gen.effortDefault': '모델 기본값',
   'settings.gen.refresh': '모델 목록 새로 고침',
   'settings.gen.loading': '모델을 묻는 중…',
-  'settings.gen.listFailed': '모델 목록을 받지 못했습니다 — 직접 입력할 수 있습니다. ({detail})',
+  'settings.gen.listFailed': '모델 목록을 받지 못했습니다. 직접 입력할 수 있습니다. ({detail})',
+  'settings.gen.listError.spawnFailed': '실행하지 못했습니다: {detail}',
+  'settings.gen.listError.timeout': '{seconds}초 안에 답하지 않았습니다',
+  'settings.gen.listError.exited': '답하기 전에 종료했습니다 (code {code}){stderr}',
+  'settings.gen.listError.writeFailed': '요청을 쓰지 못했습니다: {detail}',
+  'settings.gen.listError.claudeRefused': 'claude 가 요청을 거절했습니다. 로그인 상태를 확인해 주세요',
+  'settings.gen.listError.codexRefused': 'codex 가 model/list 를 거절했습니다',
+  'settings.gen.listError.empty': '모델 목록이 비어 있습니다',
+  'settings.gen.listError.accountGone': '그 계정이 더 이상 없습니다',
   'settings.gen.modelPlaceholder': '모델 이름을 직접 입력',
   'settings.gen.saveFailed': '설명 생성 설정을 저장하지 못했습니다: {detail}',
   'settings.accounts.hint':
@@ -1026,8 +1034,8 @@ export const ko = {
   'worktree.include.overFileCount': '항목이 {max}개를 넘어 건너뜀: {entry}',
   'worktree.include.copyFailed': '복사 실패: {entry} ({detail})',
   'worktree.create.fetchFailed': '원격 갱신에 실패해 로컬에 있는 {baseRef} 기준으로 생성했습니다',
-  'worktree.create.baseRecordFailed': 'branch.base 기록 실패 — 삭제 시 머지 판정이 HEAD 기준이 됩니다',
-  'worktree.create.autoSetupRemoteFailed': 'push.autoSetupRemote 설정 실패 — 첫 push에 -u가 필요합니다',
+  'worktree.create.baseRecordFailed': 'branch.base 기록 실패: 삭제 시 머지 판정이 HEAD 기준이 됩니다',
+  'worktree.create.autoSetupRemoteFailed': 'push.autoSetupRemote 설정 실패: 첫 push에 -u가 필요합니다',
   // worktreeErrors.ts — worktree IPC error code → user-facing message
   'worktree.error.notGitRepo': '선택한 폴더가 git 저장소가 아닙니다.',
   'worktree.error.noBase': '기본 브랜치(origin/HEAD·main·master)를 찾을 수 없어 worktree를 만들 수 없습니다.',
@@ -1060,13 +1068,13 @@ export const ko = {
   'session.resume.hostChatNotAdopted': '이 대화는 아직 Astera Host 에서 돌고 있고 이 창이 아직 넘겨받지 못했습니다. 잠시 뒤 다시 시도하세요.',
   // ---- github ----
   'github.settings.status': '연결 상태',
-  'github.settings.connected': '연결됨 — {account}',
+  'github.settings.connected': '연결됨: {account}',
   'github.settings.connectedNoAccount': '연결됨',
   'github.settings.notInstalled': 'GitHub CLI(gh)가 설치되어 있지 않습니다. 설치한 뒤 앱을 다시 시작하세요.',
   'github.settings.installLink': 'GitHub CLI 설치 페이지 열기',
   'github.settings.notAuthenticated':
     'GitHub CLI가 로그인되어 있지 않습니다. 터미널에서 아래 명령을 실행한 뒤 다시 확인하세요.',
-  'github.settings.error': '상태를 확인하지 못했습니다 — gh 실행이 실패했습니다.',
+  'github.settings.error': '상태를 확인하지 못했습니다. gh 실행이 실패했습니다.',
   'github.settings.recheck': '다시 확인',
   'github.settings.copyCommand': '명령 복사',
   'github.settings.commandCopied': '명령을 복사했습니다',
@@ -1076,7 +1084,7 @@ export const ko = {
   'github.badge.openInBrowser': '브라우저에서 열기',
   'github.badge.copyLink': '링크 복사',
   'github.badge.linkCopied': '링크를 복사했습니다',
-  'github.badge.stale': '레이트리밋으로 갱신이 멈춰 있습니다 — 마지막으로 확인한 상태입니다',
+  'github.badge.stale': '레이트리밋으로 갱신이 멈춰 있습니다. 마지막으로 확인한 상태입니다',
   'github.badge.draft': '초안',
   'github.badge.checks.pending': '체크 진행 중',
   'github.badge.checks.failing': '체크 실패',
@@ -1112,9 +1120,9 @@ export const ko = {
   'settings.notifications.saveFailed': '알림 설정을 저장하지 못했습니다: {detail}',
   'worktree.push.aheadUnknown': '푸시하지 않은 커밋이 있습니다',
   'worktree.push.createPr': 'PR 만들기',
-  'worktree.push.createPrHint': 'PR 만들기 — 커밋 {count}개를 {base}(으)로',
+  'worktree.push.createPrHint': 'PR 만들기: 커밋 {count}개를 {base}(으)로',
   'worktree.push.noCommits': '합칠 커밋이 없습니다',
-  'worktree.push.ghDisconnected': 'GitHub에 연결되어 있지 않습니다 — 설정에서 확인하세요',
+  'worktree.push.ghDisconnected': 'GitHub에 연결되어 있지 않습니다. 설정에서 확인하세요',
   'pr.create.title': 'PR 만들기',
   'pr.create.base': '기준 브랜치',
   'pr.create.prTitle': '제목',
@@ -1217,7 +1225,7 @@ export const ko = {
   'session.spawn.failedWorktreeKept':
     '세션 시작 실패: {message} (worktree "{name}"는 남아 있으니 Worktrees 패널에서 삭제하세요)',
   // Rolling-resume guard hit — tells the user the tab was just focused and their chosen options were dropped
-  'session.spawn.resumeLiveIgnored': '이미 실행 중인 세션입니다 — 선택한 옵션은 적용되지 않았습니다.',
+  'session.spawn.resumeLiveIgnored': '이미 실행 중인 세션이라 선택한 옵션은 적용되지 않았습니다.',
   // Smart Resume took the blank slate — without this the user reads the empty window as a lost conversation
   'session.spawn.smartResume':
     '스마트 재개: 대화를 다시 싣는 대신, 지금까지의 작업 브리핑을 들려 새 세션으로 시작했습니다.',
@@ -1241,7 +1249,7 @@ export const ko = {
   'duration.hours': '{n}시간',
   'duration.days': '{n}일',
   'status.hostOutdated': '호스트 업데이트',
-  'status.hostOutdatedTitle': 'Host {host} · 앱 {app} — 눌러서 지금 재시작합니다. 그 전까지 대화 세션을 시작할 수 없습니다.',
+  'status.hostOutdatedTitle': 'Host {host} · 앱 {app}. 눌러서 지금 재시작합니다. 그 전까지 대화 세션을 시작할 수 없습니다.',
   'session.statusbar.count': '세션 {count}',
   'session.statusbar.none': '세션 없음',
   'session.statusbar.accountCount': '계정 {count}',
@@ -1274,7 +1282,7 @@ export const ko = {
   // App.tsx — run console resizer, start failure
   'run.resizeConsole': '콘솔 크기 조절',
   'run.start.failed': '실행 실패: {detail}',
-  'run.jump.notAllowed': '그 프로젝트로 갈 수 없습니다 — 앱에서 한 번 열어 본 프로젝트여야 합니다',
+  'run.jump.notAllowed': '그 프로젝트로 갈 수 없습니다. 앱에서 한 번 열어 본 프로젝트여야 합니다',
   // App.tsx — settings modal Info/Slack/Worktree tabs, CLI-not-found screen
   'settings.info.appName': '앱 이름',
   'settings.info.version': '버전',
@@ -1304,7 +1312,7 @@ export const ko = {
   // The Host outlived an update and still runs the previous version. Replaced on its own the first
   // moment it holds nothing; the button is for not waiting (host-replacement design §6).
   'settings.info.hostOutdated':
-    'Host {host} · 앱 {app} — 모든 세션을 종료하면 자동으로 새 버전의 호스트로 업데이트 됩니다. 지금 재시작 버튼으로 바로 업데이트도 가능합니다.',
+    'Host {host} · 앱 {app}. 모든 세션을 종료하면 자동으로 새 버전의 호스트로 업데이트됩니다. 지금 재시작 버튼으로 바로 업데이트도 가능합니다.',
   'settings.info.hostRestartNow': '지금 재시작',
   'settings.info.hostRestarting': '재시작 중…',
   'settings.info.hostRestartConfirmTitle': 'Host 재시작',
@@ -1357,8 +1365,8 @@ export const ko = {
     '⚠️ Member ID가 없어 스레드 답장이 아무에게서도 전달되지 않습니다. 본인 Member ID를 입력하세요.',
   'settings.slack.runReports': 'Run 이 끝나면 요약 올리기',
   'settings.slack.runReportsHint': '예약 실행을 포함한 모든 Run 의 요약을 세션 스레드가 아닌 채널에 올립니다.',
-  'settings.slack.modeBot': '봇 모드 — 세션마다 스레드 하나에 알림이 모입니다.',
-  'settings.slack.modeWebhook': 'Webhook 단방향 — 봇 토큰과 채널 ID를 함께 채우면 세션별 스레드로 바뀝니다.',
+  'settings.slack.modeBot': '봇 모드: 세션마다 스레드 하나에 알림이 모입니다.',
+  'settings.slack.modeWebhook': 'Webhook 단방향: 봇 토큰과 채널 ID를 함께 채우면 세션별 스레드로 바뀝니다.',
   'settings.slack.modeOff': '전송 경로가 없어 알림이 나가지 않습니다. Webhook URL 또는 봇 토큰+채널 ID가 필요합니다.',
   'settings.slack.setupGuide': '봇을 대상 채널에 초대해야 게시됩니다. 자세한 절차는 docs/slack-bot-setup.md 참고.',
   'settings.worktree.createLocation': 'worktree 생성 위치',
@@ -1843,7 +1851,7 @@ export const ko = {
   'files.delete.confirmOne': "'{name}' 을(를) 삭제할까요?\n{undoHint}",
   'files.delete.confirmDirWithCount': "'{name}' 폴더와 하위 {count}개 항목을 삭제할까요?\n{undoHint}",
   'files.delete.confirmDirAll': "'{name}' 폴더와 하위 항목 전부를 삭제할까요?\n{undoHint}",
-  'files.delete.confirmMany': '{shown}{more} — {total}개 항목을 삭제할까요?{dirNote}\n{undoHint}',
+  'files.delete.confirmMany': '{shown}{more}: {total}개 항목을 삭제할까요?{dirNote}\n{undoHint}',
   'files.delete.dirNote': ' 폴더 {count}개의 하위 항목이 함께 삭제됩니다.',
   'files.delete.moreNames': ' 외 {count}개',
   'files.delete.skippedTooLarge': '항목이 너무 커서(50MB 또는 5,000개 항목 초과) Local History에 남기지 않았습니다',
@@ -1854,7 +1862,7 @@ export const ko = {
   'files.op.deletingNoCount': '삭제하는 중…',
   'files.op.copyingNoCount': '복사하는 중…',
   'files.op.busy': '작업 중…',
-  'files.delete.skippedFailed': 'Local History 스냅샷에 실패했습니다 — 삭제는 완료됐습니다',
+  'files.delete.skippedFailed': 'Local History 스냅샷에 실패했습니다. 삭제는 완료됐습니다',
   // useFileOps.ts — cut/copy and paste
   'files.clipboard.cutDone': '{count}개 항목을 잘라냈습니다',
   'files.clipboard.copyDone': '{count}개 항목을 복사했습니다',
@@ -1873,9 +1881,9 @@ export const ko = {
   'files.undo.partialFail': '되돌리기 {attempted}개 중 {failed}개 실패: {shown}{more}',
   'files.undo.partialMissing': '되돌리기 {total}개 중 {missing}개 실패: {shown}{more}',
   'files.undo.permanentTooLarge':
-    '되돌리기로 영구 삭제됐습니다 — 용량이 커(50MB 또는 5,000개 항목 초과) Local History에 남기지 않아 복구할 수 없습니다',
+    '되돌리기로 영구 삭제됐습니다. 용량이 커(50MB 또는 5,000개 항목 초과) Local History에 남기지 않아 복구할 수 없습니다',
   'files.undo.permanentSnapshotFailed':
-    '되돌리기로 지워졌습니다 — Local History 스냅샷에 실패해 복구할 수 없습니다',
+    '되돌리기로 지워졌습니다. Local History 스냅샷에 실패해 복구할 수 없습니다',
   'files.undo.done': '{desc} 되돌렸습니다',
   // undo.ts — the Message keys describe/describeRestored return. undo.ts is a pure core
   // module and cannot call t(), so it builds keys only, not finished sentences. Plurals get their own keys (the rule).
@@ -1890,11 +1898,11 @@ export const ko = {
   'files.undo.desc.deletedMany': '{count}개 항목 삭제',
   'files.undo.restored.one': "'{name}' 삭제 되돌렸습니다",
   'files.undo.restored.many': '{count}개 항목 삭제 되돌렸습니다',
-  'files.undo.restored.renamedOne': "'{name}' 삭제 되돌림 — 같은 이름이 있어 다른 경로로 복구됨: {to}",
+  'files.undo.restored.renamedOne': "'{name}' 삭제 되돌림. 같은 이름이 있어 다른 경로로 복구됨: {to}",
   'files.undo.restored.renamedMany':
-    '{count}개 항목 삭제 되돌림 — {renamedCount}개는 같은 이름이 있어 다른 이름으로 복구됨: {shown}',
+    '{count}개 항목 삭제 되돌림. {renamedCount}개는 같은 이름이 있어 다른 이름으로 복구됨: {shown}',
   'files.undo.restored.renamedManyWithMore':
-    '{count}개 항목 삭제 되돌림 — {renamedCount}개는 같은 이름이 있어 다른 이름으로 복구됨: {shown} 외 {moreCount}건',
+    '{count}개 항목 삭제 되돌림. {renamedCount}개는 같은 이름이 있어 다른 이름으로 복구됨: {shown} 외 {moreCount}건',
   // FileExplorer.tsx — panel header, context menu
   'explorer.title': '탐색기',
   'explorer.noActiveSession': '활성 세션이 없습니다',
@@ -1924,7 +1932,7 @@ export const ko = {
   'explorer.git.deleted': '삭제됨',
   'explorer.git.conflict': '충돌',
   'explorer.git.folderCount': '변경 {count}건',
-  'explorer.git.unavailable': 'git 상태를 확인하지 못했습니다 — 표시는 마지막 결과입니다',
+  'explorer.git.unavailable': 'git 상태를 확인하지 못했습니다. 표시는 마지막 결과입니다',
   'explorer.rail.toggle': '파일 탐색기',
   // WorkbenchTabs.tsx — the dirty marker on a file tab
   'explorer.tab.unsaved': '저장 안 됨',
@@ -2055,7 +2063,7 @@ export const ko = {
   'session.new.useWorktree': 'worktree로 분리해서 시작',
   'session.new.worktreeNoBase': '이 저장소에는 기준으로 삼을 브랜치가 없어 worktree 를 만들 수 없습니다. 커밋을 하나 만든 뒤 다시 시도하세요.',
   'session.new.worktreeBranchesUnavailable': '브랜치 목록을 확인하지 못했습니다(git 이 응답하지 않음). 기준 브랜치는 자동으로 정합니다.',
-  'session.new.worktreeRepoUnknown': '이 폴더가 git 저장소인지 확인하지 못했습니다(git 이 제때 응답하지 않음 — 네트워크·WSL 경로는 느릴 수 있습니다). 여기서 세션은 시작할 수 있지만 worktree 로 분리해서는 시작할 수 없습니다.',
+  'session.new.worktreeRepoUnknown': '이 폴더가 git 저장소인지 확인하지 못했습니다(git 이 제때 응답하지 않음. 네트워크·WSL 경로는 느릴 수 있습니다). 여기서 세션은 시작할 수 있지만 worktree 로 분리해서는 시작할 수 없습니다.',
   'session.new.worktreeRepoNoGit': 'git 을 실행하지 못해 이 폴더가 저장소인지 확인하지 못했습니다(git 이 설치돼 있고 PATH 에 있나요?). 여기서 세션은 시작할 수 있지만 worktree 로 분리해서는 시작할 수 없습니다.',
   'session.new.worktreeRepoNoFolder': '이 폴더를 찾을 수 없습니다. 폴더를 다시 고르세요.',
   'session.new.worktreeRepoError': '이 폴더가 git 저장소인지 확인하지 못했습니다. 여기서 세션은 시작할 수 있지만 worktree 로 분리해서는 시작할 수 없습니다.',
@@ -2127,7 +2135,7 @@ export const ko = {
   'session.new.stage.copyCount': '{copied} / {total} · 파일 {files} / {filesTotal}',
   'session.new.cancelling': '취소하는 중…',
   // NewSessionDialog.tsx scheduler UI — a merge from main brought in hardcoded text, later moved into this catalog
-  'session.new.schedLabel': '스케쥴러 — 주기적으로 명령 자동 실행',
+  'session.new.schedLabel': '스케줄러: 주기적으로 명령 자동 실행',
   'session.new.schedMode.interval': 'N분마다',
   'session.new.schedMode.daily': '매일',
   'session.new.schedMode.weekly': '매주',
@@ -2139,7 +2147,7 @@ export const ko = {
   // 대화 session's scheduler — what it sends is a prompt, not a command, so the checkbox label, the
   // field's placeholder and its hint all say so (chat-sessions slice 4a, Task 1: a slash command on
   // codex 대화 lands as prompt text, not a command)
-  'session.new.schedLabelChat': '스케쥴러 — 주기적으로 프롬프트 자동 전송',
+  'session.new.schedLabelChat': '스케줄러: 주기적으로 프롬프트 자동 전송',
   'session.new.schedCommandPlaceholderChat': '보낼 프롬프트 (필수)',
   'session.new.schedHintChat': '지정 주기마다 이 프롬프트를 새 턴으로 전송',
   // Shared by NewSessionDialog.tsx and TerminalView.tsx — weekday button labels, weekday text in the schedule summary.
@@ -2174,11 +2182,11 @@ export const ko = {
   // writes are separate and handled elsewhere)
   'session.terminal.rollSwitching': "'{label}'(으)로 이어가는 중…",
   'session.terminal.trustAccepting': '폴더 신뢰 자동 수락 중…',
-  'session.terminal.weeklyLimitWaiting': '주간 한도 소진 — {time} 자동 재개',
-  'session.terminal.limitWaiting': '한도 도달 — {time} 자동 재개',
+  'session.terminal.weeklyLimitWaiting': '주간 한도 소진, {time} 자동 재개',
+  'session.terminal.limitWaiting': '한도 도달, {time} 자동 재개',
   // A limit judged from a usage figure alone (RollStateEvent.manual): nothing resumes by itself.
-  'session.terminal.limitShown': '한도 도달 — {time} 초기화 · 자동으로 재개하지 않습니다',
-  'session.terminal.weeklyLimitShown': '주간 한도 소진 — {time} 초기화 · 자동으로 재개하지 않습니다',
+  'session.terminal.limitShown': '한도 도달, {time} 초기화 · 자동으로 재개하지 않습니다',
+  'session.terminal.weeklyLimitShown': '주간 한도 소진, {time} 초기화 · 자동으로 재개하지 않습니다',
   // Slice 2 of the Astera Host: a codex rolling chain the app took back from the Host. It is
   // deliberately not asked whether the account was already blocked (CodexRollingCoordinator.register
   // says why), so if it came back blocked it stops until codex writes its next record — which used
@@ -2191,7 +2199,7 @@ export const ko = {
     '재시작 후 이어받아 이 계정의 한도 상태를 모릅니다. Codex가 사용량을 다시 기록하면 그때 계정을 전환합니다',
   // Auto-resume failure toast. See the App.tsx comment for why it is a toast and not a banner —
   // for a rolling session with Slack off, this is the only path that calls a human.
-  'session.toast.stalled': "'{title}' 세션이 멈춰 있습니다 — 자동 재개 실패, 확인이 필요합니다",
+  'session.toast.stalled': "'{title}' 세션이 멈춰 있습니다. 자동 재개에 실패해 확인이 필요합니다",
   'session.terminal.loadingContent': '내용 불러오는 중…',
   'session.terminal.exited': '종료됨 (코드 {code})',
   'session.terminal.sizedRemote': '원격 컴퓨터의 창 크기로 표시 중입니다. 입력하면 이 창 크기로 바뀝니다.',
@@ -2199,7 +2207,7 @@ export const ko = {
   // The schedule banner SessionStateBanners.tsx draws, on the terminal and on the conversation pane alike
   // — schedRuleSummary is a module-level pure function, so it takes t as an argument (the same convention
   // as fmtTime/fmtDateTime beside it). A merge from main brought in hardcoded text, later moved into this catalog
-  'session.terminal.schedFallback': '스케쥴',
+  'session.terminal.schedFallback': '스케줄',
   'session.terminal.schedSummary.interval': '{minutes}분마다',
   'session.terminal.schedSummary.daily': '매일 {time}',
   'session.terminal.schedSummary.weekly': '매주 {days} {time}',
@@ -2274,7 +2282,7 @@ export const ko = {
   'run.start.incomplete': '실행 구성의 필수 항목이 비어 있습니다: {fields}',
   'run.start.cycle': '실행 구성이 서로를 기다립니다: {path}',
   'run.start.missingTask': '{name} 이(가) 가리키는 실행 구성이 없습니다',
-  'run.start.compoundNotRunnable': '묶음 구성은 여기서 실행할 수 없습니다 — 명령이 하나여야 합니다',
+  'run.start.compoundNotRunnable': '묶음 구성은 여기서 실행할 수 없습니다. 명령이 하나여야 합니다',
   'run.start.stepFailed': '{name} 을(를) 시작하지 못했습니다: {detail}',
   'run.explorer.runFile': '{name} 실행',
   'run.runFile.notRunnable': '{name} 은(는) 실행할 수 있는 파일이 아닙니다',
@@ -2326,7 +2334,7 @@ export const ko = {
   'run.manager.markDirty': '적용되지 않은 변경',
   'run.manager.markIncomplete': '필수 항목이 비어 있어 실행할 수 없습니다',
   'run.manager.markBrokenRef': '가리키는 구성이 없어 실행할 수 없습니다',
-  'run.manager.markTemporary': '임시 구성입니다 — 고치면 남습니다',
+  'run.manager.markTemporary': '임시 구성입니다. 고치면 남습니다',
   'run.manager.newFolder': '새 폴더로',
   'run.manager.moveUp': '위로',
   'run.manager.moveDown': '아래로',
@@ -2419,7 +2427,7 @@ export const ko = {
   'run.picker.other': '기타',
   'run.form.addOption': '선택 항목 추가',
   'run.panel.tab': '실행',
-  'run.panel.empty': '아직 실행이 없습니다 — 툴바의 ▶ 로 시작하세요',
+  'run.panel.empty': '아직 실행이 없습니다. 툴바의 ▶ 로 시작하세요',
   'run.panel.exitCode': '종료 {code}',
   'run.panel.stopping': '정지 중…',
   'run.panel.close': '실행 닫기',
@@ -2527,16 +2535,16 @@ export const ko = {
   'rolling.continuePrompt': '이어서 작업 진행해 줘',
   // slack.ts — the notification text that goes out to Slack. Follows the app language (core.lang at send time).
   'slack.turnDone': '✅ 응답 완료',
-  'slack.limitWaiting': '⏸ 한도 도달 — {at} 재개 예정 ({scope} 한도)',
-  'slack.limitShown': '⏸ 한도 도달 — {at} 초기화 ({scope} 한도). 사용량으로만 판단해 자동으로 재개하지 않습니다',
+  'slack.limitWaiting': '⏸ 한도 도달, {at} 재개 예정 ({scope} 한도)',
+  'slack.limitShown': '⏸ 한도 도달, {at} 초기화 ({scope} 한도). 사용량으로만 판단해 자동으로 재개하지 않습니다',
   'slack.limitScope.weekly': '주간',
   'slack.limitScope.session': '5시간',
   'slack.accountSwitched': '🔁 계정 전환 → {label}',
-  'slack.limitReset': '▶️ 한도 리셋 — 자동 재개 프롬프트 전송',
-  'slack.stalled': '⚠️ 세션이 멈춰 있습니다 — 자동 재개 실패, 확인이 필요합니다',
+  'slack.limitReset': '▶️ 한도 리셋, 자동 재개 프롬프트 전송',
+  'slack.stalled': '⚠️ 세션이 멈춰 있습니다. 자동 재개에 실패해 확인이 필요합니다',
   'slack.sessionExited': '⏹ 세션 종료 (exit {code})',
   'slack.inputNeeded': '🙋 입력 필요',
-  'slack.inputNeededWith': '🙋 입력 필요 — {message}',
+  'slack.inputNeededWith': '🙋 입력 필요: {message}',
   // core/slack/inbound.ts buildChoiceKeys — the reason a choice reply was in the wrong shape.
   // core does not know the language, so it hands back a Message and main (slackInbox) translates it and posts it to the thread.
   // With more than one question, the *At variants that say which question it was are used.
@@ -2547,7 +2555,7 @@ export const ko = {
   'slack.pending.charCount': '{key}: {len}자',
   'slack.choice.noShape': '대기 중인 선택지 정보를 찾지 못했습니다',
   'slack.choice.countMismatch':
-    "질문이 {expected}개인데 답은 {got}개입니다 — 질문마다 '/'로 구분해 주세요 (예: 1,3 / 2)",
+    "질문이 {expected}개인데 답은 {got}개입니다. 질문마다 '/'로 구분해 주세요 (예: 1,3 / 2)",
   'slack.choice.noNumber': '번호를 찾지 못했습니다',
   'slack.choice.noNumberAt': '{index}번째 질문: 번호를 찾지 못했습니다',
   'slack.choice.singleOnly': '하나만 고를 수 있습니다',
@@ -2563,10 +2571,10 @@ export const ko = {
   'slack.approval.hintAlways': '💡 허용, 항상 허용 또는 거절로 답장',
   'slack.approval.unknownReply': '⚠️ 허용 또는 거절로 답장해 주세요',
   'slack.approval.unknownReplyAlways': '⚠️ 허용, 항상 허용 또는 거절로 답장해 주세요',
-  'slack.chat.sendRefused': '⚠️ CLI가 메시지를 받지 않았습니다 — {reason}',
-  'slack.chat.turnFailed': '⚠️ 턴 실패 — {message}',
-  'slack.limitNoResume': '⛔ 한도 도달 — 자동 재개 없음',
-  'slack.limitNoResumeAt': '⛔ 한도 도달 — 자동 재개 없음 (리셋 {at})',
+  'slack.chat.sendRefused': '⚠️ CLI가 메시지를 받지 않았습니다: {reason}',
+  'slack.chat.turnFailed': '⚠️ 턴 실패: {message}',
+  'slack.limitNoResume': '⛔ 한도 도달, 자동 재개 없음',
+  'slack.limitNoResumeAt': '⛔ 한도 도달, 자동 재개 없음 (리셋 {at})',
   // main/host/rollJournalSummary.ts — what the Host rolled while no app was attached (closed, or a dropped socket), one line per session
   // (S6 D6). {events} is the parts below joined by commas, in the order they happened.
   'slack.offline.summary': '🕘 Astera 가 Host 와 끊겨 있던 사이: {events}',
@@ -2580,7 +2588,7 @@ export const ko = {
   // title is the session's own title, so the body says only what happened.
   'notify.inputNeeded': '사용자 확인이 필요합니다',
   'notify.limitWaiting': '한도에 걸려 재개를 기다립니다',
-  'notify.limitShown': '한도에 걸렸습니다 — 자동으로 재개하지 않습니다',
+  'notify.limitShown': '한도에 걸렸습니다. 자동으로 재개하지 않습니다',
   'notify.accountSwitched': '계정을 {label} 로 전환했습니다',
   'notify.fallbackTitle': 'Astera',
   // The one desktop notice for everything the Host rolled while no app was attached (S6 D6).
@@ -2593,7 +2601,7 @@ export const ko = {
   'jobs.empty': '아직 시작한 작업이 없습니다',
   // 사이드바에 '+ 새 작업' 버튼이 생긴 뒤로도 코디네이터 세션은 여전히 작업이 생기는 또 다른 경로다
   // — 이 문장은 둘 중 하나를 지우지 않고 함께 말한다.
-  'jobs.empty.hint': '새 작업은 여기서 바로 만들 수 있습니다 — 코디네이터 세션에서 만든 작업도 여기에 나타납니다',
+  'jobs.empty.hint': '새 작업은 여기서 바로 만들 수 있습니다. 코디네이터 세션에서 만든 작업도 여기에 나타납니다',
   // 프로젝트가 없을 때의 두 줄. **위 두 문구를 대신한다** — 프로젝트가 없으면 '+ 새 작업'
   // 버튼이 그려지지 않으므로(JobsView 의 hasProject, App.tsx 의 그 주석이 이유를 적었다)
   // jobs.empty.hint 의 '여기서 바로 만들 수 있습니다' 가 거짓이 된다. 무엇을 하면 되는지
@@ -2641,18 +2649,18 @@ export const ko = {
   'jobs.run.start': '실행',
   'jobs.run.starting': '시작하는 중…',
   'jobs.run.pause': '일시 중지',
-  'jobs.run.pauseHint': '이 예약을 세웁니다 — 도는 Task 도 함께 멈춥니다',
+  'jobs.run.pauseHint': '이 예약을 세웁니다. 도는 Task 도 함께 멈춥니다',
   'jobs.run.pauseConfirmTitle': '예약 일시 중지',
   'jobs.run.pauseConfirmBody': '현재 작업 중인 모든 task가 중지되며 다시 실행 시 다음 예약 시간부터 실행됩니다.',
   'jobs.run.paused': '일시 중지됨',
   'jobs.run.pausedRevoked': '일시 중지됨: {name} 에서 만들었고 그 페어링은 해제되었습니다',
   'jobs.run.roundStopped': '중지됨',
-  'jobs.run.roundStoppedHint': '예약이 세워져 이 회차는 멈췄습니다 — 다시 실행하면 다음 예약 시각의 새 회차가 돕니다',
+  'jobs.run.roundStoppedHint': '예약이 세워져 이 회차는 멈췄습니다. 다시 실행하면 다음 예약 시각의 새 회차가 돕니다',
   'jobs.run.pauseFailed': '일시 중지하지 못했습니다',
-  'jobs.run.pauseRetained': 'worker-retain 으로 붙잡아 둔 세션이 있어 멈출 수 없습니다 — 먼저 놓아 주세요',
+  'jobs.run.pauseRetained': 'worker-retain 으로 붙잡아 둔 세션이 있어 멈출 수 없습니다. 먼저 놓아 주세요',
   'jobs.run.resume': '다시 실행',
   'jobs.run.coordinatorRestart': '코디네이터 다시 띄우기',
-  'jobs.run.coordinatorRestartHint': '이 작업을 관리할 코디네이터 세션이 없습니다 — 눌러서 다시 띄웁니다',
+  'jobs.run.coordinatorRestartHint': '이 작업을 관리할 코디네이터 세션이 없습니다. 눌러서 다시 띄웁니다',
   'jobs.run.coordinatorRestartFailed': '코디네이터를 다시 띄우지 못했습니다',
   'jobs.run.resumeHint': '다음 예약 시각부터 다시 돌기 시작합니다',
   'jobs.run.startHint': 'Task 를 다 짠 뒤 누르면 이 작업이 돌기 시작합니다',
@@ -2662,26 +2670,26 @@ export const ko = {
   'jobs.run.merged': '워크트리 {count}개를 프로젝트 폴더로 합쳤습니다',
   'jobs.run.mergeConfirmTitle': '프로젝트 폴더에 병합',
   'jobs.run.mergeConfirmBody': '워커가 워크트리에 커밋한 일을 프로젝트 폴더로 합칩니다 (워크트리 {count}개).\n\n프로젝트 폴더의 현재 브랜치에 커밋으로 추가됩니다.',
-  'jobs.run.mergeNothing': '합칠 것이 남아 있지 않습니다 — 워크트리 폴더가 이미 사라졌습니다',
-  'jobs.run.mergeUncommitted': '커밋되지 않은 변경 {count}개는 합쳐지지 않았습니다 — 워크트리에 그대로 있고, 폴더를 지우면 사라집니다',
-  'jobs.run.mergeUncommittedUnknown': '워크트리 {count}개의 커밋되지 않은 변경을 확인하지 못했습니다 — 폴더를 지우기 전에 직접 확인하세요',
+  'jobs.run.mergeNothing': '합칠 것이 남아 있지 않습니다. 워크트리 폴더가 이미 사라졌습니다',
+  'jobs.run.mergeUncommitted': '커밋되지 않은 변경 {count}개는 합쳐지지 않았습니다. 워크트리에 그대로 있고 폴더를 지우면 사라집니다',
+  'jobs.run.mergeUncommittedUnknown': '워크트리 {count}개의 커밋되지 않은 변경을 확인하지 못했습니다. 폴더를 지우기 전에 직접 확인하세요',
   'jobs.run.mergeFailed': '합치지 못했습니다: {reason}',
   'jobs.run.notStarted': '실행 대기',
-  'jobs.run.notStartedHint': '아직 실행하지 않았습니다 — 상세 창에서 실행을 누르면 시작합니다',
+  'jobs.run.notStartedHint': '아직 실행하지 않았습니다. 상세 창에서 실행을 누르면 시작합니다',
   'jobs.run.deleteMerge': '프로젝트 폴더에 병합하기',
   'jobs.run.deleteMergeHint': '워커가 워크트리에 커밋한 일을 지금 합칩니다 (워크트리 {count}개)',
   'jobs.run.deleteHide': '히스토리 목록에서 감추기',
   'jobs.run.deleteWorktrees': '워크트리 폴더 삭제 ({count}개)',
   'jobs.run.deleteWorktreesHint': '병합하지 않고 지우면 합치지 않은 커밋이 함께 사라집니다',
   'jobs.run.delete': '작업 지우기',
-  'jobs.run.deleteBody': '"{objective}" 를 지웁니다 — Task {tasks}개와 이벤트 {events}개가 함께 사라지고 되돌릴 수 없습니다.\n\n아직 합쳐지지 않은 워크트리와 브랜치는 지우지 않습니다(합친 것은 병합할 때 이미 지워졌습니다 — 남은 것은 파일 탐색기의 워크트리 패널에서 지울 수 있습니다).',
+  'jobs.run.deleteBody': '"{objective}" 를 지웁니다. Task {tasks}개와 이벤트 {events}개가 함께 사라지고 되돌릴 수 없습니다.\n\n아직 합쳐지지 않은 워크트리와 브랜치는 지우지 않습니다. 합친 것은 병합할 때 이미 지워졌고 남은 것은 파일 탐색기의 워크트리 패널에서 지울 수 있습니다.',
   'jobs.run.deleteStopsWorkers': '도는 워커 {workers}개를 정지시킵니다. 워크트리에 있고 아직 프로젝트 폴더로 병합되지 않은 작업은 함께 사라집니다.',
-  'jobs.run.deleteRetained': 'worker-retain 으로 붙잡아 둔 세션이 있어 지울 수 없습니다 — 먼저 놓아 주세요',
-  'jobs.run.deleteBusy': '이 작업에 도는 워커가 있어 지울 수 없습니다 — 먼저 멈춰 주세요',
+  'jobs.run.deleteRetained': 'worker-retain 으로 붙잡아 둔 세션이 있어 지울 수 없습니다. 먼저 놓아 주세요',
+  'jobs.run.deleteBusy': '이 작업에 도는 워커가 있어 지울 수 없습니다. 먼저 멈춰 주세요',
   'jobs.run.deleteFailed': '작업을 지우지 못했습니다',
   'jobs.run.deleteKeptWorktrees': '워크트리 폴더 {count}개를 남겼습니다. 커밋되지 않은 변경이 있거나 상태를 확인하지 못했습니다. 내용을 확인한 뒤 워크트리 패널에서 지우세요.',
   'jobs.run.sharedFolder': '폴더 공유',
-  'jobs.run.sharedFolderHint': '다른 작업의 워커와 같은 폴더에서 돌고 있습니다 — 서로의 편집이 섞일 수 있고, 앱은 그것을 막지도 알아채지도 못합니다',
+  'jobs.run.sharedFolderHint': '다른 작업의 워커와 같은 폴더에서 돌고 있습니다. 서로의 편집이 섞일 수 있고 앱은 그것을 막지도 알아채지도 못합니다',
   'jobs.run.scheduled': '예약',
   'jobs.run.scheduleNext': '다음 {time}',
   'jobs.run.waitingArchived': '대기 중: 보관된 에이전트 프로필 {names}',
@@ -2932,7 +2940,7 @@ export const ko = {
   // 두 가지를 말한다. 되돌릴 수 없다는 것(서버에 --convergence on 이 없다)과, 지금 도는
   // 수리는 죽지 않는다는 것 — 누르는 순간 워커가 사라진다고 읽히면 안 된다.
   'jobs.convergence.stopConfirmBody':
-    '검사가 실패해도 더는 자동으로 고치지 않고 사람에게 넘깁니다. 지금 도는 수정은 끝까지 가고 그 판정은 그대로 옵니다. 다시 켜는 것은 앱에서 할 수 없습니다 — 이 Task 는 새로 만들어야 합니다.',
+    '검사가 실패해도 더는 자동으로 고치지 않고 사람에게 넘깁니다. 지금 도는 수정은 끝까지 가고 그 판정은 그대로 옵니다. 다시 켜는 것은 앱에서 할 수 없고 이 Task 를 새로 만들어야 합니다.',
   // 검사 칩 툴팁 — "{이름} — {결과} ({지난 라운드 실제 시간})"
   'jobs.convergence.check.passed': '통과',
   'jobs.convergence.check.failed': '실패 (exit {code})',
@@ -2981,8 +2989,8 @@ export const ko = {
   // RunDetail.tsx — 상세 창 자신의 문구. 위의 그래프와 그것이 여는 필터가 쓴다.
   // 순환은 코디네이터의 실수인데 이 화면 말고는 아무도 잡아 주지 않으므로, 한 문장이 왜 그려질 수
   // 없는지와 그래서 그 Task 들이 어떻게 되는지를 함께 말한다
-  'jobs.detail.cycle': '의존이 서로를 가리켜 순서를 정할 수 없습니다 — 이 Task 들은 영원히 시작되지 않습니다',
-  'jobs.detail.hidden': '다른 Task 의 이벤트 {count}개 — 노드를 다시 눌러 해제',
+  'jobs.detail.cycle': '의존이 서로를 가리켜 순서를 정할 수 없습니다. 이 Task 들은 영원히 시작되지 않습니다',
+  'jobs.detail.hidden': '다른 Task 의 이벤트 {count}개 (노드를 다시 누르면 해제)',
   'jobs.detail.clearFilter': '필터 해제',
   // Run detail's token totals and its line to Audit Logs (observe mode design §10, §11)
   'jobs.detail.tokens': '토큰 {total} (입력 {input}, 출력 {output})',
@@ -3016,7 +3024,7 @@ export const ko = {
   'jobs.new.schedule': '예약 실행',
   'jobs.new.scheduleHint': '정한 시각마다 이 작업의 회차를 하나 만들어 돌린다',
   // 겹침을 막지 않기로 한 결정을 사람에게 알리는 자리 — 도는 워커 수가 상한을 넘을 수 있다
-  'jobs.new.scheduleOverlapHint': '이전 회차가 돌고 있어도 새 회차를 띄운다 — 워커가 겹칠 수 있다',
+  'jobs.new.scheduleOverlapHint': '이전 회차가 돌고 있어도 새 회차를 띄우므로 워커가 겹칠 수 있다',
   // 통과할 때까지 자동 수정(Plan 1 설계 D12, UI 설계 U10). 이름표는 결과("통과")가 아니라 켜면 무슨 일이 생기는지
   // 말한다. 숫자 셋은 CLI 플래그만이고 여기서는 기본값을 보여만 준다 — 안 보이면 "얼마나 시도하는 건데?" 에 답이 없다
   'jobs.new.convergence': '통과할 때까지 자동 수정',
@@ -3031,8 +3039,8 @@ export const ko = {
   'jobs.new.githubRefused': '이 폴더로는 할 수 없습니다: {reason}',
   'jobs.new.githubFailed': '확인하지 못했습니다: {message}',
   'jobs.new.githubHostOld': '이 앱보다 오래된 Astera Host 가 돌고 있어 확인하지 못했습니다. Host 를 다시 시작하세요.',
-  'jobs.new.githubDefaults': '코드 밖의 이유로 실패한 CI 는 최대 {reruns}번 다시 돌리고, CI 를 최대 {minutes}분 기다립니다 — 설정 › GitHub',
-  'jobs.new.githubDefaultsNoRerun': 'CI 를 스스로 다시 돌리지 않고, 최대 {minutes}분 기다립니다 — 설정 › GitHub',
+  'jobs.new.githubDefaults': '코드 밖의 이유로 실패한 CI 는 최대 {reruns}번 다시 돌리고 CI 를 최대 {minutes}분 기다립니다 (설정 › GitHub)',
+  'jobs.new.githubDefaultsNoRerun': 'CI 를 스스로 다시 돌리지 않고 최대 {minutes}분 기다립니다 (설정 › GitHub)',
   'jobs.new.githubDefaultsRuntime': '그 Runtime 의 설정 › GitHub 기본값을 따릅니다.',
   'jobs.new.githubReportHint': 'Run 이 끝나면 요약을 PR 에 댓글로 남깁니다.',
   'github.settings.lifecycle.title': 'GitHub 까지 진행하는 Job',
@@ -3047,7 +3055,7 @@ export const ko = {
   'jobs.new.create': '만들기',
   // 동시 실행 1 을 골랐는데 그 폴더에 이미 워커가 있을 때. 막지 않고 알려만 준다 —
   // 파일을 안 건드리는 워커끼리는 충돌할 것이 없고 앱은 그것을 알 수 없다
-  'jobs.new.folderBusy': '이 폴더에서 이미 워커가 일하고 있습니다 — 동시 실행 1 이면 이 작업의 워커도 같은 폴더에서 돌아 서로의 편집이 섞일 수 있습니다',
+  'jobs.new.folderBusy': '이 폴더에서 이미 워커가 일하고 있습니다. 동시 실행 1 이면 이 작업의 워커도 같은 폴더에서 돌아 서로의 편집이 섞일 수 있습니다',
   'jobs.new.failed': '작업을 만들지 못했습니다',
   'jobs.source.open': '소스에서',
   'jobs.source.title': '소스에서 작업 만들기',
@@ -3074,11 +3082,11 @@ export const ko = {
   // 스케줄러가 워커를 띄울 계정을 못 골랐을 때 여는 Gate 의 문구(ipc.ts). 첫째는 예전부터
   // 있던 경우(그 provider 에 로그인된 계정이 없다), 둘째는 사람이 이 Task 에 지정한 계정을
   // 쓸 수 없는 경우다 — 지정을 무시하고 기본 계정으로 갈아타지 않으므로 사람에게 말해야 한다
-  'jobs.gate.noAccountAssigned': '이 Task 에 계정이 지정되지 않아 어느 에이전트로 띄울지 알 수 없습니다 — 계정을 지정하세요',
+  'jobs.gate.noAccountAssigned': '이 Task 에 계정이 지정되지 않아 어느 에이전트로 띄울지 알 수 없습니다. 계정을 지정하세요',
   'jobs.gate.noAccount': '{provider} 계정에 로그인되어 있지 않아 이 Task 를 시작할 수 없습니다',
   'jobs.gate.workerLostNoApp': '이 Task 의 워커가 복구해 줄 Astera 가 열려 있지 않은 동안 사라졌습니다(dispatch {dispatch}). 이 Gate 를 해결하면 다시 시작합니다.',
   'jobs.gate.assignedAccountUnusable':
-    '이 Task 에 지정된 첫 계정을 쓸 수 없고, 그 뒤의 계정들은 나중에 갈아탈 순서일 뿐입니다 — 그 계정에 다시 로그인하거나 이 Task 의 계정 목록을 고치세요',
+    '이 Task 에 지정된 첫 계정을 쓸 수 없고 그 뒤의 계정들은 나중에 갈아탈 순서일 뿐입니다. 그 계정에 다시 로그인하거나 이 Task 의 계정 목록을 고치세요',
   // NewTaskModal.tsx — Task 를 짜는 동안 상세 창의 아래 칸(.detail-events)이 바뀌는 폼. deps 는
   // 이 폼이 아니라 그래프가 쥐고 있다(고르는 자리가 그래프이므로) — 그래서 이 카탈로그에는 deps
   // 자체의 값이 아니라 그것을 고르라고 안내하는 문구(depsHint)만 있다.
@@ -3096,15 +3104,15 @@ export const ko = {
   'jobs.task.account': '계정',
   'jobs.task.accountPick': '계정을 고르세요',
   'jobs.task.accountNone': '추가 안 함',
-  'jobs.task.accountEmpty': '등록된 계정이 없습니다 — 설정 → 계정에서 먼저 추가하세요',
+  'jobs.task.accountEmpty': '등록된 계정이 없습니다. 설정 → 계정에서 먼저 추가하세요',
   'jobs.task.accountHint':
-    '이 Task 의 워커를 띄울 계정입니다 — 첫 계정이 어느 에이전트로 돌릴지 정하므로 반드시 하나는 고르세요. 둘 이상 고르면 한도에 걸렸을 때 적은 순서대로 갈아탑니다',
+    '이 Task 의 워커를 띄울 계정입니다. 첫 계정이 어느 에이전트로 돌릴지 정하므로 반드시 하나는 고르세요. 둘 이상 고르면 한도에 걸렸을 때 적은 순서대로 갈아탑니다',
   // 고른 계정이 이 폴더를 처음 쓰면 CLI 가 신뢰 확인을 띄우고 **거기서 멈춘다** — 앱은 그것을
   // 모르고 노드는 도는 모양 그대로라, 미리 말해 두지 않으면 왜 아무 일도 없는지 알 길이 없다
-  'jobs.task.accountTrust': '고른 계정이 이 폴더를 처음 쓰면 세션 탭에 폴더 신뢰 확인이 뜹니다 — 승인해야 워커가 일을 시작합니다',
+  'jobs.task.accountTrust': '고른 계정이 이 폴더를 처음 쓰면 세션 탭에 폴더 신뢰 확인이 뜹니다. 승인해야 워커가 일을 시작합니다',
   'jobs.task.validate': '완료 검사',
   // 검사는 고른 순서대로 돌고 첫 실패에서 멈춘다(Plan 1 설계 D9) — 순서가 비용을 좌우하므로 힌트가 그것을 말한다
-  'jobs.task.checksHint': '빠른 검사를 앞에 두세요 — 첫 실패에서 멈추므로, 느린 검사가 앞에 있으면 매 수정마다 그 시간을 버립니다.',
+  'jobs.task.checksHint': '빠른 검사를 앞에 두세요. 첫 실패에서 멈추므로 느린 검사가 앞에 있으면 매 수정마다 그 시간을 버립니다.',
   'jobs.task.checksUnpicked': '고르지 않은 것',
   'jobs.task.checksNone': '검사로 쓸 실행 구성이나 검사 플러그인이 없습니다',
   'jobs.task.checksRuntimePlugins': 'Runtime 의 플러그인 검사는 여기 나오지 않습니다. CLI 로 추가하세요: astera --runtime {runtime} tasks add --run {run} --spec <할 일> --validate plugin:<플러그인 id>',
@@ -3159,10 +3167,10 @@ export const ko = {
   'hiw.record.needsReview': '검토 필요',
   'hiw.record.failed': '만들지 못했습니다',
   'hiw.record.regenerateFailed': '다시 만들기 실패: {detail}',
-  'hiw.record.reason.noAccount': '설명 생성 계정이 설정되어 있지 않습니다 — 설정 → 일반에서 골라 주세요.',
-  'hiw.record.reason.interrupted': '이 기록을 만드는 도중 앱이 꺼졌습니다 — 아래 버튼을 눌러 다시 만들어 주세요.',
-  'hiw.record.reason.checkFailed': '에이전트가 돌린 검사가 통과하지 못했습니다 — 결과물을 확인해 보세요.',
-  'hiw.record.reason.checkFailedJob': '앱이 돌린 검사가 통과하지 못했습니다 — 결과물을 확인해 보세요.',
+  'hiw.record.reason.noAccount': '설명 생성 계정이 설정되어 있지 않습니다. 설정 → 일반에서 골라 주세요.',
+  'hiw.record.reason.interrupted': '이 기록을 만드는 도중 앱이 꺼졌습니다. 아래 버튼을 눌러 다시 만들어 주세요.',
+  'hiw.record.reason.checkFailed': '에이전트가 돌린 검사가 통과하지 못했습니다. 결과물을 확인해 보세요.',
+  'hiw.record.reason.checkFailedJob': '앱이 돌린 검사가 통과하지 못했습니다. 결과물을 확인해 보세요.',
   'hiw.record.reason.evidenceUnreachable': '프로젝트 폴더가 답하지 않아 이 설명이 근거로 댄 파일을 확인하지 못했습니다. 폴더에 닿을 수 있게 되면 다시 만들어 보세요.',
   'hiw.pane.overview': '무엇을 하나요',
   'hiw.pane.userVisible': '무엇이 달라졌나요',
@@ -3176,7 +3184,7 @@ export const ko = {
   'hiw.scope.why': '왜',
   'hiw.scope.implementation': '이 단계의 구현',
   'hiw.empty.body': '작업 하나가 끝날 때마다 무엇을 어떻게 바꿨는지가 여기 쌓입니다. 추적을 켠 뒤의 작업만 기록합니다.',
-  'hiw.empty.readOnly': '읽기만 합니다 — 코드를 고치지 않습니다.',
+  'hiw.empty.readOnly': '읽기만 하고 코드는 고치지 않습니다.',
   'hiw.pane.notYet': '이 버튼은 아직 준비 중입니다.',
   'hiw.pane.noExplanation': '이 기록의 설명이 아직 없습니다.',
   'hiw.pane.notInProject': '이 탭의 기록을 지금 열려 있는 프로젝트에서 찾을 수 없습니다.',
@@ -3198,7 +3206,7 @@ export const ko = {
   'hiw.verify.partial': '일부만 확인되었습니다',
   'hiw.verify.unverified': '확인된 것이 없습니다',
   'hiw.verify.failed': '보고된 검사가 실패했습니다',
-  'hiw.verify.reported': '에이전트가 보고한 것입니다 — 앱이 직접 돌려 보지는 않았습니다',
+  'hiw.verify.reported': '에이전트가 보고한 것입니다. 앱이 직접 돌려 보지는 않았습니다',
   'hiw.github.title': 'GitHub',
   'hiw.github.source': '출처',
   'hiw.github.pr': 'PR',
@@ -3215,7 +3223,7 @@ export const ko = {
   'hiw.github.review.skipped': 'Astera 검토를 하지 않았습니다',
   'hiw.github.mergeReady': 'Run 이 끝날 때 병합 준비 완료였습니다',
   'hiw.github.notMergeReady': 'Run 이 끝날 때 병합 준비가 아니었습니다',
-  'hiw.github.asOf': 'Run 이 끝날 때의 기록입니다 — GitHub 는 그 뒤에 바뀌었을 수 있습니다',
+  'hiw.github.asOf': 'Run 이 끝날 때의 기록입니다. GitHub 는 그 뒤에 바뀌었을 수 있습니다',
   // ToolRow.tsx / PendingBanner.tsx (components/conversation/) — the tool row's verb, the collapsed
   // group's per-kind counts, and the banner that says a decision is waiting in the terminal.
   'conversation.verb.read': '읽음',
@@ -3300,7 +3308,7 @@ export const ko = {
   'chat.notice.error': '턴이 실패했습니다: {message}',
   // 우회로 띄웠다는 것을 반드시 말한다 — 사용자가 이 폴더에 핀해 둔 것과 다른 버전이 떴을 수 있고,
   // 조용히 그러면 안 된다(설계 F5)
-  'chat.notice.bypassed': '이 폴더의 toolchain 설정을 건너뛰고 띄웠습니다 — 핀해 둔 것과 다른 버전일 수 있습니다',
+  'chat.notice.bypassed': '이 폴더의 toolchain 설정을 건너뛰고 띄웠습니다. 핀해 둔 것과 다른 버전일 수 있습니다',
   'chat.mode.aria': '권한 모드',
   'chat.mode.default': '기본',
   'chat.mode.acceptEdits': '편집 자동 승인',

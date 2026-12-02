@@ -3496,8 +3496,8 @@ describe('applyReviewResult — convergence', () => {
     // 리터럴로 이어 붙이지 않는다 — "파일명.ts:숫자" 모양은 lineNumberCitations 테스트가 (이 코드
     // 자신을 줄 번호로 인용한 주석으로 오인해) 위반으로 잡는다. 여기서는 그런 주석이 아니라 리뷰
     // 이슈의 file:line 표시이므로, 조립해서 그 모양을 피한다.
-    expect(body).toContain(`1. HIGH — ${high.title} — ${high.file}:${high.line}`)
-    expect(body).toContain('2. HIGH — Missing null check')
+    expect(body).toContain(`1. HIGH: ${high.title} (${high.file}:${high.line})`)
+    expect(body).toContain('2. HIGH: Missing null check')
   })
 
   // normalizeIssues 의 규칙(파일 없음 -> outcome 만으로 정한다) 을 이 경로에서도 확인한다

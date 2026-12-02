@@ -162,7 +162,7 @@ export function RunToolbar({
                     </span>
                   )}
                   <button className="run-global-jump" title={t('run.global.jump')} onClick={() => { onJump(r.projectPath); setShowRuns(false) }}>
-                    {r.projectName} — {r.configName}
+                    {r.projectName} · {r.configName}
                   </button>
                   {r.status === 'running' && (
                     <button className="run-global-stop" title={t('run.action.stop')} onClick={() => onStopRun(r.runId)}>

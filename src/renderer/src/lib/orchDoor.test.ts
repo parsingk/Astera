@@ -175,9 +175,9 @@ describe('replyNote for commands sent to the Host', () => {
   })
   it("with the reason asked for, the Host's refusal follows the window's sentence; without it, the sentence alone", () => {
     const refused = { status: 409, body: { error: 'the GitHub lifecycle defaults in Settings could not be read: broken' } }
-    expect(replyNote(refused, t, 'generic', { reason: true })).toBe('generic — the GitHub lifecycle defaults in Settings could not be read: broken')
+    expect(replyNote(refused, t, 'generic', { reason: true })).toBe('generic: the GitHub lifecycle defaults in Settings could not be read: broken')
     expect(replyNote(refused, t, 'generic')).toBe('generic')
-    expect(formFailure(refused, t, 'jobs.new.failed', { reason: true })).toEqual({ message: 'jobs.new.failed — the GitHub lifecycle defaults in Settings could not be read: broken', lock: false })
+    expect(formFailure(refused, t, 'jobs.new.failed', { reason: true })).toEqual({ message: 'jobs.new.failed: the GitHub lifecycle defaults in Settings could not be read: broken', lock: false })
     expect(replyNote({ status: 409, body: {} }, t, 'generic', { reason: true })).toBe('generic')
   })
 })

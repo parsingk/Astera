@@ -1763,7 +1763,7 @@ export function applyReviewResult(
     if (!g.ok) return err(g.error)
     return ok(g.state, 'accepted')
   }
-  const list = blocking.map((i, n) => `${n + 1}. ${i.severity.toUpperCase()} — ${i.title}${i.file ? ` — ${i.file}${i.line !== undefined ? `:${i.line}` : ''}` : ''}`).join('\n')
+  const list = blocking.map((i, n) => `${n + 1}. ${i.severity.toUpperCase()}: ${i.title}${i.file ? ` (${i.file}${i.line !== undefined ? `:${i.line}` : ''})` : ''}`).join('\n')
   const routed = routeFailure(
     closed,
     {

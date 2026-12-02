@@ -287,7 +287,7 @@ function repairSection(a: RepairSection): string {
   if (blocking.length) {
     lines.push(`- Review found ${blocking.length} blocking issue${blocking.length === 1 ? '' : 's'}:`)
     blocking.forEach((i, n) => {
-      lines.push(`  ${n + 1}. ${i.severity.toUpperCase()} — ${i.title}${i.file ? ` — ${i.file}${i.line !== undefined ? `:${i.line}` : ''}` : ''}`)
+      lines.push(`  ${n + 1}. ${i.severity.toUpperCase()}: ${i.title}${i.file ? ` (${i.file}${i.line !== undefined ? `:${i.line}` : ''})` : ''}`)
       if (i.description) lines.push(`     ${i.description}`)
       if (i.suggestedFix) lines.push(`     Suggested fix: ${i.suggestedFix}`)
     })
@@ -663,7 +663,7 @@ ${passedChecks.map((c) => `- ${c.name}`).join('\n')}
 A reviewer found these blocking issues in the last round and the implementer was sent back to fix them.
 Each one must be **verified as addressed** — an issue that is still there is a finding on its own.
 
-${previous.map((i, n) => `${n + 1}. ${i.severity.toUpperCase()} — ${i.title}${i.file ? ` — ${i.file}${i.line !== undefined ? `:${i.line}` : ''}` : ''}`).join('\n')}
+${previous.map((i, n) => `${n + 1}. ${i.severity.toUpperCase()}: ${i.title}${i.file ? ` (${i.file}${i.line !== undefined ? `:${i.line}` : ''})` : ''}`).join('\n')}
 `
     : ''
   const suspiciousSection = a.suspiciousFiles?.length

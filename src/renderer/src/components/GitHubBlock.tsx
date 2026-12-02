@@ -159,7 +159,7 @@ export function GitHubBlock(p: {
       {g.failing && (
         <p className="detail-github-line">
           {g.failing.class ? t('jobs.github.failingClass', { check: g.failing.check, class: g.failing.class }) : t('jobs.github.failing', { check: g.failing.check })}
-          {g.failing.summary && <span className="detail-github-summary"> — {g.failing.summary.split('\n')[0]}</span>}
+          {g.failing.summary && <span className="detail-github-summary"> · {g.failing.summary.split('\n')[0]}</span>}
         </p>
       )}
       {/* Where Astera's review stands once it has spoken; while it runs, the state line says so (acceptance fixes Task 3) */}

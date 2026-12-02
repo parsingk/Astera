@@ -530,7 +530,7 @@ describe('convergence — §51', () => {
     expect(repair.repair).toBe('review-failure')
     expect(repair.sessionId).toBe(sessionId)
     const repairCall = r.started.find((s) => s.dispatchId === repair.id)!
-    expect(repairCall.specFileContent).toContain('HIGH — race')
+    expect(repairCall.specFileContent).toContain('HIGH: race')
     // property 1, against real server.ts (not this file's fake): the `send` handler's review branch
     // commits the repair Dispatch (state.ts's routeFailure, inside applyReviewResult) and only *after*
     // that commit calls deps.startRepair. The commit that introduces this Dispatch (specPath still

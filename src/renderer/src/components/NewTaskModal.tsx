@@ -250,7 +250,7 @@ export function NewTaskModal({
                     <button
                       type="button"
                       title={t('common.cancel')}
-                      aria-label={`${titleOf(id)} — ${t('common.cancel')}`}
+                      aria-label={`${t('common.cancel')}: ${titleOf(id)}`}
                       onClick={() => setDeps((cur) => cur.filter((x) => x !== id))}
                     >
                       <X size={12} />
@@ -348,7 +348,7 @@ export function NewTaskModal({
                     <button
                       type="button"
                       title={t('jobs.task.checkUp')}
-                      aria-label={`${checkNameOf(id)} — ${t('jobs.task.checkUp')}`}
+                      aria-label={`${t('jobs.task.checkUp')}: ${checkNameOf(id)}`}
                       disabled={i === 0}
                       onClick={() => moveCheck(i, -1)}
                     >
@@ -357,7 +357,7 @@ export function NewTaskModal({
                     <button
                       type="button"
                       title={t('jobs.task.checkDown')}
-                      aria-label={`${checkNameOf(id)} — ${t('jobs.task.checkDown')}`}
+                      aria-label={`${t('jobs.task.checkDown')}: ${checkNameOf(id)}`}
                       disabled={i === checks.length - 1}
                       onClick={() => moveCheck(i, 1)}
                     >
@@ -366,7 +366,7 @@ export function NewTaskModal({
                     <button
                       type="button"
                       title={t('jobs.task.checkRemove')}
-                      aria-label={`${checkNameOf(id)} — ${t('jobs.task.checkRemove')}`}
+                      aria-label={`${t('jobs.task.checkRemove')}: ${checkNameOf(id)}`}
                       onClick={() => removeCheck(id)}
                     >
                       <X size={12} />

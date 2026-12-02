@@ -39,7 +39,7 @@ export function checkVerdict(c: { status: JobCheck['status']; exitCode?: number;
   }
 }
 
-/** "{이름} — {결과} ({지난 라운드 실제 시간}), {흔들림}". 시간은 formatRunDuration 을 빌린다 — {startedAt, exitedAt}
+/** "{이름}: {결과} ({지난 라운드 실제 시간}), {흔들림}". 시간은 formatRunDuration 을 빌린다 — {startedAt, exitedAt}
  *  과 now 를 받는 함수라 0·durationMs·0 을 넘긴다(어댑터 한 줄). */
 export function checkTooltip(c: JobCheck, glyph: GlyphKind, t: Translate): string {
   const verdict = glyph === 'retrying' ? t('jobs.convergence.check.retrying') : checkVerdict(c, t)
@@ -48,7 +48,7 @@ export function checkTooltip(c: JobCheck, glyph: GlyphKind, t: Translate): strin
   // Claude Code on Windows whose workers had no shell route into Codex's sandbox: its checks ran outside one (Task K, the
   // person's Q1)
   const outside = c.outsideSandbox ? `, ${t('jobs.checks.outsideSandbox')}` : ''
-  return `${c.name} — ${verdict}${time}${flip}${outside}`
+  return `${c.name}: ${verdict}${time}${flip}${outside}`
 }
 
 /** The checks the new-Task window offers (plugin Phase 5 C6): the run configurations, then this computer's check

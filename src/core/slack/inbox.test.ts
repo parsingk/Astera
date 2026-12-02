@@ -784,7 +784,7 @@ describe('chat sessions', () => {
     expect(h.answered).toEqual([])
     // exact ko text of slack.choice.countMismatch (src/core/i18n/messages/ko.ts)
     expect(h.notes.map((n) => n.text)).toEqual([
-      "⚠️ 질문이 2개인데 답은 1개입니다 — 질문마다 '/'로 구분해 주세요 (예: 1,3 / 2)"
+      "⚠️ 질문이 2개인데 답은 1개입니다. 질문마다 '/'로 구분해 주세요 (예: 1,3 / 2)"
     ])
   })
 
@@ -823,7 +823,7 @@ describe('chat sessions', () => {
     c.emit('message', { ack: async () => {}, event: message({ text: 'hi', thread_ts: 'T-live' }) })
     await flush()
 
-    expect(h.notes.map((n) => n.text)).toEqual(['⚠️ CLI가 메시지를 받지 않았습니다 — turn in progress'])
+    expect(h.notes.map((n) => n.text)).toEqual(['⚠️ CLI가 메시지를 받지 않았습니다: turn in progress'])
   })
 
   it('a terminal session takes the pty path exactly as before', async () => {

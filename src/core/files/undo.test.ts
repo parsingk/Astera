@@ -258,7 +258,7 @@ d('describeRestored', () => {
       params: { count: 3, renamedCount: 3, shown: 'a copy.txt, b copy.txt, c copy.txt' }
     })
     expect(t('ko', msg.key, msg.params)).toBe(
-      '3개 항목 삭제 되돌림 — 3개는 같은 이름이 있어 다른 이름으로 복구됨: a copy.txt, b copy.txt, c copy.txt'
+      '3개 항목 삭제 되돌림. 3개는 같은 이름이 있어 다른 이름으로 복구됨: a copy.txt, b copy.txt, c copy.txt'
     )
   })
 
@@ -280,7 +280,7 @@ d('describeRestored', () => {
       }
     })
     expect(t('ko', msg.key, msg.params)).toBe(
-      '4개 항목 삭제 되돌림 — 4개는 같은 이름이 있어 다른 이름으로 복구됨: a copy.txt, b copy.txt, c copy.txt 외 1건'
+      '4개 항목 삭제 되돌림. 4개는 같은 이름이 있어 다른 이름으로 복구됨: a copy.txt, b copy.txt, c copy.txt 외 1건'
     )
   })
 })

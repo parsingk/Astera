@@ -945,7 +945,7 @@ export const es: Catalog = {
     'fila propia hasta que termina, sin importar cuántos mensajes hagan falta. Solo funciona en un ' +
     'proyecto que sea un repositorio de git. No se aplica a las ' +
     'sesiones que ya están abiertas: funciona a partir de las sesiones nuevas. Solo se leen las ' +
-    'conversaciones posteriores a activarlo — el historial existente nunca se lee.',
+    'conversaciones posteriores a activarlo. El historial existente nunca se lee.',
   'settings.workUnit.saveFailed': 'No se pudo guardar la configuración de seguimiento: {detail}',
   // Navegador del agente
   'settings.agentBrowser.label': 'Navegador del agente',
@@ -964,14 +964,22 @@ export const es: Catalog = {
   // Generación de explicaciones (How It Works)
   'settings.gen.label': 'Cuenta para explicaciones',
   'settings.gen.hint': 'Cuando termina un trabajo, esta cuenta escribe la explicación de la función. No se genera nada hasta que elijas una.',
-  'settings.gen.none': 'Sin elegir — no se genera nada',
+  'settings.gen.none': 'Sin elegir (no se genera nada)',
   'settings.gen.model': 'Modelo',
   'settings.gen.modelDefault': 'El predeterminado del CLI',
   'settings.gen.effort': 'Profundidad de razonamiento',
   'settings.gen.effortDefault': 'El predeterminado del modelo',
   'settings.gen.refresh': 'Actualizar la lista de modelos',
   'settings.gen.loading': 'Consultando los modelos…',
-  'settings.gen.listFailed': 'No se pudo obtener la lista de modelos — puedes escribir uno. ({detail})',
+  'settings.gen.listFailed': 'No se pudo obtener la lista de modelos. Puedes escribir uno. ({detail})',
+  'settings.gen.listError.spawnFailed': 'No se pudo ejecutar: {detail}',
+  'settings.gen.listError.timeout': 'No respondió en {seconds} segundos',
+  'settings.gen.listError.exited': 'Terminó antes de responder (code {code}){stderr}',
+  'settings.gen.listError.writeFailed': 'No se pudo escribir la solicitud: {detail}',
+  'settings.gen.listError.claudeRefused': 'claude rechazó la solicitud. Comprueba que la cuenta tenga la sesión iniciada',
+  'settings.gen.listError.codexRefused': 'codex rechazó model/list',
+  'settings.gen.listError.empty': 'La lista de modelos está vacía',
+  'settings.gen.listError.accountGone': 'Esa cuenta ya no existe',
   'settings.gen.modelPlaceholder': 'Escribe el nombre de un modelo',
   'settings.gen.saveFailed': 'No se pudo guardar la configuración de generación: {detail}',
   'settings.accounts.hint':
@@ -1022,9 +1030,9 @@ export const es: Catalog = {
   'worktree.create.fetchFailed':
     'No se pudo actualizar desde el remoto; se creó a partir de {baseRef} local',
   'worktree.create.baseRecordFailed':
-    'No se pudo registrar branch.base — al eliminar, la comprobación de fusión usará HEAD',
+    'No se pudo registrar branch.base. Al eliminar, la comprobación de fusión usará HEAD',
   'worktree.create.autoSetupRemoteFailed':
-    'No se pudo establecer push.autoSetupRemote — el primer push necesitará -u',
+    'No se pudo establecer push.autoSetupRemote. El primer push necesitará -u',
   // worktreeErrors.ts — worktree IPC error code → user-facing message
   'worktree.error.notGitRepo': 'La carpeta seleccionada no es un repositorio de git.',
   'worktree.error.noBase':
@@ -1131,7 +1139,7 @@ export const es: Catalog = {
     'No se pudo iniciar la sesión: {message} (el worktree "{name}" se conservó; elimínalo desde el panel Worktrees)',
   // Rolling-resume guard hit — tells the user the tab was just focused and their chosen options were dropped
   'session.spawn.resumeLiveIgnored':
-    'Esta sesión ya está en ejecución — las opciones seleccionadas no se aplicaron.',
+    'Esta sesión ya está en ejecución, así que las opciones seleccionadas no se aplicaron.',
   // Smart Resume took the blank slate — without this the user reads the empty window as a lost conversation
   'session.spawn.smartResume':
     'Reanudación inteligente: se inició una sesión nueva con un resumen del trabajo hecho hasta ahora, en lugar de recargar la conversación.',
@@ -1186,7 +1194,7 @@ export const es: Catalog = {
   // App.tsx — run console resizer, start failure
   'run.resizeConsole': 'Ajustar el tamaño de la consola',
   'run.start.failed': 'Error al ejecutar: {detail}',
-  'run.jump.notAllowed': 'No se puede ir a ese proyecto — debe ser uno que esta app haya abierto antes',
+  'run.jump.notAllowed': 'No se puede ir a ese proyecto. Debe ser uno que esta app haya abierto antes',
   // App.tsx — settings modal Info/Slack/Worktree tabs, CLI-not-found screen
   'settings.info.appName': 'Nombre de la aplicación',
   'settings.info.version': 'Versión',
@@ -1714,7 +1722,7 @@ export const es: Catalog = {
   'files.delete.confirmDirWithCount':
     '¿Eliminar la carpeta «{name}» y su contenido ({count} elemento(s))?\n{undoHint}',
   'files.delete.confirmDirAll': '¿Eliminar la carpeta «{name}» y todo su contenido?\n{undoHint}',
-  'files.delete.confirmMany': '{shown}{more} — ¿eliminar {total} elementos?{dirNote}\n{undoHint}',
+  'files.delete.confirmMany': '{shown}{more}: ¿eliminar {total} elementos?{dirNote}\n{undoHint}',
   'files.delete.dirNote': ' Se eliminará también el contenido de {count} carpeta(s).',
   'files.delete.moreNames': ', y {count} más',
   'files.delete.skippedTooLarge': 'El elemento era demasiado grande para guardarlo en Local History (más de 50MB o 5.000 elementos)',
@@ -1726,7 +1734,7 @@ export const es: Catalog = {
   'files.op.copyingNoCount': 'Copiando…',
   'files.op.busy': 'Trabajando…',
   'files.delete.skippedFailed':
-    'No se pudo crear la instantánea en Local History — la eliminación sí se completó',
+    'No se pudo crear la instantánea en Local History. La eliminación sí se completó',
   // useFileOps.ts — cut/copy and paste
   'files.clipboard.cutDone': 'Elementos cortados: {count}',
   'files.clipboard.copyDone': 'Elementos copiados: {count}',
@@ -1745,9 +1753,9 @@ export const es: Catalog = {
   'files.undo.partialFail': 'Al deshacer hubo fallos en {failed} de {attempted} elemento(s): {shown}{more}',
   'files.undo.partialMissing': 'Al deshacer hubo fallos en {missing} de {total} elemento(s): {shown}{more}',
   'files.undo.permanentTooLarge':
-    'Se eliminó de forma permanente al deshacer — era demasiado grande para guardarlo en Local History (más de 50MB o 5.000 elementos), así que no se puede recuperar',
+    'Se eliminó de forma permanente al deshacer. Era demasiado grande para guardarlo en Local History (más de 50MB o 5.000 elementos), así que no se puede recuperar',
   'files.undo.permanentSnapshotFailed':
-    'Se eliminó al deshacer — la instantánea en Local History falló, así que no se puede recuperar',
+    'Se eliminó al deshacer. La instantánea en Local History falló, así que no se puede recuperar',
   'files.undo.done': 'Se deshizo {desc}',
   // undo.ts — the Message keys describe/describeRestored return
   'files.undo.desc.createdOne': 'la creación de «{name}»',
@@ -1762,11 +1770,11 @@ export const es: Catalog = {
   'files.undo.restored.one': 'Se restauró «{name}»',
   'files.undo.restored.many': 'Se restauraron {count} elementos',
   'files.undo.restored.renamedOne':
-    'Se restauró «{name}» — ya existía ese nombre, así que se recuperó en otra ruta: {to}',
+    'Se restauró «{name}». Ya existía ese nombre, así que se recuperó en otra ruta: {to}',
   'files.undo.restored.renamedMany':
-    'Se restauraron {count} elementos — {renamedCount} con otro nombre porque ya existía uno igual: {shown}',
+    'Se restauraron {count} elementos; {renamedCount} con otro nombre porque ya existía uno igual: {shown}',
   'files.undo.restored.renamedManyWithMore':
-    'Se restauraron {count} elementos — {renamedCount} con otro nombre porque ya existía uno igual: {shown}, y {moreCount} más',
+    'Se restauraron {count} elementos; {renamedCount} con otro nombre porque ya existía uno igual: {shown}, y {moreCount} más',
   // FileExplorer.tsx — panel header, context menu
   'explorer.title': 'Explorador',
   'explorer.noActiveSession': 'No hay ninguna sesión activa',
@@ -1982,7 +1990,7 @@ export const es: Catalog = {
   'session.new.stage.copyCount': '{copied} / {total} · {files} / {filesTotal} archivos',
   'session.new.cancelling': 'Cancelando…',
   // NewSessionDialog.tsx scheduler UI
-  'session.new.schedLabel': 'Programador — ejecutar un comando periódicamente',
+  'session.new.schedLabel': 'Programador: ejecutar un comando periódicamente',
   'session.new.schedMode.interval': 'Cada N minutos',
   'session.new.schedMode.daily': 'A diario',
   'session.new.schedMode.weekly': 'Semanal',
@@ -1991,7 +1999,7 @@ export const es: Catalog = {
   'session.new.schedDaysUnit': 'día(s)',
   'session.new.schedCommandPlaceholder': 'Comando que ejecutar (obligatorio)',
   'session.new.schedHint': 'Este comando se envía a la sesión en cada ciclo indicado',
-  'session.new.schedLabelChat': 'Programador — enviar un prompt periódicamente',
+  'session.new.schedLabelChat': 'Programador: enviar un prompt periódicamente',
   'session.new.schedCommandPlaceholderChat': 'Prompt que enviar (obligatorio)',
   'session.new.schedHintChat': 'Envía este prompt como un turno nuevo en cada hora indicada',
   // Weekday button labels. Index 0 = Sunday (matches the Date.getDay() convention)
@@ -2078,14 +2086,14 @@ export const es: Catalog = {
   'session.terminal.rollSwitching': 'Continuando con «{label}»…',
   'session.terminal.trustAccepting': 'Aceptando automáticamente la confianza de la carpeta…',
   // {time} here is fmtDateTime (M/D HH:MM), not fmtTime — no preposition can precede it
-  'session.terminal.weeklyLimitWaiting': 'Límite semanal agotado — reanudación: {time}',
-  'session.terminal.limitWaiting': 'Límite alcanzado — se reanudará a las {time}',
-  'session.terminal.limitShown': 'Límite alcanzado — se restablece a las {time}; no se reanudará automáticamente',
-  'session.terminal.weeklyLimitShown': 'Límite semanal agotado — se restablece: {time}; no se reanudará automáticamente',
+  'session.terminal.weeklyLimitWaiting': 'Límite semanal agotado, reanudación: {time}',
+  'session.terminal.limitWaiting': 'Límite alcanzado, se reanudará a las {time}',
+  'session.terminal.limitShown': 'Límite alcanzado, se restablece a las {time}; no se reanudará automáticamente',
+  'session.terminal.weeklyLimitShown': 'Límite semanal agotado, se restablece: {time}; no se reanudará automáticamente',
   'session.terminal.rollAdopted': 'Recuperada tras un reinicio: se desconoce el límite de esta cuenta, así que no cambiará hasta que Codex vuelva a informar del uso',
   // Auto-resume failure toast
   'session.toast.stalled':
-    'La sesión «{title}» está detenida — falló la reanudación automática, hay que revisarla',
+    'La sesión «{title}» está detenida: falló la reanudación automática, hay que revisarla',
   'session.terminal.loadingContent': 'Cargando el contenido…',
   'session.terminal.exited': 'Finalizado (código {code})',
   'session.terminal.sizedRemote': 'Se muestra con el tamaño de ventana del equipo remoto. Escribe aquí para usar el tamaño de esta ventana.',
@@ -2288,7 +2296,7 @@ export const es: Catalog = {
   'run.picker.other': 'Otros',
   'run.form.addOption': 'Añadir opción',
   'run.panel.tab': 'Ejecución',
-  'run.panel.empty': 'Aún no hay ejecuciones — pulsa ▶ en la barra de herramientas para iniciar una',
+  'run.panel.empty': 'Aún no hay ejecuciones. Pulsa ▶ en la barra de herramientas para iniciar una',
   'run.panel.exitCode': 'salida {code}',
   'run.panel.stopping': 'Deteniendo…',
   'run.panel.close': 'Cerrar ejecución',
@@ -2396,16 +2404,16 @@ export const es: Catalog = {
   'slack.turnDone': '✅ Respuesta completada',
   // {at} is HH:MM for the 5-hour scope but M/D HH:MM for the weekly one (fmtAt in core/slack/notifier.ts),
   // so no preposition can precede it
-  'slack.limitWaiting': '⏸ Límite alcanzado — reanudación: {at} (límite {scope})',
-  'slack.limitShown': '⏸ Límite alcanzado — se restablece: {at} (límite {scope}). Se juzgó solo por el uso, así que no se reanudará automáticamente',
+  'slack.limitWaiting': '⏸ Límite alcanzado, reanudación: {at} (límite {scope})',
+  'slack.limitShown': '⏸ Límite alcanzado, se restablece: {at} (límite {scope}). Se juzgó solo por el uso, así que no se reanudará automáticamente',
   'slack.limitScope.weekly': 'semanal',
   'slack.limitScope.session': 'de 5 horas',
   'slack.accountSwitched': '🔁 Cambio de cuenta → {label}',
-  'slack.limitReset': '▶️ Límite restablecido — se envió el mensaje de reanudación automática',
-  'slack.stalled': '⚠️ La sesión está detenida — falló la reanudación automática, hay que revisarla',
+  'slack.limitReset': '▶️ Límite restablecido, se envió el mensaje de reanudación automática',
+  'slack.stalled': '⚠️ La sesión está detenida: falló la reanudación automática, hay que revisarla',
   'slack.sessionExited': '⏹ Sesión finalizada (exit {code})',
   'slack.inputNeeded': '🙋 Entrada necesaria',
-  'slack.inputNeededWith': '🙋 Entrada necesaria — {message}',
+  'slack.inputNeededWith': '🙋 Entrada necesaria: {message}',
   // core/slack/inbound.ts buildChoiceKeys — why a choice reply was in the wrong shape
   'slack.choice.hintPerQuestion': '💡 Responde separando cada pregunta con `/` (ej.: 1,3 / 2)',
   'slack.choice.hintMulti': '💡 Para varias opciones, respóndelas separadas por comas (ej.: 1,3)',
@@ -2428,10 +2436,10 @@ export const es: Catalog = {
   'slack.approval.hintAlways': '💡 Responde 허용 (permitir), 항상 허용 (permitir siempre) o 거절 (rechazar)',
   'slack.approval.unknownReply': '⚠️ Responde 허용 (permitir) o 거절 (rechazar)',
   'slack.approval.unknownReplyAlways': '⚠️ Responde 허용 (permitir), 항상 허용 (permitir siempre) o 거절 (rechazar)',
-  'slack.chat.sendRefused': '⚠️ La CLI no aceptó el mensaje — {reason}',
-  'slack.chat.turnFailed': '⚠️ Falló el turno — {message}',
-  'slack.limitNoResume': '⛔ Límite alcanzado — sin reanudación automática',
-  'slack.limitNoResumeAt': '⛔ Límite alcanzado — sin reanudación automática (se restablece {at})',
+  'slack.chat.sendRefused': '⚠️ La CLI no aceptó el mensaje: {reason}',
+  'slack.chat.turnFailed': '⚠️ Falló el turno: {message}',
+  'slack.limitNoResume': '⛔ Límite alcanzado, sin reanudación automática',
+  'slack.limitNoResumeAt': '⛔ Límite alcanzado, sin reanudación automática (se restablece {at})',
   'slack.offline.summary': '🕘 Mientras Astera estuvo desconectado del Host: {events}',
   'slack.offline.limit': 'alcanzó el límite a las {time}',
   'slack.offline.limitUntil': 'alcanzó el límite a las {time} (se reanuda {at})',
@@ -2450,9 +2458,9 @@ export const es: Catalog = {
   'jobs.empty': 'Aún no se ha iniciado ningún trabajo',
   // Una sesión coordinadora sigue siendo otra forma de que aparezca un trabajo, incluso con el botón
   // "+ Nuevo trabajo" de la barra lateral — esta frase dice ambas cosas en vez de descartar una.
-  'jobs.empty.hint': 'Puedes crear uno aquí mismo — los trabajos creados desde una sesión coordinadora también aparecerán aquí',
+  'jobs.empty.hint': 'Puedes crear uno aquí mismo. Los trabajos creados desde una sesión coordinadora también aparecerán aquí',
   'jobs.noProject': 'No hay ningún proyecto abierto',
-  'jobs.noProject.hint': 'Abre una sesión y su carpeta pasa a ser el proyecto de esta ventana — desde entonces se pueden crear trabajos aquí',
+  'jobs.noProject.hint': 'Abre una sesión y su carpeta pasa a ser el proyecto de esta ventana. Desde entonces se pueden crear trabajos aquí',
   'jobs.host.waiting': 'Conectando con el Host',
   'jobs.host.unreachable': 'No se puede acceder al Host',
   'jobs.host.features': 'Los Jobs, el seguimiento de unidades de trabajo, el navegador del agente y Smart Resume esperan a esta conexión',
@@ -2506,21 +2514,21 @@ export const es: Catalog = {
   'jobs.run.mergeUncommittedUnknown': 'No se pudieron comprobar los cambios sin confirmar en {count} árbol(es) de trabajo: revísalos antes de eliminar las carpetas',
   'jobs.run.mergeFailed': 'No se pudo fusionar: {reason}',
   'jobs.run.notStarted': 'Sin iniciar',
-  'jobs.run.notStartedHint': 'Aún no se ha iniciado — pulsa Ejecutar en la ventana de detalle para empezar',
+  'jobs.run.notStartedHint': 'Aún no se ha iniciado. Pulsa Ejecutar en la ventana de detalle para empezar',
   'jobs.run.deleteMerge': 'Fusionar en la carpeta del proyecto',
   'jobs.run.deleteMergeHint': 'Incorpora ahora lo que los trabajadores dejaron commiteado en sus worktrees ({count})',
   'jobs.run.deleteHide': 'Ocultar de la lista de historial',
   'jobs.run.deleteWorktrees': 'Eliminar las carpetas de worktree ({count})',
   'jobs.run.deleteWorktreesHint': 'Eliminar sin fusionar se lleva también los commits no fusionados',
   'jobs.run.delete': 'Eliminar trabajo',
-  'jobs.run.deleteBody': 'Se eliminará "{objective}" — junto con {tasks} Task(s) y {events} evento(s), y no se puede deshacer.\n\nLos worktrees y las ramas que aún no se han fusionado no se eliminan (los fusionados ya se eliminaron al fusionarse — lo que queda puede borrarse desde el panel de worktrees del explorador de archivos).',
+  'jobs.run.deleteBody': 'Se eliminará "{objective}" junto con {tasks} Task(s) y {events} evento(s), y no se puede deshacer.\n\nLos worktrees y las ramas que aún no se han fusionado no se eliminan. Los fusionados ya se eliminaron al fusionarse, y lo que queda puede borrarse desde el panel de worktrees del explorador de archivos.',
   'jobs.run.deleteStopsWorkers': 'Detiene {workers} trabajador(es) en ejecución. El trabajo que esté en un worktree y aún no se haya fusionado en la carpeta del proyecto se perderá.',
-  'jobs.run.deleteRetained': 'Hay una sesión retenida por worker-retain, así que no se puede eliminar — libérala primero',
-  'jobs.run.deleteBusy': 'Hay un worker corriendo en este trabajo, así que no se puede eliminar — deténlo primero',
+  'jobs.run.deleteRetained': 'Hay una sesión retenida por worker-retain, así que no se puede eliminar. Libérala primero',
+  'jobs.run.deleteBusy': 'Hay un worker corriendo en este trabajo, así que no se puede eliminar. Deténlo primero',
   'jobs.run.deleteFailed': 'No se pudo eliminar el trabajo',
   'jobs.run.deleteKeptWorktrees': 'Carpetas de worktree conservadas: {count}. Tienen cambios sin confirmar o no se pudo comprobar su estado. Revísalas y elimínalas desde el panel de worktrees.',
   'jobs.run.sharedFolder': 'carpeta compartida',
-  'jobs.run.sharedFolderHint': 'Corre en la misma carpeta que el worker de otro trabajo — sus ediciones pueden mezclarse, y la app ni lo impide ni lo detecta',
+  'jobs.run.sharedFolderHint': 'Corre en la misma carpeta que el worker de otro trabajo. Sus ediciones pueden mezclarse, y la app ni lo impide ni lo detecta',
   'jobs.run.scheduled': 'Programado',
   'jobs.run.scheduleNext': 'siguiente {time}',
   'jobs.run.waitingArchived': 'En espera: el perfil de agente {names} está archivado',
@@ -2702,7 +2710,7 @@ export const es: Catalog = {
   'jobs.gate.github.bindPr': 'Vincular PR #{number}',
   'jobs.gate.github.bindPrHint': 'Vincula este Run a este pull request y espera su CI.',
   'github.settings.status': 'Conexión',
-  'github.settings.connected': 'Conectado — {account}',
+  'github.settings.connected': 'Conectado: {account}',
   'github.settings.connectedNoAccount': 'Conectado',
   'github.settings.notInstalled': 'La CLI de GitHub (gh) no está instalada. Instálala y reinicia la app.',
   'github.settings.notAuthenticated': 'La CLI de GitHub no tiene sesión iniciada. Ejecuta este comando en una terminal y vuelve a comprobar.',
@@ -2826,7 +2834,7 @@ export const es: Catalog = {
   'jobs.convergence.stop': 'Detener auto-reparación',
   'jobs.convergence.stopConfirmTitle': '¿Detener la auto-reparación de esta tarea?',
   'jobs.convergence.stopConfirmBody':
-    'Las comprobaciones que fallen ya no se repararán automáticamente; pasarán a ti. Una reparación ya en curso llega hasta el final y su veredicto sigue llegando. Esto no se puede volver a activar desde la aplicación — habría que crear la tarea de nuevo.',
+    'Las comprobaciones que fallen ya no se repararán automáticamente; pasarán a ti. Una reparación ya en curso llega hasta el final y su veredicto sigue llegando. Esto no se puede volver a activar desde la aplicación; habría que crear la tarea de nuevo.',
   'jobs.convergence.check.passed': 'superada',
   'jobs.convergence.check.failed': 'fallida (exit {code})',
   'jobs.convergence.check.timedOut': 'tiempo agotado',
@@ -2868,8 +2876,8 @@ export const es: Catalog = {
   'jobs.event.succeeded': 'correcto',
   'jobs.event.outcomeFailed': 'fallido',
   // RunDetail.tsx — los textos de la ventana de detalle: el grafo de arriba y el filtro que abre
-  'jobs.detail.cycle': 'Sus dependencias se apuntan entre sí, así que no hay orden que dibujar — estas Tasks nunca empezarán',
-  'jobs.detail.hidden': '{count} evento(s) de otras Tasks — pulsa el nodo otra vez para quitar el filtro',
+  'jobs.detail.cycle': 'Sus dependencias se apuntan entre sí, así que no hay orden que dibujar. Estas Tasks nunca empezarán',
+  'jobs.detail.hidden': '{count} evento(s) de otras Tasks. Pulsa el nodo otra vez para quitar el filtro',
   'jobs.detail.clearFilter': 'Quitar filtro',
   'jobs.detail.tokens': 'Tokens {total} (entrada {input}, salida {output})',
   'jobs.detail.coordinatorTokens': 'Tokens del coordinador {total} (entrada {input}, salida {output})',
@@ -2900,7 +2908,7 @@ export const es: Catalog = {
   'jobs.new.concurrencyHint': 'Cuántos workers mantiene abiertos a la vez',
   'jobs.new.schedule': 'Ejecución programada',
   'jobs.new.scheduleHint': 'Inicia una ejecución de este trabajo en cada hora programada',
-  'jobs.new.scheduleOverlapHint': 'Se inicia una nueva ejecución aunque la anterior siga en curso — los trabajadores pueden solaparse',
+  'jobs.new.scheduleOverlapHint': 'Se inicia una nueva ejecución aunque la anterior siga en curso, así que los trabajadores pueden solaparse',
   'jobs.new.convergence': 'Corregir automáticamente hasta superar las comprobaciones',
   'jobs.new.convergenceHint':
     'Cuando una comprobación falla, la app le dice al mismo trabajador qué salió mal, deja que lo corrija y vuelve a comprobar. Si no lo supera dentro del límite, se detiene y te pregunta.',
@@ -2913,8 +2921,8 @@ export const es: Catalog = {
   'jobs.new.githubRefused': 'Esta carpeta no puede llevarlo: {reason}',
   'jobs.new.githubFailed': 'No se pudo comprobar: {message}',
   'jobs.new.githubHostOld': 'El Astera Host en ejecución es anterior a esta app y no puede comprobarlo. Reinicia el Host.',
-  'jobs.new.githubDefaults': 'Repite la CI que falló por causas ajenas al código (como máximo {reruns}) y espera la CI hasta {minutes} minutos — Configuración › GitHub',
-  'jobs.new.githubDefaultsNoRerun': 'No repite la CI por su cuenta y la espera hasta {minutes} minutos — Configuración › GitHub',
+  'jobs.new.githubDefaults': 'Repite la CI que falló por causas ajenas al código (como máximo {reruns}) y espera la CI hasta {minutes} minutos (Configuración › GitHub)',
+  'jobs.new.githubDefaultsNoRerun': 'No repite la CI por su cuenta y la espera hasta {minutes} minutos (Configuración › GitHub)',
   'jobs.new.githubDefaultsRuntime': 'Se aplican los valores de Configuración › GitHub de ese Runtime.',
   'jobs.new.githubReportHint': 'Cuando termine el Run, se comentará su resumen en el pull request.',
   'github.settings.lifecycle.title': 'Jobs llevados hasta GitHub',
@@ -2927,7 +2935,7 @@ export const es: Catalog = {
   'github.settings.lifecycle.postRunReport': 'Comentar un resumen en el pull request cuando termine un Run',
   'github.settings.lifecycle.postRunReportHint': 'Los Jobs creados antes conservan el ajuste con el que se crearon.',
   'jobs.new.create': 'Crear',
-  'jobs.new.folderBusy': 'Ya hay un worker trabajando en esta carpeta — con límite 1 el worker de este trabajo también corre ahí, así que sus ediciones pueden mezclarse',
+  'jobs.new.folderBusy': 'Ya hay un worker trabajando en esta carpeta. Con límite 1 el worker de este trabajo también corre ahí, así que sus ediciones pueden mezclarse',
   'jobs.new.failed': 'No se pudo crear el trabajo',
   'jobs.source.open': 'Desde una fuente',
   'jobs.source.title': 'Crear un trabajo desde una fuente',
@@ -2951,11 +2959,11 @@ export const es: Catalog = {
   'jobs.source.make': 'Crear el trabajo',
   'jobs.source.lost': 'No llegó respuesta. Puede que el trabajo se haya creado: revisa la lista de trabajos.',
   'jobs.source.chipOpen': 'Abrir {label} en el navegador',
-  'jobs.gate.noAccountAssigned': 'Esta tarea no tiene cuenta, así que no hay forma de saber qué agente debe ejecutarla — asigna una',
+  'jobs.gate.noAccountAssigned': 'Esta tarea no tiene cuenta, así que no hay forma de saber qué agente debe ejecutarla. Asigna una',
   'jobs.gate.noAccount': 'Ninguna cuenta de {provider} tiene la sesión iniciada, así que esta Task no puede empezar',
   'jobs.gate.workerLostNoApp': 'El worker de esta Task se perdió (dispatch {dispatch}) mientras ningún Astera estaba abierto para recuperarlo. Resuelve esta Gate para volver a iniciarlo.',
   'jobs.gate.assignedAccountUnusable':
-    'No se puede usar la primera cuenta asignada a esta Task, y las siguientes solo están ahí para pasar a ellas más tarde — vuelve a iniciar sesión en esa cuenta o cambia la lista de cuentas de esta Task',
+    'No se puede usar la primera cuenta asignada a esta Task, y las siguientes solo están ahí para pasar a ellas más tarde. Vuelve a iniciar sesión en esa cuenta o cambia la lista de cuentas de esta Task',
   // NewTaskModal.tsx — el formulario en el que se convierte el panel inferior de RunDetail
   // (.detail-events) mientras se está creando una Task. deps pertenece al grafo, no a este formulario
   // (el grafo es donde se eligen las dependencias) — por eso este catálogo solo tiene el texto que
@@ -2969,11 +2977,11 @@ export const es: Catalog = {
   'jobs.task.account': 'Cuenta',
   'jobs.task.accountPick': 'Elige una cuenta',
   'jobs.task.accountNone': 'Sin usar',
-  'jobs.task.accountEmpty': 'No hay cuentas registradas — añade una en Ajustes → Cuentas primero',
+  'jobs.task.accountEmpty': 'No hay cuentas registradas. Añade una en Ajustes → Cuentas primero',
   'jobs.task.accountHint':
-    'Las cuentas en las que esta tarea ejecuta su worker — la primera decide qué agente la ejecuta, así que hace falta al menos una. Con más de una, al alcanzar el límite de uso el worker pasa a la siguiente en el orden indicado',
+    'Las cuentas en las que esta tarea ejecuta su worker. La primera decide qué agente la ejecuta, así que hace falta al menos una. Con más de una, al alcanzar el límite de uso el worker pasa a la siguiente en el orden indicado',
   'jobs.task.accountTrust':
-    'La primera vez que una cuenta elegida abre esta carpeta, la pestaña de sesión pide confirmar que confías en ella — el worker no empieza hasta que respondas',
+    'La primera vez que una cuenta elegida abre esta carpeta, la pestaña de sesión pide confirmar que confías en ella. El worker no empieza hasta que respondas',
   'jobs.task.validate': 'Comprobaciones de finalización',
   'jobs.task.checksHint': 'Pon primero las comprobaciones rápidas: se detiene en el primer fallo, así que una lenta al principio cuesta todo su tiempo en cada corrección.',
   'jobs.task.checksUnpicked': 'Sin elegir',
@@ -3019,13 +3027,13 @@ export const es: Catalog = {
   'hiw.record.failed': 'No se pudo redactar',
   'hiw.record.regenerateFailed': 'No se pudo volver a redactar: {detail}',
   'hiw.record.reason.noAccount':
-    'No hay una cuenta de explicación configurada — elige una en Configuración → General.',
+    'No hay una cuenta de explicación configurada. Elige una en Configuración → General.',
   'hiw.record.reason.interrupted':
-    'La aplicación se cerró mientras esto se estaba redactando — pulsa el botón de abajo para volver a intentarlo.',
+    'La aplicación se cerró mientras esto se estaba redactando. Pulsa el botón de abajo para volver a intentarlo.',
   'hiw.record.reason.checkFailed':
-    'Una comprobación que ejecutó el agente no pasó — vale la pena revisar el resultado.',
+    'Una comprobación que ejecutó el agente no pasó. Vale la pena revisar el resultado.',
   'hiw.record.reason.checkFailedJob':
-    'Una comprobación que ejecutó la aplicación no pasó — vale la pena revisar el resultado.',
+    'Una comprobación que ejecutó la aplicación no pasó. Vale la pena revisar el resultado.',
   'hiw.record.reason.evidenceUnreachable':
     'La carpeta del proyecto no respondió, así que no se pudieron comprobar los archivos que cita este resumen. Vuelve a generarlo cuando la carpeta sea accesible.',
   'hiw.pane.overview': 'Qué hace',
@@ -3040,7 +3048,7 @@ export const es: Catalog = {
   'hiw.scope.why': 'Por qué',
   'hiw.scope.implementation': 'Implementación de este paso',
   'hiw.empty.body': 'Cada vez que termina un trabajo, aquí queda qué cambió y cómo. Solo se registra el trabajo posterior a activar el seguimiento.',
-  'hiw.empty.readOnly': 'Solo lectura — tu código no se modifica.',
+  'hiw.empty.readOnly': 'Solo lectura: tu código no se modifica.',
   'hiw.pane.notYet': 'Este botón aún no está listo.',
   'hiw.pane.noExplanation': 'Este registro aún no tiene explicación.',
   'hiw.pane.notInProject': 'El registro de esta pestaña no está en el proyecto abierto actualmente.',
@@ -3062,7 +3070,7 @@ export const es: Catalog = {
   'hiw.verify.partial': 'Solo se comprobó una parte',
   'hiw.verify.unverified': 'No se comprobó nada',
   'hiw.verify.failed': 'Una comprobación reportada falló',
-  'hiw.verify.reported': 'Lo reportó el agente — la aplicación no lo ejecutó por su cuenta',
+  'hiw.verify.reported': 'Lo reportó el agente. La aplicación no lo ejecutó por su cuenta',
   'hiw.github.title': 'GitHub',
   'hiw.github.source': 'Origen',
   'hiw.github.pr': 'Pull request',
@@ -3079,7 +3087,7 @@ export const es: Catalog = {
   'hiw.github.review.skipped': 'Sin revisión de Astera',
   'hiw.github.mergeReady': 'Listo para fusionar al terminar el Run',
   'hiw.github.notMergeReady': 'No estaba listo para fusionar al terminar el Run',
-  'hiw.github.asOf': 'Tal como se registró al terminar el Run — GitHub puede haber cambiado desde entonces',
+  'hiw.github.asOf': 'Tal como se registró al terminar el Run. GitHub puede haber cambiado desde entonces',
   'conversation.verb.read': 'leyó',
   'conversation.verb.find': 'buscó',
   'conversation.verb.edit': 'editó',
@@ -3103,7 +3111,7 @@ export const es: Catalog = {
   'conversation.exited.title': 'Esta sesión ha terminado',
   // Tarea 7 — hay que decir siempre que se usó el bypass de toolchain (diseño F5); no es un estado
   // estable, así que se traduce aunque el resto de chat.notice.* todavía no esté aquí
-  'chat.notice.bypassed': 'Iniciada omitiendo la configuración de toolchain de esta carpeta — puede no ser la versión que fijaste',
+  'chat.notice.bypassed': 'Iniciada omitiendo la configuración de toolchain de esta carpeta, así que puede no ser la versión que fijaste',
   'chat.mode.aria': 'Modo de permisos',
   'chat.mode.default': 'Predeterminado',
   'chat.mode.acceptEdits': 'Aceptar ediciones',

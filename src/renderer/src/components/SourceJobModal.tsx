@@ -330,8 +330,9 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
           <p className="modal-hint">{t('jobs.new.convergenceHint')}</p>
           <p className="modal-hint">
             {t('jobs.new.convergenceDefaults', { fix: FAILURE_LIMIT, review: MAX_REVIEW_ROUNDS, severity: DEFAULT_BLOCKING_SEVERITY })}
-            {' — '}
+            {' ('}
             {t('jobs.new.convergenceCliOnly')}
+            {')'}
           </p>
         </div>
         {/* G7a (design §8): issue → Job can carry the Job through GitHub, off by default. Offered for every source: the

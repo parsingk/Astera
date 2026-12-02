@@ -45,6 +45,16 @@ describe('카탈로그 불변식', () => {
     }
   })
 
+  // A person reads every one of these: a dash holding a clause open is written as two sentences, a colon, a comma or a
+  // parenthesis instead (the person's rule for the text they read)
+  it('문구에 문장 부호로 쓴 대시가 없다', () => {
+    for (const lang of LANGS) {
+      for (const [key, value] of Object.entries(CATALOGS[lang].messages)) {
+        expect(value as string, `${lang}:${key}`).not.toMatch(/[—–]/)
+      }
+    }
+  })
+
   it('부분 카탈로그가 존재하지 않는 키를 들고 있지 않다', () => {
     for (const lang of LANGS) {
       for (const key of Object.keys(CATALOGS[lang].messages)) {
