@@ -5,6 +5,7 @@
 import { parseSettingsSchema, type SettingField } from './settings'
 import { pluginThemeProblem, type PluginThemeDecl } from './pluginThemes'
 import type { ThemeColors, ThemeId } from '../theme/themes'
+import { BROKER_LIMITS, originOf, type OriginAccess } from './broker'
 
 /** The Plugin API versions this Astera speaks (spec §28): versioned apart from the Host protocol. API 2 (Workspace &
  *  Plugin Platform V2, spec E2) adds a UI page, contributed commands and panels, and an engines range, and makes the host
@@ -40,8 +41,17 @@ export const PLUGIN_PERMISSIONS = [
 export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number]
 
 /** What a plugin's UI may do (API 2 only), kept apart from the Host command permissions above, which each open SDK methods
- *  (core/host/pluginGate.ts): contribute commands, contribute panels, and read which project is open. */
-export const PLUGIN_UI_PERMISSIONS = ['commands.register', 'panels.register', 'workspace.read', 'themes.register'] as const
+ *  (core/host/pluginGate.ts): contribute commands, contribute panels, read which project is open, and, through the panel
+ *  broker (PE-B part 1), make the network requests the person allows and read and save the files the person picks. */
+export const PLUGIN_UI_PERMISSIONS = [
+  'commands.register',
+  'panels.register',
+  'workspace.read',
+  'themes.register',
+  'network.request',
+  'files.read',
+  'files.write'
+] as const
 /** The UI permission that needs no page (Phase 2 remaining): a theme is colours, which the app applies itself. */
 const PAGELESS_UI_PERMISSIONS: readonly string[] = ['themes.register']
 export type PluginUiPermission = (typeof PLUGIN_UI_PERMISSIONS)[number]
@@ -75,6 +85,7 @@ export function contributionPermissionProblem(c: PluginContributions, permission
   if (c.panels.length > 0 && !permissions.includes('panels.register')) return 'contributing panels needs the panels.register permission'
   if ((c.statusBar?.length ?? 0) > 0 && !permissions.includes('commands.register')) return 'contributing status bar items needs the commands.register permission'
   if ((c.themes?.length ?? 0) > 0 && !permissions.includes('themes.register')) return 'contributing themes needs the themes.register permission'
+  if (c.panels.some((p) => (p.fileTypes?.length ?? 0) > 0) && !permissions.includes('files.read')) return 'a panel’s fileTypes needs the files.read permission'
   return null
 }
 
@@ -100,7 +111,8 @@ export type PluginTrust = 'trusted' | 'restricted-ui' | 'declarative'
 export interface PluginContributions {
   /** Phase 2: a command opens its panel. */
   commands: { id: string; title: string; panel: string }[]
-  panels: { id: string; title: string }[]
+  /** `fileTypes` (PE-B part 1): the extensions, lower case and without a dot, whose files "Open in <panel>" offers. */
+  panels: { id: string; title: string; fileTypes?: string[] }[]
   /** Phase 2 remaining, each present only when declared: a panel shown in the sidebar from a rail button. */
   sidebar?: { id: string; title: string; panel: string }[]
   /** A short text in the status bar that runs one of the plugin's commands. */
@@ -132,6 +144,8 @@ export interface PluginManifest {
   trust: PluginTrust
   /** `astera.settingsSchema`, read (settings.ts); none when the plugin has no settings. */
   settings: SettingField[]
+  /** `astera.network.origins` (API 2, PE-B part 1): the origins the plugin always needs, granted with the install. */
+  network?: { origins: { origin: string; access: OriginAccess }[] }
 }
 
 /** npm's rule for new names, which also leaves out `~`: on Windows `astera~1` can be another folder's short name. */
@@ -264,7 +278,10 @@ function contributionsOf(v: unknown, problems: string[]): PluginContributions {
     }
     return kept
   }
-  out.panels = items('panels', MAX_PANELS).map((p) => ({ id: p.id as string, title: p.title as string }))
+  out.panels = items('panels', MAX_PANELS).map((p) => {
+    const fileTypes = fileTypesOf(p.id as string, p.fileTypes, problems)
+    return { id: p.id as string, title: p.title as string, ...(fileTypes !== undefined ? { fileTypes } : {}) }
+  })
   const panelIds = new Set(out.panels.map((p) => p.id))
   for (const c of items('commands', MAX_COMMANDS)) {
     const panel = c.panel
@@ -310,6 +327,72 @@ function contributionsOf(v: unknown, problems: string[]): PluginContributions {
   }
   if (themes.length > 0) out.themes = themes
   return out
+}
+
+const EXTENSION = /^[a-z0-9][a-z0-9+_-]{0,15}$/
+
+/** A panel's `fileTypes`, or undefined when it declares none. */
+function fileTypesOf(id: string, v: unknown, problems: string[]): string[] | undefined {
+  if (v === undefined) return undefined
+  const field = `astera.contributes.panels: ${id}’s fileTypes`
+  if (!Array.isArray(v)) {
+    problems.push(`${field} is not a list`)
+    return undefined
+  }
+  if (v.length > BROKER_LIMITS.fileTypesMax) {
+    problems.push(`${field} lists ${v.length}; at most ${BROKER_LIMITS.fileTypesMax}`)
+    return undefined
+  }
+  const out: string[] = []
+  for (const x of v) {
+    if (typeof x !== 'string' || !EXTENSION.test(x)) {
+      problems.push(`${field}: ${String(x)} is not an extension (lower-case letters, digits, + _ -, no dot, at most 16)`)
+      continue
+    }
+    if (!out.includes(x)) out.push(x)
+  }
+  return out
+}
+
+/** `astera.network` (API 2): the origins the plugin always needs, each canonical and named once. */
+function networkOf(v: unknown, problems: string[]): PluginManifest['network'] {
+  if (v === undefined) return undefined
+  if (!isObject(v)) {
+    problems.push('astera.network is not an object')
+    return undefined
+  }
+  const list = v.origins
+  if (list === undefined) return undefined
+  if (!Array.isArray(list)) {
+    problems.push('astera.network.origins is not a list')
+    return undefined
+  }
+  if (list.length > BROKER_LIMITS.declaredOriginsMax) {
+    problems.push(`astera.network.origins lists ${list.length}; at most ${BROKER_LIMITS.declaredOriginsMax}`)
+    return undefined
+  }
+  const origins: { origin: string; access: OriginAccess }[] = []
+  for (const item of list) {
+    if (!isObject(item)) {
+      problems.push('astera.network.origins: an entry is not an object')
+      continue
+    }
+    const origin = originOf(item.origin)
+    if (origin === null) {
+      problems.push(`astera.network.origins: ${String(item.origin)} is not an origin (https:// or http://, a host and an optional port, no path)`)
+      continue
+    }
+    if (item.access !== 'read' && item.access !== 'send') {
+      problems.push(`astera.network.origins: ${origin} needs access read or send`)
+      continue
+    }
+    if (origins.some((o) => o.origin === origin)) {
+      problems.push(`astera.network.origins names ${origin} twice`)
+      continue
+    }
+    origins.push({ origin, access: item.access })
+  }
+  return { origins }
 }
 
 type Comparator = { op: '>=' | '>' | '<=' | '<' | '='; at: [number, number, number] }
@@ -422,6 +505,10 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
       if ((PLUGIN_UI_PERMISSIONS as readonly string[]).includes(p) && !PAGELESS_UI_PERMISSIONS.includes(p)) problems.push(`astera.permissions: ${p} needs astera.ui`)
   }
   const contributes = v2 ? contributionsOf(astera.contributes, problems) : { commands: [], panels: [] }
+  if (!v2 && astera.network !== undefined) problems.push('astera.network needs Plugin API 2')
+  const network = v2 ? networkOf(astera.network, problems) : undefined
+  if (network !== undefined && network.origins.length > 0 && !permissions.includes('network.request'))
+    problems.push('astera.network.origins needs the network.request permission')
   const contributed =
     contributes.commands.length > 0 || contributes.panels.length > 0 || (contributes.sidebar?.length ?? 0) > 0 || (contributes.statusBar?.length ?? 0) > 0
   if (contributed && !hasUi) problems.push('astera.contributes needs astera.ui: a panel is a page of the plugin’s UI')
@@ -455,6 +542,7 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
       ...(typeof range === 'string' ? { engines: range.trim() } : {}),
       settings: schema.ok ? schema.fields : [],
       contributes,
+      ...(network !== undefined && network.origins.length > 0 ? { network } : {}),
       trust: hasEntry ? 'trusted' : hasUi ? 'restricted-ui' : 'declarative'
     }
   }

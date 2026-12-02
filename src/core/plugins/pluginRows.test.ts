@@ -209,3 +209,34 @@ describe('pluginRowsOf in Safe Mode', () => {
     expect(pluginRowsOf({ safeMode: true, plugins: [{ id: 'x', dir: '/x', status: 'stopped', enabled: true }] })).toEqual([])
   })
 })
+
+// PE-B part 1: a panel's file types and the plugin's trust reach main and the renderer
+describe('the broker fields of a row', () => {
+  it("keeps a panel's fileTypes and the trust", () => {
+    expect(
+      pluginRowsOf({
+        plugins: [
+          {
+            id: 'mermaid',
+            enabled: true,
+            status: 'ready',
+            dir: '/p/m',
+            trust: 'restricted-ui',
+            permissions: ['panels.register', 'files.read'],
+            contributes: { commands: [], panels: [{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 3, 'md'] }, { id: 'plain', title: 'Plain' }] }
+          }
+        ]
+      })
+    ).toEqual([
+      {
+        id: 'mermaid',
+        enabled: true,
+        status: 'ready',
+        dir: '/p/m',
+        trust: 'restricted-ui',
+        permissions: ['panels.register', 'files.read'],
+        contributes: { commands: [], panels: [{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 'md'] }, { id: 'plain', title: 'Plain' }] }
+      }
+    ])
+  })
+})

@@ -20,6 +20,8 @@ export interface PluginRow {
   /** Which install this is: an update keeps it, a removal and install again does not (final review I2). */
   installId?: string
   contributes?: PluginContributions
+  /** trusted, restricted-ui or declarative: a trusted plugin has Host code, which a panel's `host.*` reaches. */
+  trust?: string
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string'
@@ -35,7 +37,11 @@ const itemsOf = <K extends string>(v: unknown, fields: readonly K[]): Record<K, 
  *  checked again where it is used (pluginThemesOf). Undefined when panels and commands are not lists. */
 function contributionsOf(v: unknown): PluginContributions | undefined {
   if (!isRecord(v) || !Array.isArray(v.panels) || !Array.isArray(v.commands)) return undefined
-  const out: PluginContributions = { commands: itemsOf(v.commands, ['id', 'title', 'panel'] as const), panels: itemsOf(v.panels, ['id', 'title'] as const) }
+  const panels = itemsOf(v.panels, ['id', 'title'] as const).map((p, i) => {
+    const raw = (v.panels as Record<string, unknown>[]).filter((x) => isRecord(x) && isText(x.id) && isText(x.title))[i]?.fileTypes
+    return Array.isArray(raw) ? { ...p, fileTypes: raw.filter(isText) } : p
+  })
+  const out: PluginContributions = { commands: itemsOf(v.commands, ['id', 'title', 'panel'] as const), panels }
   const sidebar = itemsOf(v.sidebar, ['id', 'title', 'panel'] as const)
   if (sidebar.length > 0) out.sidebar = sidebar
   const statusBar = itemsOf(v.statusBar, ['id', 'text', 'command'] as const)
@@ -78,6 +84,7 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
       ...(typeof o.displayName === 'string' ? { displayName: o.displayName } : {}),
       ...(typeof o.installedAt === 'number' ? { installedAt: o.installedAt } : {}),
       ...(typeof o.installId === 'string' ? { installId: o.installId } : {}),
+      ...(typeof o.trust === 'string' ? { trust: o.trust } : {}),
       ...(c ? { contributes: c } : {})
     })
   }

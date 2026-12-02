@@ -3,8 +3,11 @@ import path from 'node:path'
 import {
   BRIDGE_MAX_CALLS_PER_SECOND,
   BRIDGE_MAX_PAYLOAD,
+  BRIDGE_METHODS,
+  BRIDGE_RULES,
   PLUGIN_SCHEME,
   PLUGIN_UI_CSP,
+  bridgeAccessRefusal,
   bridgeRefusal,
   isPluginPartition,
   panelAttach,
@@ -108,7 +111,7 @@ describe('plugin panel guest decisions', () => {
     it('answers only the allowed methods, within the size and rate limits', () => {
       const calls: number[] = []
       expect(bridgeRefusal(calls, 'context', {}, 1000)).toBeNull()
-      expect(bridgeRefusal(calls, 'files.read', {}, 1001)).toBe('UNKNOWN_METHOD: files.read')
+      expect(bridgeRefusal(calls, 'files.delete', {}, 1001)).toBe('UNKNOWN_METHOD: files.delete')
       expect(bridgeRefusal(calls, 'context', 'x'.repeat(BRIDGE_MAX_PAYLOAD), 1002)).toBe(`PAYLOAD_TOO_LARGE: at most ${BRIDGE_MAX_PAYLOAD} bytes as JSON`)
       // An unserializable payload is refused, not thrown
       const loop: Record<string, unknown> = {}
@@ -128,7 +131,48 @@ describe('plugin panel guest decisions', () => {
 describe('bridgeRefusal counts every call', () => {
   it('refuses past the rate even when the calls before were refused for their method', () => {
     const calls: number[] = []
-    for (let i = 0; i < BRIDGE_MAX_CALLS_PER_SECOND; i++) bridgeRefusal(calls, 'files.read', null, 9000 + i)
+    for (let i = 0; i < BRIDGE_MAX_CALLS_PER_SECOND; i++) bridgeRefusal(calls, 'files.delete', null, 9000 + i)
     expect(bridgeRefusal(calls, 'context', null, 9050)).toBe(`TOO_MANY_CALLS: at most ${BRIDGE_MAX_CALLS_PER_SECOND} a second`)
+  })
+})
+
+// PE-B part 1: a rule per bridge method
+describe('the broker methods', () => {
+  it('lists every broker method', () => {
+    expect(BRIDGE_METHODS).toEqual([
+      'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
+      'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage'
+    ])
+    for (const m of BRIDGE_METHODS) expect(BRIDGE_RULES[m], m).toBeDefined()
+  })
+  it('files.save allows 10 MiB and context 64 KiB', () => {
+    const big = 'x'.repeat(100 * 1024)
+    expect(bridgeRefusal([], 'context', big, 1)).toBe(`PAYLOAD_TOO_LARGE: at most ${BRIDGE_MAX_PAYLOAD} bytes as JSON`)
+    expect(bridgeRefusal([], 'files.save', big, 1)).toBeNull()
+    expect(bridgeRefusal([], 'net.request', big, 1)).toBeNull()
+    expect(bridgeRefusal([], 'files.save', 'x'.repeat(10 * 1024 * 1024 + 1), 1)).toBe(`PAYLOAD_TOO_LARGE: at most ${10 * 1024 * 1024} bytes as JSON`)
+  })
+  it('bridgeAccessRefusal refuses net.request without the permission, without a gesture, and allows it 4 s after input', () => {
+    const granted = ['panels.register', 'network.request']
+    expect(bridgeAccessRefusal('net.request', { granted: ['panels.register'], hasHost: false, lastInputAt: 1000 }, 2000)).toBe(
+      'NO_PERMISSION: net.request needs network.request'
+    )
+    expect(bridgeAccessRefusal('net.request', { granted, hasHost: false, lastInputAt: 0 }, 10_000)).toBe(
+      'NO_GESTURE: net.request needs a key press or click in the panel within the last 5 seconds'
+    )
+    expect(bridgeAccessRefusal('net.request', { granted, hasHost: false, lastInputAt: 6000 }, 10_000)).toBeNull()
+    expect(bridgeAccessRefusal('net.request', { granted, hasHost: false, lastInputAt: 4999 }, 10_000)).not.toBeNull()
+  })
+  it('asks no gesture of a read, a list or the store, and none of context', () => {
+    const g = { granted: ['files.read', 'network.request'], hasHost: false, lastInputAt: 0 }
+    for (const m of ['context', 'files.read', 'secrets.list', 'net.cancel', 'storage.get', 'storage.set', 'files.onOpen'] as const)
+      expect(bridgeAccessRefusal(m, g, 100_000), m).toBeNull()
+    for (const m of ['files.pick', 'secrets.request', 'secrets.delete'] as const) expect(bridgeAccessRefusal(m, g, 100_000), m).toMatch(/^NO_GESTURE/)
+    expect(bridgeAccessRefusal('files.save', g, 100_000)).toBe('NO_PERMISSION: files.save needs files.write')
+  })
+  it('host.send needs Host code', () => {
+    expect(bridgeAccessRefusal('host.send', { granted: [], hasHost: false, lastInputAt: 0 }, 1)).toBe('NO_HOST_CODE: host.send is for a plugin with Host code')
+    expect(bridgeAccessRefusal('host.send', { granted: [], hasHost: true, lastInputAt: 0 }, 1)).toBeNull()
+    expect(bridgeAccessRefusal('host.onMessage', { granted: [], hasHost: false, lastInputAt: 0 }, 1)).toMatch(/^NO_HOST_CODE/)
   })
 })

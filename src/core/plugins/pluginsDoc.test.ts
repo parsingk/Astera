@@ -489,7 +489,10 @@ describe('docs/plugins.md', () => {
     }
     expect(panels).toContain('every request to the network are refused')
     expect(panels).toContain('inline `<script>`')
-    expect(BRIDGE_METHODS).toEqual(['context'])
+    expect(BRIDGE_METHODS).toEqual([
+      'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
+      'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage'
+    ])
     expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project }`')
     expect(panels).toContain(`at most ${BRIDGE_MAX_CALLS_PER_SECOND} times a second`)
     expect(panels).not.toContain('not shown yet')

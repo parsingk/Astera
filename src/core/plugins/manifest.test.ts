@@ -267,7 +267,7 @@ describe('Plugin API 2', () => {
 
   it('speaks API 1 and 2, and keeps the UI permissions apart from the Host command ones', () => {
     expect([...PLUGIN_API_VERSIONS]).toEqual(['1', '2'])
-    expect([...PLUGIN_UI_PERMISSIONS]).toEqual(['commands.register', 'panels.register', 'workspace.read', 'themes.register'])
+    expect([...PLUGIN_UI_PERMISSIONS]).toEqual(['commands.register', 'panels.register', 'workspace.read', 'themes.register', 'network.request', 'files.read', 'files.write'])
     for (const p of PLUGIN_UI_PERMISSIONS) expect((PLUGIN_PERMISSIONS as readonly string[]).includes(p)).toBe(false)
   })
 
@@ -383,7 +383,7 @@ describe('Plugin API 2: final review fixes', () => {
   // I2: a restricted UI plugin asks for the UI permissions only
   it('refuses a Host command permission on a plugin with no host entry', () => {
     expect(problemsOf(v2({ permissions: ['jobs.run'] }))).toContain(
-      'astera.permissions: jobs.run needs astera.entry; a plugin with no host entry asks only for commands.register, panels.register, workspace.read, themes.register'
+      'astera.permissions: jobs.run needs astera.entry; a plugin with no host entry asks only for commands.register, panels.register, workspace.read, themes.register, network.request, files.read, files.write'
     )
   })
 
@@ -537,5 +537,78 @@ describe('Plugin API 2: sidebar, status bar and themes', () => {
   it('has a notice for a declarative plugin that says it runs no code and shows no page', () => {
     expect(PLUGIN_DECLARATIVE_NOTICE).not.toContain(PLUGIN_TRUST_WARNING)
     expect(PLUGIN_DECLARATIVE_NOTICE).toMatch(/theme/i)
+  })
+})
+
+// PE-B part 1: the panel broker's permissions and manifest fields
+describe('Plugin API 2: the panel broker', () => {
+  const v2 = (astera: Record<string, unknown> = {}): Record<string, unknown> => ({
+    name: 'http-client',
+    version: '0.1.0',
+    astera: { apiVersion: '2', ui: 'ui/index.html', permissions: ['panels.register', 'network.request', 'files.read', 'files.write'], ...astera }
+  })
+  it('knows the three broker permissions as UI permissions', () => {
+    for (const p of ['network.request', 'files.read', 'files.write']) expect(PLUGIN_UI_PERMISSIONS as readonly string[]).toContain(p)
+  })
+  it('reads astera.network.origins', () => {
+    const m = manifestOf(v2({ network: { origins: [{ origin: 'https://API.example.com:443', access: 'send' }, { origin: 'http://localhost:3000', access: 'read' }] } }))
+    expect(m.network).toEqual({ origins: [{ origin: 'https://api.example.com', access: 'send' }, { origin: 'http://localhost:3000', access: 'read' }] })
+  })
+  it('leaves network out when none is declared', () => {
+    expect(manifestOf(v2()).network).toBeUndefined()
+  })
+  it('refuses more than 20 origins', () => {
+    const origins = Array.from({ length: 21 }, (_, i) => ({ origin: `https://a${i}.example.com`, access: 'read' }))
+    expect(problemsOf(v2({ network: { origins } }))).toContain('astera.network.origins lists 21; at most 20')
+  })
+  it('refuses an origin with a path or a wildcard', () => {
+    expect(problemsOf(v2({ network: { origins: [{ origin: 'https://api.example.com/v1', access: 'read' }] } }))).toContain(
+      'astera.network.origins: https://api.example.com/v1 is not an origin (https:// or http://, a host and an optional port, no path)'
+    )
+    expect(problemsOf(v2({ network: { origins: [{ origin: 'https://*.example.com', access: 'read' }] } })).join('\n')).toContain('https://*.example.com is not an origin')
+  })
+  it('refuses an access other than read or send', () => {
+    expect(problemsOf(v2({ network: { origins: [{ origin: 'https://api.example.com', access: 'write' }] } }))).toContain(
+      'astera.network.origins: https://api.example.com needs access read or send'
+    )
+  })
+  it('refuses an origin named twice', () => {
+    expect(problemsOf(v2({ network: { origins: [{ origin: 'https://a.com', access: 'read' }, { origin: 'https://a.com/', access: 'send' }] } }))).toContain(
+      'astera.network.origins names https://a.com twice'
+    )
+  })
+  it('astera.network.origins needs the network.request permission', () => {
+    expect(problemsOf(v2({ permissions: ['panels.register'], network: { origins: [{ origin: 'https://a.com', access: 'read' }] } }))).toContain(
+      'astera.network.origins needs the network.request permission'
+    )
+  })
+  it("reads a panel's fileTypes, lower case, without a dot", () => {
+    const m = manifestOf(v2({ contributes: { panels: [{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 'mermaid', 'md'] }] } }))
+    expect(m.contributes.panels).toEqual([{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 'mermaid', 'md'] }])
+  })
+  it('refuses a fileType with a dot or upper case, and more than 20', () => {
+    expect(problemsOf(v2({ contributes: { panels: [{ id: 'editor', title: 'M', fileTypes: ['.mmd'] }] } }))).toContain(
+      'astera.contributes.panels: editor’s fileTypes: .mmd is not an extension (lower-case letters, digits, + _ -, no dot, at most 16)'
+    )
+    expect(problemsOf(v2({ contributes: { panels: [{ id: 'editor', title: 'M', fileTypes: ['MD'] }] } })).join('\n')).toContain('MD is not an extension')
+    expect(problemsOf(v2({ contributes: { panels: [{ id: 'editor', title: 'M', fileTypes: Array.from({ length: 21 }, (_, i) => `x${i}`) }] } }))).toContain(
+      'astera.contributes.panels: editor’s fileTypes lists 21; at most 20'
+    )
+  })
+  it("a panel's fileTypes needs files.read", () => {
+    expect(problemsOf(v2({ permissions: ['panels.register'], contributes: { panels: [{ id: 'editor', title: 'M', fileTypes: ['mmd'] }] } }))).toContain(
+      'a panel’s fileTypes needs the files.read permission'
+    )
+  })
+  it('network.request needs astera.ui', () => {
+    expect(problemsOf({ name: 'x', version: '1.0.0', astera: { apiVersion: '2', entry: 'main.js', permissions: ['network.request'] } })).toContain(
+      'astera.permissions: network.request needs astera.ui'
+    )
+  })
+  it('an API 1 manifest with network.request reads as before', () => {
+    expect(problemsOf(valid({ permissions: ['network.request'] }))).toContain('astera.permissions: network.request needs Plugin API 2')
+  })
+  it('an API 1 manifest keeps no network field', () => {
+    expect(problemsOf(valid({ network: { origins: [] } }))).toContain('astera.network needs Plugin API 2')
   })
 })
