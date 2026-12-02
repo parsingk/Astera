@@ -365,7 +365,8 @@ repairs against `maxAttempts`, and `failureSummary` and `lastFailure` say what f
 work is done stays Astera's call.
 
 A Task's `detail.checks` are its last round, each a check's `status` (`passed`, `failed`, `timed-out`, `not-run`, or
-`error` for a plugin's check that could not be made) with its `exitCode` and output. A plugin's check, `configId`
+`error` for a plugin's check that could not be made, or, with `unknown: true`, that could not tell whether the work
+passes) with its `exitCode` and output. A plugin's check, `configId`
 `plugin:<id>`, carries its `summary`, its findings as `diagnostics` (`file?`, `line?`, `message`, `severity?`; the first
 20, and none for a passed check), `diagnosticsTotal` when the plugin gave more, and a link as `externalUrl`; one a person
 let the round go on without is `not-run` with `skipped: true`.

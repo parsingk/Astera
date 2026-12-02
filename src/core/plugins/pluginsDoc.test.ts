@@ -40,8 +40,8 @@ import {
   SOURCE_TITLE_MAX,
   SOURCE_URL_MAX
 } from '../sources/answers'
-import { CHECK_DIAGNOSTICS_MAX, CHECK_FILE_MAX, CHECK_MESSAGE_MAX, CHECK_SUMMARY_MAX, REPAIR_DIAGNOSTICS } from '../orchestration/pluginChecks'
-import { CHECK_TIMEOUT_MS } from '../orchestration/types'
+import { CHECK_DIAGNOSTICS_MAX, CHECK_FILE_MAX, CHECK_MESSAGE_MAX, CHECK_RETRY_AFTER_MAX_S, CHECK_RETRY_AFTER_MIN_S, CHECK_STATE_MAX, CHECK_SUMMARY_MAX, REPAIR_DIAGNOSTICS } from '../orchestration/pluginChecks'
+import { CHECK_PENDING_FIRST_WAIT_MS, CHECK_PENDING_MAX_WAIT_MS, CHECK_TIMEOUT_MS } from '../orchestration/types'
 import { CHECK_UNAVAILABLE_OPTIONS } from '../orchestration/state'
 import { HUMAN_DIAGNOSTICS } from '../orchestration/cliHuman'
 import { bundleLauncher } from '../../pluginHost/testkit'
@@ -265,6 +265,10 @@ describe('docs/plugins.md', () => {
     expect(readme).toContain('npm install @astera-app/plugin-sdk\n')
     expect(readme).toContain('docs/plugins.md#typescript-and-bundling')
     expect(readme).not.toMatch(/not published/i)
+    // PE-B part 2: the panel entry on its npm page, and 0.3.0 in its CHANGELOG
+    expect(readme).toContain('/// <reference types="@astera-app/plugin-sdk/panel" />')
+    const changelog = section(read('packages/plugin-sdk/CHANGELOG.md'), '## 0.3.0')
+    for (const f of ['`PLUGIN_API_VERSION`', '`@astera-app/plugin-sdk/panel`', '`pending`', '`unknown`', '`revision`', '`ctx.panels`', '`onPanelMessage`']) expect(changelog, f).toContain(f)
   })
 
   // Every capability runs since plugin Phase 5: Not yet names a capability exactly when this Astera does not run it
@@ -388,7 +392,7 @@ describe('docs/plugins.md', () => {
       expect(cc, f).toContain(f)
     for (const o of CHECK_UNAVAILABLE_OPTIONS) expect(cc, o).toContain(`\`${o}\``)
     // 5d final review M5: the answer's shape names the count a check may give
-    expect(cc).toContain('`{ status, summary?, diagnostics?, diagnosticsTotal?, externalUrl? }`')
+    expect(cc).toContain('`{ status, summary?, diagnostics?, diagnosticsTotal?, externalUrl?, revision?, retryAfterSeconds?, state? }`')
     for (const n of [CHECK_SUMMARY_MAX, CHECK_DIAGNOSTICS_MAX, CHECK_MESSAGE_MAX, CHECK_FILE_MAX, SOURCE_URL_MAX, REPAIR_DIAGNOSTICS])
       expect(cc, String(n)).toContain(n.toLocaleString('en-US'))
     expect(cc).toContain(`${CHECK_TIMEOUT_MS / 60_000} minutes`)
@@ -404,6 +408,16 @@ describe('docs/plugins.md', () => {
     expect(prose(section(guide, '## The manifest'))).toContain('[Completion check plugins](#completion-check-plugins)')
     expect(prose(section(guide, '## The manifest'))).toContain('a `runCheck` for a completion check')
     expect(guide.split('\n## ')[0]).toContain('(#completion-check-plugins)')
+    // PE-B part 2: pending, unknown and the revision a result is about, in the Host's own numbers
+    for (const f of ['`pending`', '`unknown`', '`revision`', '`retryAfterSeconds`', '`state`', '`previous`', '`workspace.head`']) expect(cc, f).toContain(f)
+    expect(cc).toContain(`${CHECK_RETRY_AFTER_MIN_S} to ${CHECK_RETRY_AFTER_MAX_S} seconds`)
+    expect(cc).toContain(`${CHECK_STATE_MAX.toLocaleString('en-US')} characters`)
+    expect(cc).toContain(`${CHECK_PENDING_FIRST_WAIT_MS / 1000} seconds`)
+    expect(cc).toContain(`${CHECK_PENDING_MAX_WAIT_MS / 1000}`)
+    expect(cc).toContain('one budget for every ask of a check in a round')
+    expect(cc).toContain('changes that are in no commit')
+    expect(cc).toContain('anywhere in the working tree')
+    expect(cc).toContain('"still pending after 30 minutes')
     // The other guides: the id a Task names, the fields a result carries, the question's answers
     const cli = prose(read('docs/cli.md'))
     for (const f of ['`plugin:<id>`', '`skip-check`', '`diagnostics`', '`externalUrl`', '`skipped: true`', 'could not run']) expect(cli, f).toContain(f)
@@ -420,6 +434,9 @@ describe('docs/plugins.md', () => {
     expect(mcp).toContain("A plugin's check (`plugin:<pluginId>`) has no output: its findings are in `get_completion`.")
     // 5b final review M14: the guide's count of findings under a row is the renderer's
     expect(cli).toContain(`first ${HUMAN_DIAGNOSTICS} findings`)
+    // PE-B part 2: what unknown means, wherever a guide or a usage string says what a plugin check's error means
+    for (const [name, doc] of [['cli', cli], ['sdk', sdk], ['mcp', mcp], ['cliUsage', read('src/core/orchestration/cliUsage.ts')], ['mcp tools', read('src/cli/mcp/tools.ts')]] as const)
+      expect(doc, name).toContain('unknown: true')
   })
 
   // The design's note on N2: a session event carries its title and folder, so the grant says so
@@ -499,6 +516,9 @@ describe('docs/plugins.md', () => {
     for (const m of BRIDGE_METHODS.filter((x) => x !== 'context')) expect(panels, m).toContain(`\`${m}(`)
     for (const p of ['network.request', 'files.read', 'files.write', 'astera.network.origins', 'fileTypes']) expect(panels, p).toContain(`\`${p}\``)
     expect(panels).not.toContain('not shown yet')
+    // PE-B part 2: the types of the panel bridge, and the shape the three secret calls answer
+    expect(panels).toContain('`@astera-app/plugin-sdk/panel`')
+    expect(panels).toContain('`secrets.list()` answers `{ secrets }`')
     expect(guide).toContain('](../examples/plugins/hello-panel)')
     expect(read('examples/plugins/hello-panel/README.md')).toContain('docs/plugins.md#plugin-api-2)')
   })

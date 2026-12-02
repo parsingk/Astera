@@ -426,10 +426,13 @@ export default defineCompletionCheckProvider({
 asked with:
 
 - `jobId`, `runId`, `taskId`, `projectId` when the Job has a project, and `task.title`;
-- `workspace.root`, the folder the Task's checks run in (its worktree, or the project folder), and `workspace.base`
-  and `workspace.head`, the commit the Task's work started from and the one its last attempt reached, when Astera
-  recorded them. A check configured per project reads the project's own files under `root`; the plugin's settings are
-  the rest of its configuration.
+- `workspace.root`, the folder the Task's checks run in (its worktree, or the project folder), and `workspace.base`,
+  the commit the Task's work started from, when Astera recorded it. A check configured per project reads the project's
+  own files under `root`; the plugin's settings are the rest of its configuration.
+- `workspace.head`, the folder's commit when Astera asked, read again at each ask, and absent when it could not be read
+  (not a repository, git failed). A check that looks up a result computed elsewhere asks for this commit.
+- `previous`, on an ask that follows a `pending` answer: `{ pending, since, state? }`, how many times the check
+  answered pending in this round, when Astera first asked it, and the `state` it last gave.
 
 **A check plugin runs outside any sandbox, for every Task.** It is trusted code running as you
 ([Plugins are trusted code](#plugins-are-trusted-code)). A Task whose workers ran in their CLI's sandbox has its run
@@ -437,8 +440,10 @@ configuration checks run in that sandbox too ([docs/cli.md](cli.md), agent profi
 plugin there. A plugin that runs a linter, a test or a build in `workspace.root` runs files a sandboxed worker may have
 written, as you. Write such a plugin to read the folder, or to run what it runs in a sandbox of its own.
 
-It answers `{ status, summary?, diagnostics?, diagnosticsTotal?, externalUrl? }`. `status` is `passed`, `failed` (the code's fault) or
-`error` (the check could not be made: a service down, a missing token). A diagnostic is a finding,
+It answers `{ status, summary?, diagnostics?, diagnosticsTotal?, externalUrl?, revision?, retryAfterSeconds?, state? }`.
+`status` is `passed`, `failed` (the code's fault), `error` (the check could not be made: a service down, a missing
+token), `pending` (the result is not ready yet) or `unknown` (the check ran but cannot tell whether this work passes).
+A diagnostic is a finding,
 `{ file?, line?, message, severity? }`, `severity` `error` or `warning`. A plugin that names `completion-check` and has
 no `runCheck` does not start, and its log says why.
 
@@ -452,11 +457,31 @@ integer is dropped, and so is a `severity` that is not one of the two. An `exter
 of the wrong shape counts as `error`, saying why ("the plugin answered with something that is not a check result:
 status must be passed, failed, error, pending or unknown").
 
-**Each call has 30 minutes**, as a run configuration's check has. A `runCheck` that throws or rejects counts as `error`
-with its message ("runCheck threw: git is not installed"), so throw the sentence a person should read. A call past 30
-minutes (its `ctx.signal` then aborts: pass it to the build or the request you start), a plugin that is not running (disabled, failed, or waiting to restart) and a plugin that crashes mid call
-count as `error` too, each saying so. A plugin that is starting is waited for, up to a minute. The same check of the
-same Task, asked twice at once (by the app and the Host both, say), is asked of the plugin once.
+**A check has 30 minutes**, as a run configuration's check has: one budget for every ask of a check in a round, whether
+it spends them in one call or in several `pending` answers. A `runCheck` that throws or rejects counts as `error` with
+its message ("runCheck threw: git is not installed"), so throw the sentence a person should read. A call past what is
+left of the 30 minutes (its `ctx.signal` then aborts: pass it to the build or the request you start), a plugin that is
+not running (disabled, failed, or waiting to restart) and a plugin that crashes mid call count as `error` too, each
+saying so. A plugin that is starting is waited for, up to a minute. The same check of the same Task, asked twice at
+once (by the app and the Host both, say), is asked of the plugin once.
+
+**A result computed elsewhere names its commit.** A check that reads a SonarQube analysis, a CI run or a test report
+sends `revision`, the commit that result is about (7 to 64 hex digits, `workspace.head` or a prefix of it); anything
+else there makes the answer the wrong shape. Astera compares a `passed` or `failed` naming a `revision` with the
+folder: one for another commit than `workspace.head`, or for that commit while the folder holds changes that are in no
+commit (a tracked change or an untracked file that is not ignored, anywhere in the working tree, so a Task folder inside
+a larger repository counts the whole tree), counts as `unknown`, with Astera's reason ahead of the plugin's summary
+("the result is for abc1234, and this Task's work is at def5678 (the plugin said: passed)"). A result for other code
+never lets a Task pass. A check of the folder as it is, like the one above, sends no `revision`, and its answer stands
+as it is.
+
+**A result that is not ready yet is asked again.** A `pending` answer is no result: Astera waits and asks the same check
+again, with `previous`. It waits `retryAfterSeconds` when the answer gives it, kept within 5 to 120 seconds, else 10
+seconds, then twice as long each time, up to 60. A `state` of at most 2,000 characters (a longer one makes the answer
+the wrong shape) comes back as `previous.state` and is never shown to anyone. Still pending once the 30 minutes are
+spent, the check counts as `unknown` ("still pending after 30 minutes (the plugin said: ...)"). The Task shows as
+checking meanwhile, and keeps its folder. A Task stopped meanwhile asks nothing more, and an Astera that restarts
+meanwhile starts the round over, asking with no `previous`.
 
 **A failed check goes to the repair loop.** In a Job with `--convergence`, the Task's repair request names the check
 and gives its summary, its first 20 findings as `file:line message`, and its link, as it gives a run configuration's
@@ -468,7 +493,9 @@ fault: no repair is sent and none is spent. The Task waits on a question of kind
 not be made: <plugin>: <reason>", whose answers are its `options`: `retry` runs the Task's checks again, `skip-check`
 lets this round go on without the check (the result keeps `skipped: true`, and the checks after it run), and
 `mark-failed` fails the Task. The app, `astera questions answer` and MCP's `answer_question` answer it; any other
-answer is refused.
+answer is refused. A check that could not tell (`unknown`, from the plugin or from Astera) asks the same question at
+once, in its own words, "The check could not tell whether this work passes: <plugin>: <reason>", and its result keeps
+`status: 'error'` with `unknown: true`. It is not asked again on its own.
 
 **A missing plugin is refused before a Run starts.** `tasks add`, `jobs run` and `run-start` refuse a check list that
 names a plugin that is not installed, does not offer completion checks, or is disabled, with
@@ -859,6 +886,12 @@ what the call says, and checks each call: the permission the person granted, and
 or click in that panel within the last 5 seconds. A refused call rejects with an error whose message starts with a
 code, such as `NO_GESTURE: ...` or `NOT_GRANTED: ...`, and is recorded in the audit.
 
+The plugin SDK types `window.astera` for a panel's page from `@astera-app/plugin-sdk/panel`: add
+`/// <reference types="@astera-app/plugin-sdk/panel" />` to the page's code (with `moduleResolution` `NodeNext` or
+`bundler`), and every method below has its arguments and answer typed. The same entry gives `PANEL_METHODS` and
+`PANEL_ERROR_CODES`, every code a call can be refused with. `secrets.list()`, `secrets.request()` and
+`secrets.delete()` each answer `{ secrets }`.
+
 Three permissions open it, each needing `astera.ui`: `network.request` (requests to the addresses the person allows,
 and the secrets entered for them), `files.read` (files the person picks or opens in the panel) and `files.write` (saving
 those, and new files the person names). The manifest may add:
@@ -874,7 +907,7 @@ those, and new files the person names). The manifest may add:
 |---|---|---|
 | `net.request({ method, url, headers?, body?, timeoutMs?, id? })` answers `{ status, headers, body, bodyEncoding, ms, truncated?, redirectedTo? }` | `network.request` | yes |
 | `net.cancel(id)` | `network.request` | no |
-| `secrets.list()` answers each secret's name and origins | `network.request` | no |
+| `secrets.list()` answers `{ secrets }`, each secret's name and origins | `network.request` | no |
 | `secrets.request(name, label, { origins })` | `network.request` | yes |
 | `secrets.delete(name)` | `network.request` | yes |
 | `files.pick({ extensions? })` answers `{ handle, name }` or null | `files.read` | yes |

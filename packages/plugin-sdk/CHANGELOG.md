@@ -3,6 +3,26 @@
 `@astera-app/plugin-sdk` is versioned apart from the Astera app. [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md)
 is the guide.
 
+## 0.3.0
+
+- `PLUGIN_API_VERSION` is `'2'`: Plugin API 2, panels and the other contributions of `astera.contributes`. A plugin
+  written for API 1 is typed the same.
+- `ctx.panels`, whose `post(message, { panel? })` sends a message to the plugin's open panels, and `onPanelMessage`,
+  called as `onPanelMessage(message, { panel }, ctx)`, which answers what a panel sends with `window.astera.host.send`.
+- `@astera-app/plugin-sdk/panel`, a second entry point for a panel's page: `AsteraPanelBridge`, the type of
+  `window.astera` (declared on `Window` once the page references the entry), with each method's arguments and answer;
+  `PANEL_METHODS`; and `PANEL_ERROR_CODES` with `PanelErrorCode`, every code a call can be refused with. A refused call
+  rejects with `CODE: sentence`. `secrets.list()` answers `{ secrets }`, as `secrets.request()` and
+  `secrets.delete()` do.
+- Completion checks can answer `pending` (not ready yet: Astera asks again, with `previous`, within 30 minutes from
+  its first ask; `retryAfterSeconds` says when, `state` is handed back) and `unknown` (the check ran but cannot tell
+  whether this work passes: a person chooses). A result computed elsewhere names its commit as `revision`; a `passed`
+  or `failed` for another commit than `workspace.head`, or for a folder holding changes in no commit, counts as
+  `unknown`. `workspace.head` is now the folder's commit when Astera asked, read at each ask.
+
+All of it needs the Astera release that ships the panel broker and these completion checks. An older Astera answers no
+panel broker call and reads `pending`, `unknown` and `revision` as an answer of the wrong shape.
+
 ## 0.2.0
 
 - `onEvent` on a plugin: the `event` capability, which hands the plugin each of Astera's events in order, from where

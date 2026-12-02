@@ -386,7 +386,10 @@ on a question of kind `check-unavailable`, and `runs wait` ends with 8. Its `opt
 `retry` runs the task's checks again, `skip-check` lets this round go on without that check, which the
 task's record keeps as skipped, and `mark-failed` fails the task, as in
 `astera questions answer --id <questionId> --answer retry`. Any other answer is a 2. When the check that
-could not be made is GitHub CI, `skip-check` is not offered: a round never passes with CI unproven.
+could not be made is GitHub CI, `skip-check` is not offered: a round never passes with CI unproven. A
+check that ran but could not tell whether the work passes (its result was for another commit or for
+changes in no commit, or it was still pending after 30 minutes) asks the same question at once, and its
+result keeps `status: "error"` with `unknown: true`.
 
 **A GitHub lifecycle round asks with questions of its own.** Where the Host must stop a round it carries
 to GitHub, the task waits on a question whose `kind` says why: `github-no-ci` (no CI appeared on the pushed
@@ -2152,7 +2155,7 @@ made, each with its `id`, `title` and `status`, and two parts:
 
 Both parts carry `status`: `not-required`, `pending` (asked for, and no answer yet, or the last review
 ended without a verdict), `running`, `passed` or `failed`. A check a person skipped counts as passed. A
-plugin check that could not be made leaves validation `pending` while the task waits on its question, and
+plugin check that could not be made, or could not tell (`unknown: true`), leaves validation `pending` while the task waits on its question, and
 `failed` once it does not (a person answered `mark-failed`, say). `failureSummary` says in one line what
 failed, validation first: the failing checks with their exit codes and the last line of their output, a
 plugin check's summary or why it could not run, then the blocking findings or the reviewer's reason. It
@@ -2161,7 +2164,8 @@ is `null` when nothing failed.
 their reason. An unknown run is a 4, a Job id included, with `astera runs list` as its step.
 `--human` prints one line per task and the failure summary under a task that has one. Under it go a
 failed plugin check's first 5 findings as `file:line message`, its link, a plugin check that could not
-run as `<name> could not run: <reason>`, and one a person skipped.
+run as `<name> could not run: <reason>`, one that could not tell as `<name> could not tell: <reason>`, and one a
+person skipped.
 
 ```json
 {"ok":true,"data":{"runId":"run_9f8e","jobId":"job_4f2a","tasks":[{"id":"tsk_1","title":"Fix the build","status":"failed",

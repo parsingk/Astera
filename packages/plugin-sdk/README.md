@@ -25,7 +25,7 @@ export default definePlugin({
 ```
 
 A plugin is a folder with a `package.json` whose `astera` field names its entry file, the Plugin API it is written for
-(`"1"`) and the permissions it asks for. `ctx.astera` is a client from `@astera-app/client`, answered within the
+(`"1"`, or `"2"` for panels and the other contributions) and the permissions it asks for. `ctx.astera` is a client from `@astera-app/client`, answered within the
 permissions the person granted. A plugin that names the `event` capability gets each of Astera's events, in order, in
 its `onEvent` ([event plugins](https://github.com/parsingk/Astera/blob/main/docs/plugins.md#event-plugins)), and one
 that names the `notification` capability gets each notification, worded for a person, in its `send`
@@ -37,6 +37,16 @@ from, in its `listItems`, `getItem` and `buildJobContext`
 passes, in its `runCheck`
 ([completion check plugins](https://github.com/parsingk/Astera/blob/main/docs/plugins.md#completion-check-plugins)),
 which `defineCompletionCheckProvider` types.
+
+A panel's page, which runs in Astera apart from the plugin's Host code, reaches the network, files, secrets, a lasting
+store and its Host code only through `window.astera`
+([the panel broker](https://github.com/parsingk/Astera/blob/main/docs/plugins.md#the-panel-broker)). Its types come
+from this package's second entry point; add this line to the page's code (with `moduleResolution` `NodeNext` or
+`bundler`):
+
+```ts
+/// <reference types="@astera-app/plugin-sdk/panel" />
+```
 
 Plugins run trusted code on the person's machine: a plugin can do anything they can, and its permissions limit only
 what it asks Astera for.
