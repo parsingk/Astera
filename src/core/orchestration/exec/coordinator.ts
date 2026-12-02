@@ -263,7 +263,7 @@ function repairSection(a: RepairSection): string {
     if (c.status === 'not-run') lines.push(`- Check "${c.name}" — not run (stopped at the first failure).`)
     else if (c.summary !== undefined) {
       // A plugin check (plugin Phase 5 C10): its words, its first findings as file:line message, its link
-      lines.push(`- Check "${c.name}" — ${c.status === 'error' ? 'could not be made' : 'failed'}: ${seen(c.summary)}`)
+      lines.push(`- Check "${c.name}" — ${c.status === 'error' ? (c.unknown ? 'could not tell' : 'could not be made') : 'failed'}: ${seen(c.summary)}`)
       const found = c.diagnostics ?? []
       const shown = found.slice(0, REPAIR_DIAGNOSTICS)
       if (shown.length > 0) {

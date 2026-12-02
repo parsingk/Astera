@@ -531,3 +531,11 @@ describe('the review line names who reviewed', () => {
     expect(reportMarkdown(r, 'en', { audience: 'app' })).toContain('@octocat F:\\secret\\bin\\agent.exe')
   })
 })
+
+// PE-B part 2: a check that could not tell is not one that could not run
+describe('checkLine: a check that could not tell', () => {
+  it('says it could not tell whether the work passes', () => {
+    expect(checkLine({ name: 'sonar', final: 'error', failedRounds: 0, unknown: true }, 'en')).toBe('Check sonar could not tell whether the work passes.')
+    expect(checkLine({ name: 'd', final: 'error', failedRounds: 0 }, 'en')).toBe('Check d could not run.')
+  })
+})

@@ -199,7 +199,8 @@ export function checkLine(c: RunReportCheck, lang: Lang): string {
   if (c.skipped) notes.push(t(lang, 'runReport.check.skipped'))
   if (c.unstable) notes.push(t(lang, 'runReport.check.unstable'))
   if (c.outsideSandbox) notes.push(t(lang, 'runReport.check.outsideSandbox'))
-  const base = t(lang, key(`runReport.check.final.${c.final}`), { name: oneLine(c.name) })
+  // One that ran but could not tell (PE-B part 2) is not one that could not run
+  const base = t(lang, key(c.final === 'error' && c.unknown ? 'runReport.check.final.unknown' : `runReport.check.final.${c.final}`), { name: oneLine(c.name) })
   return `${base}${notes.length > 0 ? ` (${notes.join(SEP[lang])})` : ''}${DOT[lang]}`
 }
 

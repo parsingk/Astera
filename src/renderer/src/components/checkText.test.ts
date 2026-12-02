@@ -118,3 +118,21 @@ describe('nodeMetaText: an external reviewer', () => {
     expect(nodeMetaText({ kind: 'external-reviewer', name: 'a'.repeat(25) }, t)).toBe('a'.repeat(20) + '…')
   })
 })
+
+// PE-B part 2: a check that ran but could not tell is called that, wherever a check that could not be made is named
+describe('a check that could not tell', () => {
+  it('is said as such on its chip and on the failed and stopped lines, and drops its name from a repair’s', () => {
+    expect(checkVerdict({ status: 'error', unknown: true }, t)).toBe('jobs.convergence.check.unknown')
+    expect(GLYPH.error).toBe('!')
+    expect(nodeMetaText({ kind: 'failed', name: 'Sonar', unavailable: true, unknown: true }, t)).toBe('jobs.convergence.node.unknown {"name":"Sonar"}')
+    expect(nodeMetaText({ kind: 'stopped', failed: 'Sonar', unavailable: true, unknown: true }, t)).toBe('jobs.convergence.node.stoppedUnknown {"failed":"Sonar"}')
+    expect(nodeMetaText({ kind: 'repairing', repairs: 1, max: 3, failed: 'Sonar', unavailable: true, unknown: true }, t)).toBe(
+      'jobs.convergence.node.repairingNoCheck {"repairs":1,"max":3}'
+    )
+  })
+
+  it('has its words in all four languages', () => {
+    for (const key of ['jobs.convergence.check.unknown', 'jobs.convergence.node.unknown', 'jobs.convergence.node.stoppedUnknown', 'jobs.checks.gate.unknown', 'runReport.check.final.unknown'])
+      for (const lang of LANGS) expect((CATALOGS[lang].messages as Record<string, string>)[key], `${lang} ${key}`).toBeTruthy()
+  })
+})

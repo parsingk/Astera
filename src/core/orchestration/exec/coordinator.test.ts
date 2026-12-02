@@ -1527,3 +1527,13 @@ describe('buildReviewSpecFile, report: inline', () => {
     expect(inline()).not.toContain('## The diff')
   })
 })
+
+// PE-B part 2: a check that could not tell is named so in what the coordinator reads
+describe('buildSpecFile — a check that could not tell (PE-B part 2)', () => {
+  it('says it could not tell, not that it could not be made', () => {
+    const checks: CheckResult[] = [{ configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'the result is for abc1234' }]
+    const spec = buildSpecFile({ title: 'T', spec: 'do', taskId: 'tsk_1', dispatchId: 'dsp_2', repair: { reason: 'check-failure', repair: 1, maxFixAttempts: 3, checks } })
+    expect(spec).toContain('- Check "Sonar" — could not tell: the result is for abc1234')
+    expect(spec).not.toContain('could not be made')
+  })
+})

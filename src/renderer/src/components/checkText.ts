@@ -19,8 +19,9 @@ export type GlyphKind = JobCheck['status'] | 'retrying'
 export const GLYPH: Record<GlyphKind, string> = { passed: '✓', failed: '✗', 'timed-out': '✗', 'not-run': '○', error: '!', retrying: '●' }
 
 /** A check's verdict: a command check's failure with its exit code, a plugin's without one (it has none), one that
- *  could not be made, and one a person let the round go on without. */
-export function checkVerdict(c: { status: JobCheck['status']; exitCode?: number; skipped?: true }, t: Translate): string {
+ *  could not be made, one that could not tell whether the work passes (PE-B part 2), and one a person let the round go
+ *  on without. */
+export function checkVerdict(c: { status: JobCheck['status']; exitCode?: number; skipped?: true; unknown?: true }, t: Translate): string {
   switch (c.status) {
     case 'passed':
       return t('jobs.convergence.check.passed')
@@ -29,7 +30,7 @@ export function checkVerdict(c: { status: JobCheck['status']; exitCode?: number;
     case 'timed-out':
       return t('jobs.convergence.check.timedOut')
     case 'error':
-      return t('jobs.convergence.check.error')
+      return c.unknown ? t('jobs.convergence.check.unknown') : t('jobs.convergence.check.error')
     case 'not-run':
       return c.skipped ? t('jobs.convergence.check.skipped') : t('jobs.convergence.check.notRun')
     default:
@@ -87,9 +88,11 @@ export function nodeMetaText(m: NodeMeta, t: Translate): string | undefined {
     case 'stopped':
       return m.failed === null
         ? t('jobs.convergence.node.stopped')
-        : m.unavailable
-          ? t('jobs.convergence.node.stoppedUnavailable', { failed: m.failed })
-          : t('jobs.convergence.node.stoppedWithCheck', { failed: m.failed })
+        : m.unknown
+          ? t('jobs.convergence.node.stoppedUnknown', { failed: m.failed })
+          : m.unavailable
+            ? t('jobs.convergence.node.stoppedUnavailable', { failed: m.failed })
+            : t('jobs.convergence.node.stoppedWithCheck', { failed: m.failed })
     case 'repairing':
       // A repair is never for a check that could not be made (C9): that one is not named as failing
       return m.failed === null || m.unavailable
@@ -102,7 +105,7 @@ export function nodeMetaText(m: NodeMeta, t: Translate): string | undefined {
     case 'ci-waiting':
       return m.pr !== undefined ? t('jobs.convergence.node.ciWaiting', { pr: m.pr }) : t('jobs.convergence.node.ciWaitingNoPr')
     case 'failed':
-      return t(m.unavailable ? 'jobs.convergence.node.unavailable' : 'jobs.convergence.node.failed', { name: m.name })
+      return t(m.unknown ? 'jobs.convergence.node.unknown' : m.unavailable ? 'jobs.convergence.node.unavailable' : 'jobs.convergence.node.failed', { name: m.name })
     case 'provider':
       return m.provider
     case 'external-reviewer':

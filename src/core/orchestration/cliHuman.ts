@@ -191,7 +191,7 @@ function pluginCheckLines(validation: unknown): { before: string[]; after: strin
     c.skipped === true
       ? [`  ${str(c.name)}: ${oneLine(c.summary!)}`]
       : c.status === 'error' && v.status !== 'failed'
-        ? [`  ${str(c.name)} could not run: ${oneLine(c.summary!)}`]
+        ? [`  ${str(c.name)} ${c.unknown === true ? 'could not tell' : 'could not run'}: ${oneLine(c.summary!)}`]
         : []
   )
   const after = plugins

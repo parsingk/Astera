@@ -2916,6 +2916,7 @@ export const ko = {
   'jobs.convergence.node.reviewing': '검토 라운드 {round}/{max}',
   'jobs.convergence.node.failed': '{name} 실패',
   'jobs.convergence.node.unavailable': '{name} 검사 불가',
+  'jobs.convergence.node.unknown': '{name} 판단 불가',
   // 사이드바 도는 줄·Gate 줄의 칩(JobsView, convergenceChipOf)
   'jobs.convergence.chip.repairing': '수정 {repairs}/{max}',
   'jobs.convergence.chip.reviewing': '검토 {round}/{max}',
@@ -2925,6 +2926,7 @@ export const ko = {
   'jobs.convergence.node.stopped': '자동 수정 멈춤',
   'jobs.convergence.node.stoppedWithCheck': '자동 수정 멈춤 · {failed} 실패',
   'jobs.convergence.node.stoppedUnavailable': '자동 수정 멈춤 · {failed} 검사 불가',
+  'jobs.convergence.node.stoppedUnknown': '자동 수정 멈춤 · {failed} 판단 불가',
   'jobs.convergence.stop': '자동 수정 중지',
   'jobs.convergence.stopConfirmTitle': '이 Task 의 자동 수정을 멈출까요?',
   // 두 가지를 말한다. 되돌릴 수 없다는 것(서버에 --convergence on 이 없다)과, 지금 도는
@@ -2938,6 +2940,7 @@ export const ko = {
   'jobs.convergence.check.notRun': '돌지 않음',
   'jobs.convergence.check.failedNoCode': '실패',
   'jobs.convergence.check.error': '검사할 수 없었음',
+  'jobs.convergence.check.unknown': '판단하지 못함',
   'jobs.convergence.check.skipped': '사람이 건너뜀',
   'jobs.convergence.check.retrying': '다시 도는 중',
   'jobs.convergence.check.unstable': '라운드 사이에 판정이 흔들림',
@@ -3571,6 +3574,7 @@ export const ko = {
   'runReport.check.final.timed-out': '검사 {name} 시간 초과',
   'runReport.check.final.not-run': '검사 {name} 실행되지 않음',
   'runReport.check.final.error': '검사 {name} 실행하지 못함',
+  'runReport.check.final.unknown': '검사 {name} 통과 여부를 판단하지 못함',
   'runReport.check.failedRounds': '실패한 라운드 {count}번',
   'runReport.check.failedRoundsAtLeast': '실패한 라운드 최소 {count}번',
   'runReport.check.skipped': '사람이 건너뜀',

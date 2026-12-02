@@ -63,6 +63,7 @@ const checksOf = (task: Task): RunReportCheck[] => {
       ...(history.length >= HISTORY_MAX ? { atLeast: true as const } : {}),
       ...(last?.unstable ? { unstable: true as const } : {}),
       ...(last?.skipped ? { skipped: true as const } : {}),
+      ...(last?.unknown ? { unknown: true as const } : {}),
       ...(last?.outsideSandbox ? { outsideSandbox: true as const } : {})
     }
   })

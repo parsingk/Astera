@@ -1458,3 +1458,24 @@ describe('plugins grants --revoke-origin that matched nothing', () => {
     expect(humanFor('plugins-grants', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true })?.split('\n')[0]).toBe('no addresses allowed')
   })
 })
+
+// PE-B part 2: a check that could not tell says so under its row while its question waits
+describe('runs checks --human, a check that could not tell', () => {
+  it('says it could not tell, in its own words', () => {
+    const out = humanFor('runs-checks', {
+      runId: 'run_1',
+      tasks: [
+        {
+          id: 't1',
+          title: 'api',
+          status: 'blocked',
+          validation: { status: 'pending', checks: [{ configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'still pending after 30 minutes (the plugin said: queued)' }] },
+          review: { status: 'not-required' },
+          failureSummary: null
+        }
+      ]
+    })
+    expect(out).toContain('  Sonar could not tell: still pending after 30 minutes (the plugin said: queued)')
+    expect(out).not.toContain('could not run')
+  })
+})
