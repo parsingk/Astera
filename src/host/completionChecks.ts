@@ -8,7 +8,7 @@
 // plugins as its sweep re-drives the checks a restart interrupted, and a check asked at once would put a question to a
 // person over Astera's own restart.
 import type { CompletionChecksDeps } from '../core/orchestration/command'
-import { checkAnswerOf, pluginCheckMissing, unavailable, type CompletionCheckInput, type PluginCheckAnswer } from '../core/orchestration/pluginChecks'
+import { checkAnswerOf, pluginCheckMissing, spokenLimit, unavailable, type CompletionCheckInput, type PluginCheckAnswer } from '../core/orchestration/pluginChecks'
 import { CHECK_TIMEOUT_MS } from '../core/orchestration/types'
 import type { PluginManager } from './plugins/manager'
 import { PluginRequestFailed, type PluginRuntime } from './plugins/runtime'
@@ -16,9 +16,6 @@ import { PluginRequestFailed, type PluginRuntime } from './plugins/runtime'
 /** How long a check waits for its plugin to come up: a start, or a restart's backoff, is seconds. */
 export const PLUGIN_START_WAIT_MS = 60_000
 const POLL_MS = 500
-
-/** A limit as a person reads it: minutes when it is whole minutes, else seconds. */
-const spoken = (ms: number): string => (ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000} minutes` : `${ms / 1000} s`)
 
 type View = Record<string, unknown>
 
@@ -74,7 +71,7 @@ export function hostCompletionChecks(d: {
     } catch (e) {
       const reason =
         e instanceof PluginRequestFailed && e.status === 504
-          ? `${plugin} did not answer within ${spoken(timeoutMs)}`
+          ? `${plugin} did not answer within ${spokenLimit(timeoutMs)}`
           : e instanceof Error
             ? e.message
             : String(e)

@@ -533,7 +533,8 @@ export class TaskValidator {
     head.results.push({
       configId,
       name: answer.name,
-      status: answer.status,
+      // Anything but a pass or a failure is one a person chooses for
+      status: answer.status === 'passed' || answer.status === 'failed' ? answer.status : 'error',
       summary: answer.summary,
       ...(answer.diagnostics !== undefined ? { diagnostics: answer.diagnostics } : {}),
       ...(answer.diagnosticsTotal !== undefined ? { diagnosticsTotal: answer.diagnosticsTotal } : {}),

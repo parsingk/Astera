@@ -450,7 +450,7 @@ A `passed` check keeps its summary and link and none of its findings, as a passe
 output. Each `message` is required and cut at 1,000 characters, each `file` at 500, a `line` that is not a positive
 integer is dropped, and so is a `severity` that is not one of the two. An `externalUrl` that is not http or https, or is longer than 2,048 characters, is dropped. An answer
 of the wrong shape counts as `error`, saying why ("the plugin answered with something that is not a check result:
-status must be passed, failed or error").
+status must be passed, failed, error, pending or unknown").
 
 **Each call has 30 minutes**, as a run configuration's check has. A `runCheck` that throws or rejects counts as `error`
 with its message ("runCheck threw: git is not installed"), so throw the sentence a person should read. A call past 30

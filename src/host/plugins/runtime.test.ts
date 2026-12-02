@@ -974,7 +974,7 @@ describe('completion check plugins through the Host (plugin Phase 5)', () => {
       externalUrl: 'https://ci.example/r/1'
     })
     expect(await checks.run('cc-real', input('boom'))).toEqual({ name: 'Debug leftovers', status: 'error', summary: 'runCheck threw: git is not installed' })
-    expect((await checks.run('cc-real', input('odd'))).summary).toBe('the plugin answered with something that is not a check result: status must be passed, failed or error')
+    expect((await checks.run('cc-real', input('odd'))).summary).toBe('the plugin answered with something that is not a check result: status must be passed, failed, error, pending or unknown')
     const long = await checks.run('cc-real', input('long'))
     // 5d: 20 are kept and the rest counted
     expect(long.diagnostics).toHaveLength(20)
