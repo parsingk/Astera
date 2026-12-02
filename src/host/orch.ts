@@ -26,7 +26,7 @@ import { applyPendingReports, readPendingReports, type QueuedReport } from '../c
 import { dispatchesHeldOnlyByReport, pendingReportsDirIn, reportedDispatchIdsOf } from '../core/orchestration/pendingReports'
 import { writeOffDispatch, type OrchState } from '../core/orchestration/state'
 import { runningRunCount } from '../core/orchestration/running'
-import { isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
+import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { coordinatorReleaseOf } from '../core/orchestration/exec/releaseDefer'
 import type { ControllerKind, OrchCall, OrchCaller } from '../core/host/orchProtocol'
@@ -2076,10 +2076,14 @@ export function createHostOrch(a: {
         if (cmd === 'checks-plugin-run') {
           if (from?.role !== 'app') return { status: 403, body: { error: 'checks-plugin-run is the app’s to send' } }
           if (!a.completionChecks) return { status: 501, body: { error: 'this Host runs no completion check plugins' } }
-          const { plugin, input } = args
+          const { plugin, input, timeoutMs } = args
           if (typeof plugin !== 'string' || plugin === '' || typeof input !== 'object' || input === null || Array.isArray(input))
             return { status: 400, body: { error: 'checks-plugin-run needs a plugin and an input' } }
-          return { status: 200, body: await a.completionChecks.run(plugin, input as CompletionCheckInput) }
+          // The limit the check's round has left for this call (PE-B part 2)
+          if (timeoutMs !== undefined && (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > CHECK_TIMEOUT_MS))
+            return { status: 400, body: { error: 'checks-plugin-run’s timeoutMs is a whole number of milliseconds from 1,000 up to 30 minutes' } }
+          const asked = input as CompletionCheckInput
+          return { status: 200, body: await (timeoutMs !== undefined ? a.completionChecks.run(plugin, asked, { timeoutMs }) : a.completionChecks.run(plugin, asked)) }
         }
         // **Beside slack-reload, for its reason (MCP HTTP design §3).** The settings screen, after it wrote
         // `mcpHttp`, has the Host read it again, and asks the entrance's state. Both answer the state. A reload

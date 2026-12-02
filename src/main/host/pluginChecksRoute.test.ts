@@ -29,6 +29,24 @@ describe('the app’s completion check plugins', () => {
     expect(r.diagnostics).toEqual([{ message: 'm' }])
   })
 
+  // PE-B part 2, Review Focus 2: a call the round has less time left for is sent with that limit, and the app waits that
+  // long plus the headroom, not the whole 30 minutes
+  it('sends the limit the round has left, and waits that long and the headroom', async () => {
+    const sent: Array<{ args: Record<string, unknown>; timeoutMs?: number }> = []
+    const call: Call = async (m) => {
+      sent.push(m)
+      return { status: 200, body: { name: 'Sonar', status: 'unknown', summary: 'still pending after 30 minutes (the plugin said: queued)' } }
+    }
+    const checks = createAppCompletionChecks({ call })
+    const r = await checks.run('d', INPUT, { timeoutMs: 60_000 })
+    expect(sent[0].args).toEqual({ plugin: 'd', input: INPUT, timeoutMs: 60_000 })
+    expect(sent[0].timeoutMs).toBe(60_000 + TIMEOUT_HEADROOM_MS)
+    expect(r).toEqual({ name: 'Sonar', status: 'unknown', summary: 'still pending after 30 minutes (the plugin said: queued)' })
+    await checks.run('d', INPUT)
+    expect(sent[1].args).toEqual({ plugin: 'd', input: INPUT })
+    expect(sent[1].timeoutMs).toBe(PLUGIN_CHECK_DEADLINE_MS)
+  })
+
   // 5d final review M2: the Host has already cut the answer to 20 findings; checking it again here keeps its count
   it('keeps the count of findings the Host cut, when it checks the answer again', async () => {
     const twenty = Array.from({ length: 20 }, (_, i) => ({ message: `m${i}` }))

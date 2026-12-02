@@ -776,8 +776,9 @@ export interface CompletionChecksDeps {
   /** Every installed plugin, or null when the list could not be read (then nothing is refused early). */
   plugins(): Promise<CompletionCheckPlugin[] | null>
   /** Asks plugin `plugin` to check: its answer checked and cut (`checkAnswerOf`), named by its display name. Never
-   *  rejects: a plugin that could not answer is an `error` answer saying why. */
-  run(plugin: string, input: CompletionCheckInput): Promise<PluginCheckAnswer>
+   *  rejects: a plugin that could not answer is an `error` answer saying why. `timeoutMs`: the limit the check's round
+   *  has left for this call (PE-B part 2), CHECK_TIMEOUT_MS when absent. */
+  run(plugin: string, input: CompletionCheckInput, opts?: { timeoutMs?: number }): Promise<PluginCheckAnswer>
 }
 
 /** A chat session's turn as `chatTurn` reads it. `prompt` is the open prompt, as `chats pending` lists

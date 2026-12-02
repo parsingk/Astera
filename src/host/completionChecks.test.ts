@@ -22,8 +22,15 @@ const view = (id: string, over: Record<string, unknown> = {}) => ({
 const VIEWS = [view('ok'), view('notifier', { capabilities: ['notification'] }), view('off', { enabled: false, status: 'disabled' })]
 const INPUT: CompletionCheckInput = { jobId: 'job1', runId: 'run1', taskId: 't1', task: { title: 'T' }, workspace: { root: '/w' } }
 
-const make = (answer: () => Promise<unknown>, list: () => Promise<{ status: number; body: unknown }> = async () => ({ status: 200, body: { plugins: VIEWS } })) => {
+/** The folder as the fake git reads it (PE-B part 2): its HEAD and whether it holds changes in no commit, each read counted. */
+type Folder = { head?: string | null; clean?: boolean | null }
+const make = (
+  answer: () => Promise<unknown>,
+  list: () => Promise<{ status: number; body: unknown }> = async () => ({ status: 200, body: { plugins: VIEWS } }),
+  folder: Folder = {}
+) => {
   const asked: unknown[][] = []
+  const reads = { head: 0, clean: 0 }
   const checks = hostCompletionChecks({
     manager: { listNow: list } as never,
     runtime: {
@@ -31,9 +38,11 @@ const make = (answer: () => Promise<unknown>, list: () => Promise<{ status: numb
         asked.push(a)
         return answer()
       }
-    } as never
+    } as never,
+    readHead: async () => (reads.head++, folder.head ?? null),
+    readClean: async () => (reads.clean++, folder.clean ?? null)
   })
-  return { checks, asked }
+  return { checks, asked, reads }
 }
 
 // 5a final review M9: the views it reads are the plugin manager's own, as a person's install leaves them
@@ -180,5 +189,66 @@ describe('the Host’s completion check plugins', () => {
     const { checks, asked } = make(async () => ({ status: 'passed' }), async () => ({ status: 500, body: { error: 'broken' } }))
     expect(await checks.run('ok', INPUT)).toEqual({ name: 'ok', status: 'passed', summary: 'passed' })
     expect(asked).toHaveLength(1)
+  })
+})
+
+// PE-B part 2: the folder's commit is read when Astera asks, handed to the plugin, and an answer's revision judged by it
+describe('the folder’s commit at each ask', () => {
+  const H = 'def5678' + '0'.repeat(33)
+  const OLD = 'aaaaaaa' + '0'.repeat(33)
+  const R = 'abc1234' + '0'.repeat(33)
+  const inputOf = (asked: unknown[][], i = 0) => (asked[i][2] as { input: CompletionCheckInput }).input
+
+  it('asks with the HEAD read now, also when none or an older one was recorded, and keeps the base', async () => {
+    const { checks, asked } = make(async () => ({ status: 'passed' }), undefined, { head: H })
+    await checks.run('ok', INPUT)
+    expect(inputOf(asked).workspace).toEqual({ root: '/w', head: H })
+    await checks.run('ok', { ...INPUT, workspace: { root: '/w', base: 'b'.repeat(40), head: OLD } })
+    expect(inputOf(asked, 1).workspace).toEqual({ root: '/w', base: 'b'.repeat(40), head: H })
+  })
+
+  it('leaves head out when it could not be read, rather than send the one recorded', async () => {
+    const { checks, asked } = make(async () => ({ status: 'passed' }), undefined, { head: null })
+    await checks.run('ok', { ...INPUT, workspace: { root: '/w', head: OLD } })
+    expect(inputOf(asked).workspace).toEqual({ root: '/w' })
+  })
+
+  it('reads HEAD again at every ask', async () => {
+    const { checks, reads } = make(async () => ({ status: 'passed' }), undefined, { head: H })
+    await checks.run('ok', INPUT)
+    await checks.run('ok', INPUT)
+    expect(reads.head).toBe(2)
+  })
+
+  it('lets a result for the clean HEAD stand, and makes one for another commit or a folder with changes unknown', async () => {
+    const same = make(async () => ({ status: 'passed', revision: H }), undefined, { head: H, clean: true })
+    expect(await same.checks.run('ok', INPUT)).toEqual({ name: 'ok display', status: 'passed', summary: 'passed', revision: H })
+    const dirty = make(async () => ({ status: 'passed', revision: H }), undefined, { head: H, clean: false })
+    expect(await dirty.checks.run('ok', INPUT)).toMatchObject({ status: 'unknown', summary: expect.stringMatching(/^the folder holds changes that are in no commit/) })
+    const other = make(async () => ({ status: 'failed', revision: R }), undefined, { head: H, clean: true })
+    expect(await other.checks.run('ok', INPUT)).toMatchObject({ status: 'unknown', summary: expect.stringMatching(/^the result is for abc1234, and this Task's work is at def5678/) })
+  })
+
+  it('reads whether the folder holds changes only for a pass or a failure naming its HEAD', async () => {
+    for (const [answer, expected] of [
+      [{ status: 'passed' }, 0],
+      [{ status: 'pending', revision: H }, 0],
+      [{ status: 'passed', revision: R }, 0],
+      [{ status: 'failed', revision: 'DEF5678' }, 1]
+    ] as const) {
+      const { checks, reads } = make(async () => answer, undefined, { head: H, clean: true })
+      await checks.run('ok', INPUT)
+      expect(reads.clean, JSON.stringify(answer)).toBe(expected)
+    }
+  })
+
+  it('asks within the limit it is given, never past the check’s own, and says so when the plugin is late', async () => {
+    const { checks, asked } = make(async () => ({ status: 'passed' }))
+    await checks.run('ok', INPUT, { timeoutMs: 90_000 })
+    await checks.run('ok', INPUT)
+    await checks.run('ok', INPUT, { timeoutMs: CHECK_TIMEOUT_MS * 2 })
+    expect(asked.map((a) => a[3])).toEqual([90_000, CHECK_TIMEOUT_MS, CHECK_TIMEOUT_MS])
+    const late = make(async () => Promise.reject(new PluginRequestFailed(504, 'late')))
+    expect(await late.checks.run('ok', INPUT, { timeoutMs: 90_000 })).toEqual({ name: 'ok display', status: 'error', summary: 'ok did not answer within 90 s' })
   })
 })

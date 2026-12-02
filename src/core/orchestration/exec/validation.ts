@@ -69,8 +69,8 @@ export interface ValidationContext {
   diffNames(cwd: string, fromHead: string): Promise<string[] | null>
   /** Asks a completion check plugin (plugin Phase 5 C8): the Host's plugin runtime where the Host drives, the Host
    *  command `checks-plugin-run` where the app does. Never rejects: a plugin that could not answer is an `error`
-   *  answer, its reason in `summary`. */
-  pluginCheck(plugin: string, input: CompletionCheckInput): Promise<PluginCheckAnswer>
+   *  answer, its reason in `summary`. `timeoutMs`: the limit the check's round has left for this call (PE-B part 2). */
+  pluginCheck(plugin: string, input: CompletionCheckInput, opts?: { timeoutMs?: number }): Promise<PluginCheckAnswer>
   /** The Host command `lifecycle-ci-begin` (GitHub lifecycle §4): `orch.handle` in the Host, the Host socket from the
    *  app. A round reaching `github:ci` hands its results so far through it. Absent: that entry cannot be run here. */
   lifecycleCiBegin?(a: { taskId: string; done: CheckResult[] }): Promise<{ status: number; body: unknown }>

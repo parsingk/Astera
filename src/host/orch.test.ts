@@ -32,7 +32,7 @@ import {
   type OrchState
 } from '../core/orchestration/state'
 import { outcomeOf } from '../core/orchestration/view'
-import type { FindingRecord } from '../core/orchestration/types'
+import { CHECK_TIMEOUT_MS, type FindingRecord } from '../core/orchestration/types'
 import type { HostChecks } from './checks'
 import { codeForStatus, exitCodeFor } from '../core/orchestration/cliOutput'
 import type { OrchCaller } from '../core/host/orchProtocol'
@@ -3780,6 +3780,15 @@ describe('Host-local spawn (S2)', () => {
       body: { error: 'checks-plugin-run does not take a request id' }
     })
     expect(asked).toHaveLength(1)
+    // PE-B part 2: the limit the round has left for this call, a whole number of milliseconds up to the check's 30 minutes
+    for (const timeoutMs of [500, 1.5, 'x', CHECK_TIMEOUT_MS + 1])
+      expect(await orch.call({ cmd: 'checks-plugin-run', args: { plugin: 'd', input, timeoutMs }, sessionId: '', from: app }), String(timeoutMs)).toEqual({
+        status: 400,
+        body: { error: 'checks-plugin-run’s timeoutMs is a whole number of milliseconds from 1,000 up to 30 minutes' }
+      })
+    expect(asked).toHaveLength(1)
+    expect((await orch.call({ cmd: 'checks-plugin-run', args: { plugin: 'd', input, timeoutMs: 60_000 }, sessionId: '', from: app })).status).toBe(200)
+    expect(asked.at(-1)).toEqual(['d', input, { timeoutMs: 60_000 }])
   })
   it('answers mcp-http-reload and mcp-http-status for the app only, and 501 without a supervisor (MCP HTTP §3)', async () => {
     const state = { state: 'running' as const, url: 'http://127.0.0.1:7871/mcp', lan: false, port: 7871 }

@@ -38,10 +38,14 @@ export function createAppCompletionChecks(d: { call: Call }): CompletionChecksDe
         }
       })
     },
-    run: async (plugin, input) => {
+    run: async (plugin, input, opts) => {
       let r: { status: number; body: unknown }
+      // A call the round has less time left for (PE-B part 2) is sent with that limit, and waited for that long and the
+      // headroom, so the Host's "did not answer within" is still what a person reads
+      const limit = opts?.timeoutMs
+      const args = { plugin, input, ...(limit !== undefined ? { timeoutMs: limit } : {}) }
       try {
-        r = await d.call({ cmd: 'checks-plugin-run', args: { plugin, input }, sessionId: '', timeoutMs: PLUGIN_CHECK_DEADLINE_MS })
+        r = await d.call({ cmd: 'checks-plugin-run', args, sessionId: '', timeoutMs: limit !== undefined ? limit + TIMEOUT_HEADROOM_MS : PLUGIN_CHECK_DEADLINE_MS })
       } catch (e) {
         return { name: plugin, ...unavailable(`the Host could not be asked: ${e instanceof Error ? e.message : String(e)}`) }
       }
