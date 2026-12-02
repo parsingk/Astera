@@ -5,8 +5,10 @@
 // what a plugin asks Astera for, not what it can do (design P1).
 import type { AsteraClient, AsteraEvent, EventGap } from '@astera-app/client'
 
-/** The Plugin API this package is written for: the manifest's `astera.apiVersion` (spec §28). */
-export const PLUGIN_API_VERSION = '1'
+/** The Plugin API this package describes: the manifest's `astera.apiVersion` (spec §28). Plugin API 2 adds panels and
+ *  the other contributions of `astera.contributes`; a plugin written for API 1 is typed the same. A panel page's
+ *  `window.astera` is typed by `@astera-app/plugin-sdk/panel`. */
+export const PLUGIN_API_VERSION = '2'
 
 /** Lines to the plugin's log, which `astera plugins logs` reads. Anything the plugin prints goes there too. */
 export interface PluginLog {
@@ -180,10 +182,12 @@ export function defineJobSourceProvider<T extends JobSourceProvider>(provider: T
 }
 
 /** What a completion check is asked about: the Task and the folder its checks run in. `root` is the Task's worktree, or
- *  the project folder; `base` is the commit the Task's work started from and `head` the one its last attempt reached,
- *  when Astera recorded them, so a check can look at what the Task changed. `branch` is not sent by this Astera: a
- *  check that needs it asks git in `root`. A check configured per project reads the project's own files under `root`;
- *  the plugin's settings are the rest of its configuration. */
+ *  the project folder. `base` is the commit the Task's work started from, when Astera recorded it, so a check can look
+ *  at what the Task changed. `head` is the folder's commit when Astera asked, read again at each ask, and absent when it
+ *  could not be read (not a repository, git failed): a check that looks up a result computed elsewhere asks for this
+ *  commit and names it as its answer's `revision`. `branch` is not sent by this Astera: a check that needs it asks git
+ *  in `root`. A check configured per project reads the project's own files under `root`; the plugin's settings are the
+ *  rest of its configuration. */
 export interface CompletionCheckInput {
   projectId?: string
   jobId: string
@@ -191,6 +195,10 @@ export interface CompletionCheckInput {
   taskId: string
   task: { title: string }
   workspace: { root: string; base?: string; head?: string; branch?: string }
+  /** On an ask that follows a `pending` answer: how many times this check answered pending in this round, when the
+   *  round's first ask of it was (ISO time), and the `state` it last gave. A Host restart starts the waiting over, and
+   *  the first ask after it has no `previous`. */
+  previous?: { pending: number; since: string; state?: string }
 }
 
 /** One finding. Astera keeps a `message` (required) of up to 1,000 characters, a `file` of up to 500, a `line` that is a
@@ -205,22 +213,40 @@ export interface CompletionCheckDiagnostic {
 /** A check's answer. `passed` lets the Task's next check run. `failed` is the code's fault: the Task's repair request
  *  carries your summary, your first 20 findings as `file:line message` and your link, and the Task fails where its Job
  *  repairs nothing. `error` says the check could not be made (a service down, a missing token): Astera asks once more,
- *  then puts it to a person, and no repair is spent on it. `summary` is cut at 1,000 characters (the status word when
- *  there is none), `diagnostics` keep the first 20 (Astera counts the rest, and keeps none of a `passed` check's: give
- *  the whole report as `externalUrl`), and `externalUrl` is kept when it is http or https within 2,048. */
+ *  then puts it to a person, and no repair is spent on it. `pending` says the result is not ready yet (an analysis or a
+ *  CI run still going): Astera asks again later, with `previous`, until 30 minutes from its first ask of this check in
+ *  this round have passed; still pending then, the check counts as unknown. `unknown` says the check ran but cannot
+ *  tell whether this work passes: Astera puts it to a person, asks nothing again on its own, and spends no repair.
+ *
+ *  `summary` is cut at 1,000 characters (the status word when there is none), `diagnostics` keep the first 20 (Astera
+ *  counts the rest, and keeps none of a `passed` check's: give the whole report as `externalUrl`), and `externalUrl` is
+ *  kept when it is http or https within 2,048. */
 export interface CompletionCheckResult {
-  status: 'passed' | 'failed' | 'error'
+  status: 'passed' | 'failed' | 'error' | 'pending' | 'unknown'
   summary?: string
   diagnostics?: CompletionCheckDiagnostic[]
   /** How many findings there are, when you send fewer: send the first 20 and the count, not thousands to be cut. */
   diagnosticsTotal?: number
   externalUrl?: string
+  /** The commit this result is about, as hex (7 to 64 characters). A check that reads a result computed elsewhere (an
+   *  analysis, a CI run, a test report) sends it, as `workspace.head` or a prefix of it; a check of the folder as it is
+   *  leaves it out. A `passed` or `failed` naming another commit than `workspace.head`, or naming it while the folder
+   *  holds changes that are in no commit, counts as unknown: a result for other code never lets a Task pass. Anything
+   *  but 7 to 64 hex digits makes the answer the wrong shape. */
+  revision?: string
+  /** For `pending`: when to ask again, in seconds. Astera keeps it within 5 to 120; without it Astera waits 10 seconds,
+   *  then twice as long each time, up to 60. Never past the 30 minutes. */
+  retryAfterSeconds?: number
+  /** For `pending`: text of at most 2,000 characters handed back as `previous.state` on the next ask, never shown to
+   *  anyone. A longer one makes the answer the wrong shape. */
+  state?: string
 }
 
 /** A plugin of the `completion-check` capability (`astera.capabilities: ["completion-check"]`, with no permission):
  *  Astera asks it when a Task whose checks name `plugin:<its id>` is done, in the order the Task lists its checks. A
- *  call has 30 minutes. Throw or reject to say the check could not be made: it counts as `error`, with your message. A
- *  plugin missing `runCheck` does not start. */
+ *  check has 30 minutes in a round, whether it spends them in one call or in several `pending` answers: each call's
+ *  `ctx.signal` aborts when what is left of them runs out. Throw or reject to say the check could not be made: it counts
+ *  as `error`, with your message. A plugin missing `runCheck` does not start. */
 export interface CompletionCheckProvider extends PluginDefinition {
   runCheck: (input: CompletionCheckInput, ctx: PluginContext) => CompletionCheckResult | Promise<CompletionCheckResult>
 }

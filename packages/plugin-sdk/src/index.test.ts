@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { AsteraEvent, EventGap } from '@astera-app/client'
 import {
   NOTIFICATION_KINDS,
+  PLUGIN_API_VERSION,
   defineCompletionCheckProvider,
   defineJobSourceProvider,
   defineNotificationProvider,
@@ -101,9 +102,30 @@ describe('@astera-app/plugin-sdk', () => {
     expect((await p.runCheck(input, {} as PluginContext)).status).toBe('failed')
     // @ts-expect-error a provider has runCheck
     defineCompletionCheckProvider({ activate() {} })
-    // @ts-expect-error a status is passed, failed or error
+    // @ts-expect-error a status is one of the five
     defineCompletionCheckProvider({ runCheck: () => ({ status: 'ok' }) })
     // @ts-expect-error a finding needs a message
     defineCompletionCheckProvider({ runCheck: () => ({ status: 'failed', diagnostics: [{ file: 'a.js' }] }) })
+  })
+
+  // PE-B part 2: a check that reads a result computed elsewhere says it is not ready, that it cannot tell, and which
+  // commit its answer is about; Astera hands back what it said on the ask that follows
+  it('types pending, unknown and revision, and the previous ask', () => {
+    const p = defineCompletionCheckProvider({
+      runCheck(input: CompletionCheckInput): CompletionCheckResult {
+        if (input.previous === undefined) return { status: 'pending', retryAfterSeconds: 30, state: 'analysis 42' }
+        const n: number = input.previous.pending
+        const since: string = input.previous.since
+        const s: string | undefined = input.previous.state
+        void [n, since, s]
+        return input.workspace.head === undefined ? { status: 'unknown', summary: 'no commit to look up' } : { status: 'passed', revision: input.workspace.head }
+      }
+    })
+    expect(p.runCheck({ jobId: 'j', runId: 'r', taskId: 't', task: { title: 'x' }, workspace: { root: '/w' } }).status).toBe('pending')
+    // @ts-expect-error a revision is text
+    defineCompletionCheckProvider({ runCheck: () => ({ status: 'passed', revision: 123 }) })
+    // @ts-expect-error a status is one of the five
+    defineCompletionCheckProvider({ runCheck: () => ({ status: 'waiting' }) })
+    expect(PLUGIN_API_VERSION).toBe('2')
   })
 })
