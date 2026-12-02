@@ -4059,6 +4059,11 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-inspector .is-refused { color: var(--danger); }
 .plugin-inspector .is-warn { color: var(--warn); }
 .plugin-inspector-audit { max-height: 200px; overflow-y: auto; }
+/* What a plugin's panels were allowed (PE-B part 1): a row's button stays on its line */
+.plugin-access li { overflow-wrap: anywhere; }
+.plugin-access li button, .plugin-access p button { margin-left: 6px; padding: 0 6px; font-size: 11px; }
+/* The file a panel asks for, picked from the project as Quick Open lists it */
+.panel-file-picker-list { max-height: 260px; margin: 8px 0; }
 
 /* Settings, Plugins: Safe Mode and the catalog (Phase 4) */
 .settings-subhead { margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: var(--text); }

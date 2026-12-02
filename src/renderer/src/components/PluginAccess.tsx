@@ -38,7 +38,8 @@ export function PluginAccessView({
   const secrets = listOf(data.secrets)
   const bytes = typeof data.storageBytes === 'number' ? data.storageBytes : EMPTY_STORE_BYTES
   return (
-    <div className="plugin-access">
+    // In Settings it is drawn as the Inspector is; in the Inspector it sits inside its box already
+    <div className={readOnly ? 'plugin-access' : 'plugin-inspector plugin-access'}>
       <h4>{t('settings.plugins.access.origins')}</h4>
       <ul>
         {origins.length === 0 && <li className="plugin-inspector-dim">{t('settings.plugins.access.none')}</li>}

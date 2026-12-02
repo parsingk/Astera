@@ -6,7 +6,12 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 type Listener = (value: unknown) => void
 
-const call = (method: string, payload: unknown = null): Promise<unknown> => ipcRenderer.invoke('plugin-ui.call', method, payload)
+/** A call to main. A refusal reaches the page as main threw it, `CODE: sentence`: Electron puts "Error invoking remote
+ *  method 'plugin-ui.call': Error: " before it, which is taken off so the code comes first. */
+const call = (method: string, payload: unknown = null): Promise<unknown> =>
+  ipcRenderer.invoke('plugin-ui.call', method, payload).catch((e: unknown) => {
+    throw new Error(String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''))
+  })
 
 /** What main pushes: a file the person opened in this panel, and a message from the plugin's Host code. */
 const listeners: Record<string, Set<Listener>> = { 'files.open': new Set(), 'host.message': new Set() }

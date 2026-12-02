@@ -8,7 +8,8 @@ import { confirmModalWithChoices, isConfirmOpen, settle, subscribe } from '../li
 import { backdropProps } from '../lib/backdrop'
 import { useQuickOpenFiles } from '../hooks/useQuickOpenFiles'
 import { Select } from './Select'
-import { createdPath, foldersOf, originAnswer, originConfirm, pickable, relativeOf, secretAnswer, secretConfirm } from '../lib/panelAsks'
+import { createdPath, foldersOf, originAnswer, originConfirm, pickable, secretAnswer, secretConfirm } from '../lib/panelAsks'
+import { displayPath } from '../lib/quickOpen'
 import type { PanelAsk } from '../../../core/plugins/broker'
 
 type Queued = { id: string; ask: PanelAsk }
@@ -123,16 +124,25 @@ function PanelFilePicker({ ask, onAnswer }: { ask: FileAsk; onAnswer: (path: str
                 e.preventDefault()
               }}
             />
-            <ul className="panel-file-picker-list" role="listbox">
-              {rows.length === 0 && !files.indexing && <li className="settings-hint">{t('plugins.ask.pick.none')}</li>}
-              {rows.slice(0, 200).map((p, i) => (
-                <li key={p} role="option" aria-selected={i === index}>
-                  <button type="button" className={i === index ? 'is-selected' : undefined} onMouseEnter={() => setIndex(i)} onClick={() => onAnswer(p)}>
-                    {relativeOf(ask.root, p)}
-                  </button>
-                </li>
-              ))}
+            <ul className="palette-list panel-file-picker-list" role="listbox" aria-label={t('plugins.ask.pick.title', { plugin: ask.pluginName })}>
+              {rows.slice(0, 200).map((p, i) => {
+                const shown = displayPath(ask.root, p)
+                return (
+                  <li
+                    key={p}
+                    role="option"
+                    aria-selected={i === index}
+                    className={`palette-row file${i === index ? ' selected' : ''}`}
+                    onMouseEnter={() => setIndex(i)}
+                    onClick={() => onAnswer(p)}
+                  >
+                    <span className="palette-title">{shown.name}</span>
+                    {shown.folder !== '' && <span className="palette-detail">{shown.folder}</span>}
+                  </li>
+                )
+              })}
             </ul>
+            {rows.length === 0 && !files.indexing && <div className="palette-empty">{t('plugins.ask.pick.none')}</div>}
             <div className="row right">
               <button type="button" onClick={() => onAnswer(null)}>
                 {t('common.cancel')}

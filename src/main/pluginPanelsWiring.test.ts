@@ -121,3 +121,16 @@ describe('plugin panels: final review wiring', () => {
     expect(imports).toEqual(['electron'])
   })
 })
+
+// PE-B part 1 screen check: Electron puts "Error invoking remote method '<channel>': Error: " before what main threw, so
+// a panel read that before the code the guide promises first. The bridge takes it off.
+describe('the bridge’s refusals, as a panel reads them', () => {
+  it('start with main’s code', () => {
+    const bridge = read('../preload/pluginBridge.ts')
+    const m = /\.replace\((\/\^Error invoking remote method[^\n]*?\/), ''\)/.exec(bridge)
+    expect(m, 'the bridge strips Electron’s prefix').not.toBeNull()
+    const re = new Function(`return ${m![1]}`)() as RegExp
+    expect("Error invoking remote method 'plugin-ui.call': Error: NO_GESTURE: net.request needs a key press".replace(re, '')).toBe('NO_GESTURE: net.request needs a key press')
+    expect('NOT_GRANTED: no'.replace(re, '')).toBe('NOT_GRANTED: no')
+  })
+})
