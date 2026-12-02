@@ -5,12 +5,13 @@
 // read when Astera asks").
 import { git } from '../core/worktrees/git'
 
-const READ_MS = 30_000
+/** One git read's limit: CHECK_ASK_OVERHEAD_MS counts two of them in a row. */
+export const FOLDER_READ_MS = 30_000
 const COMMIT = /^[0-9a-f]{40,64}$/
 
 /** HEAD's commit in `root`, lower case, or null when it cannot be read (not a repository, no commit yet, git failed). */
 export async function folderHead(root: string): Promise<string | null> {
-  const r = await git(['rev-parse', 'HEAD'], { cwd: root, timeoutMs: READ_MS })
+  const r = await git(['rev-parse', 'HEAD'], { cwd: root, timeoutMs: FOLDER_READ_MS })
   const head = r.ok ? r.stdout.trim().toLowerCase() : ''
   return COMMIT.test(head) ? head : null
 }
@@ -19,7 +20,7 @@ export async function folderHead(root: string): Promise<string | null> {
  *  is not ignored, anywhere in it (a Task folder inside a larger repository counts the whole tree). Null when it cannot
  *  be read. `--no-optional-locks` so the read never takes `index.lock` beside a worker's own git. */
 export async function folderClean(root: string): Promise<boolean | null> {
-  const r = await git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'], { cwd: root, timeoutMs: READ_MS, trim: false })
+  const r = await git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], { cwd: root, timeoutMs: FOLDER_READ_MS, trim: false })
   if (!r.ok) return null
   return r.stdout.trim() === ''
 }

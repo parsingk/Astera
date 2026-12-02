@@ -196,8 +196,8 @@ export interface CompletionCheckInput {
   task: { title: string }
   workspace: { root: string; base?: string; head?: string; branch?: string }
   /** On an ask that follows a `pending` answer: how many times this check answered pending in this round, when the
-   *  round's first ask of it was (ISO time), and the `state` it last gave. A Host restart starts the waiting over, and
-   *  the first ask after it has no `previous`. */
+   *  round's first ask of it was (ISO time), and the `state` of its latest `pending` answer (absent when that answer gave
+   *  none). A Host restart starts the waiting over, and the first ask after it has no `previous`. */
   previous?: { pending: number; since: string; state?: string }
 }
 
@@ -232,10 +232,12 @@ export interface CompletionCheckResult {
    *  analysis, a CI run, a test report) sends it, as `workspace.head` or a prefix of it; a check of the folder as it is
    *  leaves it out. A `passed` or `failed` naming another commit than `workspace.head`, or naming it while the folder
    *  holds changes that are in no commit, counts as unknown: a result for other code never lets a Task pass. Anything
-   *  but 7 to 64 hex digits makes the answer the wrong shape. */
+   *  but 7 to 64 hex digits makes the answer the wrong shape. An Astera older than SDK 0.3 ignores `revision`, so a check
+   *  that sends it sets `astera.minAsteraVersion` to the first Astera that judges it. */
   revision?: string
   /** For `pending`: when to ask again, in seconds. Astera keeps it within 5 to 120; without it Astera waits 10 seconds,
-   *  then twice as long each time, up to 60. Never past the 30 minutes. */
+   *  then twice as long each time, up to 60. A wait that would run past the 30 minutes is cut to them, and no ask follows
+   *  it: the check counts as unknown. */
   retryAfterSeconds?: number
   /** For `pending`: text of at most 2,000 characters handed back as `previous.state` on the next ask, never shown to
    *  anyone. A longer one makes the answer the wrong shape. */

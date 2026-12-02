@@ -74,6 +74,10 @@ export const CHECK_STATE_MAX = 2_000
 /** A pending check's hint of when to ask again is kept within these, in seconds (PE-B part 2). */
 export const CHECK_RETRY_AFTER_MIN_S = 5
 export const CHECK_RETRY_AFTER_MAX_S = 120
+/** The most the Host spends on a check's ask outside the plugin's call: waiting for the plugin to come up (60 s) and
+ *  two git reads of the folder in a row (30 s each). The app waits a call's limit, this and its headroom, so what a
+ *  person reads is the Host's own words (PE-B part 2 final review m4). */
+export const CHECK_ASK_OVERHEAD_MS = 2 * 60_000
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const STATUSES: ReadonlySet<string> = new Set(['passed', 'failed', 'error', 'pending', 'unknown'])
@@ -158,6 +162,11 @@ export function checkAnswerOf(raw: unknown): Omit<PluginCheckAnswer, 'name'> {
 /** A commit as a person's sentence names it. */
 const shortCommit = (c: string): string => c.slice(0, 7).toLowerCase()
 
+/** Whether an answer's `revision` is the folder's commit: the whole of it or a prefix (at least 7, as checkAnswerOf
+ *  allows), in any case. One rule for the Host, which reads the folder only when this holds, and judgeRevision. */
+export const revisionMatches = (revision: string, head: string | null): boolean =>
+  head !== null && head.toLowerCase().startsWith(revision.toLowerCase())
+
 /**
  * A `passed` or `failed` answer judged against the folder's commit (PE-B part 2, spec PE-T26): an answer naming no
  * `revision` is a check of the folder as it is and stands; one naming the folder's clean commit (whole or a prefix of at
@@ -170,7 +179,7 @@ export function judgeRevision(answer: Omit<PluginCheckAnswer, 'name'>, folder: {
   const rev = answer.revision
   if (rev === undefined || (answer.status !== 'passed' && answer.status !== 'failed')) return answer
   const r = shortCommit(rev)
-  const matches = folder.head !== null && folder.head.toLowerCase().startsWith(rev.toLowerCase())
+  const matches = revisionMatches(rev, folder.head)
   const why =
     folder.head === null
       ? `Astera could not read the folder's commit to compare ${r} with`
@@ -239,7 +248,9 @@ export function pluginCheckText(c: CheckResult): string | null {
 }
 
 /** The input for one Task's check in `cwd` (C3). The commits are the Host's record of its attempts (Dispatch.git): the
- *  base of its first, falling back to its Run's, and the head of its last. `branch` is left to the plugin, which can ask
+ *  base of its first, falling back to its Run's, and the head of its last. A Host of this version replaces `head` with
+ *  the folder's commit as it reads it at the ask (PE-B part 2); the recorded one is still sent, since an older Host the
+ *  app asks through `checks-plugin-run` reads no folder and passes it on as it always did. `branch` is left to the plugin, which can ask
  *  git in `root`: nothing in the state names it. */
 export function checkInputOf(s: OrchState, task: Task, cwd: string): CompletionCheckInput {
   const run = s.runs.find((r) => r.id === task.runId)

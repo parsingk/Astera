@@ -12,7 +12,7 @@
 // `revision` is judged against it and against whether the folder holds changes in no commit (judgeRevision), so a
 // result for other code never lets a Task pass. Both the Host's checks and the app's (`checks-plugin-run`) come here.
 import type { CompletionChecksDeps } from '../core/orchestration/command'
-import { checkAnswerOf, judgeRevision, pluginCheckMissing, spokenLimit, unavailable, type CompletionCheckInput, type PluginCheckAnswer } from '../core/orchestration/pluginChecks'
+import { checkAnswerOf, judgeRevision, pluginCheckMissing, revisionMatches, spokenLimit, unavailable, type CompletionCheckInput, type PluginCheckAnswer } from '../core/orchestration/pluginChecks'
 import { CHECK_TIMEOUT_MS } from '../core/orchestration/types'
 import type { PluginManager } from './plugins/manager'
 import { PluginRequestFailed, type PluginRuntime } from './plugins/runtime'
@@ -86,11 +86,12 @@ export function hostCompletionChecks(d: {
     try {
       const answer = checkAnswerOf(await d.runtime.request(plugin, 'completionCheck.run', { input }, limit))
       // Whether the folder holds changes in no commit decides only a pass or a failure naming its HEAD: read only then,
-      // so a pending check's asks every few seconds do not walk a large repository each time
-      const rev = answer.revision?.toLowerCase()
-      const decides = (answer.status === 'passed' || answer.status === 'failed') && rev !== undefined && head !== null && head.startsWith(rev)
-      const clean = decides ? await readClean(root).catch(() => null) : null
-      return { name, ...judgeRevision(answer, { head, clean }) }
+      // so a pending check's asks every few seconds do not walk a large repository each time. HEAD is read again beside
+      // it (final review m3): a commit that landed in a shared folder during the call is the one the answer is judged by
+      const decides = (answer.status === 'passed' || answer.status === 'failed') && answer.revision !== undefined && revisionMatches(answer.revision, head)
+      if (!decides) return { name, ...judgeRevision(answer, { head, clean: null }) }
+      const [now, clean] = await Promise.all([readHead(root).catch(() => null), readClean(root).catch(() => null)])
+      return { name, ...judgeRevision(answer, { head: now, clean }) }
     } catch (e) {
       const reason =
         e instanceof PluginRequestFailed && e.status === 504

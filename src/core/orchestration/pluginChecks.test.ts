@@ -14,6 +14,7 @@ import {
   CHECK_DIAGNOSTICS_MAX,
   CHECK_SUMMARY_MAX,
   judgeRevision,
+  revisionMatches,
   spokenLimit,
   SKIPPED_PREFIX,
   type CheckDiagnostic,
@@ -327,5 +328,17 @@ describe('pending, unknown and revision (PE-B part 2)', () => {
     it('keeps its words within the summary limit', () => {
       expect(judgeRevision({ status: 'passed', summary: 'x'.repeat(CHECK_SUMMARY_MAX), revision: R }, clean).summary.length).toBeLessThanOrEqual(CHECK_SUMMARY_MAX)
     })
+  })
+})
+
+// PE-B part 2 final review m11: one rule for whether a revision is a commit, shared by the Host and the judgement
+describe('revisionMatches', () => {
+  it('matches the commit whole or as a prefix of at least 7, in any case', () => {
+    const H = 'def5678' + '0'.repeat(33)
+    expect(revisionMatches('def5678', H)).toBe(true)
+    expect(revisionMatches('DEF5678', H.toUpperCase())).toBe(true)
+    expect(revisionMatches(H, H)).toBe(true)
+    expect(revisionMatches('abc1234', H)).toBe(false)
+    expect(revisionMatches('def5678', null)).toBe(false)
   })
 })

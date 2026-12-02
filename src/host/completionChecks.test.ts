@@ -4,12 +4,13 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { hostCompletionChecks } from './completionChecks'
+import { hostCompletionChecks, PLUGIN_START_WAIT_MS } from './completionChecks'
+import { FOLDER_READ_MS } from './folderCommit'
 import { createPluginManager } from './plugins/manager'
 import { removeFixture } from '../core/testFixtures'
 import { PluginRequestFailed } from './plugins/runtime'
 import { CHECK_TIMEOUT_MS } from '../core/orchestration/types'
-import type { CompletionCheckInput } from '../core/orchestration/pluginChecks'
+import { CHECK_ASK_OVERHEAD_MS, type CompletionCheckInput } from '../core/orchestration/pluginChecks'
 
 const view = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -250,5 +251,30 @@ describe('the folder’s commit at each ask', () => {
     expect(asked.map((a) => a[3])).toEqual([90_000, CHECK_TIMEOUT_MS, CHECK_TIMEOUT_MS])
     const late = make(async () => Promise.reject(new PluginRequestFailed(504, 'late')))
     expect(await late.checks.run('ok', INPUT, { timeoutMs: 90_000 })).toEqual({ name: 'ok display', status: 'error', summary: 'ok did not answer within 90 s' })
+  })
+})
+
+// PE-B part 2 final review m3: a commit that lands in the folder while the plugin is asked is not the one it judged
+describe('the folder’s commit read again before a judgement', () => {
+  it('makes a result for the HEAD read before the call unknown when the folder moved on meanwhile', async () => {
+    const H = 'def5678' + '0'.repeat(33)
+    const H2 = '1234567' + '0'.repeat(33)
+    const heads = [H, H2]
+    let reads = 0
+    const checks = hostCompletionChecks({
+      manager: { listNow: async () => ({ status: 200, body: { plugins: VIEWS } }) } as never,
+      runtime: { request: async () => ({ status: 'passed', revision: H }) } as never,
+      readHead: async () => heads[Math.min(reads++, 1)],
+      readClean: async () => true
+    })
+    expect(await checks.run('ok', INPUT)).toMatchObject({ status: 'unknown', summary: expect.stringMatching(/^the result is for def5678, and this Task's work is at 1234567/) })
+    expect(reads).toBe(2)
+  })
+})
+
+// PE-B part 2 final review m4: the app waits the call's limit and this, so the Host's own words reach the person
+describe('the time an ask takes outside the plugin’s call', () => {
+  it('is within what the app adds to a call’s limit', () => {
+    expect(PLUGIN_START_WAIT_MS + 2 * FOLDER_READ_MS).toBeLessThanOrEqual(CHECK_ASK_OVERHEAD_MS)
   })
 })

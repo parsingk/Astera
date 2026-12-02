@@ -6,13 +6,14 @@
 // **Nothing here rejects.** A Host that cannot be asked, does not answer in time or refuses is an `error` answer: the
 // checks read it as a check that could not be made (asked once more, then a question), never as the code's failure.
 import type { CompletionChecksDeps } from '../../core/orchestration/command'
-import { checkAnswerOf, unavailable } from '../../core/orchestration/pluginChecks'
+import { CHECK_ASK_OVERHEAD_MS, checkAnswerOf, unavailable } from '../../core/orchestration/pluginChecks'
 import { CHECK_TIMEOUT_MS } from '../../core/orchestration/types'
 import { TIMEOUT_HEADROOM_MS } from '../../core/publicContract'
 
-/** How long the app waits for a plugin's check: the Host's own limit and the headroom, so the Host's "did not answer
- *  within 30 minutes" is what a person reads rather than the app's deadline racing it. */
-export const PLUGIN_CHECK_DEADLINE_MS = CHECK_TIMEOUT_MS + TIMEOUT_HEADROOM_MS
+/** How long the app waits for a plugin's check: the Host's own limit, what the Host spends on an ask outside the
+ *  plugin's call, and the headroom, so the Host's "did not answer within 30 minutes" is what a person reads rather than
+ *  the app's deadline racing it. */
+export const PLUGIN_CHECK_DEADLINE_MS = CHECK_TIMEOUT_MS + CHECK_ASK_OVERHEAD_MS + TIMEOUT_HEADROOM_MS
 
 type Call = (m: { cmd: string; args: Record<string, unknown>; sessionId: string; timeoutMs?: number }) => Promise<{ status: number; body: unknown }>
 
@@ -45,7 +46,7 @@ export function createAppCompletionChecks(d: { call: Call }): CompletionChecksDe
       const limit = opts?.timeoutMs
       const args = { plugin, input, ...(limit !== undefined ? { timeoutMs: limit } : {}) }
       try {
-        r = await d.call({ cmd: 'checks-plugin-run', args, sessionId: '', timeoutMs: limit !== undefined ? limit + TIMEOUT_HEADROOM_MS : PLUGIN_CHECK_DEADLINE_MS })
+        r = await d.call({ cmd: 'checks-plugin-run', args, sessionId: '', timeoutMs: limit !== undefined ? limit + CHECK_ASK_OVERHEAD_MS + TIMEOUT_HEADROOM_MS : PLUGIN_CHECK_DEADLINE_MS })
       } catch (e) {
         return { name: plugin, ...unavailable(`the Host could not be asked: ${e instanceof Error ? e.message : String(e)}`) }
       }

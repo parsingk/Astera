@@ -269,6 +269,11 @@ describe('docs/plugins.md', () => {
     expect(readme).toContain('/// <reference types="@astera-app/plugin-sdk/panel" />')
     const changelog = section(read('packages/plugin-sdk/CHANGELOG.md'), '## 0.3.0')
     for (const f of ['`PLUGIN_API_VERSION`', '`@astera-app/plugin-sdk/panel`', '`pending`', '`unknown`', '`revision`', '`ctx.panels`', '`onPanelMessage`']) expect(changelog, f).toContain(f)
+    // PE-B part 2 final review I1: an older Astera drops `revision` and lets a result for another commit pass, so a check
+    // that sends one holds itself back from it
+    expect(changelog).not.toContain('reads `pending`, `unknown` and `revision` as an answer of the wrong shape')
+    expect(changelog).toContain('ignores `revision`')
+    expect(changelog).toContain('`astera.minAsteraVersion`')
   })
 
   // Every capability runs since plugin Phase 5: Not yet names a capability exactly when this Astera does not run it
@@ -418,6 +423,14 @@ describe('docs/plugins.md', () => {
     expect(cc).toContain('changes that are in no commit')
     expect(cc).toContain('anywhere in the working tree')
     expect(cc).toContain('"still pending after 30 minutes')
+    // PE-B part 2 final review I1, m5, m8
+    expect(cc).toContain('`astera.minAsteraVersion`')
+    expect(cc).toContain('ignores `revision`')
+    expect(cc).toContain('is cut to them')
+    expect(cc).toContain('the `state` of its latest `pending` answer')
+    const sdkSource = read('packages/plugin-sdk/src/index.ts').replace(/\s+\*?\s*/g, ' ')
+    expect(sdkSource).toContain('astera.minAsteraVersion')
+    expect(sdkSource).toContain('the `state` of its latest `pending` answer')
     // The other guides: the id a Task names, the fields a result carries, the question's answers
     const cli = prose(read('docs/cli.md'))
     for (const f of ['`plugin:<id>`', '`skip-check`', '`diagnostics`', '`externalUrl`', '`skipped: true`', 'could not run']) expect(cli, f).toContain(f)

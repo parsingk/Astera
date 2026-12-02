@@ -122,7 +122,7 @@ function summaryOf(task: Task, validation: TaskValidation, review: TaskReview): 
     const checks = failedChecksSummary(validation.checks)
     if (checks !== null) parts.push(checks)
     for (const c of validation.checks.filter((x) => x.status === 'error'))
-      parts.push(`${c.name} could not run: ${oneLine(c.summary ?? 'error').slice(0, 200)}`)
+      parts.push(`${c.name} ${c.unknown === true ? 'could not tell' : 'could not run'}: ${oneLine(c.summary ?? 'error').slice(0, 200)}`)
   }
   if (review.status === 'failed') {
     const blocking = review.issues.filter((i) => i.blocking)

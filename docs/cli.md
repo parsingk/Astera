@@ -2158,7 +2158,7 @@ ended without a verdict), `running`, `passed` or `failed`. A check a person skip
 plugin check that could not be made, or could not tell (`unknown: true`), leaves validation `pending` while the task waits on its question, and
 `failed` once it does not (a person answered `mark-failed`, say). `failureSummary` says in one line what
 failed, validation first: the failing checks with their exit codes and the last line of their output, a
-plugin check's summary or why it could not run, then the blocking findings or the reviewer's reason. It
+plugin check's summary or why it could not run or could not tell, then the blocking findings or the reviewer's reason. It
 is `null` when nothing failed.
 `completionOverride` is there when a person marked the task done without its checks being met, with
 their reason. An unknown run is a 4, a Job id included, with `astera runs list` as its step.

@@ -432,7 +432,8 @@ asked with:
 - `workspace.head`, the folder's commit when Astera asked, read again at each ask, and absent when it could not be read
   (not a repository, git failed). A check that looks up a result computed elsewhere asks for this commit.
 - `previous`, on an ask that follows a `pending` answer: `{ pending, since, state? }`, how many times the check
-  answered pending in this round, when Astera first asked it, and the `state` it last gave.
+  answered pending in this round, when Astera first asked it, and the `state` of its latest `pending` answer (absent
+  when that answer gave none).
 
 **A check plugin runs outside any sandbox, for every Task.** It is trusted code running as you
 ([Plugins are trusted code](#plugins-are-trusted-code)). A Task whose workers ran in their CLI's sandbox has its run
@@ -473,11 +474,14 @@ commit (a tracked change or an untracked file that is not ignored, anywhere in t
 a larger repository counts the whole tree), counts as `unknown`, with Astera's reason ahead of the plugin's summary
 ("the result is for abc1234, and this Task's work is at def5678 (the plugin said: passed)"). A result for other code
 never lets a Task pass. A check of the folder as it is, like the one above, sends no `revision`, and its answer stands
-as it is.
+as it is. An Astera older than this guide ignores `revision`, and a `passed` for another commit passes there: a check
+that sends `revision` sets `astera.minAsteraVersion` to the first Astera that judges it, so an older one does not run
+it and its check goes to a person as one that could not be made.
 
 **A result that is not ready yet is asked again.** A `pending` answer is no result: Astera waits and asks the same check
 again, with `previous`. It waits `retryAfterSeconds` when the answer gives it, kept within 5 to 120 seconds, else 10
-seconds, then twice as long each time, up to 60. A `state` of at most 2,000 characters (a longer one makes the answer
+seconds, then twice as long each time, up to 60. A wait that would run past the 30 minutes is cut to them, and no ask
+follows it. A `state` of at most 2,000 characters (a longer one makes the answer
 the wrong shape) comes back as `previous.state` and is never shown to anyone. Still pending once the 30 minutes are
 spent, the check counts as `unknown` ("still pending after 30 minutes (the plugin said: ...)"). The Task shows as
 checking meanwhile, and keeps its folder. A Task stopped meanwhile asks nothing more, and an Astera that restarts
