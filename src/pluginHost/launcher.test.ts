@@ -486,3 +486,47 @@ describe('runLauncher: settings and secrets', () => {
     expect(await l.ask('jobSource.list', {})).toMatchObject({ error: { code: RPC_NOT_READY, message: 'the plugin is stopping' } })
   })
 })
+
+// PE-B part 1: a plugin's panels and its Host code exchange messages
+describe('runLauncher: panel messages', () => {
+  it('answers panel.message with what onPanelMessage returned', async () => {
+    const l = launch({
+      default: {
+        onPanelMessage: (message: unknown, from: { panel: string }, ctx: PluginContext) => ({ echo: message, panel: from.panel, hasCtx: typeof ctx.log.info === 'function' })
+      }
+    })
+    expect(await l.ask('initialize', INIT_PARAMS)).toMatchObject({ result: { handlers: ['onPanelMessage'] } })
+    expect(await l.ask('panel.message', { panel: 'main', message: { x: 1 } })).toMatchObject({ result: { echo: { x: 1 }, panel: 'main', hasCtx: true } })
+    expect(await l.ask('panel.message', { message: { x: 1 } })).toMatchObject({ error: { code: -32602 } })
+  })
+
+  it('answers a panel message to a plugin without onPanelMessage with an error', async () => {
+    const l = launch({ default: { activate() {} } })
+    await l.ask('initialize', INIT_PARAMS)
+    expect(await l.ask('panel.message', { panel: 'main', message: 1 })).toMatchObject({ error: { message: 'the plugin has no onPanelMessage' } })
+  })
+
+  it('ctx.panels.post sends panels.post', async () => {
+    let ctx: PluginContext | undefined
+    const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
+    await l.ask('initialize', INIT_PARAMS)
+    const posted = ctx!.panels.post({ a: 1 }, { panel: 'p' })
+    const req = await vi.waitFor(() => {
+      const r = l.out.find((m) => m.method === 'panels.post')
+      if (!r) throw new Error('no panels.post')
+      return r
+    })
+    expect(req.params).toEqual({ message: { a: 1 }, panel: 'p' })
+    l.send({ id: req.id, result: {} })
+    await posted
+    const toAll = ctx!.panels.post('hi')
+    const second = await vi.waitFor(() => {
+      const r = l.out.filter((m) => m.method === 'panels.post')[1]
+      if (!r) throw new Error('no second panels.post')
+      return r
+    })
+    expect(second.params).toEqual({ message: 'hi' })
+    l.send({ id: second.id, error: { code: -32602, message: 'too large' } })
+    await expect(toAll).rejects.toMatchObject({ message: 'too large' })
+  })
+})

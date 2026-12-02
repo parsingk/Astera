@@ -11,6 +11,7 @@ import { PanelNetRefused } from './panelNet'
 import type { OriginGrant } from '../../core/plugins/broker'
 import type { PluginAuditRecord } from '../../core/plugins/pluginAudit'
 import type { PluginManager } from './manager'
+import { PluginRequestFailed } from './runtime'
 
 let dir: string
 let profile: string
@@ -211,5 +212,74 @@ describe('the Host answering a panel', () => {
   it('cancels one request by its key', async () => {
     const { broker } = await setUp()
     expect(body(await broker.command({ op: 'net-cancel', plugin: 'http-client', key: 'k' }))).toEqual({ cancelled: true })
+  })
+})
+
+// PE-B part 1: a panel's messages to its plugin's Host code
+describe('the Host relaying a panel to its Host code', () => {
+  async function installed(entry: boolean): Promise<void> {
+    const at = path.join(pluginsRoot(profile), 'installed', 'http-client')
+    await fs.mkdir(at, { recursive: true })
+    await fs.writeFile(
+      path.join(at, 'package.json'),
+      JSON.stringify({
+        name: 'http-client',
+        version: '1.0.0',
+        astera: { apiVersion: '2', ui: 'ui/index.html', ...(entry ? { entry: 'main.js' } : {}), permissions: ['panels.register', 'network.request'] }
+      })
+    )
+  }
+  const brokerWith = (request: (id: string, method: string, params: unknown, timeoutMs: number) => Promise<unknown>) =>
+    createPanelBroker({ profileDir: profile, records: async () => [record()], net: fakeNet(), runtime: { request } })
+
+  it("host-send answers the plugin's reply", async () => {
+    await installed(true)
+    const asked: unknown[] = []
+    const broker = brokerWith(async (id, method, params, timeoutMs) => {
+      asked.push({ id, method, params, timeoutMs })
+      return { pong: true }
+    })
+    const r = await broker.command({ op: 'host-send', plugin: 'http-client', panel: 'main', message: { ping: 1 } })
+    expect(r).toEqual({ status: 200, body: { reply: { pong: true } } })
+    expect(asked).toEqual([{ id: 'http-client', method: 'panel.message', params: { panel: 'main', message: { ping: 1 } }, timeoutMs: 15_000 }])
+  })
+
+  it('host-send refuses a plugin with no Host code', async () => {
+    await installed(false)
+    const r = await brokerWith(async () => ({}))
+      .command({ op: 'host-send', plugin: 'http-client', panel: 'main', message: 1 })
+    expect(r.status).toBe(409)
+    expect(body(r).code).toBe('NO_HOST_CODE')
+  })
+
+  it('a plugin turned off rejects a pending host-send', async () => {
+    await installed(true)
+    const r = await brokerWith(async () => {
+      throw new PluginRequestFailed(503, 'http-client exited while it answered')
+    }).command({ op: 'host-send', plugin: 'http-client', panel: 'main', message: 1 })
+    expect(r.status).toBe(503)
+    expect(body(r).code).toBe('PLUGIN_NOT_RUNNING')
+  })
+
+  it('host-send refuses a message or a reply past 64 KiB', async () => {
+    await installed(true)
+    const big = 'x'.repeat(70 * 1024)
+    expect((await brokerWith(async () => ({})).command({ op: 'host-send', plugin: 'http-client', panel: 'main', message: big })).status).toBe(413)
+    const r = await brokerWith(async () => big).command({ op: 'host-send', plugin: 'http-client', panel: 'main', message: 1 })
+    expect(r.status).toBe(502)
+    expect(body(r).code).toBe('REPLY_TOO_LARGE')
+  })
+
+  it('host-send says a plugin that timed out or threw', async () => {
+    await installed(true)
+    const late = await brokerWith(async () => {
+      throw new PluginRequestFailed(504, 'no answer')
+    }).command({ op: 'host-send', plugin: 'http-client', panel: 'main', message: 1 })
+    expect(body(late).code).toBe('TIMEOUT')
+    const threw = await brokerWith(async () => {
+      throw new PluginRequestFailed(502, 'onPanelMessage threw: boom')
+    }).command({ op: 'host-send', plugin: 'http-client', panel: 'main', message: 1 })
+    expect(threw.status).toBe(502)
+    expect(body(threw)).toMatchObject({ code: 'PLUGIN_FAILED', error: 'onPanelMessage threw: boom' })
   })
 })

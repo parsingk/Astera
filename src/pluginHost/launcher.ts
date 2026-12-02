@@ -42,7 +42,7 @@ const initializeParams = (v: unknown): InitializeParams | null => {
 }
 
 /** What a plugin's entry may define for the Host to call, beside activate and deactivate (plugin Phase 3 N5). */
-const HANDLERS = ['onEvent', 'send', 'listItems', 'getItem', 'buildJobContext', 'runCheck'] as const
+const HANDLERS = ['onEvent', 'send', 'listItems', 'getItem', 'buildJobContext', 'runCheck', 'onPanelMessage'] as const
 const MEMBERS = ['activate', 'deactivate', ...HANDLERS] as const
 
 /** The plugin an entry exports as its default (`definePlugin`), one default deeper for CommonJS compiled from ESM. */
@@ -109,6 +109,12 @@ export function runLauncher(o: {
       if (method === 'completionCheck.run') {
         if (!isObject(params) || !isObject(params.input)) throw new RpcError(RPC_INVALID_PARAMS, 'completionCheck.run needs { input }')
         return sendable('runCheck', [params.input], signal)
+      }
+      // PE-B part 1: a message from one of the plugin's panels, answered with what onPanelMessage returned
+      if (method === 'panel.message') {
+        if (!isObject(params) || typeof params.panel !== 'string' || params.panel === '' || !('message' in params))
+          throw new RpcError(RPC_INVALID_PARAMS, 'panel.message needs { panel, message }')
+        return sendable('onPanelMessage', [params.message, { panel: params.panel }], signal)
       }
       if (method === 'shutdown') {
         await stop()
@@ -211,6 +217,10 @@ export function runLauncher(o: {
         },
         set: async (name, value) => void (await secretCall('secrets.set', { name, value })),
         delete: async (name) => void (await secretCall('secrets.delete', { name }))
+      },
+      // Through the Host, which relays to the app the plugin's panels live in (PE-B part 1)
+      panels: {
+        post: async (message, options) => void (await secretCall('panels.post', { message, ...(options?.panel !== undefined ? { panel: options.panel } : {}) }))
       },
       log: {
         info: (m) => o.log(`[info] ${m}`),

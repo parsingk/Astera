@@ -7,7 +7,11 @@ import type { PluginsAnswer } from './manager'
 import type { PluginRecord } from './registry'
 import { PluginSecretRefused, PluginStorageRefused, pluginSecrets, pluginStorage, readPanelBindings, updatePanelBindings } from './pluginData'
 import { PanelNetRefused, type createPanelNet } from './panelNet'
-import type { PluginRuntime } from './runtime'
+import { PluginRequestFailed, type PluginRuntime } from './runtime'
+import path from 'node:path'
+import { pluginsRoot } from './registry'
+import { readPackage } from './packageFile'
+import { parseManifest } from '../../core/plugins/manifest'
 import type { PluginAudit } from '../../core/plugins/pluginAudit'
 import type { PluginCalls } from '../../core/plugins/pluginCalls'
 import { BROKER_LIMITS, originOf } from '../../core/plugins/broker'
@@ -47,6 +51,9 @@ const originOfUrl = (url: unknown): string => {
   }
 }
 
+/** How long a panel waits for its Host code's answer. */
+const HOST_SEND_MS = 15_000
+
 /** The ops a plugin without `network.request` is refused. */
 const NETWORK_OPS = new Set(['net-check', 'net', 'net-cancel', 'secrets-list', 'secret-set', 'secret-delete', 'origins-held'])
 
@@ -57,6 +64,8 @@ export function createPanelBroker(d: {
   runtime?: Pick<PluginRuntime, 'request'>
   audit?: PluginAudit
   calls?: Pick<PluginCalls, 'count'>
+  /** Whether the record's installed copy has Host code; by default read from its package.json. */
+  hostCode?: (r: PluginRecord) => Promise<boolean>
 }): { command(args: Record<string, unknown>): Promise<PluginsAnswer>; cancelAll(plugin?: string): void } {
   /** The plugin's panel secrets with their origins, and every secret value it has (to take out of a response). */
   async function secretsOf(r: PluginRecord): Promise<{ secrets: { name: string; value: string; origins: string[] }[]; redact: string[] }> {
@@ -68,6 +77,25 @@ export function createPanelBroker(d: {
       if (value !== undefined) secrets.push({ name, value, origins: bindings[name]?.origins ?? [] })
     }
     return { secrets, redact: (await store.values()).filter((v) => v.length >= BROKER_LIMITS.redactMin) }
+  }
+
+  const hostCode =
+    d.hostCode ??
+    (async (r: PluginRecord): Promise<boolean> => {
+      const read = await readPackage(path.join(pluginsRoot(d.profileDir), 'installed', r.folder))
+      if (!read.ok) return false
+      const m = parseManifest(read.pkg)
+      return m.ok && m.manifest.entry !== undefined
+    })
+
+  /** The bytes of a JSON value, or null when JSON cannot hold it. */
+  const jsonBytes = (v: unknown): number | null => {
+    try {
+      const text = JSON.stringify(v)
+      return text === undefined ? null : Buffer.byteLength(text)
+    } catch {
+      return null
+    }
   }
 
   async function listed(r: PluginRecord): Promise<{ name: string; origins: string[] }[]> {
@@ -177,8 +205,24 @@ export function createPanelBroker(d: {
           throw e
         }
       }
-      case 'host-send':
-        return { status: 501, body: { code: 'NOT_SUPPORTED', error: 'a panel’s messages to its Host code are not answered by this Host' } }
+      case 'host-send': {
+        if (!d.runtime) return { status: 501, body: { code: 'NOT_SUPPORTED', error: 'this Host runs no plugin code' } }
+        if (!(await hostCode(r))) return no('NO_HOST_CODE', `${r.id} has no Host code to answer its panels`, 409)
+        const panel = str(args.panel)
+        if (panel === undefined || panel === '') return no('BAD_REQUEST', 'host-send needs the panel')
+        const size = jsonBytes(args.message)
+        if (size === null) return no('BAD_REQUEST', 'a panel message is JSON')
+        if (size > BROKER_LIMITS.hostMessageBytes) return no('TOO_LARGE', `a panel message is at most ${BROKER_LIMITS.hostMessageBytes / 1024} KiB`, 413)
+        try {
+          const reply = (await d.runtime.request(r.id, 'panel.message', { panel, message: args.message }, HOST_SEND_MS)) ?? null
+          if ((jsonBytes(reply) ?? Infinity) > BROKER_LIMITS.hostMessageBytes)
+            return no('REPLY_TOO_LARGE', `${r.id} answered more than ${BROKER_LIMITS.hostMessageBytes / 1024} KiB`, 502)
+          return { status: 200, body: { reply } }
+        } catch (e) {
+          if (!(e instanceof PluginRequestFailed)) throw e
+          return no(e.status === 503 ? 'PLUGIN_NOT_RUNNING' : e.status === 504 ? 'TIMEOUT' : 'PLUGIN_FAILED', e.message, e.status)
+        }
+      }
       default:
         return no('BAD_REQUEST', `plugins-panel has no op ${op}`)
     }

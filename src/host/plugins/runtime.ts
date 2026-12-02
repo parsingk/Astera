@@ -12,6 +12,7 @@ import { REDACT_MIN, redactSecrets, redactTerms, redactionTerms } from '../../co
 import type { OrchCall } from '../../core/host/orchProtocol'
 import { RPC_CLOSED, RPC_INTERNAL_ERROR, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND, RPC_NOT_READY, RpcError, createRpcPeer, type RpcPeer } from '../../core/plugins/rpc'
 import { capabilityPermissionProblem, type PluginCapability } from '../../core/plugins/manifest'
+import { BROKER_LIMITS } from '../../core/plugins/broker'
 import { PluginSecretRefused, pluginCursor, pluginSecrets, type CursorStore } from './pluginData'
 import { DeliveryInterrupted, createDeliverer, type Deliverer, type DeliverySource, type DeliveryTimings } from './deliverer'
 import { NOTIFICATION_MAX_AGE_MS, type PluginNotification } from '../../core/plugins/notifications'
@@ -133,6 +134,8 @@ interface Slot {
   /** Each secret it read or set since it was started, by name: kept through a restart after a crash (2c final review
    *  I2), and one value a name, so a plugin that keeps a cursor there does not grow every log line's cost (M11). */
   learned: Map<string, string>
+  /** When its last panel messages were posted, for the 20 a second (PE-B part 1). */
+  posts?: number[]
   /** What its log hides, worked out from `launch.redact` and `learned` when either changes. */
   terms?: string[]
   exited?: Promise<void>
@@ -244,6 +247,9 @@ export function createPluginRuntime(d: {
   /** The plugin audit log (Workspace & Plugin Platform V2 spec E3): each start, each exit, a stop asked for and a
    *  give-up, kept after the plugin's own log is gone. Absent: nothing is recorded. */
   audit?: PluginAudit
+  /** Where a plugin's `ctx.panels.post` goes: the app, which hands it to that plugin's open panels (PE-B part 1). Absent:
+   *  a post is accepted and reaches nobody. */
+  postToPanels?: (plugin: string, panel: string | undefined, message: unknown) => void
 }): PluginRuntime {
   const t: PluginTimings = { ...PLUGIN_TIMINGS, ...d.timings }
   const spawn = d.spawn ?? nodeSpawn
@@ -325,6 +331,29 @@ export function createPluginRuntime(d: {
       if (e instanceof PluginSecretRefused) throw new RpcError(RPC_INVALID_PARAMS, e.message)
       throw new RpcError(RPC_INTERNAL_ERROR, `the plugin's secrets could not be used: ${e instanceof Error ? e.message : String(e)}`)
     }
+  }
+
+  /** A plugin's message to its panels (PE-B part 1): JSON, at most BROKER_LIMITS.hostMessageBytes, at most
+   *  BROKER_LIMITS.hostMessagesPerSecond a second, relayed to the app. */
+  const panelPost = (s: Slot, params: unknown): unknown => {
+    const p = isObject(params) ? params : null
+    if (!p || !('message' in p) || (p.panel !== undefined && typeof p.panel !== 'string'))
+      throw new RpcError(RPC_INVALID_PARAMS, 'panels.post needs { message, panel? }')
+    let text: string | undefined
+    try {
+      text = JSON.stringify(p.message)
+    } catch {
+      text = undefined
+    }
+    if (text === undefined) throw new RpcError(RPC_INVALID_PARAMS, 'a panel message is JSON')
+    if (Buffer.byteLength(text) > BROKER_LIMITS.hostMessageBytes) throw new RpcError(RPC_INVALID_PARAMS, `a panel message is at most ${BROKER_LIMITS.hostMessageBytes / 1024} KiB`)
+    const t = now()
+    s.posts = (s.posts ?? []).filter((x) => t - x < 1000)
+    if (s.posts.length >= BROKER_LIMITS.hostMessagesPerSecond)
+      throw new RpcError(RPC_INVALID_PARAMS, `at most ${BROKER_LIMITS.hostMessagesPerSecond} panel messages a second`)
+    s.posts.push(t)
+    d.postToPanels?.(s.launch.id, p.panel as string | undefined, p.message)
+    return {}
   }
 
   /** Counts the stale notifications skipped since the last such line, in one line (N9). */
@@ -439,6 +468,7 @@ export function createPluginRuntime(d: {
       onRequest: async (method, params) => {
         if (method === 'call') return forward(s, granted, params)
         if (method === 'secrets.get' || method === 'secrets.set' || method === 'secrets.delete') return secretRequest(s, method, params)
+        if (method === 'panels.post') return panelPost(s, params)
         throw new RpcError(RPC_METHOD_NOT_FOUND, `no method ${method}`)
       }
     })

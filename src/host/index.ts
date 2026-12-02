@@ -935,6 +935,8 @@ async function main(): Promise<void> {
     orch: { call: (a) => orch.call(a) },
     log: (m) => log.write(m),
     audit: pluginAudit,
+    // A plugin's ctx.panels.post goes to the app, which hands it to that plugin's open panels (PE-B part 1)
+    postToPanels: (plugin, panel, message) => server.broadcast({ t: 'plugin-panel-post', plugin, ...(panel !== undefined ? { panel } : {}), message }),
     // Event plugins are handed the public event log from a cursor of their own (plugin Phase 3 N1)
     events: eventLog,
     // Notification plugins are sent each one worded in the app's language, read when it is made, a Job by its

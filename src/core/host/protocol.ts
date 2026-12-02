@@ -454,6 +454,9 @@ export type HostMessage =
    *  (design §5). Sent only to a client whose `hello` said `role: 'app'`, and answered with
    *  `orch-acted` carrying the same `call`. */
   | { t: 'orch-act'; call: string; act: string; args: unknown }
+  /** A plugin's Host code posting to its panels (`ctx.panels.post`, PE-B part 1): the app hands `message` to that
+   *  plugin's open panels, or to the one named. An older app ignores it. */
+  | { t: 'plugin-panel-post'; plugin: string; panel?: string; message: unknown }
   /** The whole orchestration state, pushed after every commit so the app can swap its mirror and
    *  derive its snapshot the way it does today (design §5). The whole state and not a patch because
    *  deriving a snapshot needs all of it anyway. To a client that reads the latest

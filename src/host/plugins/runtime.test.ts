@@ -56,6 +56,7 @@ function runtime(
     notify?: (e: AsteraEvent) => PluginNotification | null | Promise<PluginNotification | null>
     delivery?: Partial<DeliveryTimings>
     now?: () => number
+    postToPanels?: (plugin: string, panel: string | undefined, message: unknown) => void
     audit?: PluginAudit
     launcher?: string
   } = {}
@@ -88,7 +89,8 @@ function runtime(
     ...(extra.now ? { now: extra.now } : {}),
     ...(extra.audit ? { audit: extra.audit } : {}),
     ...(extra.maxLine !== undefined ? { maxLine: extra.maxLine } : {}),
-    ...(extra.cursors ? { cursors: extra.cursors } : {})
+    ...(extra.cursors ? { cursors: extra.cursors } : {}),
+    ...(extra.postToPanels ? { postToPanels: extra.postToPanels } : {})
   })
   started.push(r)
   return { r, calls, hostLog, profile, ring }
@@ -1099,4 +1101,49 @@ describe('job-source plugins (plugin Phase 4 J6, J8)', () => {
     r.start(sourcePlugin('js6', 'export default { listItems() {}, buildJobContext() {} }'))
     await until(() => expect(r.status('js6')).toMatchObject({ status: 'failed', reason: expect.stringContaining('the job-source capability needs getItem in its entry') }))
   }, 90_000)
+})
+
+// PE-B part 1: messages between a plugin's panels and its Host code go through the Host
+describe('panel messages through the runtime', () => {
+  it('relays panels.post', async () => {
+    const posts: unknown[] = []
+    const { r } = runtime({}, { postToPanels: (plugin, panel, message) => void posts.push({ plugin, panel, message }) })
+    r.start(plugin('posting', `export default { async activate(ctx) { await ctx.panels.post({ hello: 1 }, { panel: 'main' }); await ctx.panels.post('all'); console.error('posted') } }`))
+    await until(() => expect(logOf(r, 'posting')).toContain('posted'))
+    expect(posts).toEqual([
+      { plugin: 'posting', panel: 'main', message: { hello: 1 } },
+      { plugin: 'posting', panel: undefined, message: 'all' }
+    ])
+  })
+
+  it('refuses a panels.post past 64 KiB', async () => {
+    const posts: unknown[] = []
+    const { r } = runtime({}, { postToPanels: (plugin, panel, message) => void posts.push({ plugin, panel, message }) })
+    r.start(plugin('big', `export default { async activate(ctx) { await ctx.panels.post('x'.repeat(70000)).then(() => console.error('sent'), (e) => console.error('refused ' + e.message)) } }`))
+    await until(() => expect(logOf(r, 'big')).toContain('refused'))
+    expect(posts).toEqual([])
+  })
+
+  it('refuses the 21st panels.post in a second', async () => {
+    const posts: unknown[] = []
+    const { r } = runtime({}, { postToPanels: (plugin, panel, message) => void posts.push({ plugin, panel, message }) })
+    r.start(
+      plugin(
+        'chatty',
+        `export default { async activate(ctx) {
+          const all = await Promise.allSettled(Array.from({ length: 25 }, (_, i) => ctx.panels.post(i)))
+          console.error('ok ' + all.filter((x) => x.status === 'fulfilled').length + ' refused ' + all.filter((x) => x.status === 'rejected').length)
+        } }`
+      )
+    )
+    await until(() => expect(logOf(r, 'chatty')).toContain('ok 20 refused 5'))
+    expect(posts).toHaveLength(20)
+  })
+
+  it('asks a plugin panel.message and answers its reply', async () => {
+    const { r } = runtime()
+    r.start(plugin('answering', `export default { onPanelMessage(message, from) { return { got: message, from: from.panel } } }`))
+    await until(() => expect(r.status('answering')).toMatchObject({ status: 'running' }))
+    expect(await r.request('answering', 'panel.message', { panel: 'main', message: { q: 1 } }, 10_000)).toEqual({ got: { q: 1 }, from: 'main' })
+  })
 })

@@ -36,6 +36,9 @@ export interface PluginContext {
   /** The permissions the person granted, a subset of those the manifest asks for. */
   permissions: readonly string[]
   log: PluginLog
+  /** The plugin's open panels: `post` sends a JSON message (at most 64 KiB, 20 a second) to each of them, or to one panel
+   *  by its id; a panel takes it with `window.astera.host.onMessage`. A panel that is not open gets nothing. */
+  panels: { post(message: unknown, options?: { panel?: string }): Promise<void> }
   /** Aborted when Astera stops the plugin: disabled, removed, updated, or the Host leaving. In a handler (`onEvent`,
    *  `send`, `listItems`, `getItem`, `buildJobContext`, `runCheck`) it is that call's: it also aborts when Astera stops
    *  waiting for the call (30 seconds for an event or a notification, 15 for a job source, 30 minutes for a check). */
@@ -55,6 +58,9 @@ export interface PluginDefinition {
    *  you have seen. A property rather than a method, so a handler that takes only `AsteraEvent` does not typecheck:
    *  it would throw on a gap. */
   onEvent?: (event: AsteraEvent | EventGap, ctx: PluginContext) => void | Promise<void>
+  /** A message one of the plugin's panels sent with `window.astera.host.send`, and which panel sent it. What it returns
+   *  (JSON, at most 64 KiB) is the panel's answer; it must settle within 15 s. */
+  onPanelMessage?: (message: unknown, from: { panel: string }, ctx: PluginContext) => unknown | Promise<unknown>
 }
 
 /** The plugin an entry file exports as its default. */
