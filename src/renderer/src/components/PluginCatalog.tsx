@@ -70,19 +70,9 @@ export function PluginCatalogView({
       </div>
     )
   if (catalog === null) return <p className="settings-hint">{t('settings.plugins.catalog.reading')}</p>
-  if (catalog.configured !== true)
-    return (
-      <div className="plugin-catalog">
-        <p className="settings-hint">{t('settings.plugins.catalog.none')}</p>
-        <div className="settings-row plugin-catalog-source">
-          <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.urlPlaceholder')} aria-label={t('settings.plugins.catalog.url')} value={url} onChange={(e) => setUrl(e.target.value)} />
-          <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.keysPlaceholder')} aria-label={t('settings.plugins.catalog.keys')} value={keys} onChange={(e) => setKeys(e.target.value)} />
-          <button className="settings-gen-refresh" disabled={url.trim() === '' || keys.trim() === ''} onClick={() => onConfigure(url.trim(), keys.trim())}>
-            {t('settings.plugins.catalog.save')}
-          </button>
-        </div>
-      </div>
-    )
+  // PE-C: the official catalog is the source when none is set; one's own replaces it until the person goes back
+  const official = catalog.official === true
+  const unavailable = Array.isArray(catalog.unavailable) ? catalog.unavailable.length : 0
   const plugins = (Array.isArray(catalog.plugins) ? catalog.plugins : []).filter(isRow)
   const shown = filterCatalog(plugins, query, category)
   const expired = catalog.expired === true
@@ -90,6 +80,7 @@ export function PluginCatalogView({
   return (
     <div className="plugin-catalog">
       <div className="settings-row plugin-catalog-head">
+        {official && <strong className="plugin-catalog-official">{t('settings.plugins.catalog.official')}</strong>}
         <span className="plugin-catalog-from">
           {read !== null && typeof catalog.sequence === 'number'
             ? t('settings.plugins.catalog.from', { url: str(catalog.url), sequence: catalog.sequence, when: read })
@@ -98,13 +89,29 @@ export function PluginCatalogView({
         <button className="settings-gen-refresh" disabled={busy !== null} onClick={onRefresh}>
           {busy === 'refresh' ? t('settings.plugins.catalog.refreshing') : t('settings.plugins.catalog.refresh')}
         </button>
-        <button className="ghost danger" disabled={busy !== null} onClick={onClear}>
-          {t('settings.plugins.catalog.clear')}
-        </button>
+        {!official && (
+          <button className="ghost" disabled={busy !== null} onClick={onClear}>
+            {t('settings.plugins.catalog.backToOfficial')}
+          </button>
+        )}
       </div>
+      {official && (
+        <details className="plugin-catalog-own">
+          <summary>{t('settings.plugins.catalog.useOwn')}</summary>
+          <p className="settings-hint">{t('settings.plugins.catalog.ownHint')}</p>
+          <div className="settings-row plugin-catalog-source">
+            <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.urlPlaceholder')} aria-label={t('settings.plugins.catalog.url')} value={url} onChange={(e) => setUrl(e.target.value)} />
+            <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.keysPlaceholder')} aria-label={t('settings.plugins.catalog.keys')} value={keys} onChange={(e) => setKeys(e.target.value)} />
+            <button className="settings-gen-refresh" disabled={url.trim() === '' || keys.trim() === ''} onClick={() => onConfigure(url.trim(), keys.trim())}>
+              {t('settings.plugins.catalog.save')}
+            </button>
+          </div>
+        </details>
+      )}
       {typeof catalog.expires === 'number' && <p className="settings-hint">{t('settings.plugins.catalog.expires', { when: new Date(catalog.expires).toLocaleDateString() })}</p>}
       {expired && <p className="settings-hint is-warning">{t('settings.plugins.catalog.expired')}</p>}
       {typeof catalog.problem === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.problem', { problem: catalog.problem })}</p>}
+      {unavailable > 0 && <p className="settings-hint">{t('settings.plugins.catalog.unavailable', { count: unavailable })}</p>}
       <div className="settings-row plugin-catalog-filter">
         <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.search')} aria-label={t('settings.plugins.catalog.search')} value={query} onChange={(e) => onQuery(e.target.value)} />
         <Select
@@ -128,6 +135,7 @@ export function PluginCatalogView({
             <div className="plugin-catalog-title">
               <strong>{str(p.name) || id}</strong>
               <span className="plugin-inspector-dim">{id}</span>
+              {p.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
               <span className={`plugin-trust is-${str(p.trustLevel) === 'restricted-ui' || str(p.trustLevel) === 'declarative' ? str(p.trustLevel) : 'trusted'}`}>{trustLabel(p.trustLevel, t)}</span>
             </div>
             {str(p.description) !== '' && <p className="plugin-catalog-desc">{str(p.description)}</p>}

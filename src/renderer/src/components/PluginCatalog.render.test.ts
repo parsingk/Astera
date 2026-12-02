@@ -29,10 +29,34 @@ const render = (catalog: Record<string, unknown> | null, over: Record<string, un
 
 // Phase 4 (spec M3): the catalog in Settings, Plugins
 describe('PluginCatalogView', () => {
-  it('says no catalog is set, and offers the address and keys to set one', () => {
-    const html = render({ configured: false })
-    expect(html).toContain(en('settings.plugins.catalog.none'))
+  // PE-C: the official catalog is shown with no setup, and the form for one's own catalog stays reachable
+  it('names the official catalog and keeps the form for one’s own catalog reachable', () => {
+    const html = render({ configured: true, official: true, url: 'https://o.invalid/index.json', sequence: 1, plugins: [] })
+    expect(html).toContain(en('settings.plugins.catalog.official'))
+    expect(html).toContain(en('settings.plugins.catalog.useOwn'))
+    expect(html).toContain(`aria-label="${en('settings.plugins.catalog.url')}"`)
     expect(html).toContain(en('settings.plugins.catalog.save'))
+    expect(html).not.toContain(en('settings.plugins.catalog.backToOfficial'))
+  })
+
+  it('offers to go back to the official catalog while one’s own is in use', () => {
+    const html = render({ configured: true, official: false, url: 'https://x.invalid/index.json', sequence: 1, plugins: [] })
+    expect(html).toContain(en('settings.plugins.catalog.backToOfficial'))
+    expect(html).not.toContain(en('settings.plugins.catalog.useOwn'))
+    expect(html).not.toContain(en('settings.plugins.catalog.official'))
+  })
+
+  it('marks an official plugin and counts entries that need a newer Astera', () => {
+    const html = render({
+      configured: true,
+      official: true,
+      url: 'u',
+      sequence: 1,
+      plugins: [{ ...HELLO, official: true }, DUSK],
+      unavailable: [{ id: 'x', reason: 'r' }, { id: 'y', version: '1.0.0', reason: 'r' }]
+    })
+    expect(html.split(`>${en('settings.plugins.catalog.officialBadge')}<`).length - 1).toBe(1)
+    expect(html).toContain(en('settings.plugins.catalog.unavailable', { count: 2 }))
   })
 
   it('shows where the index is from, each plugin’s versions, trust, publisher, license, source and report address', () => {
