@@ -5,10 +5,10 @@ Astera reads one catalog at a time: the **official catalog**, whose address and 
 or a catalog a person sets instead (`astera plugins catalog-configure`). This guide is for whoever runs a catalog, the
 official one included.
 
-The official registry, the public repository `parsingk/astera-plugins` served at
-`https://parsingk.github.io/astera-plugins/index.json`, is not operated yet: it is created, and its keys are made, only
-with the maintainer's approval. Until then the official address answers nothing and Astera says so. Everything below
-can also be run as a private or team catalog today, on disk or on any static https host.
+The official registry is the public repository [parsingk/astera-plugins](https://github.com/parsingk/astera-plugins),
+served at `https://parsingk.github.io/astera-plugins/index.json`. Its root keys (`root-2026-a`, `root-2026-b`) were made
+offline and are built into Astera; its first index was signed on 2026-12-02. Everything below can also be run as a
+private or team catalog, on disk or on any static https host.
 
 ## Why a static registry
 
