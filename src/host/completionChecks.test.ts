@@ -21,6 +21,9 @@ const view = (id: string, over: Record<string, unknown> = {}) => ({
   ...over
 })
 const VIEWS = [view('ok'), view('notifier', { capabilities: ['notification'] }), view('off', { enabled: false, status: 'disabled' })]
+/** No folder to read (PE-B part 2): a test about the plugin list or its start wait spawns no git, whose time would count
+ *  against it (CI on macOS took 80 ms for two reads where a test allows 15). */
+const NO_FOLDER = { readHead: async () => null, readClean: async () => null }
 const INPUT: CompletionCheckInput = { jobId: 'job1', runId: 'run1', taskId: 't1', task: { title: 'T' }, workspace: { root: '/w' } }
 
 /** The folder as the fake git reads it (PE-B part 2): its HEAD and whether it holds changes in no commit, each read counted. */
@@ -70,7 +73,7 @@ describe('the Host’s completion check plugins over the real plugin manager', (
     expect((await manager.install({ path: await folder(root, '@acme/astera-quiet', 'Quiet', []), grant: [] })).status).toBe(200)
     await manager.setEnabled('@acme/astera-quiet', false)
     const asked: unknown[] = []
-    const checks = hostCompletionChecks({ manager, runtime: { request: async (...a: unknown[]) => (asked.push(a), { status: 'passed' }) }, startWaitMs: 0 })
+    const checks = hostCompletionChecks({ manager, runtime: { request: async (...a: unknown[]) => (asked.push(a), { status: 'passed' }) }, startWaitMs: 0, ...NO_FOLDER })
     expect(await checks.plugins()).toEqual([
       { id: '@acme/astera-leftovers', displayName: 'Debug leftovers', check: true, enabled: true },
       { id: '@acme/astera-quiet', displayName: 'Quiet', check: false, enabled: false }
@@ -139,7 +142,8 @@ describe('the Host’s completion check plugins', () => {
       manager: { listNow: async () => ({ status: 200, body: { plugins: [view('ok', { status: states[Math.min(n++, 2)] })] } }) } as never,
       runtime: { request: async (...a: unknown[]) => (asked.push(a), { status: 'passed' }) } as never,
       startWaitMs: 5_000,
-      pollMs: 1
+      pollMs: 1,
+      ...NO_FOLDER
     })
     expect(await checks.run('ok', INPUT)).toEqual({ name: 'ok display', status: 'passed', summary: 'passed' })
     expect(n).toBe(3)
@@ -153,7 +157,8 @@ describe('the Host’s completion check plugins', () => {
         manager: { listNow: async () => ({ status: 200, body: { plugins: [view('ok', { status, ...(reason ? { reason } : {}) })] } }) } as never,
         runtime: { request: async () => (asked.push(status), Promise.reject(new PluginRequestFailed(503, `ok is ${status}`))) } as never,
         startWaitMs: 20,
-        pollMs: 1
+        pollMs: 1,
+        ...NO_FOLDER
       })
     const t0 = Date.now()
     expect(await make2('starting').run('ok', INPUT)).toMatchObject({ status: 'error', summary: 'ok is starting' })
