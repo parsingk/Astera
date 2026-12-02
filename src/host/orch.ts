@@ -35,6 +35,7 @@ import { controllerRefusal } from '../core/host/controllerGate'
 import type { ControlPlaneReport } from '../core/controlPlane/report'
 import { PLUGIN_COMMAND_PERMISSIONS, PLUGIN_SENSITIVE_COMMANDS, pluginRefusal } from '../core/host/pluginGate'
 import type { PluginAudit } from '../core/plugins/pluginAudit'
+import type { PanelCommands } from './plugins/commands'
 import type { PluginCalls } from '../core/plugins/pluginCalls'
 import { sanitizeForController } from '../core/remote/sanitize'
 import { t } from '../core/i18n'
@@ -626,6 +627,8 @@ export function createHostOrch(a: {
   /** The plugin audit log (Workspace & Plugin Platform V2 spec E3): a plugin's refused calls and the calls it makes that
    *  change something, and the plugin changes the app and the CLI make. Absent: nothing is recorded. */
   pluginAudit?: PluginAudit
+  /** PE-B part 1: what answers a plugin panel's broker calls for the app (`plugins-panel`). */
+  panelBroker?: PanelCommands
   /** Each plugin's admitted calls and refusals by command (Phase 2 remaining, Plugin Inspector). */
   pluginCalls?: Pick<PluginCalls, 'count'>
   /** The shared extensions (Agent Control Plane release 1): every `extensions-*` command, for this machine's app and
@@ -2302,7 +2305,8 @@ export function createHostOrch(a: {
             role: from?.role,
             ...(agentShell(from, sessionId) ? { agentRefusal: AGENT_REFUSAL(cmd) } : {}),
             marks,
-            ...(a.pluginAudit ? { audit: a.pluginAudit } : {})
+            ...(a.pluginAudit ? { audit: a.pluginAudit } : {}),
+            ...(a.panelBroker ? { broker: a.panelBroker } : {})
           })
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }

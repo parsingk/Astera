@@ -1,0 +1,205 @@
+// The Host's side of a plugin panel's broker calls (Plugin Ecosystem PE-B part 1): main decides which plugin a call is
+// from (the guest that sent it), checks the permission and the person's input, shows the prompts, and then asks here,
+// as the app, with `plugins-panel` and an `op`. This keeps what main must not hold: the grants with the plugin record,
+// the secret values, the fetch, the lasting store, and the plugin's process. Every op counts as `panel:<op>` in the
+// Plugin Inspector's calls; a request is audited by its method and origin, never its path, query or body.
+import type { PluginsAnswer } from './manager'
+import type { PluginRecord } from './registry'
+import { PluginSecretRefused, PluginStorageRefused, pluginSecrets, pluginStorage, readPanelBindings, updatePanelBindings } from './pluginData'
+import { PanelNetRefused, type createPanelNet } from './panelNet'
+import type { PluginRuntime } from './runtime'
+import type { PluginAudit } from '../../core/plugins/pluginAudit'
+import type { PluginCalls } from '../../core/plugins/pluginCalls'
+import { BROKER_LIMITS, originOf } from '../../core/plugins/broker'
+
+type Net = Pick<ReturnType<typeof createPanelNet>, 'check' | 'request' | 'cancel' | 'cancelAll'>
+
+/** The status a refusal answers with, by its code; the app reads the code. */
+const STATUS: Record<string, number> = {
+  BAD_REQUEST: 400,
+  SECRET_UNKNOWN: 400,
+  BAD_KEY: 400,
+  BAD_VALUE: 400,
+  BAD_SECRET: 400,
+  NO_PERMISSION: 403,
+  NOT_GRANTED: 403,
+  BLOCKED_ADDRESS: 403,
+  PRIVATE_ADDRESS: 403,
+  SECRET_NOT_BOUND: 403,
+  NOT_INSTALLED: 404,
+  PLUGIN_OFF: 409,
+  CANCELLED: 409,
+  STORAGE_FULL: 413,
+  TOO_MANY_REQUESTS: 429,
+  REDIRECT_LIMIT: 502,
+  TLS: 502,
+  NETWORK: 502,
+  TIMEOUT: 504
+}
+
+const no = (code: string, error: string, status = STATUS[code] ?? 400): PluginsAnswer => ({ status, body: { code, error } })
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+const originOfUrl = (url: unknown): string => {
+  try {
+    return new URL(String(url)).origin
+  } catch {
+    return '?'
+  }
+}
+
+/** The ops a plugin without `network.request` is refused. */
+const NETWORK_OPS = new Set(['net-check', 'net', 'net-cancel', 'secrets-list', 'secret-set', 'secret-delete', 'origins-held'])
+
+export function createPanelBroker(d: {
+  profileDir: string
+  records: () => Promise<PluginRecord[]>
+  net: Net
+  runtime?: Pick<PluginRuntime, 'request'>
+  audit?: PluginAudit
+  calls?: Pick<PluginCalls, 'count'>
+}): { command(args: Record<string, unknown>): Promise<PluginsAnswer>; cancelAll(plugin?: string): void } {
+  /** The plugin's panel secrets with their origins, and every secret value it has (to take out of a response). */
+  async function secretsOf(r: PluginRecord): Promise<{ secrets: { name: string; value: string; origins: string[] }[]; redact: string[] }> {
+    const store = pluginSecrets(d.profileDir, r.folder)
+    const bindings = await readPanelBindings(d.profileDir, r.folder)
+    const secrets: { name: string; value: string; origins: string[] }[] = []
+    for (const name of await store.panel.names()) {
+      const value = await store.panel.get(name)
+      if (value !== undefined) secrets.push({ name, value, origins: bindings[name]?.origins ?? [] })
+    }
+    return { secrets, redact: (await store.values()).filter((v) => v.length >= BROKER_LIMITS.redactMin) }
+  }
+
+  async function listed(r: PluginRecord): Promise<{ name: string; origins: string[] }[]> {
+    const bindings = await readPanelBindings(d.profileDir, r.folder)
+    return (await pluginSecrets(d.profileDir, r.folder).panel.names()).map((name) => ({ name, origins: bindings[name]?.origins ?? [] }))
+  }
+
+  async function answer(op: string, r: PluginRecord, args: Record<string, unknown>): Promise<PluginsAnswer> {
+    const grants = r.origins ?? []
+    switch (op) {
+      case 'net-check':
+        return { status: 200, body: await d.net.check({ grants, url: String(args.url), method: String(args.method) }) }
+      case 'net': {
+        const key = str(args.key)
+        if (key === undefined) return no('BAD_REQUEST', 'plugins-panel net needs a key')
+        const req = args.request as Parameters<Net['request']>[0]['req']
+        const { secrets, redact } = await secretsOf(r)
+        try {
+          const result = await d.net.request({ plugin: r.id, key, grants, secrets, redact, req })
+          const bytes = Buffer.byteLength(result.body, result.bodyEncoding === 'base64' ? 'base64' : 'utf8')
+          const method = typeof req?.method === 'string' ? req.method : '?'
+          d.audit?.record({
+            plugin: r.id,
+            event: 'network',
+            detail: `${method} ${originOfUrl(req?.url)} ${result.status} ${bytes}B ${result.ms}ms${result.redirectedTo !== undefined ? ` stopped at a redirect to ${result.redirectedTo}` : ''}`
+          })
+          return { status: 200, body: result as unknown as Record<string, unknown> }
+        } catch (e) {
+          if (!(e instanceof PanelNetRefused)) throw e
+          // The code and the origin only: a refusal's sentence can quote the URL
+          d.audit?.record({ plugin: r.id, event: 'network-refused', detail: `${e.code} ${originOfUrl(req?.url)}` }, `${r.id} network-refused ${e.code}`)
+          return no(e.code, e.message)
+        }
+      }
+      case 'net-cancel':
+        return { status: 200, body: { cancelled: d.net.cancel(r.id, String(args.key)) } }
+      case 'origins-held': {
+        const asked = Array.isArray(args.origins) ? args.origins : []
+        const held: string[] = []
+        for (const o of asked) {
+          const origin = originOf(o)
+          if (origin !== null && grants.some((g) => g.origin === origin) && !held.includes(origin)) held.push(origin)
+        }
+        return { status: 200, body: { held } }
+      }
+      case 'secrets-list':
+        return { status: 200, body: { secrets: await listed(r) } }
+      case 'secret-set': {
+        const name = str(args.name)
+        const value = str(args.value)
+        if (name === undefined || value === undefined) return no('BAD_REQUEST', 'secret-set needs a name and a value')
+        if (!Array.isArray(args.origins) || args.origins.length === 0) return no('BAD_REQUEST', 'a panel secret is bound to at least one origin')
+        const origins: string[] = []
+        for (const o of args.origins) {
+          const origin = originOf(o)
+          if (origin === null || !grants.some((g) => g.origin === origin))
+            return no('NOT_GRANTED', `${String(o)} is not an origin ${r.id} may reach`, 409)
+          if (!origins.includes(origin)) origins.push(origin)
+        }
+        try {
+          await pluginSecrets(d.profileDir, r.folder).panel.set(name, value)
+        } catch (e) {
+          if (e instanceof PluginSecretRefused) return no('BAD_SECRET', e.message)
+          throw e
+        }
+        const key = name.toLowerCase()
+        await updatePanelBindings(d.profileDir, r.folder, (b) => ({ ...b, [key]: { origins } }))
+        d.audit?.record({ plugin: r.id, event: 'access-granted', by: 'app', detail: `secret ${key} for ${origins.join(', ')}` })
+        return { status: 200, body: { secrets: await listed(r) } }
+      }
+      case 'secret-delete': {
+        const name = str(args.name)?.toLowerCase()
+        if (name === undefined) return no('BAD_REQUEST', 'secret-delete needs a name')
+        const store = pluginSecrets(d.profileDir, r.folder).panel
+        if ((await store.names()).includes(name)) {
+          await store.delete(name)
+          await updatePanelBindings(d.profileDir, r.folder, (b) => {
+            const next = { ...b }
+            delete next[name]
+            return next
+          })
+          d.audit?.record({ plugin: r.id, event: 'access-removed', by: 'app', detail: `secret ${name}` })
+        }
+        return { status: 200, body: { secrets: await listed(r) } }
+      }
+      case 'storage': {
+        const st = pluginStorage(d.profileDir, r.folder)
+        try {
+          switch (args.action) {
+            case 'get': {
+              const v = await st.get(args.key as string)
+              return { status: 200, body: { value: v === undefined ? null : v, found: v !== undefined } }
+            }
+            case 'set':
+              await st.set(args.key as string, args.value)
+              return { status: 200, body: {} }
+            case 'delete':
+              await st.delete(args.key as string)
+              return { status: 200, body: {} }
+            case 'keys':
+              return { status: 200, body: { keys: await st.keys() } }
+            default:
+              return no('BAD_REQUEST', 'storage takes get, set, delete or keys')
+          }
+        } catch (e) {
+          if (e instanceof PluginStorageRefused) return no(e.code, e.message)
+          throw e
+        }
+      }
+      case 'host-send':
+        return { status: 501, body: { code: 'NOT_SUPPORTED', error: 'a panel’s messages to its Host code are not answered by this Host' } }
+      default:
+        return no('BAD_REQUEST', `plugins-panel has no op ${op}`)
+    }
+  }
+
+  return {
+    async command(args) {
+      const op = String(args.op)
+      const plugin = str(args.plugin)
+      if (plugin === undefined) return no('BAD_REQUEST', 'plugins-panel needs the plugin')
+      const r = (await d.records()).find((x) => x.id === plugin)
+      let a: PluginsAnswer
+      if (!r) a = no('NOT_INSTALLED', `no plugin ${plugin} is installed`)
+      else if (!r.enabled) a = no('PLUGIN_OFF', `${plugin} is turned off`)
+      else if (NETWORK_OPS.has(op) && !(r.granted as string[]).includes('network.request')) a = no('NO_PERMISSION', `${plugin} was not granted network.request`)
+      else a = await answer(op, r, args)
+      d.calls?.count(plugin, `panel:${op}`, a.status === 200)
+      return a
+    },
+    cancelAll(plugin) {
+      d.net.cancelAll(plugin)
+    }
+  }
+}

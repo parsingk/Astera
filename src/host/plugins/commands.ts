@@ -158,6 +158,12 @@ export async function pluginsCommand(a: {
     // A change refused again and again (an agent's shell in a loop) is one line and a count (final review M11)
     if (rec) a.audit.record({ ...rec, at: asked }, rec.event === 'change-refused' ? `${rec.plugin} change-refused ${a.cmd}` : undefined)
   }
+  // A plugin turned off or removed has no panel left to answer: its requests in flight end (PE-B part 1). Safe Mode ends
+  // every plugin's
+  if (a.broker && answer.status === 200) {
+    if ((a.cmd === 'plugins-disable' || a.cmd === 'plugins-remove') && typeof a.args.id === 'string') a.broker.cancelAll(a.args.id)
+    if (a.cmd === 'plugins-safe-mode' && (answer.body as { safeMode?: unknown } | undefined)?.safeMode === true) a.broker.cancelAll()
+  }
   // A version a fetched catalog revoked was turned off by the catalog, not by whoever asked to read it (Phase 4)
   if (a.audit && a.cmd === 'plugins-catalog' && answer.status === 200)
     for (const id of list((answer.body as { disabled?: unknown } | undefined)?.disabled)) a.audit.record({ plugin: id, event: 'disabled', by: 'catalog', detail: 'revoked by the catalog', at: asked })

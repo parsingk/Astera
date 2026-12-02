@@ -6,6 +6,8 @@
 import { readGitHubLifecycleDefaults } from '../core/settings/githubLifecycle'
 import childProcess from 'node:child_process'
 import { createPluginManager } from './plugins/manager'
+import { createPanelBroker } from './plugins/panelBroker'
+import { createPanelNet } from './plugins/panelNet'
 import { pluginsRoot } from './plugins/registry'
 import { AUDIT_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
 import { createPluginCalls } from '../core/plugins/pluginCalls'
@@ -947,6 +949,9 @@ async function main(): Promise<void> {
     })
   })
   const plugins = createPluginManager({ profileDir, hostVersion, runtime: pluginRuntime, log: (m) => log.write(m), calls: pluginCalls })
+  // A plugin panel's network requests, panel secrets, lasting state and messages to its Host code, asked by the app once
+  // main has decided which plugin the panel is and that the person just acted (PE-B part 1)
+  const panelBroker = createPanelBroker({ profileDir, records: () => plugins.records(), net: createPanelNet(), runtime: pluginRuntime, audit: pluginAudit, calls: pluginCalls })
   // The shared extensions (Agent Control Plane release 1 design §4.3, §4.6): the registry this Host owns
   const extensions = createHostExtensions({
     profileDir,
@@ -1123,6 +1128,7 @@ async function main(): Promise<void> {
     controllers,
     plugins,
     pluginAudit,
+    panelBroker,
     pluginCalls,
     extensions,
     lsp: { installer: lspInstaller, manager: lspManager },

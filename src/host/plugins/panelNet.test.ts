@@ -278,7 +278,7 @@ describe('the Host fetching for a panel', () => {
       { method: 'GET', url: 'http://api.test/', body: 'x' },
       { method: 'TRACE', url: 'http://api.test/' },
       { method: 'GET', url: 'not a url' }
-    ])
+    ] as PanelNetRequest[])
       expect(await refusal(run(net, req, { grants: g })), JSON.stringify(req)).toBe('BAD_REQUEST')
   })
 
