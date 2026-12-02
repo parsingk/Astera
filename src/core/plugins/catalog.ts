@@ -205,8 +205,9 @@ function entryOf(p: unknown, problems: string[]): EntryRead | null {
     else problems.push(`plugins: ${id}: trustLevel ${String(p.trustLevel)} is not one of ${TRUST_LEVELS.join(', ')}`)
   }
   if (p.official !== undefined && typeof p.official !== 'boolean') problems.push(`plugins: ${id}: official must be true or false`)
-  if (p.tags !== undefined && !(Array.isArray(p.tags) && p.tags.length <= CATALOG_TAGS_MAX && p.tags.every((t) => typeof t === 'string' && TAG.test(t))))
-    problems.push(`plugins: ${id}: tags must list at most ${CATALOG_TAGS_MAX} lower-case words of letters, digits and -, at most 24 characters each`)
+  // Tags are for search only: a list this Astera does not read (a later one may allow more, or longer) is dropped for the
+  // entry rather than refusing the index and its revocations (final review m9)
+  const tags = Array.isArray(p.tags) && p.tags.length <= CATALOG_TAGS_MAX && p.tags.every((t) => typeof t === 'string' && TAG.test(t)) ? (p.tags as string[]) : undefined
   const description = p.description === undefined ? undefined : text(p.description, DESCRIPTION_MAX)
   if (description === null) problems.push(`plugins: ${id}: description must be text of at most ${DESCRIPTION_MAX} characters`)
   const license = p.license === undefined ? undefined : text(p.license, TEXT_MAX)
@@ -245,7 +246,7 @@ function entryOf(p: unknown, problems: string[]): EntryRead | null {
       ...(p.sourceUrl !== undefined ? { sourceUrl: p.sourceUrl as string } : {}),
       ...(p.issuesUrl !== undefined ? { issuesUrl: p.issuesUrl as string } : {}),
       ...(typeof p.official === 'boolean' ? { official: p.official } : {}),
-      ...(p.tags !== undefined ? { tags: [...(p.tags as string[])] } : {}),
+      ...(tags !== undefined ? { tags: [...tags] } : {}),
       versions
     },
     unavailable

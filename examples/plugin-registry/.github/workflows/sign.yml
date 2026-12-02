@@ -21,10 +21,12 @@ jobs:
     outputs:
       commit: ${{ steps.commit.outputs.sha }}
     steps:
+      # No token is left on disk while the tooling builds and runs; only the commit step is given one, to push
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: registry
+          persist-credentials: false
       # The same pinned tooling commit as validate.yml; the placeholder stops the run until it is set
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,12 +78,14 @@ jobs:
       - name: Commit the signed index
         id: commit
         working-directory: registry
+        env:
+          PUSH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "registry-signer"
           git config user.email "registry-signer@users.noreply.github.com"
           git add index.json index.json.sig
           git commit -m "chore: sign index $(node -p "require('./index.json').sequence")"
-          git push origin HEAD:main
+          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   deploy:
     needs: sign

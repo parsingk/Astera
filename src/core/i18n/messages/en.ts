@@ -498,7 +498,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.catalog.useOwn': 'Use my own catalog instead',
   'settings.plugins.catalog.ownHint': 'Give the index address of a catalog you trust and the public key its index is signed with. It replaces the official catalog until you go back.',
   'settings.plugins.catalog.backToOfficial': 'Go back to the official catalog',
-  'settings.plugins.catalog.unavailable': '{count} entries need a newer Astera',
+  'settings.plugins.catalog.unavailable': 'Entries that need a newer Astera: {count}',
   'settings.plugins.catalog.refresh': 'Refresh',
   'settings.plugins.catalog.refreshing': 'Reading…',
   'settings.plugins.catalog.from': '{url} · index {sequence} · read {when}',

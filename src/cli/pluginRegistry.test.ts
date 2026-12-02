@@ -285,6 +285,37 @@ describe('PE-C registry tools', () => {
     expect(message(await runAt('plugins-registry-validate', { path: 'index.json', fetchArtifacts: true }, { fetch: served(Buffer.from('nope')) }))).toContain('https://x.invalid/hello.tgz')
   })
 
+  // Final review I1: a deployed index that cannot be read (Pages off, a wrong address) must not make the run sign number 1
+  it('registry-stamp counts on from the index’s own sequence too, so an unreadable deployed index never signs number 1', async () => {
+    await write('index.json', idx({ sequence: 7 }))
+    expect((await okAt('plugins-registry-stamp', { path: 'index.json' })).sequence).toBe(8)
+    await write('deployed.json', idx({ sequence: 4 }))
+    await write('index.json', idx({ sequence: 7 }))
+    expect((await okAt('plugins-registry-stamp', { path: 'index.json', previous: 'deployed.json' })).sequence).toBe(8)
+  })
+
+  // Final review I2: the two edits a hostile contributor would try are listed for the maintainer too
+  it('registry-validate --previous also lists a revocation taken back and a published version whose package changed', async () => {
+    await signed('deployed/index.json', idx({ revoked: [{ id: 'acme-a', version: '0.9.0', reason: 'bad' }] }))
+    await write('index.json', idx({ sequence: 5, plugins: [entry('acme-a', { versions: [{ ...ver('1.0.0'), sha256: 'b'.repeat(64) }] })] }))
+    expect((await okAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json', ...ownTrust })).review).toEqual([
+      'acme-a 1.0.0: its package changed (sha256, artifactUrl or sizeBytes) since the previous index',
+      'revocation taken back: acme-a 0.9.0'
+    ])
+  })
+
+  // Final review m6: a gate flag given with no value, or an empty key id, is refused rather than skipped or signed
+  it('registry-sign and registry-keys-sign refuse a flag with no value where a file is needed, and an empty key id', async () => {
+    await okAt('plugins-registry-keygen', { out: 'keys', keyId: 'main' })
+    await write('index.json', idx())
+    const code = (r: Awaited<ReturnType<typeof runAt>>): string => (r.ok ? 'ok' : r.error.code)
+    expect(code(await runAt('plugins-registry-sign', { path: 'index.json', keyFile: 'keys/main.pem', keyId: 'main', reviewed: true }))).toBe('INVALID_ARGUMENTS')
+    expect(code(await runAt('plugins-registry-sign', { path: 'index.json', keyFile: 'keys/main.pem', keyId: '' }))).toBe('INVALID_ARGUMENTS')
+    await write('keys.json', keysList())
+    expect(code(await runAt('plugins-registry-keys-sign', { path: 'keys.json', keyFile: 'keys/main.pem', keyId: '' }))).toBe('INVALID_ARGUMENTS')
+    expect(code(await runAt('plugins-registry-keys-sign', { path: 'keys.json', keyFile: 'keys/main.pem', keyId: 'main', previous: true }))).toBe('INVALID_ARGUMENTS')
+  })
+
   it('registry-sign --reviewed signs only the reviewed index with the three stamped fields changed', async () => {
     await okAt('plugins-registry-keygen', { out: 'keys', keyId: 'main' })
     await write('reviewed.json', idx())

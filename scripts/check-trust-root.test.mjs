@@ -9,6 +9,13 @@ describe('trustRootProblem', () => {
     )
   })
 
+  // Final review m13: the quote style does not decide whether a test key slips through
+  it('refuses a test key written with double quotes too', () => {
+    expect(trustRootProblem('rootKeys: [\n    { id: "test-root-a", publicKey: "x" }\n  ]')).toBe(
+      'the official trust root still holds test keys: compile in the real root public keys before a release'
+    )
+  })
+
   it('passes a trust root of real key ids', () => {
     expect(trustRootProblem("rootKeys: [\n    { id: 'root-2027-a', publicKey: 'x' },\n    { id: 'root-2027-b', publicKey: 'y' }\n  ]")).toBeNull()
   })

@@ -184,10 +184,14 @@ describe('the index, PE-C additions', () => {
     expect(c.unavailable).toEqual([])
   })
 
-  it('refuses more than 8 tags, and a tag that is not a short lower-case word', () => {
-    expect(problems(index({ plugins: [plugin({ tags: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] })] })).join(' ')).toContain('tags')
-    expect(problems(index({ plugins: [plugin({ tags: ['Has Space'] })] })).join(' ')).toContain('tags')
-    expect(problems(index({ plugins: [plugin({ tags: ['x'.repeat(25)] })] })).join(' ')).toContain('tags')
+  // Final review m9: tags are for search only; a list a later Astera may allow (more, or longer) must not stop an older
+  // one reading the index and its revocations
+  it('ignores a tags list this Astera does not read, keeping the entry and the index', () => {
+    for (const tags of [['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], ['Has Space'], ['x'.repeat(25)], 'panel']) {
+      const c = ok(index({ plugins: [plugin({ tags })], revoked: [{ id: 'astera-hello-panel', version: '0.0.1', reason: 'r' }] }))
+      expect(c.plugins[0].tags, JSON.stringify(tags)).toBeUndefined()
+      expect(c.revoked).toHaveLength(1)
+    }
   })
 
   it('refuses a malformed publishers list, official flag or platform', () => {

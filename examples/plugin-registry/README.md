@@ -27,8 +27,10 @@ parsingk/astera is set in both.
 ## A private or team catalog
 
 A catalog of your own does not need the key list: people set it with your catalog key directly
-(`astera plugins catalog-configure --url <index> --key main=<public key>`). Keep `index.json` and the workflows, drop
-`keys.json` and `--official`, and give `registry-validate --previous` your public key with `--key main=<public key>`.
+(`astera plugins catalog-configure --url <index> --key main=<public key>`). The workflows here are written for the
+official layout. For your own catalog, take `keys.json` and `keys.json.sig` out of the fetch step in `validate.yml` and
+`sign.yml` and out of the copy in `pages.yml`, drop `--official`, and add `--key main=<public key>` wherever
+`--previous` is given. Or sign by hand:
 
 ```sh
 astera plugins registry-keygen --out ~/registry-keys --key-id main     # keep the .pem off shared machines

@@ -213,6 +213,23 @@ person's rights. Packages are installed without running any install script.
 - **Pages** (`pages.yml`) deploys `index.json`, `keys.json` and their signatures, nothing else.
 - **Cadence:** sign at least quarterly (the 90-day `expires`); a re-sign with no content change raises `sequence` too.
   Renew keys.json yearly with a root key, setting its `minIndexSequence` to the current `sequence`.
+- **Deploy after signing, not before.** `pages.yml` run by hand after a content merge but before the signing run
+  deploys an index that no longer matches its signature. Astera refuses it and keeps the copy it had, so the catalog
+  looks stale until the next signing run deploys. Let `sign.yml` deploy.
+
+### Setting up the repository
+
+1. Settings, Pages: Source is GitHub Actions.
+2. An environment named `catalog-signing`, with the maintainer as required reviewer and `main` as its only deployment
+   branch. Its secret `CATALOG_SIGNING_KEY` holds the catalog private key (the PEM from `registry-keygen --role
+   catalog`); its variable `CATALOG_KEY_ID` names that key as keys.json does.
+3. A ruleset on `main` that requires a pull request and the validate check, with a bypass that lets the signing run
+   push its commit of `index.json` and `index.json.sig`.
+4. The commit of parsingk/astera whose tooling the registry trusts, set in both `validate.yml` and `sign.yml` in place
+   of the placeholder.
+5. keys.json signed by a root key, and the first index signed by the signing run. A `sequence` is counted from both the
+   deployed index and the one committed on main, so a deployed index that cannot be read never makes the run sign
+   number 1.
 
 [examples/plugin-registry](../examples/plugin-registry) is a template of that repository: the layout, the three
 workflows, the submission templates and the security policy. It is not operated.

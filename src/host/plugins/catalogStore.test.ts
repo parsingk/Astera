@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import http from 'node:http'
@@ -537,6 +537,45 @@ describe('the official catalog', () => {
 
   it('refuses a keys.json over its size before reading it', async () => {
     await publishOfficial({ keys: keysText() + ' '.repeat(65 * 1024) })
+    const r = await officialStore().refresh()
+    expect(r.ok === false && r.problem).toContain('larger than')
+  })
+
+  // Final review m1: a floor file that could not be read (antivirus holding it, for one) fails the refresh; it is never
+  // rewritten from nothing, which would drop the official entry
+  it('fails a refresh rather than rewrite a floor file it could not read, keeping the official entry', async () => {
+    await publishOfficial({ index: officialIndex({ sequence: 5 }) })
+    const store = officialStore()
+    expect(await store.refresh()).toEqual({ ok: true })
+    await store.setSource(SOURCE(await publish(indexText())))
+    const floorFile = path.join(root, 'catalog-floor.json')
+    const real = fs.readFile.bind(fs) as (...a: unknown[]) => Promise<unknown>
+    const spy = vi.spyOn(fs, 'readFile').mockImplementation((async (...a: unknown[]) => {
+      if (String(a[0]) === floorFile) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+      return real(...a)
+    }) as unknown as typeof fs.readFile)
+    let r: Awaited<ReturnType<typeof store.refresh>>
+    try {
+      r = await store.refresh()
+    } finally {
+      spy.mockRestore()
+    }
+    expect(r.ok).toBe(false)
+    expect(Object.keys(JSON.parse(await fs.readFile(floorFile, 'utf8')))).toContain(path.join(official, 'index.json'))
+  })
+
+  it('reseeds a damaged official floor entry from the kept copy, never reading it as 0', async () => {
+    const store = officialStore()
+    await publishOfficial({ index: officialIndex({ sequence: 5 }) })
+    expect(await store.refresh()).toEqual({ ok: true })
+    await fs.writeFile(path.join(root, 'catalog-floor.json'), JSON.stringify({ [path.join(official, 'index.json')]: { indexSequence: 5, keysVersion: 'x' } }))
+    await publishOfficial({ index: officialIndex({ sequence: 4 }) })
+    expect(await store.refresh()).toEqual({ ok: false, problem: older(4, 5) })
+  })
+
+  it('refuses a keys.json signature over its size before reading it', async () => {
+    await publishOfficial()
+    await fs.writeFile(path.join(official, 'keys.json.sig'), 'x'.repeat(5000))
     const r = await officialStore().refresh()
     expect(r.ok === false && r.problem).toContain('larger than')
   })

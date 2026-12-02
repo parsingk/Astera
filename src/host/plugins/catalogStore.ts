@@ -84,6 +84,9 @@ export function catalogSourceProblem(v: unknown): string | null {
   return null
 }
 
+/** A source the store will not take, for the caller to answer as the person's mistake (final review m3). */
+export class SourceRefused extends Error {}
+
 export interface CatalogStore {
   /** The person's own source when one is set, else the official catalog. */
   source(): Promise<ResolvedSource>
@@ -177,10 +180,23 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
     return parsed.ok ? { ok: true, catalog: parsed.catalog, list } : { ok: false, problem: 'the kept index cannot be read' }
   }
 
-  /** Every source's floor; an unreadable file reads as none, and each source then reseeds its own. */
+  /** Every source's floor. A missing or damaged file reads as none, and each source then reseeds its own; a file that
+   *  could not be read (held by another program, say) fails the caller instead, so it is never rewritten from nothing,
+   *  which would drop the other sources' entries and the official one with them (final review m1). */
   const floors = async (): Promise<Record<string, unknown>> => {
-    const v = await readJson(floorFile)
-    return isObject(v) ? v : {}
+    let text: string
+    try {
+      text = await fs.readFile(floorFile, 'utf8')
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
+      throw new Error(`the catalog floor could not be read: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    try {
+      const v: unknown = JSON.parse(text)
+      return isObject(v) ? v : {}
+    } catch {
+      return {}
+    }
   }
   const setFloor = async (url: string, entry: OwnFloor | OfficialFloor | null): Promise<void> => {
     const all = await floors()
@@ -247,7 +263,7 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
       // A local index is kept as one resolved path, so every later comparison reads the same form (final review I3)
       const url = resolved(s.url)
       // One floor record per address: an own source at the official address would share the official one's
-      if (url === resolved(official.url)) throw new Error('that is the official catalog: catalog-configure --clear uses it')
+      if (url === resolved(official.url)) throw new SourceRefused('that is the official catalog: catalog-configure --clear uses it')
       await writeJson(sourceFile, { url, keys: s.keys.map((k) => ({ id: k.id, publicKey: k.publicKey })) })
     },
     async clearSource() {

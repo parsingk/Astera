@@ -11,7 +11,7 @@ import { isMain } from './build-packages.mjs'
  *  refused too: a check that cannot read the trust root must not pass it. */
 export function trustRootProblem(text) {
   const block = /rootKeys:\s*\[([\s\S]*?)\]/.exec(text)
-  const ids = block ? [...block[1].matchAll(/id:\s*'([^']*)'/g)].map((m) => m[1]) : []
+  const ids = block ? [...block[1].matchAll(/id:\s*(['"`])(.*?)\1/g)].map((m) => m[2]) : []
   if (ids.length === 0) return 'the official trust root names no root key: scripts/check-trust-root.mjs cannot check it'
   if (ids.some((id) => id.startsWith('test-'))) return 'the official trust root still holds test keys: compile in the real root public keys before a release'
   return null

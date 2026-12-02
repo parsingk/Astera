@@ -9,7 +9,7 @@ import { parse } from 'yaml'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const text = (f: string): string => readFileSync(path.join(root, f), 'utf8')
-type Step = { uses?: string; run?: string; with?: Record<string, unknown> }
+type Step = { uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, unknown> }
 type Job = { permissions?: unknown; environment?: unknown; if?: string; uses?: string; steps?: Step[] }
 type Workflow = { on: unknown; permissions?: unknown; jobs: Record<string, Job> }
 const workflow = (f: string): Workflow => parse(text(f)) as Workflow
@@ -46,6 +46,16 @@ describe('the registry template’s workflows (PE-T23)', () => {
     expect(runs(w)).toContain('registry-stamp')
     expect(runs(w)).toMatch(/registry-sign[^\n]*--reviewed/)
     expect(Object.values(w.jobs).some((j) => j.uses === './.github/workflows/pages.yml')).toBe(true)
+  })
+
+  // Final review m12: no write token sits on disk while the tooling builds; only the step that pushes is given it
+  it('gives the push token to the commit step alone', () => {
+    const sign = workflow(`${REGISTRY}sign.yml`).jobs.sign
+    const checkout = (sign.steps ?? []).find((s) => s.with?.path === 'registry')
+    expect(checkout?.with?.['persist-credentials']).toBe(false)
+    const holders = (sign.steps ?? []).filter((s) => JSON.stringify(s).includes('github.token'))
+    expect(holders).toHaveLength(1)
+    expect(holders[0].run).toContain('git push')
   })
 
   it('deploys only the four signed files', () => {

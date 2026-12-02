@@ -202,6 +202,13 @@ describe('the plugin catalog in the manager', () => {
     expect(body(await manager.catalogConfigure({ url: 'http://x.invalid/index.json', keys: [] })).error).toBe('url must be an https address or the absolute path of a .json index on this computer')
   })
 
+  // Final review m3: the person's own input mistake is a refusal they can read, not a server error
+  it('refuses the official address as one’s own catalog with a 400 that says why', async () => {
+    const r = await manager.catalogConfigure({ url: OFFICIAL().url, keys: [{ id: 'main', publicKey: key.publicKey }] })
+    expect(r.status).toBe(400)
+    expect(body(r).error).toBe('that is the official catalog: catalog-configure --clear uses it')
+  })
+
   // PE-C: an entry or version that needs a newer Astera is listed as such, and refused by name
   it('refuses an exact version the catalog marks unavailable, saying it needs a newer Astera', async () => {
     const p = await pack('0.1.0')

@@ -162,6 +162,10 @@ function reviewItems(prev: Catalog, next: Catalog): string[] {
     if ((was.official === true) !== (e.official === true)) out.push(`${e.id}: official changed from ${was.official === true} to ${e.official === true}`)
     const before = new Set(was.versions.flatMap((v) => v.permissions))
     for (const v of e.versions) {
+      // A published version's bytes never change under it: new bytes are a new version
+      const published = was.versions.find((x) => x.version === v.version)
+      if (published && (published.sha256 !== v.sha256 || published.artifactUrl !== v.artifactUrl || published.sizeBytes !== v.sizeBytes))
+        out.push(`${e.id} ${v.version}: its package changed (sha256, artifactUrl or sizeBytes) since the previous index`)
       const more = v.permissions.filter((p) => !before.has(p))
       if (more.length > 0) out.push(`${e.id} ${v.version} asks for ${more.join(', ')} beyond the previous index`)
     }
@@ -171,6 +175,9 @@ function reviewItems(prev: Catalog, next: Catalog): string[] {
     if (!was) out.push(`new publisher ${p.id}`)
     else if (JSON.stringify(was.ids) !== JSON.stringify(p.ids)) out.push(`publisher ${p.id}: ids changed from ${was.ids.join(', ')} to ${p.ids.join(', ')}`)
   }
+  // Un-revoking a package is never routine
+  for (const r of prev.revoked)
+    if (!next.revoked.some((x) => x.id === r.id && x.version === r.version)) out.push(`revocation taken back: ${r.id} ${r.version}`)
   return out
 }
 
@@ -284,9 +291,14 @@ async function reviewedProblem(index: string, file: string, reviewedFile: string
   return mine === theirs ? null : `${index} differs from the reviewed index in more than sequence, generatedAt and expires: it was not signed`
 }
 
+const KEY_ID = /^[A-Za-z0-9._-]{1,64}$/
+
 async function signFile(a: Ctx): Promise<Outcome> {
   const { path: index, keyFile, keyId, reviewed } = a.args
-  if (typeof index !== 'string' || typeof keyFile !== 'string' || typeof keyId !== 'string') return invalid('plugins registry-sign needs --path <index.json>, --key-file <pem> and --key-id <id>')
+  if (typeof index !== 'string' || typeof keyFile !== 'string' || typeof keyId !== 'string' || !KEY_ID.test(keyId))
+    return invalid('plugins registry-sign needs --path <index.json>, --key-file <pem> and --key-id <id>')
+  // A gate given with no file must stop the run, not be skipped (final review m6)
+  if (reviewed !== undefined && typeof reviewed !== 'string') return invalid('--reviewed needs the reviewed index.json')
   const file = path.resolve(a.cwd, index)
   // The signing run signs the reviewed content and nothing else it did not set itself (PE-C)
   if (typeof reviewed === 'string') {
@@ -323,8 +335,9 @@ async function keygen(a: Ctx): Promise<Outcome> {
  *  keys, not yet expired, and above the previous version when `--previous` names it. */
 async function keysSign(a: Ctx): Promise<Outcome> {
   const { path: list, keyFile, keyId, previous } = a.args
-  if (typeof list !== 'string' || typeof keyFile !== 'string' || typeof keyId !== 'string')
+  if (typeof list !== 'string' || typeof keyFile !== 'string' || typeof keyId !== 'string' || !KEY_ID.test(keyId))
     return invalid('plugins registry-keys-sign needs --path <keys.json>, --key-file <root key pem> and --key-id <id>')
+  if (previous !== undefined && typeof previous !== 'string') return invalid('--previous needs the key list it replaces')
   const file = path.resolve(a.cwd, list)
   const bytes = await fs.readFile(file).catch(() => null)
   if (bytes === null) return invalid(`${list} cannot be read`)
@@ -345,8 +358,10 @@ async function keysSign(a: Ctx): Promise<Outcome> {
   return { ok: true, body: { signature, keyId, version: parsed.list.version } }
 }
 
-/** Sets the three fields the signing run owns (PE-C): `sequence` one above the deployed index's (1 when nothing is
- *  deployed yet), `generatedAt` now, `expires` `--days` ahead (90 by default, at most the official ceiling). */
+/** Sets the three fields the signing run owns (PE-C): `sequence` one above the higher of the deployed index's and the
+ *  file's own (the index committed on main carries the last signed number, so a deployed index that cannot be read
+ *  never makes the run sign number 1), `generatedAt` now, `expires` `--days` ahead (90 by default, at most the official
+ *  ceiling). */
 async function stamp(a: Ctx): Promise<Outcome> {
   const { path: index, previous } = a.args
   if (typeof index !== 'string' || (previous !== undefined && typeof previous !== 'string'))
@@ -356,12 +371,14 @@ async function stamp(a: Ctx): Promise<Outcome> {
   const file = path.resolve(a.cwd, index)
   const read = parseStrictJson((await fs.readFile(file, 'utf8').catch(() => null)) ?? '')
   if (!read.ok || !isObject(read.value)) return invalid(`${index} cannot be read as an index`)
-  let sequence = 1
+  const own = read.value.sequence
+  let last = typeof own === 'number' && Number.isSafeInteger(own) && own >= 1 ? own : 0
   if (typeof previous === 'string') {
     const before = parseCatalog((await fs.readFile(path.resolve(a.cwd, previous), 'utf8').catch(() => null)) ?? '')
     if (!before.ok) return invalid(`${previous} cannot be read as an index: ${before.problems.slice(0, 3).join('; ')}`)
-    sequence = before.catalog.sequence + 1
+    last = Math.max(last, before.catalog.sequence)
   }
+  const sequence = last + 1
   const now = Math.floor(a.now() / 1000) * 1000
   const iso = (ms: number): string => new Date(ms).toISOString().replace('.000Z', 'Z')
   const v = read.value

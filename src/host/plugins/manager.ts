@@ -9,7 +9,7 @@ import { PluginCopyRefused, copyPluginFolder, layoutProblem } from './copyFolder
 import { readPackage } from './packageFile'
 import type { PluginCalls } from '../../core/plugins/pluginCalls'
 import { entryMismatch, isRevoked, latestCompatible, type CatalogEntry, type CatalogVersion } from '../../core/plugins/catalog'
-import { catalogSourceProblem, createCatalogStore } from './catalogStore'
+import { SourceRefused, catalogSourceProblem, createCatalogStore } from './catalogStore'
 import type { CatalogKey } from './catalogVerify'
 import type { OfficialCatalog } from './trustRoot'
 import { parseNpmSpec } from '../../core/plugins/npmSpec'
@@ -1014,7 +1014,12 @@ export function createPluginManager(d: {
     }
     const problem = catalogSourceProblem({ url: a.url, keys: a.keys })
     if (problem !== null) throw new Refused(400, problem)
-    await catalogStore.setSource({ url: a.url as string, keys: a.keys as CatalogKey[] })
+    try {
+      await catalogStore.setSource({ url: a.url as string, keys: a.keys as CatalogKey[] })
+    } catch (e) {
+      if (e instanceof SourceRefused) throw new Refused(400, e.message)
+      throw e
+    }
     return { status: 200, body: { configured: true, url: a.url, keys: (a.keys as CatalogKey[]).map((k) => k.id), changed: true } }
   }
 
@@ -1146,7 +1151,7 @@ export function createPluginManager(d: {
     // the panels read every few seconds does not wait on it; what reads or changes the registry runs in the queue
     // (final review m4)
     catalog: async (a) => {
-      const fetched = a.refresh === true && (await catalogStore.source()) !== null ? await catalogStore.refresh() : null
+      const fetched = a.refresh === true ? await catalogStore.refresh() : null
       return serial(() => catalogRead(fetched))
     },
     catalogConfigure: (a) => serial(() => catalogConfigure(a)),
