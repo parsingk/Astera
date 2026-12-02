@@ -41,6 +41,8 @@ jobs:
         working-directory: tooling
         run: |
           npm ci --ignore-scripts
+          # Install scripts stay off; only Astera's own dependency patches are applied, which its build checks for
+          npx patch-package
           npx electron-vite build
       - name: Fetch the deployed signed index
         id: deployed

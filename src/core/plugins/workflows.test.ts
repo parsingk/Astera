@@ -67,6 +67,15 @@ describe('the registry template’s workflows (PE-T23)', () => {
     expect(runs(w).match(/^\s*cp\b.*$/gm)?.map((l) => l.trim())).toEqual(['cp index.json index.json.sig keys.json keys.json.sig _site/'])
   })
 
+  // The first signing run failed here: the tooling's build checks its dependency patches, which an install with
+  // scripts off does not apply. Both workflows apply them, and only them, before building
+  it('builds the pinned tooling with install scripts off and its dependency patches applied', () => {
+    for (const f of ['validate.yml', 'sign.yml']) {
+      const build = steps(workflow(`${REGISTRY}${f}`)).find((s) => s.run?.includes('electron-vite build'))?.run ?? ''
+      expect(build, f).toMatch(/npm ci --ignore-scripts\s+(#[^\n]*\n\s*)?npx patch-package\s+npx electron-vite build/)
+    }
+  })
+
   it('pins every action it uses by a commit SHA', () => {
     for (const f of ['validate.yml', 'sign.yml', 'pages.yml'])
       for (const u of uses(workflow(`${REGISTRY}${f}`))) if (!u.startsWith('./')) expect(u, `${f}: ${u}`).toMatch(/@[0-9a-f]{40}$/)

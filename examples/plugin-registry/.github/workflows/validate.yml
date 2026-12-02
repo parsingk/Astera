@@ -32,6 +32,8 @@ jobs:
         working-directory: tooling
         run: |
           npm ci --ignore-scripts
+          # Install scripts stay off; only Astera's own dependency patches are applied, which its build checks for
+          npx patch-package
           npx electron-vite build
       # A 404 means nothing is deployed yet (the first index); any other failure stops the check
       - name: Fetch the deployed signed index
