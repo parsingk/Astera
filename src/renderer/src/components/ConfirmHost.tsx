@@ -74,12 +74,18 @@ export function ConfirmView({
   const { t } = useI18n()
   /** A confirmation that asks for a line of text is not confirmed without one. */
   const blank = pending.input !== undefined && text.trim() === ''
+  /** A prompt that holds no button in the focus takes it on its box: React's autoFocus moves it to a button or a field
+   *  only, and the panel that opened a plugin's prompt would keep it, Escape going to the panel. */
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (pending.focusNone === true) box.current?.focus()
+  }, [pending])
   const confirm = (): void => {
     if (!blank) settle(true, checked, pending.input !== undefined ? text : undefined)
   }
   return (
     <div className="modal-backdrop" {...backdropProps(() => settle(false, [], undefined, true))}>
-      <div className="modal confirm-modal" onClick={(e) => e.stopPropagation()} {...(pending.focusNone === true ? { tabIndex: -1, autoFocus: true } : {})}>
+      <div ref={box} className="modal confirm-modal" onClick={(e) => e.stopPropagation()} {...(pending.focusNone === true ? { tabIndex: -1 } : {})}>
         <h2>{pending.title}</h2>
         <p className="confirm-text confirm-body">{pending.body}</p>
         {pending.code !== undefined && <pre className="confirm-code">{pending.code}</pre>}

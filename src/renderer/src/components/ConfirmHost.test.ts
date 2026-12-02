@@ -170,5 +170,9 @@ describe('a prompt closed without an answer', () => {
       React.createElement(ConfirmView, { pending: { title: 'T', body: 'B', focusNone: true, resolve: () => {} }, checked: [], onChecked: () => {} })
     )
     expect(html).not.toMatch(/<button[^>]*autofocus/i)
+    // React's autoFocus moves the focus to a button or a field only: the box takes it in an effect, out of the panel that
+    // opened the prompt, so Escape reaches the app (screen check, final review fix pass)
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ConfirmHost.tsx'), 'utf8')
+    expect(src).toMatch(/if \(pending\.focusNone === true\) box\.current\?\.focus\(\)/)
   })
 })
