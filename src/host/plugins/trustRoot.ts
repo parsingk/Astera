@@ -3,9 +3,9 @@
 // `index.json`. A stolen catalog key is retired by a new root-signed list with no app update; a stolen root key is
 // replaced by an app release that drops it and raises `rootEpoch`, which also restarts the key list's floor.
 //
-// The two keys below are test placeholders: only their public halves were ever printed, so nothing can sign for them.
-// The real root public keys replace them before any release, and the release workflow refuses a build that still holds
-// a `test-` key id (scripts/check-trust-root.mjs).
+// The two root keys below were made offline on the maintainer's computer on 2026-12-02; their private halves never
+// enter GitHub. The release workflow refuses a build whose root key ids start with `test-` (scripts/check-trust-root.mjs),
+// so a build made with test keys during development is never released.
 import path from 'node:path'
 import type { CatalogKey } from './catalogVerify'
 import { isHttpsUrl } from './fetchBytes'
@@ -21,8 +21,8 @@ export const OFFICIAL_CATALOG: OfficialCatalog = {
   url: 'https://parsingk.github.io/astera-plugins/index.json',
   rootEpoch: 1,
   rootKeys: [
-    { id: 'test-root-a', publicKey: 'MCowBQYDK2VwAyEAxTGGSPZk36tFTUXOeOUPyUkkxXqyOrx2XHiSbdqD630=' },
-    { id: 'test-root-b', publicKey: 'MCowBQYDK2VwAyEAs3UKNVAVzkD4+EaIH9SBAFalJivmePFUL7xuDuxe8jU=' }
+    { id: 'root-2026-a', publicKey: 'MCowBQYDK2VwAyEAjv4R9giJooMXKXXX/B1rgn6zp9/tsJN0ywEsoDrZYNQ=' },
+    { id: 'root-2026-b', publicKey: 'MCowBQYDK2VwAyEAnxfIk2OkQs4SKmstT7kjYzIZ3OdvIjIcVscHU671chM=' }
   ]
 }
 

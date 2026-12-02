@@ -40,7 +40,8 @@ a key change roll the catalog back.
 - A stolen catalog key is retired by a new root-signed key list with no app update, even after it pushed `sequence`
   far up. Only a stolen root key needs an app release (which drops it and raises `rootEpoch`), and a second root key
   signs meanwhile.
-- The next app release waits for the real root public keys to be compiled in.
+- The real root keys (`root-2026-a`, `root-2026-b`) were made offline and compiled in on 2026-12-02, before any release
+  held the test keys.
 - The registry's signing run sets `sequence`, `generatedAt` and `expires` itself and refuses anything else that
   differs from the reviewed commit, so contributors cannot race numbers and what is signed is what was reviewed.
 
