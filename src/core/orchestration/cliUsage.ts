@@ -356,24 +356,59 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   },
   'plugins-registry-validate': {
     summary: "check a catalog index the way Astera reads it, and every package beside it against its sha256 and size",
-    detail: 'Starts no Host. Exits 1 naming each problem.',
-    flags: [{ name: 'path', value: '<index.json>', about: 'the index', required: true }]
+    detail:
+      'Starts no Host. Exits 1 naming each problem. With --previous it checks the deployed index\'s signature, that sequence grows (or, with --same-stamp, that sequence, generatedAt and expires are unchanged, as a pull request leaves them), and lists for a maintainer every new plugin or publisher, publisher, trust level or official change, and permission a version asks for beyond the previous index.',
+    flags: [
+      { name: 'path', value: '<index.json>', about: 'the index', required: true },
+      { name: 'official', about: 'hold the official catalog\'s rules: publishers own their ids, every plugin has a license, expires at most 180 days after generatedAt' },
+      { name: 'previous', value: '<index.json>', about: 'the deployed signed index, its .sig beside it, and keys.json with its .sig unless --key is given' },
+      { name: 'key', value: '<id=publicKey>', about: 'the keys the previous index is signed with, for a catalog signed without a key list' },
+      { name: 'same-stamp', about: 'with --previous: sequence, generatedAt and expires must be the previous index\'s (a pull request)' },
+      { name: 'fetch-artifacts', about: 'download https packages and check them as packages beside the index are checked' }
+    ]
   },
   'plugins-registry-sign': {
     summary: "sign a catalog index's exact bytes with a maintainer's key, writing index.json.sig beside it",
-    detail: 'Starts no Host. Sign the index after the last change to it: a byte changed after signing makes Astera refuse it.',
+    detail:
+      'Starts no Host. Validates the index first, with the same --official, --previous, --key and --fetch-artifacts as registry-validate. Sign the index after the last change to it: a byte changed after signing makes Astera refuse it.',
     flags: [
       { name: 'path', value: '<index.json>', about: 'the index', required: true },
       { name: 'key-file', value: '<pem>', about: "the maintainer's private key (from registry-keygen)", required: true },
-      { name: 'key-id', value: '<id>', about: 'the id a catalog source names this key by', required: true }
+      { name: 'key-id', value: '<id>', about: 'the id a catalog source names this key by', required: true },
+      { name: 'reviewed', value: '<index.json>', about: 'refuse unless the index is this one with only sequence, generatedAt and expires changed' },
+      { name: 'official', about: 'as registry-validate --official' },
+      { name: 'previous', value: '<index.json>', about: 'as registry-validate --previous' },
+      { name: 'key', value: '<id=publicKey>', about: 'as registry-validate --key' },
+      { name: 'fetch-artifacts', about: 'as registry-validate --fetch-artifacts' }
     ]
   },
   'plugins-registry-keygen': {
     summary: 'make a maintainer key: the private half written to a file, the public half printed for catalog-configure',
-    detail: 'Starts no Host. Never writes over a key file. Keep the private half off any shared machine and out of any repository.',
+    detail:
+      'Starts no Host. Never writes over a key file. Keep the private half off any shared machine and out of any repository. The official catalog has two roles: a root key, kept offline, signs the key list; a catalog key signs the index.',
     flags: [
-      { name: 'out', value: '<folder>', about: 'where to write <key-id>.pem', required: true },
-      { name: 'key-id', value: '<id>', about: 'the id the key is named by', required: true }
+      { name: 'out', value: '<folder>', about: 'where to write <key-id>.pem (<key-id>.<role>.pem with --role)', required: true },
+      { name: 'key-id', value: '<id>', about: 'the id the key is named by', required: true },
+      { name: 'role', value: '<root|catalog>', about: 'the official catalog role the key is for' }
+    ]
+  },
+  'plugins-registry-keys-sign': {
+    summary: "sign the official catalog's key list with a root key, writing keys.json.sig beside it",
+    detail: 'Starts no Host. Refuses a list Astera would not read, a catalog key that is not Ed25519, a list already expired, and a version not above --previous.',
+    flags: [
+      { name: 'path', value: '<keys.json>', about: 'the key list', required: true },
+      { name: 'key-file', value: '<pem>', about: 'the root private key (from registry-keygen --role root)', required: true },
+      { name: 'key-id', value: '<id>', about: 'the root key\'s id', required: true },
+      { name: 'previous', value: '<keys.json>', about: 'the key list it replaces' }
+    ]
+  },
+  'plugins-registry-stamp': {
+    summary: 'set an index\'s sequence, generatedAt and expires, as the signing run does',
+    detail: 'Starts no Host. sequence becomes one above the deployed index\'s (1 with no --previous), generatedAt now, expires --days ahead.',
+    flags: [
+      { name: 'path', value: '<index.json>', about: 'the index to stamp', required: true },
+      { name: 'previous', value: '<index.json>', about: 'the deployed index, once one is deployed' },
+      { name: 'days', value: '<n>', about: 'how many days it is good for, 1 to 180 (default 90)' }
     ]
   },
   'plugins-remove': { summary: 'uninstall a plugin and delete its copy in this profile', flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')] },

@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { generateKeyPairSync } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pluginRegistryCommand } from './pluginRegistry'
-import { verifyIndex } from '../host/plugins/catalogVerify'
+import { generateCatalogKey, signIndex, verifyIndex } from '../host/plugins/catalogVerify'
 import { copyPluginFolder } from '../host/plugins/copyFolder'
 import { removeFixture } from '../core/testFixtures'
 
@@ -112,5 +113,189 @@ describe('plugins registry-validate and registry-sign, final review fixes', () =
     const r = await run('plugins-registry-sign', { path: 'registry/index.json', keyFile: 'keys/main.pem', keyId: 'main' })
     expect(r.ok === false && r.error.message).toMatch(/^registry\/index\.json does not validate, so it was not signed: /)
     await expect(fs.stat(path.join(dir, 'registry', 'index.json.sig'))).rejects.toThrow()
+  })
+})
+
+// PE-C (trust root design, "Registry tooling"): root and catalog keys, the root-signed key list, the stamp the signing run
+// sets, and validation against the deployed signed index
+describe('PE-C registry tools', () => {
+  const NOW = Date.UTC(2027, 0, 1)
+  const runAt = (cmd: string, args: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+    pluginRegistryCommand({ cmd, args, cwd: dir, version: '1.6.0', now: () => NOW, ...more })
+  const okAt = async (cmd: string, args: Record<string, unknown>, more: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+    const r = await runAt(cmd, args, more)
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    return r.body
+  }
+  const message = (r: Awaited<ReturnType<typeof runAt>>): string => (r.ok ? '' : r.error.message)
+  const SHA = 'a'.repeat(64)
+  const ver = (version: string, permissions = ['commands.register']): Record<string, unknown> => ({
+    version,
+    asteraRange: '>=1.0.0',
+    artifactUrl: `https://x.invalid/${version}.tgz`,
+    sha256: SHA,
+    sizeBytes: 10,
+    permissions
+  })
+  const entry = (id: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id,
+    publisher: 'acme',
+    name: id,
+    category: 'development',
+    trustLevel: 'restricted-ui',
+    license: 'MIT',
+    versions: [ver('1.0.0')],
+    ...over
+  })
+  const idx = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    schemaVersion: 1,
+    sequence: 4,
+    generatedAt: '2026-12-01T00:00:00Z',
+    expires: '2027-03-01T00:00:00Z',
+    publishers: [
+      { id: 'acme', name: 'Acme', ids: ['acme-a', 'acme-b'] },
+      { id: 'other', name: 'Other', ids: ['acme-a'] }
+    ],
+    plugins: [entry('acme-a')],
+    ...over
+  })
+  const write = async (rel: string, v: unknown): Promise<void> => {
+    await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true })
+    await fs.writeFile(path.join(dir, rel), typeof v === 'string' ? v : JSON.stringify(v))
+  }
+  const cat = generateCatalogKey()
+  const signed = async (rel: string, v: unknown, keyId = 'main', pem = cat.privateKeyPem): Promise<void> => {
+    const text = JSON.stringify(v)
+    await write(rel, text)
+    await write(`${rel}.sig`, signIndex(Buffer.from(text), keyId, pem))
+  }
+  const keysList = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    schemaVersion: 1,
+    version: 2,
+    expires: '2027-12-01T00:00:00Z',
+    minIndexSequence: 4,
+    catalogKeys: [{ id: 'main', publicKey: cat.publicKey }],
+    ...over
+  })
+  const ownTrust = { key: `main=${cat.publicKey}` }
+
+  it('registry-keygen --role names the key file by its role', async () => {
+    expect(await okAt('plugins-registry-keygen', { out: 'keys', keyId: 'root-a', role: 'root' })).toMatchObject({ keyId: 'root-a', role: 'root', privateKeyFile: path.join(dir, 'keys', 'root-a.root.pem') })
+    expect(await okAt('plugins-registry-keygen', { out: 'keys', keyId: 'cat-1', role: 'catalog' })).toMatchObject({ role: 'catalog', privateKeyFile: path.join(dir, 'keys', 'cat-1.catalog.pem') })
+    const r = await runAt('plugins-registry-keygen', { out: 'keys', keyId: 'x', role: 'admin' })
+    expect(r.ok === false && r.error.code).toBe('INVALID_ARGUMENTS')
+  })
+
+  it('registry-keys-sign signs a valid key list with a root key, and refuses one it should not sign', async () => {
+    const root = await okAt('plugins-registry-keygen', { out: 'keys', keyId: 'root-a', role: 'root' })
+    const sign = (more: Record<string, unknown> = {}) => runAt('plugins-registry-keys-sign', { path: 'keys.json', keyFile: 'keys/root-a.root.pem', keyId: 'root-a', ...more })
+    await write('keys.json', keysList())
+    const b = await okAt('plugins-registry-keys-sign', { path: 'keys.json', keyFile: 'keys/root-a.root.pem', keyId: 'root-a' })
+    expect(b).toMatchObject({ keyId: 'root-a', version: 2, signature: path.join(dir, 'keys.json.sig') })
+    const sig = await fs.readFile(path.join(dir, 'keys.json.sig'), 'utf8')
+    expect(verifyIndex(await fs.readFile(path.join(dir, 'keys.json')), sig, [{ id: 'root-a', publicKey: root.publicKey as string }])).toMatchObject({ ok: true })
+    await write('prev.json', keysList())
+    expect(message(await sign({ previous: 'prev.json' }))).toContain('above')
+    await write('keys.json', keysList({ version: 3, expires: '2026-12-01T00:00:00Z' }))
+    expect(message(await sign())).toContain('expired')
+    await write('keys.json', JSON.stringify(keysList()).replace('"version":2', '"version":2,"version":3'))
+    expect(message(await sign())).toContain('appears twice')
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 1024 }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+    await write('keys.json', keysList({ catalogKeys: [{ id: 'rsa', publicKey: rsa }] }))
+    expect(message(await sign())).toContain('not an Ed25519 public key')
+  })
+
+  it('registry-stamp sets sequence, generatedAt and expires from the deployed index and now', async () => {
+    await write('deployed.json', idx({ sequence: 4 }))
+    await write('index.json', idx({ sequence: 4, generatedAt: '2026-01-01T00:00:00Z', expires: '2026-02-01T00:00:00Z' }))
+    expect(await okAt('plugins-registry-stamp', { path: 'index.json', previous: 'deployed.json' })).toEqual({ sequence: 5, generatedAt: '2027-01-01T00:00:00Z', expires: '2027-04-01T00:00:00Z' })
+    const text = await fs.readFile(path.join(dir, 'index.json'), 'utf8')
+    expect(JSON.parse(text)).toMatchObject({ sequence: 5, generatedAt: '2027-01-01T00:00:00Z', expires: '2027-04-01T00:00:00Z' })
+    expect(text.endsWith('}\n')).toBe(true)
+    const r = await runAt('plugins-registry-stamp', { path: 'index.json', previous: 'deployed.json', days: '181' })
+    expect(r.ok === false && r.error.code).toBe('INVALID_ARGUMENTS')
+  })
+
+  it('registry-validate --previous checks the previous signature and a growing sequence, and lists what a maintainer reviews', async () => {
+    const prev = idx({ sequence: 4 })
+    await signed('deployed/index.json', prev)
+    await write(
+      'index.json',
+      idx({
+        sequence: 5,
+        plugins: [entry('acme-a', { publisher: 'other', trustLevel: 'trusted', official: true, versions: [ver('1.0.0'), ver('1.1.0', ['commands.register', 'workspace.read'])] }), entry('acme-b')]
+      })
+    )
+    const b = await okAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json', ...ownTrust })
+    expect(b.review).toEqual([
+      'acme-a: publisher changed from acme to other',
+      'acme-a: trust level changed from restricted-ui to trusted',
+      'acme-a: official changed from false to true',
+      'acme-a 1.1.0 asks for workspace.read beyond the previous index',
+      'new plugin acme-b'
+    ])
+    await write('deployed/index.json', JSON.stringify(prev) + ' ')
+    expect(message(await runAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json', ...ownTrust }))).toContain('signature')
+    await signed('deployed/index.json', prev)
+    await write('index.json', idx({ sequence: 4 }))
+    expect(message(await runAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json', ...ownTrust }))).toContain('sequence 4 is not above the previous index’s 4')
+  })
+
+  it('registry-validate --previous reads the trust from the key list beside the previous index, checked with the root keys', async () => {
+    const rootA = generateCatalogKey()
+    const official = { url: 'https://o.invalid/index.json', rootEpoch: 1, rootKeys: [{ id: 'root-a', publicKey: rootA.publicKey }] }
+    const keys = keysList({ version: 1, minIndexSequence: 1 })
+    await signed('deployed/keys.json', keys, 'root-a', rootA.privateKeyPem)
+    await signed('deployed/index.json', idx({ sequence: 4 }))
+    await write('index.json', idx({ sequence: 5 }))
+    expect((await okAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json' }, { official })).valid).toBe(true)
+    await signed('deployed/keys.json', keys, 'root-a', generateCatalogKey().privateKeyPem)
+    expect(message(await runAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json' }, { official }))).toContain('the key list')
+  })
+
+  it('registry-validate --same-stamp refuses a pull request that changes sequence, generatedAt or expires', async () => {
+    await signed('deployed/index.json', idx())
+    await write('index.json', idx({ expires: '2027-03-02T00:00:00Z' }))
+    expect(message(await runAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json', sameStamp: true, ...ownTrust }))).toContain('the signing run sets them')
+    await write('index.json', idx({ plugins: [entry('acme-a'), entry('acme-b')] }))
+    expect((await okAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json', sameStamp: true, ...ownTrust })).review).toEqual(['new plugin acme-b'])
+  })
+
+  it('registry-validate --official holds the official rules: licenses, publishers and the 180-day ceiling', async () => {
+    const check = () => runAt('plugins-registry-validate', { path: 'index.json', official: true })
+    await write('index.json', idx())
+    expect((await okAt('plugins-registry-validate', { path: 'index.json', official: true })).valid).toBe(true)
+    await write('index.json', idx({ plugins: [entry('acme-a', { license: undefined })] }))
+    expect(message(await check())).toContain('license')
+    expect((await okAt('plugins-registry-validate', { path: 'index.json' })).valid).toBe(true)
+    await write('index.json', idx({ publishers: undefined }))
+    expect(message(await check())).toContain('publishers')
+    await write('index.json', idx({ expires: '2027-06-01T00:00:00Z' }))
+    expect(message(await check())).toContain('180 days')
+  })
+
+  it('registry-validate --fetch-artifacts downloads https packages and checks them as it checks local ones', async () => {
+    await copyPluginFolder(path.join(examples, 'hello-panel'), path.join(dir, 'hello'))
+    const b = await okAt('plugins-publish', { path: 'hello', artifactUrl: 'https://x.invalid/hello.tgz', publisher: 'example', category: 'development', out: 'out/hello.tgz' })
+    const bytes = await fs.readFile(path.join(dir, 'out', 'hello.tgz'))
+    await write('index.json', { schemaVersion: 1, sequence: 1, expires: '2099-01-01T00:00:00Z', plugins: [b.entry] })
+    const served = (body: Buffer): typeof fetch => (async () => new Response(new Uint8Array(body), { status: 200 })) as unknown as typeof fetch
+    expect((await okAt('plugins-registry-validate', { path: 'index.json' })).artifactsChecked).toBe(0)
+    expect((await okAt('plugins-registry-validate', { path: 'index.json', fetchArtifacts: true }, { fetch: served(bytes) })).artifactsChecked).toBe(1)
+    expect(message(await runAt('plugins-registry-validate', { path: 'index.json', fetchArtifacts: true }, { fetch: served(Buffer.from('nope')) }))).toContain('https://x.invalid/hello.tgz')
+  })
+
+  it('registry-sign --reviewed signs only the reviewed index with the three stamped fields changed', async () => {
+    await okAt('plugins-registry-keygen', { out: 'keys', keyId: 'main' })
+    await write('reviewed.json', idx())
+    await write('deployed.json', idx())
+    await write('index.json', idx())
+    await okAt('plugins-registry-stamp', { path: 'index.json', previous: 'deployed.json' })
+    const sign = () => runAt('plugins-registry-sign', { path: 'index.json', keyFile: 'keys/main.pem', keyId: 'main', reviewed: 'reviewed.json' })
+    expect((await sign()).ok).toBe(true)
+    const v = JSON.parse(await fs.readFile(path.join(dir, 'index.json'), 'utf8')) as { plugins: { name: string }[] }
+    v.plugins[0].name = 'Renamed'
+    await write('index.json', v)
+    expect(message(await sign())).toContain('differs from the reviewed index')
   })
 })

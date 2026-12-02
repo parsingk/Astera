@@ -1385,6 +1385,18 @@ describe('humanFor and the catalog', () => {
 
   it('plugins registry-keygen prints the public key and where the private one is', () => {
     expect(humanFor('plugins-registry-keygen', { keyId: 'main', publicKey: 'PUB', privateKeyFile: '/k/main.pem' })).toBe('key main\npublic key PUB\nprivate key /k/main.pem (keep it private)')
+    expect(humanFor('plugins-registry-keygen', { keyId: 'root-a', role: 'root', publicKey: 'PUB', privateKeyFile: '/k/root-a.root.pem' })).toBe(
+      'key root-a (root)\npublic key PUB\nprivate key /k/root-a.root.pem (keep it private)'
+    )
+  })
+
+  // PE-C: the key list, the stamp, and the review items
+  it('plugins registry-keys-sign, registry-stamp and registry-validate’s review items read as a person reads them', () => {
+    expect(humanFor('plugins-registry-keys-sign', { signature: '/r/keys.json.sig', keyId: 'root-a', version: 2 })).toBe('wrote /r/keys.json.sig (key root-a, key list version 2)')
+    expect(humanFor('plugins-registry-stamp', { sequence: 5, generatedAt: '2027-01-01T00:00:00Z', expires: '2027-04-01T00:00:00Z' })).toBe('index 5, generated 2027-01-01T00:00:00Z, good until 2027-04-01T00:00:00Z')
+    expect(humanFor('plugins-registry-validate', { sequence: 5, plugins: 2, artifactsChecked: 0, review: ['new plugin acme-b'] })).toBe(
+      'index 5: 2 plugins, 0 packages checked, no problem found\nfor a maintainer to review:\n  new plugin acme-b'
+    )
   })
 })
 

@@ -88,7 +88,14 @@ const CLI_VERSION = typeof __ASTERA_VERSION__ === 'string' ? __ASTERA_VERSION__ 
 /** The plugin author's commands, answered in this process without a Host (cli/pluginDev.ts). */
 const PLUGIN_DEV_COMMANDS: readonly string[] = ['plugins-validate', 'plugins-init', 'plugins-pack', 'plugins-test']
 /** The registry's author and maintainer tools (Phase 4, cli/pluginRegistry.ts): answered here too, with no Host. */
-const PLUGIN_REGISTRY_COMMANDS: readonly string[] = ['plugins-publish', 'plugins-registry-validate', 'plugins-registry-sign', 'plugins-registry-keygen']
+const PLUGIN_REGISTRY_COMMANDS: readonly string[] = [
+  'plugins-publish',
+  'plugins-registry-validate',
+  'plugins-registry-sign',
+  'plugins-registry-keygen',
+  'plugins-registry-keys-sign',
+  'plugins-registry-stamp'
+]
 import {
   DEFAULT_WAIT_TIMEOUT_MS
 } from '../core/orchestration/types'

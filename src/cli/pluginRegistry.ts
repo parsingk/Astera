@@ -2,18 +2,26 @@
 // prepare a catalog; none of them uploads, publishes or changes anything outside the files named.
 //
 //   plugins publish            packs a folder and prints the entry a registry pull request would add
-//   plugins registry-validate  checks an index and the artifacts beside it, as the Host will read them
+//   plugins registry-validate  checks an index and the artifacts beside it, as the Host will read them; against the
+//                              deployed signed index with --previous, listing what a maintainer must review (PE-C)
 //   plugins registry-sign      signs an index's exact bytes with a maintainer's key (index.json.sig)
-//   plugins registry-keygen    writes a new maintainer key, and prints the public half a catalog source is set with
+//   plugins registry-keygen    writes a new maintainer key, and prints the public half a catalog source is set with;
+//                              --role root|catalog for the official catalog's two key roles (PE-C)
+//   plugins registry-keys-sign signs the official catalog's key list with a root key (keys.json.sig, PE-C)
+//   plugins registry-stamp     sets sequence, generatedAt and expires, as the signing run does (PE-C)
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CliError } from '../core/orchestration/cliOutput'
-import { CATALOG_CATEGORIES, entryMismatch, isBesideIndex, parseCatalog } from '../core/plugins/catalog'
+import { CATALOG_CATEGORIES, CATALOG_EXPIRES_CEILING_DAYS, entryMismatch, generatedAtProblem, isBesideIndex, officialProblems, parseCatalog, type Catalog } from '../core/plugins/catalog'
+import { parseKeyList } from '../core/plugins/keyList'
 import { parseManifest } from '../core/plugins/manifest'
-import { generateCatalogKey, signIndex } from '../host/plugins/catalogVerify'
+import { parseStrictJson } from '../core/plugins/strictJson'
+import { generateCatalogKey, isEd25519PublicKey, signIndex, verifyIndex, type CatalogKey } from '../host/plugins/catalogVerify'
+import { createFetcher } from '../host/plugins/fetchBytes'
 import { PackageRefused, extractPackage } from '../host/plugins/tarball'
+import { OFFICIAL_CATALOG, keysUrl, type OfficialCatalog } from '../host/plugins/trustRoot'
 import { pluginDevCommand } from './pluginDev'
 
 type Outcome = { ok: true; body: Record<string, unknown> } | { ok: false; error: CliError }
@@ -26,13 +34,31 @@ const isHttps = (v: string): boolean => {
     return false
   }
 }
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const DAY_MS = 86_400_000
+/** How long the signing run makes an index good for (trust root design: quarterly signing). */
+const STAMP_DAYS = 90
 
-export async function pluginRegistryCommand(a: { cmd: string; args: Record<string, unknown>; cwd: string; version: string }): Promise<Outcome> {
+/** What a command runs with: `now`, the official trust root and `fetch` are the real ones unless a test gives its own. */
+type Ctx = { args: Record<string, unknown>; cwd: string; version: string; now: () => number; official: OfficialCatalog; fetch?: typeof fetch }
+
+export async function pluginRegistryCommand(a: {
+  cmd: string
+  args: Record<string, unknown>
+  cwd: string
+  version: string
+  now?: () => number
+  official?: OfficialCatalog
+  fetch?: typeof fetch
+}): Promise<Outcome> {
+  const c: Ctx = { args: a.args, cwd: a.cwd, version: a.version, now: a.now ?? Date.now, official: a.official ?? OFFICIAL_CATALOG, ...(a.fetch ? { fetch: a.fetch } : {}) }
   try {
-    if (a.cmd === 'plugins-publish') return await publish(a)
-    if (a.cmd === 'plugins-registry-validate') return await validate(a)
-    if (a.cmd === 'plugins-registry-sign') return await signFile(a)
-    if (a.cmd === 'plugins-registry-keygen') return await keygen(a)
+    if (a.cmd === 'plugins-publish') return await publish(c)
+    if (a.cmd === 'plugins-registry-validate') return await validate(c)
+    if (a.cmd === 'plugins-registry-sign') return await signFile(c)
+    if (a.cmd === 'plugins-registry-keygen') return await keygen(c)
+    if (a.cmd === 'plugins-registry-keys-sign') return await keysSign(c)
+    if (a.cmd === 'plugins-registry-stamp') return await stamp(c)
   } catch (e) {
     return failed(`${a.cmd.replace('-', ' ')} could not finish: ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -80,7 +106,75 @@ async function publish(a: { args: Record<string, unknown>; cwd: string; version:
   return { ok: true, body: { entry, file, sha256: entry.versions[0].sha256, uploaded: false } }
 }
 
-async function validate(a: { args: Record<string, unknown>; cwd: string }): Promise<Outcome> {
+/** `--key id=publicKey[,id=publicKey]` as keys, or why not. */
+function keysOf(v: unknown): CatalogKey[] | string {
+  const keys = String(v)
+    .split(',')
+    .map((x) => x.trim())
+    .filter((x) => x !== '')
+    .map((t) => ({ id: t.slice(0, Math.max(0, t.indexOf('='))), publicKey: t.slice(t.indexOf('=') + 1) }))
+  if (keys.length === 0 || keys.some((k) => k.id === '' || !isEd25519PublicKey(k.publicKey))) return '--key needs id=publicKey with an Ed25519 public key, comma separated'
+  return keys
+}
+
+/** The deployed index `--previous` names, its signature checked: with `--key` for a catalog signed directly, else with the
+ *  key list beside it, which the official root keys must have signed (PE-C). */
+async function previousIndex(a: Ctx): Promise<{ ok: true; catalog: Catalog } | { ok: false; problem: string }> {
+  const name = String(a.args.previous)
+  const file = path.resolve(a.cwd, name)
+  const bytes = await fs.readFile(file).catch(() => null)
+  if (bytes === null) return { ok: false, problem: `the previous index ${name} cannot be read` }
+  const sig = await fs.readFile(`${file}.sig`, 'utf8').catch(() => null)
+  if (sig === null) return { ok: false, problem: `the previous index has no signature beside it (${name}.sig)` }
+  let keys: CatalogKey[]
+  if (a.args.key !== undefined) {
+    const given = keysOf(a.args.key)
+    if (typeof given === 'string') return { ok: false, problem: given }
+    keys = given
+  } else {
+    const listFile = keysUrl(file)
+    const listBytes = await fs.readFile(listFile).catch(() => null)
+    const listSig = await fs.readFile(`${listFile}.sig`, 'utf8').catch(() => null)
+    if (listBytes === null || listSig === null) return { ok: false, problem: 'the previous index has no key list beside it (keys.json and keys.json.sig); give --key for a catalog signed without one' }
+    const listed = verifyIndex(listBytes, listSig, a.official.rootKeys, 'the key list')
+    if (!listed.ok) return { ok: false, problem: `the previous index’s key list: ${listed.problem}` }
+    const list = parseKeyList(listBytes.toString('utf8'))
+    if (!list.ok) return { ok: false, problem: `the previous index’s key list cannot be read: ${list.problems.join('; ')}` }
+    keys = list.list.catalogKeys
+  }
+  const verified = verifyIndex(bytes, sig, keys)
+  if (!verified.ok) return { ok: false, problem: `the previous index: ${verified.problem}` }
+  const parsed = parseCatalog(bytes.toString('utf8'))
+  return parsed.ok ? { ok: true, catalog: parsed.catalog } : { ok: false, problem: `the previous index cannot be read: ${parsed.problems.join('; ')}` }
+}
+
+/** What changed since the deployed index that a maintainer reads by hand rather than a check refusing it (PE-C). */
+function reviewItems(prev: Catalog, next: Catalog): string[] {
+  const out: string[] = []
+  for (const e of next.plugins) {
+    const was = prev.plugins.find((p) => p.id === e.id)
+    if (!was) {
+      out.push(`new plugin ${e.id}`)
+      continue
+    }
+    if (was.publisher !== e.publisher) out.push(`${e.id}: publisher changed from ${was.publisher} to ${e.publisher}`)
+    if (was.trustLevel !== e.trustLevel) out.push(`${e.id}: trust level changed from ${was.trustLevel} to ${e.trustLevel}`)
+    if ((was.official === true) !== (e.official === true)) out.push(`${e.id}: official changed from ${was.official === true} to ${e.official === true}`)
+    const before = new Set(was.versions.flatMap((v) => v.permissions))
+    for (const v of e.versions) {
+      const more = v.permissions.filter((p) => !before.has(p))
+      if (more.length > 0) out.push(`${e.id} ${v.version} asks for ${more.join(', ')} beyond the previous index`)
+    }
+  }
+  for (const p of next.publishers ?? []) {
+    const was = prev.publishers?.find((x) => x.id === p.id)
+    if (!was) out.push(`new publisher ${p.id}`)
+    else if (JSON.stringify(was.ids) !== JSON.stringify(p.ids)) out.push(`publisher ${p.id}: ids changed from ${was.ids.join(', ')} to ${p.ids.join(', ')}`)
+  }
+  return out
+}
+
+async function validate(a: Ctx): Promise<Outcome> {
   if (typeof a.args.path !== 'string' || a.args.path === '') return invalid('plugins registry-validate needs --path <index.json>')
   const file = path.resolve(a.cwd, a.args.path)
   const text = await fs.readFile(file, 'utf8').catch(() => null)
@@ -89,9 +183,32 @@ async function validate(a: { args: Record<string, unknown>; cwd: string }): Prom
   if (!parsed.ok) return failed(`${a.args.path} has problems: ${parsed.problems.join('; ')}`, { problems: parsed.problems })
   // Every package beside the index is the bytes it names, extracts within the Host's limits, and is its entry (the same
   // id, version and trust level, asking for no more than listed), as an install will check (final review m11); an https
-  // one is checked when it is installed
+  // one is checked when it is installed, or here with --fetch-artifacts (PE-C)
   const problems: string[] = []
   const warnings: string[] = []
+  const review: string[] = []
+  const future = generatedAtProblem(parsed.catalog, a.now())
+  if (future !== null) problems.push(future)
+  // The rules only the official catalog is held to (PE-C)
+  if (a.args.official === true) {
+    problems.push(...officialProblems(parsed.catalog, a.now()))
+    for (const e of parsed.catalog.plugins) if (e.license === undefined) problems.push(`${e.id}: a plugin in the official catalog needs a license`)
+  }
+  if (a.args.previous !== undefined) {
+    const prev = await previousIndex(a)
+    if (!prev.ok) problems.push(prev.problem)
+    else {
+      const c = parsed.catalog
+      const p = prev.catalog
+      // A pull request leaves the three fields the signing run sets as they are; the signed index raises the number
+      if (a.args.sameStamp === true) {
+        if (c.sequence !== p.sequence || c.generatedAt !== p.generatedAt || c.expires !== p.expires)
+          problems.push('a pull request does not change sequence, generatedAt or expires: the signing run sets them')
+      } else if (c.sequence <= p.sequence) problems.push(`sequence ${c.sequence} is not above the previous index’s ${p.sequence}`)
+      review.push(...reviewItems(p, c))
+    }
+  }
+  const download = a.args.fetchArtifacts === true ? createFetcher({ ...(a.fetch ? { fetch: a.fetch } : {}) }) : null
   let checked = 0
   const base = path.dirname(file)
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-registry-'))
@@ -105,10 +222,24 @@ async function validate(a: { args: Record<string, unknown>; cwd: string }): Prom
           if (more.length > 0) warnings.push(`${e.id} ${v.version} asks for ${more.join(', ')} beyond the version before it: review it by hand`)
         }
         before = v.permissions
-        if (isHttps(v.artifactUrl)) continue
-        const at = path.resolve(base, v.artifactUrl)
-        const bytes = await fs.readFile(at).catch(() => null)
-        checked += 1
+        let at: string
+        let bytes: Buffer | null
+        if (isHttps(v.artifactUrl)) {
+          if (download === null) continue
+          checked += 1
+          try {
+            bytes = await download(v.artifactUrl, v.sizeBytes, v.artifactUrl)
+          } catch (err) {
+            problems.push(`${e.id} ${v.version}: ${err instanceof Error ? err.message : String(err)}`)
+            continue
+          }
+          at = path.join(work, `${checked}.tgz`)
+          await fs.writeFile(at, bytes)
+        } else {
+          at = path.resolve(base, v.artifactUrl)
+          bytes = await fs.readFile(at).catch(() => null)
+          checked += 1
+        }
         if (bytes === null) problems.push(`${e.id} ${v.version}: ${v.artifactUrl} is missing`)
         else if (bytes.length !== v.sizeBytes) problems.push(`${e.id} ${v.version}: ${v.artifactUrl} is ${bytes.length} bytes, not ${v.sizeBytes}`)
         else if (createHash('sha256').update(bytes).digest('hex') !== v.sha256) problems.push(`${e.id} ${v.version}: ${v.artifactUrl} does not have the sha256 the index names`)
@@ -131,17 +262,41 @@ async function validate(a: { args: Record<string, unknown>; cwd: string }): Prom
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {})
   }
-  if (problems.length > 0) return failed(`${a.args.path} has problems: ${problems.join('; ')}`, { problems, ...(warnings.length > 0 ? { warnings } : {}) })
-  return { ok: true, body: { valid: true, sequence: parsed.catalog.sequence, plugins: parsed.catalog.plugins.length, artifactsChecked: checked, problems: [], ...(warnings.length > 0 ? { warnings } : {}) } }
+  const reviewed = a.args.previous !== undefined ? { review } : {}
+  if (problems.length > 0) return failed(`${a.args.path} has problems: ${problems.join('; ')}`, { problems, ...(warnings.length > 0 ? { warnings } : {}), ...reviewed })
+  return {
+    ok: true,
+    body: { valid: true, sequence: parsed.catalog.sequence, plugins: parsed.catalog.plugins.length, artifactsChecked: checked, problems: [], ...(warnings.length > 0 ? { warnings } : {}), ...reviewed }
+  }
 }
 
-async function signFile(a: { args: Record<string, unknown>; cwd: string }): Promise<Outcome> {
-  const { path: index, keyFile, keyId } = a.args
+/** Why `file` is not the reviewed index plus the three fields the signing run sets, or null (PE-C). */
+async function reviewedProblem(index: string, file: string, reviewedFile: string): Promise<string | null> {
+  const unstamped = (text: string | null): string | null => {
+    const read = text === null ? null : parseStrictJson(text)
+    if (read === null || !read.ok || !isObject(read.value)) return null
+    const { sequence: _sequence, generatedAt: _generatedAt, expires: _expires, ...rest } = read.value
+    return JSON.stringify(rest)
+  }
+  const theirs = unstamped(await fs.readFile(reviewedFile, 'utf8').catch(() => null))
+  if (theirs === null) return `the reviewed index ${reviewedFile} cannot be read`
+  const mine = unstamped(await fs.readFile(file, 'utf8').catch(() => null))
+  return mine === theirs ? null : `${index} differs from the reviewed index in more than sequence, generatedAt and expires: it was not signed`
+}
+
+async function signFile(a: Ctx): Promise<Outcome> {
+  const { path: index, keyFile, keyId, reviewed } = a.args
   if (typeof index !== 'string' || typeof keyFile !== 'string' || typeof keyId !== 'string') return invalid('plugins registry-sign needs --path <index.json>, --key-file <pem> and --key-id <id>')
-  // Only an index that validates is signed: a maintainer never signs what an install would refuse (final review m11)
-  const checked = await validate({ args: { path: index }, cwd: a.cwd })
-  if (!checked.ok) return failed(`${index} does not validate, so it was not signed: ${checked.error.message}`, checked.error.details)
   const file = path.resolve(a.cwd, index)
+  // The signing run signs the reviewed content and nothing else it did not set itself (PE-C)
+  if (typeof reviewed === 'string') {
+    const problem = await reviewedProblem(index, file, path.resolve(a.cwd, reviewed))
+    if (problem !== null) return failed(problem)
+  }
+  // Only an index that validates is signed: a maintainer never signs what an install would refuse (final review m11),
+  // with the same --previous, --key, --official and --fetch-artifacts checks it was given
+  const checked = await validate(a)
+  if (!checked.ok) return failed(`${index} does not validate, so it was not signed: ${checked.error.message}`, checked.error.details)
   const bytes = await fs.readFile(file)
   const pem = await fs.readFile(path.resolve(a.cwd, keyFile), 'utf8')
   const signature = `${file}.sig`
@@ -149,15 +304,70 @@ async function signFile(a: { args: Record<string, unknown>; cwd: string }): Prom
   return { ok: true, body: { signature, keyId, sha256: createHash('sha256').update(bytes).digest('hex') } }
 }
 
-async function keygen(a: { args: Record<string, unknown>; cwd: string }): Promise<Outcome> {
-  const { out, keyId } = a.args
+async function keygen(a: Ctx): Promise<Outcome> {
+  const { out, keyId, role } = a.args
   if (typeof out !== 'string' || typeof keyId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(keyId)) return invalid('plugins registry-keygen needs --out <folder> and --key-id <id>')
+  // The official catalog's two roles (PE-C): an offline root key signs the key list, a catalog key signs the index
+  if (role !== undefined && role !== 'root' && role !== 'catalog') return invalid('--role must be root or catalog')
   const folder = path.resolve(a.cwd, out)
-  const privateKeyFile = path.join(folder, `${keyId}.pem`)
+  const privateKeyFile = path.join(folder, role === undefined ? `${keyId}.pem` : `${keyId}.${role}.pem`)
   if (await fs.stat(privateKeyFile).then(() => true, () => false)) return invalid(`${privateKeyFile} already exists; a key is never written over`)
   const k = generateCatalogKey()
   await fs.mkdir(folder, { recursive: true })
   // Only its owner may read the private half, where the platform has modes
   await fs.writeFile(privateKeyFile, k.privateKeyPem, { mode: 0o600, flag: 'wx' })
-  return { ok: true, body: { keyId, publicKey: k.publicKey, privateKeyFile } }
+  return { ok: true, body: { keyId, ...(role !== undefined ? { role } : {}), publicKey: k.publicKey, privateKeyFile } }
+}
+
+/** Signs the official catalog's key list with a root key (PE-C): only a list Astera would read, with Ed25519 catalog
+ *  keys, not yet expired, and above the previous version when `--previous` names it. */
+async function keysSign(a: Ctx): Promise<Outcome> {
+  const { path: list, keyFile, keyId, previous } = a.args
+  if (typeof list !== 'string' || typeof keyFile !== 'string' || typeof keyId !== 'string')
+    return invalid('plugins registry-keys-sign needs --path <keys.json>, --key-file <root key pem> and --key-id <id>')
+  const file = path.resolve(a.cwd, list)
+  const bytes = await fs.readFile(file).catch(() => null)
+  if (bytes === null) return invalid(`${list} cannot be read`)
+  const parsed = parseKeyList(bytes.toString('utf8'))
+  if (!parsed.ok) return failed(`${list} has problems: ${parsed.problems.join('; ')}`, { problems: parsed.problems })
+  const notKeys = parsed.list.catalogKeys.filter((k) => !isEd25519PublicKey(k.publicKey)).map((k) => k.id)
+  if (notKeys.length > 0) return failed(`${list}: ${notKeys.join(', ')} ${notKeys.length === 1 ? 'is' : 'are'} not an Ed25519 public key`)
+  if (parsed.list.expires <= a.now()) return failed(`${list} has already expired: give it an expires in the future`)
+  if (typeof previous === 'string') {
+    const before = await fs.readFile(path.resolve(a.cwd, previous), 'utf8').catch(() => null)
+    const read = before === null ? null : parseKeyList(before)
+    if (read === null || !read.ok) return invalid(`${previous} cannot be read as a key list`)
+    if (parsed.list.version <= read.list.version) return failed(`${list} is version ${parsed.list.version}: a new key list must be above the previous version ${read.list.version}`)
+  }
+  const pem = await fs.readFile(path.resolve(a.cwd, keyFile), 'utf8')
+  const signature = `${file}.sig`
+  await fs.writeFile(signature, signIndex(bytes, keyId, pem))
+  return { ok: true, body: { signature, keyId, version: parsed.list.version } }
+}
+
+/** Sets the three fields the signing run owns (PE-C): `sequence` one above the deployed index's (1 when nothing is
+ *  deployed yet), `generatedAt` now, `expires` `--days` ahead (90 by default, at most the official ceiling). */
+async function stamp(a: Ctx): Promise<Outcome> {
+  const { path: index, previous } = a.args
+  if (typeof index !== 'string' || (previous !== undefined && typeof previous !== 'string'))
+    return invalid('plugins registry-stamp needs --path <index.json>, and --previous <the deployed index.json> once one is deployed')
+  const days = a.args.days === undefined ? STAMP_DAYS : Number(a.args.days)
+  if (!Number.isInteger(days) || days < 1 || days > CATALOG_EXPIRES_CEILING_DAYS) return invalid(`--days must be a whole number from 1 to ${CATALOG_EXPIRES_CEILING_DAYS}`)
+  const file = path.resolve(a.cwd, index)
+  const read = parseStrictJson((await fs.readFile(file, 'utf8').catch(() => null)) ?? '')
+  if (!read.ok || !isObject(read.value)) return invalid(`${index} cannot be read as an index`)
+  let sequence = 1
+  if (typeof previous === 'string') {
+    const before = parseCatalog((await fs.readFile(path.resolve(a.cwd, previous), 'utf8').catch(() => null)) ?? '')
+    if (!before.ok) return invalid(`${previous} cannot be read as an index: ${before.problems.slice(0, 3).join('; ')}`)
+    sequence = before.catalog.sequence + 1
+  }
+  const now = Math.floor(a.now() / 1000) * 1000
+  const iso = (ms: number): string => new Date(ms).toISOString().replace('.000Z', 'Z')
+  const v = read.value
+  v.sequence = sequence
+  v.generatedAt = iso(now)
+  v.expires = iso(now + days * DAY_MS)
+  await fs.writeFile(file, `${JSON.stringify(v, null, 2)}\n`)
+  return { ok: true, body: { sequence, generatedAt: v.generatedAt, expires: v.expires } }
 }

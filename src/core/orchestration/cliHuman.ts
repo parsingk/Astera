@@ -986,11 +986,20 @@ export function humanFor(
     case 'plugins-publish':
       return [`wrote ${str(data.file)}`, `sha256 ${str(data.sha256)}`, 'nothing was uploaded: serve the package at the artifact address, and add this entry to the registry index in a pull request', JSON.stringify(data.entry, null, 2)].join('\n')
     case 'plugins-registry-keygen':
-      return [`key ${str(data.keyId)}`, `public key ${str(data.publicKey)}`, `private key ${str(data.privateKeyFile)} (keep it private)`].join('\n')
+      return [`key ${str(data.keyId)}${typeof data.role === 'string' ? ` (${data.role})` : ''}`, `public key ${str(data.publicKey)}`, `private key ${str(data.privateKeyFile)} (keep it private)`].join('\n')
+    case 'plugins-registry-keys-sign':
+      return `wrote ${str(data.signature)} (key ${str(data.keyId)}, key list version ${str(data.version)})`
+    case 'plugins-registry-stamp':
+      return `index ${str(data.sequence)}, generated ${str(data.generatedAt)}, good until ${str(data.expires)}`
     case 'plugins-registry-sign':
       return `wrote ${str(data.signature)} (key ${str(data.keyId)}, index sha256 ${str(data.sha256)})`
-    case 'plugins-registry-validate':
-      return `index ${str(data.sequence)}: ${str(data.plugins)} plugins, ${str(data.artifactsChecked)} packages checked, no problem found`
+    case 'plugins-registry-validate': {
+      const review = Array.isArray(data.review) ? data.review.map(str) : []
+      return [
+        `index ${str(data.sequence)}: ${str(data.plugins)} plugins, ${str(data.artifactsChecked)} packages checked, no problem found`,
+        ...(review.length > 0 ? ['for a maintainer to review:', ...review.map((r) => `  ${r}`)] : [])
+      ].join('\n')
+    }
     default:
       return null
   }

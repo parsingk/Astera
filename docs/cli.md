@@ -808,9 +808,11 @@ astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear
 astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>]
 astera plugins safe-mode [--on] [--off]
 astera plugins publish --path <folder> --artifact-url <url> --publisher <name> [--category <category>] [--out <file>]
-astera plugins registry-validate --path <index.json>
-astera plugins registry-sign --path <index.json> --key-file <pem> --key-id <id>
-astera plugins registry-keygen --out <folder> --key-id <id>
+astera plugins registry-validate --path <index.json> [--official] [--previous <index.json>] [--key <id=publicKey>] [--same-stamp] [--fetch-artifacts]
+astera plugins registry-sign --path <index.json> --key-file <pem> --key-id <id> [--reviewed <index.json>] [--official] [--previous <index.json>] [--key <id=publicKey>] [--fetch-artifacts]
+astera plugins registry-keygen --out <folder> --key-id <id> [--role <root|catalog>]
+astera plugins registry-keys-sign --path <keys.json> --key-file <pem> --key-id <id> [--previous <keys.json>]
+astera plugins registry-stamp --path <index.json> [--previous <index.json>] [--days <n>]
 
 astera sources list
 astera sources items --source <sourceId> [--query <text>] [--cursor <cursor>] [--project <projectId>]

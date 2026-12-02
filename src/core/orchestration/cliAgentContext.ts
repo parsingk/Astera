@@ -667,6 +667,8 @@ const NOT_SWITCHED = [
   'plugins-registry-validate',
   'plugins-registry-sign',
   'plugins-registry-keygen',
+  'plugins-registry-keys-sign',
+  'plugins-registry-stamp',
   // The plugin author's, answered in the CLI process (src/cli/pluginDev.ts)
   'plugins-validate',
   'plugins-init',
