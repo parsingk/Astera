@@ -1003,8 +1003,27 @@ export function humanFor(
         : `catalog set: ${str(data.url)}, checked with keys ${(Array.isArray(data.keys) ? data.keys : []).map(str).join(', ')}`
     case 'plugins-safe-mode':
       return `${data.safeMode === true ? 'Safe Mode is on: no plugin runs' : 'Safe Mode is off: enabled plugins run'}${data.offline === true ? ' (set in the profile; no Host was running)' : ''}`
-    case 'plugins-publish':
-      return [`wrote ${str(data.file)}`, `sha256 ${str(data.sha256)}`, 'nothing was uploaded: serve the package at the artifact address, and add this entry to the registry index in a pull request', JSON.stringify(data.entry, null, 2)].join('\n')
+    case 'plugins-publish': {
+      // PE-B part 3: with --registry, the patch and the pull request draft, or both texts in a dry run
+      if (data.submitted === false) {
+        const changes = (Array.isArray(data.changes) ? (data.changes as unknown[]) : []).map((c) => `  ${str(c)}`)
+        const claim = typeof data.namespaceClaim === 'string' ? [`namespace claim for review: ${data.namespaceClaim}`] : []
+        if (data.dryRun === true)
+          return ['dry run: nothing was written, uploaded or submitted', `sha256 ${str(data.sha256)}`, 'what changes in index.json:', ...changes, ...claim, '', str(data.patch), str(data.pullRequest), ...warningLines(data)].join('\n')
+        return [
+          `wrote ${str(data.file)}`,
+          `sha256 ${str(data.sha256)}`,
+          `wrote ${str(data.patch)} and ${str(data.pullRequest)} (its first line is the pull request's title)`,
+          'what changes in index.json:',
+          ...changes,
+          ...claim,
+          'nothing was uploaded or submitted: release the package at its artifact address, then',
+          ...(Array.isArray(data.next) ? (data.next as unknown[]).map((l) => `next: ${str(l)}`) : []),
+          ...warningLines(data)
+        ].join('\n')
+      }
+      return [`wrote ${str(data.file)}`, `sha256 ${str(data.sha256)}`, 'nothing was uploaded: serve the package at the artifact address, and add this entry to the registry index in a pull request', JSON.stringify(data.entry, null, 2), ...warningLines(data)].join('\n')
+    }
     case 'plugins-registry-keygen':
       return [`key ${str(data.keyId)}${typeof data.role === 'string' ? ` (${data.role})` : ''}`, `public key ${str(data.publicKey)}`, `private key ${str(data.privateKeyFile)} (keep it private)`].join('\n')
     case 'plugins-registry-keys-sign':

@@ -23,6 +23,7 @@ import { createFetcher } from '../host/plugins/fetchBytes'
 import { PackageRefused, extractPackage } from '../host/plugins/tarball'
 import { OFFICIAL_CATALOG, keysUrl, type OfficialCatalog } from '../host/plugins/trustRoot'
 import { pluginDevCommand } from './pluginDev'
+import { addToIndex, indexDiff, pullRequestDraft, serialise, type PublishEntry } from './registryPatch'
 
 type Outcome = { ok: true; body: Record<string, unknown> } | { ok: false; error: CliError }
 const invalid = (message: string): Outcome => ({ ok: false, error: { code: 'INVALID_ARGUMENTS', message } })
@@ -65,29 +66,123 @@ export async function pluginRegistryCommand(a: {
   return invalid(`${a.cmd} is not one of the registry commands`)
 }
 
-async function publish(a: { args: Record<string, unknown>; cwd: string; version: string }): Promise<Outcome> {
-  const { path: folder, artifactUrl, publisher, category = 'development', out } = a.args
+/** The checks an index is held to on its own, short of its artifacts: generatedAt not in the future, and with `official`
+ *  the official registry's rules (the 180-day ceiling, publishers owning their ids, a license on every plugin). One list
+ *  for registry-validate and publish --registry, so a patch publish hands over is never one the registry's check refuses. */
+export function indexProblems(c: Catalog, o: { official: boolean; now: number }): string[] {
+  const problems: string[] = []
+  const future = generatedAtProblem(c, o.now)
+  if (future !== null) problems.push(future)
+  if (o.official) {
+    problems.push(...officialProblems(c, o.now))
+    for (const e of c.plugins) if (e.license === undefined) problems.push(`${e.id}: a plugin in the official catalog needs a license`)
+  }
+  return problems
+}
+
+/** Whether `p` is `folder` or inside it, by their resolved paths. */
+const within = (folder: string, p: string): boolean => {
+  const rel = path.relative(folder, p)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+async function publish(a: Ctx): Promise<Outcome> {
+  const { path: folder, artifactUrl, publisher, category = 'development', out, registry, outDir, publisherName } = a.args
+  const dryRun = a.args.dryRun === true
   if (typeof folder !== 'string' || folder === '') return invalid('plugins publish needs --path <folder>')
   if (typeof artifactUrl !== 'string' || !(isHttps(artifactUrl) || isBesideIndex(artifactUrl)))
     return invalid('plugins publish needs --artifact-url: the https address, or the path beside the index, the package will be served from')
   if (typeof publisher !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(publisher)) return invalid('plugins publish needs --publisher: lower-case letters, digits and -')
   if (!(CATALOG_CATEGORIES as readonly unknown[]).includes(category)) return invalid(`--category must be one of ${CATALOG_CATEGORIES.join(', ')}`)
-  // The package is made exactly as `plugins pack` makes it, checked the same way
-  const packed = await pluginDevCommand({ cmd: 'plugins-pack', args: { path: folder, ...(typeof out === 'string' ? { out } : {}) }, cwd: a.cwd, version: a.version })
-  if (!packed.ok) return packed
-  const file = packed.body.file as string
+  if (registry !== undefined && (typeof registry !== 'string' || registry === '')) return invalid('plugins publish --registry needs the folder of a registry clone, the one with its index.json')
+  if (registry === undefined && (dryRun || outDir !== undefined || publisherName !== undefined))
+    return invalid('--dry-run, --out-dir and --publisher-name go with --registry <folder>')
+  if (publisherName !== undefined && (typeof publisherName !== 'string' || publisherName.trim() === '')) return invalid('--publisher-name needs the name people see')
+  if (outDir !== undefined && (typeof outDir !== 'string' || outDir === '')) return invalid('--out-dir needs a folder')
+  // A registry submission's package is fetched from where it is released: a path beside the index would need its bytes
+  // in the patch
+  const clone = typeof registry === 'string' ? path.resolve(a.cwd, registry) : undefined
+  if (clone !== undefined && !isHttps(artifactUrl))
+    return invalid('with --registry the --artifact-url is the https address the package is released at; a path beside the index would need the package in the patch')
+  const drafts = typeof outDir === 'string' ? path.resolve(a.cwd, outDir) : a.cwd
+  if (clone !== undefined && !dryRun && within(clone, drafts))
+    return invalid(`--out-dir ${drafts} is inside the registry clone, which publish leaves as it is: give --out-dir a folder outside it`)
+  let indexText: string | undefined
+  if (clone !== undefined) {
+    indexText = (await fs.readFile(path.join(clone, 'index.json'), 'utf8').catch(() => undefined)) ?? undefined
+    if (indexText === undefined) return invalid(`${clone} holds no index.json: --registry is the folder of a registry clone`)
+  }
+
+  // The package is made exactly as `plugins pack` makes it, checked the same way. For a registry it is made in a scratch
+  // folder first: nothing is written until the drafts pass, and a dry run writes nothing at all
+  const pack = (target: string | undefined) =>
+    pluginDevCommand({ cmd: 'plugins-pack', args: { path: folder, ...(target !== undefined ? { out: target } : {}) }, cwd: a.cwd, version: a.version })
+  const scratch = clone !== undefined ? await fs.mkdtemp(path.join(os.tmpdir(), 'astera-publish-')) : undefined
+  try {
+    const packed = await pack(scratch !== undefined ? path.join(scratch, 'package.tgz') : typeof out === 'string' ? out : undefined)
+    if (!packed.ok) return packed
+    const built = await entryOf(a, folder, packed.body.file as string, { publisher, category, artifactUrl })
+    if (!built.ok) return built.outcome
+    const warnings = packed.body.warnings !== undefined ? { warnings: packed.body.warnings } : {}
+    const sha256 = built.entry.versions[0].sha256
+    if (clone === undefined || indexText === undefined) return { ok: true, body: { entry: built.entry, file: packed.body.file, sha256, uploaded: false, ...warnings } }
+    const d = await registryDrafts(a, { clone, indexText, entry: built.entry, publisherName: typeof publisherName === 'string' ? publisherName.trim() : undefined, warnings })
+    if (!d.ok) return d.outcome
+    const common = { entry: built.entry, sha256, changes: d.changes, ...(d.namespaceClaim !== undefined ? { namespaceClaim: d.namespaceClaim } : {}), uploaded: false, submitted: false, ...warnings }
+    if (dryRun) return { ok: true, body: { ...common, dryRun: true, patch: d.patch, pullRequest: d.pullRequest } }
+
+    // The package where it belongs (the same bytes: pack is deterministic, and a folder changed meanwhile is said so),
+    // then the drafts beside each other
+    const placed = await pack(typeof out === 'string' ? out : undefined)
+    if (!placed.ok) return placed
+    if (placed.body.sha256 !== sha256) return failed(`${folder} changed while publish ran: pack it again`)
+    const patchFile = path.join(drafts, 'registry.patch')
+    const prFile = path.join(drafts, 'pull-request.md')
+    await fs.mkdir(drafts, { recursive: true })
+    await fs.writeFile(patchFile, d.patch)
+    await fs.writeFile(prFile, d.pullRequest)
+    const q = (p: string): string => JSON.stringify(p)
+    const branch = `add-${built.entry.id.replace(/^@/, '').replace(/\//g, '-')}-${built.entry.versions[0].version}`
+    return {
+      ok: true,
+      body: {
+        ...common,
+        file: placed.body.file,
+        patch: patchFile,
+        pullRequest: prFile,
+        next: [
+          `git -C ${q(clone)} apply ${q(patchFile)}`,
+          `git -C ${q(clone)} switch -c ${branch}`,
+          `git -C ${q(clone)} commit -am ${q(d.pullRequest.split('\n')[0])}`,
+          `git -C ${q(clone)} push -u origin ${branch}`
+        ]
+      }
+    }
+  } finally {
+    if (scratch !== undefined) await fs.rm(scratch, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/** The registry entry for the folder's package at `file`. */
+async function entryOf(
+  a: Ctx,
+  folder: string,
+  file: string,
+  o: { publisher: string; category: unknown; artifactUrl: string }
+): Promise<{ ok: true; entry: PublishEntry } | { ok: false; outcome: Outcome }> {
+  const { publisher, category, artifactUrl } = o
   const pkg = JSON.parse(await fs.readFile(path.join(path.resolve(a.cwd, folder), 'package.json'), 'utf8')) as Record<string, unknown>
   const read = parseManifest(pkg)
-  if (!read.ok) return failed(`the folder's package.json cannot be read: ${read.problems.join('; ')}`)
+  if (!read.ok) return { ok: false, outcome: failed(`the folder's package.json cannot be read: ${read.problems.join('; ')}`) }
   const m = read.manifest
   const repo = typeof pkg.repository === 'string' ? pkg.repository : typeof (pkg.repository as { url?: unknown } | undefined)?.url === 'string' ? (pkg.repository as { url: string }).url : undefined
   const sourceUrl = repo !== undefined ? repo.replace(/^git\+/, '').replace(/\.git$/, '') : undefined
   const bytes = await fs.readFile(file)
-  const entry = {
+  const entry: PublishEntry = {
     id: m.id,
     publisher,
     name: m.displayName,
-    category,
+    category: category as string,
     trustLevel: m.trust,
     ...(m.description !== undefined ? { description: m.description } : {}),
     ...(typeof pkg.license === 'string' ? { license: pkg.license } : {}),
@@ -103,7 +198,46 @@ async function publish(a: { args: Record<string, unknown>; cwd: string; version:
       }
     ]
   }
-  return { ok: true, body: { entry, file, sha256: entry.versions[0].sha256, uploaded: false } }
+  return { ok: true, entry }
+}
+
+/** A registry's own submission files are where a clone keeps them. */
+const TEMPLATE = path.join('.github', 'PULL_REQUEST_TEMPLATE.md')
+
+/** The patch and pull request draft for a registry clone (PE-B part 3, spec publish), refused when the clone's index is
+ *  not the registry's own serialisation (the patch would rewrite unrelated lines), when the plugin cannot go into it, or
+ *  when the result would not pass the official rules. Computed only: the caller writes them, and never into the clone. */
+async function registryDrafts(
+  a: Ctx,
+  o: { clone: string; indexText: string; entry: PublishEntry; publisherName?: string; warnings: Record<string, unknown> }
+): Promise<{ ok: true; patch: string; pullRequest: string; changes: string[]; namespaceClaim?: string } | { ok: false; outcome: Outcome }> {
+  const where = path.join(o.clone, 'index.json')
+  const refuse = (message: string, details?: Record<string, unknown>) => ({ ok: false as const, outcome: failed(message, details) })
+  let index: unknown
+  try {
+    index = JSON.parse(o.indexText)
+  } catch (e) {
+    return refuse(`${where} is not JSON: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (!isObject(index) || serialise(index) !== o.indexText)
+    return refuse(`${where} is not laid out as the registry keeps it (two-space JSON, LF line ends, a final newline), so a patch of it would rewrite lines unrelated to this plugin: lay it out that way first, or use a fresh clone`)
+  const added = addToIndex(index, o.entry, { ...(o.publisherName !== undefined ? { publisherName: o.publisherName } : {}) })
+  if (!added.ok) return refuse(added.problem)
+  const after = serialise(added.index)
+  const parsed = parseCatalog(after)
+  const problems = parsed.ok ? indexProblems(parsed.catalog, { official: true, now: a.now() }) : parsed.problems
+  if (problems.length > 0)
+    return refuse(`the index with ${o.entry.id} ${o.entry.versions[0].version} added would not pass the registry's check: ${problems.join('; ')}`, { problems, ...o.warnings })
+  const patch = await indexDiff(o.indexText, after)
+  const template = await fs.readFile(path.join(o.clone, TEMPLATE), 'utf8').catch(() => undefined)
+  const pullRequest = pullRequestDraft({
+    ...(template !== undefined ? { template } : {}),
+    entry: o.entry,
+    changes: added.changes,
+    newPermissions: added.newPermissions,
+    ...(added.namespaceClaim !== undefined ? { namespaceClaim: added.namespaceClaim } : {})
+  })
+  return { ok: true, patch, pullRequest, changes: added.changes, ...(added.namespaceClaim !== undefined ? { namespaceClaim: added.namespaceClaim } : {}) }
 }
 
 /** `--key id=publicKey[,id=publicKey]` as keys, or why not. */
@@ -226,13 +360,8 @@ async function validate(a: Ctx): Promise<Outcome> {
   const problems: string[] = []
   const warnings: string[] = []
   const review: string[] = []
-  const future = generatedAtProblem(parsed.catalog, a.now())
-  if (future !== null) problems.push(future)
-  // The rules only the official catalog is held to (PE-C)
-  if (a.args.official === true) {
-    problems.push(...officialProblems(parsed.catalog, a.now()))
-    for (const e of parsed.catalog.plugins) if (e.license === undefined) problems.push(`${e.id}: a plugin in the official catalog needs a license`)
-  }
+  // generatedAt, and the rules only the official catalog is held to (PE-C): the same list publish --registry holds to
+  problems.push(...indexProblems(parsed.catalog, { official: a.args.official === true, now: a.now() }))
   if (a.args.keyList !== undefined) {
     const problem = await keyListProblem(a)
     if (problem !== null) problems.push(problem)

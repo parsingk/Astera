@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { execFile } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { pluginRegistryCommand } from './pluginRegistry'
 import { generateCatalogKey, signIndex, verifyIndex } from '../host/plugins/catalogVerify'
 import { copyPluginFolder } from '../host/plugins/copyFolder'
@@ -365,5 +367,141 @@ describe('PE-C registry tools', () => {
     v.plugins[0].name = 'Renamed'
     await write('index.json', v)
     expect(message(await sign())).toContain('differs from the reviewed index')
+  })
+})
+
+// PE-B part 3 (spec publish): with --registry, the patch of the clone's index.json and the pull request draft a
+// submission needs, checked by the official rules; the clone is read, never changed, and nothing is submitted
+describe('plugins publish --registry', () => {
+  const NOW = Date.UTC(2026, 11, 3)
+  const runAt = (args: Record<string, unknown>) => pluginRegistryCommand({ cmd: 'plugins-publish', args, cwd: dir, version: '1.6.0', now: () => NOW })
+  const ARTIFACT = 'https://github.com/example/hello/releases/download/v0.1.0/astera-hello-panel-0.1.0.tgz'
+  const canonical = (v: unknown): string => JSON.stringify(v, null, 2) + '\n'
+  const registryIndex = {
+    schemaVersion: 1,
+    sequence: 7,
+    generatedAt: '2026-12-01T00:00:00Z',
+    expires: '2027-03-01T00:00:00Z',
+    publishers: [{ id: 'acme', name: 'Acme', ids: ['acme-a'] }],
+    plugins: [
+      {
+        id: 'acme-a',
+        publisher: 'acme',
+        name: 'Acme A',
+        category: 'development',
+        trustLevel: 'restricted-ui',
+        license: 'MIT',
+        versions: [{ version: '1.0.0', asteraRange: '>=1.0.0', artifactUrl: 'https://x.invalid/a.tgz', sha256: 'a'.repeat(64), sizeBytes: 10, permissions: ['commands.register'] }]
+      }
+    ],
+    revoked: []
+  }
+  const clone = async (text = canonical(registryIndex), template?: string): Promise<string> => {
+    const at = path.join(dir, 'registry')
+    await fs.mkdir(at, { recursive: true })
+    await fs.writeFile(path.join(at, 'index.json'), text)
+    if (template !== undefined) {
+      await fs.mkdir(path.join(at, '.github'), { recursive: true })
+      await fs.writeFile(path.join(at, '.github', 'PULL_REQUEST_TEMPLATE.md'), template)
+    }
+    await copyPluginFolder(path.join(examples, 'hello-panel'), path.join(dir, 'hello'))
+    return at
+  }
+  const args = (more: Record<string, unknown> = {}) => ({ path: 'hello', artifactUrl: ARTIFACT, publisher: 'example', registry: 'registry', ...more })
+
+  it('writes registry.patch and pull-request.md and leaves the clone untouched', async () => {
+    const at = await clone()
+    const before = await fs.stat(path.join(at, 'index.json'))
+    const r = await runAt(args({ outDir: 'out', publisherName: 'Example' }))
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    expect(r.body).toMatchObject({ uploaded: false, submitted: false, patch: path.join(dir, 'out', 'registry.patch'), pullRequest: path.join(dir, 'out', 'pull-request.md') })
+    const patch = await fs.readFile(path.join(dir, 'out', 'registry.patch'), 'utf8')
+    expect(patch).toContain('+      "id": "astera-hello-panel",')
+    expect(patch).toContain('+      "name": "Example",')
+    expect(await fs.readFile(path.join(dir, 'out', 'pull-request.md'), 'utf8')).toMatch(/^Add astera-hello-panel 0\.1\.0\n/)
+    // The clone is read only: its index.json is byte for byte and time for time as it was
+    const after = await fs.stat(path.join(at, 'index.json'))
+    expect(await fs.readFile(path.join(at, 'index.json'), 'utf8')).toBe(canonical(registryIndex))
+    expect(after.mtimeMs).toBe(before.mtimeMs)
+    // The next steps a person runs; the patch they name applies to the clone
+    expect((r.body.next as string[])[0]).toContain('apply')
+    await promisify(execFile)('git', ['init', '-q'], { cwd: at })
+    await promisify(execFile)('git', ['apply', '--check', path.join(dir, 'out', 'registry.patch')], { cwd: at })
+  })
+
+  it('publish --registry --dry-run writes nothing and answers both texts', async () => {
+    await clone()
+    const r = await runAt(args({ dryRun: true }))
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    expect(r.body).toMatchObject({
+      uploaded: false,
+      submitted: false,
+      patch: expect.stringContaining('diff --git a/index.json b/index.json'),
+      pullRequest: expect.stringMatching(/^Add astera-hello-panel 0\.1\.0/)
+    })
+    expect((await fs.readdir(dir)).sort()).toEqual(['hello', 'registry'])
+  })
+
+  it("publish --registry refuses an index that is not the registry's own serialisation, writing nothing", async () => {
+    for (const text of [canonical(registryIndex).replace(/\n/g, '\r\n'), JSON.stringify(registryIndex, null, 4) + '\n', JSON.stringify(registryIndex, null, 2)]) {
+      await removeFixture(path.join(dir, 'registry'))
+      await removeFixture(path.join(dir, 'hello'))
+      await clone(text)
+      const r = await runAt(args())
+      expect(r).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringMatching(/two-space JSON/) } })
+      expect((await fs.readdir(dir)).sort()).toEqual(['hello', 'registry'])
+    }
+  })
+
+  it('publish --registry refuses a path beside the index as --artifact-url', async () => {
+    await clone()
+    const r = await runAt(args({ artifactUrl: 'artifacts/astera-hello-panel-0.1.0.tgz' }))
+    expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/https/) } })
+  })
+
+  it('publish --registry refuses a plugin without a license, as the official registry does', async () => {
+    await clone()
+    const pkgFile = path.join(dir, 'hello', 'package.json')
+    const { license: _license, ...pkg } = JSON.parse(await fs.readFile(pkgFile, 'utf8')) as Record<string, unknown>
+    await fs.writeFile(pkgFile, JSON.stringify(pkg))
+    const r = await runAt(args({ outDir: 'out' }))
+    expect(r).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringMatching(/license/) } })
+    expect(await fs.stat(path.join(dir, 'out')).then(() => true, () => false)).toBe(false)
+  })
+
+  it('publish --registry refuses an --out-dir inside the clone, which it leaves as it is', async () => {
+    await clone()
+    const r = await runAt(args({ outDir: 'registry/drafts' }))
+    expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/--out-dir/) } })
+  })
+
+  it("publish --registry fills the clone's pull request template", async () => {
+    const template = [
+      '## Plugin',
+      '',
+      '- id and version:',
+      '- source repository:',
+      '- trust level (restricted-ui, declarative, trusted):',
+      '- permissions, each with why it is needed:',
+      '- new permissions or trust level since the last version (maintainers review these by hand):',
+      ''
+    ].join('\n')
+    await clone(canonical(registryIndex), template)
+    const r = await runAt(args({ dryRun: true }))
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    const text = r.body.pullRequest as string
+    expect(text).toContain('## Plugin')
+    expect(text).toContain('- id and version: astera-hello-panel 0.1.0')
+    expect(text).toContain('- trust level (restricted-ui, declarative, trusted): restricted-ui')
+    expect(text).toMatch(/- permissions, each with why it is needed:\n {2}- commands\.register: /)
+  })
+
+  it('publish carries the warnings pack gives, with or without --registry', async () => {
+    await clone()
+    await fs.rm(path.join(dir, 'hello', 'LICENSE'))
+    const plain = await runAt({ path: 'hello', artifactUrl: ARTIFACT, publisher: 'example' })
+    expect(plain).toMatchObject({ ok: true, body: { warnings: [{ code: 'LICENSE_FILE_MISSING' }] } })
+    const dry = await runAt(args({ dryRun: true }))
+    expect(dry).toMatchObject({ ok: true, body: { warnings: [{ code: 'LICENSE_FILE_MISSING' }] } })
   })
 })

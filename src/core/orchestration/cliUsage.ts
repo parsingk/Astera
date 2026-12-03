@@ -345,13 +345,17 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-publish': {
     summary: 'pack a plugin and print the registry entry a pull request would add: its exact version, sha256, size and permissions',
     detail:
-      'Starts no Host and uploads nothing: it packs the folder as `plugins pack` does and prints the entry for the registry index, with the trust level its manifest gives and the range of Astera it runs on (engines.astera, or this Astera and later). Serving the package at --artifact-url and opening the pull request are yours to do.',
+      'Starts no Host, uploads and submits nothing: it packs the folder as `plugins pack` does and prints the entry for the registry index, with the trust level its manifest gives and the range of Astera it runs on (engines.astera, or this Astera and later), and the warnings pack gives. With --registry <folder>, a local clone of a registry repository, it also writes registry.patch (a diff of the clone\'s index.json with this version added, which `git apply` takes at the clone\'s top) and pull-request.md (the title on its first line, then the body: the clone\'s own pull request template filled in when it has one), holding the result to the official registry\'s rules, and never writes the clone. Refused with 1 when the clone\'s index.json is not the registry\'s own layout (two-space JSON, LF line ends, a final newline), a known plugin would change publisher or trust level, the version is already listed, or the index would fail the official rules (a license, among them). With --registry the artifact is an https address. Serving the package at --artifact-url, applying the patch and opening the pull request are yours to do.',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
       { name: 'artifact-url', value: '<url>', about: 'where the package will be served: an https address, or a path beside the index', required: true },
       { name: 'publisher', value: '<name>', about: 'the publisher, lower-case letters, digits and -', required: true },
       { name: 'category', value: '<category>', about: 'development, agents, devops, themes or quality (default development)' },
-      { name: 'out', value: '<file>', about: 'where to write the package (default: beside the folder)' }
+      { name: 'out', value: '<file>', about: 'where to write the package (default: beside the folder)' },
+      { name: 'registry', value: '<folder>', about: 'a local clone of the registry repository, to write the patch and pull request draft for' },
+      { name: 'out-dir', value: '<folder>', about: 'with --registry: where registry.patch and pull-request.md go (default: here), never inside the clone' },
+      { name: 'publisher-name', value: '<name>', about: 'with --registry: the name a publisher new to the index is listed with (default: its id)' },
+      { name: 'dry-run', about: 'with --registry: answer the patch and the draft, and write nothing, the package included' }
     ]
   },
   'plugins-registry-validate': {

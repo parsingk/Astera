@@ -101,6 +101,17 @@ These hold for the built-in official catalog only: a catalog a person sets keeps
 `official` is ignored.
 
 `astera plugins publish --path <folder> --artifact-url <url> --publisher <name>` packs a plugin and prints its entry.
+With `--registry <clone>`, a local clone of the registry repository, it also writes what a submission needs and nothing
+else: `registry.patch`, a diff of the clone's `index.json` with this version added (`git apply` takes it at the clone's
+top), and `pull-request.md`, the title on its first line and then the clone's own submission template filled in. A new
+plugin brings its publisher (named by `--publisher-name`, else its id); a listed publisher whose ids do not cover the
+plugin gets it added, which the draft names as a namespace claim for review. A new version of a listed plugin keeps its
+publisher and trust level (a change is refused), takes the new name, description, license and source, and the draft lists
+each change and every permission it asks for beyond the version before. The result is held to the official rules
+above, so a plugin with no license is refused. It refuses an `index.json` that is not already the registry's own layout
+(two-space JSON, LF line ends, a final newline), whose patch would rewrite unrelated lines, and an `--artifact-url` that
+is not https. The drafts go to `--out-dir` (default: where it runs), never into the clone, which it does not write;
+`--dry-run` answers both and writes nothing, the package included. It uploads and submits nothing.
 `astera plugins registry-validate --path index.json` checks the index as Astera reads it, and opens every package
 beside it as an install would: its sha256 and size, the archive's limits, and that its manifest is the entry (the same
 id, version and trust level, asking for no more than listed). With `--fetch-artifacts` it downloads https packages and
@@ -242,4 +253,5 @@ workflows, the submission templates and the security policy. It is not operated.
    `artifactUrl` names.
 2. Open a pull request adding the entry, or the new version, to `index.json`, with the submission template filled in. A
    first plugin adds its publisher to `publishers`. Leave `sequence`, `generatedAt` and `expires` as they are.
+   `astera plugins publish --registry <clone>` writes both: the patch to apply in the clone and the filled template.
 3. A maintainer reviews it, merges it, and runs the signing workflow.
