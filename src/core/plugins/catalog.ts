@@ -353,7 +353,8 @@ export function generatedAtProblem(c: Pick<Catalog, 'generatedAt'>, now: number)
   return `the index says it was generated at ${new Date(c.generatedAt).toISOString()}, more than a day in the future`
 }
 
-const covers = (ids: readonly string[], id: string): boolean => ids.some((x) => x === id || (x.endsWith('/*') && id.startsWith(x.slice(0, -1))))
+/** Whether a publisher's ids cover a plugin id: the exact name, or `@scope/*` for a package of that scope. */
+export const covers = (ids: readonly string[], id: string): boolean => ids.some((x) => x === id || (x.endsWith('/*') && id.startsWith(x.slice(0, -1))))
 
 /** Each plugin's publisher is listed, and that publisher's ids cover the plugin's id (PE-C, official catalog only). */
 export function publisherProblems(c: Pick<Catalog, 'plugins' | 'publishers'>): string[] {

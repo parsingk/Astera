@@ -19,7 +19,7 @@ import { pluginRefusal } from '../core/host/pluginGate'
 import { createEventRing } from '../core/events/eventRing'
 import { logWriterFor } from '../core/log/logWriter'
 import { checkAnswerOf, judgeRevision, type CompletionCheckInput } from '../core/orchestration/pluginChecks'
-import { killProcessTree } from '../core/run/kill'
+import { treeKillCommand } from '../core/run/kill'
 import { PLUGIN_SERVED_CAPABILITIES, capabilityPermissionProblem, parseManifest, pluginFolderName, type PluginManifest } from '../core/plugins/manifest'
 import { notificationOf } from '../core/plugins/notifications'
 import { coerceSetting, missingRequired, type SettingValue } from '../core/plugins/settings'
@@ -200,8 +200,9 @@ async function staleCheck(ask: (input: CompletionCheckInput) => Promise<unknown>
   const git = gitIn(gitPath, workspace)
   const commit = async (n: number): Promise<string> => {
     await fs.writeFile(path.join(workspace, 'astera-plugins-test.txt'), `commit ${n}\n`)
-    await git('add', '-A')
-    await git('commit', '-q', '-m', `astera plugins test ${n}`)
+    // The person's global excludes and hooks have no say over the test's own commits in its own folder (final review)
+    await git('add', '-f', 'astera-plugins-test.txt')
+    await git('commit', '-q', '--no-verify', '-m', `astera plugins test ${n}`)
     return git('rev-parse', 'HEAD')
   }
   let a: string
@@ -248,18 +249,25 @@ async function staleCheck(ask: (input: CompletionCheckInput) => Promise<unknown>
   return { name: 'stale', ok: true, detail: `${how}${askedAgain ? ' (asked again with previous after pending)' : ''}` }
 }
 
-/** Ends a running plugin from outside the way the runtime ends one: on Windows its whole tree (taskkill /T), elsewhere
- *  the process group it leads. */
-function endFromOutside(pid: number): void {
-  const kill = (target: number): boolean => {
-    try {
-      process.kill(target, 'SIGKILL')
-      return true
-    } catch {
-      return false
-    }
-  }
-  if (process.platform === 'win32') killProcessTree({ pid, exitCode: null, signalCode: null, kill: () => kill(pid) })
+/** Ends a running plugin from outside the way the runtime ends one: on Windows its whole tree with taskkill /T alone (a
+ *  second kill of the same id afterwards could hit the process Windows hands that id next: final review I7), elsewhere the
+ *  process group it leads, or the process when it leads none. */
+export function endFromOutside(
+  pid: number,
+  o: { platform?: NodeJS.Platform; exec?: (file: string, args: string[]) => void; kill?: (target: number) => boolean } = {}
+): void {
+  const kill =
+    o.kill ??
+    ((target: number): boolean => {
+      try {
+        process.kill(target, 'SIGKILL')
+        return true
+      } catch {
+        return false
+      }
+    })
+  const tree = treeKillCommand(o.platform ?? process.platform, pid)
+  if (tree !== null) (o.exec ?? ((file, args) => void execFile(file, args, { windowsHide: true, timeout: 10_000 }, () => {})))(tree.file, tree.args)
   else if (!kill(-pid)) kill(pid)
 }
 

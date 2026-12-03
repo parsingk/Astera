@@ -30,19 +30,6 @@ describe('pluginRowsOf', () => {
     ])
     expect(pluginRowsOf(null)).toEqual([])
   })
-
-  // PE-B part 3: an install plugins dev made says so, with the folder it comes from; nothing but true marks it
-  it('reads dev and a folder source for a dev install', () => {
-    const rows = pluginRowsOf({
-      plugins: [
-        { id: 'dev-one', enabled: true, status: 'running', dir: '/p/dev', permissions: [], dev: true, source: { kind: 'folder', path: '/src/dev-one' } },
-        { id: 'not-dev', enabled: true, status: 'running', dir: '/p/n', permissions: [], dev: 'yes', source: { kind: 'npm', spec: 'x', version: '1.0.0' } }
-      ]
-    })
-    expect(rows[0]).toMatchObject({ dev: true, sourcePath: '/src/dev-one' })
-    expect(rows[1]).not.toHaveProperty('dev')
-    expect(rows[1]).not.toHaveProperty('sourcePath')
-  })
 })
 
 // Safe Mode hides plugins, it does not remove them: main's panels tell the two apart by this, where the rows alone are

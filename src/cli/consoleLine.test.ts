@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { constants } from 'node:fs'
 import { readConsoleLine, type FileHandleLike } from './consoleLine'
 
 // PE-B part 3 (spec dev, decision 2): one line a person types in the console dev runs in, read without blocking the event
@@ -44,6 +45,16 @@ describe('readConsoleLine', () => {
     const c = fakeConsole(['n\n'])
     expect(await readConsoleLine({ platform: 'darwin', open: c.open }).line).toBe('n')
     expect(c.opened).toEqual(['/dev/tty'])
+  })
+
+  // Final review I1: a blocking read of /dev/tty holds a pool thread that process.exit then waits for, so a stop during the
+  // question hung until a line was typed (measured in WSL). Opened non-blocking, the EAGAIN loop sees the cancel.
+  it('opens the terminal non-blocking elsewhere, and CONIN$ for reading on Windows', async () => {
+    const flags: unknown[] = []
+    const open = (c: ReturnType<typeof fakeConsole>) => async (p: string, f: number | string) => (flags.push(f), c.open(p))
+    await readConsoleLine({ platform: 'linux', open: open(fakeConsole(['y\n'])) }).line
+    await readConsoleLine({ platform: 'win32', open: open(fakeConsole(['y\n'])) }).line
+    expect(flags).toEqual([constants.O_RDONLY | (constants.O_NONBLOCK ?? 0), 'r'])
   })
 
   it('says it opened the console before it reads, so a prompt shows only when it can be answered', async () => {

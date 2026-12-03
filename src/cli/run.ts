@@ -28,7 +28,7 @@ import { installFailureOf, resolveSkillsDir, skillsCommand } from './skills'
 import { extensionsCommand } from './extensions'
 import { pluginDevCommand } from './pluginDev'
 import { readConsoleLine } from './consoleLine'
-import { chokidarWatch, devEventLine, runPluginDev } from './pluginDevWatch'
+import { chokidarWatch, devEventLine, runPluginDev, type DevEvent } from './pluginDevWatch'
 import { agentProfilesCommand } from './agentProfiles'
 import { auditCommand, policiesCommand } from './audit'
 import { readExtensionRegistry } from '../core/extensions/registry'
@@ -1555,22 +1555,26 @@ export async function main(): Promise<void> {
         conn.close()
       }
     }
+    const emit = (e: DevEvent): void => {
+      if (mode !== 'quiet') out(mode === 'human' ? terminalSafe(devEventLine(e)) : jsonSafe(okEnvelope('plugins-dev', e)))
+    }
     const done = await runPluginDev({
       args,
       cwd: process.cwd(),
       version: CLI_VERSION,
       call,
       watch: chokidarWatch,
-      emit: (e) => {
-        if (mode !== 'quiet') out(mode === 'human' ? terminalSafe(devEventLine(e)) : jsonSafe(okEnvelope('plugins-dev', e)))
-      },
+      emit,
       // PE-B part 3: a folder asking for more is asked about here, in dev's own console (CONIN$ on Windows, the terminal
-      // elsewhere); in --json output the needsApproval event is the question. y or yes installs, anything else does not.
+      // elsewhere). Once the console is open the prompt is printed, or in --json output an asking event says an answer is
+      // awaited after the needsApproval question. y or yes installs, anything else does not.
       ...(mode === 'quiet'
         ? {}
         : {
             ask: () => {
-              const read = readConsoleLine({ onOpen: () => void (mode === 'human' && process.stdout.write('Install with these? [y/N] ')) })
+              const read = readConsoleLine({
+                onOpen: () => (mode === 'human' ? void process.stdout.write('Install with these? [y/N] ') : emit({ event: 'asking', prompt: 'Install with these? [y/N]' }))
+              })
               return { answer: read.line.then((l) => (l === null ? null : /^\s*y(?:es)?\s*$/i.test(l))), cancel: () => read.cancel() }
             }
           }),
@@ -1578,6 +1582,8 @@ export async function main(): Promise<void> {
       onStop: (stop) => {
         process.once('SIGINT', stop)
         process.once('SIGTERM', stop)
+        // A terminal closed under it stops it the same way
+        process.once('SIGHUP', stop)
       }
     })
     if (!done.ok) fail(done.error)

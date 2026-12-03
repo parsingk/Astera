@@ -1424,6 +1424,19 @@ describe('plugins list and the catalog', () => {
     expect(a).toMatch(/from the catalog\s+revoked: leaks a token\s+disabled$/)
     expect(b).not.toContain('catalog')
   })
+
+  // PE-B part 3 final review minor: an install plugins dev made says so, as the app's badge does
+  it('marks an install plugins dev made', () => {
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { id: 'a', version: '0.1.0', status: 'running', trust: 'trusted', permissions: [], dev: true, source: { kind: 'folder', path: '/a' } },
+        { id: 'b', version: '0.1.0', status: 'running', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/b' } }
+      ]
+    }) as string
+    const [a, b] = out.split('\n')
+    expect(a).toMatch(/in development$/)
+    expect(b).not.toContain('development')
+  })
 })
 
 // PE-B part 1: astera plugins grants

@@ -121,6 +121,13 @@ describe('addToIndex', () => {
     )
   })
 
+  // Final review minor: a listed plugin keeps its category, and the draft says the one given was not applied
+  it('keeps a listed plugin in its category, saying so when another was given', () => {
+    const r = ok(addToIndex(index(), publishing({ category: 'agents' })))
+    expect(plugins(r.index)[0].category).toBe('development')
+    expect(r.changes).toEqual(expect.arrayContaining([expect.stringMatching(/stays in the development category[\s\S]*agents/)]))
+  })
+
   it('leaves sequence, generatedAt, expires and every other plugin as they were', () => {
     const before = index({ plugins: [listed('acme-a'), listed('acme-c', { publisher: 'acme' })], publishers: [{ id: 'acme', name: 'Acme', ids: ['acme-a', 'acme-c'] }] })
     const r = ok(addToIndex(before, publishing()))

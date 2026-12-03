@@ -306,7 +306,7 @@ describe('installPlugin with an approval held', () => {
   it('refuses, installing nothing, a folder that now asks for something other than what was approved', async () => {
     const h = host({ status: 200, body: { ...INSPECTION, trust: 'trusted' } })
     const r = await installPlugin({ args: { path: 'jira', grant: 'jobs.read' }, cwd: CWD, request: undefined, call: h.call, approved: { trust: 'restricted-ui', permissions: ['jobs.read', 'jobs.create'], capabilities: [] } })
-    expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/asks for something other than what was approved/) } })
+    expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/to ask for something other than what was approved; dev asks about it in the next round/) } })
     expect(h.calls.map((c) => c.cmd)).toEqual(['plugins-inspect'])
   })
 

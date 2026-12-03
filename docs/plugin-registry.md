@@ -110,7 +110,8 @@ publisher and trust level (a change is refused), takes the new name, description
 each change and every permission it asks for beyond the version before. The result is held to the official rules
 above, so a plugin with no license is refused. It refuses an `index.json` that is not already the registry's own layout
 (two-space JSON, LF line ends, a final newline), whose patch would rewrite unrelated lines, and an `--artifact-url` that
-is not https. The drafts go to `--out-dir` (default: where it runs), never into the clone, which it does not write;
+is not https. The drafts go to `--out-dir` (default: beside the package), never into the clone, which it does not write, nor into
+the plugin folder, whose next package would carry them;
 `--dry-run` answers both and writes nothing, the package included. It uploads and submits nothing.
 `astera plugins registry-validate --path index.json` checks the index as Astera reads it, and opens every package
 beside it as an install would: its sha256 and size, the archive's limits, and that its manifest is the entry (the same

@@ -151,7 +151,7 @@ export async function installPlugin<R extends PluginCall>(a: {
     const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
     const same = (x: string[], y: string[]): boolean => x.length === y.length && [...x].sort().join('\n') === [...y].sort().join('\n')
     if (inspection.trust !== a.approved.trust || !same(strings(inspection.permissions), a.approved.permissions) || !same(strings(inspection.capabilities), a.approved.capabilities))
-      return { status: 409, body: { error: 'the folder asks for something other than what was approved; run plugins dev again to approve it' } }
+      return { status: 409, body: { error: 'the folder changed to ask for something other than what was approved; dev asks about it in the next round' } }
     return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, trust: a.approved.trust, ...sha256 }, ...dev }, a.request)
   }
   return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, ...trust, ...sha256 }, ...dev }, a.request)

@@ -29,6 +29,8 @@ export type DevEvent =
   /** The folder asks for other than the approval: what it adds and drops (permissions and capabilities) and a trust change.
    *  In --json output this is the question the console line answers. */
   | { event: 'needsApproval'; asks: PluginAsks; added: string[]; removed: string[]; trust?: { from: string; to: string } }
+  /** The console is open and the question waits for its answer (--json output, where the prompt itself is not printed). */
+  | { event: 'asking'; prompt: string }
   | { event: 'approved'; asks: PluginAsks }
   | { event: 'declined' }
   /** No console to ask in: it waits for dev to be run again, as before PE-B part 3. */
@@ -58,8 +60,10 @@ export function devEventLine(e: DevEvent): string {
         ...(e.removed.length > 0 ? [`drops ${e.removed.join(', ')}`] : []),
         ...(e.trust ? [`changes from ${trustWords(e.trust.from)} to ${trustWords(e.trust.to)}`] : [])
       ]
-      return `the folder now asks for more than you approved: ${parts.join('; ')}`
+      return `the folder now asks for something other than what you approved: ${parts.join('; ')}`
     }
+    case 'asking':
+      return e.prompt
     case 'approved':
       return `approved: installing with ${e.asks.permissions.length > 0 ? e.asks.permissions.join(', ') : 'no permission'} as ${trustWords(e.asks.trust)}`
     case 'declined':
@@ -161,6 +165,8 @@ export function watchPluginFolder(d: {
       again = true
       return
     }
+    // Stopped while this round ran: nothing more is installed, so the removal that follows is the last word
+    if (stopped) return
     const r = await d.install(approved.grant)
     if (!r.ok) return d.emit({ event: 'failed', message: r.message })
     d.emit({ event: 'installed', version: String(r.body.version ?? ''), at: now().toISOString() })
@@ -289,7 +295,7 @@ export async function runPluginDev(d: {
           ok: false,
           error: {
             code: 'CONFLICT',
-            message: `${id} is already installed from ${sourceWords(there.source)}, and plugins dev removes its install when it stops: remove that one first with astera plugins remove --id ${id}, or develop the plugin under another name`
+            message: `${id} is already installed from ${sourceWords(there.source)}, and plugins dev removes its install when it stops: remove that one first with astera plugins remove --id ${id} (which deletes its settings and secrets too), or develop the plugin under another name`
           }
         }
     } else if (got.status !== 404) return refused(got)
@@ -317,6 +323,14 @@ export async function runPluginDev(d: {
       check: d.check ?? ((f) => checkPluginFolder(f, { version: d.version, capabilities: PLUGIN_SERVED_CAPABILITIES })),
       asks: d.asks ?? asksOf,
       install: async (grant) => {
+        // A renamed package is another plugin: dev neither checked it against other installs nor will remove it (final
+        // review of PE-B part 3)
+        const now = await (d.manifestId ?? idOf)(folder)
+        if (now !== null && now !== installedId) return { ok: false, message: `the folder now holds ${now}, not ${installedId}: stop dev and run it again to develop ${now}` }
+        // Nor does it write over an install of the id made some other way while it ran
+        const there = await d.call('plugins-get', { id: installedId }, undefined)
+        if ('status' in there && there.status === 200 && (there.body as { dev?: unknown } | null)?.dev !== true)
+          return { ok: false, message: `${installedId} was installed from ${sourceWords((there.body as { source?: unknown }).source)} while dev ran, and dev leaves that install alone` }
         // What was approved goes with the install: the Host refuses a copy of another trust, and a folder asking for anything
         // else is refused before it is sent (final review I5)
         const held = { trust: approved.trust, permissions: approved.permissions, capabilities: approved.capabilities }
@@ -342,8 +356,14 @@ export async function runPluginDev(d: {
         resolve()
       })
     )
+    // A round under way finishes first (it installs nothing once stopped), so the removal is the last word: bounded, as a
+    // question that is never answered still holds the round
+    await Promise.race([w.idle(), new Promise((r) => setTimeout(r, d.unregisterMs ?? UNREGISTER_MS))])
   } finally {
-    await unregister(d, installedId)
+    // A Host from before dev installs answers without dev and would take keepData for a removal of everything: the install
+    // is left for the person instead (final review I3)
+    if (body.dev === true) await unregister(d, installedId)
+    else d.emit({ event: 'unregisterFailed', message: `this Host does not know dev installs, so the install is left in place; remove it with astera plugins remove --id ${installedId}` })
   }
   return { ok: true }
 }
@@ -361,7 +381,12 @@ async function unregister(d: { call: (cmd: string, args: Record<string, unknown>
     const r = await Promise.race([d.call('plugins-remove', { id, keepData: true }, undefined), late])
     if ('late' in r) return d.emit({ event: 'unregisterFailed', message: `the Host did not answer within ${Math.round(ms / 1000)} s; ${how}` })
     if ('status' in r && r.status === 200) return d.emit({ event: 'unregistered', keptData: (r.body as { keptData?: unknown } | null)?.keptData === true })
-    d.emit({ event: 'unregisterFailed', message: `${messageOf(r)}; ${how}` })
+    // Already gone is what was wanted; a Host's refusal already says what to do
+    if ('status' in r && r.status === 404) return d.emit({ event: 'unregistered', keptData: false })
+    const said = messageOf(r)
+    // Refused because the install is not dev's: someone made it on purpose, so nothing advises removing it
+    if ('status' in r && r.status === 409) return d.emit({ event: 'unregisterFailed', message: said })
+    d.emit({ event: 'unregisterFailed', message: said.includes('astera plugins remove') ? said : `${said}; ${how}` })
   } catch (e) {
     d.emit({ event: 'unregisterFailed', message: `${e instanceof Error ? e.message : String(e)}; ${how}` })
   } finally {

@@ -3,7 +3,7 @@
 // 2026-12-03: isTTY undefined, a readline on stdin reads nothing), so the line is read from the console itself: CONIN$ on
 // Windows, the terminal (/dev/tty) elsewhere. The read is asynchronous, so Ctrl+C while the question is open still reaches
 // the process; `cancel` answers null at once and lets the console go.
-import { promises as fs } from 'node:fs'
+import { constants, promises as fs } from 'node:fs'
 
 /** The part of a file handle read here: fs.promises' FileHandle, or a test's fake. */
 export interface FileHandleLike {
@@ -17,10 +17,14 @@ const TERMINAL = '/dev/tty'
 /** The console's line, without its line end ('' when input ended with nothing typed); null when no console opens or it is
  *  cancelled. `onOpen` runs once the console is open, before the read: a prompt printed there is one that can be answered. */
 export function readConsoleLine(
-  o: { platform?: NodeJS.Platform; open?: (p: string) => Promise<FileHandleLike>; onOpen?: () => void; retryMs?: number } = {}
+  o: { platform?: NodeJS.Platform; open?: (p: string, flags: number | string) => Promise<FileHandleLike>; onOpen?: () => void; retryMs?: number } = {}
 ): { line: Promise<string | null>; cancel(): void } {
-  const open = o.open ?? ((p: string) => fs.open(p, 'r'))
-  const where = (o.platform ?? process.platform) === 'win32' ? WINDOWS_CONSOLE : TERMINAL
+  const open = o.open ?? ((p: string, flags: number | string) => fs.open(p, flags))
+  const windows = (o.platform ?? process.platform) === 'win32'
+  const where = windows ? WINDOWS_CONSOLE : TERMINAL
+  // The terminal non-blocking (final review I1): a blocking read holds a pool thread that process.exit waits for, so a
+  // stop during the question would hang until a line came; non-blocking, a read answers EAGAIN and the loop sees a cancel
+  const flags = windows ? 'r' : constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)
   let cancelled = false
   let handle: FileHandleLike | null = null
   let settle: (v: string | null) => void = () => {}
@@ -32,7 +36,7 @@ export function readConsoleLine(
 
   const read = async (): Promise<string | null> => {
     try {
-      handle = await open(where)
+      handle = await open(where, flags)
     } catch {
       return null
     }

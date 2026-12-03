@@ -124,7 +124,14 @@ async function namingWarnings(folder: string, pkg: unknown, name: string): Promi
       field: 'license',
       message: `the license ${JSON.stringify(license)} is not an SPDX id Astera knows; name one such as MIT or Apache-2.0, an expression of them, LicenseRef-<name>, UNLICENSED or SEE LICENSE IN <file>`
     })
-  if (license !== 'UNLICENSED') {
+  // SEE LICENSE IN <file> names the file that holds the text, whatever its name (final review minor)
+  const named = typeof license === 'string' ? /^SEE LICEN[CS]E IN (.+)$/.exec(license.trim())?.[1]?.trim() : undefined
+  if (named !== undefined) {
+    const at = path.resolve(folder, named)
+    const inside = !path.relative(folder, at).startsWith('..') && !path.isAbsolute(path.relative(folder, at))
+    if (!inside || !(await fs.stat(at).then((s) => s.isFile(), () => false)))
+      out.push({ code: 'LICENSE_FILE_MISSING', message: `${named}, the file the license names, is not a file in the folder, so a package of it carries no license text` })
+  } else if (license !== 'UNLICENSED') {
     const top = await fs.readdir(folder, { withFileTypes: true }).catch(() => [])
     if (!top.some((e) => e.isFile() && LICENSE_FILE.test(e.name)))
       out.push({ code: 'LICENSE_FILE_MISSING', message: 'there is no LICENSE file at the top of the folder, so a package of it carries no license text' })

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { bundleLauncher } from '../pluginHost/testkit'
 import { removeFixture } from '../core/testFixtures'
 import { PLUGIN_TEMPLATES, pluginTemplate } from './pluginTemplates'
-import { fixturesOf, testPlugin, type TestCheck } from './pluginTest'
+import { endFromOutside, fixturesOf, testPlugin, type TestCheck } from './pluginTest'
 
 // Phase 2 step 4b (spec E4 test): a plugin checked against Astera's contract in the real plugin runtime, the Host a fake
 // whose answer to an ungranted call is the real gate's. The launcher is the one the app ships, bundled as the samples'
@@ -456,5 +456,54 @@ describe('crash and stale', () => {
     const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, gitPath: path.join(work, 'no-such-git') })
     if (!('checks' in r)) throw new Error(JSON.stringify(r))
     expect(r.checks.find((c) => c.name === 'stale')).toMatchObject({ ok: true, detail: expect.stringMatching(/^skipped/) })
+  }, 60_000)
+})
+
+// PE-B part 3 final review: how crash ends a plugin, and a person's git settings kept out of stale's own commits
+describe('crash and stale, final review', () => {
+  // I7: taskkill /T ends the tree on Windows; a second kill of the same pid afterwards could hit a process Windows gave
+  // that id next
+  it('ends a plugin with taskkill alone on Windows, and its process group elsewhere', () => {
+    const calls: string[] = []
+    endFromOutside(4321, { platform: 'win32', exec: (file, args) => void calls.push([file, ...args].join(' ')), kill: (p) => (calls.push(`kill ${p}`), true) })
+    expect(calls).toEqual(['taskkill /pid 4321 /T /F'])
+    calls.length = 0
+    endFromOutside(4321, { platform: 'linux', exec: () => void calls.push('exec'), kill: (p) => (calls.push(`kill ${p}`), true) })
+    expect(calls).toEqual(['kill -4321'])
+    calls.length = 0
+    endFromOutside(4321, { platform: 'linux', exec: () => {}, kill: (p) => (calls.push(`kill ${p}`), p > 0) })
+    expect(calls).toEqual(['kill -4321', 'kill 4321'])
+  })
+
+  // Minor: the person's global hooks and excludes do not reach the commits stale makes in its own workspace
+  it('makes its two commits whatever the global git settings say', async () => {
+    const home = path.join(work, 'git-home')
+    const hooks = path.join(home, 'hooks')
+    await fs.mkdir(hooks, { recursive: true })
+    await fs.writeFile(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    await fs.writeFile(path.join(home, 'excludes'), 'astera-plugins-test.txt\n')
+    const gitPath = (p: string): string => p.split(path.sep).join('/')
+    await fs.writeFile(path.join(home, '.gitconfig'), `[core]\n\thooksPath = ${gitPath(hooks)}\n\texcludesFile = ${gitPath(path.join(home, 'excludes'))}\n`)
+    const entry = [
+      'export default {',
+      '  async runCheck(input) {',
+      "    return { status: 'passed', summary: 's', ...(input.workspace.head ? { revision: input.workspace.head } : {}) }",
+      '  }',
+      '}'
+    ].join('\n')
+    const folder = await write(path.join(work, 'git-global'), trusted('git-global', entry, { capabilities: ['completion-check'] }))
+    const saved = { home: process.env.HOME, profile: process.env.USERPROFILE, xdg: process.env.XDG_CONFIG_HOME }
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+    process.env.XDG_CONFIG_HOME = path.join(home, 'xdg')
+    try {
+      const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+      if (!('checks' in r)) throw new Error(JSON.stringify(r))
+      expect(r.checks.find((c) => c.name === 'stale'), JSON.stringify(r.checks)).toMatchObject({ ok: true, detail: expect.stringMatching(/the commit it was asked about/) })
+    } finally {
+      for (const [key, value] of [['HOME', saved.home], ['USERPROFILE', saved.profile], ['XDG_CONFIG_HOME', saved.xdg]] as const)
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    }
   }, 60_000)
 })

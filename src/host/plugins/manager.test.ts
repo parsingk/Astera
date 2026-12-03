@@ -1145,6 +1145,20 @@ describe('settings', () => {
       expect(existsSync(keptNote())).toBe(false)
     })
 
+    // Final review I5: a dev install never removed (dev killed, or Ctrl+C on Windows) leaves no note; a non-dev install over
+    // it starts with none all the same, and a dev install over it keeps it
+    it('an install that is not dev over a dev install left behind starts with no settings or secrets', async () => {
+      const m = manager()
+      const src = await source()
+      await m.install({ path: src, grant: [], dev: true })
+      await m.configure(ID, { baseUrl: 'https://a.example.com', token: 'tok-left-7' }, undefined)
+      expect((await m.install({ path: src, grant: [], dev: true })).status).toBe(200)
+      expect((await m.settings(ID)).body).toMatchObject({ values: { baseUrl: 'https://a.example.com' }, secrets: { token: 'set' } })
+      expect((await m.install({ path: src, grant: [] })).status).toBe(200)
+      expect((await m.settings(ID)).body).toMatchObject({ secrets: { token: 'unset' } })
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBeUndefined()
+    })
+
     it('remove of an id that is not installed deletes its kept data and says so', async () => {
       const m = manager()
       await keptByDev(m)

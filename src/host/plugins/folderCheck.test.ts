@@ -134,7 +134,7 @@ describe('checkPluginFolder', () => {
 
     it('warns LICENSE_UNKNOWN for an id it does not know, and not for known ids, expressions and the npm forms', async () => {
       expect(await warned({ license: 'Banana-1.0' })).toEqual([{ code: 'LICENSE_UNKNOWN', field: 'license', message: expect.stringContaining('Banana-1.0') }])
-      for (const license of ['MIT', 'Apache-2.0', '(MIT OR Apache-2.0)', 'MIT AND BSD-3-Clause', 'GPL-2.0-only WITH Classpath-exception-2.0', 'LicenseRef-Acme', 'SEE LICENSE IN LICENSE.txt', 'UNLICENSED']) {
+      for (const license of ['MIT', 'Apache-2.0', '(MIT OR Apache-2.0)', 'MIT AND BSD-3-Clause', 'GPL-2.0-only WITH Classpath-exception-2.0', 'LicenseRef-Acme', 'SEE LICENSE IN LICENSE', 'UNLICENSED']) {
         await fresh()
         expect(await warned({ license }), license).toEqual([])
       }
@@ -151,6 +151,16 @@ describe('checkPluginFolder', () => {
       // A folder named LICENSE is not the license text
       await fresh()
       expect((await warned({}, { 'ui/index.html': '<!doctype html>', 'LICENSE/x.txt': 'text' })).map((x) => x.code)).toEqual(['LICENSE_FILE_MISSING'])
+    })
+
+    // Final review minor: SEE LICENSE IN names the file that holds the text, whatever its name
+    it('takes the file SEE LICENSE IN names as the license file, and says when it is not there', async () => {
+      await fresh()
+      expect(await warned({ license: 'SEE LICENSE IN COPYING.txt' }, { 'ui/index.html': '<!doctype html>', 'COPYING.txt': 'text' })).toEqual([])
+      await fresh()
+      expect(await warned({ license: 'SEE LICENSE IN COPYING.txt' }, { 'ui/index.html': '<!doctype html>' })).toEqual([
+        { code: 'LICENSE_FILE_MISSING', message: expect.stringContaining('COPYING.txt') }
+      ])
     })
 
     it('warns NAME_RESERVED for @astera-app/x and astera.x, and not for astera-x, @acme/astera.x or x', async () => {

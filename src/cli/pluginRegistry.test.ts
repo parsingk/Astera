@@ -496,6 +496,36 @@ describe('plugins publish --registry', () => {
     expect(text).toMatch(/- permissions, each with why it is needed:\n {2}- commands\.register: /)
   })
 
+  // Final review I6: drafts in the plugin folder would ride in its next package, so they go beside the package
+  it('writes the drafts beside the package when it runs inside the plugin folder, and refuses an --out-dir inside it', async () => {
+    await clone()
+    const inside = (args: Record<string, unknown>) =>
+      pluginRegistryCommand({ cmd: 'plugins-publish', args, cwd: path.join(dir, 'hello'), version: '1.6.0', now: () => NOW })
+    const r = await inside({ path: '.', artifactUrl: ARTIFACT, publisher: 'example', registry: '../registry' })
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    expect(r.body).toMatchObject({ patch: path.join(dir, 'registry.patch'), pullRequest: path.join(dir, 'pull-request.md') })
+    expect((await fs.readdir(path.join(dir, 'hello'))).filter((n) => /registry\.patch|pull-request\.md/.test(n))).toEqual([])
+    const refused = await inside({ path: '.', artifactUrl: ARTIFACT, publisher: 'example', registry: '../registry', outDir: 'drafts' })
+    expect(refused).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/--out-dir[\s\S]*plugin folder/) } })
+  })
+
+  // Final review minor: the package is not written into the clone either
+  it('publish --registry refuses an --out inside the clone', async () => {
+    await clone()
+    const r = await runAt(args({ out: 'registry/p.tgz' }))
+    expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/--out[\s\S]*registry clone/) } })
+  })
+
+  // Final review minor: the next steps end at the pull request, with paths quoted as a shell takes them
+  it('names the pull request as the last step, quoting paths without escapes', async () => {
+    await clone()
+    const r = await runAt(args({ outDir: 'out' }))
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    const next = r.body.next as string[]
+    expect(next[0]).toBe(`git -C "${path.join(dir, 'registry')}" apply "${path.join(dir, 'out', 'registry.patch')}"`)
+    expect(next.at(-1)).toMatch(/pull request[\s\S]*pull-request\.md/)
+  })
+
   it('publish carries the warnings pack gives, with or without --registry', async () => {
     await clone()
     await fs.rm(path.join(dir, 'hello', 'LICENSE'))

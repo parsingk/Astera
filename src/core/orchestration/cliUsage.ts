@@ -353,7 +353,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'category', value: '<category>', about: 'development, agents, devops, themes or quality (default development)' },
       { name: 'out', value: '<file>', about: 'where to write the package (default: beside the folder)' },
       { name: 'registry', value: '<folder>', about: 'a local clone of the registry repository, to write the patch and pull request draft for' },
-      { name: 'out-dir', value: '<folder>', about: 'with --registry: where registry.patch and pull-request.md go (default: here), never inside the clone' },
+      { name: 'out-dir', value: '<folder>', about: 'with --registry: where registry.patch and pull-request.md go (default: beside the package), never inside the clone or the plugin folder' },
       { name: 'publisher-name', value: '<name>', about: 'with --registry: the name a publisher new to the index is listed with (default: its id)' },
       { name: 'dry-run', about: 'with --registry: answer the patch and the draft, and write nothing, the package included' }
     ]

@@ -71,7 +71,7 @@ const refused = (folder: string, r: FolderCheck, how = 'would not install'): Out
 })
 
 /** Whether `p` is `folder` or inside it, by their resolved paths, without regard to case on Windows. */
-const within = (folder: string, p: string): boolean => {
+export const within = (folder: string, p: string): boolean => {
   const rel = path.relative(folder, p)
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }

@@ -740,7 +740,7 @@ export function humanFor(
           ]
           // Phase 4: a catalog install, and a version the catalog revoked, before why it does not run
           const source = p.source as { kind?: unknown } | undefined
-          const marks = [...(source?.kind === 'catalog' ? ['from the catalog'] : []), ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : [])]
+          const marks = [...(source?.kind === 'catalog' ? ['from the catalog'] : []), ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : []), ...(p.dev === true ? ['in development'] : [])]
           // Why it does not run, as docs/cli.md promises the list says.
           return typeof p.reason === 'string' ? [...row, ...marks, p.reason] : [...row, ...marks]
         })

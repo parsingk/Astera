@@ -22,7 +22,7 @@ import { acceptKeyList, generateCatalogKey, isEd25519PublicKey, signIndex, verif
 import { createFetcher } from '../host/plugins/fetchBytes'
 import { PackageRefused, extractPackage } from '../host/plugins/tarball'
 import { OFFICIAL_CATALOG, keysUrl, type OfficialCatalog } from '../host/plugins/trustRoot'
-import { pluginDevCommand } from './pluginDev'
+import { pluginDevCommand, within } from './pluginDev'
 import { addToIndex, indexDiff, pullRequestDraft, serialise, type PublishEntry } from './registryPatch'
 
 type Outcome = { ok: true; body: Record<string, unknown> } | { ok: false; error: CliError }
@@ -80,12 +80,6 @@ export function indexProblems(c: Catalog, o: { official: boolean; now: number })
   return problems
 }
 
-/** Whether `p` is `folder` or inside it, by their resolved paths. */
-const within = (folder: string, p: string): boolean => {
-  const rel = path.relative(folder, p)
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
-}
-
 async function publish(a: Ctx): Promise<Outcome> {
   const { path: folder, artifactUrl, publisher, category = 'development', out, registry, outDir, publisherName } = a.args
   const dryRun = a.args.dryRun === true
@@ -104,9 +98,16 @@ async function publish(a: Ctx): Promise<Outcome> {
   const clone = typeof registry === 'string' ? path.resolve(a.cwd, registry) : undefined
   if (clone !== undefined && !isHttps(artifactUrl))
     return invalid('with --registry the --artifact-url is the https address the package is released at; a path beside the index would need the package in the patch')
-  const drafts = typeof outDir === 'string' ? path.resolve(a.cwd, outDir) : a.cwd
-  if (clone !== undefined && !dryRun && within(clone, drafts))
-    return invalid(`--out-dir ${drafts} is inside the registry clone, which publish leaves as it is: give --out-dir a folder outside it`)
+  // The drafts go where --out-dir says, else beside the package; never into the clone (which publish leaves as it is), nor
+  // into the plugin folder, whose next package would carry them (final review I6)
+  const plugin = path.resolve(a.cwd, folder)
+  const chosen = typeof outDir === 'string' ? path.resolve(a.cwd, outDir) : undefined
+  if (clone !== undefined && !dryRun && chosen !== undefined && within(clone, chosen))
+    return invalid(`--out-dir ${chosen} is inside the registry clone, which publish leaves as it is: give --out-dir a folder outside it`)
+  if (clone !== undefined && !dryRun && chosen !== undefined && within(plugin, chosen))
+    return invalid(`--out-dir ${chosen} is inside the plugin folder, whose next package would carry the drafts: give --out-dir a folder outside it`)
+  if (clone !== undefined && typeof out === 'string' && within(clone, path.resolve(a.cwd, out)))
+    return invalid(`--out ${path.resolve(a.cwd, out)} is inside the registry clone, which publish leaves as it is: write the package elsewhere`)
   let indexText: string | undefined
   if (clone !== undefined) {
     indexText = (await fs.readFile(path.join(clone, 'index.json'), 'utf8').catch(() => undefined)) ?? undefined
@@ -136,12 +137,14 @@ async function publish(a: Ctx): Promise<Outcome> {
     const placed = await pack(typeof out === 'string' ? out : undefined)
     if (!placed.ok) return placed
     if (placed.body.sha256 !== sha256) return failed(`${folder} changed while publish ran: pack it again`)
+    const drafts = chosen ?? path.dirname(placed.body.file as string)
     const patchFile = path.join(drafts, 'registry.patch')
     const prFile = path.join(drafts, 'pull-request.md')
     await fs.mkdir(drafts, { recursive: true })
     await fs.writeFile(patchFile, d.patch)
     await fs.writeFile(prFile, d.pullRequest)
-    const q = (p: string): string => JSON.stringify(p)
+    // Double quotes, as cmd, PowerShell and a POSIX shell all take a path (a JSON string's escaped backslashes are not one)
+    const q = (p: string): string => `"${p.replace(/"/g, '\\"')}"`
     const branch = `add-${built.entry.id.replace(/^@/, '').replace(/\//g, '-')}-${built.entry.versions[0].version}`
     return {
       ok: true,
@@ -154,7 +157,8 @@ async function publish(a: Ctx): Promise<Outcome> {
           `git -C ${q(clone)} apply ${q(patchFile)}`,
           `git -C ${q(clone)} switch -c ${branch}`,
           `git -C ${q(clone)} commit -am ${q(d.pullRequest.split('\n')[0])}`,
-          `git -C ${q(clone)} push -u origin ${branch}`
+          `git -C ${q(clone)} push -u origin ${branch}`,
+          `open the pull request from ${branch} on the registry, with the first line of ${q(prFile)} as its title and the rest as its body`
         ]
       }
     }

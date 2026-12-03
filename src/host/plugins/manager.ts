@@ -683,6 +683,18 @@ export function createPluginManager(d: {
       const startPrevious = async (): Promise<void> => {
         if (previous) await startIfRunnable(previous)
       }
+      // What dev left (PE-B part 3, the person's decision 3): a dev install takes over what a dev removal kept, or what a dev
+      // install left behind holds; any other install starts with none, a dev install never removed included (final review
+      // I5). Settled before anything moves, so a deletion that fails changes nothing (final review minor).
+      try {
+        const kept = (await keptPluginData(d.profileDir, folder)) !== null
+        if (dev) {
+          if (kept) await forgetKeptNote(d.profileDir, folder)
+        } else if (kept || previous?.dev === true) await forgetPluginData(d.profileDir, folder)
+      } catch (e) {
+        await startPrevious()
+        throw e
+      }
       // An earlier copy steps aside first and comes back if the change cannot be finished.
       const retired = (await isFolder(final)) ? retiredFor(folder) : null
       if (retired) {
@@ -717,12 +729,6 @@ export function createPluginManager(d: {
         await putBack(e, retired, final).finally(startPrevious)
       }
       if (retired) await discard(retired)
-      // What a dev removal kept (PE-B part 3, the person's decision 3): the next dev install takes it over; any other
-      // install starts with none, so it is deleted before the plugin first starts
-      if ((await keptPluginData(d.profileDir, folder)) !== null) {
-        if (dev) await forgetKeptNote(d.profileDir, folder)
-        else await forgetPluginData(d.profileDir, folder)
-      }
       await startIfRunnable(record)
       return { status: 200, body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}) } }
     } finally {
@@ -960,7 +966,7 @@ export function createPluginManager(d: {
     }
     // Kept for the next dev only when dev made it: a dev ending after the id was installed some other way must not take
     // that install away (PE-B part 3)
-    if (keepData && r.dev !== true) throw new Refused(409, `${want} was not installed by astera plugins dev, so it is left as it is; remove it with astera plugins remove --id ${want}`)
+    if (keepData && r.dev !== true) throw new Refused(409, `${want} was not installed by astera plugins dev, so it is left as it is`)
     const final = path.join(installed, r.folder)
     // Stopped first, then out of the way before the record goes, so a folder Windows will not let go of fails the
     // removal whole; a removal that fails starts the plugin again.

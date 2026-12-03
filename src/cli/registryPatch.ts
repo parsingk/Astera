@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { compareVersions } from '../core/plugins/catalog'
+import { compareVersions, covers } from '../core/plugins/catalog'
 
 /** The entry `plugins publish` builds: one plugin with the one version it packed. */
 export interface PublishEntry {
@@ -25,7 +25,6 @@ export interface PublishEntry {
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 const listOf = (v: unknown): Json[] => (Array.isArray(v) ? v.filter(isObject) : [])
-const covers = (ids: readonly string[], id: string): boolean => ids.some((x) => x === id || (x.endsWith('/*') && id.startsWith(x.slice(0, -1))))
 
 /** The registry's own layout of index.json: two-space JSON and a final newline. */
 export const serialise = (index: unknown): string => JSON.stringify(index, null, 2) + '\n'
@@ -91,6 +90,7 @@ export function addToIndex(
     known.versions = newestFirst(known, plugins) ? [added, ...versions] : [...versions, added]
     changes.push(`new version ${v.version} of ${entry.id}`)
     if (previous !== undefined && newPermissions.length > 0) changes.push(`${entry.id} ${v.version} asks for ${newPermissions.join(', ')} beyond ${String(previous.version)}`)
+    if (known.category !== entry.category) changes.push(`note: ${entry.id} stays in the ${String(known.category)} category; --category ${entry.category} is not applied to a listed plugin`)
     for (const field of ['name', 'description', 'license', 'sourceUrl'] as const) {
       const was = known[field]
       const now = entry[field]
