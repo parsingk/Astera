@@ -22,6 +22,7 @@ import { SECRET_NAME_MAX, SECRET_VALUE_MAX } from '../../host/plugins/pluginData
 import { PLUGIN_SERVED_CAPABILITIES } from '../../host/plugins/manager'
 import { PLUGIN_FILE_HOSTS } from '../../host/plugins/fetchBytes'
 import { CATALOG_CHECK_EVERY_MS } from '../../host/plugins/catalogWatch'
+import { BACKUPS_KEPT } from '../../host/plugins/pluginBackups'
 import { DELIVERY_GIVE_UP_MS, DELIVERY_LOG_EVERY, DELIVERY_RETRY_MS, DELIVERY_TIMEOUT_MS } from '../../host/plugins/deliverer'
 import { EVENT_RETAIN_EVENTS } from '../../host/eventLog'
 import { NOTIFICATION_KINDS, NOTIFICATION_LEVEL, NOTIFICATION_MAX_AGE_MS, NOTIFICATION_TITLE_MAX, NOTIFICATION_VALUE_MAX } from './notifications'
@@ -608,6 +609,15 @@ describe('docs/plugins.md', () => {
     const catalog = prose(section(guide, '## Catalog'))
     for (const host of PLUGIN_FILE_HOSTS) expect(catalog).toContain(`\`${host}\``)
     expect(prose(read('docs/plugin-registry.md'))).toContain('only to the same host')
+  })
+
+  // PE-D part 2b: updates, going back and backups
+  it('says what a backup holds and keeps', () => {
+    const updates = prose(section(guide, '## Updates and going back'))
+    expect(updates).toContain(`${['zero', 'one', 'two', 'three'][BACKUPS_KEPT]} newest`)
+    expect(updates).toContain('secrets')
+    expect(updates).toContain('backups/')
+    expect(updates).toContain('never changes another plugin')
   })
 
   it('is reached from the CLI and SDK guides, the README and the plugin SDK’s README, and the SDK no longer lists plugins as missing', () => {

@@ -1108,6 +1108,22 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   or to `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `astera.run`, where
   GitHub serves release files and Astera has its site; never to `localhost` or a loopback or private address.
 
+## Updates and going back
+
+Installing another version of an installed plugin, newer or older, from any source, is an update.
+
+- Before an update replaces the installed copy, Astera backs up the plugin's data: its setting values, its panel
+  storage, and which addresses each panel secret may be sent to. Never the secrets themselves, so no second copy of a
+  token is written, and never its place in the event log. The backup goes in `<profile>/plugins/backups/<plugin>/`,
+  one folder per backup. The three newest are kept for each plugin; `astera plugins get --id <id>` lists them. A
+  reinstall of the same version and an install by `astera plugins dev` take none. A backup that cannot be written
+  refuses the update, and the installed version keeps running. Removing a plugin deletes its backups with the rest of
+  its data.
+- An update that fails its health check and is rolled back keeps the data as it is now: settings entered since the
+  update are not lost, and the backup taken before it stays.
+- Plugins do not depend on each other: an update, or going back, changes one plugin (and the npm packages inside its own
+  folder) and never changes another plugin.
+
 ## Safe Mode
 
 `astera plugins safe-mode --on` stops every plugin, and none starts or draws anything in the app (no panel, sidebar

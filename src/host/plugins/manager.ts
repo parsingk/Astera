@@ -21,7 +21,7 @@ import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
 import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
 import { updateChange } from './updateChange'
-import { listBackups } from './pluginBackups'
+import { listBackups, pruneBackups, takeBackup } from './pluginBackups'
 import { moveRetrying, type Rename } from './moves'
 import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
@@ -1054,6 +1054,17 @@ export function createPluginManager(d: {
         await startPrevious()
         throw e
       }
+      // PE-D part 2b (spec §5.2): a change of version backs up the plugin's data first, once it has stopped and before
+      // anything moves. Not a reinstall of the same version, and not a dev install or the install taking over from one,
+      // whose data is dev's. A backup that cannot be written refuses the change, the earlier copy running again.
+      if (previous && previous.version !== m.version && !dev && previous.dev !== true) {
+        try {
+          await takeBackup(d.profileDir, folder, m.id, previous.version, now())
+        } catch (e) {
+          await startPrevious()
+          throw new Refused(500, `the plugin's data could not be backed up before the change (${e instanceof Error ? e.message : String(e)}); nothing was changed`)
+        }
+      }
       // An earlier copy steps aside first and comes back if the change cannot be finished: as the previous version when
       // it is kept, into a retired folder otherwise.
       const retired = (await isFolder(final)) ? (keep ? previousDir : retiredFor(folder)) : null
@@ -1091,6 +1102,8 @@ export function createPluginManager(d: {
         await putBack(e, retired, final).finally(startPrevious)
       }
       if (retired && !keep) await discard(retired)
+      // The three newest backups stay (PE-D part 2b); a prune that fails leaves more, never fails the change
+      if (previous && previous.version !== m.version) await pruneBackups(d.profileDir, folder, []).catch(() => {})
       const replaced = previous ? { replaced: previous.version } : {}
       // A copy this Astera does not run cannot start, so its check fails now rather than waiting for a start that will
       // not come (PE-D part 1). Disabled, Safe Mode or a missing setting only delay the start: the check waits for it.
@@ -1894,7 +1907,9 @@ export function createPluginManager(d: {
         const want = idOf('plugins-get', id)
         const r = find(await readRegistry(root), want)
         // The counts ride on one plugin's answer only: the list main watches would otherwise change with every call
-        return { status: 200, body: { ...(await view(r)), ...(d.calls ? { calls: d.calls.of(r.id) } : {}) } }
+        // PE-D part 2b: the backups of its data, newest first, on one plugin's answer only, as the counts are
+        const backups = (await listBackups(d.profileDir, r.folder)).map((b) => ({ version: b.from, at: b.at }))
+        return { status: 200, body: { ...(await view(r)), ...(d.calls ? { calls: d.calls.of(r.id) } : {}), backups } }
       }),
     setEnabled: (id, enabled) => byId(id, () => setEnabled(id, enabled)),
     remove: (id, o) => byId(id, () => remove(id, o)),
