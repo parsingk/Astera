@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, noticeLines, npmNotice, permissionLabel, reasonLine, rolledBackLine, statusLabel, trustLabel } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, noticeLines, npmNotice, permissionLabel, reasonLine, rolledBackLine, splitChoices, statusLabel, trustLabel, updateConfirm } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
@@ -119,8 +119,10 @@ describe('installPrompt (spec §31)', () => {
     expect(p.confirmLabel).toBe('Install')
   })
 
-  // 2d final review I2: an update asks again (design P6), and what the person withheld stays unchecked.
-  it('leaves unchecked on an update what was withheld before, and checks what is newly asked for', () => {
+  // 2d final review I2: an update asks again (design P6), and what the person withheld stays unchecked. PE-D part 2b: what
+  // the update newly asks for starts unchecked too, read from what the installed copy asked for when the Host does not
+  // say what changed
+  it('leaves unchecked on an update what was withheld before, and what is newly asked for', () => {
     const p = installPrompt(
       { ...INSPECTION, permissions: ['jobs.read', 'jobs.create', 'events.subscribe'], installed: { version: '0.9.0', enabled: true } },
       'D:/work/jira',
@@ -130,7 +132,7 @@ describe('installPrompt (spec §31)', () => {
     expect(p.choices).toEqual([
       { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
       { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create · not granted before', defaultChecked: false },
-      { id: 'events.subscribe', label: 'Subscribe to events', hint: 'events.subscribe', defaultChecked: true }
+      { id: 'events.subscribe', label: 'Subscribe to events', hint: 'events.subscribe · new in this version', defaultChecked: false }
     ])
   })
 
@@ -173,6 +175,109 @@ describe('installPrompt (spec §31)', () => {
 
   it('reads in Korean too', () => {
     expect(installPrompt(INSPECTION, 'D:/x', ko).footer).toContain('신뢰된 코드')
+  })
+})
+
+// PE-D part 2b: an update's dialog reads what the Host says it changes
+describe('an update’s dialog', () => {
+  const change = (over: Record<string, unknown> = {}) => ({ newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: [], ...over })
+  const update = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+    ...INSPECTION,
+    version: '1.1.0',
+    permissions: ['jobs.read', 'jobs.create', 'network.request'],
+    installed: { version: '1.0.0', enabled: true, change: change(over) },
+    ...extra
+  })
+  const PREVIOUS = { permissions: ['jobs.read'], requested: ['jobs.read', 'jobs.create'] }
+
+  it('a new permission starts unchecked, a withheld one says it was not granted before', () => {
+    const p = installPrompt(update({ newPermissions: ['network.request'] }), 'D:/work/jira', en, PREVIOUS)
+    expect(p.choices).toEqual([
+      { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
+      { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create · not granted before', defaultChecked: false },
+      { id: 'network.request', label: expect.any(String), hint: 'network.request · new in this version', defaultChecked: false }
+    ])
+  })
+
+  it('a new origin and a widened one start unchecked', () => {
+    const network = [
+      { origin: 'https://a.example', access: 'send' },
+      { origin: 'https://b.example', access: 'read' }
+    ]
+    const p = installPrompt(
+      update({ newOrigins: [{ origin: 'https://a.example', access: 'send', widened: true }, { origin: 'https://b.example', access: 'read' }] }, { network }),
+      'D:/work/jira',
+      en,
+      { ...PREVIOUS, network: [{ origin: 'https://a.example', access: 'read' }], origins: [{ origin: 'https://a.example', access: 'read' }] }
+    )
+    const origins = p.choices.filter((c) => c.id.startsWith('origin:'))
+    expect(origins.map((c) => [c.id, c.defaultChecked, c.hint])).toEqual([
+      ['origin:https://a.example', false, 'https://a.example · new in this version'],
+      ['origin:https://b.example', false, 'https://b.example · new in this version']
+    ])
+  })
+
+  it('says what it no longer asks for and a lower trust level', () => {
+    const p = installPrompt(update({ removedPermissions: ['tasks.read'], trust: { from: 'trusted', to: 'restricted-ui', raised: false } }), 'D:/work/jira', en, PREVIOUS)
+    expect(p.body.split(lf)).toContain('No longer asks for: Read tasks')
+    expect(p.body.split(lf)).toContain('Its trust level goes from Trusted code to Restricted UI.')
+    expect(updateConfirm(update({ trust: { from: 'trusted', to: 'restricted-ui', raised: false } }), en)).toBeNull()
+  })
+
+  it('going back offers the restore, checked, in its own group; without a backup a warning line', () => {
+    const at = Date.UTC(2026, 11, 3)
+    const back = installPrompt(update({ downgrade: true, backup: { version: '0.9.0', at } }, { version: '0.9.0' }), 'D:/work/jira', en, PREVIOUS)
+    expect(back.body.split(lf)).toContain('This goes back from 1.0.0 to 0.9.0.')
+    const restore = back.choices.find((c) => c.id === 'data:restore')
+    expect(restore).toEqual({
+      id: 'data:restore',
+      label: `Restore the data backed up from 0.9.0 on ${new Date(at).toLocaleDateString()}`,
+      hint: 'Settings and panel data changed since are replaced. Secrets stay as they are. Today’s data is backed up first.',
+      group: 'Data',
+      defaultChecked: true
+    })
+    const bare = installPrompt(update({ downgrade: true }, { version: '0.9.0' }), 'D:/work/jira', en, PREVIOUS)
+    expect(bare.choices.some((c) => c.id === 'data:restore')).toBe(false)
+    expect(bare.body.split(lf)).toContain('No data was backed up from 0.9.0: today’s data stays, and the older version may not read it.')
+  })
+
+  it('a raised trust level or another publisher asks first, with no button focused', () => {
+    const raised = updateConfirm(update({ trust: { from: 'restricted-ui', to: 'trusted', raised: true } }), en)
+    expect(raised).toMatchObject({ title: 'Jira asks for more trust', confirmLabel: 'Continue', focusNone: true })
+    expect(raised?.body.split(lf)[0]).toBe('Its trust level goes from Restricted UI to Trusted code.')
+    expect(raised?.body).toContain(PLUGIN_TRUST_WARNING)
+    const other = updateConfirm(update({ publisher: { from: 'acme', to: 'evil' } }), en)
+    expect(other).toMatchObject({ title: 'Jira comes from another publisher', body: 'It was published by acme; this version is published by evil.', focusNone: true })
+    expect(updateConfirm(update(), en)).toBeNull()
+    expect(updateConfirm(INSPECTION, en)).toBeNull()
+  })
+
+  it('splitChoices takes data:restore out of the grant', () => {
+    expect(splitChoices(['jobs.read', 'data:restore'])).toEqual({ grant: ['jobs.read'], data: 'restore' })
+    expect(splitChoices(['jobs.read'])).toEqual({ grant: ['jobs.read'] })
+  })
+
+  it('autoUpdateLines and autoUpdateConfirm read each case in each language', () => {
+    const wait = (why: string, detail?: string) => ({ autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why, ...(detail ? { detail } : {}) } })
+    expect(autoUpdateLines(wait('changes', 'new permission network.request'), en)).toEqual([
+      { text: 'Waiting to update to 0.2.0: it asks for something new (new permission network.request).', warning: false }
+    ])
+    expect(autoUpdateLines(wait('settings', 'token'), en)[0].text).toBe('Waiting to update to 0.2.0: it needs settings (token).')
+    expect(autoUpdateLines(wait('check-off'), en)[0].text).toBe('Updates by itself only while the catalog is checked automatically.')
+    expect(autoUpdateLines(wait('rolled-back'), en)[0].text).toBe('0.2.0 failed its check before, so it is not installed by itself.')
+    expect(autoUpdateLines(wait('failed', 'boom'), en)).toEqual([{ text: 'Could not update to 0.2.0 by itself: boom', warning: true }])
+    const both = { autoUpdated: { from: '0.1.0', to: '0.2.0', at: 1 }, autoUpdateSkip: '0.3.0' }
+    expect(autoUpdateLines(both, en).map((l) => l.text)).toEqual(['Updated by itself from 0.1.0 to 0.2.0', '0.3.0 skipped'])
+    expect(autoUpdateLines({}, en)).toEqual([])
+    for (const t of [ko, ja, es]) {
+      const lines = autoUpdateLines({ ...wait('changes', 'x'), ...both }, t).map((l) => l.text)
+      expect(lines.join(' ')).toContain('0.2.0')
+      expect(lines.join(' ')).toContain('0.3.0')
+      expect(lines).not.toEqual(autoUpdateLines({ ...wait('changes', 'x'), ...both }, en).map((l) => l.text))
+    }
+    expect(autoUpdateConfirm({ displayName: 'Jira', trust: 'trusted' }, en)).toMatchObject({ title: 'Let Jira update by itself?', confirmLabel: 'Continue' })
+    expect(autoUpdateConfirm({ displayName: 'Jira', trust: 'trusted' }, en)?.body).toContain('Jira runs code on this computer.')
+    expect(autoUpdateConfirm({ displayName: 'Hello', trust: 'restricted-ui' }, en)).toBeNull()
   })
 })
 
@@ -388,7 +493,8 @@ describe('installPrompt and declared origins', () => {
     ])
     expect(p.choices[1]).toMatchObject({ id: 'network.request', label: 'Make network requests you allow' })
   })
-  it('an update leaves unchecked an origin declared before and not granted', () => {
+  // PE-D part 2b: an origin declared only now starts unchecked too
+  it('an update leaves unchecked an origin declared before and not granted, and one declared only now', () => {
     const p = installPrompt(
       { ...UI, installed: { version: '0.9.0', enabled: true }, network: [{ origin: 'https://a.com', access: 'read' }, { origin: 'https://b.com', access: 'read' }] },
       'D:/work/http',
@@ -397,7 +503,7 @@ describe('installPrompt and declared origins', () => {
     )
     expect(p.choices.slice(2).map((c) => [c.id, c.defaultChecked])).toEqual([
       ['origin:https://a.com', false],
-      ['origin:https://b.com', true]
+      ['origin:https://b.com', false]
     ])
   })
 })

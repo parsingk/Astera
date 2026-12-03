@@ -3,12 +3,13 @@ import type { PluginSource, PluginsCallAnswer } from '../../../core/types'
 import type { SettingField } from '../../../core/plugins/settings'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
-import { confirmModal, confirmModalWithChoices } from '../lib/confirm'
+import { confirmModal } from '../lib/confirm'
 import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
 import { PluginCatalog } from './PluginCatalog'
-import { checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, noticeLines, npmNotice, permissionLabel, reasonLine, replacesOf, rolledBackLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, noticeLines, npmNotice, permissionLabel, reasonLine, replacesOf, rolledBackLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { approveInstall, installFromCatalog } from './installFlow'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
 import { useFocusBack } from '../lib/focusBack'
 import { restoreTarget } from '../lib/dialogFocus'
@@ -156,15 +157,17 @@ export function PluginsSettings(): React.JSX.Element {
       const id = str(seen.body.id)
       // On an update, what the installed copy was granted (I2).
       const before = plugins?.find((p) => str(p.id) === id)
-      const answer = await confirmModalWithChoices(installPrompt(seen.body, 'path' in source ? source.path : source, t, before))
-      if (!answer.ok) return false
+      // PE-D part 2b: a raised trust level or another publisher first, nothing new checked, and the data choice on going back
+      const approved = await approveInstall(seen.body, 'path' in source ? source.path : source, t, before)
+      if (!approved) return false
       setInstalling('installing')
       // What was shown is what the Host checks the copy against (design P6), and from npm the version it fetches.
       const r = await during(() =>
         window.api.plugins
           .install({
             ...source,
-            grant: answer.checked,
+            grant: approved.grant,
+            ...(approved.data !== undefined ? { data: approved.data } : {}),
             // The trust level shown too, so a folder that changed it in between is refused (final review M7)
             // PE-D part 1: and the installed source it showed as changed
             expect: { name: str(seen.body.name), version: str(seen.body.version), ...(str(seen.body.trust) !== '' ? { trust: str(seen.body.trust) } : {}), ...replacesOf(seen.body) }
@@ -203,6 +206,32 @@ export function PluginsSettings(): React.JSX.Element {
       })
       reload()
     }
+  }
+
+  /** PE-D part 2b: the row's update, the catalog card's flow; a new copy may have a new schema, so its form goes (M3). */
+  const updateFromRow = async (p: Plugin): Promise<void> => {
+    const id = str(p.id)
+    const version = typeof p.update === 'object' && p.update !== null ? str((p.update as { version?: unknown }).version) : ''
+    if (busy.has(id) || version === '') return
+    markFocus()
+    setBusy((s) => new Set(s).add(id))
+    try {
+      if (await during(() => installFromCatalog(id, version, p, t))) forget(id)
+    } finally {
+      setBusy((s) => {
+        const next = new Set(s)
+        next.delete(id)
+        return next
+      })
+      reload()
+    }
+  }
+  /** PE-D part 2b: auto-update on or off; on for a plugin with code says what that means first (the person's decision 1). */
+  const setAutoUpdate = async (p: Plugin, on: boolean): Promise<void> => {
+    const id = str(p.id)
+    const ask = on ? autoUpdateConfirm(p, t) : null
+    if (ask && !(await confirmModal(ask))) return
+    await change(id, () => window.api.plugins.autoUpdate(id, on))
   }
 
   const remove = async (p: Plugin): Promise<void> => {
@@ -319,6 +348,9 @@ export function PluginsSettings(): React.JSX.Element {
               onRemove={() => void remove(p)}
               onLogs={() => toggleOpen(id, 'logs')}
               onInspect={() => toggleOpen(id, 'inspect')}
+              // PE-D part 2b: an update from the row, and auto-update for an install from the catalog that is set
+              onUpdate={() => void updateFromRow(p)}
+              onAutoUpdate={(on) => void setAutoUpdate(p, on)}
               // A plugin with panels: what they were allowed (PE-B part 1)
               {...(str(p.ui) !== '' ? { onAccess: () => toggleOpen(id, 'access') } : {})}
             />
@@ -386,7 +418,9 @@ export function PluginCard({
   onRemove,
   onLogs,
   onInspect,
-  onAccess
+  onAccess,
+  onUpdate,
+  onAutoUpdate
 }: {
   plugin: Record<string, unknown>
   /** A change to it, or an install, is in flight: its buttons wait, Logs too, since a read would wait behind it. */
@@ -401,6 +435,10 @@ export function PluginCard({
   onInspect?: () => void
   /** Opens what its panels were allowed (PE-B part 1); absent: no button. */
   onAccess?: () => void
+  /** PE-D part 2b: installs the update the row offers; absent, or with no update: no button. */
+  onUpdate?: () => void
+  /** PE-D part 2b: turns auto-update on or off; shown only on a row that can have it. */
+  onAutoUpdate?: (on: boolean) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const id = str(plugin.id)
@@ -414,6 +452,7 @@ export function PluginCard({
   const devFolder = source.kind === 'folder' ? str(source.path) : ''
   const checking = checkingLabel(plugin, t)
   const rolledBack = rolledBackLine(plugin, t)
+  const updateTo = typeof plugin.update === 'object' && plugin.update !== null ? str((plugin.update as { version?: unknown }).version) : ''
   return (
     <>
       <div className="plugin-head">
@@ -435,11 +474,18 @@ export function PluginCard({
       {typeof plugin.revoked === 'string' && <span className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: plugin.revoked })}</span>}
       {rolledBack !== null && <span className="settings-hint is-warning">{rolledBack}</span>}
       {/* PE-D part 2a: an update, what to install instead of a revoked version, a revocation of a copy from elsewhere */}
-      {noticeLines(plugin, t).map((l) => (
+      {[...noticeLines(plugin, t), ...autoUpdateLines(plugin, t)].map((l) => (
         <span key={l.text} className={`settings-hint${l.warning ? ' is-warning' : ''}`}>
           {l.text}
         </span>
       ))}
+      {/* PE-D part 2b: auto-update, on a row that can have it */}
+      {typeof plugin.autoUpdate === 'boolean' && onAutoUpdate && (
+        <label className="settings-row plugin-auto-update" title={t('settings.plugins.autoUpdate.hint')}>
+          <span>{t('settings.plugins.autoUpdate')}</span>
+          <input type="checkbox" checked={plugin.autoUpdate} disabled={busy} onChange={(e) => onAutoUpdate(e.target.checked)} />
+        </label>
+      )}
       {reason !== '' && <span className={`settings-hint${status === 'failed' || status === 'incompatible' ? ' is-warning' : ''}`}>{reasonLine(reason, t)}</span>}
       {capabilities.length > 0 && (
         <div className="plugin-facts">
@@ -461,6 +507,11 @@ export function PluginCard({
         </span>
       </div>
       <div className="remote-actions">
+        {onUpdate && updateTo !== '' && (
+          <button className="settings-gen-refresh" disabled={busy} onClick={onUpdate}>
+            {t('settings.plugins.updateTo', { version: updateTo })}
+          </button>
+        )}
         <button className="settings-gen-refresh" disabled={busy} onClick={onConfigure}>
           {t('settings.plugins.configure')}
         </button>

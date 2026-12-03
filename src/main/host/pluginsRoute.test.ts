@@ -50,6 +50,7 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
   it('offers exactly the commands Settings › Plugins uses', () => {
     expect(Object.keys(host().route).sort()).toEqual([
       'audit',
+      'autoUpdate',
       'catalog',
       'catalogConfigure',
       'catalogInspect',
@@ -87,6 +88,13 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     ])
     expect(sent[0].args).toEqual({ refresh: true })
     expect(sent[4].args).toEqual({ on: true })
+  })
+
+  // PE-D part 2b: auto-update on or off is a change, on the change deadline
+  it('sends auto-update on the change deadline', async () => {
+    const { route, sent } = host()
+    await route.autoUpdate('a', true)
+    expect(sent.map((m) => [m.cmd, m.args, m.timeoutMs !== undefined])).toEqual([['plugins-auto-update', { id: 'a', on: true }, true]])
   })
 
   // Phase 2 remaining: the Plugin Inspector reads one plugin, its checks and its recent records, as reads

@@ -475,6 +475,7 @@ const api = {
     catalogInspect: invoke('plugins.catalogInspect'),
     catalogConfigure: invoke('plugins.catalogConfigure'),
     catalogInstall: invoke('plugins.catalogInstall'),
+    autoUpdate: invoke('plugins.autoUpdate'),
     safeMode: invoke('plugins.safeMode'),
     settings: invoke('plugins.settings'),
     configure: invoke('plugins.configure'),

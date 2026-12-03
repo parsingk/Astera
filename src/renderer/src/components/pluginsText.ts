@@ -3,6 +3,7 @@
 // how a plugin stands after a save, and why a call came back with nothing.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SettingField } from '../../../core/plugins/settings'
+import type { ConfirmRequest } from '../lib/confirm'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
@@ -134,10 +135,12 @@ export function installPrompt(
   from: string | { npm: string } | { catalog: { publisher: string; sha256: string } },
   t: T,
   previous?: { permissions?: unknown; requested?: unknown; origins?: unknown; network?: unknown }
-): { title: string; body: string; footer: string; confirmLabel: string; choices: { id: string; label: string; hint: string; defaultChecked: boolean }[] } {
+): { title: string; body: string; footer: string; confirmLabel: string; choices: { id: string; label: string; hint: string; group?: string; defaultChecked: boolean }[] } {
   const permissions = list(inspection.permissions)
   const capabilities = list(inspection.capabilities)
   const installed = inspection.installed as { version?: unknown } | undefined
+  // PE-D part 2b: what the Host says the update changes; nothing new starts checked
+  const change = changeOf(inspection)
   const lines = [
     t('settings.plugins.install.what', { id: str(inspection.id), version: str(inspection.version) }),
     typeof from === 'string'
@@ -146,6 +149,7 @@ export function installPrompt(
         ? t('settings.plugins.install.fromNpm', { spec: from.npm })
         : t('settings.plugins.install.fromCatalog', { publisher: from.catalog.publisher, sha256: from.catalog.sha256 }),
     ...(installed && typeof installed.version === 'string' ? [replacesLine(installed as Record<string, unknown>, installed.version, t)] : []),
+    ...(change ? changeLines(change, str(installed?.version), str(inspection.version), t) : []),
     ...(str(inspection.description) !== '' ? [str(inspection.description)] : []),
     ...(capabilities.length > 0 ? [t('settings.plugins.install.capabilities', { list: capabilities.join(', ') })] : []),
     ...(inspection.compatible === false ? [t('settings.plugins.install.incompatible', { reason: str(inspection.reason) })] : [])
@@ -153,12 +157,18 @@ export function installPrompt(
   const granted = installed && previous ? list(previous.permissions) : null
   const asked = installed && previous ? list(previous.requested) : []
   const withheld = (p: string): boolean => granted !== null && asked.includes(p) && !granted.includes(p)
+  // New in this version (PE-D part 2b): as the Host says, or, from a Host that does not, what the installed copy did not
+  // ask for
+  const isNew = (p: string): boolean => (change ? change.newPermissions.includes(p) : granted !== null && !asked.includes(p))
   // The origins it declares (PE-B part 1), each a choice beside the permissions: one declared before and not granted
   // then starts unchecked, as a withheld permission does
   const declared = originsOf(inspection.network)
   const declaredBefore = installed && previous ? originsOf(previous.network).map((o) => o.origin) : []
   const grantedOrigins = installed && previous ? originsOf(previous.origins).map((o) => o.origin) : []
   const originWithheld = (o: string): boolean => declaredBefore.includes(o) && !grantedOrigins.includes(o)
+  // A new origin, or one it now wants to send to, starts unchecked too
+  const originNew = (o: string): boolean => (change ? change.newOrigins.some((x) => x.origin === o) : installed !== undefined && previous !== undefined && !declaredBefore.includes(o))
+  const restore = change?.downgrade === true && change.backup ? change.backup : null
   return {
     title: t('settings.plugins.install.title', { name: str(inspection.displayName) || str(inspection.id) }),
     body: lines.join('\n'),
@@ -178,8 +188,8 @@ export function installPrompt(
       ...permissions.map((p) => ({
         id: p,
         label: permissionLabel(p, t),
-        hint: withheld(p) ? `${p} · ${t('settings.plugins.install.notGrantedBefore')}` : p,
-        defaultChecked: !withheld(p)
+        hint: withheld(p) ? `${p} · ${t('settings.plugins.install.notGrantedBefore')}` : isNew(p) ? `${p} · ${t('settings.plugins.install.newInUpdate')}` : p,
+        defaultChecked: !withheld(p) && !isNew(p)
       })),
       ...declared.map((o) => ({
         id: `origin:${o.origin}`,
@@ -187,11 +197,126 @@ export function installPrompt(
           origin: o.origin,
           access: t(o.access === 'send' ? 'settings.plugins.install.origin.send' : 'settings.plugins.install.origin.read')
         }),
-        hint: originWithheld(o.origin) ? `${o.origin} · ${t('settings.plugins.install.notGrantedBefore')}` : o.origin,
-        defaultChecked: !originWithheld(o.origin)
-      }))
+        hint: originWithheld(o.origin)
+          ? `${o.origin} · ${t('settings.plugins.install.notGrantedBefore')}`
+          : originNew(o.origin)
+            ? `${o.origin} · ${t('settings.plugins.install.newInUpdate')}`
+            : o.origin,
+        defaultChecked: !originWithheld(o.origin) && !originNew(o.origin)
+      })),
+      // PE-D part 2b (the person's decision 3): going back restores the backup from that version unless unchecked
+      ...(restore
+        ? [
+            {
+              id: RESTORE_CHOICE,
+              label: t('settings.plugins.install.restore', { version: str(inspection.version), date: new Date(restore.at).toLocaleDateString() }),
+              hint: t('settings.plugins.install.restoreHint'),
+              group: t('settings.plugins.install.dataGroup'),
+              defaultChecked: true
+            }
+          ]
+        : [])
     ]
   }
+}
+
+/** The choice that restores the backup on going back (PE-D part 2b): no permission or origin is named like it. */
+const RESTORE_CHOICE = 'data:restore'
+
+/** What an update changes, as the Host's inspect says it (PE-D part 2b), or null for a first install or an older Host. */
+type UpdateChangeShown = {
+  newPermissions: string[]
+  removedPermissions: string[]
+  newOrigins: { origin: string; widened?: true }[]
+  removedOrigins: { origin: string }[]
+  trust?: { from: string; to: string; raised: boolean }
+  publisher?: { from: string; to: string }
+  downgrade?: true
+  backup?: { version: string; at: number }
+}
+function changeOf(inspection: Record<string, unknown>): UpdateChangeShown | null {
+  const c = (inspection.installed as { change?: unknown } | undefined)?.change
+  if (typeof c !== 'object' || c === null) return null
+  const o = c as Record<string, unknown>
+  const pairs = (v: unknown): { from: string; to: string } | undefined =>
+    typeof v === 'object' && v !== null && typeof (v as { from?: unknown }).from === 'string' && typeof (v as { to?: unknown }).to === 'string' ? (v as { from: string; to: string }) : undefined
+  const trust = pairs(o.trust)
+  const publisher = pairs(o.publisher)
+  const backup = o.backup as { version?: unknown; at?: unknown } | undefined
+  return {
+    newPermissions: list(o.newPermissions),
+    removedPermissions: list(o.removedPermissions),
+    newOrigins: originsOf(o.newOrigins).map((x, i) => ({ origin: x.origin, ...((o.newOrigins as { widened?: unknown }[])[i]?.widened === true ? { widened: true as const } : {}) })),
+    removedOrigins: originsOf(o.removedOrigins),
+    ...(trust ? { trust: { ...trust, raised: (o.trust as { raised?: unknown }).raised === true } } : {}),
+    ...(publisher ? { publisher } : {}),
+    ...(o.downgrade === true ? { downgrade: true as const } : {}),
+    ...(backup && typeof backup.version === 'string' && typeof backup.at === 'number' ? { backup: { version: backup.version, at: backup.at } } : {})
+  }
+}
+
+/** The lines an update's dialog adds: what it no longer asks for, a lower trust level, and going back with its data. */
+function changeLines(c: UpdateChangeShown, from: string, to: string, t: T): string[] {
+  const gone = [...c.removedPermissions.map((p) => permissionLabel(p, t)), ...c.removedOrigins.map((o) => o.origin)]
+  return [
+    ...(gone.length > 0 ? [t('settings.plugins.install.removed', { list: gone.join(', ') })] : []),
+    ...(c.trust && !c.trust.raised ? [t('settings.plugins.install.trustLowered', { from: trustLabel(c.trust.from, t), to: trustLabel(c.trust.to, t) })] : []),
+    ...(c.downgrade ? [t('settings.plugins.install.goesBack', { from, to })] : []),
+    ...(c.downgrade && !c.backup ? [t('settings.plugins.install.noBackup', { version: to })] : [])
+  ]
+}
+
+/** The question asked before an update's dialog when it raises the trust level or changes the publisher (PE-D part 2b),
+ *  or null. No button holds the focus, so a stray Enter does not say yes. */
+export function updateConfirm(inspection: Record<string, unknown>, t: T): ConfirmRequest | null {
+  const c = changeOf(inspection)
+  const raised = c?.trust?.raised === true ? c.trust : null
+  const publisher = c?.publisher ?? null
+  if (!raised && !publisher) return null
+  const name = str(inspection.displayName) || str(inspection.id)
+  const trustSentence =
+    raised?.to === 'restricted-ui' ? t('settings.plugins.install.restrictedUi') : raised?.to === 'declarative' ? t('settings.plugins.install.declarative') : t('settings.plugins.install.trust')
+  return {
+    title: raised ? t('settings.plugins.install.trustRaised.title', { name }) : t('settings.plugins.install.publisher.title', { name }),
+    body: [
+      ...(raised ? [t('settings.plugins.install.trustRaised.body', { from: trustLabel(raised.from, t), to: trustLabel(raised.to, t) })] : []),
+      ...(publisher ? [t('settings.plugins.install.publisher.body', { from: publisher.from, to: publisher.to })] : []),
+      ...(raised ? ['', trustSentence] : [])
+    ].join('\n'),
+    confirmLabel: t('settings.plugins.install.changeContinue'),
+    focusNone: true
+  }
+}
+
+/** The grant an approval's checked choices make, and whether it restores the backup (PE-D part 2b). */
+export function splitChoices(checked: readonly string[]): { grant: string[]; data?: 'restore' } {
+  return { grant: checked.filter((c) => c !== RESTORE_CHOICE), ...(checked.includes(RESTORE_CHOICE) ? { data: 'restore' as const } : {}) }
+}
+
+/** What a plugin's row says of auto-update (PE-D part 2b): what it installed, why it waits, the version a going back skips. */
+export function autoUpdateLines(plugin: Record<string, unknown>, t: T): { text: string; warning: boolean }[] {
+  const done = (plugin.autoUpdated ?? null) as { from?: unknown; to?: unknown } | null
+  const wait = (plugin.autoUpdateWaits ?? null) as { version?: unknown; why?: unknown; detail?: unknown } | null
+  const WAITS: Record<string, MessageKey> = {
+    changes: 'settings.plugins.autoUpdate.waits.changes',
+    settings: 'settings.plugins.autoUpdate.waits.settings',
+    'check-off': 'settings.plugins.autoUpdate.waits.checkOff',
+    'rolled-back': 'settings.plugins.autoUpdate.waits.rolledBack',
+    failed: 'settings.plugins.autoUpdate.waits.failed'
+  }
+  const waitKey = wait !== null && typeof wait.why === 'string' && Object.hasOwn(WAITS, wait.why) ? WAITS[wait.why] : null
+  return [
+    ...(done !== null && typeof done.from === 'string' && typeof done.to === 'string' ? [{ text: t('settings.plugins.autoUpdated', { from: done.from, to: done.to }), warning: false }] : []),
+    ...(wait !== null && waitKey !== null ? [{ text: t(waitKey, { version: str(wait.version), detail: str(wait.detail) }), warning: wait.why === 'failed' }] : []),
+    ...(typeof plugin.autoUpdateSkip === 'string' ? [{ text: t('settings.plugins.autoUpdate.skipped', { version: plugin.autoUpdateSkip }), warning: false }] : [])
+  ]
+}
+
+/** Asked before auto-update is turned on for a plugin with code (the person's decision 1), or null for any other. */
+export function autoUpdateConfirm(plugin: Record<string, unknown>, t: T): ConfirmRequest | null {
+  if (trustClass(plugin.trust) !== 'trusted') return null
+  const name = str(plugin.displayName) || str(plugin.id)
+  return { title: t('settings.plugins.autoUpdate.trustedTitle', { name }), body: t('settings.plugins.autoUpdate.trustedBody', { name }), confirmLabel: t('settings.plugins.install.changeContinue') }
 }
 
 /** What a settings form changed, as `plugins.configure` takes it, or null when nothing did. `draft` holds only what the

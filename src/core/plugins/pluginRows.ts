@@ -23,7 +23,8 @@ export interface PluginRow {
   /** trusted, restricted-ui or declarative: a trusted plugin has Host code, which a panel's `host.*` reaches. */
   trust?: string
   /** What the catalog says about it (PE-D part 2a), as keys the Settings dot remembers having shown: `update:<id>@<v>`,
-   *  `revoked:<id>@<installed>`, `catalogRevoked:<id>@<installed>`. Absent when there is nothing. */
+   *  `revoked:<id>@<installed>`, `catalogRevoked:<id>@<installed>`, and `autoUpdated:<id>@<to>` (PE-D part 2b). Absent when
+   *  there is nothing. */
   notices?: string[]
 }
 
@@ -35,7 +36,9 @@ function noticesOf(o: Record<string, unknown>): string[] {
   return [
     ...(update !== null ? [`update:${id}@${update}`] : []),
     ...(typeof o.revoked === 'string' ? [`revoked:${id}@${installed}`] : []),
-    ...(typeof o.catalogRevoked === 'string' ? [`catalogRevoked:${id}@${installed}`] : [])
+    ...(typeof o.catalogRevoked === 'string' ? [`catalogRevoked:${id}@${installed}`] : []),
+    // PE-D part 2b: what auto-update installed, once per version
+    ...(isRecord(o.autoUpdated) && typeof o.autoUpdated.to === 'string' ? [`autoUpdated:${id}@${o.autoUpdated.to}`] : [])
   ]
 }
 

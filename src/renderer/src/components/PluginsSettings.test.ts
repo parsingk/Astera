@@ -28,6 +28,33 @@ const card = (plugin: Record<string, unknown>): string =>
   )
 const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])
 
+// PE-D part 2b: an update from the row, and the auto-update switch for an install from the catalog that is set
+describe('PluginCard and updates', () => {
+  it('a row with an update shows Update to, and a catalog row shows the auto-update switch', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(PluginCard, {
+        plugin: { ...PLUGIN, update: { version: '1.1.0' }, autoUpdate: false, autoUpdated: { from: '0.9.0', to: '1.0.0', at: 1 } },
+        busy: false,
+        onConfigure: noop,
+        onToggle: noop,
+        onStartAgain: noop,
+        onRemove: noop,
+        onLogs: noop,
+        onUpdate: noop,
+        onAutoUpdate: noop
+      })
+    )
+    expect(buttons(html)).toContain('Update to 1.1.0')
+    expect(html).toContain('Update by itself')
+    expect(html).toMatch(/<input type="checkbox"/)
+    expect(html).toContain('Updated by itself from 0.9.0 to 1.0.0')
+    // A row with no switch to offer (not from the catalog that is set) has none, and no update button
+    const plain = card(PLUGIN)
+    expect(plain).not.toContain('Update by itself')
+    expect(buttons(plain).some((b) => b.startsWith('Update to'))).toBe(false)
+  })
+})
+
 describe('PluginCard (spec §30)', () => {
   it('shows the name, status, id and version, and the permissions granted in words', () => {
     const html = card(PLUGIN)

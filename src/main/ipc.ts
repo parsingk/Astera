@@ -5380,6 +5380,8 @@ export function registerIpc(
   ipcMain.handle('plugins.catalog', (_e, refresh: unknown) => afterChange(plugins.catalog(refresh === true)))
   ipcMain.handle('plugins.catalogInspect', (_e, a: unknown) => plugins.catalogInspect(a as Parameters<typeof plugins.catalogInspect>[0]))
   ipcMain.handle('plugins.catalogConfigure', (_e, a: unknown) => plugins.catalogConfigure(a as Parameters<typeof plugins.catalogConfigure>[0]))
+  // PE-D part 2b: auto-update on or off; the list watch reads the row after
+  ipcMain.handle('plugins.autoUpdate', (_e, id: unknown, on: unknown) => afterChange(plugins.autoUpdate(id as string, on === true)))
   ipcMain.handle('plugins.catalogInstall', (_e, a: unknown) => {
     const id = (a as { id?: unknown } | null)?.id
     if (typeof id === 'string') panelGuests.forget(id)

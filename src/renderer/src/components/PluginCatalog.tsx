@@ -6,10 +6,10 @@ import { useEffect, useState } from 'react'
 import type { MessageKey } from '../../../core/i18n'
 import { CATALOG_CATEGORIES, compareVersions } from '../../../core/plugins/catalog'
 import { useI18n } from '../i18n/I18nProvider'
-import { confirmModalWithChoices } from '../lib/confirm'
 import { toast } from '../lib/toast'
 import { Select } from './Select'
-import { failureLine, installFailureLine, installPrompt, permissionLabel, replacesOf, trustLabel } from './pluginsText'
+import { failureLine, permissionLabel, trustLabel } from './pluginsText'
+import { installFromCatalog } from './installFlow'
 
 type Row = Record<string, unknown>
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -177,9 +177,26 @@ export function PluginCatalogView({
                     : t('settings.plugins.catalog.install')}
               </button>
             )}
+            {/* PE-D part 2b: going back to an older version of an install from this catalog, through the same approval */}
+            {installed && !expired && strings(p.older).length > 0 && <GoBack versions={strings(p.older)} disabled={busy !== null} onGoBack={(v) => onInstall(id, v)} />}
           </div>
         )
       })}
+    </div>
+  )
+}
+
+/** The older versions an install can go back to (PE-D part 2b), newest first, and the button that does it. */
+function GoBack({ versions, disabled, onGoBack }: { versions: string[]; disabled: boolean; onGoBack: (version: string) => void }): React.JSX.Element {
+  const { t } = useI18n()
+  const [chosen, setChosen] = useState(versions[0] ?? '')
+  const version = versions.includes(chosen) ? chosen : (versions[0] ?? '')
+  return (
+    <div className="settings-row plugin-catalog-goback">
+      <Select ariaLabel={t('settings.plugins.catalog.goBackTo')} value={version} onChange={setChosen} items={versions.map((v) => ({ value: v, label: v }))} />
+      <button className="settings-gen-refresh" disabled={disabled || version === ''} onClick={() => onGoBack(version)}>
+        {t('settings.plugins.catalog.goBack')}
+      </button>
     </div>
   )
 }
@@ -208,27 +225,11 @@ export function PluginCatalog({ installed, onChanged }: { installed: Row[] | nul
     // read is this render's; the catalog is read once when the section opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // PE-D part 2b: the approval every install has (installFlow.ts), going back included
   const install = async (id: string, version: string): Promise<void> => {
     setBusy(id)
     try {
-      const seen = await window.api.plugins.catalogInspect({ id, version }).catch(failed)
-      if (!seen.ok) return void toast.error(failureLine(seen, t))
-      const shown = seen.body
-      const meta = isRow(shown.catalog) ? shown.catalog : {}
-      const before = installed?.find((p) => str(p.id) === id)
-      const answer = await confirmModalWithChoices(installPrompt(shown, { catalog: { publisher: str(meta.publisher), sha256: str(meta.sha256) } }, t, before))
-      if (!answer.ok) return
-      const r = await window.api.plugins
-        .catalogInstall({
-          id,
-          version: str(shown.version),
-          grant: answer.checked,
-          // PE-D part 1: the installed source the dialog showed as changed goes back with the approval
-          expect: { name: str(shown.id), version: str(shown.version), sha256: str(meta.sha256), ...(str(shown.trust) !== '' ? { trust: str(shown.trust) } : {}), ...replacesOf(shown) }
-        })
-        .catch(failed)
-      if (!r.ok) return void toast.error(installFailureLine(r, t))
-      toast.success(t('settings.plugins.installed', { name: str(shown.displayName) || id }))
+      if (!(await installFromCatalog(id, version, installed?.find((p) => str(p.id) === id), t))) return
       onChanged()
       await read(false)
     } finally {

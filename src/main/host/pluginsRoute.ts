@@ -69,6 +69,8 @@ export function createPluginsRoute(d: { call: Call }): PluginsHostApi {
     configure: (id, set, unset) => send('plugins-configure', { id, set, unset }, true),
     // PE-B part 1: what a plugin's panels were allowed, and taking one of them back (a change, as configure is)
     grants: (id) => send('plugins-grants', { id }),
-    revoke: (id, what) => send('plugins-revoke', { id, ...what }, true)
+    revoke: (id, what) => send('plugins-revoke', { id, ...what }, true),
+    // PE-D part 2b: an install from the catalog updating by itself, or no longer: a change
+    autoUpdate: (id, on) => send('plugins-auto-update', { id, on: on === true }, true)
   }
 }
