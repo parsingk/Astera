@@ -25,6 +25,8 @@ describe('build-packages', () => {
     try {
       const dist = buildPackage('plugin-sdk', out)
       for (const f of ['esm/index.js', 'esm/index.d.ts', 'cjs/index.js', 'cjs/index.d.ts']) expect(existsSync(path.join(dist, f)), f).toBe(true)
+      // PE-B part 4: the API reference rides in the build, so the package carries the reference of the SDK it types
+      expect(readFileSync(path.join(dist, 'plugin-api.md'), 'utf8')).toBe(readFileSync(path.join(root, 'docs', 'plugin-api.md'), 'utf8'))
       const esm = await import(pathToFileURL(path.join(dist, 'esm', 'index.js')).href)
       const cjs = createRequire(import.meta.url)(path.join(dist, 'cjs', 'index.js'))
       const exported = ['NOTIFICATION_KINDS', 'PLUGIN_API_VERSION', 'defineCompletionCheckProvider', 'defineJobSourceProvider', 'defineNotificationProvider', 'definePlugin']
@@ -69,6 +71,7 @@ describe('build-packages', () => {
     try {
       const dist = buildPackage('client', out)
       for (const f of ['esm/index.js', 'esm/index.d.ts', 'cjs/index.js', 'cjs/index.d.ts']) expect(existsSync(path.join(dist, f)), f).toBe(true)
+      expect(existsSync(path.join(dist, 'plugin-api.md'))).toBe(false)
       const esm = await import(pathToFileURL(path.join(dist, 'esm', 'index.js')).href)
       const cjs = createRequire(import.meta.url)(path.join(dist, 'cjs', 'index.js'))
       expect(Object.keys(esm).sort()).toEqual(Object.keys(cjs).filter((k) => k !== '__esModule').sort())

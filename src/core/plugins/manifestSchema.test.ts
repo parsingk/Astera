@@ -177,6 +177,12 @@ describe('packages/plugin-sdk/manifest.schema.json', () => {
     expect(unknownKeywords(schema())).toEqual([])
   })
 
+  it('ships in the plugin SDK where an editor finds it', () => {
+    const pkg = JSON.parse(read('packages/plugin-sdk/package.json')) as { files: string[]; exports: Record<string, unknown> }
+    expect(pkg.files).toContain('manifest.schema.json')
+    expect(pkg.exports['./manifest.schema.json']).toBe('./manifest.schema.json')
+  })
+
   it('says that astera plugins validate is the authority', () => {
     expect(schema().description).toMatch(/astera plugins validate/)
   })

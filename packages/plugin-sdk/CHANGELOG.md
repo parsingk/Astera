@@ -3,6 +3,15 @@
 `@astera-app/plugin-sdk` is versioned apart from the Astera app. [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md)
 is the guide.
 
+## 0.3.1
+
+- `@astera-app/plugin-sdk/manifest.schema.json`, a JSON Schema of a plugin's `package.json`, for an editor: point
+  VS Code's `json.schemas` at `./node_modules/@astera-app/plugin-sdk/manifest.schema.json` for `package.json`.
+  `astera plugins validate` stays the authority, and checks rules a schema cannot hold.
+- `dist/plugin-api.md`, the API reference of this SDK: every export, member, panel method and error code.
+
+No API change: it needs the same Astera as 0.3.0.
+
 ## 0.3.0
 
 - `PLUGIN_API_VERSION` is `'2'`: Plugin API 2, panels and the other contributions of `astera.contributes`. A plugin

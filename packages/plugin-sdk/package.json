@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/plugin-sdk",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Write Astera plugins: definePlugin and the plugin context's types.",
   "keywords": [
     "astera",
@@ -41,10 +41,12 @@
         "default": "./dist/cjs/panel.js"
       }
     },
+    "./manifest.schema.json": "./manifest.schema.json",
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "manifest.schema.json",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"

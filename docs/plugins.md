@@ -105,6 +105,19 @@ The manifest is `package.json`: npm's own fields, and an `astera` field for Aste
 | `astera.minAsteraVersion` | Optional. The oldest Astera it runs on; an older one installs it and does not run it. |
 | `astera.capabilities` | Optional. `["event"]` for a plugin Astera hands its events ([Event plugins](#event-plugins)), `["notification"]` for one it sends notifications ([Notification plugins](#notification-plugins)), `["job-source"]` for one it asks for tickets ([Job source plugins](#job-source-plugins)), `["completion-check"]` for one it asks to check a Task's work ([Completion check plugins](#completion-check-plugins)). |
 
+An editor can check the manifest's structure as you type: the SDK ships a JSON Schema of it,
+`@astera-app/plugin-sdk/manifest.schema.json`. In VS Code, with the SDK installed in the folder, add this to the
+folder's `.vscode/settings.json`:
+
+```json
+{
+  "json.schemas": [{ "fileMatch": ["package.json"], "url": "./node_modules/@astera-app/plugin-sdk/manifest.schema.json" }]
+}
+```
+
+The schema covers the fields and their lists; `astera plugins validate` is still the check that counts, with the rules
+a schema cannot hold (a command naming a panel the plugin contributes, a theme's contrast, the files in the folder).
+
 The entry's default export is the plugin: an object with an `activate` and, if it needs one, a `deactivate` (and an
 `onEvent` for an event plugin, a `send` for a notification plugin, `listItems`, `getItem` and `buildJobContext` for a
 job source, and a `runCheck` for a completion check). A CommonJS entry sets `module.exports` to it.
