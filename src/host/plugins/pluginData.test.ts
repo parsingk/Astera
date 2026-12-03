@@ -259,6 +259,32 @@ describe('restoring a plugin’s data', () => {
     expect(existsSync(settingsFile(profile, 'back'))).toBe(false)
   })
 
+  // Final review M4: a store a panel request took before the restore reads the restored values, and writes over them only
+  // what it sets
+  it('a store held from before a restore reads what was restored', async () => {
+    const st = pluginStorage(profile, 'held')
+    await st.set('a', 1)
+    const saved = path.join(dir, 'saved-held')
+    await copyPluginData(profile, 'held', saved)
+    await st.set('a', 2)
+    await restorePluginData(profile, 'held', saved, ['storage'])
+    expect(await st.get('a')).toBe(1)
+    await st.set('b', 3)
+    expect(await pluginStorage(profile, 'held').keys()).toEqual(['a', 'b'])
+    expect(await st.get('a')).toBe(1)
+  })
+
+  // Final review (declined to judge, ruled a finding): a restore never lets a panel secret go to more origins than today
+  it('restoring panel bindings never widens where a secret may go', async () => {
+    await writePanelBindings(profile, 'bind', { token: { origins: ['https://a.example', 'https://b.example'] }, gone: { origins: ['https://c.example'] } })
+    const saved = path.join(dir, 'saved-bind')
+    await copyPluginData(profile, 'bind', saved)
+    // Since the backup, the person narrowed token to one origin, and gone's secret went
+    await writePanelBindings(profile, 'bind', { token: { origins: ['https://a.example'] }, fresh: { origins: ['https://d.example'] } })
+    await restorePluginData(profile, 'bind', saved, ['panel'])
+    expect(await readPanelBindings(profile, 'bind')).toEqual({ token: { origins: ['https://a.example'] } })
+  })
+
   it('removing a plugin’s data deletes its backups', async () => {
     await fs.mkdir(path.join(backupsDir(profile, 'gone'), '1.0.0-1-abcdef'), { recursive: true })
     await forgetPluginData(profile, 'gone')

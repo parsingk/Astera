@@ -753,6 +753,7 @@ export const ko = {
   'settings.plugins.autoUpdate.waits.checkOff': '카탈로그를 자동으로 확인할 때만 자동 업데이트합니다.',
   'settings.plugins.autoUpdate.waits.rolledBack': '{version}은(는) 전에 상태 확인에 실패해서 자동으로 설치하지 않습니다.',
   'settings.plugins.autoUpdate.waits.failed': '{version}(으)로 자동 업데이트하지 못했습니다: {detail}',
+  'settings.plugins.autoUpdate.unreadable': '설치된 사본을 읽을 수 없음',
   'settings.plugins.autoUpdate.skipped': '{version} 건너뜀',
   'settings.plugins.autoUpdated': '{from}에서 {to}(으)로 자동 업데이트함',
   'settings.plugins.catalog.goBack': '되돌리기',

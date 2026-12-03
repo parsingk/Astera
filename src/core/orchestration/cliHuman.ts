@@ -173,7 +173,7 @@ function autoUpdateMarks(p: Record<string, unknown>): string[] {
             : str(w.detail)
   return [
     ...(p.autoUpdate === true ? ['auto-update on'] : []),
-    ...(wait !== null && typeof wait.version === 'string' ? [`auto-update waits for ${wait.version}: ${why(wait)}`] : []),
+    ...(wait !== null && typeof wait.why === 'string' ? [`auto-update waits${typeof wait.version === 'string' ? ` for ${wait.version}` : ''}: ${why(wait)}`] : []),
     ...(typeof p.autoUpdateSkip === 'string' ? [`${p.autoUpdateSkip} skipped`] : []),
     ...(done !== null && typeof done.from === 'string' && typeof done.to === 'string' ? [`auto-updated from ${done.from} to ${done.to}`] : [])
   ]

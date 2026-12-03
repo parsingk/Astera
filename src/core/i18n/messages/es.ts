@@ -742,6 +742,7 @@ export const es: Catalog = {
   'settings.plugins.autoUpdate.waits.checkOff': 'Solo se actualiza solo mientras el catálogo se revisa automáticamente.',
   'settings.plugins.autoUpdate.waits.rolledBack': '{version} falló su comprobación antes, así que no se instala solo.',
   'settings.plugins.autoUpdate.waits.failed': 'No se pudo actualizar solo a {version}: {detail}',
+  'settings.plugins.autoUpdate.unreadable': 'no se puede leer la copia instalada',
   'settings.plugins.autoUpdate.skipped': '{version} omitida',
   'settings.plugins.autoUpdated': 'Actualizado solo de {from} a {to}',
   'settings.plugins.catalog.goBack': 'Volver',

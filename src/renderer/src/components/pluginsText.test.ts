@@ -257,6 +257,29 @@ describe('an update’s dialog', () => {
     expect(splitChoices(['jobs.read'])).toEqual({ grant: ['jobs.read'] })
   })
 
+  // Final review M8: what is new is worded from the Host's items, in the person's language
+  it('a wait on changes is worded from its items in each language', () => {
+    const items = {
+      permissions: ['network.request'],
+      origins: [{ origin: 'https://b.example', access: 'read' }],
+      trust: { from: 'restricted-ui', to: 'trusted' },
+      publisher: { from: 'acme', to: 'other' }
+    }
+    const plugin = { autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why: 'changes', detail: 'new permission network.request', items } }
+    for (const t of [en, ko, ja, es]) {
+      const [line] = autoUpdateLines(plugin, t)
+      expect(line.text).toContain(permissionLabel('network.request', t))
+      expect(line.text).toContain('https://b.example')
+      expect(line.text).toContain(`${trustLabel('restricted-ui', t)} → ${trustLabel('trusted', t)}`)
+      expect(line.text).toContain('acme → other')
+      expect(line.text).not.toContain('new permission')
+    }
+    const unread = autoUpdateLines({ autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why: 'changes', items: { permissions: [], origins: [], unreadable: true } } }, en)
+    expect(unread[0].text).toBe('Waiting to update to 0.2.0: it asks for something new (the installed copy cannot be read).')
+    // With no version (the check is off and no update is offered), the line still reads
+    expect(autoUpdateLines({ autoUpdate: true, autoUpdateWaits: { why: 'check-off' } }, en)[0].text).toBe('Updates by itself only while the catalog is checked automatically.')
+  })
+
   it('autoUpdateLines and autoUpdateConfirm read each case in each language', () => {
     const wait = (why: string, detail?: string) => ({ autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why, ...(detail ? { detail } : {}) } })
     expect(autoUpdateLines(wait('changes', 'new permission network.request'), en)).toEqual([

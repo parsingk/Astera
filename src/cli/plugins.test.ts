@@ -275,6 +275,8 @@ describe('the docs say what an unapproved install exits with', () => {
     expect(section).toContain('Without --yes or --grant, `install` installs nothing and exits 2')
     expect(section).toContain('inside an agent session (`ASTERA_SESSION` is set) the changes are refused with exit 5')
     expect(USAGE['plugins-install'].detail).toContain('Exits 2 until you approve')
+    // Final review M9: over an existing install, plugins dev --yes grants only what was granted, as an update's does
+    expect(USAGE['plugins-dev'].flags?.find((f) => f.name === 'yes')?.about).toContain('only what it was granted')
   })
 })
 

@@ -124,8 +124,7 @@ const isPrevious = (p: unknown): p is NonNullable<PluginRecord['previous']> =>
   Array.isArray(p.granted) &&
   p.granted.every((g) => typeof g === 'string') &&
   typeof p.installedAt === 'number' &&
-  (p.origins === undefined || (Array.isArray(p.origins) && p.origins.every(isGrant))) &&
-  (p.data === undefined || isFolderName(p.data))
+  (p.origins === undefined || (Array.isArray(p.origins) && p.origins.every(isGrant)))
 const isAutoUpdated = (a: unknown): a is NonNullable<PluginRecord['autoUpdated']> =>
   isObject(a) && typeof a.from === 'string' && typeof a.to === 'string' && typeof a.at === 'number'
 const isRolledBack = (r: unknown): r is NonNullable<PluginRecord['rolledBack']> =>
@@ -160,7 +159,8 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
       ...unmarked,
       ...(dev === true ? { dev } : {}),
       ...(isActivation(activation) ? { activation } : {}),
-      ...(isPrevious(previous) ? { previous } : {}),
+      // A backup name that does not read is dropped, never the previous version it rides on (final review M2)
+      ...(isPrevious(previous) ? { previous: isFolderName(previous.data) || previous.data === undefined ? previous : (({ data: _d, ...rest }) => rest)(previous) } : {}),
       ...(isRolledBack(rolledBack) ? { rolledBack } : {}),
       ...(isCheckFailed(checkFailed) ? { checkFailed } : {}),
       ...(isSemver(autoUpdateSkip) ? { autoUpdateSkip } : {}),

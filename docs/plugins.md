@@ -1134,7 +1134,8 @@ Installing another version of an installed plugin, newer or older, from any sour
   its settings or panel storage in ways the older one does not read, so going back asks: in the app, the restore choice
   is checked by default and says when that backup was taken; in the CLI, `--restore-data` restores it and
   `--keep-data` keeps today's data, and one of the two is needed. Restoring replaces the settings and panel data changed
-  since that backup; secrets stay as they are, and today's data is backed up first. With no backup from that version,
+  since that backup; secrets stay as they are, and today's data is backed up first. A restore never lets a panel secret go to an address it may not go to now:
+  each secret keeps only the addresses both the backup and today allow. With no backup from that version,
   today's data stays and the older version may not read it. If the older version then fails its health check, the
   rollback puts the newer version back with the data it had.
 - `astera plugins rollback --id <id>` goes back to the newest older version the catalog offers that this Astera runs

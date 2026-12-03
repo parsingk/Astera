@@ -1492,6 +1492,8 @@ describe('plugins list and the catalog', () => {
     const waits = (why: string, detail?: string) => humanFor('plugins-get', { ...plain, autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why, ...(detail ? { detail } : {}) } })
     expect(waits('settings', 'token')).toBe(`auto-update on\nauto-update waits for 0.2.0: needs settings token\n${humanFor('projects-get', plain)}`)
     expect(waits('check-off')).toContain('auto-update waits for 0.2.0: the automatic catalog check is off')
+    // Final review M7: with the check off and no update offered, the wait names no version
+    expect(humanFor('plugins-get', { ...plain, autoUpdate: true, autoUpdateWaits: { why: 'check-off' } })).toContain('auto-update waits: the automatic catalog check is off')
     expect(waits('rolled-back')).toContain('auto-update waits for 0.2.0: it failed its check before')
     expect(waits('failed', 'boom')).toContain('auto-update waits for 0.2.0: the last try failed: boom')
     expect(humanFor('plugins-get', { ...plain, backups: [{ version: '0.1.0', at: new Date(2026, 11, 3, 1, 0).getTime() }, { version: '0.0.9', at: new Date(2026, 11, 1, 23, 30).getTime() }] })).toBe(

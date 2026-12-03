@@ -96,6 +96,18 @@ describe('updateChange', () => {
     expect(c.newPermissions).toEqual(['jobs.read', 'network.request'])
     expect(c.newOrigins).toEqual([{ origin: 'https://a.example', access: 'read' }])
     expect(c.carried).toEqual(['jobs.read'])
-    expect(deltaReasons(c)).toEqual(['new permission jobs.read', 'new permission network.request', 'new origin https://a.example (read)'])
+    expect(deltaReasons(c)).toEqual([
+      'the installed copy cannot be read',
+      'new permission jobs.read',
+      'new permission network.request',
+      'new origin https://a.example (read)'
+    ])
+  })
+
+  // Final review I3: with nothing to compare, a new trust level could otherwise pass unseen
+  it('an installed copy that cannot be read always needs a person, even for a version that asks for nothing', () => {
+    const c = updateChange(null, manifest({ version: '1.1.0', trust: 'trusted' }), { version: '1.0.0', granted: [] })
+    expect(c.unreadable).toBe(true)
+    expect(deltaReasons(c)).toEqual(['the installed copy cannot be read'])
   })
 })

@@ -353,7 +353,8 @@ export function createPluginManager(d: {
       for (const folder of backupRoots) {
         const marker = await readRestoreMarker(d.profileDir, folder)
         if (marker === null) continue
-        if (now.find((r) => r.folder === folder)?.version !== marker.to) {
+        // Only a change that did not finish is undone: the record still names the version it left (final review I2)
+        if (now.find((r) => r.folder === folder)?.version === marker.from) {
           const today = (await listBackups(d.profileDir, folder)).find((b) => b.name === marker.backup)
           // One that cannot be restored now keeps its marker, for the next start to try again
           if (today && !(await restorePluginData(d.profileDir, folder, today.dir, today.files).then(() => true, () => false))) continue
@@ -476,18 +477,43 @@ export function createPluginManager(d: {
     const origins = (prev.origins ?? []).filter((g) => still.has(g.origin) || (g.by === 'install' && !declared.includes(g.origin)))
     // The failed copy stops first: Windows will not move a folder a process runs from
     await d.runtime?.stop(r.id)
-    // PE-D part 2b: a going back that restored data puts back the data it backed up, before anything moves, so a failure
-    // here leaves everything as it was; the whole change is undone, not its code alone
+    // PE-D part 2b: a going back that restored data puts back the data it backed up, so the whole change is undone, not its
+    // code alone. The data as it is now is backed up first and named by a marker (final review M3): a Host stopped before
+    // the record says so, or a folder that will not move, puts it back, so the older copy never keeps the newer one's data.
+    let current: PluginBackup | undefined
+    const undoData = async (): Promise<void> => {
+      if (!current) return
+      await restorePluginData(d.profileDir, r.folder, current.dir, current.files).catch((e: unknown) =>
+        d.log?.(`plugins: the data of ${r.id} could not be put back after a failed rollback: ${e instanceof Error ? e.message : String(e)}`)
+      )
+      await removeRestoreMarker(d.profileDir, r.folder).catch(() => {})
+    }
     if (prev.data !== undefined) {
       const backup = (await listBackups(d.profileDir, r.folder)).find((b) => b.name === prev.data)
-      if (backup) await restorePluginData(d.profileDir, r.folder, backup.dir, backup.files)
-      else d.log?.(`plugins: the data backed up before ${r.id} went back (${prev.data}) is gone, so it keeps the data it has`)
+      if (backup) {
+        current = await takeBackup(d.profileDir, r.folder, r.id, r.version, now())
+        try {
+          await writeRestoreMarker(d.profileDir, r.folder, current.name, r.version, prev.version)
+          await restorePluginData(d.profileDir, r.folder, backup.dir, backup.files)
+        } catch (e) {
+          await undoData()
+          throw e
+        }
+      } else d.log?.(`plugins: the data backed up before ${r.id} went back (${prev.data}) is gone, so it keeps the data it has`)
     }
     const retired = (await isFolder(final)) ? retiredFor(r.folder) : null
-    if (retired) await move(final, retired)
+    if (retired) {
+      try {
+        await move(final, retired)
+      } catch (e) {
+        await undoData()
+        throw e
+      }
+    }
     try {
       await move(prevDir, final)
     } catch (e) {
+      await undoData()
       await putBack(e, retired, final)
     }
     const { activation: _a, previous: _p, rolledBack: _rb, origins: _o, checkFailed: _f, autoUpdated: _au, ...kept } = r
@@ -507,8 +533,10 @@ export function createPluginManager(d: {
     } catch (e) {
       // The record still names the failed copy: it goes back where it was, and the previous one with it
       await move(final, prevDir).catch(() => {})
+      await undoData()
       await putBack(e, retired, final)
     }
+    if (current) await removeRestoreMarker(d.profileDir, r.folder).catch(() => {})
     if (retired) await discard(retired)
     d.audit?.record({ plugin: r.id, event: 'rolled-back', version: prev.version, detail: withOperation(`from ${r.version} to ${prev.version}: ${reason}`, r) })
     await startIfRunnable(restored)
@@ -643,27 +671,58 @@ export function createPluginManager(d: {
 
   /** What the catalog says of a row, and whether it is an install from the catalog that is set (PE-D part 2b: only such an
    *  install can update by itself). */
-  type RowFacts = CatalogFacts & { fromCatalog?: true }
+  /** `publisherChange`: an install from this catalog's index whose entry another publisher now publishes (final review M5),
+   *  with the newer version it would otherwise update to: auto-update waits on it, and the row says so. */
+  type RowFacts = CatalogFacts & { fromCatalog?: true; publisherChange?: { from: string; to: string; version?: string } }
   const isFromCatalog = (r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): boolean =>
     r.dev !== true && fromCatalog(r.source, c.url, c.catalog?.plugins.find((e) => e.id === r.id)?.publisher)
-  const factsOf = (r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): RowFacts => ({
-    ...catalogFacts(r, c, host.version),
-    ...(isFromCatalog(r, c) ? { fromCatalog: true as const } : {})
-  })
+  const publisherChangeOf = (r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): RowFacts['publisherChange'] => {
+    const catalog = c.catalog
+    if (r.dev === true || r.source.kind !== 'catalog' || r.source.publisher === undefined || !catalog) return undefined
+    if (r.source.index !== undefined && r.source.index !== c.url) return undefined
+    const entry = catalog.plugins.find((e) => e.id === r.id)
+    if (!entry || entry.publisher === r.source.publisher) return undefined
+    const best = c.expired === true ? null : latestCompatible(entry, host.version, (v) => isRevoked(catalog, r.id, v))
+    return { from: r.source.publisher, to: entry.publisher, ...(best && compareVersions(best.version, r.version) > 0 ? { version: best.version } : {}) }
+  }
+  const factsOf = (r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): RowFacts => {
+    const publisherChange = publisherChangeOf(r, c)
+    return { ...catalogFacts(r, c, host.version), ...(isFromCatalog(r, c) ? { fromCatalog: true as const } : {}), ...(publisherChange ? { publisherChange } : {}) }
+  }
 
   // Auto-update's waits (PE-D part 2b), from the last check, in memory: the next check works them out again. A failure is
-  // kept until the Host restarts, so a version that cannot be installed is not tried at every check.
-  type AutoWait = { version: string; why: 'changes' | 'settings' | 'check-off' | 'rolled-back' | 'failed'; detail?: string }
+  // kept until the Host restarts, so a version that cannot be installed is not tried at every check. A wait on changes
+  // names them as items too (final review M8), for the app to word in the person's language; `detail` is the CLI's words.
+  type AutoItems = {
+    permissions: string[]
+    origins: { origin: string; access: 'read' | 'send' }[]
+    trust?: { from: string; to: string }
+    publisher?: { from: string; to: string }
+    unreadable?: true
+  }
+  type AutoWait = { version?: string; why: 'changes' | 'settings' | 'check-off' | 'rolled-back' | 'failed'; detail?: string; items?: AutoItems }
   const autoWaits = new Map<string, AutoWait>()
   const autoFailed = new Map<string, { version: string; detail: string }>()
+  const itemsOf = (c: ReturnType<typeof updateChange>): AutoItems => ({
+    permissions: c.newPermissions,
+    origins: c.newOrigins.map((o) => ({ origin: o.origin, access: o.access })),
+    ...(c.trust ? { trust: { from: c.trust.from, to: c.trust.to } } : {}),
+    ...(c.publisher ? { publisher: c.publisher } : {}),
+    ...(c.unreadable ? { unreadable: true as const } : {})
+  })
 
   /** Why auto-update has not installed the version the row offers, or null. */
   async function autoWaitOf(r: PluginRecord, f: RowFacts): Promise<AutoWait | null> {
-    const target = f.update ?? f.replacement
-    if (r.autoUpdate !== true || f.fromCatalog !== true || !target) return null
+    if (r.autoUpdate !== true || (f.fromCatalog !== true && !f.publisherChange)) return null
+    const offered = f.update ?? f.replacement
     // Skipped (the person went back from it) is said by the skip itself
-    if (r.autoUpdateSkip !== undefined && compareVersions(target.version, r.autoUpdateSkip) <= 0) return null
-    if (!(await readAutoCheck(root))) return { version: target.version, why: 'check-off' }
+    const target = offered && !(r.autoUpdateSkip !== undefined && compareVersions(offered.version, r.autoUpdateSkip) <= 0) ? offered : undefined
+    // The check off is a wait whether or not an update is offered: nothing would find one (final review M7)
+    if (!(await readAutoCheck(root))) return { why: 'check-off', ...(target ? { version: target.version } : {}) }
+    const pc = f.publisherChange
+    if (pc?.version !== undefined)
+      return { version: pc.version, why: 'changes', detail: `publisher ${pc.from} to ${pc.to}`, items: { permissions: [], origins: [], publisher: { from: pc.from, to: pc.to } } }
+    if (!target) return null
     if (r.rolledBack?.from === target.version) return { version: target.version, why: 'rolled-back' }
     const failed = autoFailed.get(r.id)
     if (failed?.version === target.version) return { version: target.version, why: 'failed', detail: failed.detail }
@@ -725,7 +784,7 @@ export function createPluginManager(d: {
       ...(f.update ? { update: f.update } : {}),
       ...(f.catalogRevoked !== undefined ? { catalogRevoked: f.catalogRevoked } : {}),
       // PE-D part 2b: auto-update, on rows that can have it, why it waits, the version a going back skips, the last one
-      ...(f.fromCatalog ? { autoUpdate: r.autoUpdate === true } : {}),
+      ...(f.fromCatalog || f.publisherChange ? { autoUpdate: r.autoUpdate === true } : {}),
       ...(autoWait !== null ? { autoUpdateWaits: autoWait } : {}),
       // The skip matters only to auto-update, so the row says it only while auto-update is on
       ...(r.autoUpdateSkip !== undefined && r.autoUpdate === true ? { autoUpdateSkip: r.autoUpdateSkip } : {}),
@@ -890,7 +949,8 @@ export function createPluginManager(d: {
     const before = await readManifest(path.join(installed, rec.folder))
     const publisher = rec.source.kind === 'catalog' && incoming.kind === 'catalog' ? rec.source.publisher : undefined
     const change = updateChange(before.ok ? before.manifest : null, m, { ...rec, ...(publisher !== undefined ? { publisher } : {}) }, incoming.kind === 'catalog' ? incoming.publisher : undefined)
-    const backup = change.downgrade ? (await listBackups(d.profileDir, rec.folder)).find((b) => b.from === m.version) : undefined
+    // A dev install's data is not kept, so it offers no backup to restore (final review M1)
+    const backup = change.downgrade && rec.dev !== true ? (await listBackups(d.profileDir, rec.folder)).find((b) => b.from === m.version) : undefined
     return {
       version: rec.version,
       enabled: rec.enabled,
@@ -1081,11 +1141,18 @@ export function createPluginManager(d: {
       // approved, before anything stops or moves
       if (previous && sourceChanged(previous.source, source) && replaces !== sourceKey(previous.source))
         throw new Refused(409, `the plugin it would replace came from ${describeSource(previous.source)}; run the install again to see it`)
+      // A restore marker this plugin's last change could not delete belongs to a change that finished: it goes before this
+      // one can be confused with it (final review I2)
+      if ((await readRestoreMarker(d.profileDir, folder)) !== null) await removeRestoreMarker(d.profileDir, folder)
       // PE-D part 2b: going back, and the backup from the version gone back to that it restores when asked; refused before
       // anything stops when there is nothing to restore
       const goingBack = previous !== undefined && compareVersions(m.version, previous.version) < 0
       let chosen: PluginBackup | undefined
       if (o.data === 'restore') {
+        // A dev install keeps no backups (final review M1): nothing is restored to one, nor from one whose data goes
+        if (dev) throw new Refused(400, 'an install by astera plugins dev restores no data')
+        if (previous?.dev === true)
+          throw new Refused(409, 'the installed copy was installed by astera plugins dev, whose data is not backed up; install again keeping the data')
         if (!goingBack) throw new Refused(400, 'data: restore is only for going back to an older version')
         chosen = (await listBackups(d.profileDir, folder)).find((b) => b.from === m.version)
         if (!chosen) throw new Refused(409, `there is no backup from ${m.version} to restore; install again keeping the data`)
@@ -1179,7 +1246,7 @@ export function createPluginManager(d: {
       }
       if (chosen) {
         try {
-          if (today) await writeRestoreMarker(d.profileDir, folder, today.name, m.version)
+          if (today && previous) await writeRestoreMarker(d.profileDir, folder, today.name, previous.version, m.version)
           await restorePluginData(d.profileDir, folder, chosen.dir, chosen.files)
         } catch (e) {
           await undoRestore()
@@ -1213,7 +1280,8 @@ export function createPluginManager(d: {
         ...(skip !== undefined ? { autoUpdateSkip: skip } : {}),
         // PE-D part 2b: the person's auto-update switch goes on with every install, as enabled does; the line saying what
         // auto-update installed lasts until the next install
-        ...(previous?.autoUpdate === true ? { autoUpdate: true as const } : {}),
+        // An install from another source ends it (final review M6): going back to the catalog later does not resume it
+        ...(previous?.autoUpdate === true && !sourceChanged(previous.source, source) ? { autoUpdate: true as const } : {}),
         ...(o.auto && previous ? { autoUpdated: { from: previous.version, to: m.version, at: now() } } : {})
       }
       try {
@@ -2006,43 +2074,60 @@ export function createPluginManager(d: {
     }
   }
 
-  /** Installs the version the index offers `r` when nothing about its access changes; otherwise says why it waits. */
-  async function autoUpdateOne(r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): Promise<void> {
-    const catalog = c.catalog
-    const entry = catalog?.plugins.find((e) => e.id === r.id)
-    if (!catalog || !entry || !isFromCatalog(r, c) || r.activation !== undefined) return
-    // A plugin the person turned off stays as it is; one the catalog turned off for a revocation is replaced (and turned on)
-    if (!r.enabled && !(await turnedOffByCatalog(r))) return
-    autoWaits.delete(r.id)
+  /** The version auto-update would install for `r` now, or null: auto-update on, an install from the catalog that is set,
+   *  not under a check, not in Safe Mode, on (or turned off by the catalog's revocation: then it is replaced and turned on),
+   *  past the skip, and not a version a check rolled back from or one that failed since the Host started. Asked before the
+   *  plugin's lock and again under it (final review I1), so a person's no given meanwhile holds. */
+  async function autoTarget(r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): Promise<{ entry: CatalogEntry; version: CatalogVersion } | null> {
+    const entry = c.catalog?.plugins.find((e) => e.id === r.id)
+    if (r.autoUpdate !== true || !entry || !isFromCatalog(r, c) || r.activation !== undefined || (await inSafeMode())) return null
+    if (!r.enabled && !(await turnedOffByCatalog(r))) return null
     const f = catalogFacts(r, c, host.version)
     const target = f.update ?? f.replacement
-    if (!target) return
-    if (r.autoUpdateSkip !== undefined && compareVersions(target.version, r.autoUpdateSkip) <= 0) return
-    if (r.rolledBack?.from === target.version || autoFailed.get(r.id)?.version === target.version) return
+    if (!target) return null
+    if (r.autoUpdateSkip !== undefined && compareVersions(target.version, r.autoUpdateSkip) <= 0) return null
+    if (r.rolledBack?.from === target.version || autoFailed.get(r.id)?.version === target.version) return null
     const version = entry.versions.find((v) => v.version === target.version)
-    if (!version) return
-    const wait = (why: AutoWait['why'], detail: string): void => void autoWaits.set(r.id, { version: version.version, why, detail })
-    // The index first, so an update that will wait on a permission or a trust level is not downloaded
+    return version ? { entry, version } : null
+  }
+
+  /** Installs the version the index offers `r` when nothing about its access changes; otherwise says why it waits. */
+  async function autoUpdateOne(r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): Promise<void> {
+    autoWaits.delete(r.id)
+    const target = await autoTarget(r, c)
+    if (!target) return
+    const { entry, version } = target
+    const wait = (why: AutoWait['why'], detail: string, items?: AutoItems): void =>
+      void autoWaits.set(r.id, { version: version.version, why, detail, ...(items ? { items } : {}) })
+    // The index first, so an update that will wait on a permission or a trust level is not downloaded. An installed copy
+    // that cannot be read compares with nothing, so a person decides (final review I3)
     const before = await readManifest(path.join(installed, r.folder))
-    const asked = before.ok ? (before.manifest.permissions as string[]) : []
-    const fromIndex = [
-      ...version.permissions.filter((p) => !asked.includes(p)).map((p) => `new permission ${p}`),
-      ...(before.ok && before.manifest.trust !== entry.trustLevel ? [`trust level ${before.manifest.trust} to ${entry.trustLevel}`] : [])
-    ]
-    if (fromIndex.length > 0) return wait('changes', fromIndex.join('; '))
+    if (!before.ok) return wait('changes', 'the installed copy cannot be read', { permissions: [], origins: [], unreadable: true })
+    const asked = before.manifest.permissions as string[]
+    const newPermissions = version.permissions.filter((p) => !asked.includes(p))
+    const trust = before.manifest.trust !== entry.trustLevel ? { from: before.manifest.trust, to: entry.trustLevel } : undefined
+    if (newPermissions.length > 0 || trust)
+      return wait(
+        'changes',
+        [...newPermissions.map((p) => `new permission ${p}`), ...(trust ? [`trust level ${trust.from} to ${trust.to}`] : [])].join('; '),
+        { permissions: newPermissions, origins: [], ...(trust ? { trust } : {}) }
+      )
     const op = hex()
     try {
       await locks.run(r.id, 'change', op, () =>
         withCatalogPackage(entry, version, async (folder, sha256) => {
-          // Read again under the lock: a change that ran meanwhile decides
+          // Read again under the lock: a change that ran meanwhile decides, a person's no included (final review I1)
           const rec = (await readRegistry(root)).find((x) => x.id === r.id)
           if (!rec || rec.version !== r.version) return
+          const again = await autoTarget(rec, await catalogStore.current())
+          if (again?.version.version !== version.version) return
           const now_ = await readManifest(path.join(installed, rec.folder))
           const read = await readManifest(folder)
           if (!read.ok) throw new Refused(400, read.error)
-          const change = updateChange(now_.ok ? now_.manifest : null, read.manifest, rec, entry.publisher)
+          const publisher = rec.source.kind === 'catalog' ? rec.source.publisher : undefined
+          const change = updateChange(now_.ok ? now_.manifest : null, read.manifest, { ...rec, ...(publisher !== undefined ? { publisher } : {}) }, entry.publisher)
           const why = deltaReasons(change)
-          if (why.length > 0) return wait('changes', why.join('; '))
+          if (why.length > 0) return wait('changes', why.join('; '), itemsOf(change))
           // A required setting with no default it does not have would leave a working plugin held back
           const state = await settingsState(rec, read.manifest)
           if (state.ok && state.missing.length > 0) return wait('settings', state.missing.join(', '))

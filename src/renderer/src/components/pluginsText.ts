@@ -227,7 +227,7 @@ const RESTORE_CHOICE = 'data:restore'
 type UpdateChangeShown = {
   newPermissions: string[]
   removedPermissions: string[]
-  newOrigins: { origin: string; widened?: true }[]
+  newOrigins: { origin: string }[]
   removedOrigins: { origin: string }[]
   trust?: { from: string; to: string; raised: boolean }
   publisher?: { from: string; to: string }
@@ -246,7 +246,7 @@ function changeOf(inspection: Record<string, unknown>): UpdateChangeShown | null
   return {
     newPermissions: list(o.newPermissions),
     removedPermissions: list(o.removedPermissions),
-    newOrigins: originsOf(o.newOrigins).map((x, i) => ({ origin: x.origin, ...((o.newOrigins as { widened?: unknown }[])[i]?.widened === true ? { widened: true as const } : {}) })),
+    newOrigins: originsOf(o.newOrigins).map((x) => ({ origin: x.origin })),
     removedOrigins: originsOf(o.removedOrigins),
     ...(trust ? { trust: { ...trust, raised: (o.trust as { raised?: unknown }).raised === true } } : {}),
     ...(publisher ? { publisher } : {}),
@@ -296,7 +296,7 @@ export function splitChoices(checked: readonly string[]): { grant: string[]; dat
 /** What a plugin's row says of auto-update (PE-D part 2b): what it installed, why it waits, the version a going back skips. */
 export function autoUpdateLines(plugin: Record<string, unknown>, t: T): { text: string; warning: boolean }[] {
   const done = (plugin.autoUpdated ?? null) as { from?: unknown; to?: unknown } | null
-  const wait = (plugin.autoUpdateWaits ?? null) as { version?: unknown; why?: unknown; detail?: unknown } | null
+  const wait = (plugin.autoUpdateWaits ?? null) as { version?: unknown; why?: unknown; detail?: unknown; items?: unknown } | null
   const WAITS: Record<string, MessageKey> = {
     changes: 'settings.plugins.autoUpdate.waits.changes',
     settings: 'settings.plugins.autoUpdate.waits.settings',
@@ -307,9 +307,31 @@ export function autoUpdateLines(plugin: Record<string, unknown>, t: T): { text: 
   const waitKey = wait !== null && typeof wait.why === 'string' && Object.hasOwn(WAITS, wait.why) ? WAITS[wait.why] : null
   return [
     ...(done !== null && typeof done.from === 'string' && typeof done.to === 'string' ? [{ text: t('settings.plugins.autoUpdated', { from: done.from, to: done.to }), warning: false }] : []),
-    ...(wait !== null && waitKey !== null ? [{ text: t(waitKey, { version: str(wait.version), detail: str(wait.detail) }), warning: wait.why === 'failed' }] : []),
+    ...(wait !== null && waitKey !== null
+      ? [{ text: t(waitKey, { version: str(wait.version), detail: wait.why === 'changes' ? changeItemsWords(wait.items, t) ?? str(wait.detail) : str(wait.detail) }), warning: wait.why === 'failed' }]
+      : []),
     ...(typeof plugin.autoUpdateSkip === 'string' ? [{ text: t('settings.plugins.autoUpdate.skipped', { version: plugin.autoUpdateSkip }), warning: false }] : [])
   ]
+}
+
+/** What an update newly asks for, as the Host's wait names it in items (final review M8), in the person's language; null
+ *  from a Host that sends none, whose English words are shown then. */
+function changeItemsWords(items: unknown, t: T): string | null {
+  if (typeof items !== 'object' || items === null) return null
+  const o = items as Record<string, unknown>
+  const pair = (v: unknown): { from: string; to: string } | null =>
+    typeof v === 'object' && v !== null && typeof (v as { from?: unknown }).from === 'string' && typeof (v as { to?: unknown }).to === 'string' ? (v as { from: string; to: string }) : null
+  const trust = pair(o.trust)
+  const publisher = pair(o.publisher)
+  return [
+    ...(o.unreadable === true ? [t('settings.plugins.autoUpdate.unreadable')] : []),
+    ...list(o.permissions).map((p) => permissionLabel(p, t)),
+    ...originsOf(o.origins).map((x) =>
+      t('settings.plugins.install.origin', { origin: x.origin, access: t(x.access === 'send' ? 'settings.plugins.install.origin.send' : 'settings.plugins.install.origin.read') })
+    ),
+    ...(trust ? [`${trustLabel(trust.from, t)} → ${trustLabel(trust.to, t)}`] : []),
+    ...(publisher ? [`${publisher.from} → ${publisher.to}`] : [])
+  ].join(', ')
 }
 
 /** Asked before auto-update is turned on for a plugin with code (the person's decision 1), or null for any other. */

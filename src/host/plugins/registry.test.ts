@@ -140,10 +140,13 @@ describe('the install transaction fields', () => {
     const r = record({ previous: { ...previous, data: '1.1.0-5-abcdef' }, autoUpdateSkip: '1.2.0' })
     await writeRegistry(dir, [r])
     expect(await readRegistry(dir)).toEqual([r])
-    for (const bad of [{ autoUpdateSkip: 5 }, { autoUpdateSkip: 'soon' }, { previous: { ...previous, data: '../x' } }]) {
+    for (const bad of [{ autoUpdateSkip: 5 }, { autoUpdateSkip: 'soon' }]) {
       await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [{ ...record(), ...bad }] }))
       expect((await readRegistry(dir))[0], JSON.stringify(bad)).toEqual(record())
     }
+    // Final review M2: a malformed backup name drops that name, never the previous version it rides on
+    await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [{ ...record(), previous: { ...previous, data: '../x' } }] }))
+    expect((await readRegistry(dir))[0]).toEqual(record({ previous }))
   })
 
   it('reads and writes autoUpdate and autoUpdated, and drops them malformed', async () => {

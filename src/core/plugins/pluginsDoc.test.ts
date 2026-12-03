@@ -639,6 +639,8 @@ describe('docs/plugins.md', () => {
   it('says how going back works', () => {
     const updates = prose(section(guide, '## Updates and going back'))
     for (const s of ['--restore-data', '--keep-data', 'secrets stay', 'trust level']) expect(updates).toContain(s)
+    // Final review: a restore never widens where a panel secret may be sent
+    expect(updates).toContain('never lets a panel secret go to an address it may not go to now')
   })
 
   it('is reached from the CLI and SDK guides, the README and the plugin SDK’s README, and the SDK no longer lists plugins as missing', () => {

@@ -58,29 +58,31 @@ export async function listBackups(profileDir: string, folder: string): Promise<P
   return read.filter((b): b is PluginBackup => b !== null).sort((x, y) => y.at - x.at || (x.name < y.name ? 1 : x.name > y.name ? -1 : 0))
 }
 
-/** The marker a going back writes before it restores a backup and deletes once its record is written (part 1's standard
- *  for a Host stopped half way): it names the backup of today's data and the version being installed, so the next start
- *  can tell an install that finished (the record names `to`) from one that did not (today's data comes back). */
+/** The marker a change writes before it restores a backup and deletes once its record is written (part 1's standard for
+ *  a Host stopped half way): it names the backup of the data as it was, the version being left (`from`) and the one
+ *  being installed (`to`). The next start puts that data back only while the record still names `from` (the change did
+ *  not finish); a record naming anything else means the change finished or the plugin moved on since, and the marker
+ *  goes with nothing restored (final review I2). */
 export const RESTORE_MARKER = 'restoring.json'
 
-export async function writeRestoreMarker(profileDir: string, folder: string, backup: string, to: string): Promise<void> {
+export async function writeRestoreMarker(profileDir: string, folder: string, backup: string, from: string, to: string): Promise<void> {
   const root = backupsDir(profileDir, folder)
   await fs.mkdir(root, { recursive: true })
-  await fs.writeFile(path.join(root, RESTORE_MARKER), `${JSON.stringify({ version: VERSION, backup, to })}\n`, 'utf8')
+  await fs.writeFile(path.join(root, RESTORE_MARKER), `${JSON.stringify({ version: VERSION, backup, from, to })}\n`, 'utf8')
 }
 
 /** The marker, or null when there is none or it does not read as one. */
-export async function readRestoreMarker(profileDir: string, folder: string): Promise<{ backup: string; to: string } | null> {
+export async function readRestoreMarker(profileDir: string, folder: string): Promise<{ backup: string; from: string; to: string } | null> {
   try {
     const v = JSON.parse(await fs.readFile(path.join(backupsDir(profileDir, folder), RESTORE_MARKER), 'utf8')) as Record<string, unknown>
-    return v.version === VERSION && typeof v.backup === 'string' && typeof v.to === 'string' ? { backup: v.backup, to: v.to } : null
+    return v.version === VERSION && typeof v.backup === 'string' && typeof v.from === 'string' && typeof v.to === 'string' ? { backup: v.backup, from: v.from, to: v.to } : null
   } catch {
     return null
   }
 }
 
 export const removeRestoreMarker = (profileDir: string, folder: string): Promise<void> =>
-  fs.rm(path.join(backupsDir(profileDir, folder), RESTORE_MARKER), { force: true })
+  fs.rm(path.join(backupsDir(profileDir, folder), RESTORE_MARKER), { force: true, maxRetries: 3 })
 
 /** Keeps the BACKUPS_KEPT newest and every one `keep` names; deletes the rest, and folders that never finished. */
 export async function pruneBackups(profileDir: string, folder: string, keep: readonly string[]): Promise<void> {

@@ -913,12 +913,16 @@ describe('auto-update', () => {
     await fs.writeFile(path.join(registry, file), tgz)
     return { file, sha256: createHash('sha256').update(tgz).digest('hex'), sizeBytes: tgz.length }
   }
-  async function publishAs(sequence: number, versions: Record<string, unknown>[], o: { trust?: string; revoked?: unknown[] } = {}): Promise<void> {
+  async function publishAs(
+    sequence: number,
+    versions: Record<string, unknown>[],
+    o: { trust?: string; revoked?: unknown[]; publisher?: string; more?: Record<string, unknown>[] } = {}
+  ): Promise<void> {
     const text = JSON.stringify({
       schemaVersion: 1,
       sequence,
       expires: '2099-01-01T00:00:00Z',
-      plugins: [{ id: ID, publisher: 'example', name: 'Hello Panel', category: 'development', trustLevel: o.trust ?? 'restricted-ui', versions }],
+      plugins: [{ id: ID, publisher: o.publisher ?? 'example', name: 'Hello Panel', category: 'development', trustLevel: o.trust ?? 'restricted-ui', versions }, ...(o.more ?? [])],
       ...(o.revoked ? { revoked: o.revoked } : {})
     })
     await fs.writeFile(path.join(registry, 'index.json'), text)
@@ -992,7 +996,7 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2, WIDER)])
     const { m } = watching()
     await m.startAll()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'changes', detail: 'new permission network.request' }))
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'changes', detail: 'new permission network.request' }))
     expect((await recordOf())?.version).toBe('0.1.0')
     const downloads = await fs.readdir(path.join(pluginsRoot(profile), CATALOG_DOWNLOADS)).catch(() => [] as string[])
     expect(downloads.some((n) => n.includes(p2.sha256))).toBe(false)
@@ -1007,11 +1011,11 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1, WIDER), versionEntry('0.2.0', p2, WIDER)])
     const { m, tick } = watching()
     await m.startAll()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'changes', detail: 'new origin https://b.example (read)' }))
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'changes', detail: 'new origin https://b.example (read)' }))
     const p3 = await packAs('0.3.0', { permissions: WIDER, astera: { network: { origins: [a('send')] } } })
     await publishAs(3, [versionEntry('0.1.0', p1, WIDER), versionEntry('0.2.0', p2, WIDER), versionEntry('0.3.0', p3, WIDER)])
     tick()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.3.0', why: 'changes', detail: 'send access to https://a.example' }))
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.3.0', why: 'changes', detail: 'send access to https://a.example' }))
     expect((await recordOf())?.version).toBe('0.1.0')
   })
 
@@ -1133,6 +1137,86 @@ describe('auto-update', () => {
     expect((await held).status).toBe(200)
     tick()
     await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.2.0'))
+  })
+
+  // Final review I1: what the check read before it got to a plugin is read again under its lock
+  it('a plugin whose auto-update is turned off while another updates is not updated', async () => {
+    const A = 'astera-a-panel'
+    const entryA = (versions: Record<string, unknown>[]) => ({ id: A, publisher: 'example', name: 'A Panel', category: 'development', trustLevel: 'restricted-ui', versions })
+    const a1 = await packAs('0.1.0', { name: A })
+    const h1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', h1)], { more: [entryA([versionEntry('0.1.0', a1)])] })
+    await installedAt('0.1.0')
+    const shownA = body(await manager.catalogInspect({ id: A, version: '0.1.0' }))
+    const expectA = { name: shownA.id, version: shownA.version, sha256: (shownA.catalog as Record<string, unknown>).sha256, trust: shownA.trust }
+    expect((await manager.catalogInstall({ id: A, version: '0.1.0', grant: PERMS, expect: expectA })).status).toBe(200)
+    expect((await manager.autoUpdate({ id: A, on: true })).status).toBe(200)
+    const a2 = await packAs('0.2.0', { name: A })
+    await publishAs(2, [versionEntry('0.1.0', h1), versionEntry('0.2.0', await packAs('0.2.0'))], { more: [entryA([versionEntry('0.1.0', a1), versionEntry('0.2.0', a2)])] })
+    // A's update waits in its copy while the person turns Hello's auto-update off
+    let release = (): void => {}
+    const gate = new Promise<void>((r) => (release = r))
+    let reached = false
+    const copy = async (src: string, dest: string): Promise<void> => {
+      if (!reached) {
+        reached = true
+        await gate
+      }
+      await copyPluginFolder(src, dest)
+    }
+    const { m } = watching({ copy })
+    await m.startAll()
+    await vi.waitFor(() => expect(reached).toBe(true))
+    expect(body(await m.autoUpdate({ id: ID, on: false })).changed).toBe(true)
+    release()
+    await vi.waitFor(async () => expect((await readRegistry(pluginsRoot(profile))).find((r) => r.id === A)?.version).toBe('0.2.0'))
+    await new Promise((r) => setTimeout(r, 300))
+    expect((await recordOf())?.version).toBe('0.1.0')
+  })
+
+  // Final review M5: another publisher keeps the switch and says why nothing installs
+  it('another publisher in the index makes auto-update wait, saying so', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))], { publisher: 'other' })
+    const { m } = watching()
+    await m.startAll()
+    await checked(m, 2)
+    const row = await rowOf(m)
+    expect(row?.autoUpdate).toBe(true)
+    expect(row?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'changes', detail: 'publisher example to other' })
+    expect((await recordOf())?.version).toBe('0.1.0')
+  })
+
+  // Final review M6: an install from somewhere else ends auto-update; going back to the catalog does not resume it
+  it('an install from another source drops auto-update', async () => {
+    await publishAs(1, [versionEntry('0.1.0', await packAs('0.1.0'))])
+    await installedAt('0.1.0')
+    const before = await recordOf()
+    const folder = path.join(examples, 'hello-panel')
+    const r = await manager.install({ path: folder, grant: PERMS, expect: { name: ID, version: '0.1.0', replaces: sourceKey(before!.source) } })
+    expect(r.status).toBe(200)
+    expect((await recordOf())?.autoUpdate).toBeUndefined()
+  })
+
+  // Final review M7: with the check off the row says auto-update is waiting, an update offered or not
+  it('the check being off is a wait even with no update offered', async () => {
+    await publishAs(1, [versionEntry('0.1.0', await packAs('0.1.0'))])
+    await installedAt('0.1.0')
+    expect((await manager.catalogConfigure({ autoCheck: false })).status).toBe(200)
+    expect((await rowOf(manager))?.autoUpdateWaits).toEqual({ why: 'check-off' })
+  })
+
+  // Final review M8: the wait names what is new as items the app words in the person's language
+  it('a wait on changes carries what is new as items', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0', { permissions: WIDER }), WIDER)])
+    const { m } = watching()
+    await m.startAll()
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', items: { permissions: ['network.request'], origins: [] } }))
   })
 
   it('a refused install waits until the Host restarts', async () => {

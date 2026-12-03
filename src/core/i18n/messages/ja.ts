@@ -738,6 +738,7 @@ export const ja: Catalog = {
   'settings.plugins.autoUpdate.waits.checkOff': 'カタログを自動で確認している間だけ自動で更新します。',
   'settings.plugins.autoUpdate.waits.rolledBack': '{version} は以前に状態確認に失敗したため、自動ではインストールしません。',
   'settings.plugins.autoUpdate.waits.failed': '{version} に自動で更新できませんでした: {detail}',
+  'settings.plugins.autoUpdate.unreadable': 'インストール済みのコピーを読めない',
   'settings.plugins.autoUpdate.skipped': '{version} をスキップ',
   'settings.plugins.autoUpdated': '{from} から {to} に自動で更新しました',
   'settings.plugins.catalog.goBack': '戻す',

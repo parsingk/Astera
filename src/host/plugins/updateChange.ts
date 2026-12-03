@@ -22,6 +22,8 @@ export interface UpdateChange {
   trust?: { from: string; to: string; raised: boolean }
   publisher?: { from: string; to: string }
   downgrade?: true
+  /** The installed copy's manifest could not be read, so nothing could be compared: a person decides (final review I3). */
+  unreadable?: true
   /** What an approval that grants nothing new grants: what was granted that the incoming version still asks for, and
    *  `origin:<origin>` for each origin grant it still declares. */
   carried: string[]
@@ -62,6 +64,7 @@ export function updateChange(
       ? { publisher: { from: installed.publisher, to: incomingPublisher } }
       : {}),
     ...(compareVersions(after.version, installed.version) < 0 ? { downgrade: true as const } : {}),
+    ...(before === null ? { unreadable: true as const } : {}),
     carried
   }
 }
@@ -70,6 +73,7 @@ export function updateChange(
  *  Empty when it changes none of these. */
 export function deltaReasons(c: UpdateChange): string[] {
   return [
+    ...(c.unreadable ? ['the installed copy cannot be read'] : []),
     ...c.newPermissions.map((p) => `new permission ${p}`),
     ...c.newOrigins.map((o) => (o.widened ? `send access to ${o.origin}` : `new origin ${o.origin} (${o.access})`)),
     ...(c.trust ? [`trust level ${c.trust.from} to ${c.trust.to}`] : []),

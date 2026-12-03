@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createPluginManager, type PluginManager } from './manager'
 import type { PluginRunStatus, PluginRuntime } from './runtime'
+import type { Rename } from './moves'
 import { pluginsRoot, readRegistry, writeRegistry } from './registry'
 import { backupsDir, pluginStorage, readSettings, writeSettings } from './pluginData'
 import { listBackups, readRestoreMarker, takeBackup, writeRestoreMarker } from './pluginBackups'
@@ -61,9 +62,16 @@ async function plugin(version: string, astera: Record<string, unknown> = {}): Pr
   return at
 }
 
-const setup = () => {
+const setup = (o: { rename?: Rename } = {}) => {
   const rt = fakeRuntime()
-  const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, now: () => clock, checkMs: 60 })
+  const m = createPluginManager({
+    profileDir: profile,
+    hostVersion: '1.5.0',
+    runtime: rt.runtime,
+    now: () => clock,
+    checkMs: 60,
+    ...(o.rename ? { rename: o.rename, renameWaitsMs: [] } : {})
+  })
   return { m, rt }
 }
 const body = (r: { body: unknown }): Record<string, unknown> => r.body as Record<string, unknown>
@@ -246,18 +254,74 @@ describe('going back', () => {
     // Going back to 1.0.0 had backed up today's data and restored 1.0.0's, and stopped before its record was written
     const today = await takeBackup(profile, FOLDER_NAME, ID, '1.1.0', clock)
     await writeSettings(profile, FOLDER_NAME, { baseUrl: 'https://a.example' })
-    await writeRestoreMarker(profile, FOLDER_NAME, today.name, '1.0.0')
+    await writeRestoreMarker(profile, FOLDER_NAME, today.name, '1.1.0', '1.0.0')
     const next = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fakeRuntime().runtime, now: () => clock })
     expect((await next.list()).status).toBe(200)
     expect(await baseUrl()).toBe('https://b.example')
     expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
-    // Stopped after its record was written: the record names the version gone back to, and the restored data stays
+    // Stopped after its record was written: the record names the version gone back to, and the restored data stays. The
+    // record here is 1.1.0, so a marker of a going back from 1.0.0 to 1.1.0 stands for that
     await writeSettings(profile, FOLDER_NAME, { baseUrl: 'https://a.example' })
-    await writeRestoreMarker(profile, FOLDER_NAME, today.name, '1.1.0')
+    await writeRestoreMarker(profile, FOLDER_NAME, today.name, '1.2.0', '1.1.0')
     const after = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fakeRuntime().runtime, now: () => clock })
     expect((await after.list()).status).toBe(200)
     expect(await baseUrl()).toBe('https://a.example')
     expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
+  })
+
+  // Final review M3: the rollback of a going back that restored data puts the data back under a marker too, and a rollback
+  // that cannot move its folders leaves the older version with its own data
+  it('a rollback of a going back that cannot move its folders leaves the older version with its own data', async () => {
+    let failPrevious = false
+    const rename: Rename = async (a, b) => {
+      if (failPrevious && a.includes('.previous-')) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+      await fs.rename(a, b)
+    }
+    const { m } = setup({ rename })
+    await twoVersions(m)
+    expect((await installAt(m, '1.0.0', { data: 'restore' })).status).toBe(200)
+    expect(await baseUrl()).toBe('https://a.example')
+    failPrevious = true
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined())
+    expect((await recordOf())?.version).toBe('1.0.0')
+    expect(await baseUrl()).toBe('https://a.example')
+    expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
+  })
+
+  // Final review M1: a dev install keeps no backups, so nothing is restored to or from one
+  it('a dev install restores no data, and going back over one offers and takes no backup', async () => {
+    const { m } = setup()
+    await twoVersions(m)
+    const devBack = await installAt(m, '1.0.0', { dev: true, data: 'restore' })
+    expect(devBack.status).toBe(400)
+    expect(body(devBack).error).toBe('an install by astera plugins dev restores no data')
+    expect(await baseUrl()).toBe('https://b.example')
+    expect((await installAt(m, '1.2.0', { dev: true })).status).toBe(200)
+    const shown = body(await m.inspect({ path: await plugin('1.0.0') }))
+    expect(((shown.installed as Record<string, unknown>).change as Record<string, unknown>).backup).toBeUndefined()
+    const r = await installAt(m, '1.0.0', { data: 'restore' })
+    expect(r.status).toBe(409)
+    expect(body(r).error).toBe('the installed copy was installed by astera plugins dev, whose data is not backed up; install again keeping the data')
+    expect((await recordOf())?.version).toBe('1.2.0')
+  })
+
+  // Final review I2: a marker whose deletion failed once must never restore over what came after it
+  it('a marker left behind restores nothing once the plugin has moved on, and an install clears it', async () => {
+    const { m } = setup()
+    await twoVersions(m)
+    const old = await takeBackup(profile, FOLDER_NAME, ID, '0.9.0', clock)
+    // A going back from 0.9.0 to 0.8.0 long ago, its marker never deleted; the record says 1.1.0 now
+    await writeRestoreMarker(profile, FOLDER_NAME, old.name, '0.9.0', '0.8.0')
+    const next = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fakeRuntime().runtime, now: () => clock })
+    expect((await next.list()).status).toBe(200)
+    expect(await baseUrl()).toBe('https://b.example')
+    expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
+    // One left while a Host runs goes with the plugin's next install, before anything moves
+    await writeRestoreMarker(profile, FOLDER_NAME, old.name, '1.1.0', '0.8.0')
+    expect((await installAt(m, '1.2.0')).status).toBe(200)
+    expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
+    expect(await baseUrl()).toBe('https://b.example')
   })
 
   it('going back sets the skip to the version left, an update clears it, a reinstall of the same version keeps it', async () => {

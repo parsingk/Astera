@@ -259,6 +259,9 @@ export interface PluginStorage {
 }
 
 const stores = new Map<string, PluginStorage>()
+/** Each store's in-memory copy, forgotten when its file is replaced or deleted under it (final review M4): a panel request
+ *  that took the store before then reads the file again rather than writing its old copy over the new one. */
+const forgetCopies = new Map<string, () => void>()
 
 /** A plugin's lasting panel state (PE-B part 1): JSON values by key, at most STORAGE_MAX_BYTES in all, one store per
  *  folder, its writes in order and each one the whole file. */
@@ -267,6 +270,9 @@ export function pluginStorage(profileDir: string, folder: string): PluginStorage
   let store = stores.get(file)
   if (store) return store
   let values: Record<string, unknown> | null = null
+  forgetCopies.set(file, () => {
+    values = null
+  })
   const load = async (): Promise<Record<string, unknown>> => (values ??= (await readKind(file, 'values')) ?? {})
   const keyOf = (key: unknown): string => {
     if (typeof key !== 'string' || key.length === 0 || key.length > STORAGE_KEY_MAX)
@@ -335,7 +341,10 @@ export async function keepPluginDataForDev(profileDir: string, folder: string, n
   const storage = storageFile(profileDir, folder)
   stores.delete(storage)
   await fs.rm(cursorFile(profileDir, folder), { force: true })
-  await inOrder(storage, () => fs.rm(storage, { force: true }))
+  await inOrder(storage, async () => {
+    await fs.rm(storage, { force: true })
+    forgetCopies.get(storage)?.()
+  })
   await writeWhole(keptNoteFile(profileDir, folder), note)
 }
 
@@ -392,16 +401,31 @@ export async function restorePluginData(profileDir: string, folder: string, src:
   for (const kind of BACKED_UP) {
     const file = backedUpFile(profileDir, folder, kind)
     await ordered(profileDir, folder, kind, async () => {
-      if (kind === 'storage') stores.delete(file)
-      if (!files.includes(kind)) return fs.rm(file, { force: true })
-      await fs.mkdir(path.dirname(file), { recursive: true })
-      const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-      await fs.copyFile(path.join(src, `${kind}.json`), tmp)
       try {
-        await moveRetrying(tmp, file)
-      } catch (e) {
-        await fs.rm(tmp, { force: true })
-        throw e
+        if (!files.includes(kind)) return await fs.rm(file, { force: true })
+        // A restore never lets a panel secret go to more origins than it may go to now: each secret keeps the origins both
+        // the backup and today name, and one today does not bind is left unbound
+        if (kind === 'panel') {
+          const then = (await readKind(path.join(src, 'panel.json'), 'secrets')) ?? {}
+          const now = await readPanelBindings(profileDir, folder)
+          const narrowed: PanelBindings = {}
+          for (const [name, b] of Object.entries(then)) {
+            const origins = isObject(b) && Array.isArray(b.origins) ? b.origins.filter((o): o is string => typeof o === 'string' && (now[name]?.origins ?? []).includes(o)) : []
+            if (origins.length > 0) narrowed[name] = { origins }
+          }
+          return await writeWhole(file, { version: VERSION, secrets: narrowed })
+        }
+        await fs.mkdir(path.dirname(file), { recursive: true })
+        const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+        await fs.copyFile(path.join(src, `${kind}.json`), tmp)
+        try {
+          await moveRetrying(tmp, file)
+        } catch (e) {
+          await fs.rm(tmp, { force: true })
+          throw e
+        }
+      } finally {
+        if (kind === 'storage') forgetCopies.get(file)?.()
       }
     })
   }
@@ -415,7 +439,10 @@ export async function forgetPluginData(profileDir: string, folder: string): Prom
   await fs.rm(settingsFile(profileDir, folder), { force: true })
   await fs.rm(cursorFile(profileDir, folder), { force: true })
   await inOrder(bindings, () => fs.rm(bindings, { force: true }))
-  await inOrder(storage, () => fs.rm(storage, { force: true }))
+  await inOrder(storage, async () => {
+    await fs.rm(storage, { force: true })
+    forgetCopies.get(storage)?.()
+  })
   await fs.rm(secretsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 })
   // Its backups are its data too (PE-D part 2b)
   await fs.rm(backupsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 })

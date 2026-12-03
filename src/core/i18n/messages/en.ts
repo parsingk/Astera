@@ -748,6 +748,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.autoUpdate.waits.checkOff': 'Updates by itself only while the catalog is checked automatically.',
   'settings.plugins.autoUpdate.waits.rolledBack': '{version} failed its check before, so it is not installed by itself.',
   'settings.plugins.autoUpdate.waits.failed': 'Could not update to {version} by itself: {detail}',
+  'settings.plugins.autoUpdate.unreadable': 'the installed copy cannot be read',
   'settings.plugins.autoUpdate.skipped': '{version} skipped',
   'settings.plugins.autoUpdated': 'Updated by itself from {from} to {to}',
   'settings.plugins.catalog.goBack': 'Go back',
