@@ -6,8 +6,14 @@ import path from 'node:path'
 import { AUDIT_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
 import { grantOf, replacesShown, type PluginCall } from './plugins'
 
-/** `plugins catalog-configure`'s flags as the Host takes them: `--url` with `--key id=publicKey[,id=publicKey]`, or `--clear`. */
+/** `plugins catalog-configure`'s flags as the Host takes them: `--url` with `--key id=publicKey[,id=publicKey]`, or
+ *  `--clear`, or `--auto-check on|off` alone (PE-D part 2a). */
 export function catalogConfigureArgs(args: Record<string, unknown>): { args: Record<string, unknown> } | { error: string } {
+  if (args.autoCheck !== undefined) {
+    if (args.url !== undefined || args.key !== undefined || args.clear !== undefined) return { error: 'plugins catalog-configure takes --auto-check alone' }
+    if (args.autoCheck !== 'on' && args.autoCheck !== 'off') return { error: '--auto-check takes on or off' }
+    return { args: { autoCheck: args.autoCheck === 'on' } }
+  }
   if (args.clear === true) {
     if (args.url !== undefined || args.key !== undefined) return { error: 'plugins catalog-configure takes --clear alone, or --url with --key' }
     return { args: { clear: true } }

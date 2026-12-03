@@ -19,7 +19,7 @@ import { PackageRefused, extractPackage } from './tarball'
 import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeRegistry, type PluginRecord } from './registry'
 import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
-import { catalogFacts, type CatalogFacts } from './catalogWatch'
+import { CATALOG_CHECK_EVERY_MS, catalogFacts, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
 import { moveRetrying, type Rename } from './moves'
 import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
@@ -80,7 +80,7 @@ export interface PluginManager {
    *  installed from it is turned off when a fetched index names it. */
   catalog(a: { refresh?: unknown }): Promise<PluginsAnswer>
   /** Sets the catalog source (`url`, `keys`) or forgets it (`clear`). */
-  catalogConfigure(a: { url?: unknown; keys?: unknown; clear?: unknown }): Promise<PluginsAnswer>
+  catalogConfigure(a: { url?: unknown; keys?: unknown; clear?: unknown; autoCheck?: unknown }): Promise<PluginsAnswer>
   /** What installing `id` at `version` (the newest this Astera runs when absent) would install, from its artifact. */
   catalogInspect(a: { id?: unknown; version?: unknown }): Promise<PluginsAnswer>
   /** Installs that exact version, as `catalogInspect` showed it (`expect`), with `grant`. */
@@ -231,6 +231,9 @@ export function createPluginManager(d: {
   checkMs?: number
   /** The plugin audit log: a check's verdict and a rollback are recorded here (PE-D part 1). Absent: nothing is. */
   audit?: Pick<PluginAudit, 'record'>
+  /** The Host checks the catalog by itself once `startAll` has run, and every `everyMs` (PE-D part 2a); `timer` is for
+   *  tests (an unref'd interval otherwise). Absent: only the start's check of the kept index, with no network. */
+  watchCatalog?: { everyMs?: number; timer?: (tick: () => void, ms: number) => () => void }
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
@@ -1536,6 +1539,36 @@ export function createPluginManager(d: {
     return catalogFacts(r, await catalogStore.current(), host.version).revoked ?? null
   }
 
+  // The Host's own check of the catalog (PE-D part 2a, spec §4.3 and §5.2). Off when the person turned it off, and with no
+  // plugin installed: then a check protects nothing, and Astera contacts nobody. A check that cannot read the catalog
+  // changes nothing installed; its problem stays for the catalog's answer until a check reads it again.
+  let watching = false
+  let checkProblem: string | null = null
+  async function checkCatalog(): Promise<void> {
+    if (!(await readAutoCheck(root))) return
+    if ((await readRegistry(root).catch(() => [] as PluginRecord[])).length === 0) return
+    const fetched = await catalogStore.refresh()
+    checkProblem = fetched.ok ? null : fetched.problem
+    if (!fetched.ok) d.log?.(`plugins: the catalog could not be checked: ${fetched.problem}`)
+    await serial(() => catalogRead(fetched))
+  }
+  const checkSoon = (): void =>
+    void checkCatalog().catch((e: unknown) => d.log?.(`plugins: the catalog could not be checked: ${e instanceof Error ? e.message : String(e)}`))
+  /** Arms the timer once, and checks now. */
+  function watchCatalog(): void {
+    if (!d.watchCatalog || watching) return
+    watching = true
+    const timer =
+      d.watchCatalog.timer ??
+      ((tick: () => void, ms: number): (() => void) => {
+        const h = setInterval(tick, ms)
+        h.unref?.()
+        return () => clearInterval(h)
+      })
+    timer(checkSoon, d.watchCatalog.everyMs ?? CATALOG_CHECK_EVERY_MS)
+    checkSoon()
+  }
+
   /** Turns off each enabled install from the catalog `c` belongs to whose version `c` revokes (spec §4.3): it is
    *  stopped, kept with its data, and recorded. A refresh does it from the fetched index, the Host's start from the one
    *  it kept (PE-D part 2a). In the queue. */
@@ -1570,7 +1603,8 @@ export function createPluginManager(d: {
         ...(rec && latest && newPermissions.length > 0 ? { newPermissions } : {})
       }
     })
-    const problem = fetched && !fetched.ok ? fetched.problem : c.problem
+    // A refresh asked for answers its own outcome; a plain read also says what the Host's last check could not read
+    const problem = fetched ? (fetched.ok ? c.problem : fetched.problem) : (checkProblem ?? c.problem)
     return {
       status: 200,
       body: {
@@ -1586,12 +1620,23 @@ export function createPluginManager(d: {
         plugins,
         // Entries and versions only a newer Astera can use (PE-C): listed, never offered
         unavailable: c.catalog?.unavailable ?? [],
-        ...(disabled.length > 0 ? { disabled } : {})
+        ...(disabled.length > 0 ? { disabled } : {}),
+        // PE-D part 2a: whether the Host checks the catalog by itself
+        autoCheck: await readAutoCheck(root)
       }
     }
   }
 
-  async function catalogConfigure(a: { url?: unknown; keys?: unknown; clear?: unknown }): Promise<PluginsAnswer> {
+  async function catalogConfigure(a: { url?: unknown; keys?: unknown; clear?: unknown; autoCheck?: unknown }): Promise<PluginsAnswer> {
+    // PE-D part 2a: the Host's automatic check, on or off, alone; turned on, it checks at once
+    if (a.autoCheck !== undefined) {
+      if (typeof a.autoCheck !== 'boolean') throw new Refused(400, 'autoCheck must be true or false')
+      if (a.url !== undefined || a.keys !== undefined || a.clear !== undefined) throw new Refused(400, 'plugins-catalog-configure takes autoCheck alone')
+      const was = await readAutoCheck(root)
+      await writeAutoCheck(root, a.autoCheck)
+      if (a.autoCheck && !was && d.watchCatalog) checkSoon()
+      return { status: 200, body: { configured: true, autoCheck: a.autoCheck, changed: was !== a.autoCheck } }
+    }
     if (a.clear === true) {
       // Back to the official catalog, whose floor clearing never drops (PE-C)
       const { changed } = await catalogStore.clearSource()
@@ -1799,6 +1844,8 @@ export function createPluginManager(d: {
       }).then((a) => {
         // Nobody asked, so nobody would hear the refusal: the Host's log says why nothing runs (2b final review M5).
         if (a.status !== 200) d.log?.(`plugins: no plugin was started: ${(a.body as { error?: string }).error ?? a.status}`)
+        // PE-D part 2a: then the catalog is checked, never before the plugins have started
+        watchCatalog()
       }),
     records: () => readRegistry(root)
   }

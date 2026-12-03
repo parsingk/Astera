@@ -118,7 +118,12 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
         plugin: '*',
         event: 'configured',
         by,
-        detail: body.official === true ? 'catalog set back to the official one' : `catalog set: ${str(body.url) ?? '?'}, keys ${list(body.keys).join(', ')}`
+        detail:
+          typeof body.autoCheck === 'boolean'
+            ? `automatic catalog check ${body.autoCheck ? 'on' : 'off'}`
+            : body.official === true
+              ? 'catalog set back to the official one'
+              : `catalog set: ${str(body.url) ?? '?'}, keys ${list(body.keys).join(', ')}`
       }
     case 'plugins-safe-mode':
       return { plugin: '*', event: body.safeMode === true ? 'disabled' : 'enabled', by, detail: body.safeMode === true ? 'Safe Mode on' : 'Safe Mode off' }
@@ -237,7 +242,9 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
       answer = await manager.catalogConfigure({
         ...(args.url !== undefined ? { url: args.url } : {}),
         ...(args.keys !== undefined ? { keys: args.keys } : {}),
-        ...(args.clear !== undefined ? { clear: args.clear } : {})
+        ...(args.clear !== undefined ? { clear: args.clear } : {}),
+        // PE-D part 2a: the Host's automatic check
+        ...(args.autoCheck !== undefined ? { autoCheck: args.autoCheck } : {})
       })
       break
     case 'plugins-catalog-install':

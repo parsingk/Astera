@@ -92,7 +92,7 @@ afterEach(async () => {
 describe('the plugin catalog in the manager', () => {
   // PE-C: the official catalog is the source when none is set
   it('uses the official catalog until one is set, then lists that one’s plugins with the newest version this Astera runs', async () => {
-    expect(body(await manager.catalog({}))).toEqual({ configured: true, official: true, url: OFFICIAL().url, expired: false, plugins: [], unavailable: [] })
+    expect(body(await manager.catalog({}))).toEqual({ configured: true, official: true, url: OFFICIAL().url, expired: false, plugins: [], unavailable: [], autoCheck: true })
     const p = await pack('0.1.0')
     await publish(1, [versionEntry('0.1.0', p)])
     await configure()
@@ -521,6 +521,98 @@ describe('the catalog that is set', () => {
     const newest = await rowOf(manager)
     expect(newest).toMatchObject({ revoked: 'broken' })
     expect(newest?.replacement).toBeUndefined()
+  })
+
+  // PE-D part 2a: the Host's own check, at start and on each tick, and its switch
+  describe('the catalog watch', () => {
+    const watching = (o: { fetch?: typeof fetch } = {}) => {
+      const ticks: (() => void)[] = []
+      const logs: string[] = []
+      const audits: Audited[] = []
+      const m = createPluginManager({
+        profileDir: profile,
+        hostVersion: '1.5.5',
+        now: () => clock,
+        officialCatalog: OFFICIAL(),
+        audit: { record: (e) => void audits.push(e) },
+        log: (l) => void logs.push(l),
+        watchCatalog: { timer: (tick) => (ticks.push(tick), () => {}) },
+        ...(o.fetch ? { fetch: o.fetch } : {})
+      })
+      return { m, tick: () => ticks.forEach((t) => t()), ticks, logs, audits }
+    }
+    /** One plugin installed from the local registry, its index at sequence 1. */
+    const installed = async (): Promise<Pkg> => {
+      const p = await pack('0.1.0')
+      await publish(1, [versionEntry('0.1.0', p)])
+      await configure()
+      await manager.catalog({ refresh: true })
+      await installFromCatalog('0.1.0')
+      return p
+    }
+
+    it('checks at start and on each tick, and turns off a version revoked meanwhile', async () => {
+      const p = await installed()
+      const { m, tick, ticks, audits } = watching()
+      await m.startAll()
+      expect(ticks).toHaveLength(1)
+      await publish(2, [versionEntry('0.1.0', p)], REVOKED)
+      tick()
+      await vi.waitFor(async () => expect((await recordOf())?.enabled).toBe(false))
+      expect(audits).toContainEqual(expect.objectContaining(turnedOff))
+    })
+
+    it('contacts nobody with no plugin installed', async () => {
+      let fetched = 0
+      const counting = (async () => {
+        fetched++
+        return new Response('no', { status: 404 })
+      }) as unknown as typeof fetch
+      const { m, tick } = watching({ fetch: counting })
+      expect((await m.catalogConfigure({ url: 'https://catalog.invalid/index.json', keys: [{ id: 'main', publicKey: key.publicKey }] })).status).toBe(200)
+      await m.startAll()
+      tick()
+      tick()
+      await new Promise((r) => setTimeout(r, 50))
+      expect(fetched).toBe(0)
+    })
+
+    it('does nothing when the check is off, and checks at once when it is turned on', async () => {
+      const p = await installed()
+      const { m, tick } = watching()
+      expect(body(await m.catalogConfigure({ autoCheck: false }))).toEqual({ configured: true, autoCheck: false, changed: true })
+      await m.startAll()
+      await publish(2, [versionEntry('0.1.0', p)], REVOKED)
+      tick()
+      await new Promise((r) => setTimeout(r, 100))
+      expect((await recordOf())?.enabled).toBe(true)
+      expect(body(await m.catalogConfigure({ autoCheck: true }))).toEqual({ configured: true, autoCheck: true, changed: true })
+      await vi.waitFor(async () => expect((await recordOf())?.enabled).toBe(false))
+    })
+
+    // Review Focus 1
+    it('a check that cannot read the catalog changes nothing, keeps the problem and logs one line', async () => {
+      await installed()
+      const { m, tick, logs } = watching()
+      await m.startAll()
+      // The start's own check reads the catalog as it is, and finishes first
+      await new Promise((r) => setTimeout(r, 100))
+      logs.length = 0
+      await fs.rm(path.join(registry, 'index.json'))
+      tick()
+      await vi.waitFor(() => expect(logs.filter((l) => l.startsWith('plugins: the catalog could not be checked'))).toHaveLength(1))
+      expect((await recordOf())?.enabled).toBe(true)
+      expect(body(await m.catalog({}))).toMatchObject({ problem: 'the index is not a file' })
+    })
+
+    it('the catalog answer says whether the check is on', async () => {
+      const { m } = watching()
+      expect(body(await m.catalog({})).autoCheck).toBe(true)
+      await m.catalogConfigure({ autoCheck: false })
+      expect(body(await m.catalog({})).autoCheck).toBe(false)
+      expect((await m.catalogConfigure({ autoCheck: 'yes' })).status).toBe(400)
+      expect((await m.catalogConfigure({ autoCheck: true, url: 'https://x.invalid/index.json' })).status).toBe(400)
+    })
   })
 
   it('a folder install of a version the catalog revokes gets the warning and keeps running', async () => {

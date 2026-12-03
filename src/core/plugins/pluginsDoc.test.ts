@@ -21,6 +21,7 @@ import { LOG_CHARS_PER_SECOND, LOG_LINES_PER_SECOND, PLUGIN_TIMINGS, REDACT_MIN,
 import { SECRET_NAME_MAX, SECRET_VALUE_MAX } from '../../host/plugins/pluginData'
 import { PLUGIN_SERVED_CAPABILITIES } from '../../host/plugins/manager'
 import { PLUGIN_FILE_HOSTS } from '../../host/plugins/fetchBytes'
+import { CATALOG_CHECK_EVERY_MS } from '../../host/plugins/catalogWatch'
 import { DELIVERY_GIVE_UP_MS, DELIVERY_LOG_EVERY, DELIVERY_RETRY_MS, DELIVERY_TIMEOUT_MS } from '../../host/plugins/deliverer'
 import { EVENT_RETAIN_EVENTS } from '../../host/eventLog'
 import { NOTIFICATION_KINDS, NOTIFICATION_LEVEL, NOTIFICATION_MAX_AGE_MS, NOTIFICATION_TITLE_MAX, NOTIFICATION_VALUE_MAX } from './notifications'
@@ -586,6 +587,16 @@ describe('docs/plugins.md', () => {
   // 2f final review m1: the quick start's commands need the astera command
   it('says where the astera command comes from before the quick start uses it', () => {
     expect(section(guide, '## Quick start')).toContain('](cli.md#install)')
+  })
+
+  // PE-D part 2a: the Host's own check of the catalog
+  it('says when the Host checks the catalog and how to turn it off', () => {
+    const hours = CATALOG_CHECK_EVERY_MS / 3_600_000
+    const catalog = prose(section(guide, '## Catalog'))
+    expect(catalog).toContain(`every ${hours} hours`)
+    expect(catalog).toContain('catalog-configure --auto-check off')
+    expect(catalog).toContain('a catalog that cannot be read turns nothing off')
+    expect(prose(read('docs/plugin-registry.md'))).toContain(`within ${hours} hours`)
   })
 
   // PE-D part 2a: the redirect allowlist

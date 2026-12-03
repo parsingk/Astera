@@ -319,7 +319,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [
       { name: 'url', value: '<index>', about: 'the index: an https address, or the absolute path of an index.json' },
       { name: 'key', value: '<id=publicKey>', about: 'the keys the index may be signed with, comma separated' },
-      { name: 'clear', about: 'forget your catalog and its copy of the index, and go back to the official catalog' }
+      { name: 'clear', about: 'forget your catalog and its copy of the index, and go back to the official catalog' },
+      { name: 'auto-check', value: '<on|off>', about: 'whether the Host checks the catalog by itself, at start and every 6 hours while a plugin is installed (alone)' }
     ]
   },
   'plugins-catalog-install': {

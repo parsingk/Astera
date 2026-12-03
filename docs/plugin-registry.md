@@ -203,7 +203,8 @@ new key's indexes continue from the same `sequence`.
   raises `rootEpoch`, which also undoes a key-list `version` the thief pushed up. Until people update, the thief could
   sign a key list; that is why root keys stay offline, and why two are compiled in.
 - **A bad package published:** add it to `revoked` with a reason and run the signing workflow. Astera turns installed
-  copies off on its next refresh and never offers it again.
+  copies off on its next check and never offers it again: a Host checks at its start and every 6 hours while a plugin is
+  installed, so a revocation reaches running installs within 6 hours, unless the person turned the automatic check off.
 - **The key of a catalog you run stolen:** sign an index with your next key that revokes what the stolen key published,
   and tell people to set the catalog again with only the new key (`--clear`, then `catalog-configure`), which also
   starts their floor over.

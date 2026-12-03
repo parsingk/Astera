@@ -37,6 +37,13 @@ describe('catalogConfigureArgs', () => {
     expect(catalogConfigureArgs({ url: 'https://x.invalid/index.json', clear: true })).toEqual({ error: 'plugins catalog-configure takes --clear alone, or --url with --key' })
     expect(catalogConfigureArgs({})).toEqual({ error: 'plugins catalog-configure needs --url <index> and --key <id=publicKey>, or --clear' })
   })
+  // PE-D part 2a: the Host's automatic check, on or off, alone
+  it('reads --auto-check on or off, alone', () => {
+    expect(catalogConfigureArgs({ autoCheck: 'off' })).toEqual({ args: { autoCheck: false } })
+    expect(catalogConfigureArgs({ autoCheck: 'on' })).toEqual({ args: { autoCheck: true } })
+    expect(catalogConfigureArgs({ autoCheck: 'off', url: 'https://x.invalid/index.json' })).toEqual({ error: 'plugins catalog-configure takes --auto-check alone' })
+    expect(catalogConfigureArgs({ autoCheck: 'maybe' })).toEqual({ error: '--auto-check takes on or off' })
+  })
 })
 
 describe('catalogInstall', () => {

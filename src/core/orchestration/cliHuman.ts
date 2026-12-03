@@ -1013,11 +1013,14 @@ export function humanFor(
         head,
         ...(data.expired === true ? ['the index expired: it installs nothing until it is refreshed'] : []),
         ...(typeof data.problem === 'string' ? [`the last refresh failed: ${data.problem}`] : []),
+        // PE-D part 2a: the Host's automatic check turned off
+        ...(data.autoCheck === false ? ['revocations are not checked automatically; refresh the catalog to check'] : []),
         ...(unavailable > 0 ? [`${unavailable} ${unavailable === 1 ? 'entry needs' : 'entries need'} a newer Astera`] : []),
         ...(rows.length > 0 ? [columns(rows)] : ['the index lists no plugin'])
       ].join('\n')
     }
     case 'plugins-catalog-configure':
+      if (typeof data.autoCheck === 'boolean') return `automatic catalog check ${data.autoCheck ? 'on' : 'off'}`
       return data.official === true
         ? `using the official catalog: ${str(data.url)}`
         : `catalog set: ${str(data.url)}, checked with keys ${(Array.isArray(data.keys) ? data.keys : []).map(str).join(', ')}`

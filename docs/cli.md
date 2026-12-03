@@ -712,6 +712,11 @@ no longer runs, or one the catalog revoked, is not restored, and an install `plu
 change to a plugin runs at a time: an install of a plugin while another is running or waiting is refused with exit 6,
 naming that change's operation id.
 
+The Host checks the plugin catalog by itself: at its start from the index it kept (no network), then every 6 hours
+while a plugin is installed, turning off what the catalog that is set revokes ([the plugin guide](plugins.md#catalog)
+says what else it does and never does). `plugins catalog-configure --auto-check off` stops the network checks and
+`--auto-check on` checks at once; `plugins catalog` says when revocations are not checked automatically.
+
 A link inside
 the folder that leads outside it stops the install; bundle the plugin or replace the link with a copy. A copy holds
 plain files and folders, so dependencies installed with pnpm's isolated layout (`node_modules/.pnpm`) or npm's linked
@@ -851,7 +856,7 @@ astera plugins dev --path <folder> [--yes] [--grant <list>]
 astera plugins test --path <folder> [--set <key=value>] [--fixtures <file>]
 astera plugins guide [--api]
 astera plugins catalog [--refresh]
-astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear]
+astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear] [--auto-check <on|off>]
 astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>]
 astera plugins safe-mode [--on] [--off]
 astera plugins publish --path <folder> --artifact-url <url> --publisher <name> [--category <category>] [--out <file>] [--registry <folder>] [--out-dir <folder>] [--publisher-name <name>] [--dry-run]

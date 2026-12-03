@@ -1370,6 +1370,16 @@ describe('humanFor and the catalog', () => {
     expect(out).toContain('the last refresh failed: the index is not a file')
   })
 
+  // PE-D part 2a: the Host's automatic check
+  it('says when revocations are not checked automatically, and what configure turned', () => {
+    expect(humanFor('plugins-catalog', { configured: true, url: 'u', plugins: [], autoCheck: false })).toContain(
+      'revocations are not checked automatically; refresh the catalog to check'
+    )
+    expect(humanFor('plugins-catalog', { configured: true, url: 'u', plugins: [], autoCheck: true })).not.toContain('not checked automatically')
+    expect(humanFor('plugins-catalog-configure', { configured: true, autoCheck: false, changed: true })).toBe('automatic catalog check off')
+    expect(humanFor('plugins-catalog-configure', { configured: true, autoCheck: true, changed: true })).toBe('automatic catalog check on')
+  })
+
   it('plugins safe-mode says what it is now', () => {
     expect(humanFor('plugins-safe-mode', { safeMode: true, changed: true })).toBe('Safe Mode is on: no plugin runs')
     expect(humanFor('plugins-safe-mode', { safeMode: false, changed: false })).toBe('Safe Mode is off: enabled plugins run')
