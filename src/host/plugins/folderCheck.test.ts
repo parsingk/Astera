@@ -21,6 +21,7 @@ afterEach(async () => {
 const uiPlugin = (over: Record<string, unknown> = {}) => ({
   name: 'hello',
   version: '0.1.0',
+  license: 'MIT',
   astera: {
     apiVersion: '2',
     ui: 'ui/index.html',
@@ -30,7 +31,7 @@ const uiPlugin = (over: Record<string, unknown> = {}) => ({
   ...over
 })
 /** A plugin folder from a package.json and its files. */
-async function folder(pkg: unknown, files: Record<string, string> = { 'ui/index.html': '<!doctype html>' }): Promise<string> {
+async function folder(pkg: unknown, files: Record<string, string> = { 'ui/index.html': '<!doctype html>', LICENSE: 'MIT License' }): Promise<string> {
   const f = path.join(dir, 'plugin')
   await fs.mkdir(f, { recursive: true })
   if (pkg !== undefined) await fs.writeFile(path.join(f, 'package.json'), typeof pkg === 'string' ? pkg : JSON.stringify(pkg))
@@ -46,6 +47,9 @@ describe('checkPluginFolder', () => {
   it('passes the samples: a restricted UI plugin and a trusted one', async () => {
     const ui = await checkPluginFolder(path.join(examples, 'hello-panel'), host)
     expect(ui).toMatchObject({ plugin: { id: 'astera-hello-panel', name: 'astera-hello-panel', version: '0.1.0', trust: 'restricted-ui' }, problems: [] })
+    // A sample is what an author copies: it raises no warning either (PE-B part 3)
+    for (const sample of await fs.readdir(examples, { withFileTypes: true }))
+      if (sample.isDirectory()) expect((await checkPluginFolder(path.join(examples, sample.name), host)).warnings, sample.name).toEqual([])
     const trusted = await checkPluginFolder(path.join(examples, 'debug-leftovers'), host)
     expect(trusted).toMatchObject({ plugin: { id: 'astera-debug-leftovers', trust: 'trusted' }, problems: [] })
     // Phase 2 remaining: a themes-only plugin is declarative
@@ -112,6 +116,58 @@ describe('checkPluginFolder', () => {
     await fs.rm(path.join(dir, 'plugin'), { recursive: true })
     const trusted = { name: 'runner', version: '0.1.0', astera: { apiVersion: '1', entry: 'index.mjs', capabilities: ['event'], permissions: ['events.subscribe'] } }
     expect(codes(await checkPluginFolder(await folder(trusted, {}), host))).toEqual(['ENTRY_MISSING'])
+  })
+
+  // PE-B part 3 (spec validate): license and reserved names are warnings, never problems, since an install takes them
+  describe('license and reserved names', () => {
+    const warned = async (pkg: Record<string, unknown>, files?: Record<string, string>) => {
+      const r = await checkPluginFolder(await folder(uiPlugin(pkg), files), host)
+      expect(r.problems).toEqual([])
+      return r.warnings
+    }
+    const fresh = async (): Promise<void> => fs.rm(path.join(dir, 'plugin'), { recursive: true, force: true })
+
+    it('warns LICENSE_MISSING for a package.json without license, saying the official registry needs one', async () => {
+      const w = await warned({ license: undefined })
+      expect(w).toEqual([{ code: 'LICENSE_MISSING', field: 'license', message: expect.stringMatching(/official registry/) }])
+    })
+
+    it('warns LICENSE_UNKNOWN for an id it does not know, and not for known ids, expressions and the npm forms', async () => {
+      expect(await warned({ license: 'Banana-1.0' })).toEqual([{ code: 'LICENSE_UNKNOWN', field: 'license', message: expect.stringContaining('Banana-1.0') }])
+      for (const license of ['MIT', 'Apache-2.0', '(MIT OR Apache-2.0)', 'MIT AND BSD-3-Clause', 'GPL-2.0-only WITH Classpath-exception-2.0', 'LicenseRef-Acme', 'SEE LICENSE IN LICENSE.txt', 'UNLICENSED']) {
+        await fresh()
+        expect(await warned({ license }), license).toEqual([])
+      }
+    })
+
+    it('warns LICENSE_FILE_MISSING when no LICENSE or LICENCE file is at the top, and not when it is UNLICENSED', async () => {
+      expect(await warned({}, { 'ui/index.html': '<!doctype html>' })).toEqual([{ code: 'LICENSE_FILE_MISSING', message: expect.stringMatching(/LICENSE/) }])
+      for (const name of ['LICENSE.md', 'licence']) {
+        await fresh()
+        expect(await warned({}, { 'ui/index.html': '<!doctype html>', [name]: 'text' }), name).toEqual([])
+      }
+      await fresh()
+      expect(await warned({ license: 'UNLICENSED' }, { 'ui/index.html': '<!doctype html>' })).toEqual([])
+      // A folder named LICENSE is not the license text
+      await fresh()
+      expect((await warned({}, { 'ui/index.html': '<!doctype html>', 'LICENSE/x.txt': 'text' })).map((x) => x.code)).toEqual(['LICENSE_FILE_MISSING'])
+    })
+
+    it('warns NAME_RESERVED for @astera-app/x and astera.x, and not for astera-x, @acme/astera.x or x', async () => {
+      for (const name of ['@astera-app/x', 'astera.x']) {
+        await fresh()
+        expect(await warned({ name }), name).toEqual([{ code: 'NAME_RESERVED', field: 'name', message: expect.stringMatching(/Astera's own plugins/) }])
+      }
+      for (const name of ['astera-x', '@acme/astera.x', 'x']) {
+        await fresh()
+        expect(await warned({ name }), name).toEqual([])
+      }
+    })
+
+    it('puts its warnings after INCOMPATIBLE', async () => {
+      const w = await warned({ license: undefined, engines: { astera: '>=9.0.0' } })
+      expect(w.map((x) => x.code)).toEqual(['INCOMPATIBLE', 'LICENSE_MISSING'])
+    })
   })
 
   it('keeps the copy it checked when asked, and removes it otherwise', async () => {

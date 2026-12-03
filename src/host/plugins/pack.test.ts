@@ -46,14 +46,14 @@ describe('packFolder', () => {
     await fs.writeFile(path.join(dir, 'p.tgz'), packed.tgz)
     await extractPackage(path.join(dir, 'p.tgz'), path.join(dir, 'out'))
     expect(await filesOf(path.join(dir, 'out'))).toEqual(await filesOf(copy))
-    expect(packed.files).toEqual(['README.md', 'package.json', 'ui/index.html', 'ui/panel.css', 'ui/panel.js'])
+    expect(packed.files).toEqual(['LICENSE', 'README.md', 'package.json', 'ui/index.html', 'ui/panel.css', 'ui/panel.js'])
   })
 
   // Phase 2 remaining: a themes-only plugin packs as its manifest and README
   it('packs a themes-only plugin as its manifest and README', async () => {
     const copy = path.join(dir, 'dusk')
     await copyPluginFolder(path.join(examples, 'dusk-theme'), copy)
-    expect((await packFolder(copy)).files).toEqual(['README.md', 'package.json'])
+    expect((await packFolder(copy)).files).toEqual(['LICENSE', 'README.md', 'package.json'])
   })
 
   it('gives the same bytes twice, and after only file times changed', async () => {

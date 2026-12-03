@@ -8,6 +8,7 @@
 // an install still takes and says, is a warning.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { licenseProblem, reservedName } from '../../core/plugins/licenseIds'
 import { incompatibility, parseManifest, type PluginManifest } from '../../core/plugins/manifest'
 import { PluginCopyRefused, checkPluginTree, copyPluginFolder, layoutProblem } from './copyFolder'
 import { readPackage } from './packageFile'
@@ -25,6 +26,12 @@ export type FolderProblemCode =
   | 'PACKAGE_REFUSED'
   /** `plugins pack` only: a dependency the package would not carry, which `install --file` would not fetch. */
   | 'DEPENDENCIES_NOT_PACKED'
+  /** Warnings only (PE-B part 3): no license named, one core/plugins/licenseIds.ts does not know, no LICENSE file at the
+   *  top, a name the official registry keeps for Astera's own plugins. An install takes each of them. */
+  | 'LICENSE_MISSING'
+  | 'LICENSE_UNKNOWN'
+  | 'LICENSE_FILE_MISSING'
+  | 'NAME_RESERVED'
 
 export interface FolderProblem {
   code: FolderProblemCode
@@ -37,7 +44,8 @@ export interface FolderCheck {
   /** The plugin the folder holds, once its manifest reads. */
   plugin?: { id: string; name: string; version: string; trust: PluginManifest['trust'] }
   problems: FolderProblem[]
-  /** What an install takes but this Astera would not run: INCOMPATIBLE. */
+  /** What an install takes but is worth saying: INCOMPATIBLE (this Astera would not run it), then the license and
+   *  reserved name warnings. */
   warnings: FolderProblem[]
   /** Where the checked copy was kept (opts.keepCopy), when it was made and kept. */
   copy?: string
@@ -74,7 +82,7 @@ export async function checkPluginFolder(
   const plugin = { id: m.id, name: m.name, version: m.version, trust: m.trust }
   const problems: FolderProblem[] = []
   const incompatible = incompatibility(m, host)
-  const warnings = incompatible !== null ? [problemOf('INCOMPATIBLE', incompatible)] : []
+  const warnings = [...(incompatible !== null ? [problemOf('INCOMPATIBLE', incompatible)] : []), ...(await namingWarnings(folder, pkg.pkg, m.name))]
 
   const layout = await layoutProblem(folder)
   if (layout !== null) return { plugin, problems: [problemOf('LAYOUT_REFUSED', layout)], warnings }
@@ -96,4 +104,30 @@ export async function checkPluginFolder(
     if (m.ui !== undefined && !(await isFile(m.ui))) problems.push(problemOf('UI_MISSING', `the ui ${m.ui} is not a file in the plugin`))
   }
   return { plugin, problems, warnings, ...(opts.keepCopy !== undefined && walked ? { copy: opts.keepCopy } : {}) }
+}
+
+/** A LICENSE or LICENCE file at the folder's top, with any extension (what pack always carries). */
+const LICENSE_FILE = /^licen[cs]e(?:\..*)?$/i
+
+/** The license and name warnings (PE-B part 3, spec validate), in that order. */
+async function namingWarnings(folder: string, pkg: unknown, name: string): Promise<FolderProblem[]> {
+  const license = typeof pkg === 'object' && pkg !== null ? (pkg as Record<string, unknown>).license : undefined
+  const out: FolderProblem[] = []
+  const problem = licenseProblem(license)
+  if (problem === 'missing')
+    out.push({ code: 'LICENSE_MISSING', field: 'license', message: 'package.json names no license; the official registry lists only a plugin that names one, such as Apache-2.0 or MIT' })
+  if (problem === 'unknown')
+    out.push({
+      code: 'LICENSE_UNKNOWN',
+      field: 'license',
+      message: `the license ${JSON.stringify(license)} is not an SPDX id Astera knows; name one such as MIT or Apache-2.0, an expression of them, LicenseRef-<name>, UNLICENSED or SEE LICENSE IN <file>`
+    })
+  if (license !== 'UNLICENSED') {
+    const top = await fs.readdir(folder, { withFileTypes: true }).catch(() => [])
+    if (!top.some((e) => e.isFile() && LICENSE_FILE.test(e.name)))
+      out.push({ code: 'LICENSE_FILE_MISSING', message: 'there is no LICENSE file at the top of the folder, so a package of it carries no license text' })
+  }
+  if (reservedName(name))
+    out.push({ code: 'NAME_RESERVED', field: 'name', message: `${name} is a name the official registry keeps for Astera's own plugins: the @astera-app/ scope and the astera. prefix` })
+  return out
 }

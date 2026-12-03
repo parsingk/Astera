@@ -649,8 +649,9 @@ nothing in Astera, so they work without the app and inside an agent session.
 
 `validate` names each problem by a code (`MANIFEST_INVALID`, `ENTRY_MISSING`, `UI_MISSING`, `COPY_REFUSED`,
 `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), the manifest field it is about when there is one, and the sentence an install
-would give. A plugin this Astera would not run, which an install still takes, is a warning (`INCOMPATIBLE`), not a
-problem.
+would give. What an install still takes is a warning, not a problem: a plugin this Astera would not run
+(`INCOMPATIBLE`), no license named (`LICENSE_MISSING`), one Astera does not know (`LICENSE_UNKNOWN`), no LICENSE file at
+the top (`LICENSE_FILE_MISSING`), and a name the official registry keeps for Astera's own plugins (`NAME_RESERVED`).
 
 `init` writes a new folder from a template (`ui`, a panel; `host`, a plugin Astera runs; `check`, a completion check;
 `source`, a job source) and refuses a folder that already holds files. Its package.json names the license, Apache-2.0

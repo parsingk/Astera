@@ -770,9 +770,12 @@ LICENSE file holds the text; an MIT license names its copyright holder, from `--
 init writes nothing when it has neither. The plugin SDK this Astera ships beside is pinned as a devDependency: `npm
 install` gives an editor its types, and the plugin runs without it. `astera plugins validate --path <folder>` checks a folder the way an install would and
 names each problem by a code (`MANIFEST_INVALID` with the field it is about, `ENTRY_MISSING`, `UI_MISSING`,
-`COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), exit 1 when there is one; that this Astera would not run it is
-a warning (`INCOMPATIBLE`), since an install still takes it. Neither starts a Host
-or changes anything in Astera.
+`COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), exit 1 when there is one. What an install still takes is a
+warning: that this Astera would not run it (`INCOMPATIBLE`), that package.json names no license (`LICENSE_MISSING`; the
+official registry lists only a plugin that names one), one that is not an SPDX id Astera knows, an expression of them,
+`LicenseRef-<name>`, `UNLICENSED` or `SEE LICENSE IN <file>` (`LICENSE_UNKNOWN`), that no LICENSE file is at the top
+(`LICENSE_FILE_MISSING`, unless it is `UNLICENSED`), and a name under `@astera-app/` or starting with `astera.`, which the
+official registry keeps for Astera's own plugins (`NAME_RESERVED`). Neither starts a Host or changes anything in Astera.
 
 ```sh
 astera plugins init my-plugin --template host

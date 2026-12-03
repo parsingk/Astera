@@ -39,7 +39,7 @@ describe('astera plugins validate', () => {
     if (both.ok) throw new Error('expected a failure')
     // That this Astera would not run it is a warning beside the problems, not one of them (final review m2)
     expect(both.error.message).toMatch(/^bad would not install: UI_MISSING: the ui ui\/index\.html is not a file in the plugin$/)
-    expect(both.error.details).toMatchObject({ warnings: [{ code: 'INCOMPATIBLE' }] })
+    expect(both.error.details).toMatchObject({ warnings: [{ code: 'INCOMPATIBLE' }, { code: 'LICENSE_MISSING' }, { code: 'LICENSE_FILE_MISSING' }] })
   })
 
   it('needs --path, and says a folder that is not there is not one (exit 2)', async () => {
