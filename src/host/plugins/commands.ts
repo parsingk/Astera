@@ -254,6 +254,8 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
         version: args.version,
         grant: args.grant,
         expect: args.expect,
+        // PE-D part 2b: going back restores the data backed up from that version when asked
+        ...(args.data !== undefined ? { data: args.data } : {}),
         ...(a.requestId !== undefined ? { operationId: a.requestId } : {})
       })
       break
@@ -272,6 +274,8 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
         ...(args.expect !== undefined ? { expect: args.expect } : {}),
         // Only astera plugins dev sends it (PE-B part 3)
         ...(args.dev !== undefined ? { dev: args.dev } : {}),
+        // PE-D part 2b: going back restores the data backed up from that version when asked
+        ...(args.data !== undefined ? { data: args.data } : {}),
         // The request id names the change (PE-D part 1 final review minor 8)
         ...(a.requestId !== undefined ? { operationId: a.requestId } : {})
       })

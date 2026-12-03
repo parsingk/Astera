@@ -134,6 +134,18 @@ describe('the install transaction fields', () => {
     }
   })
 
+  // PE-D part 2b: the backup a going back took, and the version auto-update skips
+  it('reads and writes previous.data and autoUpdateSkip, and drops them malformed', async () => {
+    const previous = { version: '1.0.0', source: { kind: 'folder' as const, path: path.join(dir, 'old') }, granted: ['jobs.read' as const], installedAt: 2 }
+    const r = record({ previous: { ...previous, data: '1.1.0-5-abcdef' }, autoUpdateSkip: '1.2.0' })
+    await writeRegistry(dir, [r])
+    expect(await readRegistry(dir)).toEqual([r])
+    for (const bad of [{ autoUpdateSkip: 5 }, { autoUpdateSkip: 'soon' }, { previous: { ...previous, data: '../x' } }]) {
+      await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [{ ...record(), ...bad }] }))
+      expect((await readRegistry(dir))[0], JSON.stringify(bad)).toEqual(record())
+    }
+  })
+
   it('reads a record from before this part unchanged', async () => {
     await writeRegistry(dir, [record()])
     expect(await readRegistry(dir)).toEqual([record()])

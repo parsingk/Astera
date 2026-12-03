@@ -21,11 +21,11 @@ import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
 import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
 import { updateChange } from './updateChange'
-import { listBackups, pruneBackups, takeBackup } from './pluginBackups'
+import { listBackups, pruneBackups, readRestoreMarker, removeRestoreMarker, takeBackup, writeRestoreMarker, type PluginBackup } from './pluginBackups'
 import { moveRetrying, type Rename } from './moves'
 import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
-import { PluginSettingsUnreadable, forgetKeptNote, forgetPluginData, keepPluginDataForDev, keptPluginData, pluginSecrets, pluginStorage, readPanelBindings, readSettings, updatePanelBindings, writeSettings } from './pluginData'
+import { PluginSettingsUnreadable, forgetKeptNote, forgetPluginData, keepPluginDataForDev, keptPluginData, pluginSecrets, pluginStorage, readPanelBindings, readSettings, restorePluginData, updatePanelBindings, writeSettings } from './pluginData'
 import { isPrivateLiteral, originOf, type OriginAccess, type OriginGrant } from '../../core/plugins/broker'
 import { AUDIT_APP_FILE, AUDIT_FILE, readPluginAudit, type PluginAudit } from '../../core/plugins/pluginAudit'
 import { PluginBusy, createPluginLocks } from './locks'
@@ -44,7 +44,7 @@ export interface PluginManager {
   inspect(a: { path?: unknown; npm?: unknown; file?: unknown }): Promise<PluginsAnswer>
   /** From a folder (`path`) or an npm package (`npm`, plugins 2e); an npm install needs `expect`. `dev: true` marks an
    *  install `astera plugins dev` makes (PE-B part 3). */
-  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown }): Promise<PluginsAnswer>
+  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer>
   list(): Promise<PluginsAnswer>
   /** What `list` answers, read beside a change in progress rather than after it: a person picking a job source's item
    *  must not wait for an npm install (plugin Phase 4, 4a final review I4). It changes nothing, so it needs no turn. */
@@ -87,7 +87,7 @@ export interface PluginManager {
    *  `older` (PE-D part 2b, going back), the version is the one named, older than the installed one, or the newest older. */
   catalogInspect(a: { id?: unknown; version?: unknown; older?: unknown }): Promise<PluginsAnswer>
   /** Installs that exact version, as `catalogInspect` showed it (`expect`), with `grant`. */
-  catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown }): Promise<PluginsAnswer>
+  catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer>
   /** Phase 4 (spec M3): Safe Mode on stops every plugin and starts none until it is off; off starts the enabled ones. It
    *  is a file in the plugins folder, so a Host that starts with it on starts nothing, and the CLI can set it with no
    *  Host. */
@@ -341,6 +341,19 @@ export function createPluginManager(d: {
       const lost: string[] = []
       for (const r of now) if (r.previous && !(await isFolder(path.join(installed, previousFolder(r.folder))))) lost.push(r.id)
       if (lost.length > 0) await writeRegistry(root, now.map((r) => (lost.includes(r.id) ? (({ previous: _p, ...rest }) => rest)(r) : r))).catch(() => {})
+      // PE-D part 2b: a going back that stopped in its restore. Its record written, the restore stands; not written, today's
+      // data comes back from the backup the marker names
+      const backupRoots = await fs.readdir(path.join(root, 'backups')).catch(() => [] as string[])
+      for (const folder of backupRoots) {
+        const marker = await readRestoreMarker(d.profileDir, folder)
+        if (marker === null) continue
+        if (now.find((r) => r.folder === folder)?.version !== marker.to) {
+          const today = (await listBackups(d.profileDir, folder)).find((b) => b.name === marker.backup)
+          // One that cannot be restored now keeps its marker, for the next start to try again
+          if (today && !(await restorePluginData(d.profileDir, folder, today.dir, today.files).then(() => true, () => false))) continue
+        }
+        await removeRestoreMarker(d.profileDir, folder).catch(() => {})
+      }
     }
   }
 
@@ -457,6 +470,13 @@ export function createPluginManager(d: {
     const origins = (prev.origins ?? []).filter((g) => still.has(g.origin) || (g.by === 'install' && !declared.includes(g.origin)))
     // The failed copy stops first: Windows will not move a folder a process runs from
     await d.runtime?.stop(r.id)
+    // PE-D part 2b: a going back that restored data puts back the data it backed up, before anything moves, so a failure
+    // here leaves everything as it was; the whole change is undone, not its code alone
+    if (prev.data !== undefined) {
+      const backup = (await listBackups(d.profileDir, r.folder)).find((b) => b.name === prev.data)
+      if (backup) await restorePluginData(d.profileDir, r.folder, backup.dir, backup.files)
+      else d.log?.(`plugins: the data backed up before ${r.id} went back (${prev.data}) is gone, so it keeps the data it has`)
+    }
     const retired = (await isFolder(final)) ? retiredFor(r.folder) : null
     if (retired) await move(final, retired)
     try {
@@ -883,8 +903,9 @@ export function createPluginManager(d: {
     return { manifest: m, granted, origins }
   }
 
-  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown }): Promise<PluginsAnswer> {
+  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer> {
     const source = await sourceOf('plugins-install', a)
+    const o = placeOptions(a.data)
     const dev = a.dev === true
     const grant = a.grant
     if (!Array.isArray(grant) || !grant.every((g) => typeof g === 'string'))
@@ -908,7 +929,7 @@ export function createPluginManager(d: {
       // again, because the copy is what will run (design P6).
       const { manifest } = await installable(source.folder, source.folder, grant as string[], expected)
       return locks.run(manifest.id, 'change', op, () =>
-        place(source.folder, source.folder, grant as string[], expected, { kind: 'folder', path: source.folder }, op, dev, manifest.id)
+        place(source.folder, source.folder, grant as string[], expected, { kind: 'folder', path: source.folder }, op, dev, manifest.id, o)
       )
     }
     if (source.kind === 'file') {
@@ -921,7 +942,7 @@ export function createPluginManager(d: {
         if (got !== sha256) throw new Refused(409, `${source.file} changed after it was shown; run the install again`)
         const { manifest } = await installable(folder, source.file, grant as string[], expected)
         return locks.run(manifest.id, 'change', op, () =>
-          place(folder, source.file, grant as string[], expected, { kind: 'file', path: source.file, sha256: got }, op, dev, manifest.id)
+          place(folder, source.file, grant as string[], expected, { kind: 'file', path: source.file, sha256: got }, op, dev, manifest.id, o)
         )
       })
     }
@@ -947,9 +968,19 @@ export function createPluginManager(d: {
         } catch (e) {
           throw npmRefusal(e, source.spec)
         }
-        return place(folder, shownAs, grant as string[], expected, { kind: 'npm', spec: source.spec, version: got.version }, op, dev, expected.name)
+        return place(folder, shownAs, grant as string[], expected, { kind: 'npm', spec: source.spec, version: got.version }, op, dev, expected.name, o)
       })
     )
+  }
+
+  /** What an install asks of its commit besides the copy (PE-D part 2b): `data: 'restore'` puts back the data backed up
+   *  from the version it goes back to; `auto` marks an auto-update. */
+  type PlaceOptions = { data?: 'restore'; auto?: true }
+  /** An install's `data`: absent, or 'restore'. */
+  const placeOptions = (data: unknown): PlaceOptions => {
+    if (data === undefined) return {}
+    if (data !== 'restore') throw new Refused(400, 'data must be restore')
+    return { data }
   }
 
   /** Copies `src` into the profile, checks the copy, and puts it in place of any earlier copy of the plugin, which comes
@@ -965,7 +996,8 @@ export function createPluginManager(d: {
     dev: boolean,
     /** The id whose lock this change holds: a copy that names another (a folder renamed while it was copied) is refused,
      *  never installed under that lock (final review minor 12). */
-    lockedId: string
+    lockedId: string,
+    o: PlaceOptions = {}
   ): Promise<PluginsAnswer> {
     await fs.mkdir(installed, { recursive: true })
     const staging = path.join(installed, `.staging-${hex()}`)
@@ -979,7 +1011,7 @@ export function createPluginManager(d: {
       const checked = await installable(staging, shownAs, grant, expected)
       if (checked.manifest.id !== lockedId)
         throw new Refused(409, `${shownAs} changed while it was copied: it is ${checked.manifest.id} now, not ${lockedId}; run the install again`)
-      return await exclusive(() => commit(staging, checked, source, operationId, dev, (expected as { replaces?: unknown } | undefined)?.replaces))
+      return await exclusive(() => commit(staging, checked, source, operationId, dev, (expected as { replaces?: unknown } | undefined)?.replaces, o))
     } finally {
       await discard(staging)
     }
@@ -993,7 +1025,8 @@ export function createPluginManager(d: {
     operationId: string,
     dev: boolean,
     /** The installed source the approval showed (`expect.replaces`): needed when this install changes it. */
-    replaces: unknown
+    replaces: unknown,
+    o: PlaceOptions = {}
   ): Promise<PluginsAnswer> {
     {
       const { manifest: m, granted, origins } = checked
@@ -1005,6 +1038,15 @@ export function createPluginManager(d: {
       // approved, before anything stops or moves
       if (previous && sourceChanged(previous.source, source) && replaces !== sourceKey(previous.source))
         throw new Refused(409, `the plugin it would replace came from ${describeSource(previous.source)}; run the install again to see it`)
+      // PE-D part 2b: going back, and the backup from the version gone back to that it restores when asked; refused before
+      // anything stops when there is nothing to restore
+      const goingBack = previous !== undefined && compareVersions(m.version, previous.version) < 0
+      let chosen: PluginBackup | undefined
+      if (o.data === 'restore') {
+        if (!goingBack) throw new Refused(400, 'data: restore is only for going back to an older version')
+        chosen = (await listBackups(d.profileDir, folder)).find((b) => b.from === m.version)
+        if (!chosen) throw new Refused(409, `there is no backup from ${m.version} to restore; install again keeping the data`)
+      }
       // PE-D part 1: a copy with a host entry is checked once it starts. The earlier copy is kept as the previous version
       // when it is verified (asked before the stop below, which ends what the runtime knew of it), and a dev install keeps
       // none. An unverified earlier copy is discarded as before, and a verified previous version kept for it stays.
@@ -1057,9 +1099,10 @@ export function createPluginManager(d: {
       // PE-D part 2b (spec §5.2): a change of version backs up the plugin's data first, once it has stopped and before
       // anything moves. Not a reinstall of the same version, and not a dev install or the install taking over from one,
       // whose data is dev's. A backup that cannot be written refuses the change, the earlier copy running again.
+      let today: PluginBackup | undefined
       if (previous && previous.version !== m.version && !dev && previous.dev !== true) {
         try {
-          await takeBackup(d.profileDir, folder, m.id, previous.version, now())
+          today = await takeBackup(d.profileDir, folder, m.id, previous.version, now())
         } catch (e) {
           await startPrevious()
           throw new Refused(500, `the plugin's data could not be backed up before the change (${e instanceof Error ? e.message : String(e)}); nothing was changed`)
@@ -1081,6 +1124,35 @@ export function createPluginManager(d: {
       } catch (e) {
         await putBack(e, retired, final).finally(startPrevious)
       }
+      // PE-D part 2b: the restore, once the copies are in place and before the record says so, behind a marker naming
+      // today's backup (a Host stopped half way puts today's data back at its next start). If the restore or the record
+      // fails, today's data comes back before the earlier copy does.
+      const undoRestore = async (): Promise<void> => {
+        if (!chosen) return
+        await restorePluginData(d.profileDir, folder, today?.dir ?? '', today?.files ?? []).catch((e: unknown) =>
+          d.log?.(`plugins: the data of ${m.id} could not be put back after a failed going back: ${e instanceof Error ? e.message : String(e)}`)
+        )
+        await removeRestoreMarker(d.profileDir, folder).catch(() => {})
+      }
+      if (chosen) {
+        try {
+          if (today) await writeRestoreMarker(d.profileDir, folder, today.name, m.version)
+          await restorePluginData(d.profileDir, folder, chosen.dir, chosen.files)
+        } catch (e) {
+          await undoRestore()
+          await discard(final)
+          await putBack(e, retired, final).finally(startPrevious)
+        }
+      }
+      // Going back by hand skips the version left, for auto-update (the person's decision 4); a newer version ends the
+      // skip, and a reinstall of the same version keeps it
+      const skip = goingBack && previous
+        ? previous.autoUpdateSkip !== undefined && compareVersions(previous.autoUpdateSkip, previous.version) > 0
+          ? previous.autoUpdateSkip
+          : previous.version
+        : previous?.version === m.version
+          ? previous.autoUpdateSkip
+          : undefined
       const record: PluginRecord = {
         id: m.id,
         version: m.version,
@@ -1093,17 +1165,25 @@ export function createPluginManager(d: {
         ...originsField(installGrants(origins, previous?.origins ?? [], now())),
         ...(dev ? { dev: true as const } : {}),
         ...(checks ? { activation: { state: 'checking' as const, since: now(), operationId } } : {}),
-        ...(kept ? { previous: kept } : {})
+        // The backup of today's data rides with the copy kept, so a rollback of this going back restores it too
+        ...(kept ? { previous: chosen && keep && today ? { ...kept, data: today.name } : kept } : {}),
+        ...(skip !== undefined ? { autoUpdateSkip: skip } : {})
       }
       try {
         await writeRegistry(root, [...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
       } catch (e) {
+        await undoRestore()
         await discard(final)
         await putBack(e, retired, final).finally(startPrevious)
       }
       if (retired && !keep) await discard(retired)
-      // The three newest backups stay (PE-D part 2b); a prune that fails leaves more, never fails the change
-      if (previous && previous.version !== m.version) await pruneBackups(d.profileDir, folder, []).catch(() => {})
+      // The three newest backups stay (PE-D part 2b), and one the record names and the one just restored; a prune that
+      // fails leaves more, never fails the change
+      if (previous && previous.version !== m.version) {
+        const keepNames = [...(record.previous?.data !== undefined ? [record.previous.data] : []), ...(chosen ? [chosen.name] : [])]
+        await pruneBackups(d.profileDir, folder, keepNames).catch(() => {})
+      }
+      if (chosen) await removeRestoreMarker(d.profileDir, folder).catch(() => {})
       const replaced = previous ? { replaced: previous.version } : {}
       // A copy this Astera does not run cannot start, so its check fails now rather than waiting for a start that will
       // not come (PE-D part 1). Disabled, Safe Mode or a missing setting only delay the start: the check waits for it.
@@ -1812,7 +1892,8 @@ export function createPluginManager(d: {
     })
   }
 
-  async function catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown }): Promise<PluginsAnswer> {
+  async function catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer> {
+    const o = placeOptions(a.data)
     if (typeof a.version !== 'string') throw new Refused(400, 'plugins-catalog-install needs --version: the exact version its inspect showed')
     const { entry, version } = await catalogPick('plugins-catalog-install', a)
     const grant = a.grant
@@ -1838,7 +1919,7 @@ export function createPluginManager(d: {
         await catalogMatch(folder, entry, version)
         const shownAs = `${entry.id} ${version.version} from the catalog`
         await installable(folder, shownAs, grant as string[], expected)
-        return place(folder, shownAs, grant as string[], expected, await catalogSourceOf(entry, version, got), op, false, entry.id)
+        return place(folder, shownAs, grant as string[], expected, await catalogSourceOf(entry, version, got), op, false, entry.id, o)
       })
     }).finally(pruneDownloads)
   }

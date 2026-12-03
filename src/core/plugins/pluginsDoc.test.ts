@@ -620,6 +620,11 @@ describe('docs/plugins.md', () => {
     expect(updates).toContain('never changes another plugin')
   })
 
+  it('says how going back works', () => {
+    const updates = prose(section(guide, '## Updates and going back'))
+    for (const s of ['--restore-data', '--keep-data', 'secrets stay', 'trust level']) expect(updates).toContain(s)
+  })
+
   it('is reached from the CLI and SDK guides, the README and the plugin SDK’s README, and the SDK no longer lists plugins as missing', () => {
     expect(read('docs/cli.md')).toContain('](plugins.md)')
     expect(read('docs/sdk.md')).toContain('](plugins.md)')

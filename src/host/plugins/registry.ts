@@ -3,7 +3,7 @@
 import { promises as fs } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
-import type { PluginPermission, PluginUiPermission } from '../../core/plugins/manifest'
+import { isSemver, type PluginPermission, type PluginUiPermission } from '../../core/plugins/manifest'
 import { originOf, type OriginGrant } from '../../core/plugins/broker'
 import { moveRetrying, type Rename } from './moves'
 
@@ -43,12 +43,16 @@ export interface PluginRecord {
   activation?: { state: 'checking'; since: number; operationId: string; recheck?: true }
   /** PE-D part 1: what `installed/.previous-<folder>` holds, the last verified copy, so a rollback restores the record as
    *  it was for that copy. */
-  previous?: { version: string; source: PluginRecord['source']; granted: PluginRecord['granted']; origins?: OriginGrant[]; installedAt: number }
+  /** `data` (PE-D part 2b): the backup of the data as it was before a going back restored another, named while that
+   *  going back is checked, so its rollback restores it too. */
+  previous?: { version: string; source: PluginRecord['source']; granted: PluginRecord['granted']; origins?: OriginGrant[]; installedAt: number; data?: string }
   /** PE-D part 1: the last automatic rollback, shown until the next install of the id. */
   rolledBack?: { from: string; to: string; reason: string; at: number }
   /** PE-D part 1 final review: this copy failed its check, and why. It is never kept as the previous version until a check
    *  of it passes; the runtime's own word for a failure ends with a stop or a restart, this does not. */
   checkFailed?: { reason: string; at: number }
+  /** PE-D part 2b: auto-update installs only a version newer than this one, the version a person went back from. */
+  autoUpdateSkip?: string
 }
 
 /** Where a plugin's previous verified copy waits (PE-D part 1), beside its active copy under `installed`. */
@@ -116,7 +120,8 @@ const isPrevious = (p: unknown): p is NonNullable<PluginRecord['previous']> =>
   Array.isArray(p.granted) &&
   p.granted.every((g) => typeof g === 'string') &&
   typeof p.installedAt === 'number' &&
-  (p.origins === undefined || (Array.isArray(p.origins) && p.origins.every(isGrant)))
+  (p.origins === undefined || (Array.isArray(p.origins) && p.origins.every(isGrant))) &&
+  (p.data === undefined || isFolderName(p.data))
 const isRolledBack = (r: unknown): r is NonNullable<PluginRecord['rolledBack']> =>
   isObject(r) && typeof r.from === 'string' && typeof r.to === 'string' && typeof r.reason === 'string' && typeof r.at === 'number'
 
@@ -144,14 +149,15 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
   // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12). A dev
   // mark is only ever true; anything else there is no mark.
   return (parsed.plugins as PluginRecord[]).map((record) => {
-    const { dev, activation, previous, rolledBack, checkFailed, ...unmarked } = record
+    const { dev, activation, previous, rolledBack, checkFailed, autoUpdateSkip, ...unmarked } = record
     const r: PluginRecord = {
       ...unmarked,
       ...(dev === true ? { dev } : {}),
       ...(isActivation(activation) ? { activation } : {}),
       ...(isPrevious(previous) ? { previous } : {}),
       ...(isRolledBack(rolledBack) ? { rolledBack } : {}),
-      ...(isCheckFailed(checkFailed) ? { checkFailed } : {})
+      ...(isCheckFailed(checkFailed) ? { checkFailed } : {}),
+      ...(isSemver(autoUpdateSkip) ? { autoUpdateSkip } : {})
     }
     if (r.origins === undefined) return r
     const origins = r.origins.filter(isGrant)

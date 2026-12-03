@@ -2248,7 +2248,8 @@ export interface PluginsApi {
   inspect(source: PluginSource): Promise<PluginsCallAnswer>
   /** `grant` is what the person left checked; `expect` is what they were shown, which the Host checks the copy against
    *  (and, from npm, the version it fetches). */
-  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string } }): Promise<PluginsCallAnswer>
+  /** `data: 'restore'`: going back, the data backed up from that version is put back (PE-D part 2b). */
+  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
   setEnabled(id: string, enabled: boolean): Promise<PluginsCallAnswer>
   remove(id: string): Promise<PluginsCallAnswer>
   logs(id: string, lines: number): Promise<PluginsCallAnswer>
@@ -2261,7 +2262,7 @@ export interface PluginsApi {
   catalog(refresh: boolean): Promise<PluginsCallAnswer>
   catalogInspect(a: { id: string; version?: string }): Promise<PluginsCallAnswer>
   catalogConfigure(a: { url: string; keys: { id: string; publicKey: string }[] } | { clear: true } | { autoCheck: boolean }): Promise<PluginsCallAnswer>
-  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string } }): Promise<PluginsCallAnswer>
+  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
   safeMode(on: boolean): Promise<PluginsCallAnswer>
   settings(id: string): Promise<PluginsCallAnswer>
   configure(id: string, set: Record<string, string | boolean>, unset: string[]): Promise<PluginsCallAnswer>

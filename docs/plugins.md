@@ -1121,6 +1121,18 @@ Installing another version of an installed plugin, newer or older, from any sour
   its data.
 - An update that fails its health check and is rolled back keeps the data as it is now: settings entered since the
   update are not lost, and the backup taken before it stays.
+- Going back to an older version can restore the data backed up from that version. The newer version may have changed
+  its settings or panel storage in ways the older one does not read, so going back asks: in the app, the restore choice
+  is checked by default and says when that backup was taken; in the CLI, `--restore-data` restores it and
+  `--keep-data` keeps today's data, and one of the two is needed. Restoring replaces the settings and panel data changed
+  since that backup; secrets stay as they are, and today's data is backed up first. With no backup from that version,
+  today's data stays and the older version may not read it. If the older version then fails its health check, the
+  rollback puts the newer version back with the data it had.
+- `astera plugins rollback --id <id>` goes back to the newest older version the catalog offers that this Astera runs
+  and that is not revoked (`--version` names another), for a plugin installed from the catalog that is set; Settings,
+  Plugins, Catalog offers the same. A plugin installed from npm, a folder or a package file goes back the way it was
+  installed, by naming the older version or its files. Known limit: the catalog gives a plugin one trust level, so a
+  version from before the publisher changed its trust level cannot be installed from it.
 - Plugins do not depend on each other: an update, or going back, changes one plugin (and the npm packages inside its own
   folder) and never changes another plugin.
 

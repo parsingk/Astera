@@ -1,15 +1,15 @@
 // PE-D part 2b (spec §5.2): every install that changes a plugin's version backs up its data first, and going back can
 // restore what was backed up from the version gone back to. Folder installs of a plugin with a host entry, under a fake
 // runtime, as manager.test.ts's rollback tests build them.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createPluginManager, type PluginManager } from './manager'
 import type { PluginRunStatus, PluginRuntime } from './runtime'
-import { pluginsRoot, readRegistry } from './registry'
-import { backupsDir, readSettings } from './pluginData'
-import { listBackups } from './pluginBackups'
+import { pluginsRoot, readRegistry, writeRegistry } from './registry'
+import { backupsDir, pluginStorage, readSettings, writeSettings } from './pluginData'
+import { listBackups, readRestoreMarker, takeBackup, writeRestoreMarker } from './pluginBackups'
 
 const ID = '@acme/astera-jira'
 const FOLDER_NAME = '@acme+astera-jira'
@@ -136,5 +136,143 @@ describe('backups', () => {
     await installAt(m, '1.2.0', { dev: true })
     expect((await m.remove(ID, { keepData: true })).status).toBe(200)
     expect(await listBackups(profile, FOLDER_NAME)).toHaveLength(1)
+  })
+})
+
+describe('going back', () => {
+  /** Installs `version` and lets its check pass, so it is kept as the previous version of the next install. */
+  const passed = async (m: PluginManager, version: string): Promise<void> => {
+    expect((await installAt(m, version)).status).toBe(200)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  }
+  const baseUrl = async (): Promise<unknown> => (await readSettings(profile, FOLDER_NAME)).baseUrl
+  /** 1.0.0 with baseUrl a, then 1.1.0 with baseUrl b: the backup from 1.0.0 holds a. */
+  const twoVersions = async (m: PluginManager): Promise<void> => {
+    await passed(m, '1.0.0')
+    await m.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await passed(m, '1.1.0')
+    await m.configure(ID, { baseUrl: 'https://b.example' }, undefined)
+  }
+
+  it('going back with data: restore puts that version’s data back after backing up today’s', async () => {
+    const { m } = setup()
+    await twoVersions(m)
+    expect((await installAt(m, '1.0.0', { data: 'restore' })).status).toBe(200)
+    expect(await baseUrl()).toBe('https://a.example')
+    const [today] = await listBackups(profile, FOLDER_NAME)
+    expect(today.from).toBe('1.1.0')
+    expect(JSON.parse(await fs.readFile(path.join(today.dir, 'settings.json'), 'utf8')).values).toEqual({ baseUrl: 'https://b.example' })
+    expect((await recordOf())?.previous).toMatchObject({ version: '1.1.0', data: today.name })
+    expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
+  })
+
+  it('going back without data keeps today’s data', async () => {
+    const { m } = setup()
+    await twoVersions(m)
+    expect((await installAt(m, '1.0.0')).status).toBe(200)
+    expect(await baseUrl()).toBe('https://b.example')
+    expect((await recordOf())?.previous?.data).toBeUndefined()
+  })
+
+  it('data: restore on an update or with no backup is refused before anything stops', async () => {
+    const { m, rt } = setup()
+    await passed(m, '1.0.0')
+    rt.calls.length = 0
+    const up = await installAt(m, '1.1.0', { data: 'restore' })
+    expect(up.status).toBe(400)
+    expect(body(up).error).toBe('data: restore is only for going back to an older version')
+    const odd = await installAt(m, '1.1.0', { data: 'yes' })
+    expect(odd.status).toBe(400)
+    expect(body(odd).error).toBe('data must be restore')
+    expect(rt.calls).toEqual([])
+    await passed(m, '1.1.0')
+    await fs.rm(backupsDir(profile, FOLDER_NAME), { recursive: true, force: true })
+    rt.calls.length = 0
+    const none = await installAt(m, '1.0.0', { data: 'restore' })
+    expect(none.status).toBe(409)
+    expect(body(none).error).toBe('there is no backup from 1.0.0 to restore; install again keeping the data')
+    expect(rt.calls).toEqual([])
+    expect((await recordOf())?.version).toBe('1.1.0')
+  })
+
+  it('a restore that fails half way puts today’s data back and the earlier copy runs again', async () => {
+    const { m, rt } = setup()
+    await passed(m, '1.0.0')
+    await m.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await pluginStorage(profile, FOLDER_NAME).set('k', 1)
+    await passed(m, '1.1.0')
+    await m.configure(ID, { baseUrl: 'https://b.example' }, undefined)
+    await pluginStorage(profile, FOLDER_NAME).set('k', 2)
+    const [from100] = await listBackups(profile, FOLDER_NAME)
+    expect(from100.files).toEqual(['settings', 'storage'])
+    await fs.rm(path.join(from100.dir, 'storage.json'))
+    rt.calls.length = 0
+    const r = await installAt(m, '1.0.0', { data: 'restore' })
+    expect(r.status).toBe(500)
+    expect((await recordOf())?.version).toBe('1.1.0')
+    expect(await baseUrl()).toBe('https://b.example')
+    expect(await pluginStorage(profile, FOLDER_NAME).get('k')).toBe(2)
+    expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
+    expect(rt.calls.at(-1)).toBe(`start ${ID}`)
+    expect(JSON.parse(await fs.readFile(path.join(pluginsRoot(profile), 'installed', FOLDER_NAME, 'package.json'), 'utf8')).version).toBe('1.1.0')
+  })
+
+  it('a going back that restored data and fails its check rolls back the data too', async () => {
+    const { m } = setup()
+    await twoVersions(m)
+    expect((await installAt(m, '1.0.0', { data: 'restore' })).status).toBe(200)
+    expect(await baseUrl()).toBe('https://a.example')
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.1.0'))
+    expect((await recordOf())?.rolledBack).toMatchObject({ from: '1.0.0', to: '1.1.0' })
+    expect(await baseUrl()).toBe('https://b.example')
+  })
+
+  it('a forward update that fails its check keeps today’s data', async () => {
+    const { m } = setup()
+    await passed(m, '1.0.0')
+    await m.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    expect((await installAt(m, '1.1.0')).status).toBe(200)
+    await m.configure(ID, { baseUrl: 'https://b.example' }, undefined)
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect(await baseUrl()).toBe('https://b.example')
+  })
+
+  it('a Host stopped mid restore', async () => {
+    const { m } = setup()
+    await twoVersions(m)
+    // Going back to 1.0.0 had backed up today's data and restored 1.0.0's, and stopped before its record was written
+    const today = await takeBackup(profile, FOLDER_NAME, ID, '1.1.0', clock)
+    await writeSettings(profile, FOLDER_NAME, { baseUrl: 'https://a.example' })
+    await writeRestoreMarker(profile, FOLDER_NAME, today.name, '1.0.0')
+    const next = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fakeRuntime().runtime, now: () => clock })
+    expect((await next.list()).status).toBe(200)
+    expect(await baseUrl()).toBe('https://b.example')
+    expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
+    // Stopped after its record was written: the record names the version gone back to, and the restored data stays
+    await writeSettings(profile, FOLDER_NAME, { baseUrl: 'https://a.example' })
+    await writeRestoreMarker(profile, FOLDER_NAME, today.name, '1.1.0')
+    const after = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fakeRuntime().runtime, now: () => clock })
+    expect((await after.list()).status).toBe(200)
+    expect(await baseUrl()).toBe('https://a.example')
+    expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
+  })
+
+  it('going back sets the skip to the version left, an update clears it, a reinstall of the same version keeps it', async () => {
+    const { m } = setup()
+    await passed(m, '1.0.0')
+    await passed(m, '1.1.0')
+    await passed(m, '1.0.0')
+    expect((await recordOf())?.autoUpdateSkip).toBe('1.1.0')
+    const rs = await readRegistry(pluginsRoot(profile))
+    await writeRegistry(pluginsRoot(profile), rs.map((r) => ({ ...r, autoUpdateSkip: '3.0.0' })))
+    await passed(m, '1.0.0')
+    expect((await recordOf())?.autoUpdateSkip).toBe('3.0.0')
+    await passed(m, '0.9.0')
+    expect((await recordOf())?.autoUpdateSkip).toBe('3.0.0')
+    await passed(m, '1.1.0')
+    expect((await recordOf())?.autoUpdateSkip).toBeUndefined()
   })
 })
