@@ -237,7 +237,8 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
       answer = await manager.revoke({ id: args.id, origin: args.origin, secret: args.secret, storage: args.storage })
       break
     case 'plugins-catalog-inspect':
-      return manager.catalogInspect({ id: args.id, version: args.version })
+      // PE-D part 2b: older picks a version to go back to (plugins rollback)
+      return manager.catalogInspect({ id: args.id, version: args.version, ...(args.older !== undefined ? { older: args.older } : {}) })
     case 'plugins-catalog-configure':
       answer = await manager.catalogConfigure({
         ...(args.url !== undefined ? { url: args.url } : {}),

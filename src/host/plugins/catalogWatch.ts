@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { compareVersions, isRevoked, latestCompatible, type Catalog } from '../../core/plugins/catalog'
+import { satisfiesRange } from '../../core/plugins/manifest'
 import { moveRetrying } from './moves'
 import type { PluginRecord } from './registry'
 
@@ -44,6 +45,19 @@ export function fromCatalog(source: PluginRecord['source'], catalogUrl: string, 
   if (source.kind !== 'catalog') return false
   if (source.index !== undefined && source.index !== catalogUrl) return false
   return source.publisher === undefined || publisher === undefined || source.publisher === publisher
+}
+
+/** The versions an install from the catalog at `c.url` can go back to (PE-D part 2b): lower than the installed one, run by
+ *  this Astera and not revoked, newest first. None from an expired index, which installs nothing, or for another source. */
+export function olderVersions(r: PluginRecord, c: { catalog: Catalog | null; expired?: boolean; url: string }, hostVersion: string): string[] {
+  const catalog = c.catalog
+  if (!catalog || c.expired === true) return []
+  const entry = catalog.plugins.find((e) => e.id === r.id)
+  if (!entry || !fromCatalog(r.source, c.url, entry.publisher)) return []
+  return entry.versions
+    .filter((v) => compareVersions(v.version, r.version) < 0 && satisfiesRange(hostVersion, v.asteraRange) === true && isRevoked(catalog, r.id, v.version) === null)
+    .map((v) => v.version)
+    .sort((a, b) => compareVersions(b, a))
 }
 
 /** What the catalog's last verified index says about an installed plugin. */

@@ -2764,3 +2764,14 @@ describe('the PE-D part 1 final review', () => {
     expect(await readRegistry(pluginsRoot(profile))).toEqual([])
   })
 })
+
+// PE-D part 2b: an update's inspect says what it changes, judged from what each version asks for
+describe('an update’s inspect', () => {
+  it('a folder update’s inspect carries the change', async () => {
+    const src = await plugin(FOLDER)
+    expect((await manager.install({ path: src, grant: ['jobs.read'] })).status).toBe(200)
+    const next = await plugin('next', { version: '1.1.0', permissions: ['jobs.read', 'jobs.create', 'tasks.read'] })
+    const r = body(await manager.inspect({ path: next }))
+    expect((r.installed as Record<string, unknown>).change).toMatchObject({ newPermissions: ['tasks.read'], removedPermissions: [], carried: ['jobs.read'] })
+  })
+})

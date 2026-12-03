@@ -16,6 +16,8 @@ import { createCatalogStore } from './catalogStore'
 import { pluginsCommand } from './commands'
 import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import { removeFixture } from '../../core/testFixtures'
+import { backupsDir } from './pluginData'
+import { takeBackup } from './pluginBackups'
 
 const examples = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../examples/plugins')
 const key = generateCatalogKey()
@@ -794,5 +796,93 @@ describe('the catalog that is set', () => {
     const entry = (read.plugins as Record<string, unknown>[])[0]
     expect(entry.installedRevoked).toBeUndefined()
     expect(entry.installedCatalogRevoked).toBe('leaks a token')
+  })
+})
+
+// PE-D part 2b: what an update from the catalog changes, and the versions an install can go back to
+describe('what an update changes', () => {
+  const ID = 'astera-hello-panel'
+  const PERMS = ['commands.register', 'panels.register', 'workspace.read']
+  const WIDER = [...PERMS, 'network.request']
+  const installAt = async (version: string, grant: string[]): Promise<void> => {
+    expect((await manager.catalogInstall({ id: ID, version, grant, expect: await expectOf(version) })).status).toBe(200)
+  }
+  const changeOf = async (a: { version?: string; older?: boolean }): Promise<Record<string, unknown>> => {
+    const r = await manager.catalogInspect({ id: ID, ...a })
+    expect(r.status).toBe(200)
+    return (body(r).installed as Record<string, unknown>).change as Record<string, unknown>
+  }
+
+  it('an update’s inspect names the new permission and carries the old grant', async () => {
+    const p1 = await pack('0.1.0')
+    const p2 = await pack('0.2.0', WIDER)
+    await publish(1, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2, WIDER)])
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installAt('0.1.0', ['commands.register', 'panels.register'])
+    const change = await changeOf({ version: '0.2.0' })
+    expect(change).toEqual({ newPermissions: ['network.request'], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['commands.register', 'panels.register'] })
+  })
+
+  it('going back says so, with the backup from that version', async () => {
+    const p1 = await pack('0.1.0')
+    const p2 = await pack('0.2.0')
+    await publish(1, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)])
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installAt('0.1.0', PERMS)
+    await installAt('0.2.0', PERMS)
+    await fs.rm(backupsDir(profile, ID), { recursive: true, force: true })
+    const none = await changeOf({ version: '0.1.0' })
+    expect(none.downgrade).toBe(true)
+    expect(none.backup).toBeUndefined()
+    const b = await takeBackup(profile, ID, ID, '0.1.0', 4_000)
+    await takeBackup(profile, ID, ID, '0.2.0', 5_000)
+    expect((await changeOf({ version: '0.1.0' })).backup).toEqual({ version: '0.1.0', at: b.at })
+  })
+
+  it('the catalog lists older versions and new permissions by what was asked for', async () => {
+    const p1 = await pack('0.1.0')
+    const p2 = await pack('0.2.0')
+    const p3 = await pack('0.3.0', WIDER)
+    await publish(1, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2), versionEntry('0.3.0', p3, WIDER)])
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installAt('0.2.0', ['commands.register', 'panels.register'])
+    const entry = (body(await manager.catalog({})).plugins as Record<string, unknown>[])[0]
+    expect(entry.older).toEqual(['0.1.0'])
+    expect(entry.newPermissions).toEqual(['network.request'])
+  })
+
+  it('older: true picks the newest older version, and refuses one not older', async () => {
+    const ps = [await pack('0.1.0'), await pack('0.2.0'), await pack('0.3.0')]
+    await publish(1, ps.map((p, i) => versionEntry(`0.${i + 1}.0`, p)))
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installAt('0.3.0', PERMS)
+    expect(body(await manager.catalogInspect({ id: ID, older: true })).version).toBe('0.2.0')
+    expect(body(await manager.catalogInspect({ id: ID, older: true, version: '0.1.0' })).version).toBe('0.1.0')
+    const same = await manager.catalogInspect({ id: ID, older: true, version: '0.3.0' })
+    expect(same.status).toBe(400)
+    expect(body(same).error).toBe('0.3.0 is not older than the installed 0.3.0')
+  })
+
+  it('older: true refuses an install from elsewhere, and says when none is older', async () => {
+    const p1 = await pack('0.1.0')
+    await publish(1, [versionEntry('0.1.0', p1)])
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installAt('0.1.0', PERMS)
+    const none = await manager.catalogInspect({ id: ID, older: true })
+    expect(none.status).toBe(404)
+    expect(body(none).error).toBe(`the catalog has no older version of ${ID} this Astera runs that is not revoked`)
+    expect((await manager.remove(ID)).status).toBe(200)
+    const folder = path.join(examples, 'hello-panel')
+    expect((await manager.install({ path: folder, grant: PERMS })).status).toBe(200)
+    const elsewhere = await manager.catalogInspect({ id: ID, older: true })
+    expect(elsewhere.status).toBe(409)
+    expect(body(elsewhere).error).toContain(`${ID} came from the folder ${folder}, not the catalog that is set`)
+    const notInstalled = await manager.catalogInspect({ id: 'astera-nothing', older: true })
+    expect(notInstalled.status).toBe(404)
   })
 })

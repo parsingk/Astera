@@ -8,7 +8,7 @@ import { capabilityPermissionProblem, incompatibility, isSemver, parseManifest, 
 import { PluginCopyRefused, copyPluginFolder, layoutProblem } from './copyFolder'
 import { readPackage } from './packageFile'
 import type { PluginCalls } from '../../core/plugins/pluginCalls'
-import { entryMismatch, isRevoked, latestCompatible, type CatalogEntry, type CatalogVersion } from '../../core/plugins/catalog'
+import { compareVersions, entryMismatch, isRevoked, latestCompatible, type CatalogEntry, type CatalogVersion } from '../../core/plugins/catalog'
 import { SourceRefused, catalogSourceProblem, createCatalogStore } from './catalogStore'
 import type { CatalogKey } from './catalogVerify'
 import type { OfficialCatalog } from './trustRoot'
@@ -19,7 +19,9 @@ import { PackageRefused, extractPackage } from './tarball'
 import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeRegistry, type PluginRecord } from './registry'
 import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
-import { CATALOG_CHECK_EVERY_MS, catalogFacts, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
+import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
+import { updateChange } from './updateChange'
+import { listBackups } from './pluginBackups'
 import { moveRetrying, type Rename } from './moves'
 import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
@@ -81,8 +83,9 @@ export interface PluginManager {
   catalog(a: { refresh?: unknown }): Promise<PluginsAnswer>
   /** Sets the catalog source (`url`, `keys`) or forgets it (`clear`). */
   catalogConfigure(a: { url?: unknown; keys?: unknown; clear?: unknown; autoCheck?: unknown }): Promise<PluginsAnswer>
-  /** What installing `id` at `version` (the newest this Astera runs when absent) would install, from its artifact. */
-  catalogInspect(a: { id?: unknown; version?: unknown }): Promise<PluginsAnswer>
+  /** What installing `id` at `version` (the newest this Astera runs when absent) would install, from its artifact. With
+   *  `older` (PE-D part 2b, going back), the version is the one named, older than the installed one, or the newest older. */
+  catalogInspect(a: { id?: unknown; version?: unknown; older?: unknown }): Promise<PluginsAnswer>
   /** Installs that exact version, as `catalogInspect` showed it (`expect`), with `grant`. */
   catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown }): Promise<PluginsAnswer>
   /** Phase 4 (spec M3): Safe Mode on stops every plugin and starts none until it is off; off starts the enabled ones. It
@@ -812,15 +815,27 @@ export function createPluginManager(d: {
       ...(m.engines !== undefined ? { engines: m.engines } : {}),
       compatible: reason === null,
       ...(reason !== null ? { reason } : {}),
-      ...(installed ? { installed: installedShown(installed, incoming) } : {})
+      ...(installed ? { installed: await installedShown(installed, incoming, m) } : {})
     }
   }
 
-  /** The installed copy as an approval shows it: its version, whether it runs, where it came from, and whether this
-   *  install changes that. */
-  const installedShown = (installed: PluginRecord, incoming: PluginRecord['source']): Record<string, unknown> => {
-    const change = sourceChanged(installed.source, incoming)
-    return { version: installed.version, enabled: installed.enabled, source: installed.source, sourceChange: change, ...(change ? { replaces: sourceKey(installed.source) } : {}) }
+  /** The installed copy as an approval shows it: its version, whether it runs, where it came from, whether this install
+   *  changes that, and what it changes of what the plugin asks for (PE-D part 2b), with the backup a going back can
+   *  restore. */
+  const installedShown = async (rec: PluginRecord, incoming: PluginRecord['source'], m: PluginManifest): Promise<Record<string, unknown>> => {
+    const sourceChange = sourceChanged(rec.source, incoming)
+    const before = await readManifest(path.join(installed, rec.folder))
+    const publisher = rec.source.kind === 'catalog' && incoming.kind === 'catalog' ? rec.source.publisher : undefined
+    const change = updateChange(before.ok ? before.manifest : null, m, { ...rec, ...(publisher !== undefined ? { publisher } : {}) }, incoming.kind === 'catalog' ? incoming.publisher : undefined)
+    const backup = change.downgrade ? (await listBackups(d.profileDir, rec.folder)).find((b) => b.from === m.version) : undefined
+    return {
+      version: rec.version,
+      enabled: rec.enabled,
+      source: rec.source,
+      sourceChange,
+      ...(sourceChange ? { replaces: sourceKey(rec.source) } : {}),
+      change: { ...change, ...(backup ? { backup: { version: backup.from, at: backup.at } } : {}) }
+    }
   }
 
   /** What `folder` holds, if it can be installed with `grant` as the person saw it; refusals name `shownAs`, the folder
@@ -1531,7 +1546,7 @@ export function createPluginManager(d: {
 
   /** Downloads the package an inspect or install names before it waits in the queue; the queued step finds it in
    *  `.downloads` by its sha256 and checks it again. */
-  async function catalogPrefetch(cmd: string, a: { id?: unknown; version?: unknown }): Promise<{ ready: true }> {
+  async function catalogPrefetch(cmd: string, a: { id?: unknown; version?: unknown; older?: unknown }): Promise<{ ready: true }> {
     const { entry, version } = await catalogPick(cmd, a)
     await catalogFile(entry, version)
     return { ready: true }
@@ -1616,10 +1631,15 @@ export function createPluginManager(d: {
     // A fetched index that revokes a version installed from it turns that plugin off: it is not deleted (design call 6)
     const disabled = fetched?.ok === true ? await turnOffRevoked(c) : []
     const now = await readRegistry(root)
-    const plugins = (c.catalog?.plugins ?? []).map((e) => {
+    const plugins = await Promise.all((c.catalog?.plugins ?? []).map(async (e) => {
       const rec = now.find((r) => r.id === e.id)
       const latest = latestCompatible(e, host.version, (v) => (c.catalog ? isRevoked(c.catalog, e.id, v) : null))
-      const newPermissions = latest && rec ? latest.permissions.filter((p) => !(rec.granted as string[]).includes(p)) : []
+      // PE-D part 2b: what the newest version asks for that the installed copy did not ask for, as an update's dialog
+      // says it; a permission asked before and withheld is not new
+      const asked = rec ? await readManifest(path.join(installed, rec.folder)).then((read) => (read.ok ? (read.manifest.permissions as string[]) : [])) : []
+      const newPermissions = latest && rec ? latest.permissions.filter((p) => !asked.includes(p)) : []
+      // PE-D part 2b: the versions an install from this catalog can go back to
+      const older = rec ? olderVersions(rec, c, host.version) : []
       return {
         ...e,
         latest,
@@ -1628,9 +1648,10 @@ export function createPluginManager(d: {
         // catalog, a softer warning for one from elsewhere
         ...(rec && catalogFacts(rec, c, host.version).revoked !== undefined ? { installedRevoked: catalogFacts(rec, c, host.version).revoked } : {}),
         ...(rec && catalogFacts(rec, c, host.version).catalogRevoked !== undefined ? { installedCatalogRevoked: catalogFacts(rec, c, host.version).catalogRevoked } : {}),
-        ...(rec && latest && newPermissions.length > 0 ? { newPermissions } : {})
+        ...(rec && latest && newPermissions.length > 0 ? { newPermissions } : {}),
+        ...(older.length > 0 ? { older } : {})
       }
-    })
+    }))
     // A refresh asked for answers its own outcome; a plain read also says what the Host's last check could not read
     // A refresh asked for answers its own outcome, and a good one ends what an earlier check could not read; a plain read
     // also says what the Host's last check of this catalog could not read
@@ -1688,11 +1709,29 @@ export function createPluginManager(d: {
   }
 
   /** The catalog entry and exact version an install names, from the last verified index that has not expired. */
-  async function catalogPick(cmd: string, a: { id?: unknown; version?: unknown }): Promise<{ entry: CatalogEntry; version: CatalogVersion }> {
+  async function catalogPick(cmd: string, a: { id?: unknown; version?: unknown; older?: unknown }): Promise<{ entry: CatalogEntry; version: CatalogVersion }> {
     const c = await catalogStore.current()
     if (!c.catalog) throw new Refused(409, `the catalog has no verified index yet${c.problem ? ` (${c.problem})` : ''}; refresh it`)
     if (c.expired) throw new Refused(409, 'the catalog index expired; refresh it before installing')
     if (typeof a.id !== 'string' || a.id === '') throw new Refused(400, `${cmd} needs --id`)
+    // PE-D part 2b: going back (`plugins rollback`), for an install from the catalog that is set: the version named, which
+    // must be older, or the newest older one; then the checks every version gets below
+    if (a.older === true) {
+      const rec = (await readRegistry(root)).find((r) => r.id === a.id)
+      if (!rec) throw new Refused(404, `no plugin ${a.id} is installed`)
+      const entryOf = c.catalog.plugins.find((e) => e.id === a.id)
+      if (!fromCatalog(rec.source, c.url, entryOf?.publisher))
+        throw new Refused(
+          409,
+          `${rec.id} came from ${describeSource(rec.source)}, not the catalog that is set: go back by installing the older version from there (astera plugins install --npm <name>@<version>, --path <folder> or --file <package.tgz>)`
+        )
+      if (a.version === undefined) {
+        const newest = olderVersions(rec, c, host.version)[0]
+        if (newest === undefined) throw new Refused(404, `the catalog has no older version of ${rec.id} this Astera runs that is not revoked`)
+        a = { id: a.id, version: newest }
+      } else if (typeof a.version !== 'string' || compareVersions(a.version, rec.version) >= 0)
+        throw new Refused(400, `${String(a.version)} is not older than the installed ${rec.version}`)
+    }
     // An entry or exact version only a newer Astera can use is refused by name, not as missing (PE-C)
     const unusable = c.catalog.unavailable.find((u) => u.id === a.id && (u.version === undefined || u.version === a.version))
     if (unusable) throw new Refused(409, `${unusable.id}${unusable.version !== undefined ? ` ${unusable.version}` : ''} ${unusable.reason}`)
@@ -1736,7 +1775,7 @@ export function createPluginManager(d: {
     return { kind: 'catalog', id: entry.id, version: version.version, sha256, url: version.artifactUrl, index: (await catalogStore.source()).url, publisher: entry.publisher }
   }
 
-  async function catalogInspect(a: { id?: unknown; version?: unknown }): Promise<PluginsAnswer> {
+  async function catalogInspect(a: { id?: unknown; version?: unknown; older?: unknown }): Promise<PluginsAnswer> {
     const { entry, version } = await catalogPick('plugins-catalog-inspect', a)
     const file = await catalogFile(entry, version)
     return fromFile(file, async (folder, sha256) => {

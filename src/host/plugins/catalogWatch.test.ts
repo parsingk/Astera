@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CATALOG_WATCH_FILE, catalogFacts, fromCatalog, readAutoCheck, writeAutoCheck } from './catalogWatch'
+import { CATALOG_WATCH_FILE, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck } from './catalogWatch'
 import type { Catalog, CatalogVersion } from '../../core/plugins/catalog'
 import type { PluginRecord } from './registry'
 
@@ -88,5 +88,18 @@ describe('catalogFacts', () => {
 
   it('says nothing without a verified index', () => {
     expect(catalogFacts(fromA('1.0.0'), { catalog: null, url: URL_A }, HOST)).toEqual({})
+  })
+})
+
+// PE-D part 2b: the versions an install from this catalog can go back to
+describe('olderVersions', () => {
+  it('older versions are lower, compatible, not revoked, newest first, and only for this catalog', () => {
+    const c = catalogWith([{ version: '1.1.0', reason: 'leaks a token' }])
+    c.plugins[0].versions.push(v('1.3.0'), { ...v('0.9.0'), asteraRange: '>=9.0.0' }, v('0.8.0'))
+    expect(olderVersions(fromA('1.2.0'), { catalog: c, url: URL_A }, HOST)).toEqual(['1.0.0', '0.8.0'])
+    expect(olderVersions(fromA('1.2.0', { index: 'https://b.example/index.json' }), { catalog: c, url: URL_A }, HOST)).toEqual([])
+    expect(olderVersions(fromA('1.2.0'), { catalog: c, url: URL_A, expired: true }, HOST)).toEqual([])
+    expect(olderVersions(npmInstall('1.2.0'), { catalog: c, url: URL_A }, HOST)).toEqual([])
+    expect(olderVersions(fromA('1.2.0'), { catalog: null, url: URL_A }, HOST)).toEqual([])
   })
 })
