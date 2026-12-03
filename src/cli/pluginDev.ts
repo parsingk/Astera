@@ -202,6 +202,12 @@ async function pack(a: { args: Record<string, unknown>; cwd: string; version: st
     }
     // The top-level .git the copier never copies is left out too, and said so
     const git = await fs.stat(path.join(folder, '.git')).then(() => ['.git'], () => [])
+    const warnings: FolderProblem[] = [
+      ...r.warnings,
+      ...(packed.lockfileMissing
+        ? [{ code: 'LOCKFILE_MISSING' as const, message: 'the package bundles dependencies, and no package-lock.json records which versions they are: run npm install to write one, then pack again' }]
+        : [])
+    ]
     return {
       ok: true,
       body: {
@@ -213,7 +219,7 @@ async function pack(a: { args: Record<string, unknown>; cwd: string; version: st
         files: packed.files.length,
         skipped: packed.skipped,
         leftOut: [...git, ...packed.leftOut].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)),
-        ...(r.warnings.length > 0 ? { warnings: r.warnings } : {})
+        ...(warnings.length > 0 ? { warnings } : {})
       }
     }
   } finally {

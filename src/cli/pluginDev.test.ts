@@ -239,6 +239,19 @@ describe('astera plugins pack and dependencies', () => {
     })
     expect((await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))).toEqual([])
   })
+
+  // PE-B part 3 (spec pack): bundled dependencies with nothing recording their versions are packed, and said so
+  it('pack answers LOCKFILE_MISSING as a warning and still writes the package', async () => {
+    const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'bundled', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!init.ok) throw new Error(init.error.message)
+    const pkgFile = path.join(dir, 'bundled', 'package.json')
+    await fs.writeFile(pkgFile, JSON.stringify({ ...JSON.parse(await fs.readFile(pkgFile, 'utf8')), dependencies: { dep: '1.0.0' }, bundleDependencies: ['dep'] }))
+    await fs.mkdir(path.join(dir, 'bundled', 'node_modules', 'dep'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'bundled', 'node_modules', 'dep', 'index.js'), 'x')
+    const r = await pluginDevCommand({ cmd: 'plugins-pack', args: { path: 'bundled' }, cwd: dir, version: '1.6.0' })
+    expect(r).toMatchObject({ ok: true, body: { warnings: [{ code: 'LOCKFILE_MISSING', message: expect.stringMatching(/package-lock\.json/) }] } })
+    expect((await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))).toEqual(['bundled-0.1.0.tgz'])
+  })
 })
 
 describe('astera plugins test', () => {

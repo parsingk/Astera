@@ -32,6 +32,8 @@ export type FolderProblemCode =
   | 'LICENSE_UNKNOWN'
   | 'LICENSE_FILE_MISSING'
   | 'NAME_RESERVED'
+  /** `plugins pack` only, a warning: it bundles dependencies with no package-lock.json to record their versions. */
+  | 'LOCKFILE_MISSING'
 
 export interface FolderProblem {
   code: FolderProblemCode

@@ -704,7 +704,9 @@ folder in `files` so its scripts and styles go with its page. `node_modules` sta
 `bundleDependencies` names (or every dependency for `"bundleDependencies": true`) and the packages those need. Since
 installing from the file fetches nothing, a package missing one of its `dependencies` is refused
 (`DEPENDENCIES_NOT_PACKED`): bundle the plugin into its entry (see below) and keep what the bundle holds in
-`devDependencies`, or list the dependency in `bundleDependencies`.
+`devDependencies`, or list the dependency in `bundleDependencies`. npm keeps `package-lock.json` out of a package; a
+package that bundles dependencies carries it, since it records exactly which versions the bundled `node_modules` holds
+for whoever reviews the package, and pack warns (`LOCKFILE_MISSING`) when bundled dependencies have none.
 
 ```sh
 astera plugins pack --path ./my-plugin

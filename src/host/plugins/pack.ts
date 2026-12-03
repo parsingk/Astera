@@ -7,7 +7,8 @@
 // What goes in follows npm (the person's decision, 2026-11-25): package.json's `files` chooses the files, with
 // package.json, a README, a LICENSE and the entry and ui always; node_modules stays out but for the packages
 // bundleDependencies names and the packages those need. A dependency the package would not carry is named (`unpacked`),
-// so pack can refuse a package that would not run: `install --file` fetches nothing.
+// so pack can refuse a package that would not run: `install --file` fetches nothing. package-lock.json stays out as npm
+// keeps it out, except beside bundled dependencies, whose versions it records (PE-B part 3).
 //
 // Left out, and named in the answer: junk anywhere (a .git folder, .DS_Store, Thumbs.db, desktop.ini, macOS ._ files,
 // npm-debug.log), credentials anywhere (.env files but .env.example, .envrc, .npmrc, .netrc, .pypirc, .yarnrc.yml,
@@ -120,8 +121,13 @@ const readJson = async (file: string): Promise<Record<string, unknown>> => {
 }
 const namesOf = (v: unknown): string[] => (typeof v === 'object' && v !== null && !Array.isArray(v) ? Object.keys(v) : [])
 
-/** What of the folder at `copy` npm's rules put in a package: whether a path is chosen, and the dependencies left out. */
-async function packRules(copy: string): Promise<{ chosen: (rel: string) => boolean; unpacked: string[] }> {
+/** npm's lockfile at the folder's top. npm never packs it; a package that bundles dependencies carries it here, since it
+ *  records exactly what the bundled node_modules holds, for review (PE-B part 3). */
+const LOCKFILE = 'package-lock.json'
+
+/** What of the folder at `copy` npm's rules put in a package: whether a path is chosen, the dependencies left out, and
+ *  whether bundled dependencies have no lockfile to record them. */
+async function packRules(copy: string): Promise<{ chosen: (rel: string) => boolean; unpacked: string[]; lockfileMissing: boolean }> {
   const pkg = await readJson(path.join(copy, 'package.json'))
   const astera = (typeof pkg.astera === 'object' && pkg.astera !== null ? pkg.astera : {}) as Record<string, unknown>
   const always = new Set(['package.json', ...[astera.entry, astera.ui].filter((v): v is string => typeof v === 'string').map((v) => v.replace(/^\.\//, ''))])
@@ -156,17 +162,22 @@ async function packRules(copy: string): Promise<{ chosen: (rel: string) => boole
     }
   }
   const unpacked = dependencies.filter((n) => !packages.has(`node_modules/${n}`))
+  const bundles = bundled.length > 0
   const chosen = (rel: string): boolean => {
     if (rel.startsWith('node_modules/')) return [...packages].some((p) => rel.startsWith(`${p}/`))
+    if (rel === LOCKFILE) return bundles
     if (always.has(rel) || (!rel.includes('/') && ALWAYS_AT_TOP.test(rel))) return true
     return inFiles(rel)
   }
-  return { chosen, unpacked }
+  return { chosen, unpacked, lockfileMissing: bundles && !(await exists(path.join(copy, LOCKFILE))) }
 }
 
 /** The package of the folder at `copy`: its gzipped tar, the files in it and the files left out (each list sorted), how
- *  many files npm's rules skipped, and the dependencies it does not carry. */
-export async function packFolder(copy: string): Promise<{ tgz: Buffer; files: string[]; leftOut: string[]; skipped: number; unpacked: string[] }> {
+ *  many files npm's rules skipped, the dependencies it does not carry, and whether it bundles dependencies with no
+ *  package-lock.json beside them. */
+export async function packFolder(
+  copy: string
+): Promise<{ tgz: Buffer; files: string[]; leftOut: string[]; skipped: number; unpacked: string[]; lockfileMissing: boolean }> {
   const rules = await packRules(copy)
   const all = await filesUnder(copy)
   const candidates = all.filter(rules.chosen)
@@ -180,5 +191,5 @@ export async function packFolder(copy: string): Promise<{ tgz: Buffer; files: st
       return { path: rel, body: await fs.readFile(at), executable }
     })
   )
-  return { tgz: gzipFixed(tarOf(entries)), files, leftOut, skipped: all.length - candidates.length, unpacked: rules.unpacked }
+  return { tgz: gzipFixed(tarOf(entries)), files, leftOut, skipped: all.length - candidates.length, unpacked: rules.unpacked, lockfileMissing: rules.lockfileMissing }
 }
