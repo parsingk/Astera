@@ -48,9 +48,15 @@ import { transform } from 'esbuild'
 import { PluginRequestFailed } from '../../host/plugins/runtime'
 import { gitSync, tempDir } from '../worktrees/testRepo'
 import { typecheckBlocks } from '../../../packages/client/test/typecheck'
-import { ROOT as root, anchors, commandOf, fenced, prose, read, sdkMethods as methods, section } from './docsTestkit'
+import { ROOT as root, anchors, commandOf, fenced, prose, read, section } from './docsTestkit'
+import { createNamespaces } from '../../../packages/client/src/namespaces'
 
 const guide = read('docs/plugins.md')
+
+/** The SDK's typed methods, `namespace.method`. */
+const methods = Object.entries(createNamespaces(() => Promise.reject(new Error('no Host')), () => [])).flatMap(([name, api]) =>
+  Object.keys(api as object).map((m) => `${name}.${m}`)
+)
 
 describe('docs/plugins.md', () => {
   it('says plainly that a plugin is trusted code and its permissions are not a sandbox', () => {

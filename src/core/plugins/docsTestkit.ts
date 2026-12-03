@@ -9,7 +9,6 @@ import { GLOBAL_FLAGS, USAGE, type PublicCommand } from '../orchestration/cliUsa
 import { NOTIFICATION_KINDS } from '../../../packages/plugin-sdk/src/index'
 import { PLUGIN_PERMISSIONS, PLUGIN_UI_PERMISSIONS } from './manifest'
 import { SDK_COMMANDS_CLOSED_TO_PLUGINS } from '../host/pluginGate'
-import { createNamespaces } from '../../../packages/client/src/namespaces'
 import { PANEL_METHODS } from '../../../packages/plugin-sdk/src/panel'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -32,10 +31,9 @@ export const prose = (doc: string): string => doc.replace(/^```[\s\S]*?^```$/gm,
 export const slug = (h: string): string => h.trim().toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s/g, '-')
 export const anchors = (doc: string): Set<string> => new Set([...doc.matchAll(/^#{1,6} (.+)$/gm)].map((m) => slug(m[1])))
 
-/** The client's typed methods, `namespace.method`: what `ctx.astera` offers. */
-export const sdkMethods: string[] = Object.entries(createNamespaces(() => Promise.reject(new Error('no Host')), () => [])).flatMap(
-  ([name, api]) => Object.keys(api as object).map((m) => `${name}.${m}`)
-)
+// The client's typed methods (`namespace.method`, what `ctx.astera` offers) are listed by each test from
+// `createNamespaces` and handed in: app source reaches packages/client through core/publicContract.ts alone
+// (publicContract.test.ts), and this kit lives under src.
 /** The Host command an SDK method sends: `jobs.list` sends `jobs-list`, with the few the client names otherwise. */
 export const commandOf = (method: string): string =>
   method.startsWith('events.')
@@ -123,8 +121,8 @@ function manifestFields(): { fields: string[]; dotted: string[] } {
  *  reads as a permission or a panel method (its area is one of theirs, or its word a permission's verb) and is neither,
  *  nor a dotted member of an SDK type, a manifest field or a notification kind; an `astera.<field>` the manifest does not
  *  have; and an `astera plugins <verb>` that is no command, or given a flag that command does not take. Names in `allow`
- *  are skipped. */
-export function inventedNames(doc: string, allow: ReadonlySet<string>): string[] {
+ *  are skipped. `sdkMethods` is the client's typed methods as `namespace.method`. */
+export function inventedNames(doc: string, allow: ReadonlySet<string>, sdkMethods: readonly string[]): string[] {
   const context = interfaceMembers(SDK_INDEX, 'PluginContext')
   const client = interfaceMembers('packages/client/src/client.ts', 'AsteraClient')
   const namespaces = new Set(sdkMethods.map((m) => m.split('.')[0]))

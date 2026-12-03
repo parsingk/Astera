@@ -16,9 +16,9 @@ import {
   read,
   ROOT,
   sdkExports,
-  sdkMethods,
   section
 } from './docsTestkit'
+import { createNamespaces } from '../../../packages/client/src/namespaces'
 import { PLUGIN_COMMAND_PERMISSIONS, SDK_COMMANDS_CLOSED_TO_PLUGINS } from '../host/pluginGate'
 import { PLUGIN_UI_PERMISSIONS } from './manifest'
 import { BROKER_LIMITS } from './broker'
@@ -69,6 +69,12 @@ const ALLOW: ReadonlySet<string> = new Set<string>([
  *  The guide shows none of them as a command to type. */
 const PLUGIN_VERBS: readonly string[] = NOUNS.plugins
 const REFUSED_TO_AGENTS = [...[...PLUGIN_CHANGES].map((c) => c.replace(/^plugins-/, '')).filter((v) => PLUGIN_VERBS.includes(v)), 'dev']
+/** The client's typed methods, `namespace.method`: what `ctx.astera` offers. Listed here, in a test, which may import the
+ *  package directly (publicContract.test.ts keeps app source to one door). */
+const sdkMethods = Object.entries(createNamespaces(() => Promise.reject(new Error('no Host')), () => [])).flatMap(([name, api]) =>
+  Object.keys(api as object).map((m) => `${name}.${m}`)
+)
+const invented = (doc: string, allow: ReadonlySet<string> = new Set()): string[] => inventedNames(doc, allow, sdkMethods)
 /** A number as the pages write it: 65,536. */
 const n = (x: number): string => x.toLocaleString('en-US')
 const MiB = 1024 * 1024
@@ -118,21 +124,21 @@ describe('the source readers', () => {
   })
 
   it('find an invented name, and pass a real one', () => {
-    expect(inventedNames('`ctx.astera.projects.list()` and `window.astera.net.request` and `projects.read`', new Set())).toEqual([])
-    expect(inventedNames('ctx.storage and window.astera.fetch and `projects.write` and defineThing and astera plugins publishh', new Set())).toEqual([
+    expect(invented('`ctx.astera.projects.list()` and `window.astera.net.request` and `projects.read`', new Set())).toEqual([])
+    expect(invented('ctx.storage and window.astera.fetch and `projects.write` and defineThing and astera plugins publishh', new Set())).toEqual([
       'ctx.storage',
       'window.astera.fetch',
       'defineThing',
       'projects.write',
       'astera plugins publishh'
     ])
-    expect(inventedNames('ctx.astera.agentProfiles.list() and ctx.astera.jobs.remove()', new Set())).toEqual([
+    expect(invented('ctx.astera.agentProfiles.list() and ctx.astera.jobs.remove()', new Set())).toEqual([
       'ctx.astera.agentProfiles',
       'ctx.astera.jobs.remove'
     ])
     // Final review I5 and its minors: a permission with a new verb, a panel method that is not one, a manifest field and
     // a flag no command takes
-    expect(inventedNames('`files.delete`, `jobs.cancel`, `storage.clear`, `astera.entryPoint` and astera plugins init x --watch', new Set())).toEqual([
+    expect(invented('`files.delete`, `jobs.cancel`, `storage.clear`, `astera.entryPoint` and astera plugins init x --watch', new Set())).toEqual([
       'files.delete',
       'jobs.cancel',
       'storage.clear',
@@ -140,7 +146,7 @@ describe('the source readers', () => {
       'astera plugins init --watch'
     ])
     expect(
-      inventedNames('`workspace.head`, `network.origins`, `completion.exhausted`, `astera.minAsteraVersion` and astera plugins test --path . --fixtures f.json', new Set())
+      invented('`workspace.head`, `network.origins`, `completion.exhausted`, `astera.minAsteraVersion` and astera plugins test --path . --fixtures f.json', new Set())
     ).toEqual([])
   })
 
@@ -431,7 +437,7 @@ describe('docs/plugin-authoring-agent.md', () => {
 
 describe('every checked page', () => {
   it.each(CHECKED)('%s invents no name', (file) => {
-    expect(inventedNames(read(file), ALLOW)).toEqual([])
+    expect(invented(read(file), ALLOW)).toEqual([])
   })
 
   it.each(CHECKED)('%s has links that land', (file) => {
@@ -446,7 +452,7 @@ describe('every checked page', () => {
     const all = CHECKED.map(read).join('\n')
     for (const name of ALLOW) {
       expect(all, name).toContain(name)
-      expect(inventedNames(name, new Set()), name).toEqual([name])
+      expect(invented(name, new Set()), name).toEqual([name])
     }
   })
 })
