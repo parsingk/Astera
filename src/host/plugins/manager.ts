@@ -17,13 +17,13 @@ import { NpmFailed, NpmMissing, createNpm, installDependencies, packAndExtract, 
 import { NpmUnavailable } from './ownNpm'
 import { PackageRefused, extractPackage } from './tarball'
 import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeRegistry, type PluginRecord } from './registry'
-import { isVerifiedCopy } from './activation'
+import { createActivationWatch, isVerifiedCopy } from './activation'
 import { moveRetrying, type Rename } from './moves'
-import { REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
+import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
 import { PluginSettingsUnreadable, forgetKeptNote, forgetPluginData, keepPluginDataForDev, keptPluginData, pluginSecrets, pluginStorage, readPanelBindings, readSettings, updatePanelBindings, writeSettings } from './pluginData'
 import { isPrivateLiteral, originOf, type OriginAccess, type OriginGrant } from '../../core/plugins/broker'
-import { AUDIT_APP_FILE, AUDIT_FILE, readPluginAudit } from '../../core/plugins/pluginAudit'
+import { AUDIT_APP_FILE, AUDIT_FILE, readPluginAudit, type PluginAudit } from '../../core/plugins/pluginAudit'
 import { PluginBusy, createPluginLocks } from './locks'
 
 /** `ready`: an enabled UI-only plugin (Plugin API 2, ADR-008) with nothing to start and nothing missing. */
@@ -59,6 +59,8 @@ export interface PluginManager {
   records(): Promise<PluginRecord[]>
   /** Starts every enabled plugin this Astera runs: the Host calls it once it listens. */
   startAll(): Promise<void>
+  /** What the runtime said of a plugin (PE-D part 1): the health check of a copy under check is fed by it. */
+  runtimeChanged(id: string, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string): void
   /** The last lines of a plugin's log (design P13). */
   logs(id: unknown, lines: unknown): Promise<PluginsAnswer>
   /** The last records of the audit log, the Host's and the app's merged by time, of one plugin when `id` names one,
@@ -220,6 +222,11 @@ export function createPluginManager(d: {
   fetch?: typeof fetch
   /** For tests: the official catalog in place of the one compiled in (PE-C). */
   officialCatalog?: OfficialCatalog
+  /** How long a new copy must run with no crash to pass its check (PE-D part 1): the runtime's steady window unless a
+   *  test says otherwise. */
+  checkMs?: number
+  /** The plugin audit log: a check's verdict and a rollback are recorded here (PE-D part 1). Absent: nothing is. */
+  audit?: Pick<PluginAudit, 'record'>
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
@@ -297,6 +304,70 @@ export function createPluginManager(d: {
    *  lock first, queue second, always. An id that is not one is the command's own 400, from inside. */
   const byId = (id: unknown, fn: () => Promise<PluginsAnswer>): Promise<PluginsAnswer> =>
     typeof id === 'string' && id !== '' ? answerOf(() => locks.run(id, 'other', hex(), () => exclusive(fn))) : serial(fn)
+
+  // The health check (PE-D part 1, spec §5.1 Activating → Active / Failed). A copy under check (its record's `activation`)
+  // passes after a steady run, which the watch times from the runtime's word, or fails when the runtime gives up on it.
+  // The check holds no lock while it waits: only its verdict takes the plugin's lock and the queue, briefly, and a verdict
+  // for another operation than the record's (a newer install came) changes nothing.
+  const watch = createActivationWatch({ stableMs: d.checkMs ?? PLUGIN_TIMINGS.stableMs, onPass: (id, op) => verdict(id, op, settlePass) })
+  const previousAt = (folder: string): string => path.join(installed, previousFolder(folder))
+  /** The record without its check and its previous version. */
+  const checked = (r: PluginRecord): PluginRecord => {
+    const { activation: _a, previous: _p, ...rest } = r
+    return rest
+  }
+  const replaceRecord = async (r: PluginRecord): Promise<void> => {
+    await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? r : x)))
+  }
+
+  /** A check that passed, in the queue: the copy is the active version now, and the previous one goes. */
+  async function settlePass(r: PluginRecord): Promise<void> {
+    watch.drop(r.id)
+    await replaceRecord(checked(r))
+    await discard(previousAt(r.folder))
+    d.audit?.record({ plugin: r.id, event: 'activated', version: r.version })
+  }
+
+  /** A check that failed, in the queue. */
+  async function settleFailure(r: PluginRecord, reason: string): Promise<void> {
+    watch.drop(r.id)
+    await replaceRecord(checked(r))
+    await discard(previousAt(r.folder))
+    d.audit?.record({ plugin: r.id, event: 'activation-failed', version: r.version, detail: reason })
+  }
+
+  /** Settles the check of `id` with `settle`, when the record still names `operationId`'s check. */
+  function verdict(id: string, operationId: string, settle: (r: PluginRecord) => Promise<void>): void {
+    void locks
+      .run(id, 'other', operationId, () =>
+        exclusive(async () => {
+          const r = (await readRegistry(root)).find((x) => x.id === id)
+          if (r?.activation?.operationId !== operationId) return
+          await settle(r)
+        })
+      )
+      .catch((e: unknown) => d.log?.(`plugins: the check of ${id} could not be settled: ${e instanceof Error ? e.message : String(e)}`))
+  }
+
+  /** The runtime's word for each plugin, handled in the order it came. */
+  const heard = new Map<string, Promise<void>>()
+  function runtimeChanged(id: string, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string): void {
+    const handle = async (): Promise<void> => {
+      if (state === 'waiting' || state === 'stopped') {
+        watch.paused(id)
+        return
+      }
+      const r = (await readRegistry(root)).find((x) => x.id === id)
+      if (!r?.activation) return
+      if (state === 'running') watch.running(id, r.activation.operationId)
+      else verdict(id, r.activation.operationId, (rec) => settleFailure(rec, reason ?? 'it kept crashing'))
+    }
+    const next = (heard.get(id) ?? Promise.resolve()).then(handle).catch(() => {})
+    heard.set(id, next)
+    void next.then(() => {
+      if (heard.get(id) === next) heard.delete(id)
+    })
+  }
 
   /** A plugin's settings as stored, read against its installed schema (spec §24): the plain values that are valid for
    *  a key it still has, defaults filled; its secret settings (for the plugin alone); every secret value of the plugin,
@@ -738,10 +809,10 @@ export function createPluginManager(d: {
           revoked: await revokedReason(previous)
         })
       }
-      const previousAt = path.join(installed, previousFolder(folder))
+      const previousDir = previousAt(folder)
       const kept: PluginRecord['previous'] = keep && previous
         ? { version: previous.version, source: previous.source, granted: previous.granted, ...(previous.origins ? { origins: previous.origins } : {}), installedAt: previous.installedAt }
-        : checks && !dev && (await isFolder(previousAt))
+        : checks && !dev && (await isFolder(previousDir))
           ? previous?.previous
           : undefined
       // A running copy stops before its folder moves: Windows will not move a folder a process runs from. If the change
@@ -764,8 +835,8 @@ export function createPluginManager(d: {
       }
       // An earlier copy steps aside first and comes back if the change cannot be finished: as the previous version when
       // it is kept (replacing an older one), into a retired folder otherwise.
-      if (keep) await discard(previousAt)
-      const retired = (await isFolder(final)) ? (keep ? previousAt : retiredFor(folder)) : null
+      if (keep) await discard(previousDir)
+      const retired = (await isFolder(final)) ? (keep ? previousDir : retiredFor(folder)) : null
       if (retired) {
         try {
           await move(final, retired)
@@ -802,11 +873,15 @@ export function createPluginManager(d: {
       if (retired && !keep) await discard(retired)
       // No previous version is kept for this copy: one an earlier change left goes too (a dev install, a plugin with no
       // host entry, a previous record that names none)
-      if (!kept) await discard(previousAt)
-      await startIfRunnable(record)
+      if (!kept) await discard(previousDir)
+      // A copy this Astera does not run cannot start, so its check fails now rather than waiting for a start that will
+      // not come (PE-D part 1). Disabled, Safe Mode or a missing setting only delay the start: the check waits for it.
+      const cannotRun = checks ? incompatibility(m, host) : null
+      if (cannotRun !== null) await settleFailure(record, `this Astera does not run it: ${cannotRun}`)
+      else await startIfRunnable(record)
       return {
         status: 200,
-        body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}), operationId, ...(checks ? { activation: 'checking' } : {}) }
+        body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}), operationId, ...(checks && cannotRun === null ? { activation: 'checking' } : {}) }
       }
     }
   }
@@ -1061,6 +1136,9 @@ export function createPluginManager(d: {
       await putBack(e, retired, final).finally(() => startIfRunnable(r))
     }
     if (retired) await discard(retired)
+    // A check in progress and the previous version it kept go with it (PE-D part 1)
+    watch.drop(r.id)
+    await discard(previousAt(r.folder))
     // Its log goes with it, the rotated generation too: nothing can read it once the plugin is gone. Let go of first, so
     // a line still buffered cannot write it again.
     await d.runtime?.forget(r.folder)
@@ -1463,6 +1541,7 @@ export function createPluginManager(d: {
     settings: (id) => serial(() => settings(id)),
     configure: (id, set, unset) => byId(id, () => configure(id, set, unset)),
     stopNpm: () => npm.stopAll?.(),
+    runtimeChanged,
     startAll: () =>
       serial(async () => {
         for (const r of await readRegistry(root)) await startIfRunnable(r)

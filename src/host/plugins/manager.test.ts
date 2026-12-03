@@ -1992,3 +1992,151 @@ describe('keeping the previous copy', () => {
     expect(rt.calls).toEqual([`stop ${ID}`, `start ${ID}`])
   })
 })
+
+// PE-D part 1 (spec §5.1 Activating → Active / Failed): a new copy is checked after it starts. The runtime's word comes
+// through runtimeChanged (the real runtime calls it; here the test does), and a pass needs `checkMs` of steady running.
+describe('the health check', () => {
+  const ID = '@acme/astera-jira'
+  const FOLDER_NAME = '@acme+astera-jira'
+  const CHECK_MS = 80
+  const previousDir = (): string => path.join(installed(), `.previous-${FOLDER_NAME}`)
+  const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const setup = () => {
+    const rt = fakeRuntime()
+    const audits: { plugin: string; event: string; version?: string; detail?: string }[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      runtime: rt.runtime,
+      now: () => 1_000,
+      checkMs: CHECK_MS,
+      audit: { record: (e) => void audits.push(e) }
+    })
+    return { m, rt, audits, events: () => audits.filter((a) => a.plugin === ID).map((a) => a.event) }
+  }
+  /** Installs v1 and lets it pass its check. */
+  const installPassed = async (m: PluginManager): Promise<void> => {
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  }
+
+  it('a new copy that runs through the window is active: no activation, no previous, no .previous folder, audit activated', async () => {
+    const { m, events } = setup()
+    await installPassed(m)
+    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect(existsSync(previousDir())).toBe(true)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await recordOf())?.previous).toBeUndefined()
+    expect(existsSync(previousDir())).toBe(false)
+    expect(events().filter((e) => e === 'activated')).toHaveLength(2)
+  })
+
+  // Review Focus 3: the runtime retried it once, which is no failure
+  it('a plugin that crashes once and then runs steadily passes', async () => {
+    const { m, events } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await sleep(20)
+    m.runtimeChanged(ID, 'waiting')
+    await sleep(CHECK_MS)
+    expect((await recordOf())?.activation).toBeDefined()
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect(events()).toContain('activated')
+    expect(events()).not.toContain('activation-failed')
+  })
+
+  it('a first install that fails is failed with no rollback, audit activation-failed with the reason', async () => {
+    const { m, audits } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'failed', 'activate threw: boom')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await recordOf())?.version).toBe('1.0.0')
+    expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('activate threw: boom')
+  })
+
+  it('an install this Astera cannot run fails its check at once', async () => {
+    const { m, rt, events } = setup()
+    const r = await m.install({ path: await plugin('v1', { version: '1.0.0', astera: { minAsteraVersion: '9.0.0' } }), grant: ['jobs.read'] })
+    expect(r.status).toBe(200)
+    expect((await recordOf())?.activation).toBeUndefined()
+    expect(events()).toContain('activation-failed')
+    expect(rt.calls).not.toContain(`start ${ID}`)
+  })
+
+  it('a check waits while the plugin is disabled, and runs once it is enabled', async () => {
+    const { m } = setup()
+    await installPassed(m)
+    await m.setEnabled(ID, false)
+    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await sleep(CHECK_MS * 2)
+    expect((await recordOf())?.activation).toBeDefined()
+    expect(existsSync(previousDir())).toBe(true)
+    await m.setEnabled(ID, true)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect(existsSync(previousDir())).toBe(false)
+  })
+
+  it('a check waits in Safe Mode, and runs once Safe Mode ends', async () => {
+    const { m, rt } = setup()
+    await installPassed(m)
+    await m.safeMode({ on: true })
+    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await sleep(CHECK_MS * 2)
+    expect((await recordOf())?.activation).toBeDefined()
+    expect(existsSync(previousDir())).toBe(true)
+    rt.calls.length = 0
+    await m.safeMode({ on: false })
+    expect(rt.calls).toContain(`start ${ID}`)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  })
+
+  it('a check waits for a required setting, and runs once it is set', async () => {
+    const { m } = setup()
+    await installPassed(m)
+    const schema = { type: 'object', properties: { token: { type: 'string' } }, required: ['token'] }
+    await m.install({ path: await plugin('v2', { version: '1.1.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
+    await sleep(CHECK_MS * 2)
+    expect((await recordOf())?.activation).toBeDefined()
+    expect(existsSync(previousDir())).toBe(true)
+    await m.configure(ID, { token: 't' }, undefined)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  })
+
+  it('remove during a check removes .previous and the activation', async () => {
+    const { m } = setup()
+    await installPassed(m)
+    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    expect((await m.remove(ID)).status).toBe(200)
+    expect(existsSync(previousDir())).toBe(false)
+    await sleep(CHECK_MS * 2)
+    expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+  })
+
+  it('running again during a check restarts the window', async () => {
+    const { m } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await sleep(CHECK_MS / 2)
+    m.runtimeChanged(ID, 'running')
+    await sleep(CHECK_MS * 0.75)
+    expect((await recordOf())?.activation).toBeDefined()
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  })
+
+  it('a verdict for an older operation is ignored', async () => {
+    const { m } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    const second = await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await sleep(CHECK_MS * 2)
+    expect((await recordOf())?.activation?.operationId).toBe(body(second).operationId)
+  })
+})

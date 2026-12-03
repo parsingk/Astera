@@ -38,7 +38,8 @@ const fake = (): PluginManager & { calls: string[] } => {
     grantOrigin: vi.fn(ok('grantOrigin', { id: 'x', origins: [] })),
     revoke: vi.fn(ok('revoke', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true })),
     holdDev: vi.fn(ok('holdDev', { id: 'x', held: true })),
-    devClientGone: vi.fn(async () => [])
+    devClientGone: vi.fn(async () => []),
+    runtimeChanged: vi.fn()
   }
 }
 
@@ -323,7 +324,9 @@ describe('index.ts gives the Host a plugin manager', () => {
     const path = await import('node:path')
     const { fileURLToPath } = await import('node:url')
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.ts'), 'utf8')
-    expect(src).toMatch(/const plugins = createPluginManager\(\{ profileDir, hostVersion, runtime: pluginRuntime, log: \(m\) => log\.write\(m\), calls: pluginCalls \}\)/)
+    expect(src).toMatch(/const plugins = createPluginManager\(\{ profileDir, hostVersion, runtime: pluginRuntime, log: \(m\) => log\.write\(m\), calls: pluginCalls, audit: pluginAudit \}\)/)
+    // PE-D part 1: the runtime's word feeds the manager's health check
+    expect(src).toMatch(/onState: \(id, state, reason\) => plugins\.runtimeChanged\(id, state, reason\)/)
     expect(src).toMatch(/createHostOrch\(\{[\s\S]*?\n    plugins,\n/)
     // Phase 2 remaining (Plugin Inspector): the one counter the orch counts on and the manager answers from
     expect(src).toMatch(/const pluginCalls = createPluginCalls\(\)/)

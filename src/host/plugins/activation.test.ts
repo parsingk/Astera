@@ -1,7 +1,7 @@
 // PE-D part 1: which installed copy may be kept as the previous version (spec §5.2 "the previous verified, compatible,
 // non-revoked version"), and (Task 5) the watch that passes a copy after its steady run.
-import { describe, it, expect } from 'vitest'
-import { isVerifiedCopy } from './activation'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createActivationWatch, isVerifiedCopy } from './activation'
 import type { PluginRecord } from './registry'
 
 const record = (over: Partial<PluginRecord> = {}): PluginRecord => ({
@@ -35,5 +35,51 @@ describe('isVerifiedCopy', () => {
 
   it('a revoked copy is not', () => {
     expect(isVerifiedCopy(record(), { ...ok, revoked: 'compromised' })).toBe(false)
+  })
+})
+
+describe('createActivationWatch', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const watch = () => {
+    const passed: string[] = []
+    const w = createActivationWatch({ stableMs: 100, onPass: (id, op) => passed.push(`${id} ${op}`) })
+    return { w, passed }
+  }
+
+  it('passes after the steady window', () => {
+    vi.useFakeTimers()
+    const { w, passed } = watch()
+    w.running('p', 'op1')
+    vi.advanceTimersByTime(99)
+    expect(passed).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(passed).toEqual(['p op1'])
+  })
+
+  it('a waiting or a stop before the window ends cancels the pass', () => {
+    vi.useFakeTimers()
+    const { w, passed } = watch()
+    w.running('p', 'op1')
+    vi.advanceTimersByTime(50)
+    w.paused('p')
+    vi.advanceTimersByTime(500)
+    w.running('q', 'op2')
+    w.drop('q')
+    vi.advanceTimersByTime(500)
+    expect(passed).toEqual([])
+  })
+
+  it('running again restarts the window', () => {
+    vi.useFakeTimers()
+    const { w, passed } = watch()
+    w.running('p', 'op1')
+    vi.advanceTimersByTime(80)
+    w.running('p', 'op1')
+    vi.advanceTimersByTime(80)
+    expect(passed).toEqual([])
+    vi.advanceTimersByTime(20)
+    expect(passed).toEqual(['p op1'])
   })
 })

@@ -21,5 +21,9 @@ export const AUDIT_EVENTS = [
   'access-removed',
   'network',
   'network-refused',
-  'file-saved'
+  'file-saved',
+  // The install transaction (PE-D part 1): a new copy's health check, and the rollback of a failed update
+  'activated',
+  'activation-failed',
+  'rolled-back'
 ] as const

@@ -937,6 +937,9 @@ async function main(): Promise<void> {
     audit: pluginAudit,
     // A plugin's ctx.panels.post goes to the app, which hands it to that plugin's open panels (PE-B part 1)
     postToPanels: (plugin, panel, message) => server.broadcast({ t: 'plugin-panel-post', plugin, ...(panel !== undefined ? { panel } : {}), message }),
+    // A new copy's health check is fed by the runtime's word (PE-D part 1). The manager is made below: no plugin starts
+    // before it is, since plugins start from it
+    onState: (id, state, reason) => plugins.runtimeChanged(id, state, reason),
     // Event plugins are handed the public event log from a cursor of their own (plugin Phase 3 N1)
     events: eventLog,
     // Notification plugins are sent each one worded in the app's language, read when it is made, a Job by its
@@ -950,7 +953,7 @@ async function main(): Promise<void> {
       orch: { ready: () => orch.ready(), state: () => orch.state() }
     })
   })
-  const plugins = createPluginManager({ profileDir, hostVersion, runtime: pluginRuntime, log: (m) => log.write(m), calls: pluginCalls })
+  const plugins = createPluginManager({ profileDir, hostVersion, runtime: pluginRuntime, log: (m) => log.write(m), calls: pluginCalls, audit: pluginAudit })
   // A plugin panel's network requests, panel secrets, lasting state and messages to its Host code, asked by the app once
   // main has decided which plugin the panel is and that the person just acted (PE-B part 1)
   const panelBroker = createPanelBroker({ profileDir, records: () => plugins.records(), net: createPanelNet(), runtime: pluginRuntime, audit: pluginAudit, calls: pluginCalls })
