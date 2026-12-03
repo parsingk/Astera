@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, rolledBackLine, statusLabel, trustLabel } from './pluginsText'
+import { checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, noticeLines, npmNotice, permissionLabel, reasonLine, rolledBackLine, statusLabel, trustLabel } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
@@ -46,6 +46,26 @@ describe('permissionLabel and statusLabel', () => {
 })
 
 // PE-D part 1 (source pinning): the dialog names where the installed copy came from when the install changes it
+// PE-D part 2a: what the catalog says about an installed plugin
+describe('noticeLines', () => {
+  it('reads each notice in each language', () => {
+    const all = { update: { version: '0.3.0' }, replacement: { version: '0.2.0' }, catalogRevoked: 'leaks a token' }
+    expect(noticeLines(all, en)).toEqual([
+      { text: 'Update available: 0.3.0', warning: false },
+      { text: 'Install 0.2.0 instead.', warning: false },
+      { text: 'The catalog revoked this version: leaks a token', warning: true }
+    ])
+    expect(noticeLines({}, en)).toEqual([])
+    for (const t of [ko, ja, es]) {
+      const lines = noticeLines(all, t).map((l) => l.text)
+      expect(lines[0]).toContain('0.3.0')
+      expect(lines[1]).toContain('0.2.0')
+      expect(lines[2]).toContain('leaks a token')
+      expect(lines).not.toEqual(noticeLines(all, en).map((l) => l.text))
+    }
+  })
+})
+
 // PE-D part 1: a new copy under its check, and the last rollback
 describe('checkingLabel and rolledBackLine', () => {
   it('a checking plugin and a rolled back one read as such in each language', () => {

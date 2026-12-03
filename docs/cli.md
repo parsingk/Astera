@@ -715,7 +715,10 @@ naming that change's operation id.
 The Host checks the plugin catalog by itself: at its start from the index it kept (no network), then every 6 hours
 while a plugin is installed, turning off what the catalog that is set revokes ([the plugin guide](plugins.md#catalog)
 says what else it does and never does). `plugins catalog-configure --auto-check off` stops the network checks and
-`--auto-check on` checks at once; `plugins catalog` says when revocations are not checked automatically.
+`--auto-check on` checks at once; `plugins catalog` says when revocations are not checked automatically. `plugins list`
+and `plugins get` say what the catalog says about each plugin: `update available: <version>`, `revoked: <reason>` with
+`install <version> instead` when a newer version is there, and `the catalog revoked this version: <reason>` for an
+install from somewhere else, which keeps running.
 
 A link inside
 the folder that leads outside it stops the install; bundle the plugin or replace the link with a copy. A copy holds

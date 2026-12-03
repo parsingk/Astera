@@ -2259,7 +2259,7 @@ export interface PluginsApi {
    *  an exact version installed from it, and Safe Mode. */
   catalog(refresh: boolean): Promise<PluginsCallAnswer>
   catalogInspect(a: { id: string; version?: string }): Promise<PluginsCallAnswer>
-  catalogConfigure(a: { url: string; keys: { id: string; publicKey: string }[] } | { clear: true }): Promise<PluginsCallAnswer>
+  catalogConfigure(a: { url: string; keys: { id: string; publicKey: string }[] } | { clear: true } | { autoCheck: boolean }): Promise<PluginsCallAnswer>
   catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string } }): Promise<PluginsCallAnswer>
   safeMode(on: boolean): Promise<PluginsCallAnswer>
   settings(id: string): Promise<PluginsCallAnswer>

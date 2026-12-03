@@ -113,6 +113,16 @@ describe('PluginCatalogView, final review fixes', () => {
     expect(html).toContain(en('settings.plugins.catalog.newerInstalled'))
   })
 
+  // PE-D part 2a: the Host's automatic check, and what to install instead of a revoked version
+  it('shows the automatic check switch, says when it is off, and what to install instead of a revoked version', () => {
+    const on = render({ configured: true, url: 'u', sequence: 1, plugins: [], autoCheck: true })
+    expect(on).toContain(en('settings.plugins.catalog.autoCheck'))
+    expect(on).not.toContain(en('settings.plugins.catalog.autoCheckOff'))
+    expect(render({ configured: true, url: 'u', sequence: 1, plugins: [], autoCheck: false })).toContain(en('settings.plugins.catalog.autoCheckOff'))
+    const revoked = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installedRevoked: 'leaks a token' }] })
+    expect(revoked).toContain(en('settings.plugins.replacement', { version: '0.2.0' }))
+  })
+
   it('shows when the index stops being good to install from', () => {
     const html = render({ configured: true, url: 'u', sequence: 1, fetchedAt: Date.UTC(2026, 10, 27), expires: Date.UTC(2027, 0, 1), plugins: [] })
     expect(html).toContain(en('settings.plugins.catalog.expires', { when: new Date(Date.UTC(2027, 0, 1)).toLocaleDateString() }))

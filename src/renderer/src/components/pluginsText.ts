@@ -88,6 +88,19 @@ export function sourceLabel(source: Record<string, unknown>, t: T): string {
   }
 }
 
+/** What the catalog says about an installed plugin beside its revoked line (PE-D part 2a): an update, which newer version
+ *  to install instead of a revoked one, and a revocation of a version installed from elsewhere (a warning). */
+export function noticeLines(plugin: Record<string, unknown>, t: T): { text: string; warning: boolean }[] {
+  const version = (v: unknown): string | null => (v !== null && typeof v === 'object' && typeof (v as { version?: unknown }).version === 'string' ? (v as { version: string }).version : null)
+  const update = version(plugin.update)
+  const instead = version(plugin.replacement)
+  return [
+    ...(update !== null ? [{ text: t('settings.plugins.update', { version: update }), warning: false }] : []),
+    ...(instead !== null ? [{ text: t('settings.plugins.replacement', { version: instead }), warning: false }] : []),
+    ...(typeof plugin.catalogRevoked === 'string' ? [{ text: t('settings.plugins.catalogRevoked', { reason: plugin.catalogRevoked }), warning: true }] : [])
+  ]
+}
+
 /** The badge of a new copy inside its health check window (PE-D part 1), else null. */
 export const checkingLabel = (plugin: Record<string, unknown>, t: T): string | null => (plugin.checking === true ? t('settings.plugins.status.checking') : null)
 

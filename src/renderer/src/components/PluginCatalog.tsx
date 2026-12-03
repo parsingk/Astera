@@ -35,6 +35,7 @@ export function PluginCatalogView({
   onInstall,
   onConfigure,
   onClear,
+  onAutoCheck,
   failure,
   onRetry
 }: {
@@ -53,6 +54,8 @@ export function PluginCatalogView({
   onInstall: (id: string, version: string) => void
   onConfigure: (url: string, keys: string) => void
   onClear: () => void
+  /** Turns the Host's automatic catalog check on or off (PE-D part 2a); absent, the switch is shown and not usable. */
+  onAutoCheck?: (on: boolean) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [url, setUrl] = useState('')
@@ -111,6 +114,13 @@ export function PluginCatalogView({
       {typeof catalog.expires === 'number' && <p className="settings-hint">{t('settings.plugins.catalog.expires', { when: new Date(catalog.expires).toLocaleDateString() })}</p>}
       {expired && <p className="settings-hint is-warning">{t('settings.plugins.catalog.expired')}</p>}
       {typeof catalog.problem === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.problem', { problem: catalog.problem })}</p>}
+      {/* PE-D part 2a: the Host's automatic check, and what turning it off costs */}
+      <label className="settings-row">
+        <span>{t('settings.plugins.catalog.autoCheck')}</span>
+        <input type="checkbox" checked={catalog.autoCheck !== false} disabled={onAutoCheck === undefined} onChange={(e) => onAutoCheck?.(e.target.checked)} />
+      </label>
+      <p className="settings-hint">{t('settings.plugins.catalog.autoCheckHint')}</p>
+      {catalog.autoCheck === false && <p className="settings-hint is-warning">{t('settings.plugins.catalog.autoCheckOff')}</p>}
       {unavailable > 0 && <p className="settings-hint">{t('settings.plugins.catalog.unavailable', { count: unavailable })}</p>}
       <div className="settings-row plugin-catalog-filter">
         <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.search')} aria-label={t('settings.plugins.catalog.search')} value={query} onChange={(e) => onQuery(e.target.value)} />
@@ -152,6 +162,8 @@ export function PluginCatalogView({
             {str(p.sourceUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.source', { url: str(p.sourceUrl) })}</p>}
             {str(p.issuesUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.report', { url: str(p.issuesUrl) })}</p>}
             {typeof p.installedRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: p.installedRevoked })}</p>}
+            {/* PE-D part 2a: the newer version to install instead, beside the revoked line */}
+            {typeof p.installedRevoked === 'string' && canInstall && latest && installed && <p className="settings-hint">{t('settings.plugins.replacement', { version: str(latest.version) })}</p>}
             {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}
             {fresh.length > 0 && <p className="settings-hint">{t('settings.plugins.catalog.newPermissions', { list: fresh.map((x) => permissionLabel(x, t)).join(', ') })}</p>}
             {canInstall && latest && (
@@ -252,6 +264,15 @@ export function PluginCatalog({ installed, onChanged }: { installed: Row[] | nul
       }}
       onInstall={(id, version) => void install(id, version)}
       onConfigure={(url, keys) => void configure(url, keys)}
+      onAutoCheck={(on) => {
+        void window.api.plugins
+          .catalogConfigure({ autoCheck: on })
+          .catch(failed)
+          .then(async (r) => {
+            if (r.ok) await read(false)
+            else toast.error(failureLine(r, t))
+          })
+      }}
       onClear={() => {
         void window.api.plugins
           .catalogConfigure({ clear: true })

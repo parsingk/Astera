@@ -1448,6 +1448,29 @@ describe('plugins list and the catalog', () => {
     expect(b).not.toContain('development')
   })
 
+  // PE-D part 2a: what the catalog says about an installed plugin
+  it('plugins list and get say update available, what to install instead, and a revocation elsewhere', () => {
+    const base = { status: 'running', trust: 'trusted', permissions: [], source: { kind: 'catalog' } }
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { ...base, id: 'a', version: '0.1.0', update: { version: '0.2.0' } },
+        { ...base, id: 'b', version: '0.1.0', enabled: false, revoked: 'leaks a token', replacement: { version: '0.2.0' } },
+        { ...base, id: 'c', version: '0.1.0', source: { kind: 'npm' }, catalogRevoked: 'leaks a token' }
+      ]
+    }) as string
+    const [a, b, c] = out.split('\n')
+    expect(a).toMatch(/update available: 0\.2\.0$/)
+    expect(b).toMatch(/revoked: leaks a token\s+install 0\.2\.0 instead$/)
+    expect(c).toMatch(/the catalog revoked this version: leaks a token$/)
+    const plain = { id: 'b', version: '0.1.0', status: 'disabled', enabled: false }
+    expect(humanFor('plugins-get', { ...plain, revoked: 'leaks a token', replacement: { version: '0.2.0' } })).toBe(
+      `revoked: leaks a token\ninstall 0.2.0 instead\n${humanFor('projects-get', plain)}`
+    )
+    expect(humanFor('plugins-get', { ...plain, update: { version: '0.3.0' }, catalogRevoked: 'old' })).toBe(
+      `update available: 0.3.0\nthe catalog revoked this version: old\n${humanFor('projects-get', plain)}`
+    )
+  })
+
   // PE-D part 1: a new copy under its check, and the last rollback, as the app shows them
   it('plugins get and list say checking and the rollback', () => {
     const rolledBack = { from: '1.1.0', to: '1.0.0', reason: 'activate threw: boom', at: 1 }

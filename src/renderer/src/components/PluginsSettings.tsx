@@ -8,7 +8,7 @@ import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
 import { PluginCatalog } from './PluginCatalog'
-import { checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, replacesOf, rolledBackLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, noticeLines, npmNotice, permissionLabel, reasonLine, replacesOf, rolledBackLine, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
 import { useFocusBack } from '../lib/focusBack'
 import { restoreTarget } from '../lib/dialogFocus'
@@ -434,6 +434,12 @@ export function PluginCard({
       {(plugin.source as { kind?: unknown } | undefined)?.kind === 'catalog' && <span className="settings-hint">{t('settings.plugins.fromCatalog')}</span>}
       {typeof plugin.revoked === 'string' && <span className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: plugin.revoked })}</span>}
       {rolledBack !== null && <span className="settings-hint is-warning">{rolledBack}</span>}
+      {/* PE-D part 2a: an update, what to install instead of a revoked version, a revocation of a copy from elsewhere */}
+      {noticeLines(plugin, t).map((l) => (
+        <span key={l.text} className={`settings-hint${l.warning ? ' is-warning' : ''}`}>
+          {l.text}
+        </span>
+      ))}
       {reason !== '' && <span className={`settings-hint${status === 'failed' || status === 'incompatible' ? ' is-warning' : ''}`}>{reasonLine(reason, t)}</span>}
       {capabilities.length > 0 && (
         <div className="plugin-facts">

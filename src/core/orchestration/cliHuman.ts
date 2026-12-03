@@ -142,6 +142,20 @@ function fields(o: Record<string, unknown>): string {
   )
 }
 
+/** What the catalog says about an installed plugin (PE-D part 2a): revoked and what to install instead, an update, or a
+ *  revocation of a version installed from elsewhere. */
+function catalogMarks(p: Record<string, unknown>): string[] {
+  const version = (v: unknown): string | null => (v !== null && typeof v === 'object' && typeof (v as { version?: unknown }).version === 'string' ? (v as { version: string }).version : null)
+  const instead = version(p.replacement)
+  const update = version(p.update)
+  return [
+    ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : []),
+    ...(instead !== null ? [`install ${instead} instead`] : []),
+    ...(update !== null ? [`update available: ${update}`] : []),
+    ...(typeof p.catalogRevoked === 'string' ? [`the catalog revoked this version: ${p.catalogRevoked}`] : [])
+  ]
+}
+
 /** A plugin's copy under its health check and its last automatic rollback, as the app shows them (PE-D part 1). */
 function checkLines(p: Record<string, unknown>): string[] {
   const back = (p.rolledBack ?? null) as { from?: unknown; to?: unknown; reason?: unknown } | null
@@ -751,7 +765,7 @@ export function humanFor(
           const source = p.source as { kind?: unknown } | undefined
           const marks = [
             ...(source?.kind === 'catalog' ? ['from the catalog'] : []),
-            ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : []),
+            ...catalogMarks(p),
             ...(p.dev === true ? ['in development'] : []),
             ...checkLines(p)
           ]
@@ -964,9 +978,10 @@ export function humanFor(
     case 'plugins-catalog-install': {
       // PE-D part 1: a copy under its check and the last rollback, above the fields; the install's own word for the
       // check is that line, so it is not a field too
-      const { checking: _c, rolledBack: _r, activation, ...rest } = data
+      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, ...rest } = data
       const waiting = activation === 'checking' && data.checking !== true ? ['checked once it starts'] : []
-      return [...checkLines(data), ...waiting, fields(rest)].join('\n')
+      // PE-D part 2a: what the catalog says, above the fields too
+      return [...catalogMarks(data), ...checkLines(data), ...waiting, fields(rest)].join('\n')
     }
     // 잘 끝난 때만 여기까지 온다 — 나머지 끝은 종료 코드와 한 줄로 나간다(run.ts).
     case 'jobs-wait':
