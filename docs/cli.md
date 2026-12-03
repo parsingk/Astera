@@ -653,7 +653,10 @@ would give. A plugin this Astera would not run, which an install still takes, is
 problem.
 
 `init` writes a new folder from a template (`ui`, a panel; `host`, a plugin Astera runs; `check`, a completion check;
-`source`, a job source) and refuses a folder that already holds files.
+`source`, a job source) and refuses a folder that already holds files. Its package.json names the license, Apache-2.0
+unless `--license MIT` says otherwise, with the LICENSE file beside it, and pins the plugin SDK this Astera ships beside
+as a devDependency, for an editor's types only. An MIT license names its copyright holder: `--author`, else git's
+`user.name` where the folder goes; with neither, nothing is written.
 
 `pack` makes a package of a folder that validates: the same bytes each time the same Astera packs it (npm's layout,
 entries in order, one fixed time). What goes in follows npm: `files` in package.json chooses the files (package.json, a
@@ -805,7 +808,7 @@ astera plugins grants  --id <pluginId> [--revoke-origin <origin>] [--delete-secr
 astera plugins settings  --id <pluginId>
 astera plugins configure --id <pluginId> [--set <key=value>] [--unset <key>] [--stdin <key>]
 astera plugins validate --path <folder>
-astera plugins init <name> --template <kind>
+astera plugins init <name> --template <kind> [--license <id>] [--author <name>]
 astera plugins pack --path <folder> [--out <file>]
 astera plugins dev --path <folder> [--yes] [--grant <list>]
 astera plugins test --path <folder> [--set <key=value>]

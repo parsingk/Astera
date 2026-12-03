@@ -765,7 +765,10 @@ Bundle to CommonJS, as here, and point `astera.entry` at `dist/index.cjs`. Many 
 
 `astera plugins init <name> --template <kind>` writes a starting folder: `ui` (a panel, Plugin API 2), `host` (a
 plugin Astera runs), `check` (a completion check) or `source` (a job source), each the smallest that installs, in plain
-JavaScript with no dependency. `astera plugins validate --path <folder>` checks a folder the way an install would and
+JavaScript with no dependency. Its package.json names a license, Apache-2.0 unless `--license MIT` says otherwise, and a
+LICENSE file holds the text; an MIT license names its copyright holder, from `--author` or else git's `user.name`, and
+init writes nothing when it has neither. The plugin SDK this Astera ships beside is pinned as a devDependency: `npm
+install` gives an editor its types, and the plugin runs without it. `astera plugins validate --path <folder>` checks a folder the way an install would and
 names each problem by a code (`MANIFEST_INVALID` with the field it is about, `ENTRY_MISSING`, `UI_MISSING`,
 `COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), exit 1 when there is one; that this Astera would not run it is
 a warning (`INCOMPATIBLE`), since an install still takes it. Neither starts a Host

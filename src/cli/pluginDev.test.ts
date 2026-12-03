@@ -1,9 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { execFile } from 'node:child_process'
 import { promises as fs, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { pluginDevCommand } from './pluginDev'
+
+const git = (cwd: string, ...args: string[]): Promise<unknown> => promisify(execFile)('git', args, { cwd })
 
 // Phase 2 step 4a (spec E4): the plugin author's commands answered in the CLI process, without a Host.
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -85,6 +89,52 @@ describe('astera plugins init', () => {
     expect(kind).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'plugins init needs --template ui, host, check or source' } })
     const none = await pluginDevCommand({ cmd: 'plugins-init', args: { template: 'ui' }, cwd: dir, version: '1.6.0' })
     expect(none).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'plugins init needs the plugin name: astera plugins init <name> --template <kind>' } })
+    expect(await fs.readdir(dir)).toEqual([])
+  })
+
+  it('writes Apache-2.0 unless --license says otherwise', async () => {
+    const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'plain', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!r.ok) throw new Error(r.error.message)
+    expect(r.body.files).toContain('LICENSE')
+    expect(JSON.parse(await fs.readFile(path.join(dir, 'plain', 'package.json'), 'utf8')).license).toBe('Apache-2.0')
+    expect(await fs.readFile(path.join(dir, 'plain', 'LICENSE'), 'utf8')).toMatch(/^ +Apache License\n +Version 2\.0, January 2004\n/)
+  })
+
+  it('init --license MIT takes --author', async () => {
+    const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'mit', template: 'host', license: 'MIT', author: 'Ada Lovelace' }, cwd: dir, version: '1.6.0' })
+    if (!r.ok) throw new Error(r.error.message)
+    expect(JSON.parse(await fs.readFile(path.join(dir, 'mit', 'package.json'), 'utf8')).license).toBe('MIT')
+    expect(await fs.readFile(path.join(dir, 'mit', 'LICENSE'), 'utf8')).toMatch(new RegExp(`^MIT License\\n\\nCopyright \\(c\\) ${new Date().getFullYear()} Ada Lovelace\\n`))
+  })
+
+  it('init --license MIT reads git user.name in the folder it writes into', async () => {
+    await git(dir, 'init', '-q')
+    await git(dir, 'config', 'user.name', 'Grace Hopper')
+    const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'from-git', template: 'check', license: 'MIT' }, cwd: dir, version: '1.6.0' })
+    if (!r.ok) throw new Error(r.error.message)
+    expect(await fs.readFile(path.join(dir, 'from-git', 'LICENSE'), 'utf8')).toMatch(/^MIT License\n\nCopyright \(c\) \d{4} Grace Hopper\n/)
+  })
+
+  it('init --license MIT with no author anywhere refuses, naming --author, and writes nothing', async () => {
+    const empty = path.join(dir, 'empty.gitconfig')
+    await fs.writeFile(empty, '')
+    const saved = { global: process.env.GIT_CONFIG_GLOBAL, nosystem: process.env.GIT_CONFIG_NOSYSTEM }
+    process.env.GIT_CONFIG_GLOBAL = empty
+    process.env.GIT_CONFIG_NOSYSTEM = '1'
+    try {
+      const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'nobody', template: 'host', license: 'MIT' }, cwd: dir, version: '1.6.0' })
+      expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/--author/) } })
+    } finally {
+      for (const [key, value] of [['GIT_CONFIG_GLOBAL', saved.global], ['GIT_CONFIG_NOSYSTEM', saved.nosystem]] as const)
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    }
+    expect(await fs.readdir(dir)).toEqual(['empty.gitconfig'])
+  })
+
+  it('init --license GPL-3.0 is refused, naming the two it writes', async () => {
+    const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'gpl', template: 'host', license: 'GPL-3.0' }, cwd: dir, version: '1.6.0' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/Apache-2\.0.*MIT/) } })
     expect(await fs.readdir(dir)).toEqual([])
   })
 })

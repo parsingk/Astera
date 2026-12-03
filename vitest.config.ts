@@ -1,10 +1,15 @@
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import os from 'node:os'
 import { workersFor } from './vitest.workers'
 import { enforceHookPlugin } from './electron.vite.enforceHook'
 
+// The plugin SDK version `astera plugins init` pins, defined as the build defines it (electron.vite.config.ts)
+const pluginSdkVersion = (createRequire(import.meta.url)('./packages/plugin-sdk/package.json') as { version: string }).version
+
 export default defineConfig({
+  define: { __PLUGIN_SDK_VERSION__: JSON.stringify(pluginSdkVersion) },
   // The vendored shadcn and assistant-ui components (src/renderer/src/components/ui/,
   // components/assistant-ui/elements/) import each other through the `@` alias. electron.vite.config.ts
   // resolves it for the real app; without the same alias here, a test importing one of those

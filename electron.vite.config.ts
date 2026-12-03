@@ -12,10 +12,13 @@ import { cspPlugin } from './electron.vite.csp'
 // 앱과 CLI 는 한 프로그램이므로 버전도 하나여야 하고, 그 하나를 빌드가 박아 넣는다 — 두 곳에서
 // 읽으면 갈라진다.
 const version = (createRequire(import.meta.url)('./package.json') as { version: string }).version
+// The plugin SDK this build ships beside: `astera plugins init` pins a new plugin's devDependency to it (PE-B part 3).
+// Read from its own package.json here and in vitest.config.ts, so the pin moves with the SDK and is never typed twice.
+const pluginSdkVersion = (createRequire(import.meta.url)('./packages/plugin-sdk/package.json') as { version: string }).version
 
 export default defineConfig({
   main: {
-    define: { __ASTERA_VERSION__: JSON.stringify(version) },
+    define: { __ASTERA_VERSION__: JSON.stringify(version), __PLUGIN_SDK_VERSION__: JSON.stringify(pluginSdkVersion) },
     // Enforce's hook, bundled into one file the sessions' settings point at (electron.vite.enforceHook.ts)
     plugins: [externalizeDepsPlugin(), enforceHookPlugin()],
     build: {

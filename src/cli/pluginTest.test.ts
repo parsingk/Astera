@@ -46,6 +46,7 @@ async function loopback(answer: (body: string) => { status: number; json?: unkno
 
 /** Short waits, so a stuck plugin is found in a moment: the checks are the same. */
 const fast = { startMs: 15_000, stopGraceMs: 800, observeMs: 300 }
+const APACHE = { id: 'Apache-2.0', year: 2026 } as const
 const write = async (at: string, files: Record<string, string>): Promise<string> => {
   for (const [rel, body] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(at, rel)), { recursive: true })
@@ -62,7 +63,7 @@ const trusted = (name: string, entry: string, o: { permissions?: string[]; capab
 describe('testPlugin', () => {
   for (const kind of PLUGIN_TEMPLATES) {
     it(`passes the ${kind} template`, async () => {
-      const folder = await write(path.join(work, `tpl-${kind}`), pluginTemplate(kind, `tpl-${kind}`))
+      const folder = await write(path.join(work, `tpl-${kind}`), pluginTemplate(kind, `tpl-${kind}`, APACHE))
       const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
       if (!('checks' in r)) throw new Error(JSON.stringify(r))
       expect(r.checks.filter((c) => !c.ok), JSON.stringify(r.checks)).toEqual([])
@@ -161,7 +162,7 @@ describe('testPlugin', () => {
   }, 60_000)
 
   it('fails page for a UI page with an inline script or a remote address', async () => {
-    const files = pluginTemplate('ui', 'inline')
+    const files = pluginTemplate('ui', 'inline', APACHE)
     files['ui/index.html'] = files['ui/index.html'].replace('</body>', '<script>window.x = 1</script><img src="https://example.com/a.png"></body>')
     const folder = await write(path.join(work, 'inline'), files)
     const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
@@ -247,7 +248,7 @@ describe('testPlugin, final review', () => {
 
   // M10: a plugin this Astera would not run says so beside its checks
   it('answers the warnings of a plugin this Astera would not run', async () => {
-    const files = pluginTemplate('ui', 'later')
+    const files = pluginTemplate('ui', 'later', APACHE)
     files['package.json'] = JSON.stringify({ ...JSON.parse(files['package.json']), engines: { astera: '>=9.0.0' } })
     const r = await testPlugin({ folder: await write(path.join(work, 'later'), files), version: '1.6.0', launcher, timings: fast })
     expect(r).toMatchObject({ warnings: [{ code: 'INCOMPATIBLE' }] })

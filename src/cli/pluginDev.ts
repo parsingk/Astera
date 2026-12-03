@@ -9,10 +9,12 @@
 //   test      the plugin run against Astera's contract in the real plugin runtime and a fake Host (cli/pluginTest.ts)
 //
 // A file system error is an answer (FAILED, exit 1), never a stack trace (plugin CLI final review I3).
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import type { CliError } from '../core/orchestration/cliOutput'
 import { PLUGIN_SERVED_CAPABILITIES, parseManifest } from '../core/plugins/manifest'
 import { checkPluginFolder, type FolderCheck, type FolderProblem } from '../host/plugins/folderCheck'
@@ -20,6 +22,7 @@ import { moveRetrying } from '../host/plugins/moves'
 import { packFolder } from '../host/plugins/pack'
 import { PackageRefused, extractPackage } from '../host/plugins/tarball'
 import { configureArgs } from './plugins'
+import { PLUGIN_LICENSES, type PluginLicense } from './licenseTexts'
 import { PLUGIN_TEMPLATES, pluginTemplate, type PluginTemplate } from './pluginTemplates'
 import { testPlugin } from './pluginTest'
 
@@ -87,11 +90,23 @@ async function init(a: { args: Record<string, unknown>; cwd: string; version: st
   const kind = a.args.template
   if (typeof kind !== 'string' || !(PLUGIN_TEMPLATES as readonly string[]).includes(kind))
     return invalid('plugins init needs --template ui, host, check or source')
-  const files = pluginTemplate(kind as PluginTemplate, name)
+  const id = a.args.license ?? 'Apache-2.0'
+  if (typeof id !== 'string' || !(PLUGIN_LICENSES as readonly string[]).includes(id))
+    return invalid(`plugins init writes the license Apache-2.0 (the default) or MIT, not ${String(id)}: give --license Apache-2.0 or --license MIT`)
+  if (a.args.author !== undefined && (typeof a.args.author !== 'string' || a.args.author.trim() === ''))
+    return invalid('plugins init --author needs the name the license names as its copyright holder')
+  const folder = path.resolve(a.cwd, name.split('/').pop() as string)
+  // MIT names its copyright holder: --author, else git's user.name where the folder goes, else nothing is written
+  let holder = typeof a.args.author === 'string' ? a.args.author.trim() : undefined
+  if (id === 'MIT' && holder === undefined) {
+    holder = await gitUserName(path.dirname(folder))
+    if (holder === undefined)
+      return invalid('an MIT license names its copyright holder, and git has no user.name here: give --author <name>')
+  }
+  const files = pluginTemplate(kind as PluginTemplate, name, { id: id as PluginLicense, holder, year: new Date().getFullYear() })
   // The name is the manifest's own: refused before anything is written, in the words an install would use
   const parsed = parseManifest(JSON.parse(files['package.json']))
   if (!parsed.ok) return invalid(parsed.problems.join('; '))
-  const folder = path.resolve(a.cwd, name.split('/').pop() as string)
   const held = await fs.readdir(folder).catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : undefined))
   if (held === undefined) return invalid(`${folder} is not a folder Astera can write into`)
   if (held !== null && held.length > 0) return { ok: false, error: { code: 'CONFLICT', message: `${folder} already holds files; nothing was written` } }
@@ -116,6 +131,18 @@ async function init(a: { args: Record<string, unknown>; cwd: string; version: st
       ...(check.plugin ? { plugin: check.plugin } : {}),
       next: [`astera plugins validate --path ${folder}`, `astera plugins install --path ${folder}`]
     }
+  }
+}
+
+/** git's user.name as seen from `cwd` (the repository's own, else the person's), or undefined when git is not there,
+ *  has none, or does not answer within 5 s. */
+async function gitUserName(cwd: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await promisify(execFile)('git', ['config', 'user.name'], { cwd, timeout: 5_000, windowsHide: true })
+    const name = stdout.trim()
+    return name === '' ? undefined : name
+  } catch {
+    return undefined
   }
 }
 

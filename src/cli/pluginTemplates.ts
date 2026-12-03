@@ -2,7 +2,9 @@
 // three trusted ones, a Host plugin, a completion check and a job source. Each is the smallest plugin of its kind that
 // installs and runs, in plain JavaScript with no dependency, so its folder installs as it is; the plugin SDK's types are
 // named in JSDoc for an editor and tsc only, as the samples in examples/plugins do. cli/pluginTemplates.test.ts checks
-// each passes the folder check an install makes.
+// each passes the folder check an install makes. Each package.json names its license and pins, as a devDependency only,
+// the plugin SDK this Astera build ships beside (PE-B part 3), and a LICENSE file goes with it (cli/licenseTexts.ts).
+import { licenseText, type PluginLicense } from './licenseTexts'
 
 export const PLUGIN_TEMPLATES = ['ui', 'host', 'check', 'source'] as const
 export type PluginTemplate = (typeof PLUGIN_TEMPLATES)[number]
@@ -12,6 +14,20 @@ export function displayNameOf(name: string): string {
   const last = name.split('/').pop() ?? name
   const words = last.replace(/[-_.]+/g, ' ').trim()
   return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** The plugin SDK version this build ships beside, which a new plugin pins. A build without it is a broken build, said
+ *  so, rather than a plugin pinned to a guess. */
+export function pluginSdkVersion(): string {
+  if (typeof __PLUGIN_SDK_VERSION__ !== 'string' || __PLUGIN_SDK_VERSION__ === '') throw new Error('this Astera build does not know its plugin SDK version')
+  return __PLUGIN_SDK_VERSION__
+}
+
+/** What a template is written with: the license its package.json names and its LICENSE holds. */
+export interface TemplateLicense {
+  id: PluginLicense
+  holder?: string
+  year: number
 }
 
 const lines = (...l: string[]): string => l.join('\n') + '\n'
@@ -33,6 +49,8 @@ const readme = (display: string, about: string, use: string[]): string =>
     '```',
     '',
     ...use,
+    '',
+    '`npm install` gives an editor the plugin SDK\'s types; the plugin runs without it.',
     '',
     'The plugin guide (docs/plugins.md in the Astera repository) says what each field of package.json means and what the',
     'plugin may do.'
@@ -68,6 +86,8 @@ function ui(name: string, display: string): Record<string, string> {
       '</html>'
     ),
     'ui/panel.js': lines(
+      '// @ts-check',
+      '/// <reference types="@astera-app/plugin-sdk/panel" />',
       "// The panel's page. It runs in a sandboxed panel of its own: no Node, no network, no inline script, and one bridge,",
       '// window.astera, whose context() says which plugin and panel this is and, with workspace.read, which project is open.',
       'window.astera.context().then(',
@@ -206,8 +226,13 @@ function source(name: string, display: string): Record<string, string> {
   }
 }
 
-/** The files of the `kind` template for the npm name `name`, by their path in the plugin folder. */
-export function pluginTemplate(kind: PluginTemplate, name: string): Record<string, string> {
+/** The files of the `kind` template for the npm name `name`, by their path in the plugin folder: the kind's own, its
+ *  package.json given the license and the SDK pin, and the LICENSE. */
+export function pluginTemplate(kind: PluginTemplate, name: string, license: TemplateLicense): Record<string, string> {
   const display = displayNameOf(name)
-  return kind === 'ui' ? ui(name, display) : kind === 'host' ? host(name, display) : kind === 'check' ? check(name, display) : source(name, display)
+  const files = kind === 'ui' ? ui(name, display) : kind === 'host' ? host(name, display) : kind === 'check' ? check(name, display) : source(name, display)
+  // The license beside the description, as npm init places it; the SDK last, after the manifest it types
+  const { name: n, version, displayName, description, ...rest } = JSON.parse(files['package.json']) as Record<string, unknown>
+  const pkg = { name: n, version, displayName, description, license: license.id, ...rest, devDependencies: { '@astera-app/plugin-sdk': pluginSdkVersion() } }
+  return { ...files, 'package.json': json(pkg), LICENSE: licenseText(license) }
 }
