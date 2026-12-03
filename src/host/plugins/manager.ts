@@ -16,7 +16,8 @@ import { parseNpmSpec } from '../../core/plugins/npmSpec'
 import { NpmFailed, NpmMissing, createNpm, installDependencies, packAndExtract, type NpmRun, type NpmRunner } from './npm'
 import { NpmUnavailable } from './ownNpm'
 import { PackageRefused, extractPackage } from './tarball'
-import { RegistryUnreadable, pluginsRoot, readRegistry, writeRegistry, type PluginRecord } from './registry'
+import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeRegistry, type PluginRecord } from './registry'
+import { isVerifiedCopy } from './activation'
 import { moveRetrying, type Rename } from './moves'
 import { REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
@@ -724,6 +725,25 @@ export function createPluginManager(d: {
       const folder = pluginFolderName(m.id)
       const final = path.join(installed, folder)
       const previous = records.find((r) => r.id === m.id)
+      // PE-D part 1: a copy with a host entry is checked once it starts. The earlier copy is kept as the previous version
+      // when it is verified (asked before the stop below, which ends what the runtime knew of it), and a dev install keeps
+      // none. An unverified earlier copy is discarded as before, and a verified previous version kept for it stays.
+      const checks = m.entry !== undefined
+      let keep = false
+      if (previous && checks && !dev) {
+        const earlier = await readManifest(final)
+        keep = isVerifiedCopy(previous, {
+          failed: d.runtime?.status(previous.id)?.status === 'failed',
+          incompatible: earlier.ok ? incompatibility(earlier.manifest, host) : earlier.error,
+          revoked: await revokedReason(previous)
+        })
+      }
+      const previousAt = path.join(installed, previousFolder(folder))
+      const kept: PluginRecord['previous'] = keep && previous
+        ? { version: previous.version, source: previous.source, granted: previous.granted, ...(previous.origins ? { origins: previous.origins } : {}), installedAt: previous.installedAt }
+        : checks && !dev && (await isFolder(previousAt))
+          ? previous?.previous
+          : undefined
       // A running copy stops before its folder moves: Windows will not move a folder a process runs from. If the change
       // then fails, the earlier copy is put back and started again.
       if (previous) await d.runtime?.stop(previous.id)
@@ -742,8 +762,10 @@ export function createPluginManager(d: {
         await startPrevious()
         throw e
       }
-      // An earlier copy steps aside first and comes back if the change cannot be finished.
-      const retired = (await isFolder(final)) ? retiredFor(folder) : null
+      // An earlier copy steps aside first and comes back if the change cannot be finished: as the previous version when
+      // it is kept (replacing an older one), into a retired folder otherwise.
+      if (keep) await discard(previousAt)
+      const retired = (await isFolder(final)) ? (keep ? previousAt : retiredFor(folder)) : null
       if (retired) {
         try {
           await move(final, retired)
@@ -767,7 +789,9 @@ export function createPluginManager(d: {
         installId: previous?.installId ?? hex(),
         source,
         ...originsField(installGrants(origins, previous?.origins ?? [], now())),
-        ...(dev ? { dev: true as const } : {})
+        ...(dev ? { dev: true as const } : {}),
+        ...(checks ? { activation: { state: 'checking' as const, since: now(), operationId } } : {}),
+        ...(kept ? { previous: kept } : {})
       }
       try {
         await writeRegistry(root, [...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
@@ -775,9 +799,15 @@ export function createPluginManager(d: {
         await discard(final)
         await putBack(e, retired, final).finally(startPrevious)
       }
-      if (retired) await discard(retired)
+      if (retired && !keep) await discard(retired)
+      // No previous version is kept for this copy: one an earlier change left goes too (a dev install, a plugin with no
+      // host entry, a previous record that names none)
+      if (!kept) await discard(previousAt)
       await startIfRunnable(record)
-      return { status: 200, body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}), operationId } }
+      return {
+        status: 200,
+        body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}), operationId, ...(checks ? { activation: 'checking' } : {}) }
+      }
     }
   }
 

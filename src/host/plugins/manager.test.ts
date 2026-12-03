@@ -170,11 +170,12 @@ describe('install', () => {
       installId: expect.stringMatching(/^[0-9a-f]{12}$/),
       dir: dirOf,
       source: { kind: 'folder', path: src },
-      // PE-D part 1: the change's operation id rides on the answer, not on the plugin as listed
-      operationId: expect.stringMatching(/^[0-9a-f]{12}$/)
+      // PE-D part 1: the change's operation id and its health check ride on the answer, not on the plugin as listed
+      operationId: expect.stringMatching(/^[0-9a-f]{12}$/),
+      activation: 'checking'
     })
     expect(await fs.readFile(path.join(dirOf, 'dist', 'plugin.js'), 'utf8')).toBe('export default {}')
-    const { operationId: _op, ...asListed } = body(r)
+    const { operationId: _op, activation: _check, ...asListed } = body(r)
     expect(await listed()).toEqual([asListed])
     expect(await leftovers()).toEqual([])
   })
@@ -357,15 +358,14 @@ describe('listNow', () => {
     expect((await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })).status).toBe(200)
     hold = true
     const installing = m.install({ path: await plugin('second', { name: '@acme/astera-linear' }), grant: ['jobs.read'] })
-    let listedBehind = false
-    const behind = m.list().then(() => (listedBehind = true))
     const now = await m.listNow()
     expect(now.status).toBe(200)
     expect((body(now).plugins as Array<{ id: string }>).map((p) => p.id)).toEqual(['@acme/astera-jira'])
-    expect(listedBehind).toBe(false)
+    // PE-D part 1: an install's copy runs beside the global queue, so a queued list answers during it too
+    const queued = await m.list()
+    expect((body(queued).plugins as Array<{ id: string }>).map((p) => p.id)).toEqual(['@acme/astera-jira'])
     release()
     expect((await installing).status).toBe(200)
-    await behind
     expect(((await m.listNow()).body as { plugins: unknown[] }).plugins).toHaveLength(2)
   })
 })
@@ -1877,5 +1877,118 @@ describe('network grants', () => {
     expect(existsSync(panelBindingsFile(profile, folder))).toBe(false)
     expect(existsSync(storageFile(profile, folder))).toBe(false)
     expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+  })
+})
+
+// PE-D part 1 (spec §5.1, §5.2): an update keeps the previous verified copy beside the new one, which is marked for its
+// health check. Task 5 makes checks pass; here a record whose `activation` is dropped stands for a copy that passed.
+describe('keeping the previous copy', () => {
+  const ID = '@acme/astera-jira'
+  const FOLDER_NAME = '@acme+astera-jira'
+  const previousDir = (): string => path.join(installed(), `.previous-${FOLDER_NAME}`)
+  const versionIn = async (dirOf: string): Promise<string> => (JSON.parse(await fs.readFile(path.join(dirOf, 'package.json'), 'utf8')) as { version: string }).version
+  const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+  /** The installed copy passed its check: its record loses `activation`. */
+  const passed = async (): Promise<void> => {
+    const rs = await readRegistry(pluginsRoot(profile))
+    await writeRegistry(pluginsRoot(profile), rs.map((r) => {
+      const { activation: _a, ...rest } = r
+      return rest
+    }))
+  }
+
+  it('a first install has activation and no previous', async () => {
+    const r = await manager.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    expect(body(r).activation).toBe('checking')
+    const rec = await recordOf()
+    expect(rec?.activation).toEqual({ state: 'checking', since: 1_000, operationId: body(r).operationId })
+    expect(rec?.previous).toBeUndefined()
+    expect(existsSync(previousDir())).toBe(false)
+  })
+
+  it('an update keeps the verified earlier copy as .previous and records it', async () => {
+    const v1 = await plugin('v1', { version: '1.0.0' })
+    await manager.install({ path: v1, grant: ['jobs.read'] })
+    await passed()
+    const r = await manager.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read', 'jobs.create'] })
+    expect(r.status).toBe(200)
+    expect(await versionIn(previousDir())).toBe('1.0.0')
+    expect(await versionIn(path.join(installed(), FOLDER_NAME))).toBe('1.1.0')
+    const rec = await recordOf()
+    expect(rec?.previous).toEqual({ version: '1.0.0', source: { kind: 'folder', path: v1 }, granted: ['jobs.read'], installedAt: 1_000 })
+    expect(rec?.activation).toEqual({ state: 'checking', since: 1_000, operationId: body(r).operationId })
+  })
+
+  it('an update of a UI-only plugin keeps no previous and has no activation', async () => {
+    const ui = async (folder: string, version: string): Promise<string> => {
+      const at = await plugin(folder, { name: 'ui-only', version, permissions: ['panels.register'], astera: { apiVersion: '2', entry: undefined, ui: 'page.html' } })
+      await fs.writeFile(path.join(at, 'page.html'), '<!doctype html><title>ui</title>')
+      return at
+    }
+    await manager.install({ path: await ui('u1', '1.0.0'), grant: ['panels.register'] })
+    const r = await manager.install({ path: await ui('u2', '1.1.0'), grant: ['panels.register'] })
+    expect(body(r).activation).toBeUndefined()
+    const rec = (await readRegistry(pluginsRoot(profile))).find((x) => x.id === 'ui-only')
+    expect(rec?.activation).toBeUndefined()
+    expect(rec?.previous).toBeUndefined()
+    expect(existsSync(path.join(installed(), '.previous-ui-only'))).toBe(false)
+  })
+
+  it('a dev install keeps no previous and drops an existing one', async () => {
+    await manager.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    await passed()
+    await manager.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect(existsSync(previousDir())).toBe(true)
+    await manager.install({ path: await plugin('v3', { version: '1.2.0' }), grant: ['jobs.read'], dev: true })
+    expect(existsSync(previousDir())).toBe(false)
+    expect((await recordOf())?.previous).toBeUndefined()
+  })
+
+  // Review Focus 2: a failed second update must not roll back to an unchecked first one
+  it('a second update while the first is checking keeps the copy that passed', async () => {
+    await manager.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    await passed()
+    await manager.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    const r = await manager.install({ path: await plugin('v3', { version: '1.2.0' }), grant: ['jobs.read'] })
+    expect(r.status).toBe(200)
+    expect(await versionIn(previousDir())).toBe('1.0.0')
+    expect((await recordOf())?.previous?.version).toBe('1.0.0')
+    expect(await versionIn(path.join(installed(), FOLDER_NAME))).toBe('1.2.0')
+  })
+
+  it('an update of a failed copy discards it', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, now: () => 1_000 })
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    await passed()
+    rt.statuses.set(ID, { status: 'failed', reason: 'boom' })
+    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect(existsSync(previousDir())).toBe(false)
+    expect((await recordOf())?.previous).toBeUndefined()
+  })
+
+  // Review Focus 5: Windows refusing the move aside fails the update whole
+  it('a move refused while the earlier copy steps aside fails the update whole and starts the earlier copy again', async () => {
+    const rt = fakeRuntime()
+    const eperm = (): NodeJS.ErrnoException => Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      runtime: rt.runtime,
+      now: () => 1_000,
+      renameWaitsMs: [],
+      rename: async (from, to) => {
+        if (path.basename(to).startsWith('.previous-')) throw eperm()
+        await fs.rename(from, to)
+      }
+    })
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    await passed()
+    rt.calls.length = 0
+    const r = await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect(r.status).toBe(500)
+    expect(await versionIn(path.join(installed(), FOLDER_NAME))).toBe('1.0.0')
+    expect((await recordOf())?.version).toBe('1.0.0')
+    expect(rt.calls).toEqual([`stop ${ID}`, `start ${ID}`])
   })
 })
