@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Astera plugin package.json",
+  "description": "The structure of an Astera plugin's package.json, for an editor. `astera plugins validate` is the authority: it checks rules a schema cannot hold (a command naming a declared panel, a theme's contrast, files in the folder), and a manifest this schema passes can still fail there.",
+  "type": "object",
+  "required": ["name", "version", "astera"],
+  "properties": {
+    "name": {
+      "description": "The npm package name, which is also the plugin's id.",
+      "type": "string",
+      "maxLength": 214,
+      "pattern": "^(?:@[a-z0-9-][a-z0-9-._]*\\/)?[a-z0-9-][a-z0-9-._]*$"
+    },
+    "version": {
+      "description": "A semver version.",
+      "type": "string",
+      "pattern": "^(\\d+)\\.(\\d+)\\.(\\d+)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "displayName": {
+      "description": "The name Astera shows; the package name when absent.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "description": {
+      "description": "One or two sentences Astera shows beside the plugin.",
+      "type": "string"
+    },
+    "license": {
+      "description": "An SPDX license id, or SEE LICENSE IN <file>. validate warns when it is missing or not one it knows.",
+      "type": "string"
+    },
+    "engines": {
+      "type": "object",
+      "properties": {
+        "astera": {
+          "description": "Plugin API 2: the Astera versions the plugin runs on, as comparators all of which must hold, such as \">=1.7.0 <2.0.0\".",
+          "type": "string"
+        }
+      }
+    },
+    "astera": {
+      "description": "What Astera reads: the Plugin API, what the plugin runs and shows, and what it asks for.",
+      "type": "object",
+      "required": ["apiVersion"],
+      "properties": {
+        "apiVersion": {
+          "description": "The Plugin API the plugin is written for. \"2\" adds a ui page, contributions and themes.",
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "entry": {
+          "description": "The Node file Astera starts, relative to the plugin's folder: trusted code with the person's rights. Required by Plugin API 1.",
+          "type": "string",
+          "minLength": 1
+        },
+        "ui": {
+          "description": "Plugin API 2: the .html page the plugin's panels show, relative to its folder.",
+          "type": "string",
+          "pattern": "\\.[Hh][Tt][Mm][Ll]$"
+        },
+        "capabilities": {
+          "description": "What the plugin's Host code serves; each needs an entry.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["event", "job-source", "completion-check", "notification"] }
+        },
+        "permissions": {
+          "description": "What the plugin asks Astera for. The first group opens Host commands to an entry; the second is the UI's (Plugin API 2).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "projects.read",
+              "jobs.read",
+              "jobs.create",
+              "jobs.run",
+              "runs.read",
+              "runs.control",
+              "tasks.read",
+              "tasks.write",
+              "questions.read",
+              "questions.answer",
+              "completion.read",
+              "events.subscribe",
+              "github.read",
+              "github.write",
+              "how-it-works.read",
+              "commands.register",
+              "panels.register",
+              "workspace.read",
+              "themes.register",
+              "network.request",
+              "files.read",
+              "files.write"
+            ]
+          }
+        },
+        "minAsteraVersion": {
+          "description": "The oldest Astera that runs the plugin.",
+          "type": "string",
+          "pattern": "^(\\d+)\\.(\\d+)\\.(\\d+)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+        },
+        "settingsSchema": { "$ref": "#/$defs/settingsSchema" },
+        "network": {
+          "description": "Plugin API 2: the origins the plugin always needs, granted with the install. Needs network.request.",
+          "type": "object",
+          "properties": {
+            "origins": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "required": ["origin", "access"],
+                "properties": {
+                  "origin": { "description": "https:// or http://, a host and an optional port, no path.", "type": "string" },
+                  "access": { "description": "read sends no body; send may.", "enum": ["read", "send"] }
+                }
+              }
+            }
+          }
+        },
+        "contributes": {
+          "description": "Plugin API 2: what the plugin adds to Astera's interface.",
+          "type": "object",
+          "properties": {
+            "commands": { "description": "Each opens one of the plugin's panels.", "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/command" } },
+            "panels": { "description": "Panels showing the plugin's ui page.", "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/panel" } },
+            "sidebar": { "description": "A panel shown in the sidebar from a rail button.", "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/sidebarView" } },
+            "statusBar": { "description": "A short text in the status bar that runs one of the plugin's commands.", "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/statusItem" } },
+            "themes": { "description": "Colour themes over a built-in base.", "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/theme" } }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "contributionId": {
+      "description": "Lower-case letters, digits and . _ -, starting with a letter or digit.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "command": {
+      "type": "object",
+      "required": ["id", "title", "panel"],
+      "properties": {
+        "id": { "$ref": "#/$defs/contributionId" },
+        "title": { "$ref": "#/$defs/title" },
+        "panel": { "description": "The id of a panel the plugin contributes.", "type": "string", "minLength": 1 }
+      }
+    },
+    "panel": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/contributionId" },
+        "title": { "$ref": "#/$defs/title" },
+        "fileTypes": {
+          "description": "Extensions, lower case and without a dot, whose files Astera offers to open in this panel. Needs files.read.",
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+_-]{0,15}$" }
+        }
+      }
+    },
+    "sidebarView": {
+      "type": "object",
+      "required": ["id", "title", "panel"],
+      "properties": {
+        "id": { "$ref": "#/$defs/contributionId" },
+        "title": { "$ref": "#/$defs/title" },
+        "panel": { "description": "The id of a panel the plugin contributes.", "type": "string" }
+      }
+    },
+    "statusItem": {
+      "type": "object",
+      "required": ["id", "text", "command"],
+      "properties": {
+        "id": { "$ref": "#/$defs/contributionId" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "command": { "description": "The id of a command the plugin contributes.", "type": "string" }
+      }
+    },
+    "hex": { "description": "A #rrggbb colour.", "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+    "theme": {
+      "description": "Colours over a built-in base; validate checks that text keeps its contrast and surfaces stay dark.",
+      "type": "object",
+      "required": ["id", "title", "base", "colors"],
+      "properties": {
+        "id": { "$ref": "#/$defs/contributionId" },
+        "title": { "$ref": "#/$defs/title" },
+        "base": { "enum": ["vega", "orion", "umbra", "aurora", "antares", "quasar", "sirius"] },
+        "colors": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bg": { "$ref": "#/$defs/hex" },
+            "rail": { "$ref": "#/$defs/hex" },
+            "panel": { "$ref": "#/$defs/hex" },
+            "elevated": { "$ref": "#/$defs/hex" },
+            "surfaceHover": { "$ref": "#/$defs/hex" },
+            "termBg": { "$ref": "#/$defs/hex" },
+            "line": { "$ref": "#/$defs/hex" },
+            "lineSoft": { "$ref": "#/$defs/hex" },
+            "text": { "$ref": "#/$defs/hex" },
+            "textDim": { "$ref": "#/$defs/hex" },
+            "textFaint": { "$ref": "#/$defs/hex" },
+            "railIcon": { "$ref": "#/$defs/hex" },
+            "accent": { "$ref": "#/$defs/hex" },
+            "accentInk": { "$ref": "#/$defs/hex" },
+            "statusBg": { "$ref": "#/$defs/hex" },
+            "statusInk": { "$ref": "#/$defs/hex" },
+            "mdLink": { "$ref": "#/$defs/hex" }
+          }
+        }
+      }
+    },
+    "settingsSchema": {
+      "description": "The settings a person sets with astera plugins configure; needs an entry.",
+      "type": "object",
+      "required": ["type", "properties"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "object" },
+        "properties": { "type": "object", "maxProperties": 50, "additionalProperties": { "$ref": "#/$defs/setting" } },
+        "required": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "setting": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["string", "number", "integer", "boolean"] },
+        "title": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 500 },
+        "default": { "type": ["string", "number", "boolean"] },
+        "enum": { "type": "array", "maxItems": 50 },
+        "secret": { "description": "A string kept in Astera's secret store and never shown.", "const": true }
+      }
+    }
+  }
+}

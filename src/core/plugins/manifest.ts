@@ -331,6 +331,11 @@ function contributionsOf(v: unknown, problems: string[]): PluginContributions {
 
 const EXTENSION = /^[a-z0-9][a-z0-9+_-]{0,15}$/
 
+/** The limits and patterns above that the SDK's manifest JSON Schema repeats (packages/plugin-sdk/manifest.schema.json),
+ *  for the test that holds the two together (manifestSchema.test.ts). */
+export const MANIFEST_MAX = { name: NAME_MAX, displayName: DISPLAY_NAME_MAX, title: TITLE_MAX, commands: MAX_COMMANDS, panels: MAX_PANELS } as const
+export const MANIFEST_PATTERNS = { name: NAME, version: SEMVER, contributionId: CONTRIBUTION_ID, extension: EXTENSION } as const
+
 /** A panel's `fileTypes`, or undefined when it declares none. */
 function fileTypesOf(id: string, v: unknown, problems: string[]): string[] | undefined {
   if (v === undefined) return undefined
