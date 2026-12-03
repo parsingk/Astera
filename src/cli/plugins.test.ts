@@ -153,7 +153,7 @@ describe('a source change', () => {
 describe('approving an update', () => {
   const change = (over: Record<string, unknown> = {}) => ({ newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['jobs.read'], ...over })
   const update = (over: Record<string, unknown> = {}, version = '1.1.0') => ({ ...INSPECTION, version, installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: change(over) } })
-  const BACK = update({ downgrade: true, backup: { version: '0.9.0', at: Date.UTC(2026, 11, 3) } }, '0.9.0')
+  const BACK = update({ downgrade: true, backup: { version: '0.9.0', at: new Date(2026, 11, 3, 1, 0).getTime() } }, '0.9.0')
 
   it('asks without --yes or --grant, and --yes grants only what was granted before', () => {
     expect(approvalOf(update(), {})).toEqual({ ask: true })

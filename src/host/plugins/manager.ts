@@ -727,7 +727,8 @@ export function createPluginManager(d: {
       // PE-D part 2b: auto-update, on rows that can have it, why it waits, the version a going back skips, the last one
       ...(f.fromCatalog ? { autoUpdate: r.autoUpdate === true } : {}),
       ...(autoWait !== null ? { autoUpdateWaits: autoWait } : {}),
-      ...(r.autoUpdateSkip !== undefined ? { autoUpdateSkip: r.autoUpdateSkip } : {}),
+      // The skip matters only to auto-update, so the row says it only while auto-update is on
+      ...(r.autoUpdateSkip !== undefined && r.autoUpdate === true ? { autoUpdateSkip: r.autoUpdateSkip } : {}),
       ...(r.autoUpdated !== undefined ? { autoUpdated: r.autoUpdated } : {}),
       ...(m?.ui !== undefined ? { ui: m.ui } : {}),
       ...(m?.apiVersion === '2' ? { contributes: m.contributes } : {}),

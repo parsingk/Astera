@@ -4078,6 +4078,8 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-catalog-filter .settings-gen-input, .plugin-catalog-source .settings-gen-input { flex: 1; min-width: 160px; }
 .plugin-catalog-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12px; }
 .plugin-catalog-card > button { align-self: flex-start; margin-top: 4px; }
+/* PE-D part 2b: the older version to go back to and its button, side by side */
+.plugin-catalog-goback { justify-content: flex-start; gap: 8px; margin-top: 4px; }
 .plugin-catalog-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .plugin-catalog-facts { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-dim); }
 .plugin-catalog-desc, .plugin-catalog-perms, .plugin-catalog-notes, .plugin-catalog-link { margin: 0; overflow-wrap: anywhere; }

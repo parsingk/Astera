@@ -1348,7 +1348,7 @@ describe('humanFor and the catalog', () => {
       configured: true,
       url: 'https://x.invalid/index.json',
       sequence: 4,
-      fetchedAt: Date.UTC(2026, 10, 27, 9, 0, 0),
+      fetchedAt: new Date(2026, 10, 27, 1, 2, 3).getTime(),
       expired: false,
       plugins: [
         { id: 'astera-hello-panel', publisher: 'example', trustLevel: 'restricted-ui', latest: { version: '0.2.0' }, installed: { version: '0.1.0', enabled: true, fromCatalog: true }, newPermissions: ['workspace.read'] },
@@ -1356,6 +1356,8 @@ describe('humanFor and the catalog', () => {
       ]
     })
     expect(out).toContain('catalog https://x.invalid/index.json, index 4')
+    // PE-D part 2b final check: the time it was read where the person is, as plugins audit says times
+    expect(out).toContain('read 2026-11-27 01:02:03')
     expect(out).toMatch(/astera-hello-panel\s+0\.2\.0\s+0\.1\.0\s+restricted UI\s+example\s+update asks for workspace\.read/)
     expect(out).toMatch(/astera-dusk-theme\s+-\s+-\s+themes only\s+example/)
   })
@@ -1492,7 +1494,7 @@ describe('plugins list and the catalog', () => {
     expect(waits('check-off')).toContain('auto-update waits for 0.2.0: the automatic catalog check is off')
     expect(waits('rolled-back')).toContain('auto-update waits for 0.2.0: it failed its check before')
     expect(waits('failed', 'boom')).toContain('auto-update waits for 0.2.0: the last try failed: boom')
-    expect(humanFor('plugins-get', { ...plain, backups: [{ version: '0.1.0', at: Date.UTC(2026, 11, 3) }, { version: '0.0.9', at: Date.UTC(2026, 11, 1) }] })).toBe(
+    expect(humanFor('plugins-get', { ...plain, backups: [{ version: '0.1.0', at: new Date(2026, 11, 3, 1, 0).getTime() }, { version: '0.0.9', at: new Date(2026, 11, 1, 23, 30).getTime() }] })).toBe(
       `backups: 0.1.0 (2026-12-03), 0.0.9 (2026-12-01)\n${humanFor('projects-get', plain)}`
     )
     expect(humanFor('plugins-get', { ...plain, backups: [] })).toBe(humanFor('projects-get', plain))

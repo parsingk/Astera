@@ -179,10 +179,14 @@ function autoUpdateMarks(p: Record<string, unknown>): string[] {
   ]
 }
 
+/** The day `at` falls on where the person is, as YYYY-MM-DD (a backup taken just after midnight is that day, not the UTC
+ *  one before it). */
+export const localDay = (at: number): string => localTime(new Date(at).toISOString()).slice(0, 10)
+
 /** `plugins get`'s backups line (PE-D part 2b): each version and the day it was backed up, newest first. */
 function backupLines(p: Record<string, unknown>): string[] {
   const list = (Array.isArray(p.backups) ? (p.backups as { version?: unknown; at?: unknown }[]) : []).filter((b) => typeof b.version === 'string' && typeof b.at === 'number')
-  return list.length > 0 ? [`backups: ${list.map((b) => `${str(b.version)} (${new Date(b.at as number).toISOString().slice(0, 10)})`).join(', ')}`] : []
+  return list.length > 0 ? [`backups: ${list.map((b) => `${str(b.version)} (${localDay(b.at as number)})`).join(', ')}`] : []
 }
 
 /** A plugin's copy under its health check and its last automatic rollback, as the app shows them (PE-D part 1). */
@@ -1042,7 +1046,8 @@ export function humanFor(
       return fields(data)
     // Phase 4: the signed catalog, Safe Mode and the registry tools
     case 'plugins-catalog': {
-      const when = typeof data.fetchedAt === 'number' ? `, read ${new Date(data.fetchedAt).toISOString().slice(0, 19).replace('T', ' ')}` : ''
+      // Where the person is, as every other time this prints (PE-D part 2b final check)
+      const when = typeof data.fetchedAt === 'number' ? `, read ${localTime(new Date(data.fetchedAt).toISOString())}` : ''
       // PE-C: the official catalog is the source when none is set
       const head = `${data.official === true ? 'official catalog' : 'catalog'} ${str(data.url)}${typeof data.sequence === 'number' ? `, index ${data.sequence}` : ''}${when}`
       const unavailable = Array.isArray(data.unavailable) ? data.unavailable.length : 0

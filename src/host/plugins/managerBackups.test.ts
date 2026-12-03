@@ -266,6 +266,8 @@ describe('going back', () => {
     await passed(m, '1.1.0')
     await passed(m, '1.0.0')
     expect((await recordOf())?.autoUpdateSkip).toBe('1.1.0')
+    // The row says it only while auto-update is on: with it off, nothing is skipped that a person would see
+    expect(body(await m.get(ID)).autoUpdateSkip).toBeUndefined()
     const rs = await readRegistry(pluginsRoot(profile))
     await writeRegistry(pluginsRoot(profile), rs.map((r) => ({ ...r, autoUpdateSkip: '3.0.0' })))
     await passed(m, '1.0.0')

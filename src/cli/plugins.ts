@@ -5,6 +5,7 @@ import path from 'node:path'
 import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
 import { describeSource, type InstallSource } from '../host/plugins/installSource'
 import { deltaReasons, type UpdateChange } from '../host/plugins/updateChange'
+import { localDay } from '../core/orchestration/cliHuman'
 
 /** What one Host call came back as: an answer, or none (`callHost`). */
 export type PluginCall = { status: number; body: unknown } | { unreachable: string } | { stuck: string }
@@ -62,7 +63,7 @@ function changeWords(c: UpdateChange, inspection: Record<string, unknown>, insta
   const version = String(inspection.version)
   const fresh = [...c.newPermissions, ...c.newOrigins.map((o) => (o.widened ? `send access to ${o.origin}` : `origin ${o.origin} (${o.access})`))]
   const gone = [...c.removedPermissions, ...c.removedOrigins.map((o) => `origin ${o.origin}`)]
-  const day = (at: number): string => new Date(at).toISOString().slice(0, 10)
+  const day = localDay
   return [
     ...(fresh.length > 0 ? [` New: ${fresh.join(', ')}.`] : []),
     ...(gone.length > 0 ? [` No longer asks for: ${gone.join(', ')}.`] : []),
