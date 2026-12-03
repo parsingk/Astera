@@ -633,8 +633,10 @@ astera plugins test --path ./my-plugin               runs it against a fake Host
 
 `plugins test` runs a copy of the folder in Astera's plugin runtime against a fake Host, without the app, and checks that
 it starts, answers its capability (a job source lists, reads and builds a Job; a completion check answers; an event or
-notification plugin keeps running after one), keeps running when the calls it was not granted are refused, and stops
-within 5 seconds of being asked. A restricted UI plugin's page is checked against what a panel allows, and a themes
+notification plugin keeps running after one), starts again after its process is ended from outside (`crash`), keeps
+running when the calls it was not granted are refused, and stops within 5 seconds of being asked. A completion check is
+also asked about two commits of a git repository the test makes (`stale`): an answer naming another commit than the one
+it was asked about fails, as Astera counts it as could not tell; without git that check is skipped. A restricted UI plugin's page is checked against what a panel allows, and a themes
 only plugin's themes are said to keep the theme rules. `--set
 key=value` gives the settings it needs, and `--fixtures <file>` the Host's answers: a JSON file
 `{ "host": { "<command>": <body> or { "status": <n>, "body": <v> } }, "check": { "input": { ... } } }`, answered only for a

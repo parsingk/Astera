@@ -785,8 +785,12 @@ astera plugins validate --path ./my-plugin
 ```
 
 `astera plugins test --path .` runs the plugin in Astera's plugin runtime against a fake Host, without the app: it starts,
-answers what its capability is asked, keeps running when a call it was not granted is refused, and stops when asked; a
-UI page is checked against what a panel allows. Each check that fails is named, with why. Each answer is read as
+answers what its capability is asked, starts again when its process is ended from outside (`crash`, and answers its
+first call again), keeps running when a call it was not granted is refused, and stops when asked; a UI page is checked
+against what a panel allows. A completion check is asked about commit A of a git repository the test makes, then about
+commit B (`stale`): an answer whose `revision` is not the commit it was asked about fails, since Astera counts it as
+could not tell, and a pending answer is asked once more with `previous`. An answer without `revision` passes, said so.
+Without git on PATH that check is skipped. Each check that fails is named, with why. Each answer is read as
 Astera reads it, so one Astera would refuse fails here. A job source's or a check's calls are its real code: a source
 that reads a service needs that service, and a setting it needs is given with `--set key=value`. The fake Host answers
 no project and nothing else unless `--fixtures <file>` gives the answers, as JSON:
