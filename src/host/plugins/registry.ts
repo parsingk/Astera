@@ -27,15 +27,27 @@ export interface PluginRecord {
     | { kind: 'folder'; path: string }
     | { kind: 'npm'; spec: string; version: string }
     | { kind: 'file'; path: string; sha256: string }
-    /** Phase 4: an exact version from a signed catalog, by the artifact's address and sha256. */
-    | { kind: 'catalog'; id: string; version: string; sha256: string; url: string }
+    /** Phase 4: an exact version from a signed catalog, by the artifact's address and sha256; PE-D part 1 adds the index it
+     *  came from and the entry's publisher, absent on a record from before. */
+    | { kind: 'catalog'; id: string; version: string; sha256: string; url: string; index?: string; publisher?: string }
   /** The origins its panels may reach (PE-B part 1): granted with the install for an origin its manifest declares, or by
    *  the person answering a prompt. Absent when there are none. */
   origins?: OriginGrant[]
   /** Installed by `astera plugins dev` (PE-B part 3), which removes it when it stops; any other install of the id writes
    *  none. Absent for every other install. */
   dev?: true
+  /** PE-D part 1: this copy is under its health check, from the moment it is in place until the check ends. A Host that
+   *  starts and finds it checks it again. */
+  activation?: { state: 'checking'; since: number; operationId: string }
+  /** PE-D part 1: what `installed/.previous-<folder>` holds, the last verified copy, so a rollback restores the record as
+   *  it was for that copy. */
+  previous?: { version: string; source: PluginRecord['source']; granted: PluginRecord['granted']; origins?: OriginGrant[]; installedAt: number }
+  /** PE-D part 1: the last automatic rollback, shown until the next install of the id. */
+  rolledBack?: { from: string; to: string; reason: string; at: number }
 }
+
+/** Where a plugin's previous verified copy waits (PE-D part 1), beside its active copy under `installed`. */
+export const previousFolder = (folder: string): string => `.previous-${folder}`
 
 const FILE = 'plugins.json'
 const VERSION = 1
@@ -63,6 +75,19 @@ const isGrant = (g: unknown): g is OriginGrant =>
   typeof g.at === 'number' &&
   (g.by === 'install' || g.by === 'prompt')
 
+const isSource = (s: unknown): s is PluginRecord['source'] =>
+  isObject(s) &&
+  ((s.kind === 'folder' && typeof s.path === 'string') ||
+    (s.kind === 'npm' && typeof s.spec === 'string' && typeof s.version === 'string') ||
+    (s.kind === 'file' && typeof s.path === 'string' && typeof s.sha256 === 'string') ||
+    (s.kind === 'catalog' &&
+      typeof s.id === 'string' &&
+      typeof s.version === 'string' &&
+      typeof s.sha256 === 'string' &&
+      typeof s.url === 'string' &&
+      (s.index === undefined || typeof s.index === 'string') &&
+      (s.publisher === undefined || typeof s.publisher === 'string')))
+
 const isRecord = (v: unknown): v is PluginRecord =>
   isObject(v) &&
   typeof v.id === 'string' &&
@@ -73,15 +98,21 @@ const isRecord = (v: unknown): v is PluginRecord =>
   v.granted.every((g) => typeof g === 'string') &&
   typeof v.installedAt === 'number' &&
   (v.origins === undefined || Array.isArray(v.origins)) &&
-  isObject(v.source) &&
-  ((v.source.kind === 'folder' && typeof v.source.path === 'string') ||
-    (v.source.kind === 'npm' && typeof v.source.spec === 'string' && typeof v.source.version === 'string') ||
-    (v.source.kind === 'file' && typeof v.source.path === 'string' && typeof v.source.sha256 === 'string') ||
-    (v.source.kind === 'catalog' &&
-      typeof v.source.id === 'string' &&
-      typeof v.source.version === 'string' &&
-      typeof v.source.sha256 === 'string' &&
-      typeof v.source.url === 'string'))
+  isSource(v.source)
+
+// PE-D part 1's fields: one that does not read is dropped, never the record (a write would otherwise lose the plugin)
+const isActivation = (a: unknown): a is NonNullable<PluginRecord['activation']> =>
+  isObject(a) && a.state === 'checking' && typeof a.since === 'number' && typeof a.operationId === 'string'
+const isPrevious = (p: unknown): p is NonNullable<PluginRecord['previous']> =>
+  isObject(p) &&
+  typeof p.version === 'string' &&
+  isSource(p.source) &&
+  Array.isArray(p.granted) &&
+  p.granted.every((g) => typeof g === 'string') &&
+  typeof p.installedAt === 'number' &&
+  (p.origins === undefined || (Array.isArray(p.origins) && p.origins.every(isGrant)))
+const isRolledBack = (r: unknown): r is NonNullable<PluginRecord['rolledBack']> =>
+  isObject(r) && typeof r.from === 'string' && typeof r.to === 'string' && typeof r.reason === 'string' && typeof r.at === 'number'
 
 export async function readRegistry(root: string): Promise<PluginRecord[]> {
   const file = path.join(root, FILE)
@@ -107,8 +138,14 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
   // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12). A dev
   // mark is only ever true; anything else there is no mark.
   return (parsed.plugins as PluginRecord[]).map((record) => {
-    const { dev, ...unmarked } = record
-    const r: PluginRecord = dev === true ? { ...unmarked, dev } : unmarked
+    const { dev, activation, previous, rolledBack, ...unmarked } = record
+    const r: PluginRecord = {
+      ...unmarked,
+      ...(dev === true ? { dev } : {}),
+      ...(isActivation(activation) ? { activation } : {}),
+      ...(isPrevious(previous) ? { previous } : {}),
+      ...(isRolledBack(rolledBack) ? { rolledBack } : {})
+    }
     if (r.origins === undefined) return r
     const origins = r.origins.filter(isGrant)
     const { origins: _all, ...rest } = r

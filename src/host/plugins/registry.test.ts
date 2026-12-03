@@ -112,6 +112,34 @@ describe('a record with network grants', () => {
   })
 })
 
+// PE-D part 1: a copy under check, the previous verified copy and the last rollback, and where a catalog install came from
+describe('the install transaction fields', () => {
+  it('reads and writes activation, previous, rolledBack and a catalog source index and publisher', async () => {
+    const r = record({
+      source: { kind: 'catalog', id: '@acme/astera-jira', version: '1.1.0', sha256: 'ab', url: 'https://c/x.tgz', index: 'https://c/index.json', publisher: 'acme' },
+      activation: { state: 'checking', since: 5, operationId: 'op1' },
+      previous: { version: '1.0.0', source: { kind: 'folder', path: path.join(dir, 'old') }, granted: ['jobs.read'], installedAt: 2 },
+      rolledBack: { from: '1.2.0', to: '1.1.0', reason: 'boom', at: 4 }
+    })
+    await writeRegistry(dir, [r])
+    expect(await readRegistry(dir)).toEqual([r])
+  })
+
+  it('drops a malformed activation, previous or rolledBack and reads the rest of the record', async () => {
+    await fs.mkdir(dir, { recursive: true })
+    for (const bad of [{ activation: { state: 'x', since: 1, operationId: 'o' } }, { previous: { version: 1 } }, { rolledBack: 'no' }]) {
+      await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [{ ...record(), ...bad }] }))
+      const [got] = await readRegistry(dir)
+      expect(got, JSON.stringify(bad)).toEqual(record())
+    }
+  })
+
+  it('reads a record from before this part unchanged', async () => {
+    await writeRegistry(dir, [record()])
+    expect(await readRegistry(dir)).toEqual([record()])
+  })
+})
+
 describe('a grant the registry cannot read', () => {
   it('is dropped, and the plugin and its other grants are kept', async () => {
     await fs.mkdir(dir, { recursive: true })
