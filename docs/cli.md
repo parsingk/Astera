@@ -636,7 +636,10 @@ it starts, answers its capability (a job source lists, reads and builds a Job; a
 notification plugin keeps running after one), keeps running when the calls it was not granted are refused, and stops
 within 5 seconds of being asked. A restricted UI plugin's page is checked against what a panel allows, and a themes
 only plugin's themes are said to keep the theme rules. `--set
-key=value` gives the settings it needs. It runs the plugin's code on this machine, as an install would.
+key=value` gives the settings it needs, and `--fixtures <file>` the Host's answers: a JSON file
+`{ "host": { "<command>": <body> or { "status": <n>, "body": <v> } }, "check": { "input": { ... } } }`, answered only for a
+call the plugin was granted, with `check.input` merged over the input a completion check is asked with. It runs the
+plugin's code on this machine, as an install would.
 
 `plugins dev` installs a folder as `install` does, with your approval, then watches it: once a change has settled it
 checks the folder as `validate` does and installs it again with the same grant, and an open panel of the plugin takes the
@@ -813,7 +816,7 @@ astera plugins validate --path <folder>
 astera plugins init <name> --template <kind> [--license <id>] [--author <name>]
 astera plugins pack --path <folder> [--out <file>]
 astera plugins dev --path <folder> [--yes] [--grant <list>]
-astera plugins test --path <folder> [--set <key=value>]
+astera plugins test --path <folder> [--set <key=value>] [--fixtures <file>]
 astera plugins catalog [--refresh]
 astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear]
 astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>]

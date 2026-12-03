@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { bundleLauncher } from '../pluginHost/testkit'
 import { removeFixture } from '../core/testFixtures'
 import { PLUGIN_TEMPLATES, pluginTemplate } from './pluginTemplates'
-import { testPlugin, type TestCheck } from './pluginTest'
+import { fixturesOf, testPlugin, type TestCheck } from './pluginTest'
 
 // Phase 2 step 4b (spec E4 test): a plugin checked against Astera's contract in the real plugin runtime, the Host a fake
 // whose answer to an ungranted call is the real gate's. The launcher is the one the app ships, bundled as the samples'
@@ -283,5 +283,89 @@ describe('the page check, final review', () => {
   it('fails a page that loads from the network, in an attribute or a stylesheet', async () => {
     const c = await page('remote', { 'ui/index.html': '<!doctype html><link rel="stylesheet" href="s.css">', 'ui/s.css': 'body { background: url("https://cdn.example.com/bg.png") }' })
     expect(c).toMatchObject({ ok: false, detail: expect.stringMatching(/https:\/\/cdn\.example\.com\/bg\.png/) })
+  })
+})
+
+// PE-B part 3 (spec test): Host answers from a fixture file, still behind the real gate; a check's input from it too
+describe('fixtures', () => {
+  /** A plugin that writes what each start got from `tasks.list` to `trace`: ok:<count>:<first id>, or refused. */
+  const tracing = (trace: string): string =>
+    [
+      "import { appendFileSync } from 'node:fs'",
+      'export default {',
+      '  async activate(ctx) {',
+      '    let line',
+      '    try {',
+      '      const { items } = await ctx.astera.tasks.list()',
+      "      line = `ok:${items.length}:${items[0]?.id ?? ''}`",
+      '    } catch {',
+      "      line = 'refused'",
+      '    }',
+      `    appendFileSync(${JSON.stringify(trace)}, line + String.fromCharCode(10))`,
+      '  }',
+      '}'
+    ].join('\n')
+  const traced = async (trace: string): Promise<string[]> => (await fs.readFile(trace, 'utf8')).split('\n').filter((l) => l !== '')
+
+  it('answers a granted call from the fixture', async () => {
+    const trace = path.join(work, 'fixture-granted.trace')
+    const folder = await write(path.join(work, 'fixture-granted'), trusted('fixture-granted', tracing(trace), { permissions: ['tasks.read'] }))
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, fixtures: { host: { 'tasks-list': [{ id: 't1', title: 'one' }] } } })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.filter((c) => !c.ok), JSON.stringify(r.checks)).toEqual([])
+    expect((await traced(trace))[0]).toBe('ok:1:t1')
+  }, 60_000)
+
+  it('answers a fixture written as status and body with that status', async () => {
+    const trace = path.join(work, 'fixture-status.trace')
+    const folder = await write(path.join(work, 'fixture-status'), trusted('fixture-status', tracing(trace), { permissions: ['tasks.read'] }))
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, fixtures: { host: { 'tasks-list': { status: 200, body: [{ id: 't2' }] } } } })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect((await traced(trace))[0]).toBe('ok:1:t2')
+    // Any other status is a refusal the plugin sees as one
+    const failing = path.join(work, 'fixture-status-500.trace')
+    const again = await write(path.join(work, 'fixture-status-500'), trusted('fixture-status-500', tracing(failing), { permissions: ['tasks.read'] }))
+    await testPlugin({ folder: again, version: '1.6.0', launcher, timings: fast, fixtures: { host: { 'tasks-list': { status: 500, body: { error: 'down' } } } } })
+    expect((await traced(failing))[0]).toBe('refused')
+  }, 60_000)
+
+  it('still refuses an ungranted call that has a fixture: the gate is asked first', async () => {
+    const trace = path.join(work, 'fixture-denied.trace')
+    const folder = await write(path.join(work, 'fixture-denied'), trusted('fixture-denied', tracing(trace), { permissions: ['tasks.read'] }))
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, fixtures: { host: { 'tasks-list': [{ id: 't1' }] } } })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(byName(r.checks)).toMatchObject({ starts: true, denied: true })
+    // Its whole grant first, then tasks.read withheld for denied
+    expect((await traced(trace)).slice(0, 2)).toEqual(['ok:1:t1', 'refused'])
+  }, 60_000)
+
+  it('merges check.input over the harness input, keeping its workspace', async () => {
+    const seen = path.join(work, 'fixture-check.json')
+    const entry = [
+      "import { writeFileSync } from 'node:fs'",
+      'export default {',
+      '  async runCheck(input) {',
+      `    writeFileSync(${JSON.stringify(seen)}, JSON.stringify(input))`,
+      "    return { status: 'passed', summary: 's' }",
+      '  }',
+      '}'
+    ].join('\n')
+    const folder = await write(path.join(work, 'fixture-check'), trusted('fixture-check', entry, { capabilities: ['completion-check'] }))
+    const fixtures = { check: { input: { task: { title: 'Fix the login' }, base: 'main', workspace: { root: '/elsewhere' } } } }
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, fixtures })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    const input = JSON.parse(await fs.readFile(seen, 'utf8')) as { task: { title: string }; base: string; jobId: string; workspace: { root: string } }
+    expect(input).toMatchObject({ task: { title: 'Fix the login' }, base: 'main', jobId: 'job_test' })
+    expect(input.workspace.root).not.toBe('/elsewhere')
+    expect(path.basename(input.workspace.root)).toBe('workspace')
+  }, 60_000)
+
+  it('fixturesOf refuses a file that is not the fixture shape, naming the field', () => {
+    expect(fixturesOf({ host: { 'tasks-list': [] }, check: { input: { base: 'main' } } })).toEqual({ ok: true, fixtures: { host: { 'tasks-list': [] }, check: { input: { base: 'main' } } } })
+    expect(fixturesOf([])).toEqual({ ok: false, problem: expect.stringMatching(/an object/) })
+    expect(fixturesOf({ host: 1 })).toEqual({ ok: false, problem: expect.stringMatching(/^host /) })
+    expect(fixturesOf({ check: { input: 2 } })).toEqual({ ok: false, problem: expect.stringMatching(/^check\.input /) })
+    expect(fixturesOf({ check: 3 })).toEqual({ ok: false, problem: expect.stringMatching(/^check /) })
+    expect(fixturesOf({ hosts: {} })).toEqual({ ok: false, problem: expect.stringMatching(/hosts/) })
   })
 })

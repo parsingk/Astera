@@ -281,6 +281,25 @@ describe('astera plugins test', () => {
     expect(broken).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringMatching(/would not install: ENTRY_MISSING/) } })
   })
 
+  // PE-B part 3, Review Focus 4: a fixture file that does not read stops the run before any plugin starts
+  it('test --fixtures with a file that is not JSON is FAILED naming the file, and starts nothing', async () => {
+    const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'fixed', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!init.ok) throw new Error(init.error.message)
+    await fs.writeFile(path.join(dir, 'answers.json'), '{ not json')
+    const r = await pluginDevCommand({ cmd: 'plugins-test', args: { path: 'fixed', fixtures: 'answers.json' }, cwd: dir, version: '1.6.0', launcher: '/nowhere/plugin-host.js' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringContaining(path.join(dir, 'answers.json')) } })
+    if (r.ok) throw new Error('expected a failure')
+    expect(r.error.details).toBeUndefined()
+    await fs.writeFile(path.join(dir, 'answers.json'), JSON.stringify({ host: 'all' }))
+    const shape = await pluginDevCommand({ cmd: 'plugins-test', args: { path: 'fixed', fixtures: 'answers.json' }, cwd: dir, version: '1.6.0', launcher: '/nowhere/plugin-host.js' })
+    expect(shape).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringMatching(/host /) } })
+  })
+
+  it('--fixtures with a missing file is INVALID_ARGUMENTS', async () => {
+    const r = await pluginDevCommand({ cmd: 'plugins-test', args: { path: 'anything', fixtures: 'missing.json' }, cwd: dir, version: '1.6.0', launcher: '/x' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringContaining('missing.json') } })
+  })
+
   it('runs with the launcher the app ships beside the CLI', () => {
     const run = readFileSync(path.join(here, 'run.ts'), 'utf8')
     expect(run).toMatch(/launcher: path\.join\(path\.dirname\(process\.argv\[1\] \?\? ''\), 'plugin-host\.js'\)/)

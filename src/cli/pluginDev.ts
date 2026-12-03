@@ -24,7 +24,7 @@ import { PackageRefused, extractPackage } from '../host/plugins/tarball'
 import { configureArgs } from './plugins'
 import { PLUGIN_LICENSES, type PluginLicense } from './licenseTexts'
 import { PLUGIN_TEMPLATES, pluginTemplate, type PluginTemplate } from './pluginTemplates'
-import { testPlugin } from './pluginTest'
+import { fixturesOf, testPlugin, type TestFixtures } from './pluginTest'
 
 type Outcome = { ok: true; body: Record<string, unknown> } | { ok: false; error: CliError }
 
@@ -238,7 +238,28 @@ async function test(a: { args: Record<string, unknown>; cwd: string; version: st
   const set = configureArgs({ set: a.args.set }, undefined)
   if ('error' in set) return invalid(set.error)
   const folder = path.resolve(a.cwd, a.args.path)
-  const r = await testPlugin({ folder, version: a.version, launcher: a.launcher ?? '', settings: set.args.set as Record<string, string> })
+  // A fixture file that does not read stops here, before any plugin starts (PE-B part 3)
+  let fixtures: TestFixtures | undefined
+  if (a.args.fixtures !== undefined) {
+    if (typeof a.args.fixtures !== 'string' || a.args.fixtures === '') return invalid('plugins test --fixtures needs a file of Host answers')
+    const file = path.resolve(a.cwd, a.args.fixtures)
+    let text: string
+    try {
+      text = await fs.readFile(file, 'utf8')
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === 'ENOENT' ? invalid(`the fixtures file ${file} is not there`) : failed(`could not read the fixtures file ${file}: ${reason(e)}`)
+    }
+    let json: unknown
+    try {
+      json = JSON.parse(text)
+    } catch (e) {
+      return failed(`the fixtures file ${file} is not JSON: ${reason(e)}`)
+    }
+    const read = fixturesOf(json)
+    if (!read.ok) return failed(`the fixtures file ${file} does not hold fixtures: ${read.problem}`)
+    fixtures = read.fixtures
+  }
+  const r = await testPlugin({ folder, version: a.version, launcher: a.launcher ?? '', settings: set.args.set as Record<string, string>, fixtures })
   if ('problems' in r) {
     if (r.problems.length === 1 && r.problems[0].code === 'NOT_A_FOLDER') return invalid(r.problems[0].message)
     return refused(folder, { problems: r.problems, warnings: [] })

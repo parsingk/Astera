@@ -44,6 +44,32 @@ const NOT_A_CHECK_RESULT = 'the plugin answered with something that is not a che
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** Host answers and a check's input from a fixture file (`--fixtures`, PE-B part 3). A host value is the 200 body of that
+ *  command, or `{ status, body }` when it is an object with exactly those two keys and a status from 100 to 599. */
+export interface TestFixtures {
+  host?: Record<string, unknown>
+  check?: { input?: Record<string, unknown> }
+}
+
+/** A fixture file's JSON read as fixtures, or the sentence saying which field is not what it should be. */
+export function fixturesOf(v: unknown): { ok: true; fixtures: TestFixtures } | { ok: false; problem: string } {
+  if (!isObject(v)) return { ok: false, problem: 'the fixtures are an object: { "host": { "<command>": <answer> }, "check": { "input": { ... } } }' }
+  const extra = Object.keys(v).filter((k) => k !== 'host' && k !== 'check')
+  if (extra.length > 0) return { ok: false, problem: `${extra.join(', ')} ${extra.length === 1 ? 'is not a field' : 'are not fields'} of the fixtures; they hold host and check` }
+  if (v.host !== undefined && !isObject(v.host)) return { ok: false, problem: 'host is an object of answers by command name, such as { "tasks-list": [] }' }
+  if (v.check !== undefined && !isObject(v.check)) return { ok: false, problem: 'check is an object holding input' }
+  const check = v.check as Record<string, unknown> | undefined
+  if (check?.input !== undefined && !isObject(check.input)) return { ok: false, problem: 'check.input is an object merged over the input a completion check is asked with' }
+  return { ok: true, fixtures: v as TestFixtures }
+}
+
+/** A fixture's answer as the Host would give it: `{ status, body }` as written, anything else a 200 body. */
+function fixtureAnswer(v: unknown): { status: number; body: unknown } {
+  if (isObject(v) && Object.keys(v).length === 2 && Object.hasOwn(v, 'body') && Number.isInteger(v.status) && (v.status as number) >= 100 && (v.status as number) <= 599)
+    return { status: v.status as number, body: v.body }
+  return { status: 200, body: v }
+}
+
 /** A page's references to what it loads: src and href (either quote, spaces around =), and in CSS url() and @import. */
 const ATTR_REFS = /\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
 const CSS_REFS = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi
@@ -156,7 +182,8 @@ async function contract(
   folder: string,
   ring: ReturnType<typeof createEventRing>,
   workspace: string,
-  t: TestTimings
+  t: TestTimings,
+  fixtures: TestFixtures
 ): Promise<TestCheck[]> {
   const out: TestCheck[] = []
   const ask = (method: string, params: unknown): Promise<unknown> => r.request(m.id, method, params, REQUEST_MS)
@@ -185,7 +212,9 @@ async function contract(
             : { name: c, ok: false, detail: `buildJobContext(${id}): ${context.problem}` }
         )
       } else if (c === 'completion-check') {
-        const input = { jobId: 'job_test', runId: 'run_test', taskId: 'task_test', task: { title: 'astera plugins test' }, workspace: { root: workspace } }
+        // What the fixture gives goes over the harness's input; the workspace stays the one the harness made
+        const built = { jobId: 'job_test', runId: 'run_test', taskId: 'task_test', task: { title: 'astera plugins test' }, workspace: { root: workspace } }
+        const input = { ...built, ...fixtures.check?.input, workspace: built.workspace }
         try {
           const answer = checkAnswerOf(await ask('completionCheck.run', { input }))
           out.push(
@@ -231,8 +260,11 @@ export async function testPlugin(a: {
   launcher: string
   settings?: Record<string, string>
   timings?: Partial<TestTimings>
+  /** Host answers and a check's input (`--fixtures`), already read by fixturesOf. */
+  fixtures?: TestFixtures
 }): Promise<{ problems: FolderProblem[] } | { plugin: { id: string; version: string }; ok: boolean; checks: TestCheck[]; warnings?: FolderProblem[] }> {
   const t = { ...TIMINGS, ...a.timings }
+  const fixtures = a.fixtures ?? {}
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-plugin-test-'))
   let runtime: PluginRuntime | null = null
   let folder = ''
@@ -276,8 +308,10 @@ export async function testPlugin(a: {
       host: () => ({ version: a.version, pid: process.pid, startedAt: new Date().toISOString(), features: ['orch', 'requests', 'events'] }),
       orch: {
         call: (async (c: { cmd: string; from?: { plugin?: { id: string; granted: ReadonlySet<string> } } }) => {
+          // The gate first: a fixture answers only a call the grant covers
           const refusal = pluginRefusal(c.cmd, c.from?.plugin)
           if (refusal !== null) return refusal
+          if (fixtures.host !== undefined && Object.hasOwn(fixtures.host, c.cmd)) return fixtureAnswer(fixtures.host[c.cmd])
           if (c.cmd === 'projects-list') return { status: 200, body: [] }
           return { status: 404, body: { error: `${c.cmd} is not answered by plugins test` } }
         }) as never
@@ -307,7 +341,7 @@ export async function testPlugin(a: {
     const up = await started(r, m.id, folder, t.startMs)
     checks.push(up.ok ? { name: 'starts', ok: true, detail: `running with ${m.permissions.length > 0 ? m.permissions.join(', ') : 'no permission'} granted` } : { name: 'starts', ok: false, detail: up.why })
     if (!up.ok) return done(checks)
-    checks.push(...(await contract(r, m, folder, ring, workspace, t)))
+    checks.push(...(await contract(r, m, folder, ring, workspace, t, fixtures)))
 
     // Calls refused: started again with only what its capabilities need
     const least = leastGrant(m)
