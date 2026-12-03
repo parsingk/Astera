@@ -4,6 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   PluginCursorUnreadable,
+  backupsDir,
+  copyPluginData,
+  restorePluginData,
   PluginStorageRefused,
   panelBindingsFile,
   pluginStorage,
@@ -239,5 +242,26 @@ describe('a panel store and the names objects already have', () => {
     await st.set('__proto__', { a: 1 })
     expect(await st.get('__proto__')).toEqual({ a: 1 })
     expect(await st.keys()).toEqual(['__proto__'])
+  })
+})
+
+// PE-D part 2b: what going back puts back, under the same per-file order the panel broker writes with
+describe('restoring a plugin’s data', () => {
+  it('restoring puts the backed up files back, deletes a kind the backup lacks, and a panel reads the restored value', async () => {
+    const st = pluginStorage(profile, 'back')
+    await st.set('a', 1)
+    const saved = path.join(dir, 'saved')
+    expect(await copyPluginData(profile, 'back', saved)).toEqual(['storage'])
+    await st.set('a', 2)
+    await writeSettings(profile, 'back', { x: 2 })
+    await restorePluginData(profile, 'back', saved, ['storage'])
+    expect(await pluginStorage(profile, 'back').get('a')).toBe(1)
+    expect(existsSync(settingsFile(profile, 'back'))).toBe(false)
+  })
+
+  it('removing a plugin’s data deletes its backups', async () => {
+    await fs.mkdir(path.join(backupsDir(profile, 'gone'), '1.0.0-1-abcdef'), { recursive: true })
+    await forgetPluginData(profile, 'gone')
+    expect(existsSync(backupsDir(profile, 'gone'))).toBe(false)
   })
 })

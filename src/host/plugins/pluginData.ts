@@ -354,6 +354,59 @@ export async function keptPluginData(profileDir: string, folder: string): Promis
 /** Forgets the note, leaving the data it spoke for where it is. */
 export const forgetKeptNote = (profileDir: string, folder: string): Promise<void> => fs.rm(keptNoteFile(profileDir, folder), { force: true })
 
+/** Where a plugin's data is backed up before a version change (PE-D part 2b): one folder per backup (pluginBackups.ts). */
+export const backupsDir = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'backups', folder)
+
+/** The data a backup holds (the person's decision 2, PE-D part 2b): the setting values, the panel storage and the panel
+ *  secret bindings. Never the secrets, and never the event cursor, whose restore would deliver events again. */
+export type BackedUp = 'settings' | 'storage' | 'panel'
+const backedUpFile = (profileDir: string, folder: string, kind: BackedUp): string =>
+  kind === 'settings' ? settingsFile(profileDir, folder) : kind === 'storage' ? storageFile(profileDir, folder) : panelBindingsFile(profileDir, folder)
+/** The two a panel writes from the panel broker's queue, so each is read and written in that file's order. */
+const ordered = <T>(profileDir: string, folder: string, kind: BackedUp, fn: () => Promise<T>): Promise<T> =>
+  kind === 'settings' ? fn() : inOrder(backedUpFile(profileDir, folder, kind), fn)
+const BACKED_UP: readonly BackedUp[] = ['settings', 'storage', 'panel']
+
+/** Copies the plugin's backed up kinds that exist to `dest/<kind>.json`, and answers which. */
+export async function copyPluginData(profileDir: string, folder: string, dest: string): Promise<BackedUp[]> {
+  await fs.mkdir(dest, { recursive: true })
+  const copied: BackedUp[] = []
+  for (const kind of BACKED_UP) {
+    const there = await ordered(profileDir, folder, kind, () =>
+      fs.copyFile(backedUpFile(profileDir, folder, kind), path.join(dest, `${kind}.json`)).then(
+        () => true,
+        (e: NodeJS.ErrnoException) => {
+          if (e.code === 'ENOENT') return false
+          throw e
+        }
+      )
+    )
+    if (there) copied.push(kind)
+  }
+  return copied
+}
+
+/** Puts the kinds in `files` back from `src/<kind>.json`, each whole, and deletes the other kinds (that version had none).
+ *  The panel storage's in-memory copy is dropped, so the next read is of the restored file. */
+export async function restorePluginData(profileDir: string, folder: string, src: string, files: readonly BackedUp[]): Promise<void> {
+  for (const kind of BACKED_UP) {
+    const file = backedUpFile(profileDir, folder, kind)
+    await ordered(profileDir, folder, kind, async () => {
+      if (kind === 'storage') stores.delete(file)
+      if (!files.includes(kind)) return fs.rm(file, { force: true })
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+      await fs.copyFile(path.join(src, `${kind}.json`), tmp)
+      try {
+        await moveRetrying(tmp, file)
+      } catch (e) {
+        await fs.rm(tmp, { force: true })
+        throw e
+      }
+    })
+  }
+}
+
 export async function forgetPluginData(profileDir: string, folder: string): Promise<void> {
   opened.delete(secretsDir(profileDir, folder))
   const bindings = panelBindingsFile(profileDir, folder)
@@ -364,6 +417,8 @@ export async function forgetPluginData(profileDir: string, folder: string): Prom
   await inOrder(bindings, () => fs.rm(bindings, { force: true }))
   await inOrder(storage, () => fs.rm(storage, { force: true }))
   await fs.rm(secretsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 })
+  // Its backups are its data too (PE-D part 2b)
+  await fs.rm(backupsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 })
   // A note that kept them for dev goes last, once what it kept is gone: a failure above leaves it to say so again
   await fs.rm(keptNoteFile(profileDir, folder), { force: true })
 }
