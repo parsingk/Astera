@@ -30,9 +30,10 @@ const API = 'docs/plugin-api.md'
 const MIGRATION = 'docs/plugin-migration.md'
 const GUIDE = 'resources/skills/plugin-authoring-guide.md'
 const STUB = 'resources/skills/plugin-authoring-stub.md'
+const TEMPLATE = 'docs/plugin-authoring-agent.md'
 
 /** Every page held to the SDK, the manifest and the CLI. */
-const CHECKED: readonly string[] = [API, MIGRATION, GUIDE, STUB]
+const CHECKED: readonly string[] = [API, MIGRATION, GUIDE, STUB, TEMPLATE]
 /** Names a checked page cites that do not exist on purpose: old names on the migration page, and what the SDK does not
  *  offer. Each must appear in a checked page and must not be a real name. */
 const ALLOW: ReadonlySet<string> = new Set<string>([
@@ -249,6 +250,16 @@ describe('resources/skills/plugin-authoring-stub.md', () => {
     expect(doc).toContain('astera plugins guide\n')
     expect(doc).toContain('astera plugins guide --api')
     expect(prose(doc)).toMatch(/not found, this session was not started by Astera/)
+  })
+})
+
+describe('docs/plugin-authoring-agent.md', () => {
+  it('says what parts 1 to 3 changed, and that inside Astera the skill is the source', () => {
+    const text = prose(read(TEMPLATE))
+    expect(text).not.toMatch(/no network/)
+    for (const word of ['window.astera.net', 'publish --registry', '](plugin-api.md)', 'astera-plugin-authoring', 'astera plugins guide'])
+      expect(text, word).toContain(word)
+    expect(text).toMatch(/dev[^.]*asks[^.]*terminal/)
   })
 })
 
