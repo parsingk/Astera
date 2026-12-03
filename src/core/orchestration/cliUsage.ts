@@ -287,13 +287,15 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-install': {
     summary: 'install a plugin from a folder, from npm or from a package file, after you approve what it asks for',
     detail:
-      'Shows the plugin, its version and the permissions it asks for, and installs nothing until you approve: --yes grants what it asks for, --grant names exactly what to grant (--grant "" grants none). Exits 2 until you approve. A plugin with a host entry runs trusted code on this machine: it can do anything you can, and its permissions limit only what it asks Astera for; a restricted UI plugin (Plugin API 2, only a ui page) starts no program; a themes only plugin runs no code and shows no page. The folder is copied into this profile; installing the same plugin again replaces it and asks again, and installing it from another place than the installed copy\'s says where that came from, which --yes approves too. A plugin with a host entry is checked: the new copy passes once it has run for 30 seconds with no crash, and until then plugins list says it is being checked; an update that fails its check puts the last copy that passed back by itself, and plugins list says it rolled back, from what and why. One change to a plugin runs at a time: an install while another runs is refused with 6. From npm, your npm fetches the package, or on a computer without Node.js an npm Astera fetches once from registry.npmjs.org; no install script runs, and the version installed is the one shown. From a package file (`plugins pack`), the file is read once and installed as it was shown, by its sha256. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Shows the plugin, its version and the permissions it asks for, and installs nothing until you approve: --yes grants what it asks for, --grant names exactly what to grant (--grant "" grants none). Exits 2 until you approve. A plugin with a host entry runs trusted code on this machine: it can do anything you can, and its permissions limit only what it asks Astera for; a restricted UI plugin (Plugin API 2, only a ui page) starts no program; a themes only plugin runs no code and shows no page. The folder is copied into this profile; installing the same plugin again replaces it and asks again, and installing it from another place than the installed copy\'s says where that came from, which --yes approves too. An update says what it newly asks for, what it no longer asks for, and a trust level or publisher it changes; it backs up the plugin\'s settings and panel data first, and going back to an older version needs --restore-data or --keep-data. A plugin with a host entry is checked: the new copy passes once it has run for 30 seconds with no crash, and until then plugins list says it is being checked; an update that fails its check puts the last copy that passed back by itself, and plugins list says it rolled back, from what and why. One change to a plugin runs at a time: an install while another runs is refused with 6. From npm, your npm fetches the package, or on a computer without Node.js an npm Astera fetches once from registry.npmjs.org; no install script runs, and the version installed is the one shown. From a package file (`plugins pack`), the file is read once and installed as it was shown, by its sha256. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json' },
       { name: 'npm', value: '<package>', about: 'a plugin published on npm: its name, with @version, @tag or a ^ or ~ range if you like' },
       { name: 'file', value: '<package.tgz>', about: 'a package `plugins pack` made' },
-      { name: 'yes', about: 'approve the permissions the plugin asks for' },
-      { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' }
+      { name: 'yes', about: 'approve: on a first install everything it asks for; on an update only what was granted before, refused when it asks for anything new or changes its trust level or publisher' },
+      { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
+      { name: 'restore-data', about: 'going back to an older version: put back the data backed up from that version (recommended)' },
+      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" }
     ]
   },
   'plugins-list': { summary: 'the plugins installed in this profile, with their status, what they were granted and what they offer' },
@@ -330,9 +332,30 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [
       { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins catalog`)', required: true },
       { name: 'version', value: '<version>', about: 'an exact version (default: the newest this Astera runs)' },
-      { name: 'yes', about: 'approve the permissions the plugin asks for' },
-      { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' }
+      { name: 'yes', about: 'approve: on a first install everything it asks for; on an update only what was granted before, refused when it asks for anything new or changes its trust level or publisher' },
+      { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
+      { name: 'restore-data', about: 'going back to an older version: put back the data backed up from that version (recommended)' },
+      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" }
     ]
+  },
+  'plugins-rollback': {
+    summary: 'go back to an older version of a plugin installed from the catalog, after you approve it and say what happens to its data',
+    detail:
+      "Installs the newest older version the catalog offers that this Astera runs and that is not revoked, or --version, the way catalog-install does: shown first, installed only with --yes or --grant, and with --restore-data (put back the data backed up from that version, recommended) or --keep-data (keep today's data, which the older version may not read). Secrets stay as they are, and today's data is backed up first. With auto-update on, the version left is skipped until a newer one. A plugin installed from npm, a folder or a package file goes back with plugins install naming the older version. Exits 2 until you approve. Refused with 5 inside an agent session (ASTERA_SESSION is set).",
+    flags: [
+      ID('<pluginId>', 'the plugin (from `plugins list`)'),
+      { name: 'version', value: '<version>', about: 'an exact older version (default: the newest older one)' },
+      { name: 'yes', about: 'approve what was granted before' },
+      { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
+      { name: 'restore-data', about: 'put back the data backed up from that version (recommended)' },
+      { name: 'keep-data', about: "keep today's data, which the older version may not read" }
+    ]
+  },
+  'plugins-auto-update': {
+    summary: 'let a plugin installed from the catalog update by itself when an update asks for nothing new, or no longer',
+    detail:
+      "After each of the Host's own catalog checks, a plugin with auto-update on is updated to the newest compatible version that is not revoked, when it keeps its publisher and trust level and asks for no new permission or network address; otherwise it waits and plugins list says why. Only for a plugin installed from the catalog that is set. Refused with 5 inside an agent session (ASTERA_SESSION is set).",
+    flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'on', about: 'let it update by itself' }, { name: 'off', about: 'no longer' }]
   },
   'plugins-safe-mode': {
     summary: 'Safe Mode: stop every plugin and start none, or let them run again',

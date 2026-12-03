@@ -720,6 +720,19 @@ and `plugins get` say what the catalog says about each plugin: `update available
 `install <version> instead` when a newer version is there, and `the catalog revoked this version: <reason>` for an
 install from somewhere else, which keeps running.
 
+An update's approval says what the new version newly asks for (`New: ...`), what it no longer asks for, and a trust
+level or publisher it changes. On an update, `--yes` grants only what the installed copy was granted and the new
+version still asks for, and is refused with exit 2, naming what is new, when the update asks for any new permission or
+network address or changes the trust level or publisher: approve that with `--grant <list>`. An update backs up the
+plugin's settings and panel data first (`plugins get` lists the backups). Going back to an older version also needs
+`--restore-data`, which puts back the data backed up from that version (recommended; secrets stay as they are, and
+today's data is backed up first), or `--keep-data`, which keeps today's data; without one the command shows what each
+does and exits 2. `plugins rollback --id <id>` goes back to the newest older version the catalog that is set offers
+(`--version` names another) for a plugin installed from it. `plugins auto-update --id <id> --on` lets a plugin installed
+from that catalog update by itself after the Host's checks when an update asks for nothing new; `plugins list` and
+`plugins get` then say `auto-update on`, `auto-update waits for <version>: <reason>`, `<version> skipped` after going
+back, and `auto-updated from <version> to <version>`.
+
 A link inside
 the folder that leads outside it stops the install; bundle the plugin or replace the link with a copy. A copy holds
 plain files and folders, so dependencies installed with pnpm's isolated layout (`node_modules/.pnpm`) or npm's linked
@@ -842,7 +855,7 @@ astera runtimes expect --id <runtimeId|name> [--add <ids>] [--remove <ids>]
 
 astera plugins list
 astera plugins get     --id <pluginId>
-astera plugins install [--path <folder>] [--npm <package>] [--file <package.tgz>] [--yes] [--grant <list>]
+astera plugins install [--path <folder>] [--npm <package>] [--file <package.tgz>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
 astera plugins enable  --id <pluginId>
 astera plugins disable [--id <pluginId>] [--all]
 astera plugins remove  --id <pluginId>
@@ -860,7 +873,9 @@ astera plugins test --path <folder> [--set <key=value>] [--fixtures <file>]
 astera plugins guide [--api]
 astera plugins catalog [--refresh]
 astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear] [--auto-check <on|off>]
-astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>]
+astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
+astera plugins rollback --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
+astera plugins auto-update --id <pluginId> [--on] [--off]
 astera plugins safe-mode [--on] [--off]
 astera plugins publish --path <folder> --artifact-url <url> --publisher <name> [--category <category>] [--out <file>] [--registry <folder>] [--out-dir <folder>] [--publisher-name <name>] [--dry-run]
 astera plugins registry-validate --path <index.json> [--official] [--previous <index.json>] [--key <id=publicKey>] [--same-stamp] [--fetch-artifacts] [--key-list <keys.json>]

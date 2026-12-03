@@ -662,6 +662,9 @@ const NOT_SWITCHED = [
   'plugins-catalog',
   'plugins-catalog-configure',
   'plugins-catalog-install',
+  // PE-D part 2b: rollback is the catalog install of an older version (src/cli/pluginCatalog.ts); auto-update the Host answers
+  'plugins-rollback',
+  'plugins-auto-update',
   'plugins-safe-mode',
   // The registry's author and maintainer tools, answered in the CLI process (src/cli/pluginRegistry.ts)
   'plugins-publish',

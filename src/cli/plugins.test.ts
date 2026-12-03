@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
-import { approvalMessage, configureArgs, configureStdinError, doctorEnd, installPlugin } from './plugins'
+import { approvalMessage, approvalOf, configureArgs, configureStdinError, doctorEnd, installPlugin } from './plugins'
 import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
 
 const INSPECTION = {
@@ -146,6 +146,87 @@ describe('a source change', () => {
     const h = host({ status: 200, body: CHANGED })
     await installPlugin({ args: { path: 'jira', yes: true }, cwd: CWD, request: undefined, call: h.call })
     expect(h.calls[1].args.expect).toEqual({ name: '@acme/astera-jira', version: '1.0.0', replaces: 'folder:/a' })
+  })
+})
+
+// PE-D part 2b: an update says what it changes, --yes grants only what was granted before, going back asks about the data
+describe('approving an update', () => {
+  const change = (over: Record<string, unknown> = {}) => ({ newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['jobs.read'], ...over })
+  const update = (over: Record<string, unknown> = {}, version = '1.1.0') => ({ ...INSPECTION, version, installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: change(over) } })
+  const BACK = update({ downgrade: true, backup: { version: '0.9.0', at: Date.UTC(2026, 11, 3) } }, '0.9.0')
+
+  it('asks without --yes or --grant, and --yes grants only what was granted before', () => {
+    expect(approvalOf(update(), {})).toEqual({ ask: true })
+    expect(approvalOf(update(), { yes: true })).toEqual({ grant: ['jobs.read'] })
+    expect(approvalOf(update(), { grant: 'jobs.read,jobs.create' })).toEqual({ grant: ['jobs.read', 'jobs.create'] })
+    // A first install keeps today's --yes
+    expect(approvalOf(INSPECTION, { yes: true })).toEqual({ grant: ['jobs.read', 'jobs.create'] })
+  })
+
+  it('refuses --yes on an update that asks for something new or changes trust or publisher, naming it', () => {
+    const r = approvalOf(update({ newPermissions: ['jobs.create'], trust: { from: 'restricted-ui', to: 'trusted', raised: true } }), { yes: true })
+    expect(r).toEqual({
+      status: 400,
+      body: {
+        error:
+          '--yes grants only what was granted before, and this update changes that: new permission jobs.create; trust level restricted-ui to trusted; approve with --grant <list>, naming what to grant'
+      }
+    })
+    // Review Focus 3: a widened origin alone
+    const wider = approvalOf(update({ newOrigins: [{ origin: 'https://a.example', access: 'send', widened: true }] }), { yes: true }) as { body: { error: string } }
+    expect(wider.body.error).toContain('send access to https://a.example')
+    expect(approvalOf(update({ newPermissions: ['jobs.create'] }), { grant: 'jobs.read' })).toEqual({ grant: ['jobs.read'] })
+  })
+
+  it('a withheld permission is not in the grant --yes sends', () => {
+    // Review Focus 4: asked before and withheld, so not carried
+    expect(approvalOf(update({ carried: [] }), { yes: true })).toEqual({ grant: [] })
+  })
+
+  it('going back needs --restore-data or --keep-data, one of them, and a backup to restore', () => {
+    expect(approvalOf(BACK, { yes: true })).toEqual({ ask: true })
+    expect(approvalOf(BACK, { grant: 'jobs.read' })).toEqual({ ask: true })
+    expect(approvalOf(BACK, { yes: true, restoreData: true })).toEqual({ grant: ['jobs.read'], data: 'restore' })
+    expect(approvalOf(BACK, { yes: true, keepData: true })).toEqual({ grant: ['jobs.read'] })
+    expect(approvalOf(BACK, { yes: true, restoreData: true, keepData: true })).toEqual({ status: 400, body: { error: '--restore-data and --keep-data are two answers; give one' } })
+    expect(approvalOf(update(), { yes: true, keepData: true })).toEqual({ status: 400, body: { error: '--restore-data and --keep-data are for going back to an older version' } })
+    expect(approvalOf(update({ downgrade: true }, '0.9.0'), { yes: true, restoreData: true })).toEqual({
+      status: 409,
+      body: { error: 'there is no backup from 0.9.0 to restore; use --keep-data' }
+    })
+    // A dev install takes no backup and restores none: going back there needs no data choice
+    expect(approvalOf(BACK, { yes: true }, { dev: true })).toEqual({ grant: ['jobs.read'] })
+  })
+
+  it('installPlugin sends data: restore with --restore-data', async () => {
+    const h = host({ status: 200, body: BACK })
+    await installPlugin({ args: { path: 'jira', yes: true, restoreData: true }, cwd: CWD, request: undefined, call: h.call })
+    expect(h.calls[1].args).toMatchObject({ grant: ['jobs.read'], data: 'restore' })
+    const refused = host({ status: 200, body: update({ newPermissions: ['jobs.create'] }) })
+    expect(await installPlugin({ args: { path: 'jira', yes: true }, cwd: CWD, request: undefined, call: refused.call })).toMatchObject({ status: 400 })
+    expect(refused.calls).toHaveLength(1)
+  })
+
+  it('the approval says what an update changes', () => {
+    const m = approvalMessage(
+      update({ newPermissions: ['jobs.create'], newOrigins: [{ origin: 'https://b.example', access: 'read' }], removedPermissions: ['tasks.read'], trust: { from: 'restricted-ui', to: 'trusted', raised: true }, publisher: { from: 'a', to: 'b' } })
+    )
+    expect(m).toContain(' New: jobs.create, origin https://b.example (read).')
+    expect(m).toContain(' No longer asks for: tasks.read.')
+    expect(m).toContain(' Trust level changes from restricted-ui to trusted.')
+    expect(m).toContain(' Publisher changes from a to b.')
+    expect(m).toContain(' Approve with --grant <list>, naming what to grant; --yes is refused, as it grants only what was granted before.')
+    expect(approvalMessage(update())).toContain(' Approve with --yes, which grants what was granted before, or name what to grant with --grant <list>.')
+  })
+
+  it('the approval of going back says what happens to the data, with and without a backup', () => {
+    const m = approvalMessage(BACK)
+    expect(m).toContain(' This goes back from 1.0.0 to 0.9.0.')
+    expect(m).toContain(
+      " --restore-data puts back the data backed up from 0.9.0 on 2026-12-03 (recommended): settings and panel data changed since are replaced, secrets stay as they are, and today's data is backed up first. --keep-data keeps today's data, which the older version may not read."
+    )
+    expect(m).toContain(' Going back also needs --restore-data or --keep-data.')
+    expect(approvalMessage(update({ downgrade: true }, '0.9.0'))).toContain(" No data was backed up from 0.9.0: --keep-data keeps today's data, which the older version may not read.")
   })
 })
 

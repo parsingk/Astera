@@ -1113,6 +1113,14 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
 
 Installing another version of an installed plugin, newer or older, from any source, is an update.
 
+- An update's approval says what changes: each permission and network address the new version newly asks for (or a
+  read address it now wants to send to), what it no longer asks for, and a trust level or publisher that changes. In
+  the app nothing new is checked: a new permission or address starts unchecked, and one you withheld before stays
+  unchecked; a higher trust level or another publisher is asked about on its own first. In the CLI, `--yes` on an update
+  grants only what was granted before and is still asked for, and is refused when the update asks for anything new or
+  changes the trust level or publisher; name what to grant with `--grant`. A first install's `--yes` grants what the
+  plugin asks for, as before.
+
 - Before an update replaces the installed copy, Astera backs up the plugin's data: its setting values, its panel
   storage, and which addresses each panel secret may be sent to. Never the secrets themselves, so no second copy of a
   token is written, and never its place in the event log. The backup goes in `<profile>/plugins/backups/<plugin>/`,

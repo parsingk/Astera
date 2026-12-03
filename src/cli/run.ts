@@ -4,7 +4,7 @@
 // main() does not call itself inside this file, so importing this module (as the tests do) does not
 // terminate the process.
 import { approvalMessage, configureArgs, configureStdinError, doctorEnd, installPlugin, type PluginCall } from './plugins'
-import { catalogConfigureArgs, catalogInstall, disableAll, safeModeArgs, setSafeModeOffline } from './pluginCatalog'
+import { autoUpdateArgs, catalogConfigureArgs, catalogInstall, disableAll, rollbackPlugin, safeModeArgs, setSafeModeOffline } from './pluginCatalog'
 import { pluginRegistryCommand } from './pluginRegistry'
 import { randomBytes, randomUUID } from 'node:crypto'
 import fsSync, { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -1296,6 +1296,12 @@ export async function main(): Promise<void> {
     if ('error' in safe) fail({ code: 'INVALID_ARGUMENTS', message: safe.error })
     args = { on: safe.on }
   }
+  // PE-D part 2b: auto-update on or off, as the Host takes it
+  if (parsed.cmd === 'plugins-auto-update') {
+    const auto = autoUpdateArgs(args)
+    if ('error' in auto) fail({ code: 'INVALID_ARGUMENTS', message: auto.error })
+    args = auto.args
+  }
   const lifted = liftRequestId(args)
   if ('error' in lifted) fail({ code: 'INVALID_ARGUMENTS', message: lifted.error })
   args = withDefaultProject({ cmd: parsed.cmd, args: lifted.args, project: parsed.project })
@@ -1843,6 +1849,29 @@ export async function main(): Promise<void> {
         fail({
           code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
           message: approvalMessage(installed.approve, { agent: sessionId !== '' }).replace('astera plugins install', 'astera plugins catalog-install'),
+          details: { plugin: installed.approve }
+        })
+      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      if ('stuck' in installed) fail({ code: SILENT_HOST_CODE, message: installed.stuck, details: lost })
+      if ('unreachable' in installed) return withoutHost(installed.unreachable, lost)
+      return installed
+    }
+    // **`plugins rollback` is the catalog install of an older version** (PE-D part 2b): shown with what happens to the data,
+    // and installed only with an approval and the data choice, on this one connection
+    if (parsed.cmd === 'plugins-rollback') {
+      const installed = await keepaliveDuring(keepalive, () =>
+        rollbackPlugin({
+          args,
+          request: carried.send,
+          call: (cmd, callArgs, request) =>
+            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+        })
+      )
+      conn.close()
+      if ('approve' in installed)
+        fail({
+          code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
+          message: approvalMessage(installed.approve, { agent: sessionId !== '' }).replace('astera plugins install', 'astera plugins rollback'),
           details: { plugin: installed.approve }
         })
       const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })

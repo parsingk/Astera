@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { catalogConfigureArgs, catalogInstall, disableAll, safeModeArgs, setSafeModeOffline } from './pluginCatalog'
+import { autoUpdateArgs, catalogConfigureArgs, catalogInstall, disableAll, rollbackPlugin, safeModeArgs, setSafeModeOffline } from './pluginCatalog'
 import { approvalMessage } from './plugins'
 import { removeFixture } from '../core/testFixtures'
 
@@ -71,6 +71,33 @@ describe('catalogInstall', () => {
     expect(h.sent[0].args).toEqual({ id: 'astera-hello-panel', version: '0.2.0' })
     expect(h.sent[1].args.grant).toEqual(['commands.register'])
     expect(await catalogInstall({ args: {}, request: undefined, call: h.call })).toEqual({ status: 400, body: { error: 'plugins catalog-install needs --id <pluginId> (from plugins catalog)' } })
+  })
+})
+
+// PE-D part 2b
+describe('rollbackPlugin and autoUpdateArgs', () => {
+  const BACK = { ...INSPECTION, version: '0.1.0', installed: { version: '0.2.0', enabled: true, change: { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['commands.register'], downgrade: true } } }
+
+  it('rollback inspects with older and installs what it showed', async () => {
+    const h = host({ 'plugins-catalog-inspect': () => ({ status: 200, body: BACK }), 'plugins-catalog-install': () => ({ status: 200, body: {} }) })
+    expect(await rollbackPlugin({ args: { id: 'astera-hello-panel', yes: true }, request: 'r1', call: h.call })).toEqual({ approve: BACK })
+    await rollbackPlugin({ args: { id: 'astera-hello-panel', version: '0.1.0', yes: true, keepData: true }, request: 'r1', call: h.call })
+    expect(h.sent[1]).toEqual({ cmd: 'plugins-catalog-inspect', args: { id: 'astera-hello-panel', version: '0.1.0', older: true }, request: undefined })
+    expect(h.sent[2]).toMatchObject({ cmd: 'plugins-catalog-install', args: { id: 'astera-hello-panel', version: '0.1.0', grant: ['commands.register'] }, request: 'r1' })
+    expect(h.sent[2].args.data).toBeUndefined()
+  })
+
+  it('rollback without --id is 400', async () => {
+    const h = host({})
+    expect(await rollbackPlugin({ args: {}, request: undefined, call: h.call })).toEqual({ status: 400, body: { error: 'plugins rollback needs --id <pluginId> (from plugins list)' } })
+    expect(h.sent).toEqual([])
+  })
+
+  it('autoUpdateArgs reads --on or --off, one of them', () => {
+    expect(autoUpdateArgs({ id: 'a', on: true })).toEqual({ args: { id: 'a', on: true } })
+    expect(autoUpdateArgs({ id: 'a', off: true })).toEqual({ args: { id: 'a', on: false } })
+    expect(autoUpdateArgs({ id: 'a' })).toEqual({ error: 'plugins auto-update needs --on or --off' })
+    expect(autoUpdateArgs({ id: 'a', on: true, off: true })).toEqual({ error: 'plugins auto-update needs --on or --off' })
   })
 })
 

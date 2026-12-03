@@ -1471,6 +1471,38 @@ describe('plugins list and the catalog', () => {
     )
   })
 
+  // PE-D part 2b: auto-update and the backups
+  it('plugins list and get say auto-update, why it waits, what it skips and what it installed, and get lists the backups', () => {
+    const base = { status: 'running', trust: 'trusted', permissions: [], source: { kind: 'catalog' } }
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { ...base, id: 'a', version: '0.1.0', autoUpdate: true, update: { version: '0.2.0' }, autoUpdateWaits: { version: '0.2.0', why: 'changes', detail: 'new permission network.request' } },
+        { ...base, id: 'b', version: '0.3.0', autoUpdate: true, autoUpdated: { from: '0.2.0', to: '0.3.0', at: 1 } },
+        { ...base, id: 'c', version: '0.1.0', autoUpdate: false, autoUpdateSkip: '0.2.0' }
+      ]
+    }) as string
+    const [a, b, c] = out.split('\n')
+    expect(a).toMatch(/update available: 0\.2\.0\s+auto-update on\s+auto-update waits for 0\.2\.0: new permission network\.request$/)
+    expect(b).toMatch(/auto-update on\s+auto-updated from 0\.2\.0 to 0\.3\.0$/)
+    expect(c).toMatch(/0\.2\.0 skipped$/)
+    expect(c).not.toContain('auto-update on')
+    const plain = { id: 'a', version: '0.1.0', status: 'running', enabled: true }
+    const waits = (why: string, detail?: string) => humanFor('plugins-get', { ...plain, autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why, ...(detail ? { detail } : {}) } })
+    expect(waits('settings', 'token')).toBe(`auto-update on\nauto-update waits for 0.2.0: needs settings token\n${humanFor('projects-get', plain)}`)
+    expect(waits('check-off')).toContain('auto-update waits for 0.2.0: the automatic catalog check is off')
+    expect(waits('rolled-back')).toContain('auto-update waits for 0.2.0: it failed its check before')
+    expect(waits('failed', 'boom')).toContain('auto-update waits for 0.2.0: the last try failed: boom')
+    expect(humanFor('plugins-get', { ...plain, backups: [{ version: '0.1.0', at: Date.UTC(2026, 11, 3) }, { version: '0.0.9', at: Date.UTC(2026, 11, 1) }] })).toBe(
+      `backups: 0.1.0 (2026-12-03), 0.0.9 (2026-12-01)\n${humanFor('projects-get', plain)}`
+    )
+    expect(humanFor('plugins-get', { ...plain, backups: [] })).toBe(humanFor('projects-get', plain))
+    expect(humanFor('plugins-auto-update', { id: 'a', autoUpdate: false, trust: 'trusted' })).toBe('auto-update off for a')
+    expect(humanFor('plugins-auto-update', { id: 'a', autoUpdate: true, trust: 'restricted-ui' })).toBe('auto-update on for a')
+    expect(humanFor('plugins-auto-update', { id: 'a', autoUpdate: true, trust: 'trusted' })).toBe(
+      'auto-update on for a\nupdates from the same publisher at the same trust level that ask for nothing new now install without asking'
+    )
+  })
+
   // PE-D part 1: a new copy under its check, and the last rollback, as the app shows them
   it('plugins get and list say checking and the rollback', () => {
     const rolledBack = { from: '1.1.0', to: '1.0.0', reason: 'activate threw: boom', at: 1 }

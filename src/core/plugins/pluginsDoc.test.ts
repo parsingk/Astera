@@ -628,6 +628,14 @@ describe('docs/plugins.md', () => {
     expect(prose(read('docs/plugin-registry.md'))).toContain('is not installed by auto-update')
   })
 
+  it('says what an update asks and what --yes grants', () => {
+    const updates = prose(section(guide, '## Updates and going back'))
+    for (const s of ['--yes', 'nothing new is checked', 'plugins rollback']) expect(updates).toContain(s)
+    const cli = read('docs/cli.md')
+    expect(cli).toContain('plugins rollback')
+    expect(cli).toContain('plugins auto-update')
+  })
+
   it('says how going back works', () => {
     const updates = prose(section(guide, '## Updates and going back'))
     for (const s of ['--restore-data', '--keep-data', 'secrets stay', 'trust level']) expect(updates).toContain(s)

@@ -152,8 +152,37 @@ function catalogMarks(p: Record<string, unknown>): string[] {
     ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : []),
     ...(instead !== null ? [`install ${instead} instead`] : []),
     ...(update !== null ? [`update available: ${update}`] : []),
-    ...(typeof p.catalogRevoked === 'string' ? [`the catalog revoked this version: ${p.catalogRevoked}`] : [])
+    ...(typeof p.catalogRevoked === 'string' ? [`the catalog revoked this version: ${p.catalogRevoked}`] : []),
+    ...autoUpdateMarks(p)
   ]
+}
+
+/** Auto-update on a plugin (PE-D part 2b): on, why it waits, the version a going back skips, the last one it installed. */
+function autoUpdateMarks(p: Record<string, unknown>): string[] {
+  const wait = (p.autoUpdateWaits ?? null) as { version?: unknown; why?: unknown; detail?: unknown } | null
+  const done = (p.autoUpdated ?? null) as { from?: unknown; to?: unknown } | null
+  const why = (w: { why?: unknown; detail?: unknown }): string =>
+    w.why === 'settings'
+      ? `needs settings ${str(w.detail)}`
+      : w.why === 'check-off'
+        ? 'the automatic catalog check is off'
+        : w.why === 'rolled-back'
+          ? 'it failed its check before'
+          : w.why === 'failed'
+            ? `the last try failed: ${str(w.detail)}`
+            : str(w.detail)
+  return [
+    ...(p.autoUpdate === true ? ['auto-update on'] : []),
+    ...(wait !== null && typeof wait.version === 'string' ? [`auto-update waits for ${wait.version}: ${why(wait)}`] : []),
+    ...(typeof p.autoUpdateSkip === 'string' ? [`${p.autoUpdateSkip} skipped`] : []),
+    ...(done !== null && typeof done.from === 'string' && typeof done.to === 'string' ? [`auto-updated from ${done.from} to ${done.to}`] : [])
+  ]
+}
+
+/** `plugins get`'s backups line (PE-D part 2b): each version and the day it was backed up, newest first. */
+function backupLines(p: Record<string, unknown>): string[] {
+  const list = (Array.isArray(p.backups) ? (p.backups as { version?: unknown; at?: unknown }[]) : []).filter((b) => typeof b.version === 'string' && typeof b.at === 'number')
+  return list.length > 0 ? [`backups: ${list.map((b) => `${str(b.version)} (${new Date(b.at as number).toISOString().slice(0, 10)})`).join(', ')}`] : []
 }
 
 /** A plugin's copy under its health check and its last automatic rollback, as the app shows them (PE-D part 1). */
@@ -978,10 +1007,10 @@ export function humanFor(
     case 'plugins-catalog-install': {
       // PE-D part 1: a copy under its check and the last rollback, above the fields; the install's own word for the
       // check is that line, so it is not a field too
-      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, ...rest } = data
+      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, autoUpdate: _au, autoUpdateWaits: _aw, autoUpdateSkip: _as, autoUpdated: _ad, backups: _b, ...rest } = data
       const waiting = activation === 'checking' && data.checking !== true ? ['checked once it starts'] : []
-      // PE-D part 2a: what the catalog says, above the fields too
-      return [...catalogMarks(data), ...checkLines(data), ...waiting, fields(rest)].join('\n')
+      // PE-D part 2a: what the catalog says, above the fields too; PE-D part 2b: auto-update with it, the backups after
+      return [...catalogMarks(data), ...backupLines(data), ...checkLines(data), ...waiting, fields(rest)].join('\n')
     }
     // 잘 끝난 때만 여기까지 온다 — 나머지 끝은 종료 코드와 한 줄로 나간다(run.ts).
     case 'jobs-wait':
@@ -1039,6 +1068,11 @@ export function humanFor(
       return data.official === true
         ? `using the official catalog: ${str(data.url)}`
         : `catalog set: ${str(data.url)}, checked with keys ${(Array.isArray(data.keys) ? data.keys : []).map(str).join(', ')}`
+    case 'plugins-auto-update':
+      return [
+        `auto-update ${data.autoUpdate === true ? 'on' : 'off'} for ${str(data.id)}`,
+        ...(data.autoUpdate === true && data.trust === 'trusted' ? ['updates from the same publisher at the same trust level that ask for nothing new now install without asking'] : [])
+      ].join('\n')
     case 'plugins-safe-mode':
       return `${data.safeMode === true ? 'Safe Mode is on: no plugin runs' : 'Safe Mode is off: enabled plugins run'}${data.offline === true ? ' (set in the profile; no Host was running)' : ''}`
     case 'plugins-publish': {

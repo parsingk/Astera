@@ -208,6 +208,9 @@ export const NOUNS = {
     'catalog',
     'catalog-configure',
     'catalog-install',
+    // PE-D part 2b: going back to an older catalog version, and updating by itself
+    'rollback',
+    'auto-update',
     'safe-mode',
     'publish',
     'registry-validate',
