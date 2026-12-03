@@ -19,6 +19,7 @@ import { PackageRefused, extractPackage } from './tarball'
 import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeRegistry, type PluginRecord } from './registry'
 import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
+import { catalogFacts, type CatalogFacts } from './catalogWatch'
 import { moveRetrying, type Rename } from './moves'
 import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
@@ -606,9 +607,12 @@ export function createPluginManager(d: {
   }
 
   /** A record as a person sees it, read with its installed copy's manifest and, while it runs, the runtime's word. */
-  /** `revokedOf` lets a list read the catalog once for every row (final review m3). */
-  async function view(r: PluginRecord, revokedOf?: (r: PluginRecord) => string | null): Promise<Record<string, unknown>> {
-    const revoked = revokedOf ? revokedOf(r) : await revokedReason(r)
+  /** `facts` lets a list read the catalog once for every row (final review m3); a single view reads it itself. What the
+   *  catalog says rides on the row (PE-D part 2a): revoked and what to install instead, an update, or a warning for an
+   *  install from elsewhere. */
+  async function view(r: PluginRecord, facts?: CatalogFacts): Promise<Record<string, unknown>> {
+    const f = facts ?? catalogFacts(r, await catalogStore.current(), host.version)
+    const revoked = f.revoked ?? null
     const dir = path.join(installed, r.folder)
     const read = await readManifest(dir)
     const m = read.ok ? read.manifest : null
@@ -651,6 +655,9 @@ export function createPluginManager(d: {
       ...(run?.pid !== undefined ? { pid: run.pid } : {}),
       trust: m?.trust ?? 'trusted',
       ...(revoked !== null ? { revoked } : {}),
+      ...(f.replacement ? { replacement: f.replacement } : {}),
+      ...(f.update ? { update: f.update } : {}),
+      ...(f.catalogRevoked !== undefined ? { catalogRevoked: f.catalogRevoked } : {}),
       ...(m?.ui !== undefined ? { ui: m.ui } : {}),
       ...(m?.apiVersion === '2' ? { contributes: m.contributes } : {}),
       capabilities: m?.capabilities ?? [],
@@ -1525,23 +1532,31 @@ export function createPluginManager(d: {
    *  expired or not: an expired index still knows what it revoked. */
   async function revokedReason(r: PluginRecord): Promise<string | null> {
     if (r.source.kind !== 'catalog') return null
-    const c = await catalogStore.current()
-    return c.catalog ? isRevoked(c.catalog, r.id, r.version) : null
+    // PE-D part 2a: only for an install from the catalog that is set; one from another catalog is warned, not refused
+    return catalogFacts(r, await catalogStore.current(), host.version).revoked ?? null
+  }
+
+  /** Turns off each enabled install from the catalog `c` belongs to whose version `c` revokes (spec §4.3): it is
+   *  stopped, kept with its data, and recorded. A refresh does it from the fetched index, the Host's start from the one
+   *  it kept (PE-D part 2a). In the queue. */
+  async function turnOffRevoked(c: Parameters<typeof catalogFacts>[1]): Promise<string[]> {
+    const off: string[] = []
+    if (!c.catalog) return off
+    for (const r of await readRegistry(root)) {
+      if (!r.enabled || catalogFacts(r, c, host.version).revoked === undefined) continue
+      await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
+      await d.runtime?.stop(r.id)
+      d.audit?.record({ plugin: r.id, event: 'disabled', by: 'catalog', detail: 'revoked by the catalog' })
+      off.push(r.id)
+    }
+    return off
   }
 
   async function catalogRead(fetched: { ok: true } | { ok: false; problem: string } | null): Promise<PluginsAnswer> {
     const source = await catalogStore.source()
     const c = await catalogStore.current()
-    const records = await readRegistry(root)
     // A fetched index that revokes a version installed from it turns that plugin off: it is not deleted (design call 6)
-    const disabled: string[] = []
-    if (fetched?.ok === true && c.catalog)
-      for (const r of records)
-        if (r.enabled && r.source.kind === 'catalog' && isRevoked(c.catalog, r.id, r.version) !== null) {
-          await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
-          await d.runtime?.stop(r.id)
-          disabled.push(r.id)
-        }
+    const disabled = fetched?.ok === true ? await turnOffRevoked(c) : []
     const now = await readRegistry(root)
     const plugins = (c.catalog?.plugins ?? []).map((e) => {
       const rec = now.find((r) => r.id === e.id)
@@ -1706,10 +1721,10 @@ export function createPluginManager(d: {
   /** The list's answer: every plugin, and Safe Mode when it is on. */
   async function listBody(): Promise<Record<string, unknown>> {
     const records = await readRegistry(root)
-    // The catalog read once, only when a catalog install is listed: its verification is not repeated per row (m3)
-    const c = records.some((r) => r.source.kind === 'catalog') ? await catalogStore.current() : null
-    const revokedOf = (r: PluginRecord): string | null => (r.source.kind === 'catalog' && c?.catalog ? isRevoked(c.catalog, r.id, r.version) : null)
-    const plugins = await Promise.all(records.map((r) => view(r, revokedOf)))
+    // The catalog read once, when anything is listed: its verification is not repeated per row (m3). Every install needs
+    // it now, since one from elsewhere is warned of a version the catalog revokes (PE-D part 2a)
+    const c = records.length > 0 ? await catalogStore.current() : null
+    const plugins = await Promise.all(records.map((r) => view(r, c ? catalogFacts(r, c, host.version) : {})))
     return { plugins, ...((await inSafeMode()) ? { safeMode: true } : {}) }
   }
 
@@ -1776,6 +1791,9 @@ export function createPluginManager(d: {
     runtimeChanged,
     startAll: () =>
       serial(async () => {
+        // PE-D part 2a: what the kept index revokes is turned off before anything starts, with no network and expired or
+        // not (an expired index still knows what it revoked)
+        await turnOffRevoked(await catalogStore.current()).catch((e: unknown) => d.log?.(`plugins: the kept catalog could not be read at start: ${e instanceof Error ? e.message : String(e)}`))
         for (const r of await readRegistry(root)) await startOrFail(r)
         return { status: 200, body: {} }
       }).then((a) => {

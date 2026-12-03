@@ -409,7 +409,8 @@ describe('pluginsCommand and the catalog', () => {
     expect((await run({ cmd: 'plugins-catalog', agentRefusal: 'not from an agent' }).answer).status).toBe(200)
   })
 
-  it('records a catalog install with where it came from, and a version the catalog turned off', async () => {
+  // PE-D part 2a: the manager records a version the catalog turned off itself, since its own check does it too
+  it('records a catalog install with where it came from, and leaves a version the catalog turned off to the manager', async () => {
     const audit = recorder()
     const manager = fake()
     manager.catalogInstall = vi.fn(async () => ({
@@ -420,8 +421,7 @@ describe('pluginsCommand and the catalog', () => {
     manager.catalog = vi.fn(async () => ({ status: 200, body: { configured: true, plugins: [], disabled: ['acme.hello'] } }))
     await pluginsCommand({ manager, cmd: 'plugins-catalog', args: { refresh: true }, role: 'cli', marks: { effects: 0 }, audit })
     expect(audit.recs).toEqual([
-      { plugin: 'acme.hello', event: 'installed', by: 'app', version: '1.0.0', detail: 'restricted-ui; granted panels.register; from the catalog artifacts/hello.tgz sha256 abcdef012345' },
-      { plugin: 'acme.hello', event: 'disabled', by: 'catalog', detail: 'revoked by the catalog' }
+      { plugin: 'acme.hello', event: 'installed', by: 'app', version: '1.0.0', detail: 'restricted-ui; granted panels.register; from the catalog artifacts/hello.tgz sha256 abcdef012345' }
     ])
   })
 })

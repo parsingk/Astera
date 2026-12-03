@@ -192,9 +192,8 @@ export async function pluginsCommand(input: {
     if ((a.cmd === 'plugins-disable' || a.cmd === 'plugins-remove') && typeof a.args.id === 'string') a.broker.cancelAll(a.args.id)
     if (a.cmd === 'plugins-safe-mode' && (answer.body as { safeMode?: unknown } | undefined)?.safeMode === true) a.broker.cancelAll()
   }
-  // A version a fetched catalog revoked was turned off by the catalog, not by whoever asked to read it (Phase 4)
-  if (a.audit && a.cmd === 'plugins-catalog' && answer.status === 200)
-    for (const id of list((answer.body as { disabled?: unknown } | undefined)?.disabled)) a.audit.record({ plugin: id, event: 'disabled', by: 'catalog', detail: 'revoked by the catalog', at: asked })
+  // A version a fetched catalog revoked is turned off, and recorded, by the manager itself: its own check does it too
+  // (PE-D part 2a)
   return answer
 }
 

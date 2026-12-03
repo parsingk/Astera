@@ -12,6 +12,7 @@ import { copyPluginFolder } from './copyFolder'
 import { packFolder } from './pack'
 import { sourceKey } from './installSource'
 import { generateCatalogKey, signIndex } from './catalogVerify'
+import { createCatalogStore } from './catalogStore'
 import { removeFixture } from '../../core/testFixtures'
 
 const examples = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../examples/plugins')
@@ -411,5 +412,124 @@ describe('a rollback and the catalog', () => {
     expect((await recordOf())?.version).toBe('0.2.0')
     expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('the previous version 0.1.0 was revoked (leaks a token), so it was not restored')
     expect(audits.some((a) => a.event === 'rolled-back')).toBe(false)
+  })
+})
+
+// PE-D part 2a: only the catalog that is set turns an install off, the Host's start does it from the cached index, and
+// each row says whether an update exists or what to install instead.
+describe('the catalog that is set', () => {
+  const ID = 'astera-hello-panel'
+  const PERMS = ['commands.register', 'panels.register', 'workspace.read']
+  const REVOKED = { revoked: [{ id: ID, version: '0.1.0', reason: 'leaks a token' }] }
+  type Audited = { plugin: string; event: string; by?: string; detail?: string }
+  const withAudit = () => {
+    const audits: Audited[] = []
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock, officialCatalog: OFFICIAL(), audit: { record: (e) => void audits.push(e) } })
+    return { m, audits }
+  }
+  const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+  const rowOf = async (m: PluginManager) => (body(await m.list()).plugins as Record<string, unknown>[]).find((p) => p.id === ID)
+  /** Installs `version` (already published) from the catalog that is set. */
+  const installFromCatalog = async (version: string): Promise<void> => {
+    const r = await manager.catalogInstall({ id: ID, version, grant: PERMS, expect: await expectOf(version) })
+    expect(r.status).toBe(200)
+  }
+  /** The index the store keeps, refreshed without the manager: as a Host that stopped before it could act on it left it. */
+  const cacheOnly = async (): Promise<void> => {
+    const r = await createCatalogStore({ root: pluginsRoot(profile), now: () => clock, official: OFFICIAL() }).refresh()
+    expect(r.ok).toBe(true)
+  }
+  const turnedOff = { plugin: ID, event: 'disabled', by: 'catalog', detail: 'revoked by the catalog' }
+
+  it('a Host start turns off a revoked version from the cached index, without the network', async () => {
+    const p = await pack('0.1.0')
+    await publish(1, [versionEntry('0.1.0', p)])
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installFromCatalog('0.1.0')
+    await publish(2, [versionEntry('0.1.0', p)], REVOKED)
+    await cacheOnly()
+    await fs.rm(path.join(registry, 'index.json'))
+    const { m, audits } = withAudit()
+    await m.startAll()
+    expect((await recordOf())?.enabled).toBe(false)
+    expect(audits).toContainEqual(expect.objectContaining(turnedOff))
+    expect(await rowOf(m)).toMatchObject({ enabled: false, revoked: 'leaks a token' })
+  })
+
+  // Review Focus 2
+  it('an expired cached index still turns off what it revokes at start', async () => {
+    const p = await pack('0.1.0')
+    await publish(1, [versionEntry('0.1.0', p)])
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installFromCatalog('0.1.0')
+    await publish(2, [versionEntry('0.1.0', p)], { ...REVOKED, expires: '2000-01-01T00:00:00Z' })
+    await cacheOnly()
+    const { m } = withAudit()
+    await m.startAll()
+    expect((await recordOf())?.enabled).toBe(false)
+  })
+
+  // Review Focus 3
+  it('an install from another catalog is warned, not turned off; a record from before part 1 counts as from it', async () => {
+    const p = await pack('0.1.0')
+    await publish(1, [versionEntry('0.1.0', p)])
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installFromCatalog('0.1.0')
+    registry = path.join(dir, 'registry-b')
+    await fs.mkdir(registry, { recursive: true })
+    await publish(2, [versionEntry('0.1.0', p)], REVOKED)
+    await configure()
+    const { m, audits } = withAudit()
+    await m.catalog({ refresh: true })
+    expect((await recordOf())?.enabled).toBe(true)
+    const row = await rowOf(m)
+    expect(row).toMatchObject({ enabled: true, catalogRevoked: 'leaks a token' })
+    expect(row?.revoked).toBeUndefined()
+    expect(audits.some((a) => a.event === 'disabled')).toBe(false)
+    // The same install as a record from before PE-D part 1 names no index or publisher: it counts as from this catalog
+    const records = await readRegistry(pluginsRoot(profile))
+    await writeRegistry(
+      pluginsRoot(profile),
+      records.map((r) => (r.id === ID && r.source.kind === 'catalog' ? { ...r, source: (({ index: _i, publisher: _p, ...rest }) => rest)(r.source) } : r))
+    )
+    await m.catalog({ refresh: true })
+    expect((await recordOf())?.enabled).toBe(false)
+    expect(audits).toContainEqual(expect.objectContaining(turnedOff))
+  })
+
+  it('a row says update available, and install X instead when revoked, never an older version', async () => {
+    const p1 = await pack('0.1.0')
+    const p2 = await pack('0.2.0')
+    await publish(1, [versionEntry('0.1.0', p1)])
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installFromCatalog('0.1.0')
+    await publish(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)])
+    await manager.catalog({ refresh: true })
+    expect(await rowOf(manager)).toMatchObject({ update: { version: '0.2.0' } })
+    await publish(3, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], REVOKED)
+    await manager.catalog({ refresh: true })
+    const revoked = await rowOf(manager)
+    expect(revoked).toMatchObject({ revoked: 'leaks a token', replacement: { version: '0.2.0' } })
+    expect(revoked?.update).toBeUndefined()
+    await installFromCatalog('0.2.0')
+    await publish(4, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], { revoked: [{ id: ID, version: '0.2.0', reason: 'broken' }] })
+    await manager.catalog({ refresh: true })
+    const newest = await rowOf(manager)
+    expect(newest).toMatchObject({ revoked: 'broken' })
+    expect(newest?.replacement).toBeUndefined()
+  })
+
+  it('a folder install of a version the catalog revokes gets the warning and keeps running', async () => {
+    const p = await pack('0.1.0')
+    expect((await manager.install({ path: path.join(dir, 'src-0.1.0'), grant: PERMS })).status).toBe(200)
+    await publish(1, [versionEntry('0.1.0', p)], REVOKED)
+    await configure()
+    await manager.catalog({ refresh: true })
+    expect((await recordOf())?.enabled).toBe(true)
+    expect(await rowOf(manager)).toMatchObject({ enabled: true, catalogRevoked: 'leaks a token' })
   })
 })
