@@ -678,6 +678,8 @@ const NOT_SWITCHED = [
   'plugins-dev',
   // Runs a plugin against a fake Host in the CLI process (src/cli/pluginTest.ts)
   'plugins-test',
+  // Prints the plugin authoring guide or the SDK reference in the CLI process, beside `help` (src/cli/run.ts)
+  'plugins-guide',
   // Answered before the switch by the job-source commands (plugin Phase 4, src/core/orchestration/commandSources.ts).
   'sources-list',
   'sources-items',

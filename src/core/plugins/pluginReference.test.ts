@@ -28,17 +28,18 @@ const INDEX = 'packages/plugin-sdk/src/index.ts'
 const PANEL = 'packages/plugin-sdk/src/panel.ts'
 const API = 'docs/plugin-api.md'
 const MIGRATION = 'docs/plugin-migration.md'
+const GUIDE = 'resources/skills/plugin-authoring-guide.md'
 
 /** Every page held to the SDK, the manifest and the CLI. */
-const CHECKED: readonly string[] = [API, MIGRATION]
+const CHECKED: readonly string[] = [API, MIGRATION, GUIDE]
 /** Names a checked page cites that do not exist on purpose: old names on the migration page, and what the SDK does not
  *  offer. Each must appear in a checked page and must not be a real name. */
 const ALLOW: ReadonlySet<string> = new Set<string>([
   // The reference says this namespace is closed to plugins
-  'ctx.astera.agentProfiles',
-  // Until `astera plugins guide` exists (PE-B part 4, Task 5): the pages already say where the guide is
-  'astera plugins guide'
+  'ctx.astera.agentProfiles'
 ])
+/** What an agent session refuses (or a person must run): the guide shows none of them as a command to type. */
+const REFUSED_TO_AGENTS = ['install', 'enable', 'disable', 'remove', 'configure', 'catalog-install', 'catalog-configure', 'safe-mode', 'grants', 'dev']
 
 /** Whether `git check-ignore` passes `file` (exit 1: nothing ignores it). */
 const published = (file: string): boolean => {
@@ -209,6 +210,32 @@ describe('docs/plugin-migration.md', () => {
     expect(published(MIGRATION)).toBe(true)
     expect(read('docs/plugins.md')).toContain('](plugin-migration.md)')
     expect(read(API)).toContain('](plugin-migration.md)')
+  })
+})
+
+describe('resources/skills/plugin-authoring-guide.md', () => {
+  let doc = ''
+  beforeAll(() => {
+    doc = read(GUIDE)
+  })
+
+  it('teaches the loop, the trust levels and the rule, and where the reference is', () => {
+    for (const h of [
+      '## Choose the least trust',
+      '## The manifest',
+      '## The loop',
+      '## Use only what the SDK declares',
+      '## Permissions, secrets and the panel broker',
+      '## Never'
+    ])
+      expect(doc, h).toContain(`\n${h}\n`)
+    for (const word of ['astera plugins guide --api', 'manifest.schema.json', '--fixtures', '--registry']) expect(prose(doc), word).toContain(word)
+  })
+
+  it('shows no command an agent session refuses as one to type', () => {
+    const lines = ['sh', 'text', 'bash', ''].flatMap((lang) => fenced(doc, lang)).join('\n').split('\n')
+    for (const line of lines)
+      for (const verb of REFUSED_TO_AGENTS) expect(line.trim().startsWith(`astera plugins ${verb} `) || line.trim() === `astera plugins ${verb}`, line).toBe(false)
   })
 })
 

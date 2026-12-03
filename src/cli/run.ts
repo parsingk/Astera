@@ -969,8 +969,12 @@ export function resolveGuidePath(a: {
   /** The skills folder beside this binary, or undefined when none was found. */
   bundled?: string
   /** Which guide. `astera help` is the orchestration guide; `astera browser help` the browser's;
-   *  `astera app help` the agent app workspace's. */
-  guide?: 'orchestration' | 'browser' | 'app'
+   *  `astera app help` the agent app workspace's; `astera plugins guide` the plugin authoring guide, and with `--api` the
+   *  plugin SDK reference. */
+  guide?: 'orchestration' | 'browser' | 'app' | 'plugin-authoring' | 'plugin-api'
+  /** Whether a file is there. Only the reference asks: docs/plugin-api.md is its one source, which the package copies
+   *  beside the guides (electron-builder.yml) and a development tree does not, so there it is read from docs/. */
+  exists?: (p: string) => boolean
 }): { ok: true; path: string } | { ok: false; error: string } {
   const dir =
     typeof a.args.skillsDir === 'string' && a.args.skillsDir.length > 0
@@ -982,7 +986,18 @@ export function resolveGuidePath(a: {
       error:
         'ASTERA_SKILLS is not set, no --skills-dir was given, and no resources/skills was found beside this build'
     }
-  const file = a.guide === 'browser' ? 'browser-guide.md' : a.guide === 'app' ? 'app-guide.md' : 'orchestration-guide.md'
+  if (a.guide === 'plugin-api') {
+    const beside = path.join(dir, 'plugin-api.md')
+    return { ok: true, path: a.exists === undefined || a.exists(beside) ? beside : path.resolve(dir, '..', '..', 'docs', 'plugin-api.md') }
+  }
+  const file =
+    a.guide === 'browser'
+      ? 'browser-guide.md'
+      : a.guide === 'app'
+        ? 'app-guide.md'
+        : a.guide === 'plugin-authoring'
+          ? 'plugin-authoring-guide.md'
+          : 'orchestration-guide.md'
   return { ok: true, path: path.join(dir, file) }
 }
 
@@ -1196,8 +1211,8 @@ export async function main(): Promise<void> {
   /** `help`, `browser-help` and `app-help` are all the same shape: resolve the named guide, read it,
    *  print it, exit 0 — or `fail` through the usual seam when it cannot be found or read. One
    *  function rather than three copies, so a change to the shape cannot land in only two of them. */
-  const printGuideOrExit = (guide?: 'orchestration' | 'browser' | 'app'): never => {
-    const resolved = resolveGuidePath({ args: parsed.args, env: process.env, bundled: bundledSkills(), guide })
+  const printGuideOrExit = (guide?: 'orchestration' | 'browser' | 'app' | 'plugin-authoring' | 'plugin-api'): never => {
+    const resolved = resolveGuidePath({ args: parsed.args, env: process.env, bundled: bundledSkills(), guide, exists: existsSync })
     if (!resolved.ok) fail({ code: 'FAILED', message: resolved.error })
     const guideFile = readGuide(resolved.path)
     if (!guideFile.ok) fail({ code: 'FAILED', message: guideFile.error })
@@ -1212,6 +1227,9 @@ export async function main(): Promise<void> {
 
   // The app workspace guide works without a server too, the same shape as browser-help above.
   if (parsed.cmd === 'app-help') printGuideOrExit('app')
+
+  // The plugin authoring guide and the SDK reference (PE-B part 4) work without a Host too, the same shape again
+  if (parsed.cmd === 'plugins-guide') printGuideOrExit(parsed.args.api === true ? 'plugin-api' : 'plugin-authoring')
 
   // **세션 밖에서도 Host 를 찾는다**(설계 §4). 세션 안이면 앱이 자기 프로필 폴더를 실어 보내고
   // (`ASTERA_PROFILE_DIR`), 주소도 보고 큐도 그 폴더에서 나온다. 주소 하나로는 못 한다 — 주소는 그

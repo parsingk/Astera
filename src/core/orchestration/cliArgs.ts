@@ -217,7 +217,10 @@ export const NOUNS = {
     'registry-keys-sign',
     'registry-stamp',
     // PE-B part 1: what a plugin's panels were allowed, and taking one back
-    'grants'
+    'grants',
+    // PE-B part 4: the plugin authoring guide this Astera ships, and its SDK reference; answered in the CLI process with
+    // no Host, as `help` is
+    'guide'
   ],
   // **The job sources** (plugin Phase 4 J21): GitHub issues and the job-source plugins, a page of a source's items, one
   // item read whole. Answered by the Host before handleCommand's switch (src/core/orchestration/commandSources.ts).

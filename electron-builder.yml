@@ -33,6 +33,10 @@ extraResources:
   # Only the skill document that `astera help` reads is shipped as a resource.
   - from: resources/skills
     to: skills
+  # The plugin SDK reference `astera plugins guide --api` prints, beside the guides. docs/plugin-api.md is its one
+  # source: docs/ is not packaged, and a development tree reads it from there (resolveGuidePath in src/cli/run.ts).
+  - from: docs/plugin-api.md
+    to: skills/plugin-api.md
   # Apache-2.0 section 4(a) requires recipients of the Work to be given a copy of the License, and the
   # installer is a distribution of it.
   #

@@ -658,6 +658,11 @@ a killed process). An install that is not a dev install starts with none, and `a
 what was kept for an id no longer installed. When the Host does not answer dev's removal within 10 seconds, dev says the
 install is still there and how to remove it. Like every install, it is refused inside an agent session.
 
+`plugins guide` prints the guide to writing a plugin that ships with this Astera, for a person or their coding agent:
+choosing a trust level, the manifest, the loop from `init` to `publish`, and what an agent must not do. `--api` prints
+the reference of the plugin SDK this Astera ships beside instead, the same page as [the API reference](plugin-api.md).
+Neither needs a Host. An agent session started by Astera finds it through the `astera-plugin-authoring` skill.
+
 `plugins validate`, `plugins init` and `plugins pack` are for whoever writes a plugin: they start no Host and change
 nothing in Astera, so they work without the app and inside an agent session.
 
@@ -828,6 +833,7 @@ astera plugins init <name> --template <kind> [--license <id>] [--author <name>]
 astera plugins pack --path <folder> [--out <file>]
 astera plugins dev --path <folder> [--yes] [--grant <list>]
 astera plugins test --path <folder> [--set <key=value>] [--fixtures <file>]
+astera plugins guide [--api]
 astera plugins catalog [--refresh]
 astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear]
 astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>]

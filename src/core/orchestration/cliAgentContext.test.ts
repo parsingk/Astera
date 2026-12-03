@@ -148,6 +148,7 @@ const NOT_SWITCHED = [
   'plugins-pack',
   'plugins-dev',
   'plugins-test',
+  'plugins-guide',
   'plugins-catalog',
   'plugins-catalog-configure',
   'plugins-catalog-install',

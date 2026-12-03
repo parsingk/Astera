@@ -497,6 +497,12 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'fixtures', value: '<file>', about: 'a JSON file of Host answers and a completion check\'s input' }
     ]
   },
+  'plugins-guide': {
+    summary: 'the guide to writing a plugin for this Astera, for a person or their coding agent',
+    detail:
+      'Starts no Host and changes nothing: it prints the plugin authoring guide that ships with this Astera (choosing a trust level, the manifest, the loop from init to publish, what an agent must not do), or with --api the reference of the plugin SDK this Astera ships beside: every export, member, panel method and error code.',
+    flags: [{ name: 'api', about: 'print the plugin SDK API reference instead' }]
+  },
   'plugins-grants': {
     summary: "what a plugin's panels were allowed: the addresses they may reach, the secrets entered for them, and their stored state",
     detail:
@@ -1348,7 +1354,8 @@ const LEADING_ONLY: ReadonlySet<string> = new Set(['project', 'runtime'])
  *  is the one, and the comment on `help` above says why it is not listed. */
 const UNLISTED: Partial<Record<PublicCommand, readonly string[]>> = {
   help: ['skills-dir'],
-  'browser-help': ['skills-dir']
+  'browser-help': ['skills-dir'],
+  'plugins-guide': ['skills-dir']
 }
 
 /**

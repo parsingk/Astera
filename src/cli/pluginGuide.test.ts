@@ -1,0 +1,72 @@
+// `astera plugins guide` (PE-B part 4): the plugin authoring guide, and with --api the plugin SDK reference, read from the
+// installed Astera's skills folder as the other guides are. docs/plugin-api.md is the reference's one source: the package
+// ships it beside the guides, and a development tree, where it is not copied there, reads it from docs/.
+import { describe, it, expect } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readGuide, resolveGuidePath } from './run'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+
+describe('astera plugins guide', () => {
+  it('resolves the authoring guide beside the other guides', () => {
+    expect(resolveGuidePath({ args: {}, env: {}, bundled: '/x/skills', guide: 'plugin-authoring' })).toEqual({
+      ok: true,
+      path: path.join('/x/skills', 'plugin-authoring-guide.md')
+    })
+  })
+
+  it('resolves the reference in the skills folder when it is there', () => {
+    expect(resolveGuidePath({ args: {}, env: {}, bundled: '/x/skills', guide: 'plugin-api', exists: () => true })).toEqual({
+      ok: true,
+      path: path.join('/x/skills', 'plugin-api.md')
+    })
+  })
+
+  it('falls back to docs/ in a development tree, where the reference is not copied beside the guides', () => {
+    const seen: string[] = []
+    const r = resolveGuidePath({
+      args: {},
+      env: {},
+      bundled: '/repo/resources/skills',
+      guide: 'plugin-api',
+      exists: (p) => (seen.push(p), false)
+    })
+    expect(r).toEqual({ ok: true, path: path.resolve('/repo/docs/plugin-api.md') })
+    expect(seen).toEqual([path.join('/repo/resources/skills', 'plugin-api.md')])
+  })
+
+  it('takes ASTERA_SKILLS first inside a session, as the other guides do', () => {
+    const r = resolveGuidePath({ args: {}, env: { ASTERA_SKILLS: '/s' }, bundled: '/b', guide: 'plugin-authoring' })
+    expect(r).toEqual({ ok: true, path: path.join('/s', 'plugin-authoring-guide.md') })
+  })
+
+  it('names the file it could not read', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'astera guide '))
+    try {
+      const missing = path.join(dir, 'plugin-api.md')
+      const r = readGuide(missing)
+      expect(r.ok).toBe(false)
+      expect(r.ok ? '' : r.error).toContain(missing)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('the package ships the reference beside the guides', () => {
+    const yml = readFileSync(path.join(root, 'electron-builder.yml'), 'utf8')
+    expect(yml).toMatch(/^ {2}- from: docs\/plugin-api\.md\r?\n {4}to: skills\/plugin-api\.md$/m)
+  })
+
+  it('run.ts answers plugins-guide before it looks for a Host', () => {
+    const run = readFileSync(path.join(root, 'src', 'cli', 'run.ts'), 'utf8')
+    const guide = run.indexOf("parsed.cmd === 'plugins-guide'")
+    expect(guide).toBeGreaterThan(run.indexOf("parsed.cmd === 'app-help'"))
+    // main's own lookup of the Host, a call with its options on the next lines (two helpers above make one-line calls)
+    const lookup = run.indexOf('const { address, profileDir } = cliHostTarget({\n')
+    expect(lookup).toBeGreaterThan(0)
+    expect(guide).toBeLessThan(lookup)
+  })
+})
