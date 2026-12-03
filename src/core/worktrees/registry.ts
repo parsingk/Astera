@@ -271,7 +271,7 @@ export class WorktreeRegistry {
     }
     if (!isRegistryFile(parsed)) {
       const msg =
-        'worktrees.json is unreadable — refused to write over it, and left it as it is; ' +
+        'worktrees.json is unreadable: refused to write over it, and left it as it is; ' +
         'quit and reopen Astera (or restart the Host) to repair it, keeping a copy as worktrees.json.bak'
       this.log?.(msg)
       // Typed, so the Host answers it as a file to repair (409 with `repair`) rather than a failure.

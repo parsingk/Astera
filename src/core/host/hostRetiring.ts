@@ -14,6 +14,6 @@ export class HostRetiring extends Error {
   /** The value of the 409's `retry` field. */
   static readonly RETRY = 'host-retiring'
   constructor() {
-    super('the Host is retiring — start the worker again once a Host is up (astera host status shows when one is)')
+    super('the Host is retiring; start the worker again once a Host is up (astera host status shows when one is)')
   }
 }

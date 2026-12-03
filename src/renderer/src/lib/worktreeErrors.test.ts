@@ -138,12 +138,20 @@ describe('worktreeErrorMessage, cancel and rollback', () => {
   })
   it('ROLLBACK_INCOMPLETE 는 남은 경로와 브랜치를 싣는다 — 취소 문구가 섞여 있어도', () => {
     const note = JSON.stringify({ path: 'C:\wt\repo\a b', branch: 'me/a', remains: ['folder'] })
-    const raw = `Error invoking remote method 'worktrees.create': Error: ROLLBACK_INCOMPLETE: ${note} — remove it by hand; the rollback after "WORKTREE_CANCELLED: worktree creation was cancelled" did not finish`
+    const raw = `Error invoking remote method 'worktrees.create': Error: ROLLBACK_INCOMPLETE: ${note}. Remove it by hand; the rollback after "WORKTREE_CANCELLED: worktree creation was cancelled" did not finish`
     expect(worktreeErrorMessage(raw)).toEqual({
       key: 'worktree.error.rollbackIncomplete',
       params: { path: 'C:\wt\repo\a b', branch: 'me/a' }
     })
     expect(isCancelled(raw)).toBe(false)
+  })
+  it('ROLLBACK_INCOMPLETE 의 옛 문장(대시 뒤 remove it by hand)도 알아본다: 앱이 바뀐 뒤에도 옛 Host 가 한동안 남는다', () => {
+    const note = JSON.stringify({ path: 'C:\wt\repo\a b', branch: 'me/a', remains: ['folder'] })
+    const raw = `Error: ROLLBACK_INCOMPLETE: ${note} \u2014 remove it by hand; the rollback after "x" did not finish`
+    expect(worktreeErrorMessage(raw)).toEqual({
+      key: 'worktree.error.rollbackIncomplete',
+      params: { path: 'C:\wt\repo\a b', branch: 'me/a' }
+    })
   })
 })
 

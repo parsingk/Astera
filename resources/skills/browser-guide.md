@@ -124,7 +124,7 @@ Astera's window and never the rest of the screen.
 
 Your tab is drawn while your script runs, so a capture normally answers in well under a second; a
 first one right after `open()` may take a moment longer while the page starts producing frames. It
-throws `screenshot: the page did not paint within 5 s — the window may be minimised` when no frame
+throws `screenshot: the page did not paint within 5 s; the window may be minimised` when no frame
 arrives, which on a minimised window is what happens; when the page said why instead — the tab was
 closed under you, say — the message ends with that reason. That is a real answer: say so rather than
 looking for another way to take a picture. A file that could not be written is

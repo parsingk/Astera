@@ -110,7 +110,7 @@ export function hostStopResult(
       ok: false,
       error: {
         code: 'TIMEOUT',
-        message: `retire was sent, but the Host did not answer within ${a.waitedMs}ms — it may still be running (and possibly stuck)`,
+        message: `retire was sent, but the Host did not answer within ${a.waitedMs}ms; it may still be running (and possibly stuck)`,
         details: { waitedMs: a.waitedMs }
       }
     }
@@ -333,7 +333,7 @@ export function workloadTokenFor(a: { env: NodeJS.ProcessEnv; platform: NodeJS.P
 export function impostorError(address: string, profileDir: string): { code: 'PERMISSION_DENIED'; message: string; details: Record<string, unknown> } {
   return {
     code: 'PERMISSION_DENIED',
-    message: `something at ${address} answered as a Host but could not prove it is the Host of the profile ${profileDir} — another account on this machine may be holding the address; nothing was sent to it`,
+    message: `something at ${address} answered as a Host but could not prove it is the Host of the profile ${profileDir}. Another account on this machine may be holding the address; nothing was sent to it`,
     details: { address, profileDir }
   }
 }
@@ -561,7 +561,7 @@ async function runHostCommandNow(a: {
         ok: false,
         error: {
           code: 'TIMEOUT',
-          message: `the Host speaking protocol ${found.protocol} at ${found.address} was asked to leave and is still there — nothing was started beside it`,
+          message: `the Host speaking protocol ${found.protocol} at ${found.address} was asked to leave and is still there, so nothing was started beside it`,
           details: { hostProtocol: found.protocol, hostAddress: found.address }
         }
       }
@@ -595,7 +595,7 @@ async function runHostCommandNow(a: {
     ok: false,
     error: {
       code: 'HOST_NOT_RUNNING',
-      message: `the Host did not answer within ${START_TIMEOUT_MS}ms — its log is at ${logPath}`,
+      message: `the Host did not answer within ${START_TIMEOUT_MS}ms; its log is at ${logPath}`,
       details: { logPath }
     }
   }
@@ -611,7 +611,7 @@ async function runHostCommandNow(a: {
  * not a Host at all, it has been sent one line it can make nothing of.
  */
 async function retireOtherHost(address: string, waitMs: number): Promise<boolean> {
-  logToStderr(`asking the Host at ${address} to leave — the sessions it holds end with it`)
+  logToStderr(`asking the Host at ${address} to leave; the sessions it holds end with it`)
   await new Promise<void>((resolve) => {
     const sock = net.connect(address)
     const done = (): void => {

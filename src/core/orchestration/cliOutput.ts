@@ -646,7 +646,7 @@ const UNNAMED_QUESTION =
  *  그래서 이 문장이 그렇게 말했다. 지금은 그 길이 있고, 같은 봉투의 `nextSteps[0]` 이 바로 그
  *  명령이다 — 문장만 옛것으로 남겨 두면 한 봉투가 두 가지를 말한다. */
 const ASK_RECEIPT_FIRST = (id: string): string =>
-  `no answer came back at all, so this wait cannot be resumed from here — but this call carried a request id, and \`astera requests show --id ${id}\` says whether the question was created and what its id is. Run that before asking again: asking again risks a second question in front of the same person`
+  `no answer came back at all, so this wait cannot be resumed from here. This call carried a request id, though, and \`astera requests show --id ${id}\` says whether the question was created and what its id is. Run that before asking again: asking again risks a second question in front of the same person`
 
 /** 그리고 id 를 못 실은 갈래 — 영수증을 모르는 옛 Host 앞에서 새긴 id 는 버려진다
  *  (`requestForHost`). 거기서는 예전의 사실이 그대로 참이다. */
@@ -711,15 +711,15 @@ export function silentHostEnd(a: {
   const resuming = typeof a.args.resume === 'string' && a.args.resume.length > 0 ? a.args.resume : null
   if (resuming !== null)
     return {
-      message: `${a.reason} — the question is still pending; resume waiting rather than asking again`,
+      message: `${a.reason}, but the question is still pending: resume waiting rather than asking again`,
       details: {
         questionId: resuming,
         ...(typeof a.args.timeoutMs === 'number' ? { timeoutMs: a.args.timeoutMs } : {})
       }
     }
   if (a.request !== undefined)
-    return { message: `${a.reason} — ${ASK_RECEIPT_FIRST(a.request)}`, details: {} }
-  return { message: `${a.reason} — ${NO_ANSWER_AT_ALL}`, details: {} }
+    return { message: `${a.reason}; ${ASK_RECEIPT_FIRST(a.request)}`, details: {} }
+  return { message: `${a.reason}; ${NO_ANSWER_AT_ALL}`, details: {} }
 }
 
 /**

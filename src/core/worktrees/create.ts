@@ -165,7 +165,7 @@ function afterRollback(cause: unknown, remains: string[], wtPath: string, branch
   const err = cause instanceof Error ? cause : new Error(String(cause))
   if (remains.length === 0) return err
   return new Error(
-    `ROLLBACK_INCOMPLETE: ${JSON.stringify({ path: wtPath, branch, remains })} — remove it by hand; the rollback ` +
+    `ROLLBACK_INCOMPLETE: ${JSON.stringify({ path: wtPath, branch, remains })}. Remove it by hand; the rollback ` +
       `after "${err.message}" did not finish`
   )
 }

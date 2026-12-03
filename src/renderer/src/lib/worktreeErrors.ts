@@ -49,7 +49,7 @@ const IN_USE = /IN_USE:\s*(SESSION|RUN):([\s\S]+)$/
 // create.ts writes ROLLBACK_INCOMPLETE: {"path":…,"branch":…,"remains":[…]} — JSON, because a path can hold
 // spaces and colons. It is checked before the codes above: its text quotes the error that started the
 // rollback (WORKTREE_CANCELLED among them), and what matters to the person is what was left behind.
-const ROLLBACK_INCOMPLETE = /ROLLBACK_INCOMPLETE:\s*(\{.*?\})(?= — )/
+const ROLLBACK_INCOMPLETE = /ROLLBACK_INCOMPLETE:\s*(\{.*?\})(?=\. Remove it by hand| — )/
 
 export function worktreeErrorMessage(raw: string): Message {
   const rb = ROLLBACK_INCOMPLETE.exec(raw)

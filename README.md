@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.jpg" width="640" alt="Astera — build beyond the stars" />
+<img src="assets/banner.jpg" width="640" alt="Astera: build beyond the stars" />
 
 **Keep Claude Code and Codex working while you are away.**
 
@@ -15,7 +15,7 @@
 
 **English** · [한국어](README.ko.md) · [日本語](README.ja.md) · [Español](README.es.md)
 
-<img src="assets/hero.jpg" width="960" alt="Astera running four sessions in one window as a 2x2 grid — three Claude Code and one Codex, on two Claude accounts and a Codex one — with the accounts and the project history in the sidebar" />
+<img src="assets/hero.jpg" width="960" alt="Astera running four sessions in one window as a 2x2 grid (three Claude Code and one Codex, on two Claude accounts and a Codex one), with the accounts and the project history in the sidebar" />
 
 </div>
 
@@ -37,7 +37,7 @@ Each item links to its part of the [guide](https://astera.run/guide.html), which
   conversation ([Smart Resume](https://astera.run/guide.html#smart-resume))
 
 <div align="center">
-<img src="assets/conversation.jpg" width="820" alt="The same four sessions read as chat threads in a 2x2 grid — three Claude Code and one Codex, on two Claude accounts and a Codex one, each pane with its own composer, model and reasoning effort, and the accounts and project history in the sidebar" />
+<img src="assets/conversation.jpg" width="820" alt="The same four sessions read as chat threads in a 2x2 grid: three Claude Code and one Codex, on two Claude accounts and a Codex one, each pane with its own composer, model and reasoning effort, and the accounts and project history in the sidebar" />
 <img src="assets/rolling-demo.gif" width="820" alt="Screen recording: a session hits a usage limit, Astera switches to the next account with the same conversation restored, and when there is nowhere left to go it says when it will resume" />
 <p><a href="https://github.com/parsingk/Astera/blob/main/assets/astera-demo-rolling.mp4">▶ Full recording (28s)</a></p>
 </div>
@@ -53,7 +53,7 @@ Each item links to its part of the [guide](https://astera.run/guide.html), which
   ([Orchestration](https://astera.run/guide.html#orchestration))
 
 <div align="center">
-<img src="assets/jobs-demo.gif" width="820" alt="Screen recording: a job advancing through its dependency graph — a worker hits a usage limit and resumes by itself, both dependencies report, and the last task passes a validation and a cross-vendor review" />
+<img src="assets/jobs-demo.gif" width="820" alt="Screen recording: a job advancing through its dependency graph: a worker hits a usage limit and resumes by itself, both dependencies report, and the last task passes a validation and a cross-vendor review" />
 <p><a href="https://github.com/parsingk/Astera/blob/main/assets/astera-killer-demo.mp4">▶ Full recording (30s)</a></p>
 </div>
 

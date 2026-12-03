@@ -1144,7 +1144,7 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     expect(r.code).toBe(9)
     expect(r.envelope.error).toMatchObject({
       code: 'VERSION_MISMATCH',
-      message: `the Host at ${addr.address} speaks a different protocol version — it is running, so its state was not read from the file`
+      message: `the Host at ${addr.address} speaks a different protocol version. It is running, so its state was not read from the file`
     })
   })
 

@@ -303,7 +303,7 @@ export async function integrateWorktrees(
       // 뜨고, 그것은 조용히 틀린 결과다.
       reason: `the app could not work out which branch belongs to ${unknown
         .map((x) => x.path)
-        .join(', ')} — the worktree may have been removed, or its HEAD may be detached`,
+        .join(', ')}; the worktree may have been removed, or its HEAD may be detached`,
       worktrees: targets
     }
 
@@ -382,7 +382,7 @@ export async function integrateWorktrees(
         // 것인데 spec 의 첫 문장이 "충돌한다"이면 에이전트는 없는 충돌을 찾아 헤매다 결국
         // `git merge` 를 돌려 진짜 오류를 다시 발견해야 한다. 앱이 아는 것을 그대로 넘긴다.
         reason: probe.stderr
-          ? `the app could not test whether ${target.branch} merges into the branch this folder is on — git merge-tree failed: ${probe.stderr}`
+          ? `the app could not test whether ${target.branch} merges into the branch this folder is on, because git merge-tree failed: ${probe.stderr}`
           : `git merge-tree says ${target.branch} does not merge cleanly into the branch this folder is on`,
         worktrees: targets
       }

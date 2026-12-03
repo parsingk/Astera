@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.jpg" width="640" alt="Astera — build beyond the stars" />
+<img src="assets/banner.jpg" width="640" alt="Astera: build beyond the stars" />
 
 **Mantén Claude Code y Codex trabajando mientras no estás.**
 
@@ -15,7 +15,7 @@
 
 [English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · **Español**
 
-<img src="assets/hero.jpg" width="960" alt="Astera ejecutando cuatro sesiones en una ventana en una cuadrícula 2x2 — tres de Claude Code y una de Codex, sobre dos cuentas de Claude y una de Codex — con las cuentas y el historial del proyecto en la barra lateral" />
+<img src="assets/hero.jpg" width="960" alt="Astera ejecutando cuatro sesiones en una ventana en una cuadrícula 2x2 (tres de Claude Code y una de Codex, sobre dos cuentas de Claude y una de Codex), con las cuentas y el historial del proyecto en la barra lateral" />
 
 </div>
 

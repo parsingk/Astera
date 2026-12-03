@@ -67,13 +67,13 @@ export function createMirrorStore(a: {
       // something — is this Dispatch open, does this Run exist — and an empty answer is a confident
       // "no" to all of them. The one that follows a read with a write would then commit that "no"
       // over the real state.
-      if (!state) throw new Error('orchestration state is not loaded — the Host has not pushed it yet')
+      if (!state) throw new Error('orchestration state is not loaded: the Host has not pushed it yet')
       return state
     },
     setState: async (next) => {
       // **빈 상태를 진짜 상태 위에 덮지 않는다.** 아직 아무것도 못 받았다는 것은 Host 와의 대화가
       // 시작되지 않았다는 뜻이고, 그때의 쓰기는 무엇을 덮는지 모르는 쓰기다.
-      if (!state) throw new Error('orchestration state is not loaded — refusing to write')
+      if (!state) throw new Error('orchestration state is not loaded; refusing to write')
       // **Memory moves now, not when the Host answers — exactly as `OrchestrationStore.save` did.**
       // That assignment order is the whole of what stops two overlapping flows from losing a commit,
       // and its reasoning is written down where it came from (store.ts's `save`): one flow yields

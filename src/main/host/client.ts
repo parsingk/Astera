@@ -659,7 +659,7 @@ export class HostClient {
         this.socket = null
         socket?.destroy()
         this.fail(
-          `something at the Host's address answered but could not prove it is this profile's Host${expecting?.key === null ? ' (this profile has no Host key)' : ''} — another account on this machine may be holding the address; nothing was sent to it`
+          `something at the Host's address answered but could not prove it is this profile's Host${expecting?.key === null ? ' (this profile has no Host key)' : ''}. Another account on this machine may be holding the address; nothing was sent to it`
         )
         return
       }

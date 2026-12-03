@@ -444,7 +444,7 @@ accounts [--agent <claude|codex>] [--json]
   the same directory with `--retry-of` puts two agents on the same files at once — hence the
   rejection.
 - **On a convergence Run, `worker-release` refuses a Dispatch whose Task is still converging** —
-  `409 task <tsk> is still converging — release after it completes`. Section 11 has the exact
+  `409 task <tsk> is still converging; release after it completes`. Section 11 has the exact
   condition; do not read a 409 here as "retry the release," read it as "wait."
 - `accounts` returns `data.accounts`, a list of `{ id, label, provider }`. **Looking the accounts up first and then choosing
   `--account`** is the core of what this app adds to orchestration — never guess, always confirm a
@@ -647,8 +647,8 @@ you a line you cannot run:
 at all, so nothing came back to be missing an id — and this CLI cannot tell from the reply whether
 your question was ever created. **The request id can**, and the message says so:
 
-> no answer came back at all, so this wait cannot be resumed from here — but this call carried a
-> request id, and `astera requests show --id <id>` says whether the question was created and what its
+> no answer came back at all, so this wait cannot be resumed from here. This call carried a
+> request id, though, and `astera requests show --id <id>` says whether the question was created and what its
 > id is. Run that before asking again: asking again risks a second question in front of the same
 > person
 
@@ -1113,7 +1113,7 @@ so the two commands that would pull that worker or its Dispatch out from under t
   `400 dispatch already open: <id>` — because that Dispatch is now open and belongs to the repair.
   Either phrasing means the same thing here: leave this Task alone.
 - **`worker-release` on that Dispatch.** Refused with
-  `409 task <tsk> is still converging — release after it completes` whenever the Run has convergence on
+  `409 task <tsk> is still converging; release after it completes` whenever the Run has convergence on
   and the Task is `validating`, `reviewing`, or has any not-yet-ended repair Dispatch open on it —
   releasing now would close the very session the next repair is about to reuse, and the worker on the
   other end would lose the context of what it just tried. Wait for the Task to leave that state, then

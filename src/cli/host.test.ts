@@ -142,7 +142,7 @@ describe('hostStopResult', () => {
       ok: false,
       error: {
         code: 'TIMEOUT',
-        message: 'retire was sent, but the Host did not answer within 15000ms — it may still be running (and possibly stuck)',
+        message: 'retire was sent, but the Host did not answer within 15000ms; it may still be running (and possibly stuck)',
         details: { waitedMs: 15_000 }
       }
     })

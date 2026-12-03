@@ -200,12 +200,12 @@ export function connectFailureEnd(a: {
     return {
       fallback: false,
       code: 'VERSION_MISMATCH',
-      message: `the Host at ${a.address} speaks a different protocol version — it is running, so its state was not read from the file`
+      message: `the Host at ${a.address} speaks a different protocol version. It is running, so its state was not read from the file`
     }
   return {
     fallback: false,
     code: SILENT_HOST_CODE,
-    message: `the Host at ${a.address} accepted the connection but did not say hello — it is running and not answering, so its state was not read from the file`
+    message: `the Host at ${a.address} accepted the connection but did not say hello. It is running and not answering, so its state was not read from the file`
   }
 }
 
@@ -258,7 +258,7 @@ export function ensureTrailingNewline(text: string): string {
 export function stdinMissingError(a: { keys: readonly string[]; text: string }): string | null {
   if (a.keys.length === 0 || a.text !== '') return null
   const flags = a.keys.map((k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(', ')
-  return `${flags} read nothing from standard input — send the text in, or give the flag a value`
+  return `${flags} read nothing from standard input: send the text in, or give the flag a value`
 }
 
 /** Fills the wantsStdin keys parseArgs collected (the flags whose value was '-') with the stdin
@@ -418,7 +418,7 @@ export function requestForHost(a: {
   return {
     error: {
       code: codeForStatus(501),
-      message: `the Host at ${a.address} does not keep request receipts — it is an older build, and --request-id cannot protect this call against it`
+      message: `the Host at ${a.address} does not keep request receipts: it is an older build, and --request-id cannot protect this call against it`
     }
   }
 }
@@ -991,7 +991,7 @@ export function readGuide(
   try {
     return { ok: true, content: readFileSync(guidePath, 'utf8') }
   } catch {
-    return { ok: false, error: `cannot read ${guidePath} — is resources/skills packaged?` }
+    return { ok: false, error: `cannot read ${guidePath}. Is resources/skills packaged?` }
   }
 }
 
@@ -1319,7 +1319,7 @@ export async function main(): Promise<void> {
     if (!written.ok)
       fail({
         code: 'HOST_NOT_RUNNING',
-        message: `${reason} — and the report could not be recorded either: ${written.error}`,
+        message: `${reason}, and the report could not be recorded either: ${written.error}`,
         details: lost
       })
     // 다른 모든 응답과 같은 봉투로 나간다 — 이것만 예외면 `jq .ok` 가 이 한 경우에만 null 이 된다.
@@ -1687,7 +1687,7 @@ export async function main(): Promise<void> {
         fail({ code: end.code, message: end.message, ...(end.details ? { details: end.details } : {}) })
       }
       return withoutHost(
-        `cannot reach the Host at ${address} (${conn.error}) — start one with \`astera host start\``
+        `cannot reach the Host at ${address} (${conn.error}); start one with \`astera host start\``
       )
     }
     // **말할 줄 아는지 먼저 본다.** 이 기능을 알리지 않은 Host 는 `orch-call` 을 모르는 메시지로

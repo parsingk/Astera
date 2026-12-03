@@ -17,7 +17,7 @@ a sign that the installer came from somewhere else.
 macOS releases are signed and notarized separately with an Apple Developer ID; SignPath is not
 involved there.
 
-Linux releases — the AppImage and the deb — are not signed at all. Neither the Foundation's
+Linux releases (the AppImage and the deb) are not signed at all. Neither the Foundation's
 certificate nor the Apple Developer ID applies to them, and that distribution channel does not expect
 a signature.
 
@@ -28,10 +28,10 @@ all three roles. Multi-factor authentication is enabled on both the GitHub and t
 Should the project gain further maintainers, this section is updated before they are granted any of
 these roles.
 
-- **Authors** — may modify the source code without a separate review: parsingk.
-- **Reviewers** — review every change proposed by anyone who is not an author, i.e. all external
+- **Authors**: may modify the source code without a separate review: parsingk.
+- **Reviewers**: review every change proposed by anyone who is not an author, i.e. all external
   pull requests: parsingk.
-- **Approvers** — decide whether a given release may be signed, and approve each signing request
+- **Approvers**: decide whether a given release may be signed, and approve each signing request
   individually in the SignPath dashboard: parsingk.
 
 ## What gets signed, and how
@@ -56,12 +56,12 @@ measurement of any kind, and it sends nothing about you or your work to the main
 
 The app makes network requests only where doing so is the feature you asked for:
 
-- **Updates** — it checks the public GitHub Releases feed for this repository and asks before
+- **Updates**: it checks the public GitHub Releases feed for this repository and asks before
   downloading anything.
-- **The agent CLIs** — Astera runs the `claude` and `codex` CLIs installed on your own machine. Any
+- **The agent CLIs**: Astera runs the `claude` and `codex` CLIs installed on your own machine. Any
   traffic they generate goes to their vendors under their own terms, exactly as it would if you ran
   them in a terminal yourself.
-- **Slack** — only if you configure a Slack bot token, and only to the workspace you point it at.
+- **Slack**: only if you configure a Slack bot token, and only to the workspace you point it at.
 
 Credentials, session state, and logs stay on your machine under `%APPDATA%\astera` (Windows) or
 `~/Library/Application Support/astera` (macOS).
@@ -70,5 +70,5 @@ Credentials, session state, and logs stay on your machine under `%APPDATA%\aster
 
 On Windows, the installer registers an entry under **Settings → Apps → Installed apps**, or you can
 run `Uninstall Astera.exe` from the install directory. On macOS, drag `Astera.app` out of
-Applications. Neither removes the data directory above — delete it by hand if you want the settings
+Applications. Neither removes the data directory above; delete it by hand if you want the settings
 and logs gone too.

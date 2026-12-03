@@ -2356,22 +2356,22 @@ export async function handleCommand(
           const { removed, inUse } = await deps.discardRunWorktree(orphan)
           if (!removed)
             orphanNote = inUse
-              ? ` — its fresh run worktree ${orphan} is still in use and was left behind`
-              : ` — its fresh run worktree ${orphan} could not be removed and was left behind`
+              ? `; its fresh run worktree ${orphan} is still in use and was left behind`
+              : `; its fresh run worktree ${orphan} could not be removed and was left behind`
         } else if (deps.removeWorktrees) {
           try {
             const r = await deps.removeWorktrees([orphan])
             const kept = keptBecause(r, orphan)
             if (kept !== null) {
               deps.log?.(`orphaned run worktree ${orphan} ${keptPhrase(kept)} — left in place`)
-              orphanNote = ` — its fresh run worktree ${orphan} could not be removed and was left behind`
+              orphanNote = `; its fresh run worktree ${orphan} could not be removed and was left behind`
             } else if (r.failed.length > 0) {
               deps.log?.(`orphaned run worktree ${orphan} is still in use — left in place`)
-              orphanNote = ` — its fresh run worktree ${orphan} is still in use and was left behind`
+              orphanNote = `; its fresh run worktree ${orphan} is still in use and was left behind`
             }
           } catch (removeErr) {
             deps.log?.(`orphaned run worktree ${orphan} could not be removed: ${String(removeErr)}`)
-            orphanNote = ` — its fresh run worktree ${orphan} could not be removed and was left behind`
+            orphanNote = `; its fresh run worktree ${orphan} could not be removed and was left behind`
           }
         }
       }
@@ -2435,7 +2435,7 @@ export async function handleCommand(
       // 믿고 있고, 무시하면 그 믿음이 틀렸다는 것을 알 방법이 없다. 한 Run 에 두 provider 의
       // Task 가 섞일 수 있게 된 것이 이 변경의 목적이므로 옮길 자리도 없다.
       if (args.provider !== undefined)
-        return bad('--provider is no longer accepted — the provider comes from task-create --account')
+        return bad('--provider is no longer accepted: the provider comes from task-create --account')
       const concurrency = args.concurrency === undefined ? null : posInt(args.concurrency)
       if (args.concurrency !== undefined && concurrency === null)
         return bad('--concurrency must be an integer >= 1')
@@ -2743,7 +2743,7 @@ export async function handleCommand(
       // of the same Job beside the first, the thing this refusal exists to prevent (runningRunOf).
       const running = runningRunOf(s, job, now)
       if (running)
-        return conflict(`job ${id} is already running (run ${running.id}) — wait for it or stop it first`)
+        return conflict(`job ${id} is already running (run ${running.id}); wait for it or stop it first`)
       // **예약은 무장을 건드리지 않는다.** "지금 돌려라" 는 한 회차를 지금 만들라는 말이지
       // "이 예약을 켜라" 가 아니다 — 켜는 것은 발화 시각마다 도는 것을 뜻하고, 사람이 그것까지
       // 원했다면 사이드바의 '실행' 이 그 버튼이다.
@@ -2946,7 +2946,7 @@ export async function handleCommand(
       const retained = open.filter((d) => d.retained)
       if (retained.length > 0)
         return conflict(
-          `refusing to stop while ${retained.length} dispatch(es) are held by worker-retain — release them first`
+          `refusing to stop while ${retained.length} dispatch(es) are held by worker-retain; release them first`
         )
       const starting = stillStarting(open, now)
       if (starting) return starting
@@ -3292,7 +3292,7 @@ export async function handleCommand(
         // 예약 Job 만 스스로 정리한다(아래 주석). 회차 하나를 지우는 것은 옛 거절이 그대로다.
         if (!job?.schedule)
           return conflict(
-            `refusing to delete while ${open.length} dispatch(es) are open — stop them first`
+            `refusing to delete while ${open.length} dispatch(es) are open; stop them first`
           )
         // **붙잡아 둔 세션은 죽이지 않는다.** worker-retain 은 사람이 "이 세션을 살려 둬라"고 말한
         // 것이고, coordinator.releaseWorker 는 그것을 건너뛴다 — 그러면 기록만 지워져 그 세션이
@@ -3301,7 +3301,7 @@ export async function handleCommand(
         const retained = open.filter((d) => d.retained)
         if (retained.length > 0)
           return conflict(
-            `refusing to delete while ${retained.length} dispatch(es) are held by worker-retain — release them first`
+            `refusing to delete while ${retained.length} dispatch(es) are held by worker-retain; release them first`
           )
         const starting = stillStarting(open, now)
         if (starting) return starting
@@ -3490,7 +3490,7 @@ export async function handleCommand(
       const retained = open.filter((d) => d.retained)
       if (retained.length > 0)
         return conflict(
-          `refusing to pause while ${retained.length} dispatch(es) are held by worker-retain — release them first`
+          `refusing to pause while ${retained.length} dispatch(es) are held by worker-retain; release them first`
         )
       const starting = stillStarting(open, now)
       if (starting) return starting
@@ -3514,7 +3514,7 @@ export async function handleCommand(
           return runId !== undefined && fam.has(runId)
         })
         if (nowOpen.some((d) => d.retained))
-          return conflict(`refusing to pause while a dispatch is held by worker-retain — release it first`)
+          return conflict(`refusing to pause while a dispatch is held by worker-retain; release it first`)
         const late = nowOpen.filter((d) => !done.has(d.id) && releases(d))
         if (late.length === 0) break
         for (const d of late) {
@@ -4234,7 +4234,7 @@ export async function handleCommand(
         if (args.convergence !== 'off')
           return bad('--convergence takes only off (there is no on: a Task follows its Run)')
         if (str(args.status))
-          return bad('--convergence and --status cannot be combined — pass them as two calls')
+          return bad('--convergence and --status cannot be combined; pass them as two calls')
         const target = s.tasks.find((t) => t.id === id)
         if (!target) return notFound(`unknown task: ${id}`)
         await deps.setState({
@@ -4270,7 +4270,7 @@ export async function handleCommand(
       const reason = str(args.reason)
       if (override && !reason)
         return bad(
-          'this task has not satisfied its completion policy — pass --reason to record why it is being completed anyway'
+          'this task has not satisfied its completion policy; pass --reason to record why it is being completed anyway'
         )
       // A lifecycle round handed to the Host is its validating stretch's alone, past the table too (G3a final review I1)
       const { ciWait: _handedOver, ...kept } = task
@@ -4337,7 +4337,7 @@ export async function handleCommand(
       // be able to bring a session task into being.
       if (!r.ok)
         return r.reason === 'NO_ACTIVE_TASK'
-          ? conflict('no session task is open — one starts with /astera-task')
+          ? conflict('no session task is open (one starts with /astera-task)')
           : bad(r.reason)
       return okBody({ id: r.id })
     }
@@ -4348,7 +4348,7 @@ export async function handleCommand(
       const r = await deps.sessionTasks.cancel(caller.sessionId, str(args.reason) || undefined)
       if (!r.ok)
         return r.reason === 'NO_ACTIVE_TASK'
-          ? conflict('no session task is open — one starts with /astera-task')
+          ? conflict('no session task is open (one starts with /astera-task)')
           : bad(r.reason)
       return okBody({ id: r.id })
     }
@@ -4408,7 +4408,7 @@ export async function handleCommand(
       // 예약 Job 의 정의 Task 는 애초에 이 자리에 오지 않는다 — 정의는 runId 가 없어 Task 조회가
       // 회차를 찾지 못한다. 그래도 남겨 둔다: orchestration.json 은 손으로 고쳐진다.
       if (runJob?.schedule && run.ordinal === 0)
-        return bad(`job ${run.jobId} is a schedule — it does not dispatch its own Tasks; its runs do`)
+        return bad(`job ${run.jobId} is a schedule: it does not dispatch its own Tasks; its runs do`)
 
       // **동시 실행 한도.** 지금까지 이 값을 지키는 곳은 앱의 스케줄러뿐이었다(schedule.ts 의
       // slotsToFill) — 앱이 유일한 배치자였으므로 그것으로 충분했다. Run 을 코디네이터에게 넘기는
@@ -4469,7 +4469,7 @@ export async function handleCommand(
         !run.worktree
       )
         return conflict(
-          `run ${run.id} has no worktree yet — there is nowhere to run a worker without writing ` +
+          `run ${run.id} has no worktree yet, so there is nowhere to run a worker without writing ` +
             `into the project folder; pass --worktree new --name <name>`
         )
       const worktree = str(args.worktree) ?? run.worktree ?? 'current'
@@ -4503,7 +4503,7 @@ export async function handleCommand(
         if (prevRunId !== run.id)
           return denied(
             `terminal ${terminal} is a session of ${prevRunId ? `run ${prevRunId}` : 'no known run'}, ` +
-              `not of run ${run.id} — --terminal reuses only a session of the same run; start a fresh worker instead`
+              `not of run ${run.id}. --terminal reuses only a session of the same run; start a fresh worker instead`
           )
         terminalCwd = prev.cwd
         terminalProvider = prev.provider
@@ -4667,7 +4667,7 @@ export async function handleCommand(
           (task.status === 'validating' ||
             task.status === 'reviewing' ||
             s.dispatches.some((x) => x.taskId === task.id && x.repair !== undefined && !x.endedAt))
-        if (converging) return conflict(`task ${task!.id} is still converging — release after it completes`)
+        if (converging) return conflict(`task ${task!.id} is still converging; release after it completes`)
       }
       await deps.releaseWorker({ dispatchId: id })
       return okBody(d?.retained === true ? { released: id, skipped: 'retained' } : { released: id })
@@ -4696,7 +4696,7 @@ export async function handleCommand(
       // session to be kept alive, so rejecting is the right answer.
       if (d.retained)
         return conflict(
-          `dispatch is retained: ${d.id} — a session held by worker-retain is not stopped`
+          `dispatch is retained: ${d.id} (a session held by worker-retain is not stopped)`
         )
       // Only an open Dispatch: a closed one carrying a placeholder is a start that failed, and has
       // nothing still starting.

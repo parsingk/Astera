@@ -38,7 +38,7 @@ export const STOP_EXIT_WAIT_MS = 5_000
 
 const notStopped = (sessionId: string, why: string): Error =>
   new Error(
-    `the worker was not stopped: session ${sessionId} is not held by this app and ${why}, so it may still be running in the Host — try again, or use worker-abandon to stop tracking it`
+    `the worker was not stopped: session ${sessionId} is not held by this app and ${why}, so it may still be running in the Host. Try again, or use worker-abandon to stop tracking it`
   )
 
 export async function killWorkerSession(sessionId: string, d: KillWorkerDeps): Promise<void> {

@@ -1052,8 +1052,8 @@ export function applyValidationResult(
         taskId: task.id,
         subject: passed ? 'validation passed' : 'validation failed',
         body: passed
-          ? `exitCode=0. ${reviewing ? 'The Task moved to reviewing — a reviewer on another provider now reads it.' : 'The Task moved to completed.'}\n${output}`
-          : `exitCode=${exitCode}. The Task moved to failed (consecutiveFailures=${next.consecutiveFailures}). Retry with worker-start --retry-of. The output tail below is the only record of what went wrong — a retry worker's spec file does not carry it, so pass on whatever it needs.\n${output}`
+          ? `exitCode=0. ${reviewing ? 'The Task moved to reviewing; a reviewer on another provider now reads it.' : 'The Task moved to completed.'}\n${output}`
+          : `exitCode=${exitCode}. The Task moved to failed (consecutiveFailures=${next.consecutiveFailures}). Retry with worker-start --retry-of. The output tail below is the only record of what went wrong: a retry worker's spec file does not carry it, so pass on whatever it needs.\n${output}`
       },
       now
     ).state
@@ -1081,7 +1081,7 @@ export function applyValidationResult(
             : total === 1
               ? 'The check passed'
               : `All ${total} checks passed`,
-        body: `exitCode=0. ${reviewing ? 'The Task moved to reviewing — a reviewer on another provider now reads it.' : 'The Task moved to completed.'}`
+        body: `exitCode=0. ${reviewing ? 'The Task moved to reviewing; a reviewer on another provider now reads it.' : 'The Task moved to completed.'}`
       },
       now
     ).state
@@ -1346,7 +1346,7 @@ function routeFailure(
       // 코디네이터가 읽는 문구다(설계 §9). --retry-of 를 말하지 않는다 — 이 Task 의 재시도는 앱의 일이다.
       body:
         `${a.message.detail} repair ${repairs} of ${a.policy.maxFixAttempts}. The app is repairing this Task. ` +
-        `Do not start a worker for it — you will be told when it converges, or asked through a Gate when it cannot.`
+        `Do not start a worker for it; you will be told when it converges, or asked through a Gate when it cannot.`
     },
     now
   ).state
@@ -1698,7 +1698,7 @@ export function applyReviewResult(
         subject: passed ? 'review passed' : 'review failed',
         body: passed
           ? `The reviewer accepted the work. The Task moved to completed.\n${a.body}`
-          : `The reviewer rejected the work (consecutiveFailures=${next.consecutiveFailures}). Retry with worker-start --retry-of. The reason below is the only record of what was missing — a retry worker's spec file does not carry it, so pass on whatever it needs.\n${a.body}`
+          : `The reviewer rejected the work (consecutiveFailures=${next.consecutiveFailures}). Retry with worker-start --retry-of. The reason below is the only record of what was missing: a retry worker's spec file does not carry it, so pass on whatever it needs.\n${a.body}`
       },
       now
     ).state

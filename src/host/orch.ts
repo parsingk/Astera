@@ -1349,7 +1349,7 @@ export function createHostOrch(a: {
         answer: {
           status: 400,
           body: {
-            error: `request ${requestId} was already used for ${held.cmd} with different arguments — one request id names one call, so a different call needs a different id`
+            error: `request ${requestId} was already used for ${held.cmd} with different arguments: one request id names one call, so a different call needs a different id`
           }
         }
       }
@@ -1378,7 +1378,7 @@ export function createHostOrch(a: {
         answer: {
           status: 409,
           body: {
-            error: `request ${requestId} is already running — wait for that answer rather than sending it again`,
+            error: `request ${requestId} is already running; wait for that answer rather than sending it again`,
             // **The id as a field, not only inside the sentence.** What a caller does next here is
             // ask about *this request*, and the CLI cannot tell this 409 from "the Job is already
             // running" without reading the message — which is the one thing that must never decide a
@@ -1396,7 +1396,7 @@ export function createHostOrch(a: {
         answer: {
           status: 409,
           body: {
-            error: `request ${requestId} may or may not have run: this Runtime no longer holds its receipt — list what it changed before sending it again`,
+            error: `request ${requestId} may or may not have run: this Runtime no longer holds its receipt; list what it changed before sending it again`,
             code: 'RUNTIME_OUTCOME_UNKNOWN',
             retry: 'outcome-unknown',
             requestId

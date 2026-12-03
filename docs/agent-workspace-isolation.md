@@ -273,7 +273,7 @@ These constrain every design below. They were measured, not read.
   process is refused; a synthetic *click* grants foreground rights. So any design that uses real
   input on the shared desktop necessarily steals focus.
 - **Windows: a desktop object isolates windows and input; it does not isolate the clipboard.**
-  Windows created on another desktop (`CreateDesktop`, `STARTUPINFO.lpDesktop` — the mechanism
+  Windows created on another desktop (`CreateDesktop`, `STARTUPINFO.lpDesktop`, the mechanism
   Sysinternals Desktops uses) are invisible on the person's desktop, and `SendInput` from a process
   attached to it lands only there. The clipboard belongs to the *window station* above it, and every
   desktop in `WinSta0` shares one. A separate window station would isolate the clipboard but
@@ -285,7 +285,7 @@ These constrain every design below. They were measured, not read.
 `src/main/agentBrowser/`, `src/core/agentBrowser/`, `src/renderer/src/components/BrowserPane.tsx`.
 The pattern worth copying: the agent gets a surface the app owns, a small scripted API instead of
 raw input, a visible marker while it is driving (the violet frame and pointer), and an Escape that
-gives control back. The isolation there is not an OS mechanism — it is that the agent never touches
+gives control back. The isolation there is not an OS mechanism: it is that the agent never touches
 the person's browser, only the app's own view.
 
 ## Candidate shapes
@@ -295,7 +295,7 @@ off-screen, drive with CDP, never touch the real pointer. Costs nothing, ships t
 everything except OS integration. Does not help agents working in the person's own projects.
 
 **B. An agent verification instance inside astera.** The app launches the project's app for the
-agent — hidden window, own profile, debug port — and exposes it through a scripted API the way the
+agent (hidden window, own profile, debug port) and exposes it through a scripted API the way the
 agent browser exposes a page. The agent asks for clicks and screenshots; it never gets the mouse.
 This is the direct analogue of the agent browser, and the `run` skill already knows how to start a
 project's app, so the launch half exists in some form.

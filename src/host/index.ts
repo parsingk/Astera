@@ -247,7 +247,7 @@ async function main(): Promise<void> {
       // Thrown rather than returned: `PtyRegistry.open` already catches a spawn that throws and
       // answers `pty-failed` with the message, which is the path this wants — the app shows the
       // sentence on the terminal (ptyFactory.ts) instead of a session that never appears.
-      if (missing) throw new Error(`node-pty is incomplete: ${missing} is missing — the app repairs this at the next Host start`)
+      if (missing) throw new Error(`node-pty is incomplete: ${missing} is missing; the app repairs this at the next Host start`)
       const spawned = pty.spawn(file, args, { name: 'xterm-256color', ...opts })
       // After it returns: the console host of this pty exists by now, and is made before this mark.
       conhostReaper.spawned()

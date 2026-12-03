@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.jpg" width="640" alt="Astera — build beyond the stars" />
+<img src="assets/banner.jpg" width="640" alt="Astera: build beyond the stars" />
 
 **席を離れている間も、Claude Code と Codex を動かし続ける。**
 
@@ -15,7 +15,7 @@
 
 [English](README.md) · [한국어](README.ko.md) · **日本語** · [Español](README.es.md)
 
-<img src="assets/hero.jpg" width="960" alt="1 つのウィンドウで 4 セッションを 2×2 で動かす Astera — Claude Code 3 つと Codex 1 つが Claude アカウント 2 つと Codex アカウント 1 つで動き、サイドバーにはアカウントとプロジェクト履歴が並ぶ" />
+<img src="assets/hero.jpg" width="960" alt="1 つのウィンドウで 4 セッションを 2×2 で動かす Astera。Claude Code 3 つと Codex 1 つが Claude アカウント 2 つと Codex アカウント 1 つで動き、サイドバーにはアカウントとプロジェクト履歴が並ぶ" />
 
 </div>
 

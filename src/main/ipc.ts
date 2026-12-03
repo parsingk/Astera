@@ -7353,7 +7353,7 @@ export function registerIpc(
       // answering — calling it unresponsive would be undone by the next pong a few seconds later, and
       // all it would leave behind is a banner that flickered (design F4).
       unanswered: (what: string) => {
-        if (hostClient && !hostSpeaksPing(hostClient.status())) hostClient.markUnresponsive(`the Host is not answering — ${what}`)
+        if (hostClient && !hostSpeaksPing(hostClient.status())) hostClient.markUnresponsive(`the Host is not answering: ${what}`)
       }
     }
     const { factory, attach } = createHostPtyFactory(transport)

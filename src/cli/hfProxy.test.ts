@@ -689,7 +689,7 @@ describe('hfProxy: hints for the agent', () => {
       expect(code).toBe(1)
       expect(n).toBe(1)
       expect((await readHfAccounts(profile)).accounts[0].needsLogin).toBe(true)
-      expect(msgs).toEqual(['higgsfield: the Higgsfield login of account "A" has expired. Ask the user to log in again in Astera Settings > Creative Hub > Higgsfield. Do not suggest `hf auth login` — on this computer `hf` may be another program.\n'])
+      expect(msgs).toEqual(['higgsfield: the Higgsfield login of account "A" has expired. Ask the user to log in again in Astera Settings > Creative Hub > Higgsfield. Do not suggest `hf auth login`: on this computer `hf` may be another program.\n'])
     }
   })
 

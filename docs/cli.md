@@ -135,7 +135,7 @@ That includes a run that is waiting on a question: an open question does not kee
 **So with Astera closed, run `astera host start` before `astera questions answer`**; without a Host,
 `questions answer` exits 3.
 
-`astera host status` reports `jobsInProfile`, which is a different number — how many Jobs the
+`astera host status` reports `jobsInProfile`, which is a different number: how many Jobs the
 profile's file holds, running or not.
 
 **Some commands still answer with no Host running**, by reading the state file on disk, which is
@@ -2188,7 +2188,7 @@ the question open, because the Host commits before it answers.
 and those two failures hand it back in `error.details` with the two commands to run:
 
 ```json
-{"ok":false,"error":{"code":"TIMEOUT","message":"the Host did not answer ask within 31000ms — …",
+{"ok":false,"error":{"code":"TIMEOUT","message":"the Host did not answer ask within 31000ms; …",
   "details":{"requestId":"d3e3fe89-…",
              "queryCommand":"astera requests show --id d3e3fe89-…",
              "retryCommand":"astera ask --task-id tsk_1 --question 'shall I go on?' --request-id d3e3fe89-…"},
@@ -2205,7 +2205,7 @@ The payload was never on the command line, so a printed line would carry a bare 
 value; the note names the flags that read stdin and the id, and what to do is run the same command
 again with that id and the same input. `queryCommand` is there either way.
 
-**Both lines are POSIX shell syntax** — bash, zsh, and Git Bash on Windows, which is where `astera`
+**Both lines are POSIX shell syntax**: bash, zsh, and Git Bash on Windows, which is where `astera`
 is usually run from. PowerShell reads the same quotes, apart from a value that contains a single
 quote of its own. `cmd.exe` does not read single quotes at all, so a value with a space in it has to
 be requoted there. Nothing in either line is ever left where a shell would expand it, so pasting one
@@ -2453,7 +2453,7 @@ not know that id. Do not retry a 4.
 
 **3 and 7 are the two that mean "I do not know".** Every other code is a decision about a command
 that ran; these two say only that no answer came back, and the Host commits before it answers. Do not
-read either as "it failed, run it again" — `error.details` carries the request id and the command
+read either as "it failed, run it again"; `error.details` carries the request id and the command
 that says what became of it.
 
 **8 and 10 are the two that matter in CI.** A pipeline needs to tell "it finished badly" from "it is
@@ -2563,7 +2563,7 @@ The boundary is your machine and your operating system account.
 - On macOS and Linux the socket sits in a directory created with mode 0700 before the socket is
   bound, so it is never briefly reachable by another account. The Host refuses to serve from that
   directory unless it is this user's alone, and the app and `astera` refuse to connect to a socket
-  there unless it is — a directory another account made first is read as no Host, on both sides.
+  there unless it is, so a directory another account made first is read as no Host, on both sides.
 - On Windows a named pipe's default security descriptor does grant read access to other local
   accounts. Measured, it cannot be narrowed from Node. Read access alone cannot complete the
   handshake, and the Host sends only to peers that completed it, so another account on the machine

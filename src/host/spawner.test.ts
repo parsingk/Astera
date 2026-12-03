@@ -694,7 +694,7 @@ describe('createHostSpawner — retiring', () => {
     const h = rig()
     await h.spawner!.closeAndSettle(1_000)
     await expect(h.spawner!.startCoordinator({ runId: 'run_1', cwd: repo, accountId: 'acc1', brief: 'b' })).rejects.toThrow(
-      'the Host is retiring — start the worker again once a Host is up'
+      'the Host is retiring; start the worker again once a Host is up'
     )
     expect(h.spawned).toHaveLength(0)
   })
