@@ -1159,6 +1159,43 @@ describe('settings', () => {
       expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBeUndefined()
     })
 
+    // PE-B part 3, the person's choice (2026-12-03): dev's connection holds its install, so however dev ends (Ctrl+C on
+    // Windows ends the CLI with no cleanup at all), the Host removes the install as dev's own removal would
+    it('removes a held dev install, keeping its settings and secrets, when the connection holding it goes', async () => {
+      const m = manager()
+      const src = await source()
+      await m.install({ path: src, grant: [], dev: true })
+      await m.configure(ID, { baseUrl: 'https://a.example.com', token: 'tok-held-3' }, undefined)
+      expect(await m.holdDev(ID, 7)).toEqual({ status: 200, body: { id: ID, held: true } })
+      // Another connection going changes nothing
+      expect(await m.devClientGone(8)).toEqual([])
+      expect((await readRegistry(pluginsRoot(profile))).map((r) => r.id)).toEqual([ID])
+      expect(await m.devClientGone(7)).toEqual([ID])
+      expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBe('tok-held-3')
+      expect(existsSync(keptNote())).toBe(true)
+      // Released once: a second close of the same number holds nothing
+      expect(await m.devClientGone(7)).toEqual([])
+    })
+
+    it('leaves an install that is no longer dev when the connection that held it goes', async () => {
+      const m = manager()
+      const src = await source()
+      await m.install({ path: src, grant: [], dev: true })
+      await m.holdDev(ID, 7)
+      await m.install({ path: src, grant: [] })
+      expect(await m.devClientGone(7)).toEqual([])
+      expect((await readRegistry(pluginsRoot(profile))).map((r) => r.id)).toEqual([ID])
+    })
+
+    it('holds only an install plugins dev made, and only for a connection', async () => {
+      const m = manager()
+      await m.install({ path: await source(), grant: [] })
+      expect(await m.holdDev(ID, 7)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/plugins dev/) } })
+      expect(await m.holdDev('nope', 7)).toMatchObject({ status: 404 })
+      expect(await m.holdDev(ID, undefined)).toMatchObject({ status: 400 })
+    })
+
     it('remove of an id that is not installed deletes its kept data and says so', async () => {
       const m = manager()
       await keptByDev(m)

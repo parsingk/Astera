@@ -2307,6 +2307,7 @@ export function createHostOrch(a: {
             cmd,
             args,
             role: from?.role,
+            ...(from?.socket !== undefined ? { socket: from.socket } : {}),
             ...(agentShell(from, sessionId) ? { agentRefusal: AGENT_REFUSAL(cmd) } : {}),
             marks,
             ...(a.pluginAudit ? { audit: a.pluginAudit } : {}),

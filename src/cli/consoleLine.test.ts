@@ -66,8 +66,31 @@ describe('readConsoleLine', () => {
   })
 
   it('answers what was typed before the input ended, which may be nothing (an answer, not a missing console)', async () => {
-    expect(await readConsoleLine({ platform: 'win32', open: fakeConsole(['y']).open }).line).toBe('y')
-    expect(await readConsoleLine({ platform: 'win32', open: fakeConsole([]).open }).line).toBe('')
+    expect(await readConsoleLine({ platform: 'linux', open: fakeConsole(['y']).open }).line).toBe('y')
+    expect(await readConsoleLine({ platform: 'linux', open: fakeConsole([]).open }).line).toBe('')
+  })
+
+  // Measured 2026-12-03: Ctrl+C ends a pending CONIN$ read with 0 bytes just before Windows ends the process, which read as
+  // an answer of nothing and printed "not installed". A console has no end of input: the read is asked again.
+  it('reads CONIN$ again after a read Ctrl+C ended with nothing', async () => {
+    let n = 0
+    const r = readConsoleLine({
+      platform: 'win32',
+      retryMs: 1,
+      open: async () => ({
+        read: async (buffer, offset) => {
+          if (n++ === 0) return { bytesRead: 0 }
+          buffer.write('y\r\n', offset)
+          return { bytesRead: 3 }
+        },
+        close: async () => {}
+      })
+    })
+    expect(await r.line).toBe('y')
+  })
+
+  it('gives up on a console that keeps answering nothing, as an answer of nothing', async () => {
+    expect(await readConsoleLine({ platform: 'win32', retryMs: 1, open: fakeConsole([]).open }).line).toBe('')
   })
 
   it('answers null when the console cannot be opened, saying nothing', async () => {

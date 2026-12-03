@@ -10,6 +10,7 @@ import path from 'node:path'
 import chokidar from 'chokidar'
 import { codeForStatus, type CliError } from '../core/orchestration/cliOutput'
 import { PLUGIN_SERVED_CAPABILITIES, parseManifest, trustWords } from '../core/plugins/manifest'
+import { isSamePath } from '../core/files/tree'
 import { checkPluginFolder, type FolderCheck, type FolderProblem } from '../host/plugins/folderCheck'
 import { readPackage } from '../host/plugins/packageFile'
 import { logToStderr } from './host'
@@ -250,6 +251,12 @@ function sourceWords(source: unknown): string {
   return 'somewhere other than plugins dev'
 }
 
+/** Whether an install's source is a folder install from `folder` itself. */
+const fromFolder = (source: unknown, folder: string): boolean => {
+  const s = (typeof source === 'object' && source !== null ? source : {}) as { kind?: unknown; path?: unknown }
+  return s.kind === 'folder' && typeof s.path === 'string' && isSamePath(path.resolve(s.path), folder)
+}
+
 /** How long dev waits for the Host to answer the removal of its install when it stops. */
 const UNREGISTER_MS = 10_000
 
@@ -268,6 +275,9 @@ export async function runPluginDev(d: {
   now?: () => Date
   check?: (folder: string) => Promise<FolderCheck>
   asks?: (folder: string) => Promise<PluginAsks | null>
+  /** Holds the install by a connection to the Host, which removes it when that connection goes, however dev ends (the
+   *  person's choice, 2026-12-03: Ctrl+C on Windows ends the CLI with no cleanup of its own). Null when no hold was made. */
+  hold?: (id: string) => Promise<{ release(): void } | null>
   /** The plugin id the folder gives (tests). */
   manifestId?: (folder: string) => Promise<string | null>
   quietMs?: number
@@ -290,7 +300,9 @@ export async function runPluginDev(d: {
     if (!('status' in got)) return refused(got)
     if (got.status === 200) {
       const there = (got.body ?? {}) as Record<string, unknown>
-      if (there.dev !== true)
+      // An install from this very folder is taken over as dev's own (the person's choice, 2026-12-03): it is what the dev
+      // before PE-B part 3 left behind, unmarked
+      if (there.dev !== true && !fromFolder(there.source, folder))
         return {
           ok: false,
           error: {
@@ -315,6 +327,8 @@ export async function runPluginDev(d: {
   let approved = { grant: strings(body.permissions), permissions: strings(body.requested), capabilities: strings(body.capabilities), trust: String(body.trust ?? '') }
   const now = d.now ?? (() => new Date())
   d.emit({ event: 'installed', version: String(body.version ?? ''), at: now().toISOString() })
+  // Only a Host that marks dev installs (it answered dev) knows to hold one
+  const lease = body.dev === true && d.hold ? await d.hold(installedId).catch(() => null) : null
 
   try {
     const w = watchPluginFolder({
@@ -329,8 +343,9 @@ export async function runPluginDev(d: {
         if (now !== null && now !== installedId) return { ok: false, message: `the folder now holds ${now}, not ${installedId}: stop dev and run it again to develop ${now}` }
         // Nor does it write over an install of the id made some other way while it ran
         const there = await d.call('plugins-get', { id: installedId }, undefined)
-        if ('status' in there && there.status === 200 && (there.body as { dev?: unknown } | null)?.dev !== true)
-          return { ok: false, message: `${installedId} was installed from ${sourceWords((there.body as { source?: unknown }).source)} while dev ran, and dev leaves that install alone` }
+        const thereBody = ('status' in there && there.status === 200 ? there.body : null) as { dev?: unknown; source?: unknown } | null
+        if (thereBody !== null && thereBody.dev !== true && !fromFolder(thereBody.source, folder))
+          return { ok: false, message: `${installedId} was installed from ${sourceWords(thereBody.source)} while dev ran, and dev leaves that install alone` }
         // What was approved goes with the install: the Host refuses a copy of another trust, and a folder asking for anything
         // else is refused before it is sent (final review I5)
         const held = { trust: approved.trust, permissions: approved.permissions, capabilities: approved.capabilities }
@@ -362,7 +377,8 @@ export async function runPluginDev(d: {
   } finally {
     // A Host from before dev installs answers without dev and would take keepData for a removal of everything: the install
     // is left for the person instead (final review I3)
-    if (body.dev === true) await unregister(d, installedId)
+    // The removal first, then the connection that holds the install: let go first, the Host would remove it on its own
+    if (body.dev === true) await unregister(d, installedId).finally(() => lease?.release())
     else d.emit({ event: 'unregisterFailed', message: `this Host does not know dev installs, so the install is left in place; remove it with astera plugins remove --id ${installedId}` })
   }
   return { ok: true }

@@ -1555,6 +1555,24 @@ export async function main(): Promise<void> {
         conn.close()
       }
     }
+    // PE-B part 3 (the person's choice, 2026-12-03): one connection held open for as long as dev runs, which holds its
+    // install; when it closes, however this process ended, the Host removes that install keeping its settings and secrets
+    const hold = async (id: string): Promise<{ release(): void } | null> => {
+      const conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
+      if ('error' in conn) return null
+      try {
+        const token = workloadTokenFor({ env: process.env, platform: process.platform, home: homedir(), profileDir, address })
+        const held = await callHost({ conn, cmd: 'plugins-dev-hold', args: { id }, sessionId, request: undefined, timeoutMs: clientTimeoutMs({ cmd: 'plugins-dev-hold', args: { id } }), ...(token === undefined ? {} : { token }) })
+        if (!('status' in held) || held.status !== 200) {
+          conn.close()
+          return null
+        }
+      } catch {
+        conn.close()
+        return null
+      }
+      return { release: () => conn.close() }
+    }
     const emit = (e: DevEvent): void => {
       if (mode !== 'quiet') out(mode === 'human' ? terminalSafe(devEventLine(e)) : jsonSafe(okEnvelope('plugins-dev', e)))
     }
@@ -1563,6 +1581,7 @@ export async function main(): Promise<void> {
       cwd: process.cwd(),
       version: CLI_VERSION,
       call,
+      hold,
       watch: chokidarWatch,
       emit,
       // PE-B part 3: a folder asking for more is asked about here, in dev's own console (CONIN$ on Windows, the terminal

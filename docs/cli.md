@@ -650,11 +650,13 @@ level is asked about in the terminal dev runs in: it prints what changed and `In
 with the new permissions granted, which then become the approval; anything else leaves it not installed while dev keeps
 watching. With no console to ask in (or `--quiet`) it waits for you to run `dev` again; in `--json` output the
 `needsApproval` event is the question. dev will not start over an install of the same id it did not make (it names
-where that came from and `astera plugins remove`), and every install it makes is marked as in development. Ctrl+C stops
-it and removes its install, keeping the plugin's settings and secrets for the next `dev` of the same id; an install that
-is not a dev install starts with none, and `astera plugins remove --id <id>` deletes what was kept for an id no longer
-installed. When the Host does not answer the removal within 10 seconds, dev says the install is still there and how to
-remove it. Like every install, it is refused inside an agent session.
+where that came from and `astera plugins remove`); a folder install from the very folder it watches it takes over as its
+own. Every install it makes is marked as in development. Its install goes when dev ends, keeping the plugin's settings
+and secrets for the next `dev` of the same id: on Ctrl+C dev removes it itself, and because dev holds it by a connection
+to the Host, the Host removes it when that connection goes for any other reason too (Ctrl+C on Windows, a closed terminal,
+a killed process). An install that is not a dev install starts with none, and `astera plugins remove --id <id>` deletes
+what was kept for an id no longer installed. When the Host does not answer dev's removal within 10 seconds, dev says the
+install is still there and how to remove it. Like every install, it is refused inside an agent session.
 
 `plugins validate`, `plugins init` and `plugins pack` are for whoever writes a plugin: they start no Host and change
 nothing in Astera, so they work without the app and inside an agent session.

@@ -47,6 +47,12 @@ export interface PluginManager {
   setEnabled(id: unknown, enabled: boolean): Promise<PluginsAnswer>
   /** With `keepData: true`, a dev install's removal: its settings and secrets stay for the next dev (PE-B part 3). */
   remove(id: unknown, o?: { keepData?: unknown }): Promise<PluginsAnswer>
+  /** Holds a dev install for the connection `socket` (PE-B part 3): when that connection goes, however `plugins dev`
+   *  ended, the install is removed as dev's own removal would remove it. */
+  holdDev(id: unknown, socket: unknown): Promise<PluginsAnswer>
+  /** A connection went: each dev install it held that is still a dev install is removed, keeping its settings and
+   *  secrets. Answers the ids removed. */
+  devClientGone(socket: number): Promise<string[]>
   /** The registry as it is, for the plugin runtime (2b). Throws `RegistryUnreadable`. */
   records(): Promise<PluginRecord[]>
   /** Starts every enabled plugin this Astera runs: the Host calls it once it listens. */
@@ -1017,6 +1023,37 @@ export function createPluginManager(d: {
     }
   }
 
+  /** The dev installs each connection holds (PE-B part 3), by the server's socket number. */
+  const devHolds = new Map<number, Set<string>>()
+
+  async function holdDev(id: unknown, socket: unknown): Promise<PluginsAnswer> {
+    const want = idOf('plugins-dev-hold', id)
+    if (typeof socket !== 'number') throw new Refused(400, 'plugins-dev-hold holds an install for a connection, and this call came on none')
+    const r = find(await readRegistry(root), want)
+    if (r.dev !== true) throw new Refused(409, `${want} was not installed by astera plugins dev, so no dev connection holds it`)
+    const held = devHolds.get(socket) ?? new Set<string>()
+    held.add(want)
+    devHolds.set(socket, held)
+    return { status: 200, body: { id: want, held: true } }
+  }
+
+  async function devClientGone(socket: number): Promise<string[]> {
+    const held = devHolds.get(socket)
+    devHolds.delete(socket)
+    const removed: string[] = []
+    for (const id of held ?? []) {
+      // Each in the manager's turn, and only while it is still dev's: an install made some other way since stays
+      const answer = await serial(async () => {
+        const r = (await readRegistry(root)).find((x) => x.id === id)
+        return r?.dev === true ? remove(id, { keepData: true }) : { status: 409, body: { error: `${id} is no longer a dev install` } }
+      })
+      if (answer.status === 200) removed.push(id)
+      else if (answer.status !== 409)
+        d.log?.(`plugins: ${id} was held by a plugins dev that went, and could not be removed: ${JSON.stringify(answer.body)}`)
+    }
+    return removed
+  }
+
   /** What the record's panels were allowed (PE-B part 1): names and origins, never a secret's value. */
   async function grantsBody(r: PluginRecord): Promise<Record<string, unknown>> {
     const bindings = await readPanelBindings(d.profileDir, r.folder)
@@ -1344,6 +1381,8 @@ export function createPluginManager(d: {
       }),
     setEnabled: (id, enabled) => serial(() => setEnabled(id, enabled)),
     remove: (id, o) => serial(() => remove(id, o)),
+    holdDev: (id, socket) => serial(() => holdDev(id, socket)),
+    devClientGone: (socket) => devClientGone(socket),
     logs: (id, lines) => serial(() => logs(id, lines)),
     audit: (id, lines) => serial(() => audit(id, lines)),
     doctor: (id) => serial(() => doctor(id)),

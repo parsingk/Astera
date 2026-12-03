@@ -284,8 +284,11 @@ describe('plugins dev, PE-B part 3', () => {
     const events: DevEvent[] = []
     const calls: { cmd: string; args: Record<string, unknown> }[] = []
     const questions: Asks[] = []
+    const holds: string[] = []
+    const order: string[] = []
     const call = async (cmd: string, args: Record<string, unknown>): Promise<Call> => {
       calls.push({ cmd, args })
+      order.push(cmd)
       if (cmd === 'plugins-get') return o.gotLater?.() ?? o.got ?? { status: 404, body: { error: 'no plugin p is installed' } }
       if (cmd === 'plugins-inspect') return { status: 200, body: { id: 'p', name: 'p', displayName: 'P', version: '0.1.0', ...asks } }
       if (cmd === 'plugins-install') {
@@ -315,10 +318,22 @@ describe('plugins dev, PE-B part 3', () => {
       ask: (a) => {
         questions.push(a)
         return o.answer ? o.answer(a) : { answer: Promise.resolve(true), cancel: () => {} }
+      },
+      hold: async (id) => {
+        holds.push(`hold ${id}`)
+        order.push('hold')
+        return {
+          release: () => {
+            holds.push('release')
+            order.push('release')
+          }
+        }
       }
     })
     const kinds = (): string[] => events.map((e) => e.event)
     return {
+      holds,
+      order,
       done,
       events,
       calls,
@@ -524,6 +539,28 @@ describe('plugins dev, PE-B part 3', () => {
     expect(r.installs()).toHaveLength(1)
     r.stop()
     await r.done
+  })
+  // The person's choice (2026-12-03): dev holds its install by a connection to the Host, so however dev ends the Host
+  // removes it; a clean stop removes it first and then lets the connection go
+  it('holds its install by a connection after the first install, and lets it go after its own removal', async () => {
+    const r = devRun()
+    await vi.waitFor(() => expect(r.kinds()).toContain('watching'))
+    expect(r.holds).toEqual(['hold p'])
+    r.stop()
+    await r.done
+    expect(r.holds).toEqual(['hold p', 'release'])
+    expect(r.order.indexOf('plugins-remove')).toBeLessThan(r.order.indexOf('release'))
+  })
+
+  // The person's choice (2026-12-03): an install from the very folder dev watches (what the dev before PE-B part 3 left)
+  // is dev's own: taken over, not refused
+  it('takes over a folder install from the folder it watches, and still refuses one from another folder', async () => {
+    const own = devRun({ got: { status: 200, body: { id: 'p', version: '0.1.0', source: { kind: 'folder', path: path.resolve('/w', '/w/p') } } } })
+    await vi.waitFor(() => expect(own.kinds()).toEqual(['installed', 'watching']))
+    own.stop()
+    expect(await own.done).toEqual({ ok: true })
+    const other = devRun({ got: { status: 200, body: { id: 'p', version: '0.1.0', source: { kind: 'folder', path: path.resolve('/w', '/elsewhere/p') } } } })
+    expect(await other.done).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringMatching(/elsewhere/) } })
   })
 })
 

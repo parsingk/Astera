@@ -812,9 +812,10 @@ permissions you approved; an open panel of the plugin shows the new page by itse
 problems. When the folder asks for something new (a permission, a capability, another trust level), it asks in its own
 terminal, showing what changed, and installs on `y` with the new permissions granted; anything else, or no console to
 ask in, leaves it not installed while it keeps watching. It will not start over an install of the same id it did not
-make, and the app shows its install as in development. Ctrl+C removes the install and keeps the plugin's settings and
-secrets for the next `dev`; installing the plugin any other way starts it with none, and `astera plugins remove --id` deletes
-what was kept. Or, by hand, edit, install again, read the log:
+make, but takes over a folder install from the folder it watches, and the app shows its install as in development.
+However dev ends (Ctrl+C, a closed terminal, a killed process), the install goes and the plugin's settings and secrets
+stay for the next `dev`: dev holds its install by a connection to the Host, which removes it when that connection goes.
+Installing the plugin any other way starts it with none, and `astera plugins remove --id` deletes what was kept. Or, by hand, edit, install again, read the log:
 
 ```sh
 astera plugins install --path . --yes

@@ -36,7 +36,9 @@ const fake = (): PluginManager & { calls: string[] } => {
     safeMode: vi.fn(ok('safeMode', { safeMode: true, changed: true })),
     grants: vi.fn(ok('grants', { id: 'x', origins: [], secrets: [], storageBytes: 2 })),
     grantOrigin: vi.fn(ok('grantOrigin', { id: 'x', origins: [] })),
-    revoke: vi.fn(ok('revoke', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true }))
+    revoke: vi.fn(ok('revoke', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true })),
+    holdDev: vi.fn(ok('holdDev', { id: 'x', held: true })),
+    devClientGone: vi.fn(async () => [])
   }
 }
 
@@ -47,7 +49,7 @@ const run = (o: Partial<Parameters<typeof pluginsCommand>[0]> & { cmd: string })
 }
 
 describe('pluginsCommand', () => {
-  it('names the twenty-one commands', () => {
+  it('names the twenty-two commands', () => {
     expect([...PLUGIN_COMMANDS]).toEqual([
       'plugins-inspect',
       'plugins-install',
@@ -69,8 +71,19 @@ describe('pluginsCommand', () => {
       'plugins-grants',
       'plugins-revoke',
       'plugins-grant-origin',
-      'plugins-panel'
+      'plugins-panel',
+      'plugins-dev-hold'
     ])
+  })
+
+  // PE-B part 3: dev holds its install by the connection it calls on; an agent's shell may not, nor a caller with none
+  it("holds a dev install for the caller's connection, for the CLI and the app only", async () => {
+    const manager = fake()
+    const marks = { effects: 0 }
+    expect(await pluginsCommand({ manager, cmd: 'plugins-dev-hold', args: { id: 'x' }, role: 'cli', socket: 12, marks })).toMatchObject({ status: 200 })
+    expect(manager.holdDev).toHaveBeenCalledWith('x', 12)
+    expect(await pluginsCommand({ manager, cmd: 'plugins-dev-hold', args: { id: 'x' }, role: 'cli', socket: 12, marks, agentRefusal: 'no' })).toMatchObject({ status: 403 })
+    expect(await pluginsCommand({ manager, cmd: 'plugins-dev-hold', args: { id: 'x' }, role: 'mcp', socket: 12, marks })).toMatchObject({ status: 403 })
   })
 
   it('answers only this machine’s app and CLI', async () => {

@@ -1530,6 +1530,14 @@ async function main(): Promise<void> {
         procHolders.appGone(from.socket)
         // E2: a Job merge the app registered with work-units-git-op and never ended is ended now.
         hostWorkUnits?.clientGone(from.socket)
+        // PE-B part 3: a plugins dev that went, however it ended (Ctrl+C on Windows runs none of its own cleanup), takes its
+        // install with it, keeping the settings and secrets for the next dev; recorded as its removal would be
+        void plugins.devClientGone(from.socket).then(
+          (ids) => {
+            for (const id of ids) pluginAudit.record({ plugin: id, event: 'removed', by: 'cli', detail: 'its plugins dev ended; its settings and secrets kept for the next dev', at: Date.now() })
+          },
+          (err: unknown) => log.write(`plugins: a dev install could not be removed after its connection went: ${String(err)}`)
+        )
       },
       // **Both halves are real now** (ruling F57). The Host owns the state, so it can answer the
       // question `docs/cli.md` already promises `astera host stop` answers: how many Runs have work

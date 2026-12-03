@@ -29,7 +29,9 @@ export const PLUGIN_COMMANDS: ReadonlySet<string> = new Set([
   'plugins-grants',
   'plugins-revoke',
   'plugins-grant-origin',
-  'plugins-panel'
+  'plugins-panel',
+  // PE-B part 3: astera plugins dev holds its install by the connection it calls on
+  'plugins-dev-hold'
 ])
 
 /** The ones that change what is installed or whether it runs. */
@@ -43,7 +45,8 @@ export const PLUGIN_CHANGES: ReadonlySet<string> = new Set([
   'plugins-catalog-install',
   'plugins-safe-mode',
   'plugins-revoke',
-  'plugins-grant-origin'
+  'plugins-grant-origin',
+  'plugins-dev-hold'
 ])
 
 /** Asked by the app alone: a grant made by the person answering a panel's prompt, and a panel's own calls, whose plugin
@@ -164,6 +167,8 @@ export async function pluginsCommand(input: {
   broker?: PanelCommands
   /** For tests: the clock a change's record takes its time from. */
   now?: () => number
+  /** The server's number for the caller's connection (OrchCaller.socket): what plugins-dev-hold holds an install by. */
+  socket?: number
 }): Promise<PluginsAnswer> {
   const shaped = asRevoke(input)
   if ('refused' in shaped) return shaped.refused
@@ -261,6 +266,8 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
     case 'plugins-remove':
       answer = await manager.remove(args.id, args.keepData !== undefined ? { keepData: args.keepData } : {})
       break
+    case 'plugins-dev-hold':
+      return manager.holdDev(args.id, a.socket)
     default:
       return { status: 501, body: { error: `${cmd} is not answered by this Host` } }
   }

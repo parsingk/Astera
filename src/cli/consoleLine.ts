@@ -13,6 +13,8 @@ export interface FileHandleLike {
 
 const WINDOWS_CONSOLE = '\\\\.\\CONIN$'
 const TERMINAL = '/dev/tty'
+/** How many reads that end with nothing a Windows console is asked again before it is taken for an answer of nothing. */
+const EMPTY_READS = 20
 
 /** The console's line, without its line end ('' when input ended with nothing typed); null when no console opens or it is
  *  cancelled. `onOpen` runs once the console is open, before the read: a prompt printed there is one that can be answered. */
@@ -46,6 +48,7 @@ export function readConsoleLine(
     }
     o.onOpen?.()
     const chunks: Buffer[] = []
+    let empty = 0
     const buf = Buffer.alloc(256)
     try {
       for (;;) {
@@ -61,7 +64,16 @@ export function readConsoleLine(
           }
           return null
         }
-        if (n === 0) break
+        if (n === 0) {
+          // A console has no end of input: on Windows a read that ends with nothing is one Ctrl+C cut short just before
+          // Windows ends the process (measured 2026-12-03), so it is asked again rather than taken for an answer; one that
+          // keeps answering nothing is given up on
+          if (windows && chunks.length === 0 && ++empty <= EMPTY_READS) {
+            await new Promise((r) => setTimeout(r, o.retryMs ?? 50))
+            continue
+          }
+          break
+        }
         const piece = Buffer.from(buf.subarray(0, n))
         const end = piece.findIndex((b) => b === 0x0a || b === 0x0d)
         if (end >= 0) {
