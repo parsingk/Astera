@@ -45,6 +45,14 @@ const fakePlugins = (answers: Record<string, Array<Omit<PluginCheckAnswer, 'name
   }
 }
 
+/** `since` is a round's first ask, stamped as Astera makes it: at, or a moment before, the time the fake took that call.
+ *  Equality failed on a slow Windows runner (2026-12-03), where the two clock reads fell a millisecond apart. */
+const stampedFor = (since: string, at: number): void => {
+  const t = Date.parse(since)
+  expect(t).toBeLessThanOrEqual(at)
+  expect(at - t).toBeLessThan(1_000)
+}
+
 const make = (
   plugins: ValidatorPluginRunner | undefined,
   runner: ValidatorRunner = fakeRunner(),
@@ -233,7 +241,8 @@ describe('a pending plugin check (PE-B part 2)', () => {
     await vi.waitFor(() => expect(settled).toHaveLength(1))
     expect(settled[0].results.map(strip)).toEqual([{ configId: 'plugin:s', name: 'PLUGIN:S', status: 'passed', summary: 'ok' }])
     expect(plugins.calls[0].previous).toBeUndefined()
-    expect(plugins.calls[1].previous).toEqual({ pending: 1, since: new Date(plugins.calls[0].at).toISOString(), state: 's1' })
+    expect(plugins.calls[1].previous).toEqual({ pending: 1, since: expect.any(String), state: 's1' })
+    stampedFor(plugins.calls[1].previous!.since, plugins.calls[0].at)
     expect(waits).toEqual([[1, 7]])
   })
 
@@ -342,7 +351,9 @@ describe('a pending plugin check (PE-B part 2)', () => {
     expect(a.previous).toBeUndefined()
     expect(b1.previous).toBeUndefined()
     expect(b1.timeoutMs).toBe(10_000)
-    expect(b2.previous).toEqual({ pending: 1, since: new Date(b1.at).toISOString() })
+    expect(b2.previous).toEqual({ pending: 1, since: expect.any(String) })
+    stampedFor(b2.previous!.since, b1.at)
+    expect(Date.parse(b2.previous!.since)).toBeGreaterThanOrEqual(a.at)
   })
 
   it('holds its folder while it waits: another Task’s check there is asked once it settles', async () => {
