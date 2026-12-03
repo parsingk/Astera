@@ -1,6 +1,6 @@
 // Phase 4 (spec M2, M3): installing, updating and revoking plugins from a signed catalog through the plugin manager, over
 // a registry on disk: an index, its signature, and packages packed from the samples.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -289,5 +289,81 @@ describe('the plugin catalog in the manager, final review fixes', () => {
     release()
     await refreshing
     expect(listed).toBe('listed')
+  })
+})
+
+// PE-D part 1 (spec §5.2): "revoke된 이전 버전으로 자동 롤백하지 않는다". The Hello panel sample with a host entry beside its
+// page is trusted code, so it is checked when it starts and keeps its previous version.
+describe('a rollback and the catalog', () => {
+  const ID = 'astera-hello-panel'
+  const PERMS = ['commands.register', 'panels.register', 'workspace.read']
+  async function packHost(version: string): Promise<Pkg> {
+    const copy = path.join(dir, `host-${version}`)
+    await copyPluginFolder(path.join(examples, 'hello-panel'), copy)
+    const pj = JSON.parse(await fs.readFile(path.join(copy, 'package.json'), 'utf8'))
+    pj.version = version
+    pj.astera.entry = 'host.mjs'
+    await fs.writeFile(path.join(copy, 'package.json'), JSON.stringify(pj))
+    await fs.writeFile(path.join(copy, 'host.mjs'), 'export default {}')
+    const { tgz } = await packFolder(copy)
+    const file = `artifacts/host-${version}.tgz`
+    await fs.mkdir(path.join(registry, 'artifacts'), { recursive: true })
+    await fs.writeFile(path.join(registry, file), tgz)
+    return { file, sha256: createHash('sha256').update(tgz).digest('hex'), sizeBytes: tgz.length }
+  }
+  async function publishHost(sequence: number, versions: Record<string, unknown>[], over: Record<string, unknown> = {}): Promise<void> {
+    const text = JSON.stringify({
+      schemaVersion: 1,
+      sequence,
+      expires: '2099-01-01T00:00:00Z',
+      plugins: [{ id: ID, publisher: 'example', name: 'Hello Panel', category: 'development', trustLevel: 'trusted', versions }],
+      ...over
+    })
+    await fs.writeFile(path.join(registry, 'index.json'), text)
+    await fs.writeFile(path.join(registry, 'index.json.sig'), signIndex(Buffer.from(text), 'main', key.privateKeyPem))
+  }
+
+  it('a previous version the catalog revoked is not restored', async () => {
+    const statuses = new Map<string, { status: 'running' | 'stopped' | 'failed' }>()
+    const runtime = {
+      start: (p: { id: string }) => void statuses.set(p.id, { status: 'running' }),
+      restart: (p: { id: string }) => void statuses.set(p.id, { status: 'running' }),
+      stop: async (id: string) => void statuses.set(id, { status: 'stopped' }),
+      status: (id: string) => statuses.get(id),
+      forget: async () => {}
+    }
+    const audits: { event: string; detail?: string }[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.5',
+      now: () => clock,
+      officialCatalog: OFFICIAL(),
+      runtime,
+      checkMs: 30,
+      audit: { record: (e) => void audits.push(e) }
+    })
+    const p1 = await packHost('0.1.0')
+    const p2 = await packHost('0.2.0')
+    await publishHost(1, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)])
+    expect((await m.catalogConfigure({ url: path.join(registry, 'index.json'), keys: [{ id: 'main', publicKey: key.publicKey }] })).status).toBe(200)
+    await m.catalog({ refresh: true })
+    const install = async (version: string): Promise<void> => {
+      const shown = body(await m.catalogInspect({ id: ID, version }))
+      const expected = { name: shown.id, version: shown.version, sha256: (shown.catalog as Record<string, unknown>).sha256, trust: shown.trust }
+      expect((await m.catalogInstall({ id: ID, version, grant: PERMS, expect: expected })).status).toBe(200)
+    }
+    const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+    await install('0.1.0')
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await install('0.2.0')
+    expect((await recordOf())?.previous?.version).toBe('0.1.0')
+    await publishHost(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], { revoked: [{ id: ID, version: '0.1.0', reason: 'leaks a token' }] })
+    await m.catalog({ refresh: true })
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await recordOf())?.version).toBe('0.2.0')
+    expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('the previous version 0.1.0 was revoked (leaks a token), so it was not restored')
+    expect(audits.some((a) => a.event === 'rolled-back')).toBe(false)
   })
 })

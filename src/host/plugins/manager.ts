@@ -328,12 +328,66 @@ export function createPluginManager(d: {
     d.audit?.record({ plugin: r.id, event: 'activated', version: r.version })
   }
 
-  /** A check that failed, in the queue. */
+  /** A check that failed, in the queue (and in the plugin's lock: the verdict's, or the install's that failed it). With a
+   *  previous version, it is put back in place of the failed copy (spec §5.2), unless this Astera no longer runs it or
+   *  the catalog revoked it: then the failed copy stays, failed, and the previous one goes. */
   async function settleFailure(r: PluginRecord, reason: string): Promise<void> {
     watch.drop(r.id)
-    await replaceRecord(checked(r))
-    await discard(previousAt(r.folder))
-    d.audit?.record({ plugin: r.id, event: 'activation-failed', version: r.version, detail: reason })
+    const prev = r.previous
+    const prevDir = previousAt(r.folder)
+    const notRestored = prev ? await whyNotRestore(r, prev, prevDir) : null
+    if (!prev || notRestored !== null) {
+      await replaceRecord(checked(r))
+      await discard(prevDir)
+      d.audit?.record({ plugin: r.id, event: 'activation-failed', version: r.version, detail: notRestored !== null ? `${reason}; ${notRestored}` : reason })
+      return
+    }
+    await rollback(r, prev, prevDir, reason)
+  }
+
+  /** Why the previous version cannot come back, asked again at the moment of the restore, or null. */
+  async function whyNotRestore(r: PluginRecord, prev: NonNullable<PluginRecord['previous']>, prevDir: string): Promise<string | null> {
+    const read = await readManifest(prevDir)
+    if (!read.ok) return `the previous version ${prev.version} could not be read, so it was not restored`
+    if (incompatibility(read.manifest, host) !== null) return `this Astera does not run the previous version ${prev.version}`
+    const revoked = await revokedReason({ ...r, version: prev.version, source: prev.source })
+    if (revoked !== null) return `the previous version ${prev.version} was revoked (${revoked}), so it was not restored`
+    return null
+  }
+
+  /** Puts the previous copy back in place of the failed one, with the record it had, and checks it in turn. */
+  async function rollback(r: PluginRecord, prev: NonNullable<PluginRecord['previous']>, prevDir: string, reason: string): Promise<void> {
+    const final = path.join(installed, r.folder)
+    // The failed copy stops first: Windows will not move a folder a process runs from
+    await d.runtime?.stop(r.id)
+    const retired = (await isFolder(final)) ? retiredFor(r.folder) : null
+    if (retired) await move(final, retired)
+    try {
+      await move(prevDir, final)
+    } catch (e) {
+      await putBack(e, retired, final)
+    }
+    const { activation: _a, previous: _p, rolledBack: _rb, origins: _o, ...kept } = r
+    const restored: PluginRecord = {
+      ...kept,
+      version: prev.version,
+      source: prev.source,
+      granted: prev.granted,
+      installedAt: prev.installedAt,
+      ...(prev.origins && prev.origins.length > 0 ? { origins: prev.origins } : {}),
+      rolledBack: { from: r.version, to: prev.version, reason, at: now() },
+      activation: { state: 'checking', since: now(), operationId: hex() }
+    }
+    try {
+      await replaceRecord(restored)
+    } catch (e) {
+      // The record still names the failed copy: it goes back where it was, and the previous one with it
+      await move(final, prevDir).catch(() => {})
+      await putBack(e, retired, final)
+    }
+    if (retired) await discard(retired)
+    d.audit?.record({ plugin: r.id, event: 'rolled-back', version: prev.version, detail: `from ${r.version} to ${prev.version}: ${reason}` })
+    await startIfRunnable(restored)
   }
 
   /** Settles the check of `id` with `settle`, when the record still names `operationId`'s check. */
