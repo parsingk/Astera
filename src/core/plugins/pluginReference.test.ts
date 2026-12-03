@@ -1,0 +1,188 @@
+// The plugin reference pages (PE-B part 4, spec §8: docs and API version checked automatically), held to what they
+// describe: docs/plugin-api.md names every export of both SDK entry points, every member, panel method and error code,
+// every method `ctx.astera` opens with its permission, and the SDK versions as the CHANGELOG has them. Every page here
+// invents no name the SDK, the manifest or the CLI lacks, its links land, it uses no dash as punctuation, and it is
+// published.
+import { describe, it, expect, beforeAll } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import {
+  brokenLinks,
+  commandOf,
+  fenced,
+  interfaceMembers,
+  inventedNames,
+  noDashes,
+  read,
+  ROOT,
+  sdkExports,
+  sdkMethods,
+  section
+} from './docsTestkit'
+import { PLUGIN_COMMAND_PERMISSIONS, SDK_COMMANDS_CLOSED_TO_PLUGINS } from '../host/pluginGate'
+import { PANEL_ERROR_CODES, PANEL_METHODS } from '../../../packages/plugin-sdk/src/panel'
+import { typecheckBlocks } from '../../../packages/client/test/typecheck'
+
+const INDEX = 'packages/plugin-sdk/src/index.ts'
+const PANEL = 'packages/plugin-sdk/src/panel.ts'
+const API = 'docs/plugin-api.md'
+
+/** Every page held to the SDK, the manifest and the CLI. */
+const CHECKED: readonly string[] = [API]
+/** Names a checked page cites that do not exist on purpose: old names on the migration page, and what the SDK does not
+ *  offer. Each must appear in a checked page and must not be a real name. */
+const ALLOW: ReadonlySet<string> = new Set<string>([
+  // The reference says this namespace is closed to plugins
+  'ctx.astera.agentProfiles',
+  // Until `astera plugins guide` exists (PE-B part 4, Task 5): the pages already say where the guide is
+  'astera plugins guide'
+])
+
+/** Whether `git check-ignore` passes `file` (exit 1: nothing ignores it). */
+const published = (file: string): boolean => {
+  try {
+    execFileSync('git', ['check-ignore', '-q', file], { cwd: ROOT, stdio: 'ignore' })
+    return false
+  } catch (e) {
+    return (e as { status?: unknown }).status === 1
+  }
+}
+const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+describe('the source readers', () => {
+  it('find what they must, so a pattern that finds nothing fails', () => {
+    const exports = sdkExports(INDEX).map((e) => e.name)
+    expect(exports.length).toBe(read(INDEX).split('\n').filter((l) => l.startsWith('export ')).length)
+    expect(exports).toEqual(expect.arrayContaining(['definePlugin', 'PluginContext', 'defineCompletionCheckProvider']))
+    expect(sdkExports(PANEL).map((e) => e.name)).toEqual(expect.arrayContaining(['PANEL_METHODS', 'AsteraPanelBridge']))
+    expect(interfaceMembers(INDEX, 'PluginContext')).toEqual(expect.arrayContaining(['astera', 'signal', 'plugin.dir', 'panels.post']))
+    expect(interfaceMembers(INDEX, 'PluginDefinition')).toEqual(['activate', 'deactivate', 'onEvent', 'onPanelMessage'])
+    expect(interfaceMembers(PANEL, 'AsteraPanelBridge')).toEqual(expect.arrayContaining(['context', 'net', 'net.request', 'host.onMessage']))
+    // The bridge's methods, read from its interface, are the list the SDK exports
+    const bridge = interfaceMembers(PANEL, 'AsteraPanelBridge').filter((m) => !['net', 'secrets', 'files', 'storage', 'host'].includes(m))
+    expect([...bridge].sort()).toEqual([...PANEL_METHODS].sort())
+  })
+
+  it('find an invented name, and pass a real one', () => {
+    expect(inventedNames('`ctx.astera.projects.list()` and `window.astera.net.request` and `projects.read`', new Set())).toEqual([])
+    expect(inventedNames('ctx.storage and window.astera.fetch and `projects.write` and defineThing and astera plugins publishh', new Set())).toEqual([
+      'ctx.storage',
+      'window.astera.fetch',
+      'defineThing',
+      'projects.write',
+      'astera plugins publishh'
+    ])
+    expect(inventedNames('ctx.astera.agentProfiles.list() and ctx.astera.jobs.remove()', new Set())).toEqual([
+      'ctx.astera.agentProfiles',
+      'ctx.astera.jobs.remove'
+    ])
+  })
+})
+
+describe('docs/plugin-api.md', () => {
+  let doc = ''
+  beforeAll(() => {
+    doc = read(API)
+  })
+
+  it('names every export of both entry points as a heading', () => {
+    for (const file of [INDEX, PANEL])
+      for (const { name } of sdkExports(file)) expect(doc, name).toMatch(new RegExp(`^#{2,4} \`${name}\`$`, 'm'))
+  })
+
+  it('names every member under its type', () => {
+    const types: [string, string][] = [
+      [INDEX, 'PluginContext'],
+      [INDEX, 'PluginDefinition'],
+      [INDEX, 'PluginLog'],
+      [INDEX, 'PluginSecrets'],
+      [INDEX, 'NotificationProvider'],
+      [INDEX, 'JobSourceProvider'],
+      [INDEX, 'CompletionCheckProvider'],
+      [PANEL, 'AsteraPanelBridge']
+    ]
+    for (const [file, type] of types) {
+      const members = interfaceMembers(file, type)
+      expect(members.length, type).toBeGreaterThan(0)
+      const sec = section(doc, `### \`${type}\``)
+      for (const m of members) expect(sec, `${type}.${m}`).toMatch(new RegExp(`\`(?:[\\w.]+\\.)?${escape(m)}\\b`))
+    }
+  })
+
+  it('gives every panel method its permission and every error code its meaning', () => {
+    for (const m of PANEL_METHODS) expect(doc, m).toMatch(new RegExp(`\`window\\.astera\\.${escape(m)}[(\`]`))
+    const errors = section(doc, '### `PANEL_ERROR_CODES`')
+    for (const code of PANEL_ERROR_CODES) expect(errors, code).toMatch(new RegExp(`^\\| \`${code}\` \\| .+ \\|$`, 'm'))
+  })
+
+  it('lists every method ctx.astera opens, with the permission it needs', () => {
+    const sec = section(doc, '#### `ctx.astera`')
+    const rows = new Map([...sec.matchAll(/^\| `ctx\.astera\.([a-zA-Z]+\.[a-zA-Z]+)\(\)` \| `([a-z.-]+)` \|$/gm)].map((m) => [m[1], m[2]]))
+    const open = sdkMethods.filter((m) => !SDK_COMMANDS_CLOSED_TO_PLUGINS.has(commandOf(m)))
+    expect([...rows.keys()].sort()).toEqual([...open].sort())
+    for (const [m, permission] of rows) expect(permission, m).toBe(PLUGIN_COMMAND_PERMISSIONS[commandOf(m)])
+    expect(sec).toContain('](sdk.md')
+  })
+
+  it('has a supported versions table that matches the SDK', () => {
+    const log = read('packages/plugin-sdk/CHANGELOG.md')
+    const version = (JSON.parse(read('packages/plugin-sdk/package.json')) as { version: string }).version
+    const minors = [...new Set([...log.matchAll(/^## (\d+\.\d+)\.\d+$/gm)].map((m) => m[1]))]
+    const rows = [...section(doc, '## Supported versions').matchAll(/^\| (\d+\.\d+) \| (.+) \|$/gm)].map((m) => ({ sdk: m[1], rest: m[2] }))
+    expect(rows.map((r) => r.sdk).sort()).toEqual([...minors].sort())
+    expect(rows.map((r) => r.sdk).sort().at(-1)).toBe(version.split('.').slice(0, 2).join('.'))
+    for (const { sdk, rest } of rows) {
+      const entry = section(log, `## ${sdk}.0`)
+      const needs = /Astera (?:newer than )?(\d+\.\d+\.\d+)/.exec(entry)?.[1]
+      expect(needs, sdk).toBeDefined()
+      expect(rest, sdk).toContain(needs!)
+    }
+  })
+
+  // A signature block (```typescript) is the SDK's own text, spaces aside; an example block (```ts) is compiled below
+  it("every signature block is the SDK's own declaration", () => {
+    const squeeze = (s: string): string => s.replace(/\s+/g, '')
+    const source = squeeze(
+      [INDEX, PANEL]
+        .map(read)
+        .join('\n')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+    )
+    const blocks = fenced(doc, 'typescript')
+    expect(blocks.length).toBeGreaterThanOrEqual(7)
+    for (const b of blocks) expect(source, b).toContain(squeeze(b))
+  })
+
+  it('every TypeScript block compiles against the SDK', () => {
+    const blocks = fenced(doc, 'ts')
+    expect(blocks.length).toBeGreaterThanOrEqual(3)
+    expect(typecheckBlocks(blocks)).toBe('')
+  }, 60_000)
+
+  it('is published and linked from the guide and the SDK README', () => {
+    expect(published(API)).toBe(true)
+    expect(read('docs/plugins.md')).toContain('](plugin-api.md)')
+    expect(read('packages/plugin-sdk/README.md')).toContain('docs/plugin-api.md')
+  })
+})
+
+describe('every checked page', () => {
+  it.each(CHECKED)('%s invents no name', (file) => {
+    expect(inventedNames(read(file), ALLOW)).toEqual([])
+  })
+
+  it.each(CHECKED)('%s has links that land', (file) => {
+    expect(brokenLinks(file)).toEqual([])
+  })
+
+  it.each(CHECKED)('%s uses no dash as punctuation', (file) => {
+    expect(noDashes(read(file))).toEqual([])
+  })
+
+  it('the allowlist names only what a checked page cites and the SDK does not have', () => {
+    const all = CHECKED.map(read).join('\n')
+    for (const name of ALLOW) {
+      expect(all, name).toContain(name)
+      expect(inventedNames(name, new Set()), name).toEqual([name])
+    }
+  })
+})

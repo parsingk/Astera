@@ -3,6 +3,7 @@
 Write [Astera](https://github.com/parsingk/Astera) plugins.
 
 The guide, with a quick start and a sample plugin: [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md).
+Every export, member and error code: [docs/plugin-api.md](https://github.com/parsingk/Astera/blob/main/docs/plugin-api.md).
 
 ```bash
 npm install @astera-app/plugin-sdk

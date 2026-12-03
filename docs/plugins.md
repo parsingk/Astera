@@ -19,6 +19,7 @@ Where it stands:
   ([Completion check plugins](#completion-check-plugins)).
 - `@astera-app/plugin-sdk` holds the plugin's types and `definePlugin`. A plugin needs nothing from it to run:
   [the sample](../examples/plugins/webhook-notifier) is plain JavaScript and uses its types for the editor only.
+  [The API reference](plugin-api.md) lists every export, member and error code of it.
 - The Plugin API is version `1`; Astera also reads version `2` ([Plugin API 2](#plugin-api-2)).
 
 ## Plugins are trusted code
@@ -144,7 +145,8 @@ Ask for what the plugin needs and no more: a person sees the list before install
 
 ## The context
 
-`activate(ctx)` gets everything the plugin has from Astera:
+`activate(ctx)` gets everything the plugin has from Astera ([the API reference](plugin-api.md#plugincontext) has each
+member's limits):
 
 | | |
 |---|---|
@@ -923,7 +925,8 @@ code, such as `NO_GESTURE: ...` or `NOT_GRANTED: ...`, and is recorded in the au
 The plugin SDK types `window.astera` for a panel's page from `@astera-app/plugin-sdk/panel`: add
 `/// <reference types="@astera-app/plugin-sdk/panel" />` to the page's code (with `moduleResolution` `NodeNext` or
 `bundler`), and every method below has its arguments and answer typed. The same entry gives `PANEL_METHODS` and
-`PANEL_ERROR_CODES`, every code a call can be refused with. `secrets.list()`, `secrets.request()` and
+`PANEL_ERROR_CODES`, every code a call can be refused with, each explained in
+[the API reference](plugin-api.md#panel_error_codes). `secrets.list()`, `secrets.request()` and
 `secrets.delete()` each answer `{ secrets }`.
 
 Three permissions open it, each needing `astera.ui`: `network.request` (requests to the addresses the person allows,

@@ -9,7 +9,6 @@ import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { PLUGIN_CAPABILITIES, PLUGIN_CONTRIBUTION_LIMITS, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
 import { STATUS_ITEMS_MAX } from './pluginRows'
 import { CATALOG_ARTIFACT_MAX_BYTES } from './catalog'
@@ -48,44 +47,10 @@ import { bundleLauncher } from '../../pluginHost/testkit'
 import { transform } from 'esbuild'
 import { PluginRequestFailed } from '../../host/plugins/runtime'
 import { gitSync, tempDir } from '../worktrees/testRepo'
-import { createNamespaces } from '../../../packages/client/src/namespaces'
 import { typecheckBlocks } from '../../../packages/client/test/typecheck'
+import { ROOT as root, anchors, commandOf, fenced, prose, read, sdkMethods as methods, section } from './docsTestkit'
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
-const read = (f: string): string => readFileSync(path.join(root, f), 'utf8')
 const guide = read('docs/plugins.md')
-
-/** One section, from its heading to the next heading of the same or a higher level. */
-const section = (doc: string, heading: string): string => {
-  const at = doc.indexOf(`\n${heading}\n`)
-  if (at < 0) return ''
-  const level = heading.match(/^#+/)![0].length
-  const rest = doc.slice(at + heading.length + 2)
-  const end = rest.search(new RegExp(`\\n#{1,${level}} `))
-  return end < 0 ? rest : rest.slice(0, end)
-}
-const fenced = (doc: string, lang: string): string[] => [...doc.matchAll(new RegExp(`^\`\`\`${lang}\\n([\\s\\S]*?)^\`\`\`$`, 'gm'))].map((m) => m[1])
-/** The text outside its fenced blocks, with its lines joined: what a reader takes as a statement. */
-const prose = (doc: string): string => doc.replace(/^```[\s\S]*?^```$/gm, '').replace(/\s+/g, ' ')
-/** GitHub's heading anchor, for the headings this guide uses. */
-const slug = (h: string): string => h.trim().toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s/g, '-')
-const anchors = (doc: string): Set<string> => new Set([...doc.matchAll(/^#{1,6} (.+)$/gm)].map((m) => slug(m[1])))
-
-/** The SDK's typed methods, `namespace.method`. */
-const methods = Object.entries(createNamespaces(() => Promise.reject(new Error('no Host')), () => [])).flatMap(([name, api]) =>
-  Object.keys(api as object).map((m) => `${name}.${m}`)
-)
-/** The Host command an SDK method sends: `jobs.list` sends `jobs-list`, with the few the client names otherwise. */
-const commandOf = (method: string): string =>
-  method.startsWith('events.')
-    ? 'events-poll'
-    : method === 'tasks.create'
-      ? 'tasks-add'
-      : method === 'completion.get'
-        ? 'runs-completion'
-        : method.startsWith('agentProfiles.')
-          ? `agent-profiles-${method.slice('agentProfiles.'.length)}`
-          : method.replace('.', '-')
 
 describe('docs/plugins.md', () => {
   it('says plainly that a plugin is trusted code and its permissions are not a sandbox', () => {
