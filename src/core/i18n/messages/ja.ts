@@ -477,6 +477,8 @@ export const ja: Catalog = {
   'settings.plugins.catalog.newerInstalled': 'インストール済みのバージョンはカタログの最新より新しいです',
   'settings.plugins.catalog.expires': 'このインデックスからは {when} までインストールできます',
   'settings.plugins.fromCatalog': 'カタログからインストール',
+  'settings.plugins.dev': '開発中',
+  'settings.plugins.devFrom': 'astera plugins dev が {path} からインストール',
   'settings.plugins.catalog.reading': 'カタログを読み込んでいます…',
   'settings.plugins.catalog.url': 'インデックスのアドレス',
   'settings.plugins.catalog.urlPlaceholder': 'https://… またはこのコンピューターの index.json のパス',

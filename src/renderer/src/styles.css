@@ -1360,6 +1360,8 @@ input.settings-reviewer-line { color: var(--text); }
 /* The plugin's trust level (ADR-008): trusted code runs with the person's rights, restricted UI only shows pages */
 .plugin-trust { flex-shrink: 0; font-size: 11px; padding: 1px 6px; border-radius: var(--radius-sm); border: 1px solid var(--line); color: var(--text-dim); }
 .plugin-trust.is-trusted { color: var(--warn); }
+/* PE-B part 3: an install astera plugins dev made, beside its trust level */
+.plugin-trust.plugin-dev { color: var(--accent); border-style: dashed; }
 .plugin-facts { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12.5px; }
 .plugin-facts > span:last-child { color: var(--text); overflow-wrap: anywhere; }
 /* Settings › Extensions: one scrolling list per kind, rows collapsed to their name until opened */

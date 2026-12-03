@@ -161,6 +161,17 @@ describe('PluginCard and the catalog', () => {
   })
 })
 
+// PE-B part 3: an install plugins dev made is shown as in development, with the folder it comes from
+describe('PluginCard and plugins dev', () => {
+  it('shows the in development badge and the folder for a dev install', () => {
+    const html = card({ ...PLUGIN, dev: true, source: { kind: 'folder', path: 'F:\\work\\jira' } })
+    expect(html).toContain('In development')
+    expect(html).toContain('Installed by astera plugins dev from F:\\work\\jira')
+    expect(html).toMatch(/class="plugin-trust plugin-dev"/)
+    for (const other of [PLUGIN, { ...PLUGIN, dev: 'yes' }, { ...PLUGIN, source: { kind: 'folder', path: 'F:\\work\\jira' } }]) expect(card(other)).not.toContain('In development')
+  })
+})
+
 describe('PluginCard trust level (ADR-008)', () => {
   it('says a UI-only plugin is restricted UI, ready, and a plugin with code is trusted code', () => {
     const ui = card({ ...PLUGIN, status: 'ready', trust: 'restricted-ui' })

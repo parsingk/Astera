@@ -492,6 +492,8 @@ export const ko = {
   'settings.plugins.catalog.newerInstalled': '설치한 버전이 카탈로그의 최신 버전보다 새것입니다',
   'settings.plugins.catalog.expires': '이 인덱스로는 {when}까지 설치할 수 있습니다',
   'settings.plugins.fromCatalog': '카탈로그에서 설치함',
+  'settings.plugins.dev': '개발 중',
+  'settings.plugins.devFrom': 'astera plugins dev가 {path}에서 설치함',
   'settings.plugins.catalog.reading': '카탈로그를 읽는 중입니다…',
   'settings.plugins.catalog.url': '인덱스 주소',
   'settings.plugins.catalog.urlPlaceholder': 'https://… 또는 이 컴퓨터의 index.json 경로',

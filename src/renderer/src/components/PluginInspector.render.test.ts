@@ -35,6 +35,16 @@ const AUDIT = [{ at: Date.UTC(2026, 10, 27, 9, 1, 0), plugin: 'hello-panel', eve
 const render = (over: Partial<{ get: unknown; doctor: unknown; audit: unknown; error: string }> = {}): string =>
   renderToStaticMarkup(React.createElement(PluginInspectorView, { data: { get: GET, doctor: DOCTOR, audit: AUDIT, ...over } }))
 
+// PE-B part 3: the Inspector says an install is plugins dev's, and from which folder
+describe('PluginInspectorView and plugins dev', () => {
+  it('shows the in development badge and the folder for a dev install', () => {
+    const html = render({ get: { ...GET, dev: true, source: { kind: 'folder', path: '/w/hello' } } })
+    expect(html).toContain(en('settings.plugins.dev'))
+    expect(html).toContain(en('settings.plugins.devFrom', { path: '/w/hello' }))
+    expect(render()).not.toContain(en('settings.plugins.dev'))
+  })
+})
+
 // Phase 2 remaining, spec E4: the Plugin Inspector
 describe('PluginInspectorView', () => {
   it('shows the state, version, trust level and process', () => {

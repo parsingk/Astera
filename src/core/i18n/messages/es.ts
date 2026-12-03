@@ -481,6 +481,8 @@ export const es: Catalog = {
   'settings.plugins.catalog.newerInstalled': 'La versión instalada es más nueva que la última del catálogo',
   'settings.plugins.catalog.expires': 'Este índice permite instalar hasta el {when}',
   'settings.plugins.fromCatalog': 'Instalado desde el catálogo',
+  'settings.plugins.dev': 'En desarrollo',
+  'settings.plugins.devFrom': 'Instalado por astera plugins dev desde {path}',
   'settings.plugins.catalog.reading': 'Leyendo el catálogo…',
   'settings.plugins.catalog.url': 'Dirección del índice',
   'settings.plugins.catalog.urlPlaceholder': 'https://… o la ruta de un index.json en este equipo',

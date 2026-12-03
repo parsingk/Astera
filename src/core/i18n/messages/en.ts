@@ -487,6 +487,8 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.catalog.newerInstalled': 'The installed version is newer than the catalog’s latest',
   'settings.plugins.catalog.expires': 'This index installs until {when}',
   'settings.plugins.fromCatalog': 'From the catalog',
+  'settings.plugins.dev': 'In development',
+  'settings.plugins.devFrom': 'Installed by astera plugins dev from {path}',
   'settings.plugins.catalog.reading': 'Reading the catalog…',
   'settings.plugins.catalog.url': 'Index address',
   'settings.plugins.catalog.urlPlaceholder': 'https://… or the path of an index.json on this computer',

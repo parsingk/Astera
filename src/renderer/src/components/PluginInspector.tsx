@@ -54,7 +54,19 @@ export function PluginInspectorView({ data }: { data: InspectorData }): React.JS
         <dt>{t('settings.plugins.inspector.version')}</dt>
         <dd>{String(g.version ?? '')}</dd>
         <dt>{t('settings.plugins.inspector.trust')}</dt>
-        <dd>{trustLabel(g.trust, t)}</dd>
+        <dd>
+          {trustLabel(g.trust, t)}
+          {/* PE-B part 3: an install astera plugins dev made, and the folder it comes from */}
+          {g.dev === true && (
+            <>
+              {' '}
+              <span className="plugin-trust plugin-dev">{t('settings.plugins.dev')}</span>
+              {isObject(g.source) && g.source.kind === 'folder' && typeof g.source.path === 'string' && (
+                <span className="plugin-inspector-dim"> · {t('settings.plugins.devFrom', { path: g.source.path })}</span>
+              )}
+            </>
+          )}
+        </dd>
         {typeof g.pid === 'number' && (
           <>
             <dt>{t('settings.plugins.inspector.pid')}</dt>

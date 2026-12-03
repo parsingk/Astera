@@ -408,16 +408,22 @@ export function PluginCard({
   const capabilities = list(plugin.capabilities)
   const permissions = list(plugin.permissions)
   const reason = str(plugin.reason)
+  const dev = plugin.dev === true
+  const source = (typeof plugin.source === 'object' && plugin.source !== null ? plugin.source : {}) as { kind?: unknown; path?: unknown }
+  const devFolder = source.kind === 'folder' ? str(source.path) : ''
   return (
     <>
       <div className="plugin-head">
         <span className="plugin-name">{str(plugin.displayName) || id}</span>
         <span className={`plugin-trust is-${trustClass(plugin.trust)}`}>{trustLabel(plugin.trust, t)}</span>
+        {/* PE-B part 3: an install astera plugins dev made, beside its trust level */}
+        {dev && <span className="plugin-trust plugin-dev">{t('settings.plugins.dev')}</span>}
         <span className={`plugin-status is-${status}`}>{statusLabel(status, t)}</span>
       </div>
       <span className="settings-hint">
         {id} · {t('settings.plugins.version', { version: str(plugin.version) })}
       </span>
+      {dev && devFolder !== '' && <span className="settings-hint">{t('settings.plugins.devFrom', { path: devFolder })}</span>}
       {str(plugin.description) !== '' && <span className="settings-hint">{str(plugin.description)}</span>}
       {/* Phase 4: where it came from, and a version the catalog revoked */}
       {(plugin.source as { kind?: unknown } | undefined)?.kind === 'catalog' && <span className="settings-hint">{t('settings.plugins.fromCatalog')}</span>}
