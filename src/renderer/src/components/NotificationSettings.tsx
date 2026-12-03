@@ -22,6 +22,12 @@ const EVENTS = [
     key: 'accountSwitched',
     label: 'settings.notifications.accountSwitched',
     hint: 'settings.notifications.accountSwitchedHint'
+  },
+  // PE-D part 2a: no session's, so last
+  {
+    key: 'pluginRevoked',
+    label: 'settings.notifications.pluginRevoked',
+    hint: 'settings.notifications.pluginRevokedHint'
   }
 ] as const satisfies readonly { key: keyof DesktopNotifySettings; label: MessageKey; hint: MessageKey }[]
 

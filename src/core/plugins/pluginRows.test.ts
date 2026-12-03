@@ -34,6 +34,17 @@ describe('pluginRowsOf', () => {
 
 // Safe Mode hides plugins, it does not remove them: main's panels tell the two apart by this, where the rows alone are
 // the same empty list for both
+// PE-D part 2a: what the catalog says about a plugin, as keys the Settings dot remembers having shown
+describe('a row carries its notices', () => {
+  it('names an update, a revocation and a revocation elsewhere by id and version, and nothing for a plain row', () => {
+    const row = (o: Record<string, unknown>) => ({ id: 'a', dir: '/a', status: 'running', enabled: true, version: '1.0.0', ...o })
+    const rows = pluginRowsOf({
+      plugins: [row({ update: { version: '1.3.0' } }), row({ id: 'b', revoked: 'bad', enabled: false }), row({ id: 'c', catalogRevoked: 'bad' }), row({ id: 'd' })]
+    })
+    expect(rows.map((r) => r.notices)).toEqual([['update:a@1.3.0'], ['revoked:b@1.0.0'], ['catalogRevoked:c@1.0.0'], undefined])
+  })
+})
+
 describe('inSafeMode', () => {
   it('reads the Host’s list as in Safe Mode only when it says so', () => {
     expect(inSafeMode({ plugins: [], safeMode: true })).toBe(true)

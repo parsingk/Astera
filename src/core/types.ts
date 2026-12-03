@@ -1007,8 +1007,9 @@ export interface CoreEvents {
    *  renderer replaces the map, never merges — an account that dropped out has no reading to show. */
   'usage:accounts-updated': Record<string, AccountUsage>
   /** A desktop notification was clicked. Main has already raised the window; the renderer activates
-   *  that session's tab, through the path the tab bar already uses (design doc §7). */
-  'notify:activate': { sessionId: string }
+   *  that session's tab, through the path the tab bar already uses (design doc §7), or opens the place
+   *  `open` names for a notice no session owns (PE-D part 2a: a revoked plugin opens Settings, Plugins). */
+  'notify:activate': { sessionId: string; open?: 'plugins' }
   /** An install running on the screen shown when neither CLI is present. `start` carries the command
    *  as one line so the screen can show what it is about to run; `out` is a chunk of the installer's
    *  own output, stdout and stderr together, because an installer says most of what matters on the

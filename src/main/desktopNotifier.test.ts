@@ -20,6 +20,7 @@ interface HarnessNotifier {
   setActiveSession: (sessionId: string | null) => void
   announceOffline: (count: number, sessionId?: string) => void
   remoteInputNeeded: (key: string, title: string | null) => void
+  pluginRevoked: (name: string, version: string) => void
 }
 
 interface Harness {
@@ -54,7 +55,8 @@ function harness(flags: Partial<DesktopNotifySettings> = {}, sessions = ['s1', '
     onRollState: (ev) => real.onRollState(ev),
     setActiveSession: (sessionId) => real.setActiveSession(sessionId),
     announceOffline: (count, sessionId) => real.announceOffline(count, sessionId),
-    remoteInputNeeded: (key, title) => real.remoteInputNeeded(key, title)
+    remoteInputNeeded: (key, title) => real.remoteInputNeeded(key, title),
+    pluginRevoked: (name, version) => real.pluginRevoked(name, version)
   }
   return { notifier, shown, focused }
 }
@@ -423,5 +425,22 @@ describe('DesktopNotifier — a remote session waiting', () => {
     expect(h.shown).toEqual([])
     h.notifier.remoteInputNeeded('rt_1:other', null)
     expect(h.shown.map((x) => x.sessionId)).toEqual(['rt_1:other'])
+  })
+})
+
+// PE-D part 2a: a plugin turned off because the catalog revoked it
+describe('DesktopNotifier and a revoked plugin', () => {
+  it('pluginRevoked shows with the switch on, opening Settings, Plugins, even with the window focused, and not with it off', () => {
+    const h = harness()
+    h.focused.value = true
+    h.notifier.pluginRevoked('Jira', '1.2.0')
+    expect(h.shown).toEqual([{ event: 'pluginRevoked', sessionId: '', open: 'plugins', title: 'Astera', body: 'Jira 1.2.0 was revoked and turned off' }])
+    const off = harness({ pluginRevoked: false })
+    off.notifier.pluginRevoked('Jira', '1.2.0')
+    expect(off.shown).toEqual([])
+  })
+
+  it('is on by default, and read as off only on an explicit false', () => {
+    expect(DESKTOP_NOTIFY_DEFAULTS.pluginRevoked).toBe(true)
   })
 })

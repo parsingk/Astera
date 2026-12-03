@@ -175,6 +175,7 @@ import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTa
 import { panelCommands, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { usePluginRows } from './lib/pluginRows'
+import { markNoticesSeen, readSeenNotices, unseenNotices } from './lib/pluginNotices'
 import { useTheme } from './lib/theme'
 import { canStartSession, followAction, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
@@ -1463,7 +1464,13 @@ export default function App(): React.JSX.Element {
     // session's tab, through the same path a click on the tab bar takes. A session with no tab (one
     // that was closed while the notification sat in the tray) finds no group and is a silent no-op —
     // the window is raised either way, which is the useful half.
-    const offNotifyActivate = window.api.on('notify:activate', ({ sessionId }) => {
+    const offNotifyActivate = window.api.on('notify:activate', ({ sessionId, open }) => {
+      // PE-D part 2a: a revoked plugin's notice opens Settings on the plugins tab
+      if (open === 'plugins') {
+        setSettingsTab('plugins')
+        setShowSettings(true)
+        return
+      }
       selectWorkbenchTabRef.current?.(sessionTab(sessionId))
     })
     // The looks the exit handler below has pending, cleared with the listeners
@@ -1760,6 +1767,15 @@ export default function App(): React.JSX.Element {
 
   // The Host's plugin list, kept current (Phase 2 remaining): the themes, sidebar views and status items plugins offer
   const pluginRows = usePluginRows()
+  // PE-D part 2a: plugin notices (an update, a revocation) not seen yet put a dot on the Settings button; the plugins tab
+  // open in Settings marks what it lists as seen (another tab marks nothing)
+  const [seenNotices, setSeenNotices] = useState<ReadonlySet<string>>(() => readSeenNotices())
+  const unseen = useMemo(() => unseenNotices(pluginRows ?? [], seenNotices), [pluginRows, seenNotices])
+  useEffect(() => {
+    if (!showSettings || settingsTab !== 'plugins' || unseen.length === 0) return
+    markNoticesSeen(unseen)
+    setSeenNotices(readSeenNotices())
+  }, [showSettings, settingsTab, unseen])
   const { setPluginThemes } = useTheme()
   useEffect(() => {
     setPluginThemes(pluginRows === null ? null : pluginThemesOf(pluginRows))
@@ -5860,11 +5876,12 @@ export default function App(): React.JSX.Element {
             )}
             <button
               className="rail-btn rail-settings"
-              aria-label={t('settings.title')}
-              title={t('settings.title')}
+              aria-label={unseen.length > 0 ? `${t('settings.title')} · ${t('settings.plugins.notices')}` : t('settings.title')}
+              title={unseen.length > 0 ? `${t('settings.title')} · ${t('settings.plugins.notices')}` : t('settings.title')}
               onClick={() => setShowSettings(true)}
             >
               <Settings size={16} />
+              {unseen.length > 0 && <span className="rail-dot" aria-hidden="true" />}
             </button>
           </span>
         </nav>

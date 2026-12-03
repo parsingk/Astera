@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
 import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
+import { createRevokedWatch } from './plugins/revokedWatch'
 import { inSafeMode, pluginRowsOf } from '../core/plugins/pluginRows'
 import { killProcessTree } from '../core/run/kill'
 import { cachedByStamp } from '../core/stampCache'
@@ -5298,9 +5299,12 @@ export function registerIpc(
   // (Phase 2 remaining). A difference tells the renderer, whose sidebar views, status items and themes follow it, and
   // refreshes the panel guests while anything is served or open: a plugin turned off or removed outside this app (the
   // CLI) is caught here. One timed read for both (final review M14).
+  // PE-D part 2a: a plugin seen turned on and now turned off by a revocation is told once, as a desktop notification
+  const revokedWatch = createRevokedWatch({ notify: (p) => desktop?.pluginRevoked(p.name, p.version) })
   const pluginListWatch = createPluginListWatch({
     list: async () => {
       const r = await plugins.list()
+      if (r.ok) revokedWatch.seen(r.body)
       return r.ok ? pluginRowsOf(r.body) : null
     },
     send: () => {

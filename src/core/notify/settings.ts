@@ -17,12 +17,15 @@ export interface DesktopNotifySettings {
   inputNeeded: boolean
   limitWaiting: boolean
   accountSwitched: boolean
+  /** PE-D part 2a: a plugin the catalog revoked was turned off. Not tied to a session; on by default. */
+  pluginRevoked: boolean
 }
 
 export const DESKTOP_NOTIFY_DEFAULTS: DesktopNotifySettings = {
   inputNeeded: true,
   limitWaiting: true,
-  accountSwitched: false
+  accountSwitched: false,
+  pluginRevoked: true
 }
 
 /** Read from a file a user can edit by hand, so the narrowing is per default — the convention
@@ -35,7 +38,8 @@ export function readDesktopNotify(v: unknown): DesktopNotifySettings {
   return {
     inputNeeded: o.inputNeeded !== false,
     limitWaiting: o.limitWaiting !== false,
-    accountSwitched: o.accountSwitched === true
+    accountSwitched: o.accountSwitched === true,
+    pluginRevoked: o.pluginRevoked !== false
   }
 }
 

@@ -22,6 +22,21 @@ export interface PluginRow {
   contributes?: PluginContributions
   /** trusted, restricted-ui or declarative: a trusted plugin has Host code, which a panel's `host.*` reaches. */
   trust?: string
+  /** What the catalog says about it (PE-D part 2a), as keys the Settings dot remembers having shown: `update:<id>@<v>`,
+   *  `revoked:<id>@<installed>`, `catalogRevoked:<id>@<installed>`. Absent when there is nothing. */
+  notices?: string[]
+}
+
+/** The notice keys of one row of the Host's list (PE-D part 2a). */
+function noticesOf(o: Record<string, unknown>): string[] {
+  const id = String(o.id)
+  const installed = typeof o.version === 'string' ? o.version : ''
+  const update = isRecord(o.update) && typeof o.update.version === 'string' ? o.update.version : null
+  return [
+    ...(update !== null ? [`update:${id}@${update}`] : []),
+    ...(typeof o.revoked === 'string' ? [`revoked:${id}@${installed}`] : []),
+    ...(typeof o.catalogRevoked === 'string' ? [`catalogRevoked:${id}@${installed}`] : [])
+  ]
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string'
@@ -74,6 +89,7 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
     const o = r as Record<string, unknown>
     if (typeof o.id !== 'string' || typeof o.dir !== 'string' || typeof o.status !== 'string') continue
     const c = contributionsOf(o.contributes)
+    const notices = noticesOf(o)
     rows.push({
       id: o.id,
       enabled: o.enabled === true,
@@ -85,7 +101,8 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
       ...(typeof o.installedAt === 'number' ? { installedAt: o.installedAt } : {}),
       ...(typeof o.installId === 'string' ? { installId: o.installId } : {}),
       ...(typeof o.trust === 'string' ? { trust: o.trust } : {}),
-      ...(c ? { contributes: c } : {})
+      ...(c ? { contributes: c } : {}),
+      ...(notices.length > 0 ? { notices } : {})
     })
   }
   return rows

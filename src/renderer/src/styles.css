@@ -443,7 +443,10 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
    live on this one wrapper — giving it to each .rail-btn (two auto siblings) distributes the free space
    evenly and pushes the buttons apart. */
 .rail-bottom { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.rail-settings { margin-bottom: 10px; }
+.rail-settings { margin-bottom: 10px; position: relative; }
+/* PE-D part 2a: a plugin notice not seen yet (an update, a revocation). The accent token reads in both themes, and the
+   ring in the rail's own colour keeps it apart from the gear. */
+.rail-dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--rail); }
 
 /* ---------- sidebar / main ---------- */
 .sidebar { width: 280px; max-width: calc(100vw - 360px); flex: none; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }

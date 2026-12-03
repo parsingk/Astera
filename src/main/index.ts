@@ -628,7 +628,7 @@ app.whenReady().then(async () => {
             // The renderer does the activating, through the path the tab bar already uses — panes and
             // tabs are its structure (§7).
             if (!win.isDestroyed())
-              win.webContents.send('notify:activate', { sessionId: req.sessionId })
+              win.webContents.send('notify:activate', { sessionId: req.sessionId, ...(req.open ? { open: req.open } : {}) })
           } catch {
             /* raising the window must not crash the notification's click handler */
           }
