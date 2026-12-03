@@ -249,7 +249,11 @@ describe('createCatalogStore, final review fixes', () => {
     if (!c.catalog) throw new Error('no catalog')
     await expect(store.download(c.catalog.plugins[0].versions[0])).rejects.toThrow('https://a.invalid/hello.tgz redirects to http://b.invalid/hello.tgz, not an https address')
     expect(seen).not.toContain('http://b.invalid/hello.tgz')
+    // PE-D part 2a: an https hop to another host is refused too; one to the same host is followed
     answers['https://a.invalid/hello.tgz'] = () => new Response(null, { status: 302, headers: { location: 'https://c.invalid/hello.tgz' } })
+    await expect(store.download(c.catalog.plugins[0].versions[0])).rejects.toThrow('which is neither a.invalid nor a host Astera accepts plugin files from')
+    answers['https://a.invalid/hello.tgz'] = () => new Response(null, { status: 302, headers: { location: 'https://a.invalid/files/hello.tgz' } })
+    answers['https://a.invalid/files/hello.tgz'] = () => new Response(new Uint8Array(ARTIFACT), { status: 200 })
     expect(await fs.readFile(await store.download(c.catalog.plugins[0].versions[0]))).toEqual(ARTIFACT)
   })
 

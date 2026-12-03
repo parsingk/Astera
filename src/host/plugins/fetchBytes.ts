@@ -1,13 +1,36 @@
 // Bytes from an https address for the plugin catalog (Phase 4 final review m1, m2; moved out of catalogStore.ts for
-// PE-C so the registry tools fetch the same way). Each redirect is followed by hand and must stay https; the answer
-// may take `startMs` to start, then must keep coming (`idleMs` with nothing is too long); more than `max` bytes is
-// refused while it is read.
+// PE-C so the registry tools fetch the same way). Each redirect is followed by hand, must stay https, and may lead only
+// where redirectRefusal allows (PE-D part 2a); the answer may take `startMs` to start, then must keep coming (`idleMs`
+// with nothing is too long); more than `max` bytes is refused while it is read.
+import { addressClass } from '../../core/plugins/broker'
 
 /** How long an answer may take to start, and then how long it may go without sending anything: a large package on a slow
  *  link is fine as long as it keeps coming (final review m2). */
 const FETCH_TIMEOUT_MS = 20_000
 const IDLE_MS = 30_000
 const MAX_REDIRECTS = 5
+
+/** Where a redirect may lead besides the host a download started from (PE-D part 2a, spec §5.1 "redirect allowlist"):
+ *  the hosts GitHub serves release files from (a release asset answers from github.com with a redirect to
+ *  release-assets.githubusercontent.com, checked 2026-12-03; objects.githubusercontent.com is the host it used before),
+ *  and Astera's own domain, so a custom domain later set on the catalog's GitHub Pages site does not cut every shipped
+ *  Astera off from its catalog. */
+export const PLUGIN_FILE_HOSTS: readonly string[] = ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'astera.run']
+
+/** Why a download that started at `start` may not follow a redirect to `next`, or null. The redirect goes to the same
+ *  host (and port), or to one of PLUGIN_FILE_HOSTS, and never to localhost or a loopback or private address, not even
+ *  on the same host: the files are pinned by their sha256, so this limit is about where Astera connects. */
+export function redirectRefusal(start: string, next: string): string | null {
+  const from = new URL(start)
+  const to = new URL(next)
+  const name = to.hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1')
+  const place = addressClass(name)
+  if (name === 'localhost' || place === 'loopback' || place === 'private' || place === 'blocked')
+    return `${start} redirects to ${next}, a local or private address Astera does not fetch plugin files from`
+  if (to.host.toLowerCase() === from.host.toLowerCase()) return null
+  if (to.port === '' && PLUGIN_FILE_HOSTS.includes(name)) return null
+  return `${start} redirects to ${next}, which is neither ${from.host.toLowerCase()} nor a host Astera accepts plugin files from`
+}
 
 export const isHttpsUrl = (v: string): boolean => {
   try {
@@ -45,6 +68,8 @@ export function createFetcher(d: { fetch?: typeof fetch; startMs?: number; idleM
       if (location === null) throw new Error(`${what} answered ${res.status} with no address to go to`)
       const next = new URL(location, at).href
       if (!isHttpsUrl(next)) throw new Error(`${at} redirects to ${next}, not an https address`)
+      const refused = redirectRefusal(url, next)
+      if (refused !== null) throw new Error(refused)
       if (hop >= MAX_REDIRECTS) throw new Error(`${what} redirects more than ${MAX_REDIRECTS} times`)
       at = next
     }

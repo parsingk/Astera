@@ -20,6 +20,7 @@ import { AUDIT_COALESCE_MS, AUDIT_EVENTS, AUDIT_SEGMENT_BYTES } from './pluginAu
 import { LOG_CHARS_PER_SECOND, LOG_LINES_PER_SECOND, PLUGIN_TIMINGS, REDACT_MIN, createPluginRuntime } from '../../host/plugins/runtime'
 import { SECRET_NAME_MAX, SECRET_VALUE_MAX } from '../../host/plugins/pluginData'
 import { PLUGIN_SERVED_CAPABILITIES } from '../../host/plugins/manager'
+import { PLUGIN_FILE_HOSTS } from '../../host/plugins/fetchBytes'
 import { DELIVERY_GIVE_UP_MS, DELIVERY_LOG_EVERY, DELIVERY_RETRY_MS, DELIVERY_TIMEOUT_MS } from '../../host/plugins/deliverer'
 import { EVENT_RETAIN_EVENTS } from '../../host/eventLog'
 import { NOTIFICATION_KINDS, NOTIFICATION_LEVEL, NOTIFICATION_MAX_AGE_MS, NOTIFICATION_TITLE_MAX, NOTIFICATION_VALUE_MAX } from './notifications'
@@ -585,6 +586,13 @@ describe('docs/plugins.md', () => {
   // 2f final review m1: the quick start's commands need the astera command
   it('says where the astera command comes from before the quick start uses it', () => {
     expect(section(guide, '## Quick start')).toContain('](cli.md#install)')
+  })
+
+  // PE-D part 2a: the redirect allowlist
+  it('says where a download may be redirected', () => {
+    const catalog = prose(section(guide, '## Catalog'))
+    for (const host of PLUGIN_FILE_HOSTS) expect(catalog).toContain(`\`${host}\``)
+    expect(prose(read('docs/plugin-registry.md'))).toContain('only to the same host')
   })
 
   it('is reached from the CLI and SDK guides, the README and the plugin SDK’s README, and the SDK no longer lists plugins as missing', () => {

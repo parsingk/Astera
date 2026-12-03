@@ -28,8 +28,12 @@ artifacts/            packages beside the index, for a catalog that serves them 
 ```
 
 `artifactUrl` may be an https address or a path beside the index (`artifacts/x-1.0.0.tgz`), resolved against the
-index's own address; a path never leaves the index's folder. Every redirect on the way must stay https, and a package
-may take its time as long as it keeps arriving. The official catalog lists GitHub Release assets of each plugin's own
+index's own address; a path never leaves the index's folder. Every redirect on the way must stay https and may lead
+only to the same host the address names, or to the hosts GitHub serves release files from (`github.com`,
+`objects.githubusercontent.com`, `release-assets.githubusercontent.com`) and `astera.run`; a redirect to `localhost` or
+to a loopback or private address is refused, on the same host too. The same holds for the index, its signature and the
+key list, so a catalog moved by a redirect to any other host is refused until an Astera that names the new address. A
+package may take its time as long as it keeps arriving. The official catalog lists GitHub Release assets of each plugin's own
 repository, named by exact version and pinned by their sha256.
 
 ## The index

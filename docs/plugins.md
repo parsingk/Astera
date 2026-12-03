@@ -1092,6 +1092,9 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
 - A version the catalog revokes is never offered; one installed from the catalog is turned off when a verified index
   names it, cannot be turned on, and is not deleted. There is no automatic update.
 - Catalog installs are told apart from folder, npm and package-file installs, which stay as they were.
+- A download (the index, its signature, the key list, a package) follows a redirect only to the host it started from,
+  or to `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `astera.run`, where
+  GitHub serves release files and Astera has its site; never to `localhost` or a loopback or private address.
 
 ## Safe Mode
 

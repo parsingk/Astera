@@ -1,0 +1,50 @@
+// PE-D part 2a: a plugin download follows redirects only to the host it started from or to the hosts GitHub serves
+// release files from, and never to localhost or a loopback or private address.
+import { describe, it, expect } from 'vitest'
+import { PLUGIN_FILE_HOSTS, createFetcher, redirectRefusal } from './fetchBytes'
+
+/** A fetch that answers each address in `hops` with a redirect to the next, and the last with `bytes`. */
+const chain = (hops: string[], bytes = 'ok'): typeof fetch =>
+  (async (input: string | URL | Request) => {
+    const at = String(input)
+    const i = hops.indexOf(at)
+    if (i >= 0 && i < hops.length - 1) return new Response(null, { status: 302, headers: { location: hops[i + 1] } })
+    return new Response(bytes, { status: 200 })
+  }) as typeof fetch
+
+const get = (hops: string[]): Promise<Buffer> => createFetcher({ fetch: chain(hops) })(hops[0], 1024, 'the package')
+
+describe('a download and its redirects', () => {
+  it('follows a redirect to the same host and to a GitHub release file host', async () => {
+    expect((await get(['https://example.com/a.tgz', 'https://example.com/b.tgz'])).toString()).toBe('ok')
+    expect((await get(['https://github.com/o/r/releases/download/v1/x.tgz', 'https://release-assets.githubusercontent.com/x'])).toString()).toBe('ok')
+  })
+
+  it('refuses a redirect to another host, naming both', async () => {
+    await expect(get(['https://example.com/a.tgz', 'https://evil.example.net/a.tgz'])).rejects.toThrow(
+      'https://example.com/a.tgz redirects to https://evil.example.net/a.tgz, which is neither example.com nor a host Astera accepts plugin files from'
+    )
+  })
+
+  // Review Focus 4: the person chose "always refused" for localhost and private addresses, the same host included
+  it('refuses a redirect to localhost or a loopback or private address, even on the same host', async () => {
+    for (const hops of [
+      ['https://localhost:8443/i.json', 'https://localhost:8443/j.json'],
+      ['https://example.com/a', 'https://127.0.0.1/a'],
+      ['https://example.com/a', 'https://10.0.0.5/a'],
+      ['https://example.com/a', 'https://[::1]/a']
+    ])
+      await expect(get(hops), hops[1]).rejects.toThrow(/redirects to/)
+  })
+})
+
+describe('redirectRefusal', () => {
+  it('counts another port as another host, and ignores case', () => {
+    expect(redirectRefusal('https://example.com/a', 'https://example.com:8443/a')).not.toBeNull()
+    expect(redirectRefusal('https://Example.com/a', 'https://example.COM/b')).toBeNull()
+  })
+
+  it('takes each built-in host', () => {
+    for (const host of PLUGIN_FILE_HOSTS) expect(redirectRefusal('https://example.com/a', `https://${host}/x`), host).toBeNull()
+  })
+})
