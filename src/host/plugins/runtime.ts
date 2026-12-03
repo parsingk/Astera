@@ -235,6 +235,9 @@ export function createPluginRuntime(d: {
   now?: () => number
   /** For tests: the ceiling on a plugin's message (`PLUGIN_MAX_LINE`). */
   maxLine?: number
+  /** Told after each move to running, waiting (to start again after a crash), failed (with the reason `status` gives)
+   *  and stopped: the plugin manager's health check is fed by it (PE-D part 1). A listener that throws is logged. */
+  onState?: (id: string, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string) => void
   /** The Host's public event log, which event plugins are handed (plugin Phase 3 N1). Absent: none is delivered to. */
   events?: DeliverySource
   /** For tests: the deliverer's waits (DELIVERY_TIMINGS). */
@@ -275,6 +278,14 @@ export function createPluginRuntime(d: {
   }
   const say = (s: Slot, m: string): void => logOf(s.launch.folder).write(hide(s, `[host] ${m}`))
   /** An audit record of the slot's plugin, its detail hidden like its log. */
+  /** Tells the listener a slot's move; never throws into the runtime. */
+  const tell = (s: Slot, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string): void => {
+    try {
+      d.onState?.(s.launch.id, state, reason)
+    } catch (e) {
+      d.log(`plugins: the state listener threw for ${s.launch.id}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
   const audit = (s: Slot, event: 'started' | 'exited' | 'stopped' | 'failed', detail?: string, coalesce?: string): void =>
     d.audit?.record({ plugin: s.launch.id, event, version: s.launch.version, ...(detail !== undefined ? { detail: hide(s, detail) } : {}) }, coalesce)
   const later = (s: Slot, ms: number, f: () => void): void => {
@@ -605,6 +616,7 @@ export function createPluginRuntime(d: {
           s.runningSince = now()
           say(s, 'running')
           s.deliverer?.wake()
+          tell(s, 'running')
         },
         (e: unknown) => {
           if (s.proc !== proc || !s.wanted) return
@@ -627,6 +639,7 @@ export function createPluginRuntime(d: {
       s.state = 'stopped'
       say(s, 'stopped')
       audit(s, 'stopped')
+      tell(s, 'stopped')
       return
     }
     audit(s, 'exited', signal ? `signal ${signal}` : `code ${code ?? '?'}`, `${s.launch.id} exited`)
@@ -648,11 +661,13 @@ export function createPluginRuntime(d: {
       audit(s, 'failed', `${problem}${times}`)
       // The Host log names the plugin only: its message can carry a token, and the plugin's own log has it redacted.
       d.log(`plugins: ${s.launch.id} failed; see astera plugins logs --id ${s.launch.id}`)
+      tell(s, 'failed', s.reason)
       return
     }
     const wait = t.backoffMs[Math.min(s.failures - 1, t.backoffMs.length - 1)] ?? 1000
     s.state = 'waiting'
     say(s, `restarting in ${wait / 1000} s`)
+    tell(s, 'waiting')
     later(s, wait, () => {
       if (s.wanted && s.state === 'waiting') launch(s)
     })
@@ -699,7 +714,9 @@ export function createPluginRuntime(d: {
     const delivered = s.delivering ?? Promise.resolve()
     const proc = s.proc
     if (!proc) {
+      const was = s.state
       s.state = 'stopped'
+      if (was !== 'stopped') tell(s, 'stopped')
       return delivered
     }
     const stopped = (s.stopping ??= (async () => {
@@ -715,6 +732,7 @@ export function createPluginRuntime(d: {
           if (s.proc === proc) {
             s.proc = undefined
             s.state = 'stopped'
+            tell(s, 'stopped')
           }
         }
       }

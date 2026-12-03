@@ -59,6 +59,7 @@ function runtime(
     postToPanels?: (plugin: string, panel: string | undefined, message: unknown) => void
     audit?: PluginAudit
     launcher?: string
+    onState?: (id: string, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string) => void
   } = {}
 ) {
   const calls: Call[] = []
@@ -90,7 +91,8 @@ function runtime(
     ...(extra.audit ? { audit: extra.audit } : {}),
     ...(extra.maxLine !== undefined ? { maxLine: extra.maxLine } : {}),
     ...(extra.cursors ? { cursors: extra.cursors } : {}),
-    ...(extra.postToPanels ? { postToPanels: extra.postToPanels } : {})
+    ...(extra.postToPanels ? { postToPanels: extra.postToPanels } : {}),
+    ...(extra.onState ? { onState: extra.onState } : {})
   })
   started.push(r)
   return { r, calls, hostLog, profile, ring }
@@ -262,6 +264,38 @@ describe('createPluginRuntime', () => {
     r.start(p)
     await until(() => expect(r.status('hangs')?.status).toBe('failed'))
     expect(r.status('hangs')?.reason).toMatch(/^it did not finish starting within 0\.3 s/)
+  }, 90_000)
+
+  // PE-D part 1: the plugin manager's health check is fed by these, so it never polls
+  it('tells a listener each running, waiting, failed and stopped, in order', async () => {
+    const seen: string[] = []
+    const { r } = runtime({}, { onState: (id, state, reason) => seen.push(`${id} ${state}${reason !== undefined ? ` ${reason}` : ''}`) })
+    r.start(plugin('flaky', `export default { activate() { setTimeout(() => process.exit(3), 50) } }`))
+    await until(() => expect(r.status('flaky')?.status).toBe('failed'))
+    expect(seen).toEqual([
+      'flaky running',
+      'flaky waiting',
+      'flaky running',
+      'flaky waiting',
+      'flaky running',
+      `flaky failed ${r.status('flaky')?.reason}`
+    ])
+    seen.length = 0
+    r.start(plugin('steady', `export default { activate() {} }`))
+    await until(() => expect(r.status('steady')?.status).toBe('running'))
+    await r.stop('steady')
+    expect(seen).toEqual(['steady running', 'steady stopped'])
+  }, 90_000)
+
+  it('a listener that throws does not stop the runtime', async () => {
+    const { r, hostLog } = runtime({}, {
+      onState: () => {
+        throw new Error('listener broke')
+      }
+    })
+    r.start(plugin('fine', `export default { activate() {} }`))
+    await until(() => expect(r.status('fine')?.status).toBe('running'))
+    expect(hostLog.join('\n')).toContain('listener broke')
   }, 90_000)
 
   it('stops a plugin with shutdown, so its deactivate runs, and does not restart it', async () => {
