@@ -1,8 +1,10 @@
 # Writing an Astera plugin: instructions for a coding agent
 
 Copy this file into a plugin's repository as `AGENTS.md` (or `CLAUDE.md`) so an agent working there follows Astera's
-plugin contract. The full guide is [docs/plugins.md](plugins.md); every export, member and error code of the SDK is in
-[the API reference](plugin-api.md); the catalog rules are [docs/plugin-registry.md](plugin-registry.md).
+plugin contract. The full guide is [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md);
+every export, member and error code of the SDK is in
+[the API reference](https://github.com/parsingk/Astera/blob/main/docs/plugin-api.md); the catalog rules are
+[docs/plugin-registry.md](https://github.com/parsingk/Astera/blob/main/docs/plugin-registry.md).
 
 Inside a session Astera started, the `astera-plugin-authoring` skill is the source instead: it sends the agent to
 `astera plugins guide`, which prints the guide and (with `--api`) the reference of the Astera installed there.
@@ -18,8 +20,9 @@ Inside a session Astera started, the `astera-plugin-authoring` skill is the sour
 - A page loads only its own files: no inline `<script>`, no `onclick`, no remote address. It reaches the network only
   through `window.astera.net.request`, with `network.request` and the person's consent for each origin, and files,
   secrets and storage only through `window.astera` too. Read where it is with `window.astera.context()`.
-- Use only names the SDK declares. Look each one up in [the API reference](plugin-api.md) or the SDK's `.d.ts` files;
-  a method it does not list does not exist.
+- Use only names the SDK declares. Look each one up in
+  [the API reference](https://github.com/parsingk/Astera/blob/main/docs/plugin-api.md) or the SDK's `.d.ts` files; a
+  method it does not list does not exist.
 - A theme sets `#rrggbb` colours over a built-in base and must keep the contrast floors; surfaces stay dark.
 
 ## The loop
@@ -38,5 +41,5 @@ Inside a session Astera started, the `astera-plugin-authoring` skill is the sour
 
 - Never ask for a permission "just in case", never read or print a secret setting, never write outside the plugin's
   own data, and never weaken a check to make `validate` or `test` pass.
-- Never install, enable or publish a plugin on the person's behalf from an agent session: those are refused there on
-  purpose.
+- Never install or enable a plugin from an agent session (Astera refuses both there on purpose), and never serve a
+  package or open a registry pull request on the person's behalf: publishing is theirs.

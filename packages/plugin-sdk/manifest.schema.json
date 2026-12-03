@@ -31,7 +31,6 @@
       "type": "string"
     },
     "engines": {
-      "type": "object",
       "properties": {
         "astera": {
           "description": "Plugin API 2: the Astera versions the plugin runs on, as comparators all of which must hold, such as \">=1.7.0 <2.0.0\".",
@@ -54,11 +53,7 @@
           "type": "string",
           "minLength": 1
         },
-        "ui": {
-          "description": "Plugin API 2: the .html page the plugin's panels show, relative to its folder.",
-          "type": "string",
-          "pattern": "\\.[Hh][Tt][Mm][Ll]$"
-        },
+        "ui": { "description": "Plugin API 2: the .html page the plugin's panels show, relative to its folder. Plugin API 1 ignores it." },
         "capabilities": {
           "description": "What the plugin's Host code serves; each needs an entry.",
           "type": "array",
@@ -120,15 +115,21 @@
             }
           }
         },
-        "contributes": {
-          "description": "Plugin API 2: what the plugin adds to Astera's interface.",
-          "type": "object",
-          "properties": {
-            "commands": { "description": "Each opens one of the plugin's panels.", "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/command" } },
-            "panels": { "description": "Panels showing the plugin's ui page.", "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/panel" } },
-            "sidebar": { "description": "A panel shown in the sidebar from a rail button.", "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/sidebarView" } },
-            "statusBar": { "description": "A short text in the status bar that runs one of the plugin's commands.", "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/statusItem" } },
-            "themes": { "description": "Colour themes over a built-in base.", "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/theme" } }
+        "contributes": { "description": "Plugin API 2: what the plugin adds to Astera's interface. Plugin API 1 ignores it." }
+      },
+      "if": { "required": ["apiVersion"], "properties": { "apiVersion": { "const": "2" } } },
+      "then": {
+        "properties": {
+          "ui": { "type": "string", "pattern": "\\.[Hh][Tt][Mm][Ll]$" },
+          "contributes": {
+            "type": "object",
+            "properties": {
+              "commands": { "description": "Each opens one of the plugin's panels.", "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/command" } },
+              "panels": { "description": "Panels showing the plugin's ui page.", "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/panel" } },
+              "sidebar": { "description": "A panel shown in the sidebar from a rail button.", "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/sidebarView" } },
+              "statusBar": { "description": "A short text in the status bar that runs one of the plugin's commands.", "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/statusItem" } },
+              "themes": { "description": "Colour themes over a built-in base.", "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/theme" } }
+            }
           }
         }
       }

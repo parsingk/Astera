@@ -79,6 +79,11 @@ jobs:
           }
           cat dist-installer/latest-linux.yml
 
+      # `astera plugins guide --api` prints the package's own copy of docs/plugin-api.md (electron-builder.yml
+      # extraResources). A package without it still builds and only fails when someone asks, so the copy is compared here.
+      - name: Verify the plugin SDK reference ships beside the guides
+        run: cmp docs/plugin-api.md dist-installer/linux-unpacked/resources/skills/plugin-api.md
+
       - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:

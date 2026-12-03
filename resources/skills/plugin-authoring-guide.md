@@ -25,7 +25,9 @@ Pick the first kind that does the job. A plugin may mix them, and each mix asks 
 
 - `name` (the npm name, which is the plugin's id), `version` (semver), `license` (an SPDX id, with a LICENSE file), and
   optional `displayName` and `description`.
-- `astera.apiVersion`: `"2"` for a new plugin. `"1"` plugins keep running, but have no page or contributions.
+- `astera.apiVersion`: `"2"` for a page, contributions or themes; Host code runs under either. Of `init`'s templates, the
+  `ui` template writes `"2"`, and the `host`, `check` and `source` templates write `"1"`, which is right for Host code
+  alone: change it to `"2"` when you add a page.
 - `astera.entry` and `astera.ui`: relative to the folder, never leaving it.
 - `astera.permissions`: only what the plugin uses. `astera.capabilities`: what its Host code serves.
 - `astera.settingsSchema`, `astera.network.origins`, `astera.contributes`, `astera.minAsteraVersion` and, at the top,
@@ -39,22 +41,24 @@ check that counts: it holds rules a schema cannot.
 
 ```sh
 astera plugins init my-plugin --template ui
-astera plugins validate --path .
-astera plugins test --path .
-astera plugins pack --path .
-astera plugins publish --path . --artifact-url <url> --publisher <name>
+astera plugins validate --path my-plugin
+astera plugins test --path my-plugin
+astera plugins pack --path my-plugin
+astera plugins publish --path my-plugin --artifact-url <url> --publisher <name>
 ```
 
-1. **Start.** `init` writes a new folder from a template: `ui` (a panel), `host` (Host code), `check` (a completion
-   check) or `source` (a job source). It names Apache-2.0 unless `--license MIT --author <name>`, and pins the SDK this
-   Astera ships beside. In a folder that already exists, work there.
+1. **Start.** `init` writes a new folder from a template, `./my-plugin` here: `ui` (a panel), `host` (Host code),
+   `check` (a completion check) or `source` (a job source). It names Apache-2.0 unless `--license MIT --author <name>`,
+   and pins the SDK this Astera ships beside. Every command after it names that folder with `--path`. For a plugin
+   folder that already exists, name that folder instead, never a folder that is not the plugin's.
 2. **Validate after every change.** `validate` names each problem by its code and the field it is about. Fix the cause;
    its warnings name what an install or the official registry still takes (a license, a LICENSE file).
 3. **Test.** `test` runs the plugin against a fake Host: it starts, answers its capability, lives through refused calls,
    starts again after a crash, and stops. Give settings with `--set key=value`, and Host answers and a completion
    check's input with `--fixtures <file>`. It runs the plugin's code on this machine.
-4. **Try it in Astera.** Ask the person to run `astera plugins dev --path . --yes` in their own terminal: it installs the
-   folder, installs it again on each change, and asks them about any new permission. An agent session cannot run it.
+4. **Try it in Astera.** Ask the person to run `astera plugins dev --path <folder> --yes` in their own terminal: it
+   installs the folder, installs it again on each change, and asks them about any new permission. An agent session
+   cannot run it.
 5. **Package and publish.** `pack` writes a package beside the folder, with its sha256. `publish` prints the registry
    entry, and with `--registry <clone>` writes `registry.patch` and `pull-request.md` beside the package. Serving the
    package and opening the pull request are the person's.
@@ -93,5 +97,7 @@ needs a method the reference does not list, it does not exist: say so, and do no
 - Never install, enable, disable, remove or configure a plugin, run `astera plugins dev`, or change the catalog or Safe
   Mode from an agent session: Astera refuses those there on purpose, and they are the person's.
 - Never ask for a permission just in case, and never weaken a check to make `validate` or `test` pass.
-- Never print, log or send a secret value, and never write outside the plugin's own folder and data.
+- Never print, log or send a secret value, and never write outside the plugin's own data. Its installed copy is not
+  that: Astera replaces it on every install, so nothing written there lasts (`astera plugins guide --api`, "Not in the
+  SDK").
 - Never call a name the reference does not list.

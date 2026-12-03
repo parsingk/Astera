@@ -17,7 +17,7 @@ import {
   parseManifest
 } from './manifest'
 import { BROKER_LIMITS } from './broker'
-import { SETTING_KEYWORDS, SETTING_TYPES, SETTINGS_MAX } from './settings'
+import { SETTING_KEYWORDS, SETTING_LIMITS, SETTING_TYPES, SETTINGS_MAX } from './settings'
 import { DEFAULT_THEME_ID, THEMES, themeById } from '../theme/themes'
 import { PLUGIN_TEMPLATES, pluginTemplate } from '../../cli/pluginTemplates'
 
@@ -48,7 +48,10 @@ const KEYWORDS: ReadonlySet<string> = new Set([
   'maxLength',
   'maxItems',
   'maxProperties',
-  'uniqueItems'
+  'uniqueItems',
+  'if',
+  'then',
+  'else'
 ])
 
 /** Each keyword of `schema` and its subschemas that `check` does not know, with where it is. */
@@ -58,7 +61,7 @@ function unknownKeywords(schema: Schema, at = '#'): string[] {
     if (!KEYWORDS.has(k)) out.push(`${at}/${k}`)
     if ((k === 'properties' || k === '$defs') && isObject(v))
       for (const [name, sub] of Object.entries(v)) if (isObject(sub)) out.push(...unknownKeywords(sub, `${at}/${k}/${name}`))
-    if ((k === 'items' || k === 'additionalProperties') && isObject(v)) out.push(...unknownKeywords(v, `${at}/${k}`))
+    if (['items', 'additionalProperties', 'if', 'then', 'else'].includes(k) && isObject(v)) out.push(...unknownKeywords(v, `${at}/${k}`))
   }
   return out
 }
@@ -70,14 +73,21 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 /** The problems of `value` against `root`, each with its JSON path; [] when it passes. Throws on a keyword it does not
  *  know or a $ref that is not a local definition. */
 function check(root: Schema, value: unknown): string[] {
-  const out: string[] = []
-  const walk = (s: Schema, v: unknown, at: string): void => {
+  const problems: string[] = []
+  const walk = (s: Schema, v: unknown, at: string, out: string[] = problems): void => {
     for (const k of Object.keys(s)) if (!KEYWORDS.has(k)) throw new Error(`the schema uses ${k} at ${at}, which this check does not know`)
     if (s.$ref !== undefined) {
       const m = typeof s.$ref === 'string' ? /^#\/\$defs\/([\w-]+)$/.exec(s.$ref) : null
       const target = m && isObject(root.$defs) ? root.$defs[m[1]] : undefined
       if (!isObject(target)) throw new Error(`${String(s.$ref)} at ${at} is not a local definition`)
-      walk(target, v, at)
+      walk(target, v, at, out)
+    }
+    // `if` decides, and only `then` or `else` can fail: what `if` finds is not a problem of the value
+    if (isObject(s.if)) {
+      const probe: string[] = []
+      walk(s.if, v, at, probe)
+      const branch = probe.length === 0 ? s.then : s.else
+      if (isObject(branch)) walk(branch, v, at, out)
     }
     if (s.type !== undefined) {
       const types = [s.type].flat() as string[]
@@ -98,28 +108,30 @@ function check(root: Schema, value: unknown): string[] {
     if (Array.isArray(v)) {
       if (typeof s.maxItems === 'number' && v.length > s.maxItems) out.push(`${at}: more than ${s.maxItems} items`)
       if (s.uniqueItems === true && new Set(v.map((x) => JSON.stringify(x))).size !== v.length) out.push(`${at}: an item twice`)
-      if (isObject(s.items)) v.forEach((x, i) => walk(s.items as Schema, x, `${at}[${i}]`))
+      if (isObject(s.items)) v.forEach((x, i) => walk(s.items as Schema, x, `${at}[${i}]`, out))
     }
     if (isObject(v)) {
       if (Array.isArray(s.required)) for (const r of s.required) if (!Object.hasOwn(v, r)) out.push(`${at}: ${String(r)} is missing`)
       if (typeof s.maxProperties === 'number' && Object.keys(v).length > s.maxProperties) out.push(`${at}: more than ${s.maxProperties} keys`)
       const props = isObject(s.properties) ? s.properties : {}
       for (const [k, x] of Object.entries(v)) {
-        if (isObject(props[k])) walk(props[k] as Schema, x, `${at}.${k}`)
+        if (isObject(props[k])) walk(props[k] as Schema, x, `${at}.${k}`, out)
         else if (s.additionalProperties === false) out.push(`${at}: ${k} is not allowed`)
-        else if (isObject(s.additionalProperties)) walk(s.additionalProperties, x, `${at}.${k}`)
+        else if (isObject(s.additionalProperties)) walk(s.additionalProperties, x, `${at}.${k}`, out)
       }
     }
   }
   walk(root, value, '$')
-  return out
+  return problems
 }
 
 const schema = (): Schema => JSON.parse(read(schemaFile)) as Schema
 /** The schema at a path of keys. */
 const at = (s: Schema, ...keys: string[]): Schema => keys.reduce<Schema>((o, k) => o[k] as Schema, s)
 const astera = (s: Schema, ...keys: string[]): Schema => at(s, 'properties', 'astera', 'properties', ...keys)
-const contributes = (s: Schema, kind: string): Schema => astera(s, 'contributes', 'properties', kind)
+/** What the schema holds only for Plugin API 2, whose ui and contributions the parser reads (API 1 ignores both). */
+const apiTwo = (s: Schema, ...keys: string[]): Schema => at(s, 'properties', 'astera', 'then', 'properties', ...keys)
+const contributes = (s: Schema, kind: string): Schema => apiTwo(s, 'contributes', 'properties', kind)
 
 /** Every manifest Astera ships or teaches: the init templates, the sample plugins, and the guide's package.json blocks
  *  the parser accepts. */
@@ -156,6 +168,14 @@ describe('the check this test validates with', () => {
   it('passes what the schema allows', () => {
     expect(check(s, { list: ['a', 'b'], word: 'abc', n: 3 })).toEqual([])
   })
+  it('takes then or else as if decides', () => {
+    const cond: Schema = { if: { properties: { v: { const: '2' } } }, then: { properties: { x: { type: 'string' } } }, else: { properties: { x: { type: 'number' } } } }
+    expect(check(cond, { v: '2', x: 'a' })).toEqual([])
+    expect(check(cond, { v: '2', x: 1 })).toEqual(['$.x: not string'])
+    expect(check(cond, { v: '1', x: 1 })).toEqual([])
+    expect(check(cond, { v: '1', x: 'a' })).toEqual(['$.x: not number'])
+  })
+
   it('rejects a wrong type, an enum miss, a pattern miss, too many items, a duplicate, a missing key and an unknown key', () => {
     expect(check(s, { list: ['a'], n: 1.5 })).toEqual(['$.n: not integer'])
     expect(check(s, { list: ['z'] })).toHaveLength(1)
@@ -231,6 +251,33 @@ describe('packages/plugin-sdk/manifest.schema.json', () => {
       expect(parseManifest(manifest).ok, where).toBe(true)
       expect(check(s, manifest), where).toEqual([])
     }
+  })
+
+  // Final review minors: what the parser accepts without a word, the schema accepts too; and the npm fields an editor
+  // sees in a real package.json raise nothing
+  it('accepts what the parser ignores, and the npm fields of a real package.json', () => {
+    const s = schema()
+    const host = JSON.parse(pluginTemplate('host', 'npm-fields', { id: 'Apache-2.0', year: 2026 })['package.json']) as Record<string, unknown>
+    for (const [where, m] of [
+      // API 1 reads neither ui nor contributes
+      ['API 1 with a ui and contributes it ignores', { name: 'api-one', version: '1.0.0', astera: { apiVersion: '1', entry: 'index.js', ui: 'page.htm', contributes: 'junk' } }],
+      // engines that is not an object holds no engines.astera
+      ['engines that is not an object', { name: 'engines-text', version: '1.0.0', engines: 'node >= 22', astera: { apiVersion: '2', entry: 'index.js' } }],
+      [
+        'npm fields',
+        { ...host, scripts: { build: 'node build.mjs' }, files: ['index.js', 'README.md'], dependencies: { leftpad: '1.0.0' }, bundleDependencies: ['leftpad'] }
+      ]
+    ] as const) {
+      expect(parseManifest(m).ok, where).toBe(true)
+      expect(check(s, m), where).toEqual([])
+    }
+  })
+
+  it("holds the settings parser's own limits", () => {
+    const setting = at(schema(), '$defs', 'setting', 'properties')
+    expect(at(setting, 'title').maxLength).toBe(SETTING_LIMITS.title)
+    expect(at(setting, 'description').maxLength).toBe(SETTING_LIMITS.description)
+    expect(at(setting, 'enum').maxItems).toBe(SETTING_LIMITS.enum)
   })
 
   it('refuses what the parser refuses for its lists and limits', () => {

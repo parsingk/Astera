@@ -21,6 +21,31 @@ import {
 } from './docsTestkit'
 import { PLUGIN_COMMAND_PERMISSIONS, SDK_COMMANDS_CLOSED_TO_PLUGINS } from '../host/pluginGate'
 import { PLUGIN_UI_PERMISSIONS } from './manifest'
+import { BROKER_LIMITS } from './broker'
+import { BRIDGE_MAX_CALLS_PER_SECOND, BRIDGE_RULES } from './panelGuest'
+import { NOUNS } from '../orchestration/cliArgs'
+import { PLUGIN_CHANGES } from '../../host/plugins/commands'
+import { PLUGIN_TIMINGS } from '../../host/plugins/runtime'
+import { SECRET_NAME_MAX, SECRET_VALUE_MAX } from '../../host/plugins/pluginData'
+import { JOB_SOURCE_TIMEOUT_MS } from '../../host/jobSources'
+import {
+  SOURCE_BODY_MAX,
+  SOURCE_CURSOR_MAX,
+  SOURCE_EVIDENCE_MAX,
+  SOURCE_EVIDENCE_TOTAL_MAX,
+  SOURCE_FIELD_NAME_MAX,
+  SOURCE_FIELD_VALUE_MAX,
+  SOURCE_ID_MAX,
+  SOURCE_ITEMS_MAX,
+  SOURCE_LABEL_MAX,
+  SOURCE_OBJECTIVE_MAX,
+  SOURCE_STATUS_MAX,
+  SOURCE_SUMMARY_MAX,
+  SOURCE_TITLE_MAX
+} from '../sources/answers'
+import { CHECK_DIAGNOSTICS_MAX, CHECK_FILE_MAX, CHECK_MESSAGE_MAX, CHECK_RETRY_AFTER_MAX_S, CHECK_RETRY_AFTER_MIN_S, CHECK_STATE_MAX } from '../orchestration/pluginChecks'
+import { CHECK_TIMEOUT_MS } from '../orchestration/types'
+import { PLUGIN_TEMPLATES, pluginTemplate } from '../../cli/pluginTemplates'
 import { PANEL_ERROR_CODES, PANEL_METHODS } from '../../../packages/plugin-sdk/src/panel'
 import { typecheckBlocks } from '../../../packages/client/test/typecheck'
 
@@ -40,8 +65,31 @@ const ALLOW: ReadonlySet<string> = new Set<string>([
   // The reference says this namespace is closed to plugins
   'ctx.astera.agentProfiles'
 ])
-/** What an agent session refuses (or a person must run): the guide shows none of them as a command to type. */
-const REFUSED_TO_AGENTS = ['install', 'enable', 'disable', 'remove', 'configure', 'catalog-install', 'catalog-configure', 'safe-mode', 'grants', 'dev']
+/** What an agent session refuses: the Host's plugin changes that are CLI verbs, and `dev`, which the CLI refuses itself.
+ *  The guide shows none of them as a command to type. */
+const PLUGIN_VERBS: readonly string[] = NOUNS.plugins
+const REFUSED_TO_AGENTS = [...[...PLUGIN_CHANGES].map((c) => c.replace(/^plugins-/, '')).filter((v) => PLUGIN_VERBS.includes(v)), 'dev']
+/** A number as the pages write it: 65,536. */
+const n = (x: number): string => x.toLocaleString('en-US')
+const MiB = 1024 * 1024
+
+/** Each row of the reference's bridge table whose Needs or Gesture column says otherwise than the bridge's own rules. */
+function panelTableProblems(doc: string): string[] {
+  const out: string[] = []
+  const rows = new Map(
+    [...section(doc, '### `AsteraPanelBridge`').matchAll(/^\| `window\.astera\.([\w.]+)\([^`]*\)` \| ([^|]+) \| (yes|no) \|/gm)].map((m) => [
+      m[1],
+      { needs: m[2].trim(), gesture: m[3] === 'yes' }
+    ])
+  )
+  for (const [method, rule] of Object.entries(BRIDGE_RULES)) {
+    const row = rows.get(method)
+    const needs = rule.needs === null ? 'nothing' : rule.needs === 'host' ? 'Host code' : `\`${rule.needs}\``
+    if (row === undefined) out.push(`${method}: no row`)
+    else if (row.needs !== needs || row.gesture !== rule.gesture) out.push(`${method}: ${row.needs}/${row.gesture}, the bridge says ${needs}/${rule.gesture}`)
+  }
+  return out
+}
 
 /** Whether `git check-ignore` passes `file` (exit 1: nothing ignores it). */
 const published = (file: string): boolean => {
@@ -60,6 +108,7 @@ describe('the source readers', () => {
     expect(exports.length).toBe(read(INDEX).split('\n').filter((l) => l.startsWith('export ')).length)
     expect(exports).toEqual(expect.arrayContaining(['definePlugin', 'PluginContext', 'defineCompletionCheckProvider']))
     expect(sdkExports(PANEL).map((e) => e.name)).toEqual(expect.arrayContaining(['PANEL_METHODS', 'AsteraPanelBridge']))
+    expect(sdkExports(PANEL).length).toBe(read(PANEL).split('\n').filter((l) => l.startsWith('export ')).length)
     expect(interfaceMembers(INDEX, 'PluginContext')).toEqual(expect.arrayContaining(['astera', 'signal', 'plugin.dir', 'panels.post']))
     expect(interfaceMembers(INDEX, 'PluginDefinition')).toEqual(['activate', 'deactivate', 'onEvent', 'onPanelMessage'])
     expect(interfaceMembers(PANEL, 'AsteraPanelBridge')).toEqual(expect.arrayContaining(['context', 'net', 'net.request', 'host.onMessage']))
@@ -81,6 +130,26 @@ describe('the source readers', () => {
       'ctx.astera.agentProfiles',
       'ctx.astera.jobs.remove'
     ])
+    // Final review I5 and its minors: a permission with a new verb, a panel method that is not one, a manifest field and
+    // a flag no command takes
+    expect(inventedNames('`files.delete`, `jobs.cancel`, `storage.clear`, `astera.entryPoint` and astera plugins init x --watch', new Set())).toEqual([
+      'files.delete',
+      'jobs.cancel',
+      'storage.clear',
+      'astera.entryPoint',
+      'astera plugins init --watch'
+    ])
+    expect(
+      inventedNames('`workspace.head`, `network.origins`, `completion.exhausted`, `astera.minAsteraVersion` and astera plugins test --path . --fixtures f.json', new Set())
+    ).toEqual([])
+  })
+
+  it('the bridge table check finds a wrong column', () => {
+    const doc = read(API)
+    expect(panelTableProblems(doc)).toEqual([])
+    const wrong = doc.replace('| `window.astera.net.cancel(id)` | `network.request` | no |', '| `window.astera.net.cancel(id)` | `files.read` | yes |')
+    expect(wrong).not.toBe(doc)
+    expect(panelTableProblems(wrong)).toEqual(['net.cancel: `files.read`/true, the bridge says `network.request`/false'])
   })
 })
 
@@ -95,29 +164,98 @@ describe('docs/plugin-api.md', () => {
       for (const { name } of sdkExports(file)) expect(doc, name).toMatch(new RegExp(`^#{2,4} \`${name}\`$`, 'm'))
   })
 
+  // Every exported interface of both entry points (final review minor: the data types too): each member under its type's
+  // heading, as itself, with what precedes it (`ctx.plugin.dir`), or, for a member of an object written in place, by its
+  // own name (`workspace.root` as `root`)
   it('names every member under its type', () => {
-    const types: [string, string][] = [
-      [INDEX, 'PluginContext'],
-      [INDEX, 'PluginDefinition'],
-      [INDEX, 'PluginLog'],
-      [INDEX, 'PluginSecrets'],
-      [INDEX, 'NotificationProvider'],
-      [INDEX, 'JobSourceProvider'],
-      [INDEX, 'CompletionCheckProvider'],
-      [PANEL, 'AsteraPanelBridge']
-    ]
-    for (const [file, type] of types) {
-      const members = interfaceMembers(file, type)
-      expect(members.length, type).toBeGreaterThan(0)
-      const sec = section(doc, `### \`${type}\``)
-      for (const m of members) expect(sec, `${type}.${m}`).toMatch(new RegExp(`\`(?:[\\w.]+\\.)?${escape(m)}\\b`))
-    }
+    for (const file of [INDEX, PANEL])
+      for (const { name: type } of sdkExports(file).filter((e) => e.kind === 'interface')) {
+        const members = interfaceMembers(file, type)
+        expect(members.length, type).toBeGreaterThan(0)
+        const sec = section(doc, `### \`${type}\``)
+        for (const m of members) {
+          const last = m.split('.').at(-1)!
+          expect(sec, `${type}.${m}`).toMatch(new RegExp(`\`(?:[\\w.]+\\.)?(?:${escape(m)}|${escape(last)})\\b`))
+        }
+      }
   })
 
-  it('gives every panel method its permission and every error code its meaning', () => {
+  it('gives every panel method the permission and gesture the bridge requires, and every error code its meaning', () => {
     for (const m of PANEL_METHODS) expect(doc, m).toMatch(new RegExp(`\`window\\.astera\\.${escape(m)}[(\`]`))
+    expect(panelTableProblems(doc)).toEqual([])
     const errors = section(doc, '### `PANEL_ERROR_CODES`')
     for (const code of PANEL_ERROR_CODES) expect(errors, code).toMatch(new RegExp(`^\\| \`${code}\` \\| .+ \\|$`, 'm'))
+  })
+
+  // Final review I4: a call's arguments are capped as JSON, which `storage.set`'s row alone did not say
+  it('says what a bridge call may carry, as the bridge caps it', () => {
+    const bridge = prose(section(doc, '### `AsteraPanelBridge`'))
+    const large = Object.entries(BRIDGE_RULES)
+      .filter(([, r]) => r.maxPayload === BROKER_LIMITS.payloadLarge)
+      .map(([m]) => `\`window.astera.${m}\``)
+    expect(large.length).toBe(2)
+    expect(bridge).toContain(`as JSON, at most ${BROKER_LIMITS.payloadDefault / 1024} KiB, or ${BROKER_LIMITS.payloadLarge / MiB} MiB for ${large.join(' and ')}`)
+    const row = /^\| `PAYLOAD_TOO_LARGE` \| (.+) \|$/m.exec(section(doc, '### `PANEL_ERROR_CODES`'))?.[1] ?? ''
+    expect(row).toContain(`${BROKER_LIMITS.payloadDefault / 1024} KiB`)
+    expect(row).toContain(`${BROKER_LIMITS.payloadLarge / MiB} MiB`)
+  })
+
+  // Final review minor: the reference's numbers are the ones the code keeps
+  it('gives the limits the code keeps', () => {
+    const text = prose(doc)
+    const phrases = [
+      `${PLUGIN_TIMINGS.startMs / 1000} s; past that`,
+      `${PLUGIN_TIMINGS.stopGraceMs / 1000} s, then Astera ends the process`,
+      `after ${PLUGIN_TIMINGS.backoffMs[0] / 1000}, then ${PLUGIN_TIMINGS.backoffMs[1] / 1000} seconds`,
+      `${PLUGIN_TIMINGS.stableMs / 1000} seconds of steady running`,
+      `at most ${BROKER_LIMITS.hostMessageBytes / 1024} KiB, ${BROKER_LIMITS.hostMessagesPerSecond} a second`,
+      `at most ${SECRET_NAME_MAX}, not starting`,
+      `text of at most ${n(SECRET_VALUE_MAX)} characters`,
+      `1 to ${SOURCE_ID_MAX} characters`,
+      `\`title\` (cut at ${SOURCE_TITLE_MAX})`,
+      `\`status\` (cut at ${SOURCE_STATUS_MAX})`,
+      `\`summary\` (cut at ${n(SOURCE_SUMMARY_MAX)})`,
+      `\`items\` (at most ${SOURCE_ITEMS_MAX} are kept)`,
+      `\`nextCursor\` (at most ${n(SOURCE_CURSOR_MAX)} characters)`,
+      `\`body\` (cut at ${n(SOURCE_BODY_MAX)})`,
+      `(${SOURCE_FIELD_NAME_MAX} characters a name, ${n(SOURCE_FIELD_VALUE_MAX)} a value)`,
+      `\`objective\` (at most ${n(SOURCE_OBJECTIVE_MAX)}`,
+      `at most ${SOURCE_LABEL_MAX})`,
+      `at most ${SOURCE_EVIDENCE_MAX} \`{ label, content }\``,
+      `${n(SOURCE_EVIDENCE_TOTAL_MAX)} in all`,
+      `Each call has ${JOB_SOURCE_TIMEOUT_MS / 1000} seconds`,
+      `up to ${n(CHECK_MESSAGE_MAX)} characters`,
+      `\`file\` (up to ${CHECK_FILE_MAX})`,
+      `the first ${CHECK_DIAGNOSTICS_MAX} are kept`,
+      `at most ${n(CHECK_STATE_MAX)} characters`,
+      `kept within ${CHECK_RETRY_AFTER_MIN_S} to ${CHECK_RETRY_AFTER_MAX_S}`,
+      `A check has ${CHECK_TIMEOUT_MS / 60_000} minutes in a round`,
+      `It answers at most ${BRIDGE_MAX_CALLS_PER_SECOND} calls a second`,
+      `within the last ${BROKER_LIMITS.gestureMs / 1000} seconds`,
+      `keys of at most ${BROKER_LIMITS.storageKeyMax} characters, at most ${BROKER_LIMITS.storageBytes / MiB} MiB a plugin`,
+      `\`timeoutMs\` up to ${n(BROKER_LIMITS.timeoutMaxMs)}`,
+      `at most ${BROKER_LIMITS.inFlightPerPlugin} run at once`,
+      `at most ${BROKER_LIMITS.redirectsMax} redirects`,
+      `\`body\` (text, at most ${BROKER_LIMITS.requestBodyBytes / MiB} MiB)`,
+      `${n(BROKER_LIMITS.timeoutMs)} without it`,
+      `passed ${BROKER_LIMITS.responseBodyBytes / MiB} MiB`,
+      `(\`text\`, at most ${BROKER_LIMITS.fileReadBytes / MiB} MiB)`
+    ]
+    for (const p of phrases) expect(text, p).toContain(p)
+  })
+
+  // Final review I3: the installed copy is replaced on every install, so nothing written there lasts
+  it('says nothing a plugin writes into its installed copy lasts', () => {
+    const not = prose(section(doc, '## Not in the SDK'))
+    expect(not).toContain('`ctx.plugin.dir`')
+    expect(not).toMatch(/replaced/)
+    expect(not).not.toMatch(/files under its own folder/)
+  })
+
+  // Final review minors: the copies Astera and the SDK ship carry this page without the pages it links
+  it('says where the linked pages are, and from which SDK the package carries this page', () => {
+    expect(doc).toContain('https://github.com/parsingk/Astera/tree/main/docs')
+    expect(prose(doc)).toMatch(/dist\/plugin-api\.md` \(from 0\.3\.1\)/)
   })
 
   it('lists every method ctx.astera opens, with the permission it needs', () => {
@@ -234,10 +372,32 @@ describe('resources/skills/plugin-authoring-guide.md', () => {
     for (const word of ['astera plugins guide --api', 'manifest.schema.json', '--fixtures', '--registry']) expect(prose(doc), word).toContain(word)
   })
 
+  // Every line, fenced or indented or not, so a command an agent would copy is caught however it is set
   it('shows no command an agent session refuses as one to type', () => {
-    const lines = ['sh', 'text', 'bash', ''].flatMap((lang) => fenced(doc, lang)).join('\n').split('\n')
-    for (const line of lines)
-      for (const verb of REFUSED_TO_AGENTS) expect(line.trim().startsWith(`astera plugins ${verb} `) || line.trim() === `astera plugins ${verb}`, line).toBe(false)
+    expect(REFUSED_TO_AGENTS).toEqual(expect.arrayContaining(['install', 'enable', 'remove', 'configure', 'catalog-install', 'safe-mode', 'dev']))
+    for (const raw of doc.split('\n')) {
+      const line = raw.trim().replace(/^(?:\$ |`)/, '')
+      for (const verb of REFUSED_TO_AGENTS) expect(line.startsWith(`astera plugins ${verb} `) || line === `astera plugins ${verb}`, raw).toBe(false)
+    }
+  })
+
+  // Final review, declined item: the guide said "2" for every new plugin while init's Host templates write "1"
+  it('says which Plugin API each init template writes', () => {
+    const byVersion = (v: string): string[] =>
+      PLUGIN_TEMPLATES.filter((k) => (JSON.parse(pluginTemplate(k, `t-${k}`, { id: 'Apache-2.0', year: 2026 })['package.json']) as { astera: { apiVersion: string } }).astera.apiVersion === v)
+    const list = (kinds: string[]): string => kinds.map((k) => `\`${k}\``).join(kinds.length > 2 ? ', ' : ' and ').replace(/, ([^,]+)$/, ' and $1')
+    const text = prose(doc)
+    expect(text).toContain(`the ${list(byVersion('1'))} templates write \`"1"\``)
+    expect(text).toContain(`the ${list(byVersion('2'))} template writes \`"2"\``)
+  })
+
+  // Final review I1: `init <name>` writes ./<name>, so the commands after it work on that folder, not on where init ran
+  it('runs the loop on the folder init made', () => {
+    for (const block of ['sh', 'text', 'bash', ''].flatMap((lang) => fenced(doc, lang))) {
+      const made = /^astera plugins init (\S+)/m.exec(block)?.[1]
+      if (made === undefined) continue
+      for (const [, p] of block.matchAll(/--path (\S+)/g)) expect(p, block).toBe(made)
+    }
   })
 })
 
@@ -250,6 +410,8 @@ describe('resources/skills/plugin-authoring-stub.md', () => {
     expect(doc).toContain('astera plugins guide\n')
     expect(doc).toContain('astera plugins guide --api')
     expect(prose(doc)).toMatch(/not found, this session was not started by Astera/)
+    // Final review minor: outside Astera, a folder with the SDK installed still has the reference
+    expect(doc).toContain('node_modules/@astera-app/plugin-sdk/dist/plugin-api.md')
   })
 })
 
@@ -257,9 +419,13 @@ describe('docs/plugin-authoring-agent.md', () => {
   it('says what parts 1 to 3 changed, and that inside Astera the skill is the source', () => {
     const text = prose(read(TEMPLATE))
     expect(text).not.toMatch(/no network/)
-    for (const word of ['window.astera.net', 'publish --registry', '](plugin-api.md)', 'astera-plugin-authoring', 'astera plugins guide'])
+    for (const word of ['window.astera.net', 'publish --registry', '](https://github.com/parsingk/Astera/blob/main/docs/plugin-api.md)', 'astera-plugin-authoring', 'astera plugins guide'])
       expect(text, word).toContain(word)
+    // Final review, declined item: it is copied into another repository as AGENTS.md, where a relative link lands nowhere
+    for (const [, l] of read(TEMPLATE).matchAll(/\]\(([^)\s]+)\)/g)) expect(l).toMatch(/^https:\/\//)
     expect(text).toMatch(/dev[^.]*asks[^.]*terminal/)
+    // Final review minor: publish is not refused in an agent session; installing and enabling are
+    expect(text).not.toMatch(/publish[^.]*refused/)
   })
 })
 

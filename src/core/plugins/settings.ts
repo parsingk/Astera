@@ -25,6 +25,8 @@ const DESCRIPTION_MAX = 500
 /** The types a setting can be, and the keywords a setting may use: docs/plugins.md lists both (pluginsDoc.test.ts). */
 export const SETTING_TYPES = ['string', 'number', 'integer', 'boolean'] as const
 export const SETTING_KEYWORDS = ['type', 'title', 'description', 'default', 'enum', 'secret'] as const
+/** The limits above that the SDK's manifest JSON Schema repeats, for the test that holds the two together. */
+export const SETTING_LIMITS = { title: TITLE_MAX, description: DESCRIPTION_MAX, enum: MAX_ENUM } as const
 const FIELD_KEYWORDS: ReadonlySet<string> = new Set(SETTING_KEYWORDS)
 const TOP_KEYWORDS = new Set(['type', 'properties', 'required'])
 const PREFIX = 'astera.settingsSchema'

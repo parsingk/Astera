@@ -11,7 +11,8 @@ description: Make or change an Astera plugin, with the guide and the SDK referen
 The full guide comes from the CLI, beside the executable, so it matches the Astera installed here.
 
 1. Read the guide first. This is also the tool check: if the command is not found, this session was not started by
-   Astera. Say so and stop.
+   Astera. Say so. A plugin folder with the SDK installed (0.3.1 or later) still has the reference, at
+   `node_modules/@astera-app/plugin-sdk/dist/plugin-api.md`: read that instead of guessing.
    ```
    astera plugins guide
    ```

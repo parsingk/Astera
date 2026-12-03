@@ -5,6 +5,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { NOUNS } from '../orchestration/cliArgs'
+import { GLOBAL_FLAGS, USAGE, type PublicCommand } from '../orchestration/cliUsage'
+import { NOTIFICATION_KINDS } from '../../../packages/plugin-sdk/src/index'
 import { PLUGIN_PERMISSIONS, PLUGIN_UI_PERMISSIONS } from './manifest'
 import { SDK_COMMANDS_CLOSED_TO_PLUGINS } from '../host/pluginGate'
 import { createNamespaces } from '../../../packages/client/src/namespaces'
@@ -99,12 +101,29 @@ export function interfaceMembers(file: string, name: string): string[] {
 
 const SDK_INDEX = 'packages/plugin-sdk/src/index.ts'
 const SDK_PANEL = 'packages/plugin-sdk/src/panel.ts'
-/** The verbs of a permission's name, which tell a permission from another dotted name in backticks. */
-const PERMISSION_VERBS = 'read|write|create|run|control|answer|subscribe|register|request'
+const SCHEMA = 'packages/plugin-sdk/manifest.schema.json'
+
+type JsonObject = Record<string, unknown>
+const isJsonObject = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The manifest's `astera` fields (`entry`, `network`, …) and their own fields as `network.origins`, from the SDK's schema:
+ *  the base properties, and those it holds for Plugin API 2 only. */
+function manifestFields(): { fields: string[]; dotted: string[] } {
+  const astera = (JSON.parse(read(SCHEMA)) as { properties: { astera: JsonObject } }).properties.astera
+  const levels = [astera.properties, isJsonObject(astera.then) ? astera.then.properties : undefined].filter(isJsonObject)
+  const fields = [...new Set(levels.flatMap((l) => Object.keys(l)))]
+  const dotted = levels.flatMap((l) =>
+    Object.entries(l).flatMap(([k, v]) => (isJsonObject(v) && isJsonObject(v.properties) ? Object.keys(v.properties).map((s) => `${k}.${s}`) : []))
+  )
+  return { fields, dotted }
+}
 
 /** Each name in `doc` that the SDK, the manifest or the CLI does not have: `ctx.…` beyond the plugin context and the
- *  client, `window.astera.…` beyond the panel bridge, a `define…` the SDK does not export, a permission the manifest does
- *  not know, and an `astera plugins <verb>` that is no command. Names in `allow` are skipped. */
+ *  client; `window.astera.…` beyond the panel bridge; a `define…` the SDK does not export; a backticked `area.word` that
+ *  reads as a permission or a panel method (its area is one of theirs, or its word a permission's verb) and is neither,
+ *  nor a dotted member of an SDK type, a manifest field or a notification kind; an `astera.<field>` the manifest does not
+ *  have; and an `astera plugins <verb>` that is no command, or given a flag that command does not take. Names in `allow`
+ *  are skipped. */
 export function inventedNames(doc: string, allow: ReadonlySet<string>): string[] {
   const context = interfaceMembers(SDK_INDEX, 'PluginContext')
   const client = interfaceMembers('packages/client/src/client.ts', 'AsteraClient')
@@ -116,10 +135,21 @@ export function inventedNames(doc: string, allow: ReadonlySet<string>): string[]
     panels: context.filter((m) => m.startsWith('panels.')).map((m) => m.slice('panels.'.length)),
     plugin: context.filter((m) => m.startsWith('plugin.')).map((m) => m.slice('plugin.'.length))
   }
-  const exports = new Set([...sdkExports(SDK_INDEX), ...sdkExports(SDK_PANEL)].map((e) => e.name))
+  const allExports = [...sdkExports(SDK_INDEX).map((e) => ({ ...e, file: SDK_INDEX })), ...sdkExports(SDK_PANEL).map((e) => ({ ...e, file: SDK_PANEL }))]
+  const exports = new Set(allExports.map((e) => e.name))
   const permissions: readonly string[] = [...PLUGIN_PERMISSIONS, ...PLUGIN_UI_PERMISSIONS]
   const panelMethods: readonly string[] = PANEL_METHODS
   const verbs: readonly string[] = NOUNS.plugins
+  const manifest = manifestFields()
+  /** Dotted names that are real without being a permission or a method: members of SDK types, manifest fields,
+   *  notification kinds. */
+  const known = new Set([
+    ...allExports.filter((e) => e.kind === 'interface').flatMap((e) => interfaceMembers(e.file, e.name).filter((m) => m.includes('.'))),
+    ...manifest.dotted,
+    ...NOTIFICATION_KINDS
+  ])
+  const areas = new Set([...permissions.map((p) => p.split('.')[0]), ...panelMethods.filter((m) => m.includes('.')).map((m) => m.split('.')[0])])
+  const permissionVerbs = new Set(permissions.map((p) => p.split('.')[1]))
   const out: string[] = []
   const flag = (name: string): void => {
     if (!allow.has(name) && !out.includes(name)) out.push(name)
@@ -144,11 +174,22 @@ export function inventedNames(doc: string, allow: ReadonlySet<string>): string[]
     if (!panelMethods.some((x) => x === p || x.startsWith(`${p}.`))) flag(`window.astera.${p}`)
   }
   for (const m of doc.matchAll(/\bdefine[A-Z]\w*/g)) if (!exports.has(m[0])) flag(m[0])
-  for (const m of doc.matchAll(new RegExp(`\`([a-z]+(?:-[a-z]+)*\\.(?:${PERMISSION_VERBS}))\``, 'g'))) {
-    const name = m[1]
-    if (!panelMethods.includes(name) && !sdkMethods.includes(name) && !permissions.includes(name)) flag(name)
+  for (const m of doc.matchAll(/`([a-z]+(?:-[a-z]+)*)\.([a-zA-Z]+)`/g)) {
+    const [, area, word] = m
+    const name = `${area}.${word}`
+    if (!areas.has(area) && !permissionVerbs.has(word)) continue
+    if (!permissions.includes(name) && !panelMethods.includes(name) && !sdkMethods.includes(name) && !known.has(name)) flag(name)
   }
-  for (const m of doc.matchAll(/\bastera plugins ([a-z][a-z-]*)/g)) if (!verbs.includes(m[1])) flag(`astera plugins ${m[1]}`)
+  for (const m of doc.matchAll(/(?<![\w.@/-])astera\.([A-Za-z]+)/g)) if (!manifest.fields.includes(m[1])) flag(`astera.${m[1]}`)
+  for (const m of doc.matchAll(/\bastera plugins ([a-z][a-z-]*)([^`\n]*)/g)) {
+    const [, verb, rest] = m
+    if (!verbs.includes(verb)) {
+      flag(`astera plugins ${verb}`)
+      continue
+    }
+    const takes = new Set([...(USAGE[`plugins-${verb}` as PublicCommand].flags ?? []).map((f) => f.name), ...GLOBAL_FLAGS])
+    for (const [, f] of rest.matchAll(/(?:^|\s)--([a-z][a-z-]*)/g)) if (!takes.has(f)) flag(`astera plugins ${verb} --${f}`)
+  }
   return out
 }
 

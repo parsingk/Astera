@@ -988,7 +988,11 @@ export function resolveGuidePath(a: {
     }
   if (a.guide === 'plugin-api') {
     const beside = path.join(dir, 'plugin-api.md')
-    return { ok: true, path: a.exists === undefined || a.exists(beside) ? beside : path.resolve(dir, '..', '..', 'docs', 'plugin-api.md') }
+    const inTree = path.resolve(dir, '..', '..', 'docs', 'plugin-api.md')
+    // docs/ only where it is (a development tree): a package missing its copy names that copy, the path it should hold
+    // (final review I2), never a docs/ path no package has
+    const useTree = a.exists !== undefined && !a.exists(beside) && a.exists(inTree)
+    return { ok: true, path: useTree ? inTree : beside }
   }
   const file =
     a.guide === 'browser'

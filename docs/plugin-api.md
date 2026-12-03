@@ -5,7 +5,9 @@ writing a plugin is [docs/plugins.md](plugins.md): this page is the reference be
 SDK declares; the SDK's own `.d.ts` files say the same.
 
 An Astera you have installed prints this page as it shipped with it: `astera plugins guide --api`. A plugin folder with
-the SDK installed has it as `node_modules/@astera-app/plugin-sdk/dist/plugin-api.md`.
+the SDK installed has it as `node_modules/@astera-app/plugin-sdk/dist/plugin-api.md` (from 0.3.1). Those copies do not
+carry the pages this one links, which are in the Astera repository's docs folder:
+https://github.com/parsingk/Astera/tree/main/docs.
 
 The package has two entry points:
 
@@ -359,12 +361,14 @@ in the panel within the last 5 seconds.
 | `window.astera.files.save(handle, text, { revision })` | `files.write` | yes | `{ revision }`; `revision` is the one last read or saved (`CONFLICT` otherwise) |
 | `window.astera.files.onOpen(listener)` | `files.read` | no | a function that stops listening; the listener gets each file the person opens in this panel |
 | `window.astera.storage.get(key)` | nothing | no | the value, `undefined` when there is none, `null` for a stored null |
-| `window.astera.storage.set(key, value)` | nothing | no | `null`; a JSON value, keys of at most 128 characters, at most 5 MiB a plugin |
+| `window.astera.storage.set(key, value)` | nothing | no | `null`; a JSON value (the call at most 64 KiB), keys of at most 128 characters, at most 5 MiB a plugin |
 | `window.astera.storage.delete(key)` | nothing | no | `null` |
 | `window.astera.storage.keys()` | nothing | no | the keys |
 | `window.astera.host.send(message)` | Host code | no | the plugin's `onPanelMessage` answer; JSON, at most 64 KiB |
 | `window.astera.host.onMessage(listener)` | Host code | no | a function that stops listening; the listener gets each `ctx.panels.post` message |
 
+A call's arguments travel as JSON, at most 64 KiB, or 10 MiB for `window.astera.net.request` and
+`window.astera.files.save`; a larger call is refused with `PAYLOAD_TOO_LARGE` before Astera reads it.
 `context()` names the project only when the plugin has `workspace.read`. A network request waits 30 seconds, or its
 `timeoutMs` up to 120,000; at most 6 run at once for a plugin; Astera follows at most 5 redirects, each to an origin the
 plugin holds. A plugin has one prompt or picker open at a time.
@@ -426,7 +430,7 @@ Every code a call can be refused with. The sentence after the code is for a pers
 | `NO_PROJECT` | the panel was opened with no project open, or its project is no longer open |
 | `OUTSIDE_PROJECT` | the file is not in the panel's project, or now points outside it |
 | `PAYLOAD_NOT_JSON` | the message cannot be sent as JSON |
-| `PAYLOAD_TOO_LARGE` | the message is larger than the method takes |
+| `PAYLOAD_TOO_LARGE` | the call's arguments, as JSON, pass 64 KiB (10 MiB for `net.request` and `files.save`) |
 | `PLUGIN_FAILED` | the plugin's `onPanelMessage` threw |
 | `PLUGIN_NOT_RUNNING` | the plugin's Host code is not running |
 | `PLUGIN_OFF` | the plugin is turned off |
@@ -441,7 +445,7 @@ Every code a call can be refused with. The sentence after the code is for a pers
 | `STORAGE_FULL` | the plugin's store would pass 5 MiB |
 | `TIMEOUT` | the request, or the plugin's answer, took too long |
 | `TLS` | the server's certificate was refused |
-| `TOO_LARGE` | the message or the file is larger than the method takes |
+| `TOO_LARGE` | a message to the plugin's Host code passes 64 KiB, or a file to read passes 5 MiB |
 | `TOO_MANY_CALLS` | more than 20 calls in a second |
 | `TOO_MANY_REQUESTS` | more than 6 network requests at once |
 | `UNKNOWN_METHOD` | no such method |
@@ -454,8 +458,8 @@ One of `PANEL_ERROR_CODES`.
 
 ### `PanelContext`
 
-What `context()` answers: `plugin` (its id), `panel` (the panel's id) and `project` (`{ root, name }`, only with
-`workspace.read` and a project open when the panel opened).
+What `context()` answers: `plugin` (its id), `panel` (the panel's id) and `project` (`project.root` and
+`project.name`, only with `workspace.read` and a project open when the panel opened).
 
 ### `PanelNetRequest`
 
@@ -491,7 +495,10 @@ What agents and authors often reach for, and what to use instead:
 - **Node in a page.** A page has no `require`, no `process` and no file system. Read and save the person's files with
   `window.astera.files`, keep data with `window.astera.storage`, and do the rest in Host code reached with
   `window.astera.host.send`.
-- **Writing outside the plugin's data.** A plugin's Host code is trusted code and could, but must not: keep secrets in
-  `ctx.secrets`, settings in `astera.settingsSchema`, and files under its own folder or a panel's storage.
+- **A data folder.** Astera gives a plugin none yet. Its installed copy, `ctx.plugin.dir`, is replaced on every install
+  and update (and on each change under `astera plugins dev`), so nothing written there lasts. Keep secrets in
+  `ctx.secrets`, settings in `astera.settingsSchema`, a panel's state in `window.astera.storage`, and anything else in a
+  folder of the plugin's own outside the installed copy. Host code is trusted code and could write anywhere the person
+  can: it must not write outside what it owns.
 - **A method the tables above do not list.** There is none: if you need one, say so rather than calling a name that is
   not here.
