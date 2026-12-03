@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, statusLabel, trustLabel } from './pluginsText'
+import { checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, rolledBackLine, statusLabel, trustLabel } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
+const ja = (key: MessageKey, params?: MessageParams): string => translate('ja', key, params)
+const es = (key: MessageKey, params?: MessageParams): string => translate('es', key, params)
 const lf = String.fromCharCode(10)
 
 const INSPECTION = {
@@ -44,6 +46,24 @@ describe('permissionLabel and statusLabel', () => {
 })
 
 // PE-D part 1 (source pinning): the dialog names where the installed copy came from when the install changes it
+// PE-D part 1: a new copy under its check, and the last rollback
+describe('checkingLabel and rolledBackLine', () => {
+  it('a checking plugin and a rolled back one read as such in each language', () => {
+    const rolledBack = { from: '1.1.0', to: '1.0.0', reason: 'activate threw: boom', at: 1 }
+    expect(checkingLabel({ checking: true }, en)).toBe('Checking')
+    expect(checkingLabel({}, en)).toBeNull()
+    expect(rolledBackLine({ rolledBack }, en)).toBe('Rolled back from 1.1.0 to 1.0.0: activate threw: boom')
+    expect(rolledBackLine({}, en)).toBeNull()
+    expect(rolledBackLine({ rolledBack: { from: 1 } }, en)).toBeNull()
+    for (const t of [ko, ja, es]) {
+      expect(checkingLabel({ checking: true }, t)).not.toBe(checkingLabel({ checking: true }, en))
+      const line = rolledBackLine({ rolledBack }, t) ?? ''
+      for (const part of ['1.1.0', '1.0.0', 'activate threw: boom']) expect(line).toContain(part)
+      expect(line).not.toBe(rolledBackLine({ rolledBack }, en))
+    }
+  })
+})
+
 describe('installPrompt and a source change', () => {
   const changed = (source: Record<string, unknown>) => ({ ...INSPECTION, installed: { version: '0.9.0', enabled: true, source, sourceChange: true, replaces: 'x' } })
 

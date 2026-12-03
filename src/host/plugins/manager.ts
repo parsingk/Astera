@@ -588,6 +588,9 @@ export function createPluginManager(d: {
       enabled: r.enabled,
       status,
       ...(reason !== null ? { reason } : {}),
+      // PE-D part 1: a new copy inside its check window, beside its status; a check waiting for its start says nothing
+      ...(r.activation !== undefined && (run?.status === 'starting' || run?.status === 'running') ? { checking: true } : {}),
+      ...(r.rolledBack !== undefined ? { rolledBack: r.rolledBack } : {}),
       ...(run?.pid !== undefined ? { pid: run.pid } : {}),
       trust: m?.trust ?? 'trusted',
       ...(revoked !== null ? { revoked } : {}),

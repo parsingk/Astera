@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
-import { failureLine, permissionLabel, reasonLine, statusLabel, trustLabel } from './pluginsText'
+import { checkingLabel, failureLine, permissionLabel, reasonLine, rolledBackLine, statusLabel, trustLabel } from './pluginsText'
 import { PluginAccessView } from './PluginAccess'
 
 /** How many recent records the Inspector asks for. */
@@ -43,13 +43,23 @@ export function PluginInspectorView({ data }: { data: InspectorData }): React.JS
     : []
   const checks = isObject(data.doctor) ? listOf(data.doctor.checks) : []
   const audit = isObject(data.audit) ? listOf(data.audit.entries) : listOf(data.audit)
+  const checking = checkingLabel(g, t)
+  const rolledBack = rolledBackLine(g, t)
   return (
     <div className="plugin-inspector">
       <dl className="plugin-inspector-facts">
         <dt>{t('settings.plugins.inspector.state')}</dt>
         <dd>
           {statusLabel(String(g.status ?? ''), t)}
+          {/* PE-D part 1: a new copy under its check, beside its state */}
+          {checking !== null && (
+            <>
+              {' '}
+              <span className="plugin-status is-checking">{checking}</span>
+            </>
+          )}
           {typeof g.reason === 'string' && <span className="plugin-inspector-dim"> · {reasonLine(g.reason, t)}</span>}
+          {rolledBack !== null && <div className="plugin-inspector-dim">{rolledBack}</div>}
         </dd>
         <dt>{t('settings.plugins.inspector.version')}</dt>
         <dd>{String(g.version ?? '')}</dd>

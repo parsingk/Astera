@@ -35,6 +35,17 @@ const AUDIT = [{ at: Date.UTC(2026, 10, 27, 9, 1, 0), plugin: 'hello-panel', eve
 const render = (over: Partial<{ get: unknown; doctor: unknown; audit: unknown; error: string }> = {}): string =>
   renderToStaticMarkup(React.createElement(PluginInspectorView, { data: { get: GET, doctor: DOCTOR, audit: AUDIT, ...over } }))
 
+// PE-D part 1: the state says a copy is under its check, and the last rollback
+describe('PluginInspectorView and the health check', () => {
+  it('shows checking beside the state, and the rollback line', () => {
+    const rolledBack = { from: '0.3.0', to: '0.2.0', reason: 'activate threw: boom', at: 1 }
+    expect(render({ get: { ...GET, checking: true } })).toContain(en('settings.plugins.status.checking'))
+    expect(render({ get: { ...GET, rolledBack } })).toContain(en('settings.plugins.rolledBack', { from: '0.3.0', to: '0.2.0', reason: 'activate threw: boom' }))
+    expect(render()).not.toContain(en('settings.plugins.status.checking'))
+    expect(render()).not.toContain('0.3.0')
+  })
+})
+
 // PE-B part 3: the Inspector says an install is plugins dev's, and from which folder
 describe('PluginInspectorView and plugins dev', () => {
   it('shows the in development badge and the folder for a dev install', () => {

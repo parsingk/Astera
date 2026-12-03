@@ -111,6 +111,18 @@ describe('docs/plugins.md', () => {
     expect(life).toContain('inside `deactivate`')
   })
 
+  // PE-D part 1: the check after an install, the previous copy and the rollback, with the window activation.ts uses
+  it('says how an update is checked and rolled back, with the window the runtime uses', () => {
+    const life = prose(section(guide, '## Lifecycle'))
+    expect(life).toContain(`once it has run for ${PLUGIN_TIMINGS.stableMs / 1000} seconds with no crash`)
+    expect(life).toContain('`<profile>/plugins/installed/.previous-<folder>`')
+    expect(life).toMatch(/one the catalog revoked, is not restored/)
+    expect(life).toContain('`astera plugins dev` made keeps no previous copy and never rolls back')
+    expect(life).toContain('settings, secrets and stored data stay as they are')
+    expect(life).toMatch(/one change to a plugin runs at a time/i)
+    expect(prose(section(guide, '## Packaging'))).toMatch(/where the installed copy came from/)
+  })
+
   it('says which values its log hides and which it cannot', () => {
     expect(prose(section(guide, '## Logs'))).toContain(`a value shorter than ${REDACT_MIN} characters is not hidden`)
     // 5e: the budget a second, in the runtime's own numbers, what it covers, and that Astera's own lines are never dropped

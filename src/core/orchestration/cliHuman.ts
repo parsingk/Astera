@@ -142,6 +142,15 @@ function fields(o: Record<string, unknown>): string {
   )
 }
 
+/** A plugin's copy under its health check and its last automatic rollback, as the app shows them (PE-D part 1). */
+function checkLines(p: Record<string, unknown>): string[] {
+  const back = (p.rolledBack ?? null) as { from?: unknown; to?: unknown; reason?: unknown } | null
+  return [
+    ...(p.checking === true ? ['checking that it starts'] : []),
+    ...(back !== null && typeof back.from === 'string' && typeof back.to === 'string' ? [`rolled back from ${back.from} to ${back.to}: ${str(back.reason)}`] : [])
+  ]
+}
+
 const indent = (text: string): string =>
   text
     .split('\n')
@@ -740,7 +749,12 @@ export function humanFor(
           ]
           // Phase 4: a catalog install, and a version the catalog revoked, before why it does not run
           const source = p.source as { kind?: unknown } | undefined
-          const marks = [...(source?.kind === 'catalog' ? ['from the catalog'] : []), ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : []), ...(p.dev === true ? ['in development'] : [])]
+          const marks = [
+            ...(source?.kind === 'catalog' ? ['from the catalog'] : []),
+            ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : []),
+            ...(p.dev === true ? ['in development'] : []),
+            ...checkLines(p)
+          ]
           // Why it does not run, as docs/cli.md promises the list says.
           return typeof p.reason === 'string' ? [...row, ...marks, p.reason] : [...row, ...marks]
         })
@@ -945,19 +959,25 @@ export function humanFor(
       const p = data.progress !== null && typeof data.progress === 'object' ? (data.progress as { done?: unknown; total?: unknown }) : {}
       return `run ${str(data.runId)} ${str(data.state)}, ${str(p.done)}/${str(p.total)} tasks done`
     }
+    case 'plugins-get':
+    case 'plugins-install':
+    case 'plugins-catalog-install': {
+      // PE-D part 1: a copy under its check and the last rollback, above the fields; the install's own word for the
+      // check is that line, so it is not a field too
+      const { checking: _c, rolledBack: _r, activation, ...rest } = data
+      const waiting = activation === 'checking' && data.checking !== true ? ['checked once it starts'] : []
+      return [...checkLines(data), ...waiting, fields(rest)].join('\n')
+    }
     // 잘 끝난 때만 여기까지 온다 — 나머지 끝은 종료 코드와 한 줄로 나간다(run.ts).
     case 'jobs-wait':
     case 'runs-wait':
     case 'projects-get':
-    case 'plugins-get':
     case 'agent-profiles-show':
     case 'agent-profiles-create':
     case 'agent-profiles-update':
     case 'agent-profiles-archive':
     case 'agent-profiles-restore':
     case 'agent-profiles-delete':
-    case 'plugins-install':
-    case 'plugins-catalog-install':
     case 'plugins-enable':
     case 'plugins-disable':
     case 'plugins-remove':

@@ -555,6 +555,8 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.trust.restrictedUi': 'Restricted UI',
   'settings.plugins.trust.declarative': 'Themes only',
   'settings.plugins.status.ready': 'Ready',
+  'settings.plugins.status.checking': 'Checking',
+  'settings.plugins.rolledBack': 'Rolled back from {from} to {to}: {reason}',
   'settings.plugins.perm.commands.register': 'Add commands',
   'settings.plugins.perm.panels.register': 'Add panels',
   'settings.plugins.perm.workspace.read': 'Read the open project',

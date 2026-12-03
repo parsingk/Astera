@@ -194,6 +194,23 @@ the third crash without 30 seconds of steady running marks it `failed`, and it s
 refused) can end its own process with a failure to hand itself to this policy, as the example in
 [TypeScript, and bundling](#typescript-and-bundling) does.
 
+**Update.** Every install of a plugin with a host entry is checked: the new copy passes once it has run for 30 seconds
+with no crash, the same steady window the crash policy counts. The install does not wait for it. Until then
+`astera plugins list`, `astera plugins get` and Settings › Plugins say it is being checked. An update that fails its
+check (it crashes until it is `failed`, or this Astera cannot run it) is rolled back by itself: the last copy that
+passed, kept at `<profile>/plugins/installed/.previous-<folder>`, is put back with the version, source and permissions
+it had and is checked again, and the list says what it rolled back from and to, and why, until the plugin is next
+installed. The plugin's settings, secrets and stored data stay as they are. A previous version this Astera no longer
+runs, or one the catalog revoked, is not restored: the update stays `failed`. A first install that fails has nothing
+to go back to, a copy `astera plugins dev` made keeps no previous copy and never rolls back, and a restored copy that
+fails too stays `failed`. A disabled plugin, Safe Mode or a missing setting holds the check until the plugin starts, and
+a Host that stops during a check runs it again when it starts. The audit log records each verdict (`activated`,
+`activation-failed`, `rolled-back`).
+
+Only one change to a plugin runs at a time: an install or update of a plugin while another is running or waiting is
+refused, naming that change's operation id, which the install's answer carries. Enabling, configuring and removing it
+wait their turn. Changes to different plugins do not wait for each other.
+
 ## Event plugins
 
 A plugin that names the `event` capability is handed each of Astera's events ([the list](sdk.md#events)) in its
@@ -667,6 +684,11 @@ it is installed is never built: ship its prebuilt binaries for each platform in 
 `astera plugins doctor` warns about each `.node` file it finds.
 
 ## Packaging
+
+A plugin installs from a folder, from npm, from a package file or from the catalog, and Astera keeps where each
+installed copy came from. Updating it from the same place (the same folder, npm again, the same catalog and publisher)
+needs nothing new. Updating it from another place says where the installed copy came from and installs only once
+that is approved: without `--yes` the install shows it, and `--yes` approves what it showed.
 
 ### From a folder
 

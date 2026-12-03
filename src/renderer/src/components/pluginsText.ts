@@ -88,6 +88,16 @@ export function sourceLabel(source: Record<string, unknown>, t: T): string {
   }
 }
 
+/** The badge of a new copy inside its health check window (PE-D part 1), else null. */
+export const checkingLabel = (plugin: Record<string, unknown>, t: T): string | null => (plugin.checking === true ? t('settings.plugins.status.checking') : null)
+
+/** The line a plugin's last automatic rollback reads as, until its next install (PE-D part 1), else null. */
+export function rolledBackLine(plugin: Record<string, unknown>, t: T): string | null {
+  const back = (plugin.rolledBack ?? null) as { from?: unknown; to?: unknown; reason?: unknown } | null
+  if (back === null || typeof back.from !== 'string' || typeof back.to !== 'string') return null
+  return t('settings.plugins.rolledBack', { from: back.from, to: back.to, reason: str(back.reason) })
+}
+
 /** The installed source an inspect showed as changed, for the install to carry back (`expect.replaces`). */
 export const replacesOf = (inspection: Record<string, unknown>): { replaces?: string } => {
   const installed = inspection.installed as { replaces?: unknown } | undefined

@@ -545,6 +545,8 @@ export const ja: Catalog = {
   'settings.plugins.trust.restrictedUi': '制限付き UI',
   'settings.plugins.trust.declarative': 'テーマのみ',
   'settings.plugins.status.ready': '準備完了',
+  'settings.plugins.status.checking': 'チェック中',
+  'settings.plugins.rolledBack': '{from} から {to} に戻しました: {reason}',
   'settings.plugins.perm.commands.register': 'コマンドの追加',
   'settings.plugins.perm.panels.register': 'パネルの追加',
   'settings.plugins.perm.workspace.read': '開いているプロジェクトの読み取り',

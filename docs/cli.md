@@ -696,7 +696,22 @@ Without --yes or --grant, `install` installs nothing and exits 2, printing what 
 what it would replace. `--grant ""` grants no permission at all.
 
 The folder is copied into the profile (`<profile>/plugins/installed`), so later edits to it do nothing until you
-install it again. Installing the same plugin again replaces the copy and asks for your approval again. A link inside
+install it again. Installing the same plugin again replaces the copy and asks for your approval again. Installing it
+from another place than the installed copy's (another folder, npm, a package file, another catalog or publisher)
+also says where the installed copy came from, and `--yes` approves that with the rest; an install whose approval does
+not name it is refused with exit 6.
+
+Each install of a plugin with a host entry is checked: the new copy passes once it has run for 30 seconds with no
+crash. The install answers at once, with its `operationId` and `activation: "checking"`, and until the check ends
+`plugins list` and `plugins get` say `checking that it starts` (`checked once it starts` while a disabled plugin, Safe
+Mode or a missing setting holds the start). An update that fails its check puts the last copy that passed back by
+itself, with its version, source and permissions and none of its settings or secrets touched, and `plugins list` says
+`rolled back from <version> to <version>: <reason>` until the plugin is next installed. A previous version this Astera
+no longer runs, or one the catalog revoked, is not restored, and an install `plugins dev` made never rolls back. One
+change to a plugin runs at a time: an install of a plugin while another is running or waiting is refused with exit 6,
+naming that change's operation id.
+
+A link inside
 the folder that leads outside it stops the install; bundle the plugin or replace the link with a copy. A copy holds
 plain files and folders, so dependencies installed with pnpm's isolated layout (`node_modules/.pnpm`) or npm's linked
 strategy (`node_modules/.store`) cannot work from it and stop the install too: bundle the plugin, or install its

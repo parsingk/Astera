@@ -1437,6 +1437,34 @@ describe('plugins list and the catalog', () => {
     expect(a).toMatch(/in development$/)
     expect(b).not.toContain('development')
   })
+
+  // PE-D part 1: a new copy under its check, and the last rollback, as the app shows them
+  it('plugins get and list say checking and the rollback', () => {
+    const rolledBack = { from: '1.1.0', to: '1.0.0', reason: 'activate threw: boom', at: 1 }
+    const plain = { id: 'a', version: '1.1.0', status: 'running', enabled: true }
+    expect(humanFor('plugins-get', { ...plain, checking: true })).toBe(`checking that it starts\n${humanFor('projects-get', plain)}`)
+    expect(humanFor('plugins-get', { ...plain, version: '1.0.0', rolledBack })).toBe(
+      `rolled back from 1.1.0 to 1.0.0: activate threw: boom\n${humanFor('projects-get', { ...plain, version: '1.0.0' })}`
+    )
+    // The install's answer says the check began, once, and keeps its operation id among the fields
+    const installed = humanFor('plugins-install', { ...plain, checking: true, operationId: 'op-1', activation: 'checking' }) as string
+    expect(installed).toBe(`checking that it starts\n${humanFor('projects-get', { ...plain, operationId: 'op-1' })}`)
+    // An update to a disabled plugin is checked once it starts
+    expect(humanFor('plugins-catalog-install', { ...plain, status: 'disabled', enabled: false, activation: 'checking' })).toBe(
+      `checked once it starts\n${humanFor('projects-get', { ...plain, status: 'disabled', enabled: false })}`
+    )
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { id: 'a', version: '1.1.0', status: 'running', trust: 'trusted', permissions: [], checking: true, source: { kind: 'folder', path: '/a' } },
+        { id: 'b', version: '1.0.0', status: 'running', trust: 'trusted', permissions: [], rolledBack, source: { kind: 'folder', path: '/b' } },
+        { id: 'c', version: '1.0.0', status: 'running', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/c' } }
+      ]
+    }) as string
+    const [a, b, c] = out.split('\n')
+    expect(a).toMatch(/checking that it starts$/)
+    expect(b).toMatch(/rolled back from 1\.1\.0 to 1\.0\.0: activate threw: boom$/)
+    expect(c).not.toMatch(/checking|rolled back/)
+  })
 })
 
 // PE-B part 1: astera plugins grants

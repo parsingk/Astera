@@ -2321,6 +2321,34 @@ describe('rolling back', () => {
     await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect(audits.find((a) => a.event === 'rolled-back')?.detail).toContain('this Astera does not run it')
   })
+
+  // What a person sees (design "What a person sees"): checking during the window, the rollback until the next install
+  it('the list shows checking while a new copy is checked, and the rollback after one', async () => {
+    const { m } = setup()
+    const row = async (): Promise<Record<string, unknown> | undefined> => (body(await m.list()) as { plugins: Record<string, unknown>[] }).plugins.find((p) => p.id === ID)
+    await updated(m)
+    expect(await row()).toMatchObject({ version: '1.1.0', status: 'running', checking: true })
+    expect((await row())?.rolledBack).toBeUndefined()
+    m.runtimeChanged(ID, 'failed', 'activate threw: boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect(await row()).toMatchObject({ version: '1.0.0', checking: true, rolledBack: { from: '1.1.0', to: '1.0.0', reason: expect.stringContaining('activate threw: boom') } })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await row())?.checking).toBeUndefined()
+    expect((await row())?.rolledBack).toMatchObject({ from: '1.1.0', to: '1.0.0' })
+    await m.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'] })
+    expect((await row())?.rolledBack).toBeUndefined()
+  })
+
+  it('a check that waits for its start does not say checking', async () => {
+    const { m } = setup()
+    await updated(m)
+    await m.setEnabled(ID, false)
+    expect((await recordOf())?.activation).toBeDefined()
+    const row = (body(await m.list()) as { plugins: Record<string, unknown>[] }).plugins.find((p) => p.id === ID)
+    expect(row).toMatchObject({ status: 'disabled' })
+    expect(row?.checking).toBeUndefined()
+  })
 })
 
 // PE-D part 1 (design "Source pinning"): an install from another source than the installed copy's says so, and installs

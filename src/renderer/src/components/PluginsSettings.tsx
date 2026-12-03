@@ -8,7 +8,7 @@ import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
 import { PluginCatalog } from './PluginCatalog'
-import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, replacesOf, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, replacesOf, rolledBackLine, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
 import { useFocusBack } from '../lib/focusBack'
 import { restoreTarget } from '../lib/dialogFocus'
@@ -412,6 +412,8 @@ export function PluginCard({
   const dev = plugin.dev === true
   const source = (typeof plugin.source === 'object' && plugin.source !== null ? plugin.source : {}) as { kind?: unknown; path?: unknown }
   const devFolder = source.kind === 'folder' ? str(source.path) : ''
+  const checking = checkingLabel(plugin, t)
+  const rolledBack = rolledBackLine(plugin, t)
   return (
     <>
       <div className="plugin-head">
@@ -420,6 +422,8 @@ export function PluginCard({
         {/* PE-B part 3: an install astera plugins dev made, beside its trust level */}
         {dev && <span className="plugin-trust plugin-dev">{t('settings.plugins.dev')}</span>}
         <span className={`plugin-status is-${status}`}>{statusLabel(status, t)}</span>
+        {/* PE-D part 1: a new copy under its check, beside its status */}
+        {checking !== null && <span className="plugin-status is-checking">{checking}</span>}
       </div>
       <span className="settings-hint">
         {id} · {t('settings.plugins.version', { version: str(plugin.version) })}
@@ -429,6 +433,7 @@ export function PluginCard({
       {/* Phase 4: where it came from, and a version the catalog revoked */}
       {(plugin.source as { kind?: unknown } | undefined)?.kind === 'catalog' && <span className="settings-hint">{t('settings.plugins.fromCatalog')}</span>}
       {typeof plugin.revoked === 'string' && <span className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: plugin.revoked })}</span>}
+      {rolledBack !== null && <span className="settings-hint is-warning">{rolledBack}</span>}
       {reason !== '' && <span className={`settings-hint${status === 'failed' || status === 'incompatible' ? ' is-warning' : ''}`}>{reasonLine(reason, t)}</span>}
       {capabilities.length > 0 && (
         <div className="plugin-facts">

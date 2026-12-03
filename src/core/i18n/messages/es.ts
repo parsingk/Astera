@@ -549,6 +549,8 @@ export const es: Catalog = {
   'settings.plugins.trust.restrictedUi': 'UI restringida',
   'settings.plugins.trust.declarative': 'Solo temas',
   'settings.plugins.status.ready': 'Listo',
+  'settings.plugins.status.checking': 'Comprobando',
+  'settings.plugins.rolledBack': 'Revertido de {from} a {to}: {reason}',
   'settings.plugins.perm.commands.register': 'Añadir comandos',
   'settings.plugins.perm.panels.register': 'Añadir paneles',
   'settings.plugins.perm.workspace.read': 'Leer el proyecto abierto',

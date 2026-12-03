@@ -1354,7 +1354,7 @@ input.settings-reviewer-line { color: var(--text); }
 .plugin-name { font-size: 14px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .plugin-status { flex-shrink: 0; font-size: 11px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--elevated); color: var(--text-dim); }
 .plugin-status.is-running { color: var(--ok); background: var(--ok-bg); }
-.plugin-status.is-starting { color: var(--info); background: var(--info-bg); }
+.plugin-status.is-starting, .plugin-status.is-checking { color: var(--info); background: var(--info-bg); }
 .plugin-status.is-failed, .plugin-status.is-incompatible { color: var(--danger); background: var(--danger-bg); }
 .plugin-status.is-ready { color: var(--ok); background: var(--ok-bg); }
 /* The plugin's trust level (ADR-008): trusted code runs with the person's rights, restricted UI only shows pages */
