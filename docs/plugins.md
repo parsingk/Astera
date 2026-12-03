@@ -1078,7 +1078,7 @@ A plugin names the Plugin API it is written for (`apiVersion`, 1 or 2) and, for 
 (`engines.astera`). Astera keeps running every Plugin API it has shipped: an API 1 plugin runs unchanged. A change that
 would break a plugin comes as a new Plugin API, with the old one kept and its removal announced in the release notes
 at least one minor release ahead. The SDK packages follow semantic versioning on their own, apart from the app's
-version.
+version. [The migration guide](plugin-migration.md) says what each step asks of an existing plugin.
 
 ## Not yet
 

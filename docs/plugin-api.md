@@ -21,7 +21,7 @@ The package has two entry points:
 | 0.3 | newer than 1.5.6 (the release with the panel broker) | 1 and 2 |
 
 A plugin can name the oldest Astera it runs on with `astera.minAsteraVersion`, and with Plugin API 2 a range with
-`engines.astera`.
+`engines.astera`. [The migration guide](plugin-migration.md) says what changed at each step.
 
 ## @astera-app/plugin-sdk
 

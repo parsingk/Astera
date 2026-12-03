@@ -12,6 +12,7 @@ import {
   interfaceMembers,
   inventedNames,
   noDashes,
+  prose,
   read,
   ROOT,
   sdkExports,
@@ -19,15 +20,17 @@ import {
   section
 } from './docsTestkit'
 import { PLUGIN_COMMAND_PERMISSIONS, SDK_COMMANDS_CLOSED_TO_PLUGINS } from '../host/pluginGate'
+import { PLUGIN_UI_PERMISSIONS } from './manifest'
 import { PANEL_ERROR_CODES, PANEL_METHODS } from '../../../packages/plugin-sdk/src/panel'
 import { typecheckBlocks } from '../../../packages/client/test/typecheck'
 
 const INDEX = 'packages/plugin-sdk/src/index.ts'
 const PANEL = 'packages/plugin-sdk/src/panel.ts'
 const API = 'docs/plugin-api.md'
+const MIGRATION = 'docs/plugin-migration.md'
 
 /** Every page held to the SDK, the manifest and the CLI. */
-const CHECKED: readonly string[] = [API]
+const CHECKED: readonly string[] = [API, MIGRATION]
 /** Names a checked page cites that do not exist on purpose: old names on the migration page, and what the SDK does not
  *  offer. Each must appear in a checked page and must not be a real name. */
 const ALLOW: ReadonlySet<string> = new Set<string>([
@@ -162,6 +165,50 @@ describe('docs/plugin-api.md', () => {
     expect(published(API)).toBe(true)
     expect(read('docs/plugins.md')).toContain('](plugin-api.md)')
     expect(read('packages/plugin-sdk/README.md')).toContain('docs/plugin-api.md')
+  })
+})
+
+describe('docs/plugin-migration.md', () => {
+  let doc = ''
+  beforeAll(() => {
+    doc = read(MIGRATION)
+  })
+
+  it('covers each step, with the Astera each SDK step needs', () => {
+    for (const h of ['## Plugin API 1 to 2', '## SDK 0.1 to 0.2', '## SDK 0.2 to 0.3', '## SDK 0.3.0 to 0.3.1', '## The plugin tools', '## Checklist'])
+      expect(doc, h).toContain(`\n${h}\n`)
+    const log = read('packages/plugin-sdk/CHANGELOG.md')
+    for (const [step, entry] of [
+      ['## SDK 0.1 to 0.2', '## 0.2.0'],
+      ['## SDK 0.2 to 0.3', '## 0.3.0']
+    ]) {
+      const needs = /Astera (?:newer than )?(\d+\.\d+\.\d+)/.exec(section(log, entry))?.[1]
+      expect(section(doc, step), step).toContain(needs!)
+    }
+    expect(section(doc, '## SDK 0.3.0 to 0.3.1')).toMatch(/no API change/i)
+  })
+
+  it('says what Plugin API 2 adds and what an API 1 plugin keeps', () => {
+    const api = prose(section(doc, '## Plugin API 1 to 2'))
+    for (const word of ['`ui`', '`contributes`', 'restricted UI', 'themes only', 'unchanged', ...PLUGIN_UI_PERMISSIONS.map((p) => `\`${p}\``)])
+      expect(api, word).toContain(word)
+  })
+
+  it('names the change a completion check needs for revision', () => {
+    const step = prose(section(doc, '## SDK 0.2 to 0.3'))
+    for (const word of ['`revision`', '`astera.minAsteraVersion`', '`pending`', '`unknown`']) expect(step, word).toContain(word)
+  })
+
+  it('names what the plugin tools changed for a folder', () => {
+    const tools = prose(section(doc, '## The plugin tools'))
+    for (const word of ['--license', 'LOCKFILE_MISSING', '--fixtures', '`crash`', '`stale`', '--registry', 'settings and secrets', 'astera plugins dev'])
+      expect(tools, word).toContain(word)
+  })
+
+  it('is published and linked from the guide and the reference', () => {
+    expect(published(MIGRATION)).toBe(true)
+    expect(read('docs/plugins.md')).toContain('](plugin-migration.md)')
+    expect(read(API)).toContain('](plugin-migration.md)')
   })
 })
 
