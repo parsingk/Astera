@@ -392,7 +392,9 @@ describe('memory and crashes end only the child', () => {
       let fail: ((e: Error) => void) | undefined
       const before = made.children.length
       const p = run("await slow(); log('never')", { slow: () => new Promise((_, reject) => (fail = reject)) })
-      await vi.waitFor(() => expect(fail).toBeTypeOf('function'))
+      // The same wait as the others here: the child starting takes past waitFor's 1 s default on a busy runner (macOS CI,
+      // 2026-12-03), and a test that gave up there left its child for afterAll to find
+      await vi.waitFor(() => expect(fail).toBeTypeOf('function'), { timeout: 15_000, interval: 20 })
       made.children[before].kill('SIGKILL')
       const r = await p
       expect(r).toEqual({ log: [], error: { at: 'crashed', message: expect.stringMatching(/^the script's process ended unexpectedly/) } })
