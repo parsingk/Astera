@@ -75,7 +75,8 @@ describe('skills list', () => {
         { name: 'astera-task', enabled: false, installed: 'missing' },
         { name: 'astera-browser', enabled: false, installed: 'missing' },
         { name: 'astera-handoff', enabled: false, installed: 'missing' },
-        { name: 'astera-app', enabled: false, installed: 'missing' }
+        { name: 'astera-app', enabled: false, installed: 'missing' },
+        { name: 'astera-plugin-authoring', enabled: true, installed: 'missing' }
       ])
   })
 
@@ -104,7 +105,11 @@ describe('skills list', () => {
 describe('skills install', () => {
   it('installs only what the settings enable and names the rest with their setting', async () => {
     const body = await ok('skills-install')
-    for (const a of accountsOf(body)) expect(a.skills).toEqual([{ name: 'astera-orchestration', result: 'written' }])
+    for (const a of accountsOf(body))
+      expect(a.skills).toEqual([
+        { name: 'astera-orchestration', result: 'written' },
+        { name: 'astera-plugin-authoring', result: 'written' }
+      ])
     expect(body.notEnabled).toEqual([
       { name: 'astera-task', setting: 'Settings → How It Works → Work unit tracking' },
       { name: 'astera-browser', setting: 'Settings → Agents → Agent browser' },
@@ -122,7 +127,11 @@ describe('skills install', () => {
   it('a second run is all unchanged', async () => {
     await ok('skills-install')
     const body = await ok('skills-install')
-    for (const a of accountsOf(body)) expect(a.skills).toEqual([{ name: 'astera-orchestration', result: 'unchanged' }])
+    for (const a of accountsOf(body))
+      expect(a.skills).toEqual([
+        { name: 'astera-orchestration', result: 'unchanged' },
+        { name: 'astera-plugin-authoring', result: 'unchanged' }
+      ])
   })
 
   it('leaves a foreign SKILL.md alone', async () => {
@@ -145,7 +154,8 @@ describe('skills install', () => {
     for (const a of accountsOf(body))
       expect(a.skills).toEqual([
         { name: 'astera-orchestration', result: 'unchanged' },
-        { name: 'astera-browser', result: 'written' }
+        { name: 'astera-browser', result: 'written' },
+        { name: 'astera-plugin-authoring', result: 'unchanged' }
       ])
     expect((body.notEnabled as { name: string }[]).map((n) => n.name)).toEqual([
       'astera-task',
@@ -170,7 +180,11 @@ describe('skills install', () => {
   it('reads a profile with no settings file with the app defaults', async () => {
     await fs.rm(path.join(profileDir, 'app-settings.json'))
     const body = await ok('skills-install')
-    for (const a of accountsOf(body)) expect(a.skills).toEqual([{ name: 'astera-orchestration', result: 'written' }])
+    for (const a of accountsOf(body))
+      expect(a.skills).toEqual([
+        { name: 'astera-orchestration', result: 'written' },
+        { name: 'astera-plugin-authoring', result: 'written' }
+      ])
     expect(await fs.readdir(profileDir)).toEqual(['accounts.json'])
   })
 })
@@ -270,9 +284,11 @@ describe('installFailureOf', () => {
     const body = await ok('skills-install')
     expect(skillOf(body, 'acc_x', 'astera-orchestration')).toEqual({ name: 'astera-orchestration', result: 'failed' })
     expect(skillOf(body, 'acc_c', 'astera-orchestration')).toMatchObject({ result: 'written' })
+    // Both always-on skills fail in that account
+    expect(skillOf(body, 'acc_x', 'astera-plugin-authoring')).toEqual({ name: 'astera-plugin-authoring', result: 'failed' })
     expect(installFailureOf(body)).toEqual({
       code: 'FAILED',
-      message: '1 skill install failed; the reasons are on stderr',
+      message: '2 skill installs failed; the reasons are on stderr',
       details: body
     })
   })

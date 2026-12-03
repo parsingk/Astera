@@ -111,7 +111,7 @@ export interface SkillStub {
   stubPath: string
   /** Whether the current settings install it. */
   enabled: boolean
-  /** Where in the app the setting that turns it on lives, or null for the one that is always on. */
+  /** Where in the app the setting that turns it on lives, or null for the ones that are always on. */
   setting: string | null
 }
 
@@ -121,8 +121,8 @@ export interface SkillStub {
  * ones, and `astera skills` reports and installs from the same list, so the two cannot disagree
  * about which skills exist or what gates them.
  *
- * The orchestration stub is unconditional — orchestration is something Astera has rather than
- * something a person switches on. The other three follow their own settings, and a setting that is
+ * The orchestration and plugin authoring stubs are unconditional — each is something Astera has rather
+ * than something a person switches on. The others follow their own settings, and a setting that is
  * off is the person's consent withheld (the browser skill drives a browser on their behalf), so
  * nothing installs a gated stub while its setting is off.
  */
@@ -153,7 +153,10 @@ export function skillStubs(skillsPath: string, s: SkillSettings): SkillStub[] {
       stubPath: at('app-stub.md'),
       enabled: s.agentAppEnabled,
       setting: 'Settings → Agents → Agent app workspace'
-    }
+    },
+    // PE-B part 4: unconditional, as orchestration is: writing a plugin is something Astera has, and the stub only sends
+    // an agent to `astera plugins guide`
+    { skillName: 'astera-plugin-authoring', stubPath: at('plugin-authoring-stub.md'), enabled: true, setting: null }
   ]
 }
 

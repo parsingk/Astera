@@ -1264,8 +1264,8 @@ one that is logged in, the one `jobs create --coordinator-provider` picks. `--ag
 `--agent codex` narrows it to one vendor.
 
 **`skills` manages the agent skills Astera installs into each account**: the files that tell an agent
-session about `astera`, and about the features switched on in the app. There are five.
-`astera-orchestration` is always on. `astera-task`, `astera-browser`, `astera-handoff` and `astera-app`
+session about `astera`, and about the features switched on in the app. There are six.
+`astera-orchestration` and `astera-plugin-authoring` are always on. `astera-task`, `astera-browser`, `astera-handoff` and `astera-app`
 follow **Work unit tracking**, **Agent browser**, the **Smart Resume** resume strategy and **Agent app
 workspace** in Settings. The app installs them itself at launch and when a setting is turned on; these
 two commands are for checking, and for the times it has not yet done so. `--account <accountId>`

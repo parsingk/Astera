@@ -29,9 +29,10 @@ const PANEL = 'packages/plugin-sdk/src/panel.ts'
 const API = 'docs/plugin-api.md'
 const MIGRATION = 'docs/plugin-migration.md'
 const GUIDE = 'resources/skills/plugin-authoring-guide.md'
+const STUB = 'resources/skills/plugin-authoring-stub.md'
 
 /** Every page held to the SDK, the manifest and the CLI. */
-const CHECKED: readonly string[] = [API, MIGRATION, GUIDE]
+const CHECKED: readonly string[] = [API, MIGRATION, GUIDE, STUB]
 /** Names a checked page cites that do not exist on purpose: old names on the migration page, and what the SDK does not
  *  offer. Each must appear in a checked page and must not be a real name. */
 const ALLOW: ReadonlySet<string> = new Set<string>([
@@ -236,6 +237,18 @@ describe('resources/skills/plugin-authoring-guide.md', () => {
     const lines = ['sh', 'text', 'bash', ''].flatMap((lang) => fenced(doc, lang)).join('\n').split('\n')
     for (const line of lines)
       for (const verb of REFUSED_TO_AGENTS) expect(line.trim().startsWith(`astera plugins ${verb} `) || line.trim() === `astera plugins ${verb}`, line).toBe(false)
+  })
+})
+
+describe('resources/skills/plugin-authoring-stub.md', () => {
+  it('sends an agent to the guide and the reference, and says when Astera did not start the session', () => {
+    const doc = read(STUB)
+    const description = /^description: (.+)$/m.exec(doc)?.[1] ?? ''
+    expect(description).toMatch(/Astera plugin/)
+    expect(description).toContain('package.json')
+    expect(doc).toContain('astera plugins guide\n')
+    expect(doc).toContain('astera plugins guide --api')
+    expect(prose(doc)).toMatch(/not found, this session was not started by Astera/)
   })
 })
 
