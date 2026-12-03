@@ -703,8 +703,9 @@ not name it is refused with exit 6.
 
 Each install of a plugin with a host entry is checked: the new copy passes once it has run for 30 seconds with no
 crash. The install answers at once, with its `operationId` and `activation: "checking"`, and until the check ends
-`plugins list` and `plugins get` say `checking that it starts` (`checked once it starts` while a disabled plugin, Safe
-Mode or a missing setting holds the start). An update that fails its check puts the last copy that passed back by
+`plugins list` and `plugins get` say `checking that it starts`; while a disabled plugin, Safe Mode or a missing setting
+holds the start, they say nothing of it, and the install’s answer says `checked once it starts`. An update that fails
+its check puts the last copy that passed back by
 itself, with its version, source and permissions and none of its settings or secrets touched, and `plugins list` says
 `rolled back from <version> to <version>: <reason>` until the plugin is next installed. A previous version this Astera
 no longer runs, or one the catalog revoked, is not restored, and an install `plugins dev` made never rolls back. One

@@ -38,12 +38,17 @@ export interface PluginRecord {
   dev?: true
   /** PE-D part 1: this copy is under its health check, from the moment it is in place until the check ends. A Host that
    *  starts and finds it checks it again. */
-  activation?: { state: 'checking'; since: number; operationId: string }
+  /** `recheck`: the copy passed a check before (a restored previous version), so it counts as verified while it is checked
+   *  again (final review). */
+  activation?: { state: 'checking'; since: number; operationId: string; recheck?: true }
   /** PE-D part 1: what `installed/.previous-<folder>` holds, the last verified copy, so a rollback restores the record as
    *  it was for that copy. */
   previous?: { version: string; source: PluginRecord['source']; granted: PluginRecord['granted']; origins?: OriginGrant[]; installedAt: number }
   /** PE-D part 1: the last automatic rollback, shown until the next install of the id. */
   rolledBack?: { from: string; to: string; reason: string; at: number }
+  /** PE-D part 1 final review: this copy failed its check, and why. It is never kept as the previous version until a check
+   *  of it passes; the runtime's own word for a failure ends with a stop or a restart, this does not. */
+  checkFailed?: { reason: string; at: number }
 }
 
 /** Where a plugin's previous verified copy waits (PE-D part 1), beside its active copy under `installed`. */
@@ -102,7 +107,8 @@ const isRecord = (v: unknown): v is PluginRecord =>
 
 // PE-D part 1's fields: one that does not read is dropped, never the record (a write would otherwise lose the plugin)
 const isActivation = (a: unknown): a is NonNullable<PluginRecord['activation']> =>
-  isObject(a) && a.state === 'checking' && typeof a.since === 'number' && typeof a.operationId === 'string'
+  isObject(a) && a.state === 'checking' && typeof a.since === 'number' && typeof a.operationId === 'string' && (a.recheck === undefined || a.recheck === true)
+const isCheckFailed = (c: unknown): c is NonNullable<PluginRecord['checkFailed']> => isObject(c) && typeof c.reason === 'string' && typeof c.at === 'number'
 const isPrevious = (p: unknown): p is NonNullable<PluginRecord['previous']> =>
   isObject(p) &&
   typeof p.version === 'string' &&
@@ -138,13 +144,14 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
   // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12). A dev
   // mark is only ever true; anything else there is no mark.
   return (parsed.plugins as PluginRecord[]).map((record) => {
-    const { dev, activation, previous, rolledBack, ...unmarked } = record
+    const { dev, activation, previous, rolledBack, checkFailed, ...unmarked } = record
     const r: PluginRecord = {
       ...unmarked,
       ...(dev === true ? { dev } : {}),
       ...(isActivation(activation) ? { activation } : {}),
       ...(isPrevious(previous) ? { previous } : {}),
-      ...(isRolledBack(rolledBack) ? { rolledBack } : {})
+      ...(isRolledBack(rolledBack) ? { rolledBack } : {}),
+      ...(isCheckFailed(checkFailed) ? { checkFailed } : {})
     }
     if (r.origins === undefined) return r
     const origins = r.origins.filter(isGrant)

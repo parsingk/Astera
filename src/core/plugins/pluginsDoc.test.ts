@@ -121,6 +121,12 @@ describe('docs/plugins.md', () => {
     expect(life).toContain('settings, secrets and stored data stay as they are')
     expect(life).toMatch(/one change to a plugin runs at a time/i)
     expect(prose(section(guide, '## Packaging'))).toMatch(/where the installed copy came from/)
+    // Final review: the design promised the guide says an update never changes another plugin
+    expect(life).toContain('Plugins do not depend on each other')
+    // Final review minor 1: only the install's answer says a held check waits; the list and get say nothing then
+    const cli = prose(read('docs/cli.md'))
+    expect(cli).toContain('the install’s answer says `checked once it starts`')
+    expect(cli).not.toContain('`checking that it starts` (`checked once it starts`')
   })
 
   it('says which values its log hides and which it cannot', () => {

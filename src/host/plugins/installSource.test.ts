@@ -48,10 +48,27 @@ describe('sourceChanged', () => {
 
 describe('sourceKey', () => {
   it('names a source in four forms', () => {
-    expect(sourceKey(folder('/a'))).toBe('folder:/a')
+    expect(sourceKey(folder('/a'), { platform: 'linux' })).toBe('folder:/a')
     expect(sourceKey(npm('p@1'))).toBe('npm')
     expect(sourceKey(file('/p.tgz'))).toBe('file')
     expect(sourceKey(catalog('https://i', 'acme'))).toBe('catalog:https://i|acme')
     expect(sourceKey(catalog())).toBe('catalog:*|*')
+  })
+})
+
+// PE-D part 1 final review minor 2: Windows paths differ in case and separators, not in folder
+describe('a folder path on Windows', () => {
+  it('is the same folder whatever its case, slashes or a trailing separator', () => {
+    const win = { platform: 'win32' as const }
+    expect(sourceChanged(folder('D:\\Work\\p'), folder('d:\\work\\P'), win)).toBe(false)
+    expect(sourceChanged(folder('D:\\Work\\p'), folder('D:/Work/p/'), win)).toBe(false)
+    expect(sourceChanged(folder('D:\\Work\\p'), folder('D:\\Work\\q'), win)).toBe(true)
+    expect(sourceKey(folder('D:\\Work\\p'), win)).toBe(sourceKey(folder('d:/work/P'), win))
+  })
+
+  it('stays case sensitive elsewhere', () => {
+    const posix = { platform: 'linux' as const }
+    expect(sourceChanged(folder('/w/p'), folder('/w/P'), posix)).toBe(true)
+    expect(sourceChanged(folder('/w/p'), folder('/w/p/'), posix)).toBe(false)
   })
 })

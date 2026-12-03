@@ -90,7 +90,9 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
     case 'plugins-install':
     case 'plugins-catalog-install': {
       const granted = list(body.permissions)
-      const what = `${str(body.trust) ?? 'trusted'}; granted ${granted.length > 0 ? granted.join(', ') : 'nothing'}; from ${sourceOf(body.source)}`
+      // PE-D part 1: the change's operation id, which its check's lines name too
+      const op = str(body.operationId)
+      const what = `${str(body.trust) ?? 'trusted'}; granted ${granted.length > 0 ? granted.join(', ') : 'nothing'}; from ${sourceOf(body.source)}${op !== undefined ? `; operation ${op}` : ''}`
       const replaced = str(body.replaced)
       return replaced !== undefined ? { ...at, event: 'updated', detail: `was ${replaced}; ${what}` } : { ...at, event: 'installed', detail: what }
     }
@@ -169,6 +171,8 @@ export async function pluginsCommand(input: {
   now?: () => number
   /** The server's number for the caller's connection (OrchCaller.socket): what plugins-dev-hold holds an install by. */
   socket?: number
+  /** The caller's request id (orch.ts's receipt key), when it sent one: an install's operation id (PE-D part 1). */
+  requestId?: string
 }): Promise<PluginsAnswer> {
   const shaped = asRevoke(input)
   if ('refused' in shaped) return shaped.refused
@@ -238,7 +242,13 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
       })
       break
     case 'plugins-catalog-install':
-      answer = await manager.catalogInstall({ id: args.id, version: args.version, grant: args.grant, expect: args.expect })
+      answer = await manager.catalogInstall({
+        id: args.id,
+        version: args.version,
+        grant: args.grant,
+        expect: args.expect,
+        ...(a.requestId !== undefined ? { operationId: a.requestId } : {})
+      })
       break
     case 'plugins-safe-mode':
       answer = await manager.safeMode({ on: args.on })
@@ -254,7 +264,9 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
         grant: args.grant,
         ...(args.expect !== undefined ? { expect: args.expect } : {}),
         // Only astera plugins dev sends it (PE-B part 3)
-        ...(args.dev !== undefined ? { dev: args.dev } : {})
+        ...(args.dev !== undefined ? { dev: args.dev } : {}),
+        // The request id names the change (PE-D part 1 final review minor 8)
+        ...(a.requestId !== undefined ? { operationId: a.requestId } : {})
       })
       break
     case 'plugins-enable':

@@ -201,6 +201,19 @@ describe('pluginsCommand records changes in the audit log', () => {
     ])
   })
 
+  // PE-D part 1 final review minor 8: the request id is the change's operation id, and its audit line names it
+  it('hands an install its request id as the operation id, and the audit line carries the operation', async () => {
+    const audit = recorder()
+    const manager = fake()
+    manager.install = vi.fn(answering({ id: 'acme.hello', version: '1.0.0', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/p/hello' }, operationId: 'req-1' }))
+    await pluginsCommand({ manager, cmd: 'plugins-install', args: { path: '/p/hello', grant: [] }, role: 'cli', marks: { effects: 0 }, audit, requestId: 'req-1' })
+    expect(manager.install).toHaveBeenCalledWith(expect.objectContaining({ operationId: 'req-1' }))
+    manager.catalogInstall = vi.fn(answering({ id: 'acme.hello', version: '1.1.0', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/p/hello' }, operationId: 'req-2', replaced: '1.0.0' }))
+    await pluginsCommand({ manager, cmd: 'plugins-catalog-install', args: { id: 'acme.hello', grant: [] }, role: 'app', marks: { effects: 0 }, audit, requestId: 'req-2' })
+    expect(manager.catalogInstall).toHaveBeenCalledWith(expect.objectContaining({ operationId: 'req-2' }))
+    expect(audit.recs.map((r) => r.detail)).toEqual(['trusted; granted nothing; from /p/hello; operation req-1', 'was 1.0.0; trusted; granted nothing; from /p/hello; operation req-2'])
+  })
+
   it('records enable and disable only when they changed something', async () => {
     const audit = recorder()
     const manager = fake()

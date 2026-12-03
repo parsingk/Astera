@@ -10,6 +10,7 @@ import { createPluginManager, type PluginManager } from './manager'
 import { readRegistry, pluginsRoot, writeRegistry } from './registry'
 import { copyPluginFolder } from './copyFolder'
 import { packFolder } from './pack'
+import { sourceKey } from './installSource'
 import { generateCatalogKey, signIndex } from './catalogVerify'
 import { removeFixture } from '../../core/testFixtures'
 
@@ -331,8 +332,8 @@ describe('catalog sources', () => {
     expect(plain.status).toBe(409)
     expect(body(plain).error).toBe(`the plugin it would replace came from the folder ${folder}; run the install again to see it`)
     const shown = body(await manager.catalogInspect({ id: ID, version: '0.2.0' }))
-    expect(shown.installed).toMatchObject({ sourceChange: true, replaces: `folder:${folder}` })
-    const done = await manager.catalogInstall({ id: ID, version: '0.2.0', grant: PERMS, expect: { ...(await expectOf('0.2.0')), replaces: `folder:${folder}` } })
+    expect(shown.installed).toMatchObject({ sourceChange: true, replaces: sourceKey({ kind: 'folder', path: folder }) })
+    const done = await manager.catalogInstall({ id: ID, version: '0.2.0', grant: PERMS, expect: { ...(await expectOf('0.2.0')), replaces: sourceKey({ kind: 'folder', path: folder }) } })
     expect(done.status).toBe(200)
   })
 })

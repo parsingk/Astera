@@ -138,6 +138,22 @@ describe('the install transaction fields', () => {
     await writeRegistry(dir, [record()])
     expect(await readRegistry(dir)).toEqual([record()])
   })
+
+  // PE-D part 1 final review: a failed check is remembered, and a restored copy's check is a re-check
+  it('reads and writes checkFailed and a re-check, and drops them malformed', async () => {
+    const r = record({ activation: { state: 'checking', since: 5, operationId: 'op1', recheck: true }, checkFailed: { reason: 'boom', at: 6 } })
+    await writeRegistry(dir, [r])
+    expect(await readRegistry(dir)).toEqual([r])
+    for (const bad of [{ checkFailed: { reason: 1, at: 1 } }, { checkFailed: 'no' }]) {
+      await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [{ ...record(), ...bad }] }))
+      expect((await readRegistry(dir))[0], JSON.stringify(bad)).toEqual(record())
+    }
+    await fs.writeFile(
+      path.join(dir, 'plugins.json'),
+      JSON.stringify({ version: 1, plugins: [{ ...record(), activation: { state: 'checking', since: 1, operationId: 'o', recheck: 'yes' } }] })
+    )
+    expect((await readRegistry(dir))[0]).toEqual(record())
+  })
 })
 
 describe('a grant the registry cannot read', () => {

@@ -83,3 +83,40 @@ describe('createActivationWatch', () => {
     expect(passed).toEqual(['p op1'])
   })
 })
+
+// PE-D part 1 final review: a failed check is remembered, a dev copy and an unsettled pass, a restored copy's re-check
+describe('isVerifiedCopy after the final review', () => {
+  const checking = { state: 'checking' as const, since: 1, operationId: 'o' }
+
+  it('a copy whose check failed is not, though the runtime no longer says failed', () => {
+    expect(isVerifiedCopy(record({ checkFailed: { reason: 'boom', at: 1 } }), ok)).toBe(false)
+  })
+
+  it('a dev copy is not', () => {
+    expect(isVerifiedCopy(record({ dev: true }), ok)).toBe(false)
+  })
+
+  it('a restored copy under its re-check is', () => {
+    expect(isVerifiedCopy(record({ activation: { ...checking, recheck: true } }), ok)).toBe(true)
+  })
+
+  it('a copy whose window ended before its pass was settled is', () => {
+    expect(isVerifiedCopy(record({ activation: checking }), { ...ok, passed: true })).toBe(true)
+  })
+})
+
+describe('the watch remembers a pass until it is settled', () => {
+  it('says which operation passed, until it is dropped or runs again', () => {
+    let fire = (): void => {}
+    const w = createActivationWatch({ stableMs: 10, onPass: () => {}, setTimer: (f) => (fire = f), clearTimer: () => {} })
+    w.running('p', 'op-1')
+    expect(w.passed('p')).toBeUndefined()
+    fire()
+    expect(w.passed('p')).toBe('op-1')
+    w.running('p', 'op-2')
+    expect(w.passed('p')).toBeUndefined()
+    fire()
+    w.drop('p')
+    expect(w.passed('p')).toBeUndefined()
+  })
+})

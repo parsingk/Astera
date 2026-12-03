@@ -204,8 +204,12 @@ installed. The plugin's settings, secrets and stored data stay as they are. A pr
 runs, or one the catalog revoked, is not restored: the update stays `failed`. A first install that fails has nothing
 to go back to, a copy `astera plugins dev` made keeps no previous copy and never rolls back, and a restored copy that
 fails too stays `failed`. A disabled plugin, Safe Mode or a missing setting holds the check until the plugin starts, and
-a Host that stops during a check runs it again when it starts. The audit log records each verdict (`activated`,
-`activation-failed`, `rolled-back`).
+a Host that stops during a check runs it again when it starts. A copy that failed its check is never kept as the
+previous version until a check of it passes: turning it on again checks it again. If Windows will not let the previous
+copy move back (something holds a file in the plugin's folder), the plugin stays `failed` with that reason, and turning
+it on again tries once more. Plugins do not depend on each other: each is one package with its own `node_modules`, so
+updating or rolling back one never changes another. The audit log records each verdict (`activated`,
+`activation-failed`, `rolled-back`) with the operation id of the change it settles.
 
 Only one change to a plugin runs at a time: an install or update of a plugin while another is running or waiting is
 refused, naming that change's operation id, which the install's answer carries. Enabling, configuring and removing it

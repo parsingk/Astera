@@ -2309,6 +2309,8 @@ export function createHostOrch(a: {
             role: from?.role,
             ...(from?.socket !== undefined ? { socket: from.socket } : {}),
             ...(agentShell(from, sessionId) ? { agentRefusal: AGENT_REFUSAL(cmd) } : {}),
+            // A change's request id is its operation id (PE-D part 1): only when this call holds the receipt for it
+            ...(claimed !== null && request !== undefined ? { requestId: request } : {}),
             marks,
             ...(a.pluginAudit ? { audit: a.pluginAudit } : {}),
             ...(a.panelBroker ? { broker: a.panelBroker } : {})

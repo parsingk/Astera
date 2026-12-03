@@ -1091,6 +1091,8 @@ describe('plugins (plugin runtime design P5)', () => {
       path.join(args.path, 'package.json'),
       JSON.stringify({ name: 'astera-hello', version: '2.0.0', astera: { apiVersion: '1', entry: 'index.js', permissions: ['jobs.read'] } })
     )
+    // PE-D part 1 final review minor 8: the request id is the install's operation id
+    expect((first.body as { operationId?: unknown }).operationId).toBe('req-install-1')
     const second = await orch.call({ cmd: 'plugins-install', args, sessionId: '', from: cli, request: 'req-install-1' })
     expect(second).toEqual({ ...first, replayed: true })
     const listed = await orch.call({ cmd: 'plugins-list', args: {}, sessionId: '', from: cli })

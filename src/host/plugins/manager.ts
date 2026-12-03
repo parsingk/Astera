@@ -41,7 +41,7 @@ export interface PluginManager {
   inspect(a: { path?: unknown; npm?: unknown; file?: unknown }): Promise<PluginsAnswer>
   /** From a folder (`path`) or an npm package (`npm`, plugins 2e); an npm install needs `expect`. `dev: true` marks an
    *  install `astera plugins dev` makes (PE-B part 3). */
-  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown }): Promise<PluginsAnswer>
+  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown }): Promise<PluginsAnswer>
   list(): Promise<PluginsAnswer>
   /** What `list` answers, read beside a change in progress rather than after it: a person picking a job source's item
    *  must not wait for an npm install (plugin Phase 4, 4a final review I4). It changes nothing, so it needs no turn. */
@@ -83,7 +83,7 @@ export interface PluginManager {
   /** What installing `id` at `version` (the newest this Astera runs when absent) would install, from its artifact. */
   catalogInspect(a: { id?: unknown; version?: unknown }): Promise<PluginsAnswer>
   /** Installs that exact version, as `catalogInspect` showed it (`expect`), with `grant`. */
-  catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown }): Promise<PluginsAnswer>
+  catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown }): Promise<PluginsAnswer>
   /** Phase 4 (spec M3): Safe Mode on stops every plugin and starts none until it is off; off starts the enabled ones. It
    *  is a file in the plugins folder, so a Host that starts with it on starts nothing, and the CLI can set it with no
    *  Host. */
@@ -167,7 +167,7 @@ const stranded = (first: unknown, retired: string): Error =>
   new Error(`${first instanceof Error ? first.message : String(first)}; the earlier copy could not be put back: it is in ${retired}`)
 
 /** Removes a folder the Host no longer needs; a failure leaves it behind rather than failing the change it followed. */
-const discard = (p: string): Promise<void> => fs.rm(p, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+const removeFolder = (p: string): Promise<void> => fs.rm(p, { recursive: true, force: true, maxRetries: 3 })
 
 /** The largest package file `install --file` reads: the most a package may unpack to (tarball.ts), as no gzip of it is
  *  larger. */
@@ -211,6 +211,8 @@ export function createPluginManager(d: {
   renameWaitsMs?: readonly number[]
   /** For tests: the folder copy (`copyPluginFolder`). */
   copy?: (src: string, dest: string) => Promise<void>
+  /** For tests: a folder's deletion, which Windows may refuse while something holds a file in it. */
+  remove?: (p: string) => Promise<void>
   /** The person's own npm, for an install from npm (plugins 2e, design P14); a fake in tests. */
   npm?: NpmRun & Partial<Pick<NpmRunner, 'stopAll'>>
   /** What runs the enabled plugins (2b). Absent: nothing runs, and an enabled, compatible plugin is `stopped`. */
@@ -243,6 +245,15 @@ export function createPluginManager(d: {
   /** Moves a folder, trying again while the system refuses for a moment. */
   const move = (from: string, to: string): Promise<void> =>
     moveRetrying(from, to, { ...(d.rename ? { rename: d.rename } : {}), ...(d.renameWaitsMs ? { waitsMs: d.renameWaitsMs } : {}) })
+  /** Deletes a folder if it can; one the system will not let go of stays, and whoever needs it gone checks. */
+  const discard = (p: string): Promise<void> => (d.remove ?? removeFolder)(p).catch(() => {})
+  /** A change's operation id (final review minor 8): the caller's request id when it sent one, else one Astera mints. */
+  const operationIdOf = (v: unknown): string => (typeof v === 'string' && v !== '' ? v : hex())
+  /** Deletes a folder, and says whether it is gone. */
+  const gone = async (p: string): Promise<boolean> => {
+    await discard(p)
+    return !(await isFolder(p))
+  }
 
   /** Puts an earlier copy back after a failed change, and fails with both stories when it cannot. */
   async function putBack(first: unknown, retired: string | null, final: string): Promise<never> {
@@ -264,19 +275,24 @@ export function createPluginManager(d: {
       return read.ok ? read.manifest.version : null
     }
     /** An earlier copy that stepped aside (`aside`) for the record `rec`: back in place when the record's copy is missing,
-     *  or when the copy in place is not the one the record names and this one is (PE-D part 1: a Host that stopped after
-     *  the new copy moved in and before its record was written); gone otherwise. */
-    const settleAside = async (aside: string, rec: PluginRecord | undefined): Promise<void> => {
+     *  or when the copy in place is not the one the record names (`swap`, or the versions prove it: PE-D part 1, a Host
+     *  that stopped after the new copy moved in and before its record was written); gone otherwise. A copy the swap
+     *  displaces that is the record's previous version, its folder empty, becomes it again (final review I1: a rollback
+     *  that stopped between its two moves). */
+    const settleAside = async (aside: string, rec: PluginRecord | undefined, swap = false): Promise<void> => {
       const final = rec ? path.join(installed, rec.folder) : null
       if (rec && final && !(await isFolder(final))) {
         await move(aside, final).catch(() => {})
         return
       }
-      if (rec && final && (await versionOf(final)) !== rec.version && (await versionOf(aside)) === rec.version) {
+      if (rec && final && (swap || ((await versionOf(final)) !== rec.version && (await versionOf(aside)) === rec.version))) {
         const out = retiredFor(rec.folder)
         if (await move(final, out).then(() => true, () => false)) {
-          await move(aside, final).catch(() => move(out, final).catch(() => {}))
-          await discard(out)
+          // Not back: the displaced copy returned to its place (or is the only copy left, for the next start to settle)
+          if (!(await move(aside, final).then(() => true, () => move(out, final).then(() => false, () => false)))) return
+          const prevDir = previousAt(rec.folder)
+          if (rec.previous && (await versionOf(out)) === rec.previous.version && !(await isFolder(prevDir))) await move(out, prevDir).catch(() => discard(out))
+          else await discard(out)
           return
         }
       }
@@ -293,13 +309,20 @@ export function createPluginManager(d: {
         await settleAside(path.join(installed, n), records.find((r) => r.folder === retired[1]))
         continue
       }
-      // The previous version's folder (PE-D part 1): kept when the record says it holds one; otherwise an earlier copy that
-      // stepped aside for an update that never finished, settled as a retired one is
+      // The previous version's folder (PE-D part 1): kept while its record's check runs. Left by a check that ended (its
+      // deletion refused then), it goes now, and the record forgets it below.
       const kept = /^\.previous-(.+)$/.exec(n)
       if (!kept) continue
       const rec = records.find((r) => r.folder === kept[1])
-      if (rec?.previous) continue
-      await settleAside(path.join(installed, n), rec)
+      if (rec?.previous && rec.activation) continue
+      if (rec?.previous) {
+        await discard(path.join(installed, n))
+        continue
+      }
+      // A record that names none: an update stepped the earlier copy aside and never wrote its record, since every path
+      // that forgets a previous version deletes its folder first. The copy in place is the uncommitted one, whatever the
+      // versions say (final review minor 6: a reinstall of the same version)
+      await settleAside(path.join(installed, n), rec, true)
     }
     // A record that names a previous version whose folder is gone forgets it
     if (records !== null) {
@@ -352,38 +375,54 @@ export function createPluginManager(d: {
   // for another operation than the record's (a newer install came) changes nothing.
   const watch = createActivationWatch({ stableMs: d.checkMs ?? PLUGIN_TIMINGS.stableMs, onPass: (id, op) => verdict(id, op, settlePass) })
   const previousAt = (folder: string): string => path.join(installed, previousFolder(folder))
-  /** The record without its check and its previous version. */
-  const checked = (r: PluginRecord): PluginRecord => {
-    const { activation: _a, previous: _p, ...rest } = r
-    return rest
+  /** The record once its check ended: without the check, and without its previous version unless that folder would not
+   *  go (the sweep deletes it at the next start, and the record names it till then: final review minor 10). */
+  const checked = (r: PluginRecord, previousGone: boolean): PluginRecord => {
+    const { activation: _a, previous, ...rest } = r
+    return previousGone || previous === undefined ? rest : { ...rest, previous }
   }
   const replaceRecord = async (r: PluginRecord): Promise<void> => {
     await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? r : x)))
   }
+  /** The operation a check's audit lines name (final review minor 8). */
+  const operationOf = (r: PluginRecord): string => (r.activation ? `operation ${r.activation.operationId}` : '')
+  const withOperation = (detail: string, r: PluginRecord): string => (r.activation ? `${detail}; ${operationOf(r)}` : detail)
 
-  /** A check that passed, in the queue: the copy is the active version now, and the previous one goes. */
+  /** A check that passed, in the queue: the copy is the active version now, verified, and the previous one goes. Its folder
+   *  goes before the record forgets it, so a Host stopped between the two finds a record naming a folder that is gone,
+   *  which the sweep settles. */
   async function settlePass(r: PluginRecord): Promise<void> {
     watch.drop(r.id)
-    await replaceRecord(checked(r))
-    await discard(previousAt(r.folder))
-    d.audit?.record({ plugin: r.id, event: 'activated', version: r.version })
+    const { checkFailed: _f, ...passed } = checked(r, await gone(previousAt(r.folder)))
+    await replaceRecord(passed)
+    d.audit?.record({ plugin: r.id, event: 'activated', version: r.version, ...(r.activation ? { detail: operationOf(r) } : {}) })
   }
 
   /** A check that failed, in the queue (and in the plugin's lock: the verdict's, or the install's that failed it). With a
    *  previous version, it is put back in place of the failed copy (spec §5.2), unless this Astera no longer runs it or
-   *  the catalog revoked it: then the failed copy stays, failed, and the previous one goes. */
+   *  the catalog revoked it: then the failed copy stays, failed, and the previous one goes. The failed copy is marked so,
+   *  and is never kept as a previous version until a check of it passes (final review I4). A restore the system refuses
+   *  leaves the failed copy in place, stopped and marked, with its check and previous version kept so that turning it on
+   *  again, or the next start, tries once more (final review I2). */
   async function settleFailure(r: PluginRecord, reason: string): Promise<void> {
     watch.drop(r.id)
     const prev = r.previous
     const prevDir = previousAt(r.folder)
     const notRestored = prev ? await whyNotRestore(r, prev, prevDir) : null
+    const failed = async (detail: string, rec: PluginRecord): Promise<void> => {
+      await replaceRecord({ ...rec, checkFailed: { reason: detail, at: now() } })
+      d.audit?.record({ plugin: r.id, event: 'activation-failed', version: r.version, detail: withOperation(detail, r) })
+    }
     if (!prev || notRestored !== null) {
-      await replaceRecord(checked(r))
-      await discard(prevDir)
-      d.audit?.record({ plugin: r.id, event: 'activation-failed', version: r.version, detail: notRestored !== null ? `${reason}; ${notRestored}` : reason })
+      await failed(notRestored !== null ? `${reason}; ${notRestored}` : reason, checked(r, await gone(prevDir)))
       return
     }
-    await rollback(r, prev, prevDir, reason)
+    try {
+      await rollback(r, prev, prevDir, reason)
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      await failed(`${reason}; the previous version ${prev.version} could not be put back (${why}); turn the plugin on again to try once more`, r)
+    }
   }
 
   /** Why the previous version cannot come back, asked again at the moment of the restore, or null. */
@@ -399,6 +438,13 @@ export function createPluginManager(d: {
   /** Puts the previous copy back in place of the failed one, with the record it had, and checks it in turn. */
   async function rollback(r: PluginRecord, prev: NonNullable<PluginRecord['previous']>, prevDir: string, reason: string): Promise<void> {
     const final = path.join(installed, r.folder)
+    // The previous version's origins, but for one taken back during the check (final review minor 5): a prompt grant the
+    // failed record no longer has was revoked, and so was an install grant it lacks though the failed copy declares it;
+    // one the failed copy does not declare was dropped by that version, not by the person, and comes back with its own.
+    const failedCopy = await readManifest(final)
+    const declared = failedCopy.ok ? (failedCopy.manifest.network?.origins ?? []).map((o) => o.origin) : []
+    const still = new Set((r.origins ?? []).map((o) => o.origin))
+    const origins = (prev.origins ?? []).filter((g) => still.has(g.origin) || (g.by === 'install' && !declared.includes(g.origin)))
     // The failed copy stops first: Windows will not move a folder a process runs from
     await d.runtime?.stop(r.id)
     const retired = (await isFolder(final)) ? retiredFor(r.folder) : null
@@ -408,16 +454,17 @@ export function createPluginManager(d: {
     } catch (e) {
       await putBack(e, retired, final)
     }
-    const { activation: _a, previous: _p, rolledBack: _rb, origins: _o, ...kept } = r
+    const { activation: _a, previous: _p, rolledBack: _rb, origins: _o, checkFailed: _f, ...kept } = r
     const restored: PluginRecord = {
       ...kept,
       version: prev.version,
       source: prev.source,
       granted: prev.granted,
       installedAt: prev.installedAt,
-      ...(prev.origins && prev.origins.length > 0 ? { origins: prev.origins } : {}),
+      ...(origins.length > 0 ? { origins } : {}),
       rolledBack: { from: r.version, to: prev.version, reason, at: now() },
-      activation: { state: 'checking', since: now(), operationId: hex() }
+      // It passed a check before: checked again, it still counts as verified (final review minor 4)
+      activation: { state: 'checking', since: now(), operationId: hex(), recheck: true }
     }
     try {
       await replaceRecord(restored)
@@ -427,7 +474,7 @@ export function createPluginManager(d: {
       await putBack(e, retired, final)
     }
     if (retired) await discard(retired)
-    d.audit?.record({ plugin: r.id, event: 'rolled-back', version: prev.version, detail: `from ${r.version} to ${prev.version}: ${reason}` })
+    d.audit?.record({ plugin: r.id, event: 'rolled-back', version: prev.version, detail: withOperation(`from ${r.version} to ${prev.version}: ${reason}`, r) })
     await startIfRunnable(restored)
   }
 
@@ -457,7 +504,11 @@ export function createPluginManager(d: {
       if (state === 'running') watch.running(id, r.activation.operationId)
       else verdict(id, r.activation.operationId, (rec) => settleFailure(rec, reason ?? 'it kept crashing'))
     }
-    const next = (heard.get(id) ?? Promise.resolve()).then(handle).catch(() => {})
+    // A word lost to a registry that cannot be read leaves a check waiting until the next start: the log says so (final
+    // review minor 9)
+    const next = (heard.get(id) ?? Promise.resolve())
+      .then(handle)
+      .catch((e: unknown) => d.log?.(`plugins: what the runtime said of ${id} was not heard (${state}): ${e instanceof Error ? e.message : String(e)}`))
     heard.set(id, next)
     void next.then(() => {
       if (heard.get(id) === next) heard.delete(id)
@@ -568,6 +619,12 @@ export function createPluginManager(d: {
     let reason = incompatible ?? run?.reason ?? null
     // A plugin that is not running may be waiting for a grant or for its settings: say which.
     if (m && r.enabled && incompatible === null && status === 'stopped') reason = ungranted(r, m) ?? heldBack(r, await settingsState(r, m)) ?? reason
+    // A copy whose check failed, and that nothing else holds back, is failed whatever the runtime says now (final review
+    // I2, I4: a refused restore stopped it)
+    if (r.checkFailed && r.enabled && incompatible === null && status === 'stopped' && reason === null) {
+      status = 'failed'
+      reason = r.checkFailed.reason
+    }
     // A UI-only plugin with nothing missing is ready: it has nothing to start
     if (uiOnly && status === 'stopped' && reason === null) status = 'ready'
     // Safe Mode: nothing of an enabled plugin runs or draws (Phase 4). One still running (Safe Mode set with no Host
@@ -798,7 +855,7 @@ export function createPluginManager(d: {
     return { manifest: m, granted, origins }
   }
 
-  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown }): Promise<PluginsAnswer> {
+  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown }): Promise<PluginsAnswer> {
     const source = await sourceOf('plugins-install', a)
     const dev = a.dev === true
     const grant = a.grant
@@ -815,7 +872,7 @@ export function createPluginManager(d: {
       throw new Refused(400, 'expect.trust must be trusted, restricted-ui or declarative')
     const expected = want as { name: string; version: string; trust?: string } | undefined
     // PE-D part 1: the change's operation id, in its answer and its lock; the plugin's lock is taken once its id is known
-    const op = hex()
+    const op = operationIdOf(a.operationId)
     if (source.kind === 'folder') {
       // Read before anything is copied: a registry that cannot be read refuses the change with nothing written.
       await readRegistry(root)
@@ -823,7 +880,7 @@ export function createPluginManager(d: {
       // again, because the copy is what will run (design P6).
       const { manifest } = await installable(source.folder, source.folder, grant as string[], expected)
       return locks.run(manifest.id, 'change', op, () =>
-        place(source.folder, source.folder, grant as string[], expected, { kind: 'folder', path: source.folder }, op, dev)
+        place(source.folder, source.folder, grant as string[], expected, { kind: 'folder', path: source.folder }, op, dev, manifest.id)
       )
     }
     if (source.kind === 'file') {
@@ -836,7 +893,7 @@ export function createPluginManager(d: {
         if (got !== sha256) throw new Refused(409, `${source.file} changed after it was shown; run the install again`)
         const { manifest } = await installable(folder, source.file, grant as string[], expected)
         return locks.run(manifest.id, 'change', op, () =>
-          place(folder, source.file, grant as string[], expected, { kind: 'file', path: source.file, sha256: got }, op, dev)
+          place(folder, source.file, grant as string[], expected, { kind: 'file', path: source.file, sha256: got }, op, dev, manifest.id)
         )
       })
     }
@@ -862,7 +919,7 @@ export function createPluginManager(d: {
         } catch (e) {
           throw npmRefusal(e, source.spec)
         }
-        return place(folder, shownAs, grant as string[], expected, { kind: 'npm', spec: source.spec, version: got.version }, op, dev)
+        return place(folder, shownAs, grant as string[], expected, { kind: 'npm', spec: source.spec, version: got.version }, op, dev, expected.name)
       })
     )
   }
@@ -877,7 +934,10 @@ export function createPluginManager(d: {
     expected: { name: string; version: string } | undefined,
     source: PluginRecord['source'],
     operationId: string,
-    dev = false
+    dev: boolean,
+    /** The id whose lock this change holds: a copy that names another (a folder renamed while it was copied) is refused,
+     *  never installed under that lock (final review minor 12). */
+    lockedId: string
   ): Promise<PluginsAnswer> {
     await fs.mkdir(installed, { recursive: true })
     const staging = path.join(installed, `.staging-${hex()}`)
@@ -889,6 +949,8 @@ export function createPluginManager(d: {
         throw e
       }
       const checked = await installable(staging, shownAs, grant, expected)
+      if (checked.manifest.id !== lockedId)
+        throw new Refused(409, `${shownAs} changed while it was copied: it is ${checked.manifest.id} now, not ${lockedId}; run the install again`)
       return await exclusive(() => commit(staging, checked, source, operationId, dev, (expected as { replaces?: unknown } | undefined)?.replaces))
     } finally {
       await discard(staging)
@@ -925,15 +987,24 @@ export function createPluginManager(d: {
         keep = isVerifiedCopy(previous, {
           failed: d.runtime?.status(previous.id)?.status === 'failed',
           incompatible: earlier.ok ? incompatibility(earlier.manifest, host) : earlier.error,
-          revoked: await revokedReason(previous)
+          revoked: await revokedReason(previous),
+          // Its window ended and its pass waits behind this change: it passed (final review minor 3)
+          passed: previous.activation !== undefined && watch.passed(previous.id) === previous.activation.operationId
         })
       }
       const previousDir = previousAt(folder)
+      const holdsOlder = !keep && checks && !dev && previous?.previous !== undefined && (await isFolder(previousDir))
       const kept: PluginRecord['previous'] = keep && previous
         ? { version: previous.version, source: previous.source, granted: previous.granted, ...(previous.origins ? { origins: previous.origins } : {}), installedAt: previous.installedAt }
-        : checks && !dev && (await isFolder(previousDir))
+        : holdsOlder
           ? previous?.previous
           : undefined
+      // Any other previous folder goes now, before anything stops or moves: an older previous version the kept copy
+      // replaces, or one no copy is kept for. The sweep reads a previous folder no record names as an update that never
+      // finished, so none may outlive its record. One Windows will not let go of refuses the change, the plugin still
+      // running (final review minor 10).
+      if (!holdsOlder && !(await gone(previousDir)))
+        throw new Refused(500, `${previousDir} could not be deleted; close what uses it and install again`)
       // A running copy stops before its folder moves: Windows will not move a folder a process runs from. If the change
       // then fails, the earlier copy is put back and started again.
       if (previous) await d.runtime?.stop(previous.id)
@@ -953,8 +1024,7 @@ export function createPluginManager(d: {
         throw e
       }
       // An earlier copy steps aside first and comes back if the change cannot be finished: as the previous version when
-      // it is kept (replacing an older one), into a retired folder otherwise.
-      if (keep) await discard(previousDir)
+      // it is kept, into a retired folder otherwise.
       const retired = (await isFolder(final)) ? (keep ? previousDir : retiredFor(folder)) : null
       if (retired) {
         try {
@@ -990,19 +1060,38 @@ export function createPluginManager(d: {
         await putBack(e, retired, final).finally(startPrevious)
       }
       if (retired && !keep) await discard(retired)
-      // No previous version is kept for this copy: one an earlier change left goes too (a dev install, a plugin with no
-      // host entry, a previous record that names none)
-      if (!kept) await discard(previousDir)
+      const replaced = previous ? { replaced: previous.version } : {}
       // A copy this Astera does not run cannot start, so its check fails now rather than waiting for a start that will
       // not come (PE-D part 1). Disabled, Safe Mode or a missing setting only delay the start: the check waits for it.
       const cannotRun = checks ? incompatibility(m, host) : null
-      if (cannotRun !== null) await settleFailure(record, `this Astera does not run it: ${cannotRun}`)
-      else await startIfRunnable(record)
-      return {
-        status: 200,
-        body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}), operationId, ...(checks && cannotRun === null ? { activation: 'checking' } : {}) }
+      if (cannotRun !== null) {
+        // The answer is the update as it was made, read before its verdict changes the folder, and the rollback that verdict
+        // made, if any (final review I3)
+        const made = { ...(await view(record)), ...replaced, operationId }
+        await settleFailure(record, `this Astera does not run it: ${cannotRun}`)
+        const after = (await readRegistry(root)).find((x) => x.id === record.id)
+        return { status: 200, body: { ...made, ...(after?.rolledBack ? { rolledBack: after.rolledBack } : {}) } }
       }
+      await startIfRunnable(record)
+      return { status: 200, body: { ...(await view(record)), ...replaced, operationId, ...(checks ? { activation: 'checking' } : {}) } }
     }
+  }
+
+  /** Why the installed copy of `r` cannot start at all, as a check's failure says it, or null. */
+  async function cannotRunReason(r: PluginRecord): Promise<string | null> {
+    const read = await readManifest(path.join(installed, r.folder))
+    if (!read.ok) return `the installed copy cannot be read: ${read.error}`
+    const why = incompatibility(read.manifest, host)
+    return why !== null ? `this Astera does not run it: ${why}` : null
+  }
+
+  /** Starts `r`; a copy under check that cannot start at all fails its check now, as an install's does, rather than
+   *  waiting for a start that will not come (final review I2: a rollback a Host stopped or the system refused is tried
+   *  again). In the queue, as every registry write is. */
+  async function startOrFail(r: PluginRecord): Promise<void> {
+    const cannot = r.enabled && r.activation ? await cannotRunReason(r) : null
+    if (cannot !== null) await settleFailure(r, cannot)
+    else await startIfRunnable(r)
   }
 
   async function setEnabled(id: unknown, enabled: boolean): Promise<PluginsAnswer> {
@@ -1015,17 +1104,30 @@ export function createPluginManager(d: {
     if (r.enabled === enabled) {
       // Safe Mode has one door: nothing starts again while it is on, a failed plugin included (Phase 4 final review I1)
       if (enabled && (await inSafeMode())) return { status: 200, body: { ...(await view(r)), changed: false, reason: SAFE_MODE_REASON } }
-      // Enabling a plugin that failed starts it again (design P11): a change, though the flag stays as it was.
-      const launch = enabled && d.runtime?.status(r.id)?.status === 'failed' ? await runnable(r) : null
-      if (launch && d.runtime) {
-        d.runtime.restart(launch)
-        return { status: 200, body: { ...(await view(r)), changed: true, restarted: true } }
+      // Enabling a plugin that failed starts it again (design P11): a change, though the flag stays as it was. A copy whose
+      // check failed is failed whatever the runtime says now, and is checked again (final review I4); one that kept its
+      // previous version, its restore refused, tries the rollback once more (I2).
+      const run = d.runtime?.status(r.id)?.status
+      if (enabled && (run === 'failed' || (r.checkFailed !== undefined && run !== 'running' && run !== 'starting'))) {
+        const again: PluginRecord = r.checkFailed !== undefined && r.activation === undefined ? { ...r, activation: { state: 'checking', since: now(), operationId: hex() } } : r
+        if (again !== r) await replaceRecord(again)
+        const cannot = again.activation ? await cannotRunReason(again) : null
+        if (cannot !== null) {
+          await settleFailure(again, cannot)
+          return { status: 200, body: { ...(await view(find(await readRegistry(root), want))), changed: true } }
+        }
+        const launch = await runnable(again)
+        if (launch && d.runtime) {
+          d.runtime.restart(launch)
+          return { status: 200, body: { ...(await view(again)), changed: true, restarted: true } }
+        }
+        return { status: 200, body: { ...(await view(again)), changed: again !== r } }
       }
       return { status: 200, body: { ...(await view(r)), changed: false } }
     }
     const next = { ...r, enabled }
     await writeRegistry(root, records.map((x) => (x.id === want ? next : x)))
-    if (enabled) await startIfRunnable(next)
+    if (enabled) await startOrFail(next)
     else await d.runtime?.stop(r.id)
     return { status: 200, body: { ...(await view(next)), changed: true } }
   }
@@ -1564,7 +1666,7 @@ export function createPluginManager(d: {
     })
   }
 
-  async function catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown }): Promise<PluginsAnswer> {
+  async function catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown }): Promise<PluginsAnswer> {
     if (typeof a.version !== 'string') throw new Refused(400, 'plugins-catalog-install needs --version: the exact version its inspect showed')
     const { entry, version } = await catalogPick('plugins-catalog-install', a)
     const grant = a.grant
@@ -1582,7 +1684,7 @@ export function createPluginManager(d: {
       ...(want.replaces !== undefined ? { replaces: want.replaces } : {})
     }
     await readRegistry(root)
-    const op = hex()
+    const op = operationIdOf(a.operationId)
     return locks.run(entry.id, 'change', op, async () => {
       const file = await catalogFile(entry, version)
       return fromFile(file, async (folder, got) => {
@@ -1590,7 +1692,7 @@ export function createPluginManager(d: {
         await catalogMatch(folder, entry, version)
         const shownAs = `${entry.id} ${version.version} from the catalog`
         await installable(folder, shownAs, grant as string[], expected)
-        return place(folder, shownAs, grant as string[], expected, await catalogSourceOf(entry, version, got), op)
+        return place(folder, shownAs, grant as string[], expected, await catalogSourceOf(entry, version, got), op, false, entry.id)
       })
     }).finally(pruneDownloads)
   }
@@ -1674,7 +1776,7 @@ export function createPluginManager(d: {
     runtimeChanged,
     startAll: () =>
       serial(async () => {
-        for (const r of await readRegistry(root)) await startIfRunnable(r)
+        for (const r of await readRegistry(root)) await startOrFail(r)
         return { status: 200, body: {} }
       }).then((a) => {
         // Nobody asked, so nobody would hear the refusal: the Host's log says why nothing runs (2b final review M5).
