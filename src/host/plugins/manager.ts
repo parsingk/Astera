@@ -23,6 +23,7 @@ import { coerceSetting, missingRequired, type SettingField, type SettingValue } 
 import { PluginSettingsUnreadable, forgetKeptNote, forgetPluginData, keepPluginDataForDev, keptPluginData, pluginSecrets, pluginStorage, readPanelBindings, readSettings, updatePanelBindings, writeSettings } from './pluginData'
 import { isPrivateLiteral, originOf, type OriginAccess, type OriginGrant } from '../../core/plugins/broker'
 import { AUDIT_APP_FILE, AUDIT_FILE, readPluginAudit } from '../../core/plugins/pluginAudit'
+import { PluginBusy, createPluginLocks } from './locks'
 
 /** `ready`: an enabled UI-only plugin (Plugin API 2, ADR-008) with nothing to start and nothing missing. */
 export type PluginStatus = 'disabled' | 'incompatible' | 'stopped' | 'starting' | 'running' | 'failed' | 'ready'
@@ -265,23 +266,36 @@ export function createPluginManager(d: {
    *  tell whose it is. */
   const retiredFor = (folder: string): string => path.join(installed, `.retired-${folder}-${hex()}`)
 
-  /** One at a time, each answered with its refusal or the registry's own complaint. The first one clears what a Host
-   *  that stopped half way left behind. */
-  const serial = (fn: () => Promise<PluginsAnswer>): Promise<PluginsAnswer> => {
-    const run = queue.then(async () => {
-      try {
-        await (swept ??= sweep())
-        return await fn()
-      } catch (e) {
-        if (e instanceof Refused) return refused(e.status, e.message, e.code, e.reason)
-        if (e instanceof RegistryUnreadable) return refused(500, e.message)
-        // A file the system would not move or write: the change was undone where it could be, and the caller is told.
-        return refused(500, e instanceof Error ? e.message : String(e))
-      }
-    })
+  /** The global queue: one registry read-modify-write at a time (PE-D part 1 keeps only these in it; a plugin's download
+   *  and staging run under that plugin's lock, beside the queue). Errors reach the caller as they are. */
+  const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = queue.then(fn)
     queue = run.catch(() => {})
     return run
   }
+  /** Clears what a Host that stopped half way left behind, once, before anything stages: the sweep deletes staging
+   *  folders, so no staging may begin before it has run. */
+  const ready = (): Promise<void> => (swept ??= exclusive(sweep))
+  /** Runs a command and answers its refusal, the registry's own complaint, or a busy plugin as an answer. */
+  const answerOf = async (fn: () => Promise<PluginsAnswer>): Promise<PluginsAnswer> => {
+    try {
+      await ready()
+      return await fn()
+    } catch (e) {
+      if (e instanceof Refused) return refused(e.status, e.message, e.code, e.reason)
+      if (e instanceof PluginBusy) return refused(409, e.message)
+      if (e instanceof RegistryUnreadable) return refused(500, e.message)
+      // A file the system would not move or write: the change was undone where it could be, and the caller is told.
+      return refused(500, e instanceof Error ? e.message : String(e))
+    }
+  }
+  /** One at a time, each answered with its refusal or the registry's own complaint. */
+  const serial = (fn: () => Promise<PluginsAnswer>): Promise<PluginsAnswer> => answerOf(() => exclusive(fn))
+  const locks = createPluginLocks()
+  /** A command that changes one plugin: after a change of that plugin running (PE-D part 1), then in the queue. Plugin's
+   *  lock first, queue second, always. An id that is not one is the command's own 400, from inside. */
+  const byId = (id: unknown, fn: () => Promise<PluginsAnswer>): Promise<PluginsAnswer> =>
+    typeof id === 'string' && id !== '' ? answerOf(() => locks.run(id, 'other', hex(), () => exclusive(fn))) : serial(fn)
 
   /** A plugin's settings as stored, read against its installed schema (spec §24): the plain values that are valid for
    *  a key it still has, defaults filled; its secret settings (for the plugin alone); every secret value of the plugin,
@@ -615,24 +629,30 @@ export function createPluginManager(d: {
     if (trustShown !== undefined && trustShown !== 'trusted' && trustShown !== 'restricted-ui' && trustShown !== 'declarative')
       throw new Refused(400, 'expect.trust must be trusted, restricted-ui or declarative')
     const expected = want as { name: string; version: string; trust?: string } | undefined
+    // PE-D part 1: the change's operation id, in its answer and its lock; the plugin's lock is taken once its id is known
+    const op = hex()
     if (source.kind === 'folder') {
       // Read before anything is copied: a registry that cannot be read refuses the change with nothing written.
-      const records = await readRegistry(root)
+      await readRegistry(root)
       // The folder is checked before it is copied, so a refusal costs no copy (final review m2), and the copy is checked
       // again, because the copy is what will run (design P6).
-      await installable(source.folder, source.folder, grant as string[], expected)
-      return place(source.folder, source.folder, grant as string[], expected, records, { kind: 'folder', path: source.folder }, dev)
+      const { manifest } = await installable(source.folder, source.folder, grant as string[], expected)
+      return locks.run(manifest.id, 'change', op, () =>
+        place(source.folder, source.folder, grant as string[], expected, { kind: 'folder', path: source.folder }, op, dev)
+      )
     }
     if (source.kind === 'file') {
       // Exactly the bytes that were shown: the sha256 the inspect answered, checked against the copy that is extracted
       const sha256 = (want as Record<string, unknown> | undefined)?.sha256
       if (expected === undefined || typeof sha256 !== 'string')
         throw new Refused(400, 'plugins-install --file needs expect: the { name, version, sha256 } its inspect showed')
-      const records = await readRegistry(root)
+      await readRegistry(root)
       return fromFile(source.file, async (folder, got) => {
         if (got !== sha256) throw new Refused(409, `${source.file} changed after it was shown; run the install again`)
-        await installable(folder, source.file, grant as string[], expected)
-        return place(folder, source.file, grant as string[], expected, records, { kind: 'file', path: source.file, sha256: got }, dev)
+        const { manifest } = await installable(folder, source.file, grant as string[], expected)
+        return locks.run(manifest.id, 'change', op, () =>
+          place(folder, source.file, grant as string[], expected, { kind: 'file', path: source.file, sha256: got }, op, dev)
+        )
       })
     }
     // From npm, exactly the version that was shown: an npm version never changes, so the code installed is the code
@@ -641,33 +661,37 @@ export function createPluginManager(d: {
     if (expected.name !== source.name) throw new Refused(400, `expect names ${expected.name}, but --npm names ${source.name}`)
     // Checked here, so no other source reaches npm through the version (2e final review I3).
     if (!isSemver(expected.version)) throw new Refused(400, `expect.version ${expected.version} is not a version`)
-    const records = await readRegistry(root)
+    await readRegistry(root)
     const shownAs = `${source.spec} from npm`
     const exact = `${expected.name}@${expected.version}`
-    return fromNpm(exact, async (folder, got, staging) => {
-      // The tarball is what is installed, so it must be what was asked for (2e final review M3).
-      if (got.name !== expected.name || got.version !== expected.version)
-        throw new Refused(400, `npm answered ${exact} with a package that says it is ${got.name}@${got.version}`)
-      // Checked before its dependencies are fetched, so a refusal costs no npm install.
-      await installable(folder, shownAs, grant as string[], expected)
-      try {
-        await installDependencies(folder, staging, npm)
-      } catch (e) {
-        throw npmRefusal(e, source.spec)
-      }
-      return place(folder, shownAs, grant as string[], expected, records, { kind: 'npm', spec: source.spec, version: got.version }, dev)
-    })
+    // The npm name is the plugin's id: the lock is taken before npm fetches anything
+    return locks.run(expected.name, 'change', op, () =>
+      fromNpm(exact, async (folder, got, staging) => {
+        // The tarball is what is installed, so it must be what was asked for (2e final review M3).
+        if (got.name !== expected.name || got.version !== expected.version)
+          throw new Refused(400, `npm answered ${exact} with a package that says it is ${got.name}@${got.version}`)
+        // Checked before its dependencies are fetched, so a refusal costs no npm install.
+        await installable(folder, shownAs, grant as string[], expected)
+        try {
+          await installDependencies(folder, staging, npm)
+        } catch (e) {
+          throw npmRefusal(e, source.spec)
+        }
+        return place(folder, shownAs, grant as string[], expected, { kind: 'npm', spec: source.spec, version: got.version }, op, dev)
+      })
+    )
   }
 
   /** Copies `src` into the profile, checks the copy, and puts it in place of any earlier copy of the plugin, which comes
-   *  back if the change cannot be finished. */
+   *  back if the change cannot be finished. The copy and its check run under the plugin's lock only; the swap and the
+   *  record write run in the global queue, with the registry read there (PE-D part 1). */
   async function place(
     src: string,
     shownAs: string,
     grant: string[],
     expected: { name: string; version: string } | undefined,
-    records: PluginRecord[],
     source: PluginRecord['source'],
+    operationId: string,
     dev = false
   ): Promise<PluginsAnswer> {
     await fs.mkdir(installed, { recursive: true })
@@ -679,7 +703,24 @@ export function createPluginManager(d: {
         if (e instanceof PluginCopyRefused) throw new Refused(400, `cannot install from ${shownAs}: ${e.message}`)
         throw e
       }
-      const { manifest: m, granted, origins } = await installable(staging, shownAs, grant, expected)
+      const checked = await installable(staging, shownAs, grant, expected)
+      return await exclusive(() => commit(staging, checked, source, operationId, dev))
+    } finally {
+      await discard(staging)
+    }
+  }
+
+  /** The swap and the record write of an install whose copy is in `staging` and checked: in the global queue. */
+  async function commit(
+    staging: string,
+    checked: { manifest: PluginManifest; granted: (PluginPermission | PluginUiPermission)[]; origins: { origin: string; access: OriginAccess }[] },
+    source: PluginRecord['source'],
+    operationId: string,
+    dev: boolean
+  ): Promise<PluginsAnswer> {
+    {
+      const { manifest: m, granted, origins } = checked
+      const records = await readRegistry(root)
       const folder = pluginFolderName(m.id)
       const final = path.join(installed, folder)
       const previous = records.find((r) => r.id === m.id)
@@ -736,9 +777,7 @@ export function createPluginManager(d: {
       }
       if (retired) await discard(retired)
       await startIfRunnable(record)
-      return { status: 200, body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}) } }
-    } finally {
-      await discard(staging)
+      return { status: 200, body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}), operationId } }
     }
   }
 
@@ -1043,7 +1082,7 @@ export function createPluginManager(d: {
     const removed: string[] = []
     for (const id of held ?? []) {
       // Each in the manager's turn, and only while it is still dev's: an install made some other way since stays
-      const answer = await serial(async () => {
+      const answer = await byId(id, async () => {
         const r = (await readRegistry(root)).find((x) => x.id === id)
         return r?.dev === true ? remove(id, { keepData: true }) : { status: 409, body: { error: `${id} is no longer a dev install` } }
       })
@@ -1304,14 +1343,17 @@ export function createPluginManager(d: {
     // What was shown is what the index names, byte for byte
     if (want.sha256 !== version.sha256) throw new Refused(409, `the catalog's ${entry.id} ${version.version} changed after it was shown; run the install again`)
     const expected = { name: want.name, version: want.version, ...(typeof want.trust === 'string' ? { trust: want.trust } : {}) }
-    const records = await readRegistry(root)
-    const file = await catalogFile(entry, version)
-    return fromFile(file, async (folder, got) => {
-      if (got !== version.sha256) throw new Refused(409, `${entry.id} ${version.version} from the catalog changed after it was shown; run the install again`)
-      await catalogMatch(folder, entry, version)
-      const shownAs = `${entry.id} ${version.version} from the catalog`
-      await installable(folder, shownAs, grant as string[], expected)
-      return place(folder, shownAs, grant as string[], expected, records, { kind: 'catalog', id: entry.id, version: version.version, sha256: got, url: version.artifactUrl })
+    await readRegistry(root)
+    const op = hex()
+    return locks.run(entry.id, 'change', op, async () => {
+      const file = await catalogFile(entry, version)
+      return fromFile(file, async (folder, got) => {
+        if (got !== version.sha256) throw new Refused(409, `${entry.id} ${version.version} from the catalog changed after it was shown; run the install again`)
+        await catalogMatch(folder, entry, version)
+        const shownAs = `${entry.id} ${version.version} from the catalog`
+        await installable(folder, shownAs, grant as string[], expected)
+        return place(folder, shownAs, grant as string[], expected, { kind: 'catalog', id: entry.id, version: version.version, sha256: got, url: version.artifactUrl }, op)
+      })
     }).finally(pruneDownloads)
   }
 
@@ -1350,8 +1392,8 @@ export function createPluginManager(d: {
   return {
     safeMode: (a) => serial(() => safeMode(a)),
     grants: (id) => serial(() => grants(id)),
-    grantOrigin: (a) => serial(() => grantOrigin(a)),
-    revoke: (a) => serial(() => revoke(a)),
+    grantOrigin: (a) => byId(a.id, () => grantOrigin(a)),
+    revoke: (a) => byId(a.id, () => revoke(a)),
     // The network work (a refresh's fetch, a package's download) runs beside the queue, so the plugin list the app and
     // the panels read every few seconds does not wait on it; what reads or changes the registry runs in the queue
     // (final review m4)
@@ -1361,9 +1403,11 @@ export function createPluginManager(d: {
     },
     catalogConfigure: (a) => serial(() => catalogConfigure(a)),
     catalogInspect: (a) => besideQueue(() => catalogPrefetch('plugins-catalog-inspect', a)).then((pre) => ('status' in pre ? pre : serial(() => catalogInspect(a)))),
-    catalogInstall: (a) => besideQueue(() => catalogPrefetch('plugins-catalog-install', a)).then((pre) => ('status' in pre ? pre : serial(() => catalogInstall(a)))),
-    inspect: (p) => serial(() => inspect(p)),
-    install: (a) => serial(() => install(a)),
+    // PE-D part 1: an install takes its plugin's lock and the global queue itself, for its commit only
+    catalogInstall: (a) => besideQueue(() => catalogPrefetch('plugins-catalog-install', a)).then((pre) => ('status' in pre ? pre : answerOf(() => catalogInstall(a)))),
+    // An inspect only reads: its npm fetch or package read waits on no other plugin, and holds none up
+    inspect: (p) => answerOf(() => inspect(p)),
+    install: (a) => answerOf(() => install(a)),
     list: () => serial(async () => ({ status: 200, body: await listBody() })),
     listNow: async () => {
       try {
@@ -1379,15 +1423,15 @@ export function createPluginManager(d: {
         // The counts ride on one plugin's answer only: the list main watches would otherwise change with every call
         return { status: 200, body: { ...(await view(r)), ...(d.calls ? { calls: d.calls.of(r.id) } : {}) } }
       }),
-    setEnabled: (id, enabled) => serial(() => setEnabled(id, enabled)),
-    remove: (id, o) => serial(() => remove(id, o)),
-    holdDev: (id, socket) => serial(() => holdDev(id, socket)),
+    setEnabled: (id, enabled) => byId(id, () => setEnabled(id, enabled)),
+    remove: (id, o) => byId(id, () => remove(id, o)),
+    holdDev: (id, socket) => byId(id, () => holdDev(id, socket)),
     devClientGone: (socket) => devClientGone(socket),
     logs: (id, lines) => serial(() => logs(id, lines)),
     audit: (id, lines) => serial(() => audit(id, lines)),
     doctor: (id) => serial(() => doctor(id)),
     settings: (id) => serial(() => settings(id)),
-    configure: (id, set, unset) => serial(() => configure(id, set, unset)),
+    configure: (id, set, unset) => byId(id, () => configure(id, set, unset)),
     stopNpm: () => npm.stopAll?.(),
     startAll: () =>
       serial(async () => {

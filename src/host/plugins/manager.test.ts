@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -169,10 +169,13 @@ describe('install', () => {
       installedAt: 1_000,
       installId: expect.stringMatching(/^[0-9a-f]{12}$/),
       dir: dirOf,
-      source: { kind: 'folder', path: src }
+      source: { kind: 'folder', path: src },
+      // PE-D part 1: the change's operation id rides on the answer, not on the plugin as listed
+      operationId: expect.stringMatching(/^[0-9a-f]{12}$/)
     })
     expect(await fs.readFile(path.join(dirOf, 'dist', 'plugin.js'), 'utf8')).toBe('export default {}')
-    expect(await listed()).toEqual([r.body])
+    const { operationId: _op, ...asListed } = body(r)
+    expect(await listed()).toEqual([asListed])
     expect(await leftovers()).toEqual([])
   })
 
@@ -1274,6 +1277,69 @@ describe('installing from npm', () => {
   const withNpm = (npm: ReturnType<typeof fakeNpm>) => createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: npm.run })
   const ID = '@acme/astera-jira'
   const folderOf = (): string => path.join(installed(), '@acme+astera-jira')
+
+  // PE-D part 1 (spec §5.1): one change per plugin, with an operation id; a plugin's download does not hold up the others
+  describe('one change per plugin', () => {
+    /** An npm whose `pack` waits until the test opens it, and says when it started waiting. */
+    const slowNpm = (npm: ReturnType<typeof fakeNpm>) => {
+      let open = (): void => {}
+      const gate = new Promise<void>((r) => (open = r))
+      let packing = false
+      const run: NpmRun = async (args, o) => {
+        if (args[0] === 'pack') {
+          packing = true
+          await gate
+        }
+        return npm.run(args, o)
+      }
+      return { run, open, packing: () => packing }
+    }
+    const npmInstall = { npm: ID, grant: ['jobs.read'], expect: { name: ID, version: '1.0.0' } }
+
+    it('refuses a second install of one id while the first stages, naming the first operation', async () => {
+      const slow = slowNpm(fakeNpm([{ json: JIRA }]))
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
+      const first = m.install(npmInstall)
+      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      const second = await m.install(npmInstall)
+      slow.open()
+      const done = await first
+      expect(done.status).toBe(200)
+      expect(body(done).operationId).toMatch(/^[0-9a-f]{12}$/)
+      expect(second.status).toBe(409)
+      expect(body(second).error).toBe(`a change to ${ID} is already running (operation ${String(body(done).operationId)})`)
+    })
+
+    it('an install of another id is not held up by a slow npm fetch', async () => {
+      const slow = slowNpm(fakeNpm([{ json: JIRA }]))
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
+      const first = m.install(npmInstall)
+      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      const other = await m.install({ path: await plugin('other plugin', { name: 'other-plugin' }), grant: [] })
+      expect(other.status).toBe(200)
+      expect(slow.packing()).toBe(true)
+      slow.open()
+      expect((await first).status).toBe(200)
+    })
+
+    it('an enable of the id waits for a running install, then runs', async () => {
+      const npm = fakeNpm([{ json: JIRA }, { json: { ...JIRA, version: '1.1.0' } }])
+      await withNpm(npm).install(npmInstall)
+      const slow = slowNpm(npm)
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
+      const update = m.install({ npm: ID, grant: ['jobs.read'], expect: { name: ID, version: '1.1.0' } })
+      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      const disable = m.setEnabled(ID, false)
+      let disabled = false
+      void disable.then(() => (disabled = true))
+      await new Promise((r) => setTimeout(r, 30))
+      expect(disabled).toBe(false)
+      slow.open()
+      expect((await update).status).toBe(200)
+      expect((await disable).status).toBe(200)
+      expect((await readRegistry(pluginsRoot(profile)))[0]).toMatchObject({ version: '1.1.0', enabled: false })
+    })
+  })
 
   it('shows what an npm package is and asks for, from the package itself, and leaves nothing behind', async () => {
     const npm = fakeNpm([{ json: JIRA }])
