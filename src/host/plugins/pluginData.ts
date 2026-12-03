@@ -316,6 +316,44 @@ export function pluginStorage(profileDir: string, folder: string): PluginStorage
 
 /** Deletes a plugin's settings file, its event cursor, its secrets, its panel secret bindings and its panel storage, for
  *  `plugins remove`. Nothing there is no error. */
+/** The note a dev removal leaves beside the plugin's settings (PE-B part 3): its settings and secrets were kept for the
+ *  next `plugins dev` of the same id. Beside the settings file and not in the registry, which lists installs: a plugin
+ *  removed has no record left to carry it. */
+export const keptNoteFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'settings', `${folder}.kept.json`)
+
+export interface KeptNote {
+  id: string
+  /** The folder dev was developing, as its install recorded it. */
+  path: string
+  keptAt: number
+}
+
+/** What a dev removal does to a plugin's data (the person's decision 3): its settings, secrets and panel secret bindings
+ *  stay for the next dev, with a note saying so; its event cursor and panel storage go, since they belong to the install,
+ *  as its origin grants (in its record) do. */
+export async function keepPluginDataForDev(profileDir: string, folder: string, note: KeptNote): Promise<void> {
+  const storage = storageFile(profileDir, folder)
+  stores.delete(storage)
+  await fs.rm(cursorFile(profileDir, folder), { force: true })
+  await inOrder(storage, () => fs.rm(storage, { force: true }))
+  await writeWhole(keptNoteFile(profileDir, folder), note)
+}
+
+/** The note a dev removal left for `folder`, or null when there is none (or it does not read as one). */
+export async function keptPluginData(profileDir: string, folder: string): Promise<KeptNote | null> {
+  const text = await fs.readFile(keptNoteFile(profileDir, folder), 'utf8').catch(() => null)
+  if (text === null) return null
+  try {
+    const v: unknown = JSON.parse(text)
+    return isObject(v) && typeof v.id === 'string' && typeof v.path === 'string' && typeof v.keptAt === 'number' ? { id: v.id, path: v.path, keptAt: v.keptAt } : null
+  } catch {
+    return null
+  }
+}
+
+/** Forgets the note, leaving the data it spoke for where it is. */
+export const forgetKeptNote = (profileDir: string, folder: string): Promise<void> => fs.rm(keptNoteFile(profileDir, folder), { force: true })
+
 export async function forgetPluginData(profileDir: string, folder: string): Promise<void> {
   opened.delete(secretsDir(profileDir, folder))
   const bindings = panelBindingsFile(profileDir, folder)
@@ -326,4 +364,6 @@ export async function forgetPluginData(profileDir: string, folder: string): Prom
   await inOrder(bindings, () => fs.rm(bindings, { force: true }))
   await inOrder(storage, () => fs.rm(storage, { force: true }))
   await fs.rm(secretsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 })
+  // A note that kept them for dev goes last, once what it kept is gone: a failure above leaves it to say so again
+  await fs.rm(keptNoteFile(profileDir, folder), { force: true })
 }

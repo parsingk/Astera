@@ -20,7 +20,7 @@ import { RegistryUnreadable, pluginsRoot, readRegistry, writeRegistry, type Plug
 import { moveRetrying, type Rename } from './moves'
 import { REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
-import { PluginSettingsUnreadable, forgetPluginData, pluginSecrets, pluginStorage, readPanelBindings, readSettings, updatePanelBindings, writeSettings } from './pluginData'
+import { PluginSettingsUnreadable, forgetKeptNote, forgetPluginData, keepPluginDataForDev, keptPluginData, pluginSecrets, pluginStorage, readPanelBindings, readSettings, updatePanelBindings, writeSettings } from './pluginData'
 import { isPrivateLiteral, originOf, type OriginAccess, type OriginGrant } from '../../core/plugins/broker'
 import { AUDIT_APP_FILE, AUDIT_FILE, readPluginAudit } from '../../core/plugins/pluginAudit'
 
@@ -36,15 +36,17 @@ export interface PluginsAnswer {
 export interface PluginManager {
   /** What a folder (`path`) or an npm package (`npm`, plugins 2e) holds, before it is approved. */
   inspect(a: { path?: unknown; npm?: unknown; file?: unknown }): Promise<PluginsAnswer>
-  /** From a folder (`path`) or an npm package (`npm`, plugins 2e); an npm install needs `expect`. */
-  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown }): Promise<PluginsAnswer>
+  /** From a folder (`path`) or an npm package (`npm`, plugins 2e); an npm install needs `expect`. `dev: true` marks an
+   *  install `astera plugins dev` makes (PE-B part 3). */
+  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown }): Promise<PluginsAnswer>
   list(): Promise<PluginsAnswer>
   /** What `list` answers, read beside a change in progress rather than after it: a person picking a job source's item
    *  must not wait for an npm install (plugin Phase 4, 4a final review I4). It changes nothing, so it needs no turn. */
   listNow(): Promise<PluginsAnswer>
   get(id: unknown): Promise<PluginsAnswer>
   setEnabled(id: unknown, enabled: boolean): Promise<PluginsAnswer>
-  remove(id: unknown): Promise<PluginsAnswer>
+  /** With `keepData: true`, a dev install's removal: its settings and secrets stay for the next dev (PE-B part 3). */
+  remove(id: unknown, o?: { keepData?: unknown }): Promise<PluginsAnswer>
   /** The registry as it is, for the plugin runtime (2b). Throws `RegistryUnreadable`. */
   records(): Promise<PluginRecord[]>
   /** Starts every enabled plugin this Astera runs: the Host calls it once it listens. */
@@ -412,7 +414,8 @@ export function createPluginManager(d: {
       installedAt: r.installedAt,
       ...(r.installId !== undefined ? { installId: r.installId } : {}),
       dir,
-      source: r.source
+      source: r.source,
+      ...(r.dev === true ? { dev: true } : {})
     }
   }
 
@@ -590,8 +593,9 @@ export function createPluginManager(d: {
     return { manifest: m, granted, origins }
   }
 
-  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown }): Promise<PluginsAnswer> {
+  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown }): Promise<PluginsAnswer> {
     const source = await sourceOf('plugins-install', a)
+    const dev = a.dev === true
     const grant = a.grant
     if (!Array.isArray(grant) || !grant.every((g) => typeof g === 'string'))
       throw new Refused(400, 'plugins-install needs a grant: the permissions you approve, from those the plugin asks for')
@@ -611,7 +615,7 @@ export function createPluginManager(d: {
       // The folder is checked before it is copied, so a refusal costs no copy (final review m2), and the copy is checked
       // again, because the copy is what will run (design P6).
       await installable(source.folder, source.folder, grant as string[], expected)
-      return place(source.folder, source.folder, grant as string[], expected, records, { kind: 'folder', path: source.folder })
+      return place(source.folder, source.folder, grant as string[], expected, records, { kind: 'folder', path: source.folder }, dev)
     }
     if (source.kind === 'file') {
       // Exactly the bytes that were shown: the sha256 the inspect answered, checked against the copy that is extracted
@@ -622,7 +626,7 @@ export function createPluginManager(d: {
       return fromFile(source.file, async (folder, got) => {
         if (got !== sha256) throw new Refused(409, `${source.file} changed after it was shown; run the install again`)
         await installable(folder, source.file, grant as string[], expected)
-        return place(folder, source.file, grant as string[], expected, records, { kind: 'file', path: source.file, sha256: got })
+        return place(folder, source.file, grant as string[], expected, records, { kind: 'file', path: source.file, sha256: got }, dev)
       })
     }
     // From npm, exactly the version that was shown: an npm version never changes, so the code installed is the code
@@ -645,7 +649,7 @@ export function createPluginManager(d: {
       } catch (e) {
         throw npmRefusal(e, source.spec)
       }
-      return place(folder, shownAs, grant as string[], expected, records, { kind: 'npm', spec: source.spec, version: got.version })
+      return place(folder, shownAs, grant as string[], expected, records, { kind: 'npm', spec: source.spec, version: got.version }, dev)
     })
   }
 
@@ -657,7 +661,8 @@ export function createPluginManager(d: {
     grant: string[],
     expected: { name: string; version: string } | undefined,
     records: PluginRecord[],
-    source: PluginRecord['source']
+    source: PluginRecord['source'],
+    dev = false
   ): Promise<PluginsAnswer> {
     await fs.mkdir(installed, { recursive: true })
     const staging = path.join(installed, `.staging-${hex()}`)
@@ -702,7 +707,8 @@ export function createPluginManager(d: {
         installedAt: now(),
         installId: previous?.installId ?? hex(),
         source,
-        ...originsField(installGrants(origins, previous?.origins ?? [], now()))
+        ...originsField(installGrants(origins, previous?.origins ?? [], now())),
+        ...(dev ? { dev: true as const } : {})
       }
       try {
         await writeRegistry(root, [...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
@@ -711,6 +717,12 @@ export function createPluginManager(d: {
         await putBack(e, retired, final).finally(startPrevious)
       }
       if (retired) await discard(retired)
+      // What a dev removal kept (PE-B part 3, the person's decision 3): the next dev install takes it over; any other
+      // install starts with none, so it is deleted before the plugin first starts
+      if ((await keptPluginData(d.profileDir, folder)) !== null) {
+        if (dev) await forgetKeptNote(d.profileDir, folder)
+        else await forgetPluginData(d.profileDir, folder)
+      }
       await startIfRunnable(record)
       return { status: 200, body: { ...(await view(record)), ...(previous ? { replaced: previous.version } : {}) } }
     } finally {
@@ -932,10 +944,23 @@ export function createPluginManager(d: {
     }
   }
 
-  async function remove(id: unknown): Promise<PluginsAnswer> {
+  async function remove(id: unknown, o: { keepData?: unknown } = {}): Promise<PluginsAnswer> {
     const want = idOf('plugins-remove', id)
+    const keepData = o.keepData === true
     const records = await readRegistry(root)
-    const r = find(records, want)
+    const r = records.find((x) => x.id === want)
+    if (!r) {
+      // An id no longer installed whose data a dev removal kept: that data goes now, and the answer says so (PE-B part 3)
+      const folder = pluginFolderName(want)
+      if (!keepData && (await keptPluginData(d.profileDir, folder)) !== null) {
+        await forgetPluginData(d.profileDir, folder)
+        return { status: 200, body: { id: want, removed: false, keptDataDeleted: true } }
+      }
+      throw new Refused(404, `no plugin ${want} is installed`)
+    }
+    // Kept for the next dev only when dev made it: a dev ending after the id was installed some other way must not take
+    // that install away (PE-B part 3)
+    if (keepData && r.dev !== true) throw new Refused(409, `${want} was not installed by astera plugins dev, so it is left as it is; remove it with astera plugins remove --id ${want}`)
     const final = path.join(installed, r.folder)
     // Stopped first, then out of the way before the record goes, so a folder Windows will not let go of fails the
     // removal whole; a removal that fails starts the plugin again.
@@ -962,6 +987,11 @@ export function createPluginManager(d: {
     if (r.source.kind === 'catalog') await pruneDownloads()
     const log = pluginLogFile(d.profileDir, r.folder)
     await Promise.all([fs.rm(log, { force: true }), fs.rm(`${log}.1`, { force: true })]).catch(() => {})
+    if (keepData) {
+      // A dev removal: its settings and secrets stay for the next dev, with a note saying so (the person's decision 3)
+      await keepPluginDataForDev(d.profileDir, r.folder, { id: r.id, path: r.source.kind === 'folder' ? r.source.path : '', keptAt: now() })
+      return { status: 200, body: { id: r.id, version: r.version, removed: true, keptData: true } }
+    }
     // And its settings and secrets (spec §23: a plugin's secrets are its own, and go with it). What cannot be deleted is
     // said, not swallowed (2c final review M12): a plugin installed again under the same id would find it.
     const left = await forgetPluginData(d.profileDir, r.folder).then(
@@ -1307,7 +1337,7 @@ export function createPluginManager(d: {
         return { status: 200, body: { ...(await view(r)), ...(d.calls ? { calls: d.calls.of(r.id) } : {}) } }
       }),
     setEnabled: (id, enabled) => serial(() => setEnabled(id, enabled)),
-    remove: (id) => serial(() => remove(id)),
+    remove: (id, o) => serial(() => remove(id, o)),
     logs: (id, lines) => serial(() => logs(id, lines)),
     audit: (id, lines) => serial(() => audit(id, lines)),
     doctor: (id) => serial(() => doctor(id)),

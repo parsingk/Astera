@@ -22,6 +22,10 @@ export interface PluginRow {
   contributes?: PluginContributions
   /** trusted, restricted-ui or declarative: a trusted plugin has Host code, which a panel's `host.*` reaches. */
   trust?: string
+  /** Installed by `astera plugins dev` (PE-B part 3), which removes it when it stops. */
+  dev?: true
+  /** The folder a folder install came from: for a dev install, the folder being developed. */
+  sourcePath?: string
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string'
@@ -61,6 +65,13 @@ export function inSafeMode(body: unknown): boolean {
   return typeof body === 'object' && body !== null && (body as { safeMode?: unknown }).safeMode === true
 }
 
+/** The path of a folder source, or undefined for any other source. */
+const folderOf = (v: unknown): string | undefined => {
+  if (typeof v !== 'object' || v === null) return undefined
+  const s = v as { kind?: unknown; path?: unknown }
+  return s.kind === 'folder' && typeof s.path === 'string' ? s.path : undefined
+}
+
 /** The rows of the Host's `plugins-list` answer a panel needs; a malformed row is left out. */
 export function pluginRowsOf(body: unknown): PluginRow[] {
   // Safe Mode (Phase 4): nothing of a plugin draws, so no row reaches a panel, a sidebar view, a status item or a theme
@@ -85,6 +96,8 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
       ...(typeof o.installedAt === 'number' ? { installedAt: o.installedAt } : {}),
       ...(typeof o.installId === 'string' ? { installId: o.installId } : {}),
       ...(typeof o.trust === 'string' ? { trust: o.trust } : {}),
+      ...(o.dev === true ? { dev: true as const } : {}),
+      ...(folderOf(o.source) !== undefined ? { sourcePath: folderOf(o.source) } : {}),
       ...(c ? { contributes: c } : {})
     })
   }

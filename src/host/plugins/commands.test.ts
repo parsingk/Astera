@@ -127,7 +127,7 @@ describe('pluginsCommand', () => {
     expect(manager.get).toHaveBeenCalledWith('x')
     expect(manager.setEnabled).toHaveBeenNthCalledWith(1, 'x', true)
     expect(manager.setEnabled).toHaveBeenNthCalledWith(2, 'y', false)
-    expect(manager.remove).toHaveBeenCalledWith('z')
+    expect(manager.remove).toHaveBeenCalledWith('z', {})
     expect(manager.logs).toHaveBeenCalledWith('x', 20)
     expect(manager.doctor).toHaveBeenCalledWith('y')
     expect(manager.settings).toHaveBeenCalledWith('x')

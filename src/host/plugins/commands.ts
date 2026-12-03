@@ -97,6 +97,9 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
     case 'plugins-disable':
       return { ...at, event: 'disabled' }
     case 'plugins-remove':
+      // PE-B part 3: what a dev removal kept, and kept data deleted for an id no longer installed
+      if (body.keptDataDeleted === true) return { ...at, event: 'removed', detail: 'deleted the settings and secrets a dev removal had kept' }
+      if (body.keptData === true) return { ...at, event: 'removed', detail: 'by astera plugins dev; its settings and secrets kept for the next dev' }
       return { ...at, event: 'removed', ...(str(body.warning) !== undefined ? { detail: str(body.warning) } : {}) }
     case 'plugins-configure': {
       const set = args.set !== null && typeof args.set === 'object' ? Object.keys(args.set) : []
@@ -244,7 +247,9 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
         ...(args.npm !== undefined ? { npm: args.npm } : {}),
         ...(args.file !== undefined ? { file: args.file } : {}),
         grant: args.grant,
-        ...(args.expect !== undefined ? { expect: args.expect } : {})
+        ...(args.expect !== undefined ? { expect: args.expect } : {}),
+        // Only astera plugins dev sends it (PE-B part 3)
+        ...(args.dev !== undefined ? { dev: args.dev } : {})
       })
       break
     case 'plugins-enable':
@@ -254,7 +259,7 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
       answer = await manager.setEnabled(args.id, false)
       break
     case 'plugins-remove':
-      answer = await manager.remove(args.id)
+      answer = await manager.remove(args.id, args.keepData !== undefined ? { keepData: args.keepData } : {})
       break
     default:
       return { status: 501, body: { error: `${cmd} is not answered by this Host` } }

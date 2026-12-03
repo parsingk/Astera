@@ -32,6 +32,9 @@ export interface PluginRecord {
   /** The origins its panels may reach (PE-B part 1): granted with the install for an origin its manifest declares, or by
    *  the person answering a prompt. Absent when there are none. */
   origins?: OriginGrant[]
+  /** Installed by `astera plugins dev` (PE-B part 3), which removes it when it stops; any other install of the id writes
+   *  none. Absent for every other install. */
+  dev?: true
 }
 
 const FILE = 'plugins.json'
@@ -101,8 +104,11 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
   if (!Array.isArray(parsed.plugins)) throw unreadable('has no plugins list')
   const bad = parsed.plugins.findIndex((r) => !isRecord(r))
   if (bad >= 0) throw unreadable(`has a record it cannot read (plugins[${bad}])`)
-  // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12)
-  return (parsed.plugins as PluginRecord[]).map((r) => {
+  // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12). A dev
+  // mark is only ever true; anything else there is no mark.
+  return (parsed.plugins as PluginRecord[]).map((record) => {
+    const { dev, ...unmarked } = record
+    const r: PluginRecord = dev === true ? { ...unmarked, dev } : unmarked
     if (r.origins === undefined) return r
     const origins = r.origins.filter(isGrant)
     const { origins: _all, ...rest } = r

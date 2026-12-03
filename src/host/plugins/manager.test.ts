@@ -1063,6 +1063,109 @@ describe('settings', () => {
       expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but its settings or secrets could not be deleted`))).toBe(true)
     })
   })
+
+  // PE-B part 3 (spec dev): an install plugins dev makes is marked, and its removal on exit keeps settings and secrets
+  // for the next dev of the same id only (the person's decision 3)
+  describe('dev installs and the data they keep', () => {
+    const FOLDER_NAME = '@acme+astera-jira'
+    const settingsAt = (): string => path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.json`)
+    const keptNote = (): string => path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.kept.json`)
+    const cursorAt = (): string => path.join(pluginsRoot(profile), 'cursors', `${FOLDER_NAME}.json`)
+    const manager = () => createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fakeRuntime().runtime, now: () => clock })
+    const source = async (version = '1.0.0'): Promise<string> => plugin(FOLDER, { version, astera: { settingsSchema: SCHEMA } })
+    /** A dev install, configured, then removed as dev removes it on exit. */
+    const keptByDev = async (m: PluginManager): Promise<string> => {
+      const src = await source()
+      expect((await m.install({ path: src, grant: [], dev: true })).status).toBe(200)
+      await m.configure(ID, { baseUrl: 'https://a.example.com', token: 'tok-kept-41' }, undefined)
+      expect((await m.remove(ID, { keepData: true })).status).toBe(200)
+      return src
+    }
+
+    it('marks an install made with dev, and an install without dev clears the mark', async () => {
+      const m = manager()
+      expect((await m.install({ path: await source(), grant: [], dev: true })).body).toMatchObject({ dev: true })
+      expect((await readRegistry(pluginsRoot(profile)))[0].dev).toBe(true)
+      const again = await m.install({ path: await source('1.0.1'), grant: [] })
+      expect(again.body).not.toHaveProperty('dev')
+      expect((await readRegistry(pluginsRoot(profile)))[0]).not.toHaveProperty('dev')
+      // Only true marks it
+      await m.install({ path: await source('1.0.2'), grant: [], dev: 'yes' })
+      expect((await readRegistry(pluginsRoot(profile)))[0]).not.toHaveProperty('dev')
+    })
+
+    it('list and get answer dev: true for a dev install', async () => {
+      const m = manager()
+      await m.install({ path: await source(), grant: [], dev: true })
+      expect((await m.get(ID)).body).toMatchObject({ dev: true })
+      expect(((await m.list()).body as { plugins: Record<string, unknown>[] }).plugins[0]).toMatchObject({ dev: true })
+    })
+
+    it('remove with keepData keeps settings and secrets with a note, and drops the cursor and panel storage', async () => {
+      const m = manager()
+      const src = await source()
+      await m.install({ path: src, grant: [], dev: true })
+      await m.configure(ID, { baseUrl: 'https://a.example.com', token: 'tok-kept-41' }, undefined)
+      await pluginStorage(profile, FOLDER_NAME).set('draft', 'x')
+      await fs.mkdir(path.dirname(cursorAt()), { recursive: true })
+      await fs.writeFile(cursorAt(), '{"version":1,"cursor":"c"}')
+      clock = 5_000
+      expect(await m.remove(ID, { keepData: true })).toEqual({ status: 200, body: { id: ID, version: '1.0.0', removed: true, keptData: true } })
+      expect(existsSync(settingsAt())).toBe(true)
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBe('tok-kept-41')
+      expect(existsSync(storageFile(profile, FOLDER_NAME))).toBe(false)
+      expect(existsSync(cursorAt())).toBe(false)
+      expect(JSON.parse(await fs.readFile(keptNote(), 'utf8'))).toEqual({ id: ID, path: src, keptAt: 5_000 })
+      expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+    })
+
+    it('refuses keepData for an install plugins dev did not make, and removes nothing', async () => {
+      const m = manager()
+      await m.install({ path: await source(), grant: [] })
+      const r = await m.remove(ID, { keepData: true })
+      expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/plugins dev/) } })
+      expect((await readRegistry(pluginsRoot(profile))).map((x) => x.id)).toEqual([ID])
+    })
+
+    it('a dev install takes kept data over, and the note goes', async () => {
+      const m = manager()
+      const src = await keptByDev(m)
+      expect((await m.install({ path: src, grant: [], dev: true })).status).toBe(200)
+      expect((await m.settings(ID)).body).toMatchObject({ values: { baseUrl: 'https://a.example.com' }, secrets: { token: 'set' } })
+      expect(existsSync(keptNote())).toBe(false)
+    })
+
+    it('an install that is not dev deletes kept data first, so it starts with none', async () => {
+      const m = manager()
+      const src = await keptByDev(m)
+      expect((await m.install({ path: src, grant: [] })).status).toBe(200)
+      expect((await m.settings(ID)).body).toMatchObject({ values: { pageSize: 50 }, secrets: { token: 'unset' } })
+      expect((await m.settings(ID)).body).not.toMatchObject({ values: { baseUrl: expect.anything() } })
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBeUndefined()
+      expect(existsSync(keptNote())).toBe(false)
+    })
+
+    it('remove of an id that is not installed deletes its kept data and says so', async () => {
+      const m = manager()
+      await keptByDev(m)
+      expect(await m.remove(ID)).toEqual({ status: 200, body: { id: ID, removed: false, keptDataDeleted: true } })
+      expect(existsSync(settingsAt())).toBe(false)
+      expect(existsSync(keptNote())).toBe(false)
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBeUndefined()
+      // Nothing kept and nothing installed: as before
+      expect(await m.remove(ID)).toEqual({ status: 404, body: { error: `no plugin ${ID} is installed` } })
+    })
+
+    it('passes dev and keepData from the Host commands, as the CLI sends them', async () => {
+      const m = manager()
+      const src = await source()
+      const marks = { effects: 0 }
+      const install = await pluginsCommand({ manager: m, cmd: 'plugins-install', args: { path: src, grant: [], dev: true }, role: 'cli', marks })
+      expect(install).toMatchObject({ status: 200, body: { dev: true } })
+      const removed = await pluginsCommand({ manager: m, cmd: 'plugins-remove', args: { id: ID, keepData: true }, role: 'cli', marks })
+      expect(removed).toMatchObject({ status: 200, body: { keptData: true } })
+    })
+  })
 })
 
 // Plugins 2e (spec §12, design P14): a plugin published on npm, fetched by the person's own npm (a fake here; the real
