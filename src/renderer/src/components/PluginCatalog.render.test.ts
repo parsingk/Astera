@@ -121,6 +121,10 @@ describe('PluginCatalogView, final review fixes', () => {
     expect(render({ configured: true, url: 'u', sequence: 1, plugins: [], autoCheck: false })).toContain(en('settings.plugins.catalog.autoCheckOff'))
     const revoked = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installedRevoked: 'leaks a token' }] })
     expect(revoked).toContain(en('settings.plugins.replacement', { version: '0.2.0' }))
+    // Final review minor 15: an install from elsewhere gets the softer warning, and no advice to install instead
+    const elsewhere = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installedCatalogRevoked: 'leaks a token' }] })
+    expect(elsewhere).toContain(en('settings.plugins.catalogRevoked', { reason: 'leaks a token' }))
+    expect(elsewhere).not.toContain(en('settings.plugins.replacement', { version: '0.2.0' }))
   })
 
   it('shows when the index stops being good to install from', () => {

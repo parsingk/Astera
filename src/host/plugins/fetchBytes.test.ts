@@ -38,6 +38,20 @@ describe('a download and its redirects', () => {
   })
 })
 
+// PE-D part 2a final review: the refusal names the hop that redirected, and every spelling of localhost is local
+describe('a refused redirect on a longer chain', () => {
+  it('names the address that redirected, not the first one', async () => {
+    await expect(get(['https://example.com/a', 'https://example.com/b', 'https://evil.example.net/c'])).rejects.toThrow(
+      'https://example.com/b redirects to https://evil.example.net/c, which is neither example.com nor a host Astera accepts plugin files from'
+    )
+  })
+
+  it('takes localhost with a trailing dot and any name under localhost as local', () => {
+    for (const next of ['https://localhost./a', 'https://api.localhost/a', 'https://LOCALHOST/a'])
+      expect(redirectRefusal('https://example.com/a', next), next).toMatch(/a local or private address/)
+  })
+})
+
 describe('redirectRefusal', () => {
   it('counts another port as another host, and ignores case', () => {
     expect(redirectRefusal('https://example.com/a', 'https://example.com:8443/a')).not.toBeNull()

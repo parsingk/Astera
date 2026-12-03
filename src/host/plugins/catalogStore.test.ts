@@ -111,6 +111,25 @@ describe('createCatalogStore', () => {
     expect((await store.refresh()).ok).toBe(false)
   })
 
+  // PE-D part 2a final review minor 14: the plugin list reads the kept index every few seconds; one unchanged since the
+  // last read is not verified and parsed again, and its expiry is still judged against the clock
+  it('reuses the kept index it verified while it is unchanged, and reads a new one after a refresh', async () => {
+    let clock = 0
+    const store = createCatalogStore({ root, now: () => clock })
+    await store.setSource(SOURCE(await publish(indexText({ expires: '2029-01-01T00:00:00Z' }))))
+    await store.refresh()
+    const first = await store.current()
+    expect((await store.current()).catalog).toBe(first.catalog)
+    clock = Date.parse('2030-01-01T00:00:00Z')
+    expect((await store.current()).expired).toBe(true)
+    clock = 0
+    await publish(indexText({ sequence: 2, expires: '2029-01-01T00:00:00Z' }))
+    await store.refresh()
+    const next = await store.current()
+    expect(next.catalog).not.toBe(first.catalog)
+    expect(next.catalog?.sequence).toBe(2)
+  })
+
   it('says an index past its expiry is expired', async () => {
     const store = createCatalogStore({ root, now: () => Date.parse('2030-01-01T00:00:00Z') })
     await store.setSource(SOURCE(await publish(indexText({ expires: '2029-01-01T00:00:00Z' }))))

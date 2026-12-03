@@ -32,8 +32,6 @@ describe('pluginRowsOf', () => {
   })
 })
 
-// Safe Mode hides plugins, it does not remove them: main's panels tell the two apart by this, where the rows alone are
-// the same empty list for both
 // PE-D part 2a: what the catalog says about a plugin, as keys the Settings dot remembers having shown
 describe('a row carries its notices', () => {
   it('names an update, a revocation and a revocation elsewhere by id and version, and nothing for a plain row', () => {
@@ -45,6 +43,8 @@ describe('a row carries its notices', () => {
   })
 })
 
+// Safe Mode hides plugins, it does not remove them: main's panels tell the two apart by this, where the rows alone are
+// the same empty list for both
 describe('inSafeMode', () => {
   it('reads the Host’s list as in Safe Mode only when it says so', () => {
     expect(inSafeMode({ plugins: [], safeMode: true })).toBe(true)

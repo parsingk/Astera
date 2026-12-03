@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { RollStateEvent, SessionInfo } from '../core/types'
-import { DESKTOP_NOTIFY_DEFAULTS, type DesktopNotifySettings } from '../core/notify/settings'
+import { DESKTOP_NOTIFY_DEFAULTS, readDesktopNotify, type DesktopNotifySettings } from '../core/notify/settings'
 import { DesktopNotifier, type DesktopShowRequest } from './desktopNotifier'
 import { createAttentionState } from '../core/sessions/attention'
 
@@ -442,5 +442,8 @@ describe('DesktopNotifier and a revoked plugin', () => {
 
   it('is on by default, and read as off only on an explicit false', () => {
     expect(DESKTOP_NOTIFY_DEFAULTS.pluginRevoked).toBe(true)
+    expect(readDesktopNotify({ pluginRevoked: 'no' }).pluginRevoked).toBe(true)
+    expect(readDesktopNotify({ pluginRevoked: 0 }).pluginRevoked).toBe(true)
+    expect(readDesktopNotify({ pluginRevoked: false }).pluginRevoked).toBe(false)
   })
 })

@@ -13,6 +13,8 @@ import { packFolder } from './pack'
 import { sourceKey } from './installSource'
 import { generateCatalogKey, signIndex } from './catalogVerify'
 import { createCatalogStore } from './catalogStore'
+import { pluginsCommand } from './commands'
+import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import { removeFixture } from '../../core/testFixtures'
 
 const examples = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../examples/plugins')
@@ -413,6 +415,39 @@ describe('a rollback and the catalog', () => {
     expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('the previous version 0.1.0 was revoked (leaks a token), so it was not restored')
     expect(audits.some((a) => a.event === 'rolled-back')).toBe(false)
   })
+
+  // PE-D part 2a final review: the turn-off at start comes before the start loop, so a revoked version never starts
+  it('a Host start never starts a version the kept index revokes', async () => {
+    const recording = () => {
+      const calls: string[] = []
+      const statuses = new Map<string, { status: 'running' | 'stopped' }>()
+      return {
+        calls,
+        runtime: {
+          start: (p: { id: string }) => (calls.push(`start ${p.id}`), void statuses.set(p.id, { status: 'running' })),
+          restart: (p: { id: string }) => (calls.push(`restart ${p.id}`), void statuses.set(p.id, { status: 'running' })),
+          stop: async (id: string) => (calls.push(`stop ${id}`), void statuses.set(id, { status: 'stopped' })),
+          status: (id: string) => statuses.get(id),
+          forget: async () => {}
+        }
+      }
+    }
+    const first = recording()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock, officialCatalog: OFFICIAL(), runtime: first.runtime })
+    const p1 = await packHost('0.1.0')
+    await publishHost(1, [versionEntry('0.1.0', p1)])
+    expect((await m.catalogConfigure({ url: path.join(registry, 'index.json'), keys: [{ id: 'main', publicKey: key.publicKey }] })).status).toBe(200)
+    await m.catalog({ refresh: true })
+    const shown = body(await m.catalogInspect({ id: ID, version: '0.1.0' }))
+    const expected = { name: shown.id, version: shown.version, sha256: (shown.catalog as Record<string, unknown>).sha256, trust: shown.trust }
+    expect((await m.catalogInstall({ id: ID, version: '0.1.0', grant: PERMS, expect: expected })).status).toBe(200)
+    expect(first.calls).toContain(`start ${ID}`)
+    await publishHost(2, [versionEntry('0.1.0', p1)], { revoked: [{ id: ID, version: '0.1.0', reason: 'leaks a token' }] })
+    expect((await createCatalogStore({ root: pluginsRoot(profile), now: () => clock, official: OFFICIAL() }).refresh()).ok).toBe(true)
+    const second = recording()
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock, officialCatalog: OFFICIAL(), runtime: second.runtime }).startAll()
+    expect(second.calls).not.toContain(`start ${ID}`)
+  })
 })
 
 // PE-D part 2a: only the catalog that is set turns an install off, the Host's start does it from the cached index, and
@@ -464,11 +499,19 @@ describe('the catalog that is set', () => {
     await configure()
     await manager.catalog({ refresh: true })
     await installFromCatalog('0.1.0')
-    await publish(2, [versionEntry('0.1.0', p)], { ...REVOKED, expires: '2000-01-01T00:00:00Z' })
+    // A newer version is there too: an expired index offers it neither as an update nor instead (final review minor 11)
+    const p2 = await pack('0.2.0')
+    await publish(2, [versionEntry('0.1.0', p), versionEntry('0.2.0', p2)], { ...REVOKED, expires: '2000-01-01T00:00:00Z' })
+    // The clock past the index's expiry, as a Host started long after it
+    clock = Date.parse('2030-01-01T00:00:00Z')
     await cacheOnly()
     const { m } = withAudit()
     await m.startAll()
     expect((await recordOf())?.enabled).toBe(false)
+    const row = await rowOf(m)
+    expect(row).toMatchObject({ revoked: 'leaks a token' })
+    expect(row?.replacement).toBeUndefined()
+    expect(row?.update).toBeUndefined()
   })
 
   // Review Focus 3
@@ -605,6 +648,85 @@ describe('the catalog that is set', () => {
       expect(body(await m.catalog({}))).toMatchObject({ problem: 'the index is not a file' })
     })
 
+    // Final review I1: a check's problem belongs to that catalog and lasts only until it is read again
+    it('a failed check’s problem goes when the person refreshes, and is not shown for another catalog', async () => {
+      await installed()
+      const { m, tick, logs } = watching()
+      await m.startAll()
+      await new Promise((r) => setTimeout(r, 100))
+      const index = await fs.readFile(path.join(registry, 'index.json'))
+      await fs.rm(path.join(registry, 'index.json'))
+      tick()
+      await vi.waitFor(() => expect(logs.some((l) => l.startsWith('plugins: the catalog could not be checked'))).toBe(true))
+      expect(body(await m.catalog({})).problem).toBe('the index is not a file')
+      await fs.writeFile(path.join(registry, 'index.json'), index)
+      expect(body(await m.catalog({ refresh: true })).problem).toBeUndefined()
+      expect(body(await m.catalog({})).problem).toBeUndefined()
+      await fs.rm(path.join(registry, 'index.json'))
+      tick()
+      await vi.waitFor(() => expect(logs.filter((l) => l.startsWith('plugins: the catalog could not be checked'))).toHaveLength(2))
+      await m.catalogConfigure({ clear: true })
+      expect(body(await m.catalog({})).problem).toBeUndefined()
+    })
+
+    // Final review minor 5: the turn-off is recorded at the moment it was decided, before the stop it causes
+    it('records the turn-off with the time it was decided', async () => {
+      const p = await installed()
+      const { m, tick, audits } = watching()
+      await m.startAll()
+      await publish(2, [versionEntry('0.1.0', p)], REVOKED)
+      clock = 5_000
+      tick()
+      await vi.waitFor(() => expect(audits).toContainEqual(expect.objectContaining({ ...turnedOff, at: 5_000 })))
+    })
+
+    // Final review minor 6
+    it('logs a check whose turn-off could not be applied', async () => {
+      const p = await installed()
+      const logs: string[] = []
+      const ticks: (() => void)[] = []
+      const m = createPluginManager({
+        profileDir: profile,
+        hostVersion: '1.5.5',
+        now: () => clock,
+        officialCatalog: OFFICIAL(),
+        log: (l) => void logs.push(l),
+        runtime: {
+          start: () => {},
+          restart: () => {},
+          stop: async () => {
+            throw new Error('the runtime would not stop it')
+          },
+          status: () => undefined,
+          forget: async () => {}
+        },
+        watchCatalog: { timer: (tick) => (ticks.push(tick), () => {}) }
+      })
+      await m.startAll()
+      await publish(2, [versionEntry('0.1.0', p)], REVOKED)
+      ticks.forEach((t) => t())
+      await vi.waitFor(() => expect(logs.some((l) => l.startsWith('plugins: the catalog check could not be applied') && l.includes('the runtime would not stop it'))).toBe(true))
+    })
+
+    // Final review minor 9: a plugin the catalog turned off has its panels' requests in flight ended, as a disable does
+    it('tells the Host which plugin it turned off', async () => {
+      const p = await installed()
+      const off: string[] = []
+      const ticks: (() => void)[] = []
+      const m = createPluginManager({
+        profileDir: profile,
+        hostVersion: '1.5.5',
+        now: () => clock,
+        officialCatalog: OFFICIAL(),
+        onTurnedOff: (id) => void off.push(id),
+        watchCatalog: { timer: (tick) => (ticks.push(tick), () => {}) }
+      })
+      await m.startAll()
+      await publish(2, [versionEntry('0.1.0', p)], REVOKED)
+      ticks.forEach((t) => t())
+      await vi.waitFor(() => expect(off).toEqual([ID]))
+    })
+
     it('the catalog answer says whether the check is on', async () => {
       const { m } = watching()
       expect(body(await m.catalog({})).autoCheck).toBe(true)
@@ -615,13 +737,62 @@ describe('the catalog that is set', () => {
     })
   })
 
+  // Final review I2, the person's decision: installing the version offered instead turns the plugin on when it was the
+  // catalog that turned it off; one the person turned off stays off
+  describe('installing the version offered instead', () => {
+    const withRealAudit = () => {
+      const audit = createPluginAudit({ file: path.join(pluginsRoot(profile), AUDIT_FILE), now: () => clock })
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock, officialCatalog: OFFICIAL(), audit })
+      return { m, audit }
+    }
+    const installOn = async (m: PluginManager, version: string): Promise<void> => {
+      const shown = body(await m.catalogInspect({ id: ID, version }))
+      const expected = { name: shown.id, version: shown.version, sha256: (shown.catalog as Record<string, unknown>).sha256, trust: shown.trust }
+      expect((await m.catalogInstall({ id: ID, version, grant: PERMS, expect: expected })).status).toBe(200)
+    }
+
+    it('turns the new version on when the catalog turned the old one off', async () => {
+      const { m } = withRealAudit()
+      const p1 = await pack('0.1.0')
+      const p2 = await pack('0.2.0')
+      await publish(1, [versionEntry('0.1.0', p1)])
+      expect((await m.catalogConfigure({ url: path.join(registry, 'index.json'), keys: [{ id: 'main', publicKey: key.publicKey }] })).status).toBe(200)
+      await m.catalog({ refresh: true })
+      await installOn(m, '0.1.0')
+      await publish(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], REVOKED)
+      await m.catalog({ refresh: true })
+      expect((await recordOf())?.enabled).toBe(false)
+      await installOn(m, '0.2.0')
+      expect(await recordOf()).toMatchObject({ version: '0.2.0', enabled: true })
+    })
+
+    it('keeps the new version off when the person had turned the old one off', async () => {
+      const { m, audit } = withRealAudit()
+      const p1 = await pack('0.1.0')
+      const p2 = await pack('0.2.0')
+      await publish(1, [versionEntry('0.1.0', p1)])
+      expect((await m.catalogConfigure({ url: path.join(registry, 'index.json'), keys: [{ id: 'main', publicKey: key.publicKey }] })).status).toBe(200)
+      await m.catalog({ refresh: true })
+      await installOn(m, '0.1.0')
+      expect((await pluginsCommand({ manager: m, cmd: 'plugins-disable', args: { id: ID }, role: 'cli', marks: { effects: 0 }, audit })).status).toBe(200)
+      await publish(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], REVOKED)
+      await m.catalog({ refresh: true })
+      await installOn(m, '0.2.0')
+      expect(await recordOf()).toMatchObject({ version: '0.2.0', enabled: false })
+    })
+  })
+
   it('a folder install of a version the catalog revokes gets the warning and keeps running', async () => {
     const p = await pack('0.1.0')
     expect((await manager.install({ path: path.join(dir, 'src-0.1.0'), grant: PERMS })).status).toBe(200)
     await publish(1, [versionEntry('0.1.0', p)], REVOKED)
     await configure()
-    await manager.catalog({ refresh: true })
+    const read = body(await manager.catalog({ refresh: true }))
     expect((await recordOf())?.enabled).toBe(true)
     expect(await rowOf(manager)).toMatchObject({ enabled: true, catalogRevoked: 'leaks a token' })
+    // Final review minor 15: the catalog screen says the same softer thing for an install from elsewhere
+    const entry = (read.plugins as Record<string, unknown>[])[0]
+    expect(entry.installedRevoked).toBeUndefined()
+    expect(entry.installedCatalogRevoked).toBe('leaks a token')
   })
 })

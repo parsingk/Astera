@@ -596,6 +596,10 @@ describe('docs/plugins.md', () => {
     expect(catalog).toContain(`every ${hours} hours`)
     expect(catalog).toContain('catalog-configure --auto-check off')
     expect(catalog).toContain('a catalog that cannot be read turns nothing off')
+    // Final review minor 13: only an install from the catalog that is set is turned off and kept off
+    expect(catalog).toContain('one installed from the catalog that is set is turned off')
+    // Final review I2, the person's decision
+    expect(catalog).toContain('installing it turns the plugin on again when the catalog was what turned it off')
     expect(prose(read('docs/plugin-registry.md'))).toContain(`within ${hours} hours`)
   })
 

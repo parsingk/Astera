@@ -175,7 +175,7 @@ import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTa
 import { panelCommands, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { usePluginRows } from './lib/pluginRows'
-import { markNoticesSeen, readSeenNotices, unseenNotices } from './lib/pluginNotices'
+import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
 import { useTheme } from './lib/theme'
 import { canStartSession, followAction, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
@@ -1772,9 +1772,10 @@ export default function App(): React.JSX.Element {
   const [seenNotices, setSeenNotices] = useState<ReadonlySet<string>>(() => readSeenNotices())
   const unseen = useMemo(() => unseenNotices(pluginRows ?? [], seenNotices), [pluginRows, seenNotices])
   useEffect(() => {
-    if (!showSettings || settingsTab !== 'plugins' || unseen.length === 0) return
-    markNoticesSeen(unseen)
-    setSeenNotices(readSeenNotices())
+    const mark = noticesToMark(showSettings, settingsTab, unseen)
+    if (mark.length === 0) return
+    // From memory: storage that refuses must not leave them unseen, which would run this again without end
+    setSeenNotices((s) => noticesSeenAfter(s, mark))
   }, [showSettings, settingsTab, unseen])
   const { setPluginThemes } = useTheme()
   useEffect(() => {

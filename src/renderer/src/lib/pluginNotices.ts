@@ -18,6 +18,18 @@ export function readSeenNotices(): Set<string> {
   }
 }
 
+/** What was seen once `keys` are marked: kept in memory from `prev`, so storage that refuses cannot bring them back (final
+ *  review I3), and written to storage as a convenience. */
+export function noticesSeenAfter(prev: ReadonlySet<string>, keys: readonly string[]): Set<string> {
+  markNoticesSeen(keys)
+  return new Set([...prev, ...keys])
+}
+
+/** The notices to mark seen now: those listed while Settings is open on the plugins tab, and none otherwise. */
+export function noticesToMark(settingsOpen: boolean, tab: string, unseen: readonly string[]): readonly string[] {
+  return settingsOpen && tab === 'plugins' ? unseen : []
+}
+
 /** Marks `keys` seen, beside what was seen before. */
 export function markNoticesSeen(keys: readonly string[]): void {
   try {

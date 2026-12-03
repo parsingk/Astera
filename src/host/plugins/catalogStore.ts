@@ -162,6 +162,9 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
 
   /** The kept copy as `src` trusts it now: for the official source its key list verified with the compiled root keys,
    *  then the index with the catalog keys that list names; for an own source the index with its keys. */
+  /** The kept copy `current` verified last, by its source and bytes. */
+  let lastVerified: { key: string; catalog: Catalog; listExpires: number | null } | null = null
+
   function readKept(src: ResolvedSource, k: Kept): { ok: true; catalog: Catalog; list: KeyList | null } | { ok: false; problem: string } {
     let keys: readonly CatalogKey[]
     let list: KeyList | null = null
@@ -358,13 +361,20 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
       const view = { official: src.kind === 'official', url: src.url }
       const k = await kept(src.url)
       if (k === null) return { ...view, catalog: null }
-      // Verified again with the keys trusted now: a key taken away, or a root key an update dropped, stops the copy
-      const r = readKept(src, k)
-      if (!r.ok) return { ...view, catalog: null, fetchedAt: k.fetchedAt, problem: r.problem }
-      // `official` is honoured only from the official catalog
-      const catalog = src.kind === 'own' ? { ...r.catalog, plugins: r.catalog.plugins.map(({ official: _official, ...e }) => e) } : r.catalog
+      // Verified again with the keys trusted now: a key taken away, or a root key an update dropped, stops the copy. The
+      // plugin list reads this every few seconds, so a copy verified with the same source and the same bytes is reused
+      // (PE-D part 2a, final review minor 14); its expiry is judged against the clock each time.
+      const key = JSON.stringify([src, k.sha256, k.sig, k.keys ?? null, k.keysSig ?? null])
+      let hit = lastVerified?.key === key ? lastVerified : null
+      if (hit === null) {
+        const r = readKept(src, k)
+        if (!r.ok) return { ...view, catalog: null, fetchedAt: k.fetchedAt, problem: r.problem }
+        // `official` is honoured only from the official catalog
+        const catalog = src.kind === 'own' ? { ...r.catalog, plugins: r.catalog.plugins.map(({ official: _official, ...e }) => e) } : r.catalog
+        hit = lastVerified = { key, catalog, listExpires: r.list !== null ? r.list.expires : null }
+      }
       const now = d.now()
-      return { ...view, catalog, fetchedAt: k.fetchedAt, expired: isExpired(catalog, now) || (r.list !== null && now > r.list.expires) }
+      return { ...view, catalog: hit.catalog, fetchedAt: k.fetchedAt, expired: isExpired(hit.catalog, now) || (hit.listExpires !== null && now > hit.listExpires) }
     },
     async download(v) {
       const s = await source()

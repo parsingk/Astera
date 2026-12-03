@@ -1125,7 +1125,7 @@ export const ko = {
   'settings.notifications.limitWaitingHint': '한도에 걸렸을 때 알림을 보냅니다.',
   'settings.notifications.accountSwitched': '계정을 전환할 때',
   'settings.notifications.accountSwitchedHint': '계정을 전환할 때 알림을 보냅니다.',
-  'settings.notifications.pluginRevoked': '플러그인 회수',
+  'settings.notifications.pluginRevoked': '플러그인이 회수되어 꺼질 때',
   'settings.notifications.pluginRevokedHint': '카탈로그가 설치된 버전을 회수해 플러그인이 꺼지면 한 번 알립니다.',
   'settings.workspace.hint': '새 작업 공간 기능을 하나씩 끌 수 있습니다. 명령 팔레트, 파일로 이동, 파일 내용에서 찾기는 한 상자를 함께 쓰므로, 단축키 탭에서 세 키를 모두 해제하면 꺼집니다.',
   'settings.workspace.layoutMemory': '창 배치 기억',

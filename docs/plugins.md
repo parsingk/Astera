@@ -1089,8 +1089,8 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   package is the one listed (the same id, version and trust level, asking for no more permissions than the index
   lists), then shows it for your approval as any install does. A failed download or install keeps the installed
   version. An update asking for a permission it was not granted asks you again.
-- A version the catalog revokes is never offered; one installed from the catalog is turned off when a verified index
-  names it, cannot be turned on, and is not deleted. There is no automatic update.
+- A version the catalog revokes is never offered; one installed from the catalog that is set is turned off when a
+  verified index names it, cannot be turned on, and is not deleted. There is no automatic update.
 - The Host checks the catalog by itself. When it starts, before any plugin starts, it reads the last index it verified
   (no network, expired or not) and turns off what that index revokes. Then, and every 6 hours while it runs, it fetches
   the catalog again, as long as a plugin is installed: with none, it contacts nobody. Only installs from the catalog
@@ -1098,7 +1098,8 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   package file whose version that index revokes is only warned of it. Astera keeps one verified index, the configured
   catalog's, so while a catalog of your own is set, installs from the official catalog are not checked against the
   official index. Each plugin's row says when a newer compatible version exists, and for a revoked one which newer
-  version to install instead. Only a verified index turns a plugin off, and a catalog that cannot be read turns nothing off:
+  version to install instead; installing it turns the plugin on again when the catalog was what turned it off, while
+  one you had turned off yourself stays off. Only a verified index turns a plugin off, and a catalog that cannot be read turns nothing off:
   the last good index stays, and the catalog's answer says why the check failed. `astera plugins catalog-configure --auto-check off` (or the switch in
   Settings, Plugins, Catalog) stops the checks after the start's offline one, and the catalog then says that
   revocations are not checked automatically; `--auto-check on` checks at once.

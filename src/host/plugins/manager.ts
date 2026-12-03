@@ -230,10 +230,13 @@ export function createPluginManager(d: {
    *  test says otherwise. */
   checkMs?: number
   /** The plugin audit log: a check's verdict and a rollback are recorded here (PE-D part 1). Absent: nothing is. */
-  audit?: Pick<PluginAudit, 'record'>
+  audit?: Pick<PluginAudit, 'record'> & Partial<Pick<PluginAudit, 'flushed'>>
   /** The Host checks the catalog by itself once `startAll` has run, and every `everyMs` (PE-D part 2a); `timer` is for
    *  tests (an unref'd interval otherwise). Absent: only the start's check of the kept index, with no network. */
   watchCatalog?: { everyMs?: number; timer?: (tick: () => void, ms: number) => () => void }
+  /** Told of each plugin the catalog turned off (PE-D part 2a, final review minor 9): the Host ends its panels' requests
+   *  in flight, as a person's disable does. */
+  onTurnedOff?: (id: string) => void
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
@@ -1015,6 +1018,9 @@ export function createPluginManager(d: {
       // running (final review minor 10).
       if (!holdsOlder && !(await gone(previousDir)))
         throw new Refused(500, `${previousDir} could not be deleted; close what uses it and install again`)
+      // PE-D part 2a: a version installed in place of one the catalog revoked and turned off is turned on (the person's
+      // decision, final review I2)
+      const turnOn = previous !== undefined && (await turnedOffByCatalog(previous))
       // A running copy stops before its folder moves: Windows will not move a folder a process runs from. If the change
       // then fails, the earlier copy is put back and started again.
       if (previous) await d.runtime?.stop(previous.id)
@@ -1053,7 +1059,7 @@ export function createPluginManager(d: {
         id: m.id,
         version: m.version,
         folder,
-        enabled: previous?.enabled ?? true,
+        enabled: turnOn || (previous?.enabled ?? true),
         granted,
         installedAt: now(),
         installId: previous?.installId ?? hex(),
@@ -1541,16 +1547,20 @@ export function createPluginManager(d: {
 
   // The Host's own check of the catalog (PE-D part 2a, spec §4.3 and §5.2). Off when the person turned it off, and with no
   // plugin installed: then a check protects nothing, and Astera contacts nobody. A check that cannot read the catalog
-  // changes nothing installed; its problem stays for the catalog's answer until a check reads it again.
+  // changes nothing installed; its problem stays for the catalog's answer, for that catalog only, until any refresh of it
+  // reads it again or the catalog is set to another (final review I1).
   let watching = false
-  let checkProblem: string | null = null
+  let checkProblem: { url: string; problem: string } | null = null
   async function checkCatalog(): Promise<void> {
     if (!(await readAutoCheck(root))) return
     if ((await readRegistry(root).catch(() => [] as PluginRecord[])).length === 0) return
+    const url = (await catalogStore.source()).url
     const fetched = await catalogStore.refresh()
-    checkProblem = fetched.ok ? null : fetched.problem
+    checkProblem = fetched.ok ? null : { url, problem: fetched.problem }
     if (!fetched.ok) d.log?.(`plugins: the catalog could not be checked: ${fetched.problem}`)
-    await serial(() => catalogRead(fetched))
+    const applied = await serial(() => catalogRead(fetched))
+    // What the check could not do (a turn-off the registry or the runtime refused) is said in the log, as nobody asked
+    if (applied.status !== 200) d.log?.(`plugins: the catalog check could not be applied: ${(applied.body as { error?: string }).error ?? applied.status}`)
   }
   const checkSoon = (): void =>
     void checkCatalog().catch((e: unknown) => d.log?.(`plugins: the catalog could not be checked: ${e instanceof Error ? e.message : String(e)}`))
@@ -1569,6 +1579,18 @@ export function createPluginManager(d: {
     checkSoon()
   }
 
+  /** Whether `r` is off because the catalog that is set revoked its version and turned it off, rather than because the
+   *  person did (PE-D part 2a, final review I2, the person's decision): its last turn on or off in the audit log is the
+   *  catalog's. An install in its place is then turned on; one the person turned off stays off. A log that no longer goes
+   *  back that far reads as the person's. */
+  async function turnedOffByCatalog(r: PluginRecord): Promise<boolean> {
+    if (r.enabled || (await revokedReason(r)) === null) return false
+    await d.audit?.flushed?.()
+    const entries = await readPluginAudit([path.join(root, AUDIT_FILE), path.join(root, AUDIT_APP_FILE)], { plugin: r.id, lines: 200 })
+    const last = [...entries].reverse().find((e) => e.event === 'enabled' || e.event === 'disabled')
+    return last?.event === 'disabled' && last.by === 'catalog'
+  }
+
   /** Turns off each enabled install from the catalog `c` belongs to whose version `c` revokes (spec §4.3): it is
    *  stopped, kept with its data, and recorded. A refresh does it from the fetched index, the Host's start from the one
    *  it kept (PE-D part 2a). In the queue. */
@@ -1577,9 +1599,12 @@ export function createPluginManager(d: {
     if (!c.catalog) return off
     for (const r of await readRegistry(root)) {
       if (!r.enabled || catalogFacts(r, c, host.version).revoked === undefined) continue
+      // Recorded at the moment it was decided, so the line comes before the stop it causes (final review minor 5)
+      const at = now()
       await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
+      d.onTurnedOff?.(r.id)
       await d.runtime?.stop(r.id)
-      d.audit?.record({ plugin: r.id, event: 'disabled', by: 'catalog', detail: 'revoked by the catalog' })
+      d.audit?.record({ plugin: r.id, event: 'disabled', by: 'catalog', detail: 'revoked by the catalog', at })
       off.push(r.id)
     }
     return off
@@ -1599,12 +1624,19 @@ export function createPluginManager(d: {
         ...e,
         latest,
         installed: rec ? { version: rec.version, enabled: rec.enabled, fromCatalog: rec.source.kind === 'catalog' } : null,
-        ...(rec && c.catalog && isRevoked(c.catalog, e.id, rec.version) !== null ? { installedRevoked: isRevoked(c.catalog, e.id, rec.version) } : {}),
+        // PE-D part 2a (final review minor 15): the same rule as the plugin's row, revoked for an install from this
+        // catalog, a softer warning for one from elsewhere
+        ...(rec && catalogFacts(rec, c, host.version).revoked !== undefined ? { installedRevoked: catalogFacts(rec, c, host.version).revoked } : {}),
+        ...(rec && catalogFacts(rec, c, host.version).catalogRevoked !== undefined ? { installedCatalogRevoked: catalogFacts(rec, c, host.version).catalogRevoked } : {}),
         ...(rec && latest && newPermissions.length > 0 ? { newPermissions } : {})
       }
     })
     // A refresh asked for answers its own outcome; a plain read also says what the Host's last check could not read
-    const problem = fetched ? (fetched.ok ? c.problem : fetched.problem) : (checkProblem ?? c.problem)
+    // A refresh asked for answers its own outcome, and a good one ends what an earlier check could not read; a plain read
+    // also says what the Host's last check of this catalog could not read
+    if (fetched?.ok === true && checkProblem?.url === c.url) checkProblem = null
+    const lastCheck = checkProblem !== null && checkProblem.url === c.url ? checkProblem.problem : undefined
+    const problem = fetched ? (fetched.ok ? c.problem : fetched.problem) : (lastCheck ?? c.problem)
     return {
       status: 200,
       body: {
@@ -1637,6 +1669,8 @@ export function createPluginManager(d: {
       if (a.autoCheck && !was && d.watchCatalog) checkSoon()
       return { status: 200, body: { configured: true, autoCheck: a.autoCheck, changed: was !== a.autoCheck } }
     }
+    // Another catalog: what a check could not read of the one before is not this one's (final review I1)
+    checkProblem = null
     if (a.clear === true) {
       // Back to the official catalog, whose floor clearing never drops (PE-C)
       const { changed } = await catalogStore.clearSource()
@@ -1838,8 +1872,10 @@ export function createPluginManager(d: {
       serial(async () => {
         // PE-D part 2a: what the kept index revokes is turned off before anything starts, with no network and expired or
         // not (an expired index still knows what it revoked)
-        await turnOffRevoked(await catalogStore.current()).catch((e: unknown) => d.log?.(`plugins: the kept catalog could not be read at start: ${e instanceof Error ? e.message : String(e)}`))
-        for (const r of await readRegistry(root)) await startOrFail(r)
+        const kept = await catalogStore.current()
+        await turnOffRevoked(kept).catch((e: unknown) => d.log?.(`plugins: a version the kept catalog revokes could not be turned off at start: ${e instanceof Error ? e.message : String(e)}`))
+        // One that could not be turned off is still not started (final review minor 4)
+        for (const r of await readRegistry(root)) if (catalogFacts(r, kept, host.version).revoked === undefined) await startOrFail(r)
         return { status: 200, body: {} }
       }).then((a) => {
         // Nobody asked, so nobody would hear the refusal: the Host's log says why nothing runs (2b final review M5).

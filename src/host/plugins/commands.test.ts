@@ -339,7 +339,7 @@ describe('index.ts gives the Host a plugin manager', () => {
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.ts'), 'utf8')
     // PE-D part 2a: the Host checks the catalog by itself
     expect(src).toMatch(
-      /const plugins = createPluginManager\(\{ profileDir, hostVersion, runtime: pluginRuntime, log: \(m\) => log\.write\(m\), calls: pluginCalls, audit: pluginAudit, watchCatalog: \{\} \}\)/
+      /const plugins = createPluginManager\(\{\s*profileDir,\s*hostVersion,\s*runtime: pluginRuntime,\s*log: \(m\) => log\.write\(m\),\s*calls: pluginCalls,\s*audit: pluginAudit,\s*watchCatalog: \{\},[^}]*onTurnedOff: \(id\) => panelBroker\.cancelAll\(id\)\s*\}\)/
     )
     // PE-D part 1: the runtime's word feeds the manager's health check
     expect(src).toMatch(/onState: \(id, state, reason\) => plugins\.runtimeChanged\(id, state, reason\)/)

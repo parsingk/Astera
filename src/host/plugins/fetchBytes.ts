@@ -20,16 +20,17 @@ export const PLUGIN_FILE_HOSTS: readonly string[] = ['github.com', 'objects.gith
 /** Why a download that started at `start` may not follow a redirect to `next`, or null. The redirect goes to the same
  *  host (and port), or to one of PLUGIN_FILE_HOSTS, and never to localhost or a loopback or private address, not even
  *  on the same host: the files are pinned by their sha256, so this limit is about where Astera connects. */
-export function redirectRefusal(start: string, next: string): string | null {
+export function redirectRefusal(start: string, next: string, at: string = start): string | null {
   const from = new URL(start)
   const to = new URL(next)
-  const name = to.hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1')
+  const name = to.hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1').replace(/\.$/, '')
   const place = addressClass(name)
-  if (name === 'localhost' || place === 'loopback' || place === 'private' || place === 'blocked')
-    return `${start} redirects to ${next}, a local or private address Astera does not fetch plugin files from`
+  // `at` is the hop that redirected, which a longer chain names rather than the first address (final review minor 7)
+  if (name === 'localhost' || name.endsWith('.localhost') || place === 'loopback' || place === 'private' || place === 'blocked')
+    return `${at} redirects to ${next}, a local or private address Astera does not fetch plugin files from`
   if (to.host.toLowerCase() === from.host.toLowerCase()) return null
   if (to.port === '' && PLUGIN_FILE_HOSTS.includes(name)) return null
-  return `${start} redirects to ${next}, which is neither ${from.host.toLowerCase()} nor a host Astera accepts plugin files from`
+  return `${at} redirects to ${next}, which is neither ${from.host.toLowerCase()} nor a host Astera accepts plugin files from`
 }
 
 export const isHttpsUrl = (v: string): boolean => {
@@ -68,7 +69,7 @@ export function createFetcher(d: { fetch?: typeof fetch; startMs?: number; idleM
       if (location === null) throw new Error(`${what} answered ${res.status} with no address to go to`)
       const next = new URL(location, at).href
       if (!isHttpsUrl(next)) throw new Error(`${at} redirects to ${next}, not an https address`)
-      const refused = redirectRefusal(url, next)
+      const refused = redirectRefusal(url, next, at)
       if (refused !== null) throw new Error(refused)
       if (hop >= MAX_REDIRECTS) throw new Error(`${what} redirects more than ${MAX_REDIRECTS} times`)
       at = next

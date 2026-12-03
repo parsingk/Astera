@@ -162,6 +162,8 @@ export function PluginCatalogView({
             {str(p.sourceUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.source', { url: str(p.sourceUrl) })}</p>}
             {str(p.issuesUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.report', { url: str(p.issuesUrl) })}</p>}
             {typeof p.installedRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: p.installedRevoked })}</p>}
+            {/* PE-D part 2a: an install from elsewhere gets the softer warning the plugin's row gives */}
+            {typeof p.installedCatalogRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked })}</p>}
             {/* PE-D part 2a: the newer version to install instead, beside the revoked line */}
             {typeof p.installedRevoked === 'string' && canInstall && latest && installed && <p className="settings-hint">{t('settings.plugins.replacement', { version: str(latest.version) })}</p>}
             {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}

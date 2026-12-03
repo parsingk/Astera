@@ -953,7 +953,17 @@ async function main(): Promise<void> {
       orch: { ready: () => orch.ready(), state: () => orch.state() }
     })
   })
-  const plugins = createPluginManager({ profileDir, hostVersion, runtime: pluginRuntime, log: (m) => log.write(m), calls: pluginCalls, audit: pluginAudit, watchCatalog: {} })
+  const plugins = createPluginManager({
+    profileDir,
+    hostVersion,
+    runtime: pluginRuntime,
+    log: (m) => log.write(m),
+    calls: pluginCalls,
+    audit: pluginAudit,
+    watchCatalog: {},
+    // A plugin the catalog turned off has its panels' requests in flight ended, as a disable does (PE-D part 2a)
+    onTurnedOff: (id) => panelBroker.cancelAll(id)
+  })
   // A plugin panel's network requests, panel secrets, lasting state and messages to its Host code, asked by the app once
   // main has decided which plugin the panel is and that the person just acted (PE-B part 1)
   const panelBroker = createPanelBroker({ profileDir, records: () => plugins.records(), net: createPanelNet(), runtime: pluginRuntime, audit: pluginAudit, calls: pluginCalls })

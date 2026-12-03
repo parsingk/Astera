@@ -500,7 +500,7 @@ export const ja: Catalog = {
   'settings.plugins.catalog.autoCheck': 'カタログを自動で確認',
   'settings.plugins.catalog.autoCheckHint':
     'プラグインがインストールされていれば、起動時と 6 時間ごとにカタログを読み、取り消されたバージョンを止めて更新を探します。',
-  'settings.plugins.catalog.autoCheckOff': '取り消しを自動では確認していません。確認するにはカタログを読み直してください。',
+  'settings.plugins.catalog.autoCheckOff': '取り消しを自動では確認していません。確認するにはカタログを再読み込みしてください。',
   'settings.plugins.catalog.search': 'プラグインを検索',
   'settings.plugins.catalog.category': 'カテゴリー',
   'settings.plugins.catalog.allCategories': 'すべてのカテゴリー',
@@ -2453,7 +2453,7 @@ export const ja: Catalog = {
   'notify.limitShown': '上限で停止しました。自動では再開しません',
   'notify.accountSwitched': '{label} に切り替えました',
   'notify.fallbackTitle': 'Astera',
-  'notify.pluginRevoked': '{name} {version} が取り消されたため停止しました',
+  'notify.pluginRevoked': '{name} {version} が取り消されたため無効にしました',
   'notify.offlineRolls': 'Astera が Host から切り離されていた間に、{n} 件のセッションが使用上限に達しました',
   // JobsView.tsx, App.tsx — 読み取り専用の Jobs サイドバー（オーケストレーションの Run/Task 一覧）
   'jobs.rail.open': 'Jobs',
@@ -2741,8 +2741,8 @@ export const ja: Catalog = {
   'settings.notifications.limitWaitingHint': '使用上限でセッションが止まったときに送ります。',
   'settings.notifications.accountSwitched': 'アカウントを切り替えたとき',
   'settings.notifications.accountSwitchedHint': 'アカウントの自動切り替えでセッションが別のアカウントに移ったときに送ります。',
-  'settings.notifications.pluginRevoked': 'プラグインの取り消し',
-  'settings.notifications.pluginRevokedHint': 'カタログがインストール済みのバージョンを取り消してプラグインが止まったときに、一度だけ送ります。',
+  'settings.notifications.pluginRevoked': 'プラグインが取り消されたとき',
+  'settings.notifications.pluginRevokedHint': 'カタログがインストール済みのバージョンを取り消してプラグインが無効になったときに、一度だけ送ります。',
   'settings.workspace.hint': '新しいワークスペース機能を個別にオフにできます。コマンドパレット、ファイルへ移動、ファイル内を検索は 1 つのボックスを共有するため、ショートカットタブで 3 つのキーをすべて解除するとオフになります。',
   'settings.workspace.layoutMemory': 'レイアウトを記憶',
   'settings.workspace.layoutMemoryHint': 'ウィンドウを閉じたときの分割、タブ、サイドバー、下部パネルを次回起動時に復元します。オフにすると保存したレイアウトを削除します。',
