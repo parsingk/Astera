@@ -8,7 +8,7 @@ import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
 import { PluginCatalog } from './PluginCatalog'
-import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, replacesOf, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
 import { useFocusBack } from '../lib/focusBack'
 import { restoreTarget } from '../lib/dialogFocus'
@@ -166,7 +166,8 @@ export function PluginsSettings(): React.JSX.Element {
             ...source,
             grant: answer.checked,
             // The trust level shown too, so a folder that changed it in between is refused (final review M7)
-            expect: { name: str(seen.body.name), version: str(seen.body.version), ...(str(seen.body.trust) !== '' ? { trust: str(seen.body.trust) } : {}) }
+            // PE-D part 1: and the installed source it showed as changed
+            expect: { name: str(seen.body.name), version: str(seen.body.version), ...(str(seen.body.trust) !== '' ? { trust: str(seen.body.trust) } : {}), ...replacesOf(seen.body) }
           })
           .catch(failed)
       )

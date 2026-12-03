@@ -18,6 +18,7 @@ import { NpmUnavailable } from './ownNpm'
 import { PackageRefused, extractPackage } from './tarball'
 import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeRegistry, type PluginRecord } from './registry'
 import { createActivationWatch, isVerifiedCopy } from './activation'
+import { describeSource, sourceChanged, sourceKey } from './installSource'
 import { moveRetrying, type Rename } from './moves'
 import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
 import { coerceSetting, missingRequired, type SettingField, type SettingValue } from '../../core/plugins/settings'
@@ -694,17 +695,25 @@ export function createPluginManager(d: {
 
   async function inspect(a: { path?: unknown; npm?: unknown; file?: unknown }): Promise<PluginsAnswer> {
     const source = await sourceOf('plugins-inspect', a)
-    if (source.kind === 'folder') return { status: 200, body: await inspection(source.folder, source.folder) }
+    if (source.kind === 'folder') return { status: 200, body: await inspection(source.folder, source.folder, { kind: 'folder', path: source.folder }) }
     if (source.kind === 'file')
-      return fromFile(source.file, async (folder, sha256) => ({ status: 200, body: { ...(await inspection(folder, source.file)), source: { file: source.file, sha256 } } }))
+      return fromFile(source.file, async (folder, sha256) => ({
+        status: 200,
+        body: { ...(await inspection(folder, source.file, { kind: 'file', path: source.file, sha256 })), source: { file: source.file, sha256 } }
+      }))
     return fromNpm(source.spec, async (folder, got) => {
       if (got.name !== source.name) throw new Refused(400, `npm answered ${source.spec} with a package that says it is ${got.name}@${got.version}`)
-      return { status: 200, body: { ...(await inspection(folder, `${source.spec} from npm`)), source: { npm: source.spec, version: got.version } } }
+      return {
+        status: 200,
+        body: { ...(await inspection(folder, `${source.spec} from npm`, { kind: 'npm', spec: source.spec, version: got.version })), source: { npm: source.spec, version: got.version } }
+      }
     })
   }
 
-  /** What `folder` holds, as a person approves it; refusals name `shownAs`, where it came from. */
-  async function inspection(folder: string, shownAs: string): Promise<Record<string, unknown>> {
+  /** What `folder` holds, as a person approves it; refusals name `shownAs`, where it came from. `incoming` is the source
+   *  it would be installed from: an installed copy from another source says so (PE-D part 1, source pinning), with the key
+   *  the install must carry back as `expect.replaces`. */
+  async function inspection(folder: string, shownAs: string, incoming: PluginRecord['source']): Promise<Record<string, unknown>> {
     const layout = await layoutProblem(folder)
     if (layout !== null) throw new Refused(400, `cannot install from ${shownAs}: ${layout}`)
     const read = await readManifest(folder)
@@ -730,8 +739,15 @@ export function createPluginManager(d: {
       ...(m.engines !== undefined ? { engines: m.engines } : {}),
       compatible: reason === null,
       ...(reason !== null ? { reason } : {}),
-      ...(installed ? { installed: { version: installed.version, enabled: installed.enabled } } : {})
+      ...(installed ? { installed: installedShown(installed, incoming) } : {})
     }
+  }
+
+  /** The installed copy as an approval shows it: its version, whether it runs, where it came from, and whether this
+   *  install changes that. */
+  const installedShown = (installed: PluginRecord, incoming: PluginRecord['source']): Record<string, unknown> => {
+    const change = sourceChanged(installed.source, incoming)
+    return { version: installed.version, enabled: installed.enabled, source: installed.source, sourceChange: change, ...(change ? { replaces: sourceKey(installed.source) } : {}) }
   }
 
   /** What `folder` holds, if it can be installed with `grant` as the person saw it; refusals name `shownAs`, the folder
@@ -870,7 +886,7 @@ export function createPluginManager(d: {
         throw e
       }
       const checked = await installable(staging, shownAs, grant, expected)
-      return await exclusive(() => commit(staging, checked, source, operationId, dev))
+      return await exclusive(() => commit(staging, checked, source, operationId, dev, (expected as { replaces?: unknown } | undefined)?.replaces))
     } finally {
       await discard(staging)
     }
@@ -882,7 +898,9 @@ export function createPluginManager(d: {
     checked: { manifest: PluginManifest; granted: (PluginPermission | PluginUiPermission)[]; origins: { origin: string; access: OriginAccess }[] },
     source: PluginRecord['source'],
     operationId: string,
-    dev: boolean
+    dev: boolean,
+    /** The installed source the approval showed (`expect.replaces`): needed when this install changes it. */
+    replaces: unknown
   ): Promise<PluginsAnswer> {
     {
       const { manifest: m, granted, origins } = checked
@@ -890,6 +908,10 @@ export function createPluginManager(d: {
       const folder = pluginFolderName(m.id)
       const final = path.join(installed, folder)
       const previous = records.find((r) => r.id === m.id)
+      // Source pinning (PE-D part 1): an install from another source than the installed copy's goes only with that change
+      // approved, before anything stops or moves
+      if (previous && sourceChanged(previous.source, source) && replaces !== sourceKey(previous.source))
+        throw new Refused(409, `the plugin it would replace came from ${describeSource(previous.source)}; run the install again to see it`)
       // PE-D part 1: a copy with a host entry is checked once it starts. The earlier copy is kept as the previous version
       // when it is verified (asked before the stop below, which ends what the runtime knew of it), and a dev install keeps
       // none. An unverified earlier copy is discarded as before, and a verified previous version kept for it stays.
@@ -1509,12 +1531,18 @@ export function createPluginManager(d: {
     if (wontRun !== null) throw new Refused(409, `${entry.id} ${version.version} from the catalog will not run here: ${wontRun}`)
   }
 
+  /** A catalog install's source as its record keeps it: the artifact, and the index and publisher it came from (PE-D
+   *  part 1, source pinning). */
+  async function catalogSourceOf(entry: CatalogEntry, version: CatalogVersion, sha256: string): Promise<PluginRecord['source']> {
+    return { kind: 'catalog', id: entry.id, version: version.version, sha256, url: version.artifactUrl, index: (await catalogStore.source()).url, publisher: entry.publisher }
+  }
+
   async function catalogInspect(a: { id?: unknown; version?: unknown }): Promise<PluginsAnswer> {
     const { entry, version } = await catalogPick('plugins-catalog-inspect', a)
     const file = await catalogFile(entry, version)
     return fromFile(file, async (folder, sha256) => {
       await catalogMatch(folder, entry, version)
-      const shown = await inspection(folder, `${entry.id} ${version.version} from the catalog`)
+      const shown = await inspection(folder, `${entry.id} ${version.version} from the catalog`, await catalogSourceOf(entry, version, sha256))
       return {
         status: 200,
         body: {
@@ -1544,7 +1572,12 @@ export function createPluginManager(d: {
       throw new Refused(400, 'plugins-catalog-install needs expect: the { name, version, sha256, trust } its inspect showed')
     // What was shown is what the index names, byte for byte
     if (want.sha256 !== version.sha256) throw new Refused(409, `the catalog's ${entry.id} ${version.version} changed after it was shown; run the install again`)
-    const expected = { name: want.name, version: want.version, ...(typeof want.trust === 'string' ? { trust: want.trust } : {}) }
+    const expected = {
+      name: want.name,
+      version: want.version,
+      ...(typeof want.trust === 'string' ? { trust: want.trust } : {}),
+      ...(want.replaces !== undefined ? { replaces: want.replaces } : {})
+    }
     await readRegistry(root)
     const op = hex()
     return locks.run(entry.id, 'change', op, async () => {
@@ -1554,7 +1587,7 @@ export function createPluginManager(d: {
         await catalogMatch(folder, entry, version)
         const shownAs = `${entry.id} ${version.version} from the catalog`
         await installable(folder, shownAs, grant as string[], expected)
-        return place(folder, shownAs, grant as string[], expected, { kind: 'catalog', id: entry.id, version: version.version, sha256: got, url: version.artifactUrl }, op)
+        return place(folder, shownAs, grant as string[], expected, await catalogSourceOf(entry, version, got), op)
       })
     }).finally(pruneDownloads)
   }

@@ -4,7 +4,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { AUDIT_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
-import { grantOf, type PluginCall } from './plugins'
+import { grantOf, replacesShown, type PluginCall } from './plugins'
 
 /** `plugins catalog-configure`'s flags as the Host takes them: `--url` with `--key id=publicKey[,id=publicKey]`, or `--clear`. */
 export function catalogConfigureArgs(args: Record<string, unknown>): { args: Record<string, unknown> } | { error: string } {
@@ -45,7 +45,14 @@ export async function catalogInstall<R extends PluginCall>(a: {
       id: a.args.id,
       version: inspection.version,
       grant,
-      expect: { name: inspection.id, version: inspection.version, sha256: catalog.sha256, ...(typeof inspection.trust === 'string' ? { trust: inspection.trust } : {}) }
+      expect: {
+        name: inspection.id,
+        version: inspection.version,
+        sha256: catalog.sha256,
+        ...(typeof inspection.trust === 'string' ? { trust: inspection.trust } : {}),
+        // PE-D part 1: the installed source the inspect showed as changed
+        ...replacesShown(inspection)
+      }
     },
     a.request
   )

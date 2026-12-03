@@ -130,6 +130,25 @@ describe('installPlugin', () => {
   })
 })
 
+// PE-D part 1 (source pinning): an install from another source says where the installed copy came from, and --yes carries
+// back the key the inspect gave, as it carries the version
+describe('a source change', () => {
+  const CHANGED = { ...INSPECTION, installed: { version: '0.9.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: true, replaces: 'folder:/a' } }
+
+  it('the approval names the source it replaces when it changes', () => {
+    expect(approvalMessage(CHANGED)).toContain('It replaces 0.9.0 installed from the folder /a.')
+    expect(approvalMessage({ ...CHANGED, installed: { version: '0.9.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false } })).toContain(
+      'It replaces the installed 0.9.0.'
+    )
+  })
+
+  it('--yes passes expect.replaces from the inspect it printed', async () => {
+    const h = host({ status: 200, body: CHANGED })
+    await installPlugin({ args: { path: 'jira', yes: true }, cwd: CWD, request: undefined, call: h.call })
+    expect(h.calls[1].args.expect).toEqual({ name: '@acme/astera-jira', version: '1.0.0', replaces: 'folder:/a' })
+  })
+})
+
 describe('approvalMessage', () => {
   // Final review m8: a package file is approved by what it is: the file and the sha256 of the bytes that will install
   it('names the package file and its sha256', () => {

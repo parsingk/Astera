@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createPluginManager, type PluginManager } from './manager'
-import { readRegistry, pluginsRoot } from './registry'
+import { readRegistry, pluginsRoot, writeRegistry } from './registry'
 import { copyPluginFolder } from './copyFolder'
 import { packFolder } from './pack'
 import { generateCatalogKey, signIndex } from './catalogVerify'
@@ -289,6 +289,51 @@ describe('the plugin catalog in the manager, final review fixes', () => {
     release()
     await refreshing
     expect(listed).toBe('listed')
+  })
+})
+
+// PE-D part 1 (design "Source pinning"): a catalog install records where it came from; an older record without it updates
+// quietly; a catalog install over a folder install names the change and needs it approved.
+describe('catalog sources', () => {
+  const ID = 'astera-hello-panel'
+  const PERMS = ['commands.register', 'panels.register', 'workspace.read']
+  const ready = async (): Promise<void> => {
+    await publish(1, [versionEntry('0.1.0', await pack('0.1.0')), versionEntry('0.2.0', await pack('0.2.0'))])
+    await configure()
+    await manager.catalog({ refresh: true })
+  }
+  const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+
+  it('a catalog install records the index and the publisher', async () => {
+    await ready()
+    expect((await manager.catalogInstall({ id: ID, version: '0.1.0', grant: PERMS, expect: await expectOf('0.1.0') })).status).toBe(200)
+    expect((await recordOf())?.source).toMatchObject({ kind: 'catalog', index: path.join(registry, 'index.json'), publisher: 'example' })
+  })
+
+  it('an existing catalog install with neither updates with no new approval', async () => {
+    await ready()
+    await manager.catalogInstall({ id: ID, version: '0.1.0', grant: PERMS, expect: await expectOf('0.1.0') })
+    // As an Astera before PE-D part 1 wrote it
+    const rs = await readRegistry(pluginsRoot(profile))
+    await writeRegistry(
+      pluginsRoot(profile),
+      rs.map((r) => (r.source.kind === 'catalog' ? { ...r, source: { kind: 'catalog' as const, id: r.source.id, version: r.source.version, sha256: r.source.sha256, url: r.source.url } } : r))
+    )
+    expect((await manager.catalogInstall({ id: ID, version: '0.2.0', grant: PERMS, expect: await expectOf('0.2.0') })).status).toBe(200)
+  })
+
+  it('a catalog install over a folder install needs expect.replaces', async () => {
+    await ready()
+    const folder = path.join(dir, 'hello-folder')
+    await copyPluginFolder(path.join(examples, 'hello-panel'), folder)
+    expect((await manager.install({ path: folder, grant: PERMS })).status).toBe(200)
+    const plain = await manager.catalogInstall({ id: ID, version: '0.2.0', grant: PERMS, expect: await expectOf('0.2.0') })
+    expect(plain.status).toBe(409)
+    expect(body(plain).error).toBe(`the plugin it would replace came from the folder ${folder}; run the install again to see it`)
+    const shown = body(await manager.catalogInspect({ id: ID, version: '0.2.0' }))
+    expect(shown.installed).toMatchObject({ sourceChange: true, replaces: `folder:${folder}` })
+    const done = await manager.catalogInstall({ id: ID, version: '0.2.0', grant: PERMS, expect: { ...(await expectOf('0.2.0')), replaces: `folder:${folder}` } })
+    expect(done.status).toBe(200)
   })
 })
 

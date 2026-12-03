@@ -1862,7 +1862,7 @@ describe('network grants', () => {
     { origin: 'http://localhost:3000', access: 'read' }
   ]
   async function uiPlugin(o: { version?: string; origins?: unknown[]; permissions?: string[] } = {}): Promise<string> {
-    const at = await plugin(`ui ${o.version ?? '1.0.0'}`, {
+    const at = await plugin('ui', {
       name: ID,
       version: o.version ?? '1.0.0',
       permissions: o.permissions ?? ['panels.register', 'network.request'],
@@ -1996,7 +1996,7 @@ describe('keeping the previous copy', () => {
     const v1 = await plugin('v1', { version: '1.0.0' })
     await manager.install({ path: v1, grant: ['jobs.read'] })
     await passed()
-    const r = await manager.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read', 'jobs.create'] })
+    const r = await manager.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read', 'jobs.create'] })
     expect(r.status).toBe(200)
     expect(await versionIn(previousDir())).toBe('1.0.0')
     expect(await versionIn(path.join(installed(), FOLDER_NAME))).toBe('1.1.0')
@@ -2012,7 +2012,7 @@ describe('keeping the previous copy', () => {
       return at
     }
     await manager.install({ path: await ui('u1', '1.0.0'), grant: ['panels.register'] })
-    const r = await manager.install({ path: await ui('u2', '1.1.0'), grant: ['panels.register'] })
+    const r = await manager.install({ path: await ui('u1', '1.1.0'), grant: ['panels.register'] })
     expect(body(r).activation).toBeUndefined()
     const rec = (await readRegistry(pluginsRoot(profile))).find((x) => x.id === 'ui-only')
     expect(rec?.activation).toBeUndefined()
@@ -2023,9 +2023,9 @@ describe('keeping the previous copy', () => {
   it('a dev install keeps no previous and drops an existing one', async () => {
     await manager.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     await passed()
-    await manager.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await manager.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     expect(existsSync(previousDir())).toBe(true)
-    await manager.install({ path: await plugin('v3', { version: '1.2.0' }), grant: ['jobs.read'], dev: true })
+    await manager.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'], dev: true })
     expect(existsSync(previousDir())).toBe(false)
     expect((await recordOf())?.previous).toBeUndefined()
   })
@@ -2034,8 +2034,8 @@ describe('keeping the previous copy', () => {
   it('a second update while the first is checking keeps the copy that passed', async () => {
     await manager.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     await passed()
-    await manager.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
-    const r = await manager.install({ path: await plugin('v3', { version: '1.2.0' }), grant: ['jobs.read'] })
+    await manager.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    const r = await manager.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'] })
     expect(r.status).toBe(200)
     expect(await versionIn(previousDir())).toBe('1.0.0')
     expect((await recordOf())?.previous?.version).toBe('1.0.0')
@@ -2048,7 +2048,7 @@ describe('keeping the previous copy', () => {
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     await passed()
     rt.statuses.set(ID, { status: 'failed', reason: 'boom' })
-    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     expect(existsSync(previousDir())).toBe(false)
     expect((await recordOf())?.previous).toBeUndefined()
   })
@@ -2071,7 +2071,7 @@ describe('keeping the previous copy', () => {
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     await passed()
     rt.calls.length = 0
-    const r = await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    const r = await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     expect(r.status).toBe(500)
     expect(await versionIn(path.join(installed(), FOLDER_NAME))).toBe('1.0.0')
     expect((await recordOf())?.version).toBe('1.0.0')
@@ -2111,7 +2111,7 @@ describe('the health check', () => {
   it('a new copy that runs through the window is active: no activation, no previous, no .previous folder, audit activated', async () => {
     const { m, events } = setup()
     await installPassed(m)
-    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     expect(existsSync(previousDir())).toBe(true)
     m.runtimeChanged(ID, 'running')
     await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
@@ -2157,7 +2157,7 @@ describe('the health check', () => {
     const { m } = setup()
     await installPassed(m)
     await m.setEnabled(ID, false)
-    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     await sleep(CHECK_MS * 2)
     expect((await recordOf())?.activation).toBeDefined()
     expect(existsSync(previousDir())).toBe(true)
@@ -2171,7 +2171,7 @@ describe('the health check', () => {
     const { m, rt } = setup()
     await installPassed(m)
     await m.safeMode({ on: true })
-    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     await sleep(CHECK_MS * 2)
     expect((await recordOf())?.activation).toBeDefined()
     expect(existsSync(previousDir())).toBe(true)
@@ -2186,7 +2186,7 @@ describe('the health check', () => {
     const { m } = setup()
     await installPassed(m)
     const schema = { type: 'object', properties: { token: { type: 'string' } }, required: ['token'] }
-    await m.install({ path: await plugin('v2', { version: '1.1.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
+    await m.install({ path: await plugin('v1', { version: '1.1.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
     await sleep(CHECK_MS * 2)
     expect((await recordOf())?.activation).toBeDefined()
     expect(existsSync(previousDir())).toBe(true)
@@ -2198,7 +2198,7 @@ describe('the health check', () => {
   it('remove during a check removes .previous and the activation', async () => {
     const { m } = setup()
     await installPassed(m)
-    await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'running')
     expect((await m.remove(ID)).status).toBe(200)
     expect(existsSync(previousDir())).toBe(false)
@@ -2221,7 +2221,7 @@ describe('the health check', () => {
     const { m } = setup()
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'running')
-    const second = await m.install({ path: await plugin('v2', { version: '1.1.0' }), grant: ['jobs.read'] })
+    const second = await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     await sleep(CHECK_MS * 2)
     expect((await recordOf())?.activation?.operationId).toBe(body(second).operationId)
   })
@@ -2249,7 +2249,7 @@ describe('rolling back', () => {
     await m.install({ path: v1, grant })
     m.runtimeChanged(ID, 'running')
     await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
-    await m.install({ path: await plugin('v2', { version: '1.1.0', astera: v2 }), grant: grant2 })
+    await m.install({ path: await plugin('v1', { version: '1.1.0', astera: v2 }), grant: grant2 })
     return v1
   }
 
@@ -2281,7 +2281,7 @@ describe('rolling back', () => {
     await m.configure(ID, { baseUrl: 'https://a.example' }, undefined)
     await pluginSecrets(profile, FOLDER_NAME).secret.set('token', 'tok-1')
     await pluginStorage(profile, FOLDER_NAME).set('k', { v: 1 })
-    await m.install({ path: await plugin('v2', { version: '1.1.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
+    await m.install({ path: await plugin('v1', { version: '1.1.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'failed', 'boom')
     await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect(body(await m.settings(ID))).toMatchObject({ values: { baseUrl: 'https://a.example' } })
@@ -2320,5 +2320,56 @@ describe('rolling back', () => {
     await updated(m, ['jobs.read'], ['jobs.read'], { minAsteraVersion: '9.0.0' })
     await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect(audits.find((a) => a.event === 'rolled-back')?.detail).toContain('this Astera does not run it')
+  })
+})
+
+// PE-D part 1 (design "Source pinning"): an install from another source than the installed copy's says so, and installs
+// only with that approved; one from the same source needs nothing new.
+describe('source pinning', () => {
+  const ID = '@acme/astera-jira'
+  const expectOf = (version: string, replaces?: unknown) => ({ name: ID, version, ...(replaces !== undefined ? { replaces } : {}) })
+
+  it('inspecting a plugin installed from another folder says the source changed', async () => {
+    const a = await plugin('a', { version: '1.0.0' })
+    await manager.install({ path: a, grant: [] })
+    const shown = body(await manager.inspect({ path: await plugin('b', { version: '1.1.0' }) }))
+    expect(shown.installed).toMatchObject({ version: '1.0.0', source: { kind: 'folder', path: a }, sourceChange: true, replaces: `folder:${a}` })
+  })
+
+  it('an install from another folder without expect.replaces is refused with 409, and goes with it', async () => {
+    const a = await plugin('a', { version: '1.0.0' })
+    await manager.install({ path: a, grant: [] })
+    const b = await plugin('b', { version: '1.1.0' })
+    const refusedAnswer = await manager.install({ path: b, grant: [], expect: expectOf('1.1.0') })
+    expect(refusedAnswer.status).toBe(409)
+    expect(body(refusedAnswer).error).toBe(`the plugin it would replace came from the folder ${a}; run the install again to see it`)
+    expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0')
+    const done = await manager.install({ path: b, grant: [], expect: expectOf('1.1.0', `folder:${a}`) })
+    expect(done.status).toBe(200)
+    expect((await readRegistry(pluginsRoot(profile)))[0].source).toEqual({ kind: 'folder', path: b })
+  })
+
+  it('an install from the same folder needs nothing new', async () => {
+    const a = await plugin('a', { version: '1.0.0' })
+    await manager.install({ path: a, grant: [] })
+    await plugin('a', { version: '1.1.0' })
+    expect(body(await manager.inspect({ path: a })).installed).toMatchObject({ sourceChange: false })
+    expect((await manager.install({ path: a, grant: [], expect: expectOf('1.1.0') })).status).toBe(200)
+  })
+
+  it('a package file over a package file is no source change', async () => {
+    const file = async (version: string): Promise<string> => {
+      const f = path.join(dir, `jira-${version}.tgz`)
+      const pkg = JSON.stringify({ name: ID, version, astera: { apiVersion: '1', entry: './dist/plugin.js', permissions: [] } })
+      await fs.writeFile(f, tgzOf([{ name: 'package/package.json', body: pkg }, { name: 'package/dist/plugin.js', body: 'export default {}' }]))
+      return f
+    }
+    const installFile = async (f: string, version: string) => {
+      const shown = body(await manager.inspect({ file: f }))
+      expect((shown.installed as Record<string, unknown> | undefined)?.sourceChange ?? false).toBe(false)
+      return manager.install({ file: f, grant: [], expect: { name: ID, version, sha256: (shown.source as Record<string, unknown>).sha256 } })
+    }
+    expect((await installFile(await file('1.0.0'), '1.0.0')).status).toBe(200)
+    expect((await installFile(await file('1.1.0'), '1.1.0')).status).toBe(200)
   })
 })

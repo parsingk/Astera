@@ -68,6 +68,38 @@ const originsOf = (v: unknown): { origin: string; access: string }[] =>
     : []
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 
+/** Where an installed plugin came from, in words (PE-D part 1, source pinning): a source this app does not know by its kind. */
+export function sourceLabel(source: Record<string, unknown>, t: T): string {
+  switch (source.kind) {
+    case 'folder':
+      return t('settings.plugins.source.folder', { path: str(source.path) })
+    case 'npm':
+      return t('settings.plugins.source.npm')
+    case 'file':
+      return t('settings.plugins.source.file')
+    case 'catalog':
+      return str(source.index) !== ''
+        ? str(source.publisher) !== ''
+          ? t('settings.plugins.source.catalogBy', { index: str(source.index), publisher: str(source.publisher) })
+          : t('settings.plugins.source.catalog', { index: str(source.index) })
+        : t('settings.plugins.source.catalogAny')
+    default:
+      return str(source.kind)
+  }
+}
+
+/** The installed source an inspect showed as changed, for the install to carry back (`expect.replaces`). */
+export const replacesOf = (inspection: Record<string, unknown>): { replaces?: string } => {
+  const installed = inspection.installed as { replaces?: unknown } | undefined
+  return typeof installed?.replaces === 'string' ? { replaces: installed.replaces } : {}
+}
+
+/** The line an update's dialog says about the copy it replaces: where that came from when the install changes it. */
+const replacesLine = (installed: Record<string, unknown>, version: string, t: T): string =>
+  installed.sourceChange === true && typeof installed.source === 'object' && installed.source !== null
+    ? t('settings.plugins.install.replacesFrom', { version, source: sourceLabel(installed.source as Record<string, unknown>, t) })
+    : t('settings.plugins.install.replaces', { version })
+
 /** The install warning (spec §31) for what `plugins.inspect` answered about `folder`: what it is, one choice a
  *  permission (unchecking one grants the rest, design P6), then the trust sentence in `footer`, below the choices.
  *  Every install asks again (P6); on an update, `previous` is the installed plugin as the list shows it, and a
@@ -90,7 +122,7 @@ export function installPrompt(
       : 'npm' in from
         ? t('settings.plugins.install.fromNpm', { spec: from.npm })
         : t('settings.plugins.install.fromCatalog', { publisher: from.catalog.publisher, sha256: from.catalog.sha256 }),
-    ...(installed && typeof installed.version === 'string' ? [t('settings.plugins.install.replaces', { version: installed.version })] : []),
+    ...(installed && typeof installed.version === 'string' ? [replacesLine(installed as Record<string, unknown>, installed.version, t)] : []),
     ...(str(inspection.description) !== '' ? [str(inspection.description)] : []),
     ...(capabilities.length > 0 ? [t('settings.plugins.install.capabilities', { list: capabilities.join(', ') })] : []),
     ...(inspection.compatible === false ? [t('settings.plugins.install.incompatible', { reason: str(inspection.reason) })] : [])

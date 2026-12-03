@@ -20,6 +20,23 @@ export function sourceKey(s: InstallSource): string {
   }
 }
 
+/** Where a plugin came from, in a sentence's words (the Host's refusal and the CLI's approval are in English; the app
+ *  words it in the person's language from the source itself). */
+export function describeSource(s: InstallSource): string {
+  switch (s.kind) {
+    case 'folder':
+      return `the folder ${s.path}`
+    case 'npm':
+      return 'npm'
+    case 'file':
+      return 'a package file'
+    case 'catalog':
+      return s.index !== undefined
+        ? `the catalog ${s.index}${s.publisher !== undefined ? `, published by ${s.publisher}` : ''}`
+        : 'a catalog'
+  }
+}
+
 /** Whether installing from `incoming` changes where the installed plugin (`installed`) comes from. */
 export function sourceChanged(installed: InstallSource, incoming: InstallSource): boolean {
   if (installed.kind !== incoming.kind) return true

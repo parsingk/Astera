@@ -3,6 +3,7 @@
 // The install then carries what was shown (`expect`), so the Host refuses a folder that changed in between.
 import path from 'node:path'
 import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
+import { describeSource, type InstallSource } from '../host/plugins/installSource'
 
 /** What one Host call came back as: an answer, or none (`callHost`). */
 export type PluginCall = { status: number; body: unknown } | { unreachable: string } | { stuck: string }
@@ -12,8 +13,16 @@ export type PluginCall = { status: number; body: unknown } | { unreachable: stri
 export function approvalMessage(inspection: Record<string, unknown>, o: { agent?: boolean } = {}): string {
   const permissions = Array.isArray(inspection.permissions) ? (inspection.permissions as string[]) : []
   const asks = permissions.length > 0 ? permissions.join(', ') : 'no permissions'
-  const installed = inspection.installed as { version?: unknown } | undefined
-  const replaces = installed && typeof installed.version === 'string' ? ` It replaces the installed ${installed.version}.` : ''
+  const installed = inspection.installed as { version?: unknown; source?: unknown; sourceChange?: unknown } | undefined
+  // PE-D part 1: an install from another source says where the installed copy came from
+  const changedFrom =
+    installed?.sourceChange === true && typeof installed.source === 'object' && installed.source !== null ? describeSource(installed.source as InstallSource) : null
+  const replaces =
+    installed && typeof installed.version === 'string'
+      ? changedFrom !== null
+        ? ` It replaces ${installed.version} installed from ${changedFrom}.`
+        : ` It replaces the installed ${installed.version}.`
+      : ''
   const wontRun = inspection.compatible === false && typeof inspection.reason === 'string' ? ` It will not run here: ${inspection.reason}.` : ''
   // A package file is approved by what it is: the file, and the sha256 of the bytes that will install (final review m8)
   const shown = (typeof inspection.source === 'object' && inspection.source !== null ? inspection.source : {}) as Record<string, unknown>
@@ -146,13 +155,20 @@ export async function installPlugin<R extends PluginCall>(a: {
   const trust = typeof inspection.trust === 'string' ? { trust: inspection.trust } : {}
   const shownSource = (typeof inspection.source === 'object' && inspection.source !== null ? inspection.source : {}) as Record<string, unknown>
   const sha256 = 'file' in source && typeof shownSource.sha256 === 'string' ? { sha256: shownSource.sha256 } : {}
+  const replaces = replacesShown(inspection)
   const dev = a.dev === true ? { dev: true } : {}
   if (a.approved) {
     const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
     const same = (x: string[], y: string[]): boolean => x.length === y.length && [...x].sort().join('\n') === [...y].sort().join('\n')
     if (inspection.trust !== a.approved.trust || !same(strings(inspection.permissions), a.approved.permissions) || !same(strings(inspection.capabilities), a.approved.capabilities))
       return { status: 409, body: { error: 'the folder changed to ask for something other than what was approved; dev asks about it in the next round' } }
-    return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, trust: a.approved.trust, ...sha256 }, ...dev }, a.request)
+    return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, trust: a.approved.trust, ...sha256, ...replaces }, ...dev }, a.request)
   }
-  return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, ...trust, ...sha256 }, ...dev }, a.request)
+  return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, ...trust, ...sha256, ...replaces }, ...dev }, a.request)
+}
+
+/** The installed source an inspect showed as changed (PE-D part 1), carried back so the Host knows it was seen. */
+export const replacesShown = (inspection: Record<string, unknown>): { replaces?: string } => {
+  const installed = inspection.installed as { replaces?: unknown } | undefined
+  return typeof installed?.replaces === 'string' ? { replaces: installed.replaces } : {}
 }

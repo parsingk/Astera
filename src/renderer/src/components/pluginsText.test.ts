@@ -43,6 +43,28 @@ describe('permissionLabel and statusLabel', () => {
   })
 })
 
+// PE-D part 1 (source pinning): the dialog names where the installed copy came from when the install changes it
+describe('installPrompt and a source change', () => {
+  const changed = (source: Record<string, unknown>) => ({ ...INSPECTION, installed: { version: '0.9.0', enabled: true, source, sourceChange: true, replaces: 'x' } })
+
+  it('names the folder it replaces', () => {
+    expect(installPrompt(changed({ kind: 'folder', path: 'D:/old' }), 'D:/new', en).body.split(lf)).toContain('It replaces 0.9.0, installed from the folder D:/old.')
+  })
+
+  it('names the catalog and publisher it replaces, or a catalog when they are unknown', () => {
+    const catalog = { kind: 'catalog', id: 'p', version: '0.9.0', sha256: 'a', url: 'u' }
+    expect(installPrompt(changed({ ...catalog, index: 'https://c/index.json', publisher: 'acme' }), 'D:/new', en).body.split(lf)).toContain(
+      'It replaces 0.9.0, installed from the catalog https://c/index.json, published by acme.'
+    )
+    expect(installPrompt(changed(catalog), 'D:/new', en).body.split(lf)).toContain('It replaces 0.9.0, installed from a catalog.')
+  })
+
+  it('keeps the plain line when the source does not change', () => {
+    const same = { ...INSPECTION, installed: { version: '0.9.0', enabled: true, source: { kind: 'npm', spec: 'p', version: '0.9.0' }, sourceChange: false } }
+    expect(installPrompt(same, 'D:/new', en).body.split(lf)).toContain('It replaces the installed version 0.9.0.')
+  })
+})
+
 describe('installPrompt (spec §31)', () => {
   // 2d final review M7: spec §31 lists the permissions, then the trust sentence, then the buttons.
   it('asks for each permission, all checked, and puts the trust sentence after them', () => {

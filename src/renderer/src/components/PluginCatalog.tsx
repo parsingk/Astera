@@ -9,7 +9,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { confirmModalWithChoices } from '../lib/confirm'
 import { toast } from '../lib/toast'
 import { Select } from './Select'
-import { failureLine, installFailureLine, installPrompt, permissionLabel, trustLabel } from './pluginsText'
+import { failureLine, installFailureLine, installPrompt, permissionLabel, replacesOf, trustLabel } from './pluginsText'
 
 type Row = Record<string, unknown>
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -205,7 +205,13 @@ export function PluginCatalog({ installed, onChanged }: { installed: Row[] | nul
       const answer = await confirmModalWithChoices(installPrompt(shown, { catalog: { publisher: str(meta.publisher), sha256: str(meta.sha256) } }, t, before))
       if (!answer.ok) return
       const r = await window.api.plugins
-        .catalogInstall({ id, version: str(shown.version), grant: answer.checked, expect: { name: str(shown.id), version: str(shown.version), sha256: str(meta.sha256), ...(str(shown.trust) !== '' ? { trust: str(shown.trust) } : {}) } })
+        .catalogInstall({
+          id,
+          version: str(shown.version),
+          grant: answer.checked,
+          // PE-D part 1: the installed source the dialog showed as changed goes back with the approval
+          expect: { name: str(shown.id), version: str(shown.version), sha256: str(meta.sha256), ...(str(shown.trust) !== '' ? { trust: str(shown.trust) } : {}), ...replacesOf(shown) }
+        })
         .catch(failed)
       if (!r.ok) return void toast.error(installFailureLine(r, t))
       toast.success(t('settings.plugins.installed', { name: str(shown.displayName) || id }))
