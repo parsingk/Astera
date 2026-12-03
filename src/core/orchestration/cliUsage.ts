@@ -417,7 +417,12 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'days', value: '<n>', about: 'how many days it is good for, 1 to 180 (default 90)' }
     ]
   },
-  'plugins-remove': { summary: 'uninstall a plugin and delete its copy in this profile', flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')] },
+  'plugins-remove': {
+    summary: 'uninstall a plugin and delete its copy in this profile',
+    detail:
+      'Its settings and secrets go with it. For an id no longer installed whose settings and secrets plugins dev kept when it stopped, it deletes those and says so (removed false, keptDataDeleted true).',
+    flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')]
+  },
   'plugins-logs': {
     summary: "the last lines of a plugin's log: what it printed, and when it started, stopped or crashed",
     flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'lines', value: '<n>', about: 'how many lines, from 1 to 1000 (default 100)' }]
@@ -475,7 +480,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-dev': {
     summary: 'install a plugin folder, then install it again each time it changes, with the permissions you approved',
     detail:
-      'Shows what the plugin asks for and installs nothing until you approve, as install does: --yes or --grant, or exit 2. Then it watches the folder (not .git or node_modules) and, once a change has settled, checks it as validate does and installs it again with the same grant; an open panel of it takes the new page by itself. A folder with problems is not installed, and one that asks for a new permission, capability or trust level waits for you to run dev again. One line per event on standard output. Ctrl+C stops it and leaves the last install in place. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Shows what the plugin asks for and installs nothing until you approve, as install does: --yes or --grant, or exit 2. Then it watches the folder (not .git or node_modules) and, once a change has settled, checks it as validate does and installs it again with the same grant; an open panel of it takes the new page by itself. A folder with problems is not installed. One that asks for a new permission, capability or trust level is asked about in the console dev runs in (what changed, then Install with these? [y/N]; in --json output the needsApproval event is the question): y installs with the new permissions granted, which become the approval, and anything else leaves it not installed while dev keeps watching; with no console, or --quiet, it waits for you to run dev again. It refuses with 6 to start over an install of the id it did not make, naming where that came from. One line per event on standard output. Ctrl+C stops it and removes its install, keeping the settings and secrets for the next dev of the id (waiting at most 10 s for the Host, then saying the install is still there). Refused with 5 inside an agent session (ASTERA_SESSION is set).',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
       { name: 'yes', about: 'approve the permissions the plugin asks for' },

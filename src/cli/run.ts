@@ -27,6 +27,7 @@ import { capabilityTable } from '../core/providers/capabilities'
 import { installFailureOf, resolveSkillsDir, skillsCommand } from './skills'
 import { extensionsCommand } from './extensions'
 import { pluginDevCommand } from './pluginDev'
+import { readConsoleLine } from './consoleLine'
 import { chokidarWatch, devEventLine, runPluginDev } from './pluginDevWatch'
 import { agentProfilesCommand } from './agentProfiles'
 import { auditCommand, policiesCommand } from './audit'
@@ -1563,6 +1564,17 @@ export async function main(): Promise<void> {
       emit: (e) => {
         if (mode !== 'quiet') out(mode === 'human' ? terminalSafe(devEventLine(e)) : jsonSafe(okEnvelope('plugins-dev', e)))
       },
+      // PE-B part 3: a folder asking for more is asked about here, in dev's own console (CONIN$ on Windows, the terminal
+      // elsewhere); in --json output the needsApproval event is the question. y or yes installs, anything else does not.
+      ...(mode === 'quiet'
+        ? {}
+        : {
+            ask: () => {
+              const read = readConsoleLine({ onOpen: () => void (mode === 'human' && process.stdout.write('Install with these? [y/N] ')) })
+              return { answer: read.line.then((l) => (l === null ? null : /^\s*y(?:es)?\s*$/i.test(l))), cancel: () => read.cancel() }
+            }
+          }),
+      // Stopping removes the install dev made before runPluginDev returns (the removal waits at most 10 s for the Host)
       onStop: (stop) => {
         process.once('SIGINT', stop)
         process.once('SIGTERM', stop)

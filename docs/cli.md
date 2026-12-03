@@ -645,9 +645,16 @@ plugin's code on this machine, as an install would.
 
 `plugins dev` installs a folder as `install` does, with your approval, then watches it: once a change has settled it
 checks the folder as `validate` does and installs it again with the same grant, and an open panel of the plugin takes the
-new page by itself. A folder with problems is not installed, and one that asks for a new permission, capability or trust
-level waits for you to run `dev` again. Ctrl+C stops it and leaves the last install in place. Like every install, it is
-refused inside an agent session.
+new page by itself. A folder with problems is not installed. One that asks for a new permission, capability or trust
+level is asked about in the terminal dev runs in: it prints what changed and `Install with these? [y/N]`, and `y` installs
+with the new permissions granted, which then become the approval; anything else leaves it not installed while dev keeps
+watching. With no console to ask in (or `--quiet`) it waits for you to run `dev` again; in `--json` output the
+`needsApproval` event is the question. dev will not start over an install of the same id it did not make (it names
+where that came from and `astera plugins remove`), and every install it makes is marked as in development. Ctrl+C stops
+it and removes its install, keeping the plugin's settings and secrets for the next `dev` of the same id; an install that
+is not a dev install starts with none, and `astera plugins remove --id <id>` deletes what was kept for an id no longer
+installed. When the Host does not answer the removal within 10 seconds, dev says the install is still there and how to
+remove it. Like every install, it is refused inside an agent session.
 
 `plugins validate`, `plugins init` and `plugins pack` are for whoever writes a plugin: they start no Host and change
 nothing in Astera, so they work without the app and inside an agent session.
