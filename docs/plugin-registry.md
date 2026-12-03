@@ -217,6 +217,10 @@ Automatic checks never make a package safe. A maintainer reads every first submi
 for a new permission or another trust level, and looks harder at `trusted` plugins, which run native code with the
 person's rights. Packages are installed without running any install script.
 
+People can let a plugin installed from your catalog update by itself. A version that asks for a new permission or a new
+or wider network address, changes the trust level, or comes from another publisher is not installed by auto-update: it
+waits until a person approves it, as does a version a person went back from.
+
 ## The registry repository and its workflows
 
 - **Validation** (`validate.yml`) runs on every pull request with read-only permissions and no secret. It builds the

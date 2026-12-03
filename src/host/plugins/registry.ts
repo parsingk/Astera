@@ -53,6 +53,10 @@ export interface PluginRecord {
   checkFailed?: { reason: string; at: number }
   /** PE-D part 2b: auto-update installs only a version newer than this one, the version a person went back from. */
   autoUpdateSkip?: string
+  /** PE-D part 2b: the person let this install from the catalog update by itself; kept by every install of the id. */
+  autoUpdate?: true
+  /** PE-D part 2b: the last update auto-update made, shown until the next install or a rollback. */
+  autoUpdated?: { from: string; to: string; at: number }
 }
 
 /** Where a plugin's previous verified copy waits (PE-D part 1), beside its active copy under `installed`. */
@@ -122,6 +126,8 @@ const isPrevious = (p: unknown): p is NonNullable<PluginRecord['previous']> =>
   typeof p.installedAt === 'number' &&
   (p.origins === undefined || (Array.isArray(p.origins) && p.origins.every(isGrant))) &&
   (p.data === undefined || isFolderName(p.data))
+const isAutoUpdated = (a: unknown): a is NonNullable<PluginRecord['autoUpdated']> =>
+  isObject(a) && typeof a.from === 'string' && typeof a.to === 'string' && typeof a.at === 'number'
 const isRolledBack = (r: unknown): r is NonNullable<PluginRecord['rolledBack']> =>
   isObject(r) && typeof r.from === 'string' && typeof r.to === 'string' && typeof r.reason === 'string' && typeof r.at === 'number'
 
@@ -149,7 +155,7 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
   // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12). A dev
   // mark is only ever true; anything else there is no mark.
   return (parsed.plugins as PluginRecord[]).map((record) => {
-    const { dev, activation, previous, rolledBack, checkFailed, autoUpdateSkip, ...unmarked } = record
+    const { dev, activation, previous, rolledBack, checkFailed, autoUpdateSkip, autoUpdate, autoUpdated, ...unmarked } = record
     const r: PluginRecord = {
       ...unmarked,
       ...(dev === true ? { dev } : {}),
@@ -157,7 +163,9 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
       ...(isPrevious(previous) ? { previous } : {}),
       ...(isRolledBack(rolledBack) ? { rolledBack } : {}),
       ...(isCheckFailed(checkFailed) ? { checkFailed } : {}),
-      ...(isSemver(autoUpdateSkip) ? { autoUpdateSkip } : {})
+      ...(isSemver(autoUpdateSkip) ? { autoUpdateSkip } : {}),
+      ...(autoUpdate === true ? { autoUpdate } : {}),
+      ...(isAutoUpdated(autoUpdated) ? { autoUpdated } : {})
     }
     if (r.origins === undefined) return r
     const origins = r.origins.filter(isGrant)

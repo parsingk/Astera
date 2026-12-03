@@ -20,7 +20,7 @@ import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeReg
 import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
 import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
-import { updateChange } from './updateChange'
+import { deltaReasons, updateChange } from './updateChange'
 import { listBackups, pruneBackups, readRestoreMarker, removeRestoreMarker, takeBackup, writeRestoreMarker, type PluginBackup } from './pluginBackups'
 import { moveRetrying, type Rename } from './moves'
 import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
@@ -97,6 +97,8 @@ export interface PluginManager {
   grants(id: unknown): Promise<PluginsAnswer>
   /** A grant the person made answering a panel's prompt: widens an origin's access, never narrows it. */
   grantOrigin(a: { id: unknown; origin: unknown; access: unknown; private: unknown }): Promise<PluginsAnswer>
+  /** PE-D part 2b: lets an install from the catalog that is set update by itself (`on`), or no longer. */
+  autoUpdate(a: { id: unknown; on: unknown }): Promise<PluginsAnswer>
   /** Takes back one origin, one panel secret, or the stored state. */
   revoke(a: { id: unknown; origin?: unknown; secret?: unknown; storage?: unknown }): Promise<PluginsAnswer>
 }
@@ -125,6 +127,10 @@ class Refused extends Error {
     super(message)
   }
 }
+
+/** A catalog package that could not be downloaded: answered as any refusal, and tried again by auto-update at the next
+ *  check (PE-D part 2b). */
+class DownloadFailed extends Refused {}
 
 const refused = (status: number, error: string, code?: string, reason?: string): PluginsAnswer => ({
   status,
@@ -484,7 +490,7 @@ export function createPluginManager(d: {
     } catch (e) {
       await putBack(e, retired, final)
     }
-    const { activation: _a, previous: _p, rolledBack: _rb, origins: _o, checkFailed: _f, ...kept } = r
+    const { activation: _a, previous: _p, rolledBack: _rb, origins: _o, checkFailed: _f, autoUpdated: _au, ...kept } = r
     const restored: PluginRecord = {
       ...kept,
       version: prev.version,
@@ -635,13 +641,44 @@ export function createPluginManager(d: {
     if (launch) d.runtime.start(launch)
   }
 
+  /** What the catalog says of a row, and whether it is an install from the catalog that is set (PE-D part 2b: only such an
+   *  install can update by itself). */
+  type RowFacts = CatalogFacts & { fromCatalog?: true }
+  const isFromCatalog = (r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): boolean =>
+    r.dev !== true && fromCatalog(r.source, c.url, c.catalog?.plugins.find((e) => e.id === r.id)?.publisher)
+  const factsOf = (r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): RowFacts => ({
+    ...catalogFacts(r, c, host.version),
+    ...(isFromCatalog(r, c) ? { fromCatalog: true as const } : {})
+  })
+
+  // Auto-update's waits (PE-D part 2b), from the last check, in memory: the next check works them out again. A failure is
+  // kept until the Host restarts, so a version that cannot be installed is not tried at every check.
+  type AutoWait = { version: string; why: 'changes' | 'settings' | 'check-off' | 'rolled-back' | 'failed'; detail?: string }
+  const autoWaits = new Map<string, AutoWait>()
+  const autoFailed = new Map<string, { version: string; detail: string }>()
+
+  /** Why auto-update has not installed the version the row offers, or null. */
+  async function autoWaitOf(r: PluginRecord, f: RowFacts): Promise<AutoWait | null> {
+    const target = f.update ?? f.replacement
+    if (r.autoUpdate !== true || f.fromCatalog !== true || !target) return null
+    // Skipped (the person went back from it) is said by the skip itself
+    if (r.autoUpdateSkip !== undefined && compareVersions(target.version, r.autoUpdateSkip) <= 0) return null
+    if (!(await readAutoCheck(root))) return { version: target.version, why: 'check-off' }
+    if (r.rolledBack?.from === target.version) return { version: target.version, why: 'rolled-back' }
+    const failed = autoFailed.get(r.id)
+    if (failed?.version === target.version) return { version: target.version, why: 'failed', detail: failed.detail }
+    const wait = autoWaits.get(r.id)
+    return wait?.version === target.version ? wait : null
+  }
+
   /** A record as a person sees it, read with its installed copy's manifest and, while it runs, the runtime's word. */
   /** `facts` lets a list read the catalog once for every row (final review m3); a single view reads it itself. What the
    *  catalog says rides on the row (PE-D part 2a): revoked and what to install instead, an update, or a warning for an
    *  install from elsewhere. */
-  async function view(r: PluginRecord, facts?: CatalogFacts): Promise<Record<string, unknown>> {
-    const f = facts ?? catalogFacts(r, await catalogStore.current(), host.version)
+  async function view(r: PluginRecord, facts?: RowFacts): Promise<Record<string, unknown>> {
+    const f = facts ?? factsOf(r, await catalogStore.current())
     const revoked = f.revoked ?? null
+    const autoWait = await autoWaitOf(r, f)
     const dir = path.join(installed, r.folder)
     const read = await readManifest(dir)
     const m = read.ok ? read.manifest : null
@@ -687,6 +724,11 @@ export function createPluginManager(d: {
       ...(f.replacement ? { replacement: f.replacement } : {}),
       ...(f.update ? { update: f.update } : {}),
       ...(f.catalogRevoked !== undefined ? { catalogRevoked: f.catalogRevoked } : {}),
+      // PE-D part 2b: auto-update, on rows that can have it, why it waits, the version a going back skips, the last one
+      ...(f.fromCatalog ? { autoUpdate: r.autoUpdate === true } : {}),
+      ...(autoWait !== null ? { autoUpdateWaits: autoWait } : {}),
+      ...(r.autoUpdateSkip !== undefined ? { autoUpdateSkip: r.autoUpdateSkip } : {}),
+      ...(r.autoUpdated !== undefined ? { autoUpdated: r.autoUpdated } : {}),
       ...(m?.ui !== undefined ? { ui: m.ui } : {}),
       ...(m?.apiVersion === '2' ? { contributes: m.contributes } : {}),
       capabilities: m?.capabilities ?? [],
@@ -1167,7 +1209,11 @@ export function createPluginManager(d: {
         ...(checks ? { activation: { state: 'checking' as const, since: now(), operationId } } : {}),
         // The backup of today's data rides with the copy kept, so a rollback of this going back restores it too
         ...(kept ? { previous: chosen && keep && today ? { ...kept, data: today.name } : kept } : {}),
-        ...(skip !== undefined ? { autoUpdateSkip: skip } : {})
+        ...(skip !== undefined ? { autoUpdateSkip: skip } : {}),
+        // PE-D part 2b: the person's auto-update switch goes on with every install, as enabled does; the line saying what
+        // auto-update installed lasts until the next install
+        ...(previous?.autoUpdate === true ? { autoUpdate: true as const } : {}),
+        ...(o.auto && previous ? { autoUpdated: { from: previous.version, to: m.version, at: now() } } : {})
       }
       try {
         await writeRegistry(root, [...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
@@ -1667,6 +1713,8 @@ export function createPluginManager(d: {
     checkProblem = fetched.ok ? null : { url, problem: fetched.problem }
     if (!fetched.ok) d.log?.(`plugins: the catalog could not be checked: ${fetched.problem}`)
     const applied = await serial(() => catalogRead(fetched))
+    // PE-D part 2b: then what may update by itself does, each under its plugin's lock, never from inside the queue
+    if (fetched.ok) await autoUpdateAll()
     // What the check could not do (a turn-off the registry or the runtime refused) is said in the log, as nobody asked
     if (applied.status !== 200) d.log?.(`plugins: the catalog check could not be applied: ${(applied.body as { error?: string }).error ?? applied.status}`)
   }
@@ -1847,7 +1895,7 @@ export function createPluginManager(d: {
     try {
       return await catalogStore.download(version)
     } catch (e) {
-      throw new Refused(400, `${entry.id} ${version.version} from the catalog: ${e instanceof Error ? e.message : String(e)}`)
+      throw new DownloadFailed(400, `${entry.id} ${version.version} from the catalog: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
@@ -1912,16 +1960,115 @@ export function createPluginManager(d: {
     }
     await readRegistry(root)
     const op = operationIdOf(a.operationId)
-    return locks.run(entry.id, 'change', op, async () => {
-      const file = await catalogFile(entry, version)
-      return fromFile(file, async (folder, got) => {
-        if (got !== version.sha256) throw new Refused(409, `${entry.id} ${version.version} from the catalog changed after it was shown; run the install again`)
-        await catalogMatch(folder, entry, version)
+    return locks.run(entry.id, 'change', op, () =>
+      withCatalogPackage(entry, version, async (folder, got) => {
         const shownAs = `${entry.id} ${version.version} from the catalog`
         await installable(folder, shownAs, grant as string[], expected)
         return place(folder, shownAs, grant as string[], expected, await catalogSourceOf(entry, version, got), op, false, entry.id, o)
       })
-    }).finally(pruneDownloads)
+    ).finally(pruneDownloads)
+  }
+
+  /** The catalog's package for `version`, downloaded, its bytes the index's and its manifest the entry's, handed to `use`. */
+  async function withCatalogPackage<T>(entry: CatalogEntry, version: CatalogVersion, use: (folder: string, sha256: string) => Promise<T>): Promise<T> {
+    const file = await catalogFile(entry, version)
+    return fromFile(file, async (folder, got) => {
+      if (got !== version.sha256) throw new Refused(409, `${entry.id} ${version.version} from the catalog changed after it was shown; run the install again`)
+      await catalogMatch(folder, entry, version)
+      return use(folder, got)
+    })
+  }
+
+  async function setAutoUpdate(a: { id: unknown; on: unknown }): Promise<PluginsAnswer> {
+    const want = idOf('plugins-auto-update', a.id)
+    if (typeof a.on !== 'boolean') throw new Refused(400, 'plugins-auto-update needs on: true or false')
+    const records = await readRegistry(root)
+    const r = find(records, want)
+    // Only an install from the catalog that is set: a signed index speaks for its next version (the person's decision 1)
+    if (a.on && !isFromCatalog(r, await catalogStore.current()))
+      throw new Refused(409, `${r.id} was not installed from the catalog that is set, so it cannot update by itself`)
+    if ((r.autoUpdate === true) === a.on) return { status: 200, body: { ...(await view(r)), changed: false } }
+    const { autoUpdate: _was, ...rest } = r
+    const next: PluginRecord = a.on ? { ...rest, autoUpdate: true } : rest
+    await writeRegistry(root, records.map((x) => (x.id === r.id ? next : x)))
+    return { status: 200, body: { ...(await view(next)), changed: true } }
+  }
+
+  /** Auto-update after a check that read a verified index (PE-D part 2b): each plugin that may, one after another. */
+  async function autoUpdateAll(): Promise<void> {
+    if (await inSafeMode()) return
+    const c = await catalogStore.current()
+    if (!c.catalog || c.expired) return
+    for (const r of await readRegistry(root)) {
+      if (r.autoUpdate !== true) continue
+      await autoUpdateOne(r, c).catch((e: unknown) => d.log?.(`plugins: ${r.id} could not update by itself: ${e instanceof Error ? e.message : String(e)}`))
+    }
+  }
+
+  /** Installs the version the index offers `r` when nothing about its access changes; otherwise says why it waits. */
+  async function autoUpdateOne(r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): Promise<void> {
+    const catalog = c.catalog
+    const entry = catalog?.plugins.find((e) => e.id === r.id)
+    if (!catalog || !entry || !isFromCatalog(r, c) || r.activation !== undefined) return
+    // A plugin the person turned off stays as it is; one the catalog turned off for a revocation is replaced (and turned on)
+    if (!r.enabled && !(await turnedOffByCatalog(r))) return
+    autoWaits.delete(r.id)
+    const f = catalogFacts(r, c, host.version)
+    const target = f.update ?? f.replacement
+    if (!target) return
+    if (r.autoUpdateSkip !== undefined && compareVersions(target.version, r.autoUpdateSkip) <= 0) return
+    if (r.rolledBack?.from === target.version || autoFailed.get(r.id)?.version === target.version) return
+    const version = entry.versions.find((v) => v.version === target.version)
+    if (!version) return
+    const wait = (why: AutoWait['why'], detail: string): void => void autoWaits.set(r.id, { version: version.version, why, detail })
+    // The index first, so an update that will wait on a permission or a trust level is not downloaded
+    const before = await readManifest(path.join(installed, r.folder))
+    const asked = before.ok ? (before.manifest.permissions as string[]) : []
+    const fromIndex = [
+      ...version.permissions.filter((p) => !asked.includes(p)).map((p) => `new permission ${p}`),
+      ...(before.ok && before.manifest.trust !== entry.trustLevel ? [`trust level ${before.manifest.trust} to ${entry.trustLevel}`] : [])
+    ]
+    if (fromIndex.length > 0) return wait('changes', fromIndex.join('; '))
+    const op = hex()
+    try {
+      await locks.run(r.id, 'change', op, () =>
+        withCatalogPackage(entry, version, async (folder, sha256) => {
+          // Read again under the lock: a change that ran meanwhile decides
+          const rec = (await readRegistry(root)).find((x) => x.id === r.id)
+          if (!rec || rec.version !== r.version) return
+          const now_ = await readManifest(path.join(installed, rec.folder))
+          const read = await readManifest(folder)
+          if (!read.ok) throw new Refused(400, read.error)
+          const change = updateChange(now_.ok ? now_.manifest : null, read.manifest, rec, entry.publisher)
+          const why = deltaReasons(change)
+          if (why.length > 0) return wait('changes', why.join('; '))
+          // A required setting with no default it does not have would leave a working plugin held back
+          const state = await settingsState(rec, read.manifest)
+          if (state.ok && state.missing.length > 0) return wait('settings', state.missing.join(', '))
+          const shownAs = `${entry.id} ${version.version} from the catalog`
+          const expected = { name: read.manifest.name, version: read.manifest.version, trust: read.manifest.trust }
+          await installable(folder, shownAs, change.carried, expected)
+          const answer = await place(folder, shownAs, change.carried, expected, await catalogSourceOf(entry, version, sha256), op, false, entry.id, { auto: true })
+          if (answer.status === 200)
+            d.audit?.record({
+              plugin: r.id,
+              event: 'updated',
+              by: 'auto-update',
+              version: version.version,
+              detail: `was ${rec.version}; granted ${change.carried.length > 0 ? change.carried.join(', ') : 'nothing'}; operation ${op}`
+            })
+        })
+      )
+    } catch (e) {
+      // A person's change of the plugin running: the next check tries again
+      if (e instanceof PluginBusy) return
+      const why = e instanceof Error ? e.message : String(e)
+      d.log?.(`plugins: ${r.id} could not update by itself to ${version.version}: ${why}`)
+      // A download that failed is tried again at the next check; any other refusal waits until the Host restarts
+      if (!(e instanceof DownloadFailed)) autoFailed.set(r.id, { version: version.version, detail: why })
+    } finally {
+      await pruneDownloads()
+    }
   }
 
   /** Keeps in `.downloads` only the packages catalog installs name (final review m5). */
@@ -1936,7 +2083,7 @@ export function createPluginManager(d: {
     // The catalog read once, when anything is listed: its verification is not repeated per row (m3). Every install needs
     // it now, since one from elsewhere is warned of a version the catalog revokes (PE-D part 2a)
     const c = records.length > 0 ? await catalogStore.current() : null
-    const plugins = await Promise.all(records.map((r) => view(r, c ? catalogFacts(r, c, host.version) : {})))
+    const plugins = await Promise.all(records.map((r) => view(r, c ? factsOf(r, c) : {})))
     return { plugins, ...((await inSafeMode()) ? { safeMode: true } : {}) }
   }
 
@@ -1961,6 +2108,7 @@ export function createPluginManager(d: {
     grants: (id) => serial(() => grants(id)),
     grantOrigin: (a) => byId(a.id, () => grantOrigin(a)),
     revoke: (a) => byId(a.id, () => revoke(a)),
+    autoUpdate: (a) => byId(a.id, () => setAutoUpdate(a)),
     // The network work (a refresh's fetch, a package's download) runs beside the queue, so the plugin list the app and
     // the panels read every few seconds does not wait on it; what reads or changes the registry runs in the queue
     // (final review m4)

@@ -1090,7 +1090,8 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   lists), then shows it for your approval as any install does. A failed download or install keeps the installed
   version. An update asking for a permission it was not granted asks you again.
 - A version the catalog revokes is never offered; one installed from the catalog that is set is turned off when a
-  verified index names it, cannot be turned on, and is not deleted. There is no automatic update.
+  verified index names it, cannot be turned on, and is not deleted. A plugin updates by itself only when you let it
+  (see [Updates and going back](#updates-and-going-back)).
 - The Host checks the catalog by itself. When it starts, before any plugin starts, it reads the last index it verified
   (no network, expired or not) and turns off what that index revokes. Then, and every 6 hours while it runs, it fetches
   the catalog again, as long as a plugin is installed: with none, it contacts nobody. Only installs from the catalog
@@ -1133,6 +1134,19 @@ Installing another version of an installed plugin, newer or older, from any sour
   Plugins, Catalog offers the same. A plugin installed from npm, a folder or a package file goes back the way it was
   installed, by naming the older version or its files. Known limit: the catalog gives a plugin one trust level, so a
   version from before the publisher changed its trust level cannot be installed from it.
+- A plugin installed from the catalog that is set can update by itself: `astera plugins auto-update --id <id> --on`, or
+  its switch in Settings, Plugins. After each of the Host's own checks of the catalog, it installs the newest
+  compatible version that is not revoked, as an update you approved would: backed up first, checked once it starts,
+  and rolled back if the check fails. It does so only when nothing about the plugin's access changes: the same
+  publisher, the same trust level, no new permission and no new or wider network address, judged from the index and
+  then from the package itself. Otherwise it waits, and the plugin's row says why: what is new, a setting the new
+  version needs that has no default, the automatic check being off, a version that failed its check before, or an
+  install that failed (tried again when the Host restarts; a download that failed is tried at the next check). A plugin
+  you turned off is not updated; one the catalog turned off for a revocation is updated and turned on. Going back from
+  a version while auto-update is on skips that version: the row says it is skipped, and auto-update waits for a newer
+  one; updating by hand ends the skip. Turning it on for a plugin that runs code (trusted) is your standing yes to new
+  code from the same publisher that asks for nothing new, and Astera says so first. No desktop notification is sent;
+  the row says what auto-update installed, and Settings gets its dot.
 - Plugins do not depend on each other: an update, or going back, changes one plugin (and the npm packages inside its own
   folder) and never changes another plugin.
 

@@ -146,6 +146,16 @@ describe('the install transaction fields', () => {
     }
   })
 
+  it('reads and writes autoUpdate and autoUpdated, and drops them malformed', async () => {
+    const r = record({ autoUpdate: true, autoUpdated: { from: '1.0.0', to: '1.1.0', at: 3 } })
+    await writeRegistry(dir, [r])
+    expect(await readRegistry(dir)).toEqual([r])
+    for (const bad of [{ autoUpdate: 'yes' }, { autoUpdate: false }, { autoUpdated: { from: '1.0.0' } }]) {
+      await fs.writeFile(path.join(dir, 'plugins.json'), JSON.stringify({ version: 1, plugins: [{ ...record(), ...bad }] }))
+      expect((await readRegistry(dir))[0], JSON.stringify(bad)).toEqual(record())
+    }
+  })
+
   it('reads a record from before this part unchanged', async () => {
     await writeRegistry(dir, [record()])
     expect(await readRegistry(dir)).toEqual([record()])

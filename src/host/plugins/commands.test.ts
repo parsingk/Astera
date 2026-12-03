@@ -38,6 +38,7 @@ const fake = (): PluginManager & { calls: string[] } => {
     grantOrigin: vi.fn(ok('grantOrigin', { id: 'x', origins: [] })),
     revoke: vi.fn(ok('revoke', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true })),
     holdDev: vi.fn(ok('holdDev', { id: 'x', held: true })),
+    autoUpdate: vi.fn(ok('autoUpdate', { id: 'x', autoUpdate: true, changed: true })),
     devClientGone: vi.fn(async () => []),
     runtimeChanged: vi.fn()
   }
@@ -50,7 +51,7 @@ const run = (o: Partial<Parameters<typeof pluginsCommand>[0]> & { cmd: string })
 }
 
 describe('pluginsCommand', () => {
-  it('names the twenty-two commands', () => {
+  it('names the twenty-three commands', () => {
     expect([...PLUGIN_COMMANDS]).toEqual([
       'plugins-inspect',
       'plugins-install',
@@ -73,7 +74,8 @@ describe('pluginsCommand', () => {
       'plugins-revoke',
       'plugins-grant-origin',
       'plugins-panel',
-      'plugins-dev-hold'
+      'plugins-dev-hold',
+      'plugins-auto-update'
     ])
   })
 
@@ -404,6 +406,18 @@ describe('pluginsCommand and the catalog', () => {
     expect(manager.catalogConfigure).toHaveBeenCalledWith({ url: 'https://x.invalid/index.json', keys: [{ id: 'k', publicKey: 'p' }] })
     expect(manager.catalogInspect).toHaveBeenCalledWith({ id: 'a', version: '1.0.0' })
     expect(manager.catalogInstall).toHaveBeenCalledWith({ id: 'a', version: '1.0.0', grant: ['jobs.read'], expect: { name: 'a' } })
+  })
+
+  // PE-D part 2b
+  it('plugins-auto-update is a change refused to an agent’s shell, and audited', async () => {
+    const audit = recorder()
+    const manager = fake()
+    expect((await pluginsCommand({ manager, cmd: 'plugins-auto-update', args: { id: 'a', on: true }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).status).toBe(403)
+    const marks = { effects: 0 }
+    expect((await pluginsCommand({ manager, cmd: 'plugins-auto-update', args: { id: 'a', on: true }, role: 'cli', marks, audit })).status).toBe(200)
+    expect(manager.autoUpdate).toHaveBeenCalledWith({ id: 'a', on: true })
+    expect(marks.effects).toBe(1)
+    expect(audit.recs).toEqual([{ plugin: 'a', event: 'configured', by: 'cli', detail: 'auto-update on' }])
   })
 
   it('refuses the catalog’s changes to an agent’s shell and lets it read the catalog', async () => {

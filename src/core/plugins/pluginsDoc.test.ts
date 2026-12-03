@@ -563,7 +563,8 @@ describe('docs/plugins.md', () => {
     expect(market).toContain('--clear')
     expect(market).toContain('an older index, or another index of the same number, is refused')
     expect(market).toContain(`never over ${CATALOG_ARTIFACT_MAX_BYTES / 1024 / 1024} MiB`)
-    expect(market).toContain('no automatic update')
+    // PE-D part 2b: auto-update, only when the person lets it
+    expect(market).toContain('updates by itself only when you let it')
     expect(market).toContain('](plugin-registry.md)')
     const safe = prose(section(guide, '## Safe Mode'))
     expect(safe).toContain('`astera plugins safe-mode --on`')
@@ -618,6 +619,13 @@ describe('docs/plugins.md', () => {
     expect(updates).toContain('secrets')
     expect(updates).toContain('backups/')
     expect(updates).toContain('never changes another plugin')
+  })
+
+  it('says when auto-update installs and when it waits', () => {
+    const updates = prose(section(guide, '## Updates and going back'))
+    for (const s of ['auto-update', 'new permission', 'trust level', 'skips']) expect(updates).toContain(s)
+    expect(prose(section(guide, '## Catalog'))).not.toContain('There is no automatic update')
+    expect(prose(read('docs/plugin-registry.md'))).toContain('is not installed by auto-update')
   })
 
   it('says how going back works', () => {

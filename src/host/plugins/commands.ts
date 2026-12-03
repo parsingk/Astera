@@ -31,7 +31,9 @@ export const PLUGIN_COMMANDS: ReadonlySet<string> = new Set([
   'plugins-grant-origin',
   'plugins-panel',
   // PE-B part 3: astera plugins dev holds its install by the connection it calls on
-  'plugins-dev-hold'
+  'plugins-dev-hold',
+  // PE-D part 2b: an install from the catalog updating by itself
+  'plugins-auto-update'
 ])
 
 /** The ones that change what is installed or whether it runs. */
@@ -46,7 +48,8 @@ export const PLUGIN_CHANGES: ReadonlySet<string> = new Set([
   'plugins-safe-mode',
   'plugins-revoke',
   'plugins-grant-origin',
-  'plugins-dev-hold'
+  'plugins-dev-hold',
+  'plugins-auto-update'
 ])
 
 /** Asked by the app alone: a grant made by the person answering a panel's prompt, and a panel's own calls, whose plugin
@@ -125,6 +128,8 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
               ? 'catalog set back to the official one'
               : `catalog set: ${str(body.url) ?? '?'}, keys ${list(body.keys).join(', ')}`
       }
+    case 'plugins-auto-update':
+      return { plugin: str(args.id) ?? plugin, event: 'configured', by, detail: body.autoUpdate === true ? 'auto-update on' : 'auto-update off' }
     case 'plugins-safe-mode':
       return { plugin: '*', event: body.safeMode === true ? 'disabled' : 'enabled', by, detail: body.safeMode === true ? 'Safe Mode on' : 'Safe Mode off' }
     // Names only: the origin and the access, the secret's name, never its value
@@ -261,6 +266,9 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
       break
     case 'plugins-safe-mode':
       answer = await manager.safeMode({ on: args.on })
+      break
+    case 'plugins-auto-update':
+      answer = await manager.autoUpdate({ id: args.id, on: args.on })
       break
     case 'plugins-configure':
       answer = await manager.configure(args.id, args.set, args.unset)

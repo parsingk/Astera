@@ -12,12 +12,12 @@ import { copyPluginFolder } from './copyFolder'
 import { packFolder } from './pack'
 import { sourceKey } from './installSource'
 import { generateCatalogKey, signIndex } from './catalogVerify'
-import { createCatalogStore } from './catalogStore'
+import { CATALOG_DOWNLOADS, createCatalogStore } from './catalogStore'
 import { pluginsCommand } from './commands'
 import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import { removeFixture } from '../../core/testFixtures'
 import { backupsDir } from './pluginData'
-import { takeBackup } from './pluginBackups'
+import { listBackups, takeBackup } from './pluginBackups'
 
 const examples = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../examples/plugins')
 const key = generateCatalogKey()
@@ -884,5 +884,268 @@ describe('what an update changes', () => {
     expect(body(elsewhere).error).toContain(`${ID} came from the folder ${folder}, not the catalog that is set`)
     const notInstalled = await manager.catalogInspect({ id: 'astera-nothing', older: true })
     expect(notInstalled.status).toBe(404)
+  })
+})
+
+// PE-D part 2b (the person's decisions 1 and 4): a plugin from the catalog that is set updates by itself after the Host's
+// check when the update asks for nothing new, and says why it waits otherwise
+describe('auto-update', () => {
+  const ID = 'astera-hello-panel'
+  const PERMS = ['commands.register', 'panels.register', 'workspace.read']
+  const WIDER = [...PERMS, 'network.request']
+  type Audited = { plugin: string; event: string; by?: string; version?: string; detail?: string }
+  const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+  const rowOf = async (m: PluginManager) => (body(await m.list()).plugins as Record<string, unknown>[]).find((p) => p.id === ID)
+  /** The sample at `version`: asking `permissions`, with `astera` fields over its own, a host entry with `host`. */
+  async function packAs(version: string, o: { permissions?: string[]; astera?: Record<string, unknown>; name?: string; host?: boolean } = {}): Promise<Pkg> {
+    const copy = path.join(dir, `auto-${version}-${Math.random().toString(16).slice(2)}`)
+    await copyPluginFolder(path.join(examples, 'hello-panel'), copy)
+    const pj = JSON.parse(await fs.readFile(path.join(copy, 'package.json'), 'utf8'))
+    pj.version = version
+    if (o.name !== undefined) pj.name = o.name
+    pj.astera.permissions = o.permissions ?? PERMS
+    Object.assign(pj.astera, o.astera ?? {}, o.host ? { entry: 'host.mjs' } : {})
+    await fs.writeFile(path.join(copy, 'package.json'), JSON.stringify(pj))
+    if (o.host) await fs.writeFile(path.join(copy, 'host.mjs'), 'export default {}')
+    const { tgz } = await packFolder(copy)
+    const file = `artifacts/auto-${version}-${createHash('sha256').update(tgz).digest('hex').slice(0, 8)}.tgz`
+    await fs.mkdir(path.join(registry, 'artifacts'), { recursive: true })
+    await fs.writeFile(path.join(registry, file), tgz)
+    return { file, sha256: createHash('sha256').update(tgz).digest('hex'), sizeBytes: tgz.length }
+  }
+  async function publishAs(sequence: number, versions: Record<string, unknown>[], o: { trust?: string; revoked?: unknown[] } = {}): Promise<void> {
+    const text = JSON.stringify({
+      schemaVersion: 1,
+      sequence,
+      expires: '2099-01-01T00:00:00Z',
+      plugins: [{ id: ID, publisher: 'example', name: 'Hello Panel', category: 'development', trustLevel: o.trust ?? 'restricted-ui', versions }],
+      ...(o.revoked ? { revoked: o.revoked } : {})
+    })
+    await fs.writeFile(path.join(registry, 'index.json'), text)
+    await fs.writeFile(path.join(registry, 'index.json.sig'), signIndex(Buffer.from(text), 'main', key.privateKeyPem))
+  }
+  const watching = (o: { copy?: (src: string, dest: string) => Promise<void>; audit?: Parameters<typeof createPluginManager>[0]['audit'] } = {}) => {
+    const ticks: (() => void)[] = []
+    const logs: string[] = []
+    const audits: Audited[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.5',
+      now: () => clock,
+      officialCatalog: OFFICIAL(),
+      audit: o.audit ?? { record: (e) => void audits.push(e) },
+      log: (l) => void logs.push(l),
+      watchCatalog: { timer: (tick) => (ticks.push(tick), () => {}) },
+      ...(o.copy ? { copy: o.copy } : {})
+    })
+    return { m, tick: () => ticks.forEach((t) => t()), logs, audits }
+  }
+  /** `version` installed from the catalog that is set (published already), auto-update on. */
+  const installedAt = async (version: string, grant = PERMS): Promise<void> => {
+    await configure()
+    await manager.catalog({ refresh: true })
+    expect((await manager.catalogInstall({ id: ID, version, grant, expect: await expectOf(version) })).status).toBe(200)
+    expect(body(await manager.autoUpdate({ id: ID, on: true }))).toMatchObject({ autoUpdate: true, changed: true })
+  }
+  /** Waits until the manager's catalog has read index `sequence`, and a moment for what the check does after. */
+  const checked = async (m: PluginManager, sequence: number): Promise<void> => {
+    await vi.waitFor(async () => expect(body(await m.catalog({})).sequence).toBe(sequence))
+    await new Promise((r) => setTimeout(r, 150))
+  }
+
+  it('turning it on is for installs from the catalog that is set', async () => {
+    await publishAs(1, [versionEntry('0.1.0', await packAs('0.1.0'))])
+    await installedAt('0.1.0')
+    expect((await rowOf(manager))?.autoUpdate).toBe(true)
+    expect(body(await manager.autoUpdate({ id: ID, on: true })).changed).toBe(false)
+    const odd = await manager.autoUpdate({ id: ID, on: 'yes' })
+    expect(odd.status).toBe(400)
+    expect(body(odd).error).toBe('plugins-auto-update needs on: true or false')
+    expect((await manager.remove(ID)).status).toBe(200)
+    expect((await manager.install({ path: path.join(examples, 'hello-panel'), grant: PERMS })).status).toBe(200)
+    const folder = await manager.autoUpdate({ id: ID, on: true })
+    expect(folder.status).toBe(409)
+    expect(body(folder).error).toBe(`${ID} was not installed from the catalog that is set, so it cannot update by itself`)
+    expect((await rowOf(manager))?.autoUpdate).toBeUndefined()
+  })
+
+  it('a check installs a newer version that asks for nothing new', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0', ['commands.register', 'panels.register'])
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))])
+    const { m, audits } = watching()
+    await m.startAll()
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.2.0'))
+    const rec = await recordOf()
+    expect(rec).toMatchObject({ autoUpdate: true, autoUpdated: { from: '0.1.0', to: '0.2.0', at: clock }, granted: ['commands.register', 'panels.register'] })
+    expect(audits).toContainEqual(expect.objectContaining({ plugin: ID, event: 'updated', by: 'auto-update', version: '0.2.0' }))
+    expect((await listBackups(profile, ID)).map((b) => b.from)).toEqual(['0.1.0'])
+    expect((await rowOf(m))?.autoUpdated).toMatchObject({ from: '0.1.0', to: '0.2.0' })
+  })
+
+  it('it waits on a new permission, judged from the index without downloading', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    const p2 = await packAs('0.2.0', { permissions: WIDER })
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2, WIDER)])
+    const { m } = watching()
+    await m.startAll()
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'changes', detail: 'new permission network.request' }))
+    expect((await recordOf())?.version).toBe('0.1.0')
+    const downloads = await fs.readdir(path.join(pluginsRoot(profile), CATALOG_DOWNLOADS)).catch(() => [] as string[])
+    expect(downloads.some((n) => n.includes(p2.sha256))).toBe(false)
+  })
+
+  it('it waits on a new or wider origin seen only in the package', async () => {
+    const a = (access: string) => ({ origin: 'https://a.example', access })
+    const p1 = await packAs('0.1.0', { permissions: WIDER, astera: { network: { origins: [a('read')] } } })
+    await publishAs(1, [versionEntry('0.1.0', p1, WIDER)])
+    await installedAt('0.1.0', [...WIDER, 'origin:https://a.example'])
+    const p2 = await packAs('0.2.0', { permissions: WIDER, astera: { network: { origins: [a('read'), { origin: 'https://b.example', access: 'read' }] } } })
+    await publishAs(2, [versionEntry('0.1.0', p1, WIDER), versionEntry('0.2.0', p2, WIDER)])
+    const { m, tick } = watching()
+    await m.startAll()
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'changes', detail: 'new origin https://b.example (read)' }))
+    const p3 = await packAs('0.3.0', { permissions: WIDER, astera: { network: { origins: [a('send')] } } })
+    await publishAs(3, [versionEntry('0.1.0', p1, WIDER), versionEntry('0.2.0', p2, WIDER), versionEntry('0.3.0', p3, WIDER)])
+    tick()
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.3.0', why: 'changes', detail: 'send access to https://a.example' }))
+    expect((await recordOf())?.version).toBe('0.1.0')
+  })
+
+  it('it waits on a required setting with no default', async () => {
+    const p1 = await packAs('0.1.0', { host: true })
+    await publishAs(1, [versionEntry('0.1.0', p1)], { trust: 'trusted' })
+    await installedAt('0.1.0')
+    // Its check passed (no runtime here to say so)
+    const rs = await readRegistry(pluginsRoot(profile))
+    await writeRegistry(pluginsRoot(profile), rs.map(({ activation: _a, ...r }) => r))
+    const schema = { type: 'object', properties: { token: { type: 'string' } }, required: ['token'] }
+    const p2 = await packAs('0.2.0', { host: true, astera: { settingsSchema: schema } })
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], { trust: 'trusted' })
+    const { m } = watching()
+    await m.startAll()
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'settings', detail: 'token' }))
+    expect((await recordOf())?.version).toBe('0.1.0')
+  })
+
+  it('it waits while the check is off, and skips a plugin the person turned off', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))])
+    const { m, tick } = watching()
+    expect((await m.catalogConfigure({ autoCheck: false })).status).toBe(200)
+    await m.startAll()
+    await m.catalog({ refresh: true })
+    expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'check-off' })
+    expect((await recordOf())?.version).toBe('0.1.0')
+    expect((await m.setEnabled(ID, false)).status).toBe(200)
+    expect((await m.catalogConfigure({ autoCheck: true })).status).toBe(200)
+    await publishAs(3, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))])
+    tick()
+    await checked(m, 3)
+    expect((await recordOf())?.version).toBe('0.1.0')
+  })
+
+  it('it updates, and turns on, a plugin the catalog turned off', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    const audit = createPluginAudit({ file: path.join(pluginsRoot(profile), AUDIT_FILE), now: () => clock })
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))], { revoked: [{ id: ID, version: '0.1.0', reason: 'leaks a token' }] })
+    const { m } = watching({ audit })
+    await m.startAll()
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.2.0'))
+    expect((await recordOf())?.enabled).toBe(true)
+    await audit.drain()
+  })
+
+  it('it never retries the version a check rolled back from', async () => {
+    const p1 = await packAs('0.1.0')
+    const p2 = await packAs('0.2.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    const rs = await readRegistry(pluginsRoot(profile))
+    await writeRegistry(pluginsRoot(profile), rs.map((r) => ({ ...r, rolledBack: { from: '0.2.0', to: '0.1.0', reason: 'boom', at: 1 } })))
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)])
+    const { m, tick } = watching()
+    await m.startAll()
+    await checked(m, 2)
+    expect((await recordOf())?.version).toBe('0.1.0')
+    expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'rolled-back' })
+    await publishAs(3, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2), versionEntry('0.3.0', await packAs('0.3.0'))])
+    tick()
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.3.0'))
+  })
+
+  it('going back skips the version left until a newer one', async () => {
+    const p1 = await packAs('0.1.0')
+    const p2 = await packAs('0.2.0')
+    await publishAs(1, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)])
+    await installedAt('0.1.0')
+    expect((await manager.catalogInstall({ id: ID, version: '0.2.0', grant: PERMS, expect: await expectOf('0.2.0') })).status).toBe(200)
+    expect((await manager.catalogInstall({ id: ID, version: '0.1.0', grant: PERMS, expect: await expectOf('0.1.0') })).status).toBe(200)
+    expect((await recordOf())?.autoUpdateSkip).toBe('0.2.0')
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)])
+    const { m, tick } = watching()
+    await m.startAll()
+    await checked(m, 2)
+    expect((await recordOf())?.version).toBe('0.1.0')
+    const row = await rowOf(m)
+    expect(row?.autoUpdateSkip).toBe('0.2.0')
+    expect(row?.autoUpdateWaits).toBeUndefined()
+    await publishAs(3, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2), versionEntry('0.3.0', await packAs('0.3.0'))])
+    tick()
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.3.0'))
+    expect((await recordOf())?.autoUpdateSkip).toBeUndefined()
+  })
+
+  it('a plugin busy with a person’s change is tried at the next check', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    let release = (): void => {}
+    let gate: Promise<void> | null = new Promise((r) => (release = r))
+    const copy = async (src: string, dest: string): Promise<void> => {
+      if (gate) {
+        const g = gate
+        gate = null
+        await g
+      }
+      await copyPluginFolder(src, dest)
+    }
+    const { m, tick, logs } = watching({ copy })
+    await m.startAll()
+    await checked(m, 1)
+    // A person's reinstall holds the plugin's lock while its copy waits
+    const held = m.catalogInstall({ id: ID, version: '0.1.0', grant: PERMS, expect: await expectOf('0.1.0') })
+    await new Promise((r) => setTimeout(r, 50))
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))])
+    tick()
+    await checked(m, 2)
+    expect((await recordOf())?.version).toBe('0.1.0')
+    expect((await rowOf(m))?.autoUpdateWaits).toBeUndefined()
+    expect(logs.filter((l) => l.includes('could not update by itself'))).toEqual([])
+    release()
+    expect((await held).status).toBe(200)
+    tick()
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.2.0'))
+  })
+
+  it('a refused install waits until the Host restarts', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0', { name: 'astera-other-panel' }))])
+    const { m, tick, logs } = watching()
+    await m.startAll()
+    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'failed' }))
+    tick()
+    await new Promise((r) => setTimeout(r, 300))
+    expect(logs.filter((l) => l.startsWith(`plugins: ${ID} could not update by itself to 0.2.0`))).toHaveLength(1)
+    expect((await recordOf())?.version).toBe('0.1.0')
   })
 })
