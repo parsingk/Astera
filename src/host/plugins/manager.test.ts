@@ -6,7 +6,7 @@ import { createPluginManager, type PluginManager } from './manager'
 import { pluginsCommand } from './commands'
 import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import type { PluginLaunch, PluginRunStatus, PluginRuntime } from './runtime'
-import { pluginsRoot, readRegistry, writeRegistry } from './registry'
+import { pluginsRoot, readRegistry, writeRegistry, type PluginRecord } from './registry'
 import { panelBindingsFile, pluginSecrets, pluginStorage, storageFile, writePanelBindings } from './pluginData'
 import { NpmMissing, type NpmRun } from './npm'
 import { NpmUnavailable } from './ownNpm'
@@ -522,6 +522,92 @@ describe('what a Host that stopped half way left behind', () => {
     ])
     expect(await leftovers()).toEqual([])
     expect((await fs.readdir(installed())).sort()).toEqual(['@acme+astera-jira', 'astera-other'])
+  })
+
+  // PE-D part 1: the previous copy's folder, and a check a Host never finished
+  const JIRA = '@acme+astera-jira'
+  const versionIn = async (folder: string): Promise<string> => (JSON.parse(await fs.readFile(path.join(installed(), folder, 'package.json'), 'utf8')) as { version: string }).version
+  /** Puts `src` (a plugin folder) at installed/<name>. */
+  const placeAt = async (src: string, name: string): Promise<void> => {
+    await fs.mkdir(installed(), { recursive: true })
+    await fs.cp(src, path.join(installed(), name), { recursive: true })
+  }
+  const jiraRecord = (over: Partial<PluginRecord> = {}): PluginRecord => ({
+    id: '@acme/astera-jira',
+    version: '1.0.0',
+    folder: JIRA,
+    enabled: true,
+    granted: [],
+    installedAt: 1_000,
+    source: { kind: 'folder', path: '/x' },
+    ...over
+  })
+
+  // Review Focus 1
+  it('a Host killed after the earlier copy stepped aside as previous and before the new one moved in finds the record copy in place', async () => {
+    await placeAt(await plugin('v1', { version: '1.0.0' }), `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [jiraRecord()])
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).list()
+    expect(await versionIn(JIRA)).toBe('1.0.0')
+    expect(existsSync(path.join(installed(), `.previous-${JIRA}`))).toBe(false)
+  })
+
+  it('a Host killed after the new copy moved in and before its record was written finds the record copy back', async () => {
+    await placeAt(await plugin('v2', { version: '1.1.0' }), JIRA)
+    await placeAt(await plugin('v1', { version: '1.0.0' }), `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [jiraRecord()])
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).list()
+    expect(await versionIn(JIRA)).toBe('1.0.0')
+    expect((await fs.readdir(installed())).sort()).toEqual([JIRA])
+  })
+
+  it('a leftover .previous folder no record names goes', async () => {
+    await placeAt(await plugin('v1', { version: '1.0.0' }), '.previous-astera-gone')
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).list()
+    expect(existsSync(path.join(installed(), '.previous-astera-gone'))).toBe(false)
+  })
+
+  it('a record whose .previous folder is gone loses previous', async () => {
+    await placeAt(await plugin('v2', { version: '1.1.0' }), JIRA)
+    await writeRegistry(pluginsRoot(profile), [
+      jiraRecord({ version: '1.1.0', previous: { version: '1.0.0', source: { kind: 'folder', path: '/x' }, granted: [], installedAt: 1 } })
+    ])
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).list()
+    expect((await readRegistry(pluginsRoot(profile)))[0].previous).toBeUndefined()
+  })
+
+  it('a Host started with a copy under check checks it again and rolls back when it fails', async () => {
+    await placeAt(await plugin('v2', { version: '1.1.0' }), JIRA)
+    await placeAt(await plugin('v1', { version: '1.0.0' }), `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [
+      jiraRecord({
+        version: '1.1.0',
+        activation: { state: 'checking', since: 1, operationId: 'op-before' },
+        previous: { version: '1.0.0', source: { kind: 'folder', path: '/x' }, granted: [], installedAt: 1 }
+      })
+    ])
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, checkMs: 50 })
+    await m.startAll()
+    expect(rt.calls).toContain('start @acme/astera-jira')
+    m.runtimeChanged('@acme/astera-jira', 'failed', 'boom')
+    await vi.waitFor(async () => expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0'))
+    expect(await versionIn(JIRA)).toBe('1.0.0')
+  })
+
+  // Review Focus 4
+  it('a Host restarted while a restored copy is checking checks it again, and a failure leaves it failed', async () => {
+    await placeAt(await plugin('v1', { version: '1.0.0' }), JIRA)
+    await writeRegistry(pluginsRoot(profile), [
+      jiraRecord({ activation: { state: 'checking', since: 1, operationId: 'op-restored' }, rolledBack: { from: '1.1.0', to: '1.0.0', reason: 'boom', at: 1 } })
+    ])
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, checkMs: 50 })
+    await m.startAll()
+    m.runtimeChanged('@acme/astera-jira', 'failed', 'boom again')
+    await vi.waitFor(async () => expect((await readRegistry(pluginsRoot(profile)))[0].activation).toBeUndefined())
+    expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0')
+    expect(await versionIn(JIRA)).toBe('1.0.0')
   })
 })
 

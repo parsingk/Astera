@@ -257,16 +257,56 @@ export function createPluginManager(d: {
   async function sweep(): Promise<void> {
     const names = await fs.readdir(installed).catch(() => [] as string[])
     const records = await readRegistry(root).catch(() => null)
+    /** The version a copy's package.json holds, or null. */
+    const versionOf = async (dir: string): Promise<string | null> => {
+      const read = await readManifest(dir)
+      return read.ok ? read.manifest.version : null
+    }
+    /** An earlier copy that stepped aside (`aside`) for the record `rec`: back in place when the record's copy is missing,
+     *  or when the copy in place is not the one the record names and this one is (PE-D part 1: a Host that stopped after
+     *  the new copy moved in and before its record was written); gone otherwise. */
+    const settleAside = async (aside: string, rec: PluginRecord | undefined): Promise<void> => {
+      const final = rec ? path.join(installed, rec.folder) : null
+      if (rec && final && !(await isFolder(final))) {
+        await move(aside, final).catch(() => {})
+        return
+      }
+      if (rec && final && (await versionOf(final)) !== rec.version && (await versionOf(aside)) === rec.version) {
+        const out = retiredFor(rec.folder)
+        if (await move(final, out).then(() => true, () => false)) {
+          await move(aside, final).catch(() => move(out, final).catch(() => {}))
+          await discard(out)
+          return
+        }
+      }
+      await discard(aside)
+    }
     for (const n of names) {
       if (n.startsWith('.staging-')) {
         await discard(path.join(installed, n))
         continue
       }
+      if (records === null) continue
       const retired = /^\.retired-(.+)-[0-9a-f]{12}$/.exec(n)
-      if (!retired || records === null) continue
-      const final = path.join(installed, retired[1])
-      if (records.some((r) => r.folder === retired[1]) && !(await isFolder(final))) await move(path.join(installed, n), final).catch(() => {})
-      else await discard(path.join(installed, n))
+      if (retired) {
+        await settleAside(path.join(installed, n), records.find((r) => r.folder === retired[1]))
+        continue
+      }
+      // The previous version's folder (PE-D part 1): kept when the record says it holds one; otherwise an earlier copy that
+      // stepped aside for an update that never finished, settled as a retired one is
+      const kept = /^\.previous-(.+)$/.exec(n)
+      if (!kept) continue
+      const rec = records.find((r) => r.folder === kept[1])
+      if (rec?.previous) continue
+      await settleAside(path.join(installed, n), rec)
+    }
+    // A record that names a previous version whose folder is gone forgets it
+    if (records !== null) {
+      const now = await readRegistry(root).catch(() => null)
+      if (now === null) return
+      const lost: string[] = []
+      for (const r of now) if (r.previous && !(await isFolder(path.join(installed, previousFolder(r.folder))))) lost.push(r.id)
+      if (lost.length > 0) await writeRegistry(root, now.map((r) => (lost.includes(r.id) ? (({ previous: _p, ...rest }) => rest)(r) : r))).catch(() => {})
     }
   }
 
