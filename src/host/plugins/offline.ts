@@ -14,11 +14,15 @@ import { pluginsRoot, previousFolder, readRegistry, writeRegistry } from './regi
 import { pluginLogFile } from './runtime'
 import { pluginFolderName } from '../../core/plugins/manifest'
 
+/** How long a living holder keeps the edit lock (final review m5): a removal on a slow disk outlasts the file lock's usual
+ *  30 s, and a holder that is gone loses it at once anyway. */
+const EDIT_LOCK_STALE_MS = 10 * 60 * 1000
+
 /** Runs `fn` holding the plugins folder's edit lock (its `.lock` file, gone once released). With no plugins folder there is
  *  nothing to edit, and no folder is made for the lock. */
 export async function withPluginsEditLock<T>(root: string, fn: () => Promise<T>, o: { waitMs?: number } = {}): Promise<T> {
   if (!existsSync(root)) return fn()
-  return withFileLock(root, fn, { waitMs: o.waitMs ?? 30_000 })
+  return withFileLock(root, fn, { waitMs: o.waitMs ?? 30_000, staleMs: EDIT_LOCK_STALE_MS })
 }
 
 /** A change refused with no Host, with the status the Host would answer. */
@@ -43,6 +47,8 @@ async function record(profileDir: string, rec: { plugin: string; event: 'disable
 /** Turns one plugin (`id`) or every enabled one (`all`) off in the profile's registry. */
 export async function disableOffline(profileDir: string, a: { id?: string; all?: boolean }): Promise<{ disabled: string[]; offline: true }> {
   if (a.id !== undefined && a.all === true) throw new OfflineRefused(400, 'plugins disable takes --id or --all, not both')
+  // As the Host refuses a disable that names no plugin (final review m6)
+  if (a.id === undefined && a.all !== true) throw new OfflineRefused(400, 'plugins-disable needs --id or --all')
   const root = pluginsRoot(profileDir)
   const records = await readRegistry(root)
   if (a.id !== undefined && !records.some((r) => r.id === a.id)) throw new OfflineRefused(404, `no plugin ${a.id} is installed`)

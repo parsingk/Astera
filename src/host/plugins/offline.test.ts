@@ -9,6 +9,7 @@ import { pluginsRoot, previousFolder, readRegistry, writeRegistry, type PluginRe
 import { pluginSecrets, readSettings, writeSettings } from './pluginData'
 import { readPluginAudit, AUDIT_FILE } from '../../core/plugins/pluginAudit'
 import type { Rename } from './moves'
+import { FileLockBusy } from '../../core/fileLock'
 
 let dir: string
 let profile: string
@@ -113,5 +114,16 @@ describe('the CLI with no Host', () => {
     expect(order).toEqual(['first in', 'first out', 'second'])
     // Nothing is left behind once it is released
     expect((await fs.readdir(root)).filter((n) => n.startsWith('.'))).toEqual([])
+  })
+
+  // Final review m5: a removal on a slow disk can hold the lock past the file lock's usual 30 s; a living holder keeps it
+  it('a living holder keeps the lock past 30 seconds', async () => {
+    const lock = path.join(root, '.lock')
+    await fs.writeFile(lock, JSON.stringify({ pid: process.pid, startedAt: Date.now() - 60_000, nonce: 'x' }))
+    const old = new Date(Date.now() - 60_000)
+    await fs.utimes(lock, old, old)
+    let ran = false
+    await expect(withPluginsEditLock(root, async () => void (ran = true), { waitMs: 200 })).rejects.toBeInstanceOf(FileLockBusy)
+    expect(ran).toBe(false)
   })
 })
