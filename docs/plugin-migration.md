@@ -74,6 +74,14 @@ No API change, and the same Astera as 0.3.0. The package now carries:
 
 A folder `astera plugins init` made pins the SDK in its `devDependencies`: change the pin to `0.3.1` to get both.
 
+## SDK 0.3.1 to 0.3.2
+
+Additive only, and the same Astera as 0.3.0: no code change is needed.
+
+- `PanelContext.lang`, the app's language, so a panel can show its own text in it. Fall back to English for a language
+  the panel has no text for, and when an Astera that does not send it leaves it out.
+- `NOT_UTF8` in `PANEL_ERROR_CODES`. `files.read` always refused a file that is not UTF-8 text with it; the list missed it.
+
 ## The plugin tools
 
 What changed in the commands for a plugin folder that already exists:

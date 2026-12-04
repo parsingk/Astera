@@ -5296,6 +5296,8 @@ export function registerIpc(
     // plugins without removing them, so neither reads as an empty list here, which would wipe every panel's storage
     return r.ok ? (inSafeMode(r.body) ? 'safeMode' : pluginRowsOf(r.body)) : null
   })
+  // A panel's context names the app's language (PE-F), read at each call as the settings handler reassigns core.lang
+  panelGuests.langFrom(() => core.lang)
   // The plugin list, read on a timer and at once after a change made here, since the Host's list has no change event
   // (Phase 2 remaining). A difference tells the renderer, whose sidebar views, status items and themes follow it, and
   // refreshes the panel guests while anything is served or open: a plugin turned off or removed outside this app (the

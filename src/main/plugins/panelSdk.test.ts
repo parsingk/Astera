@@ -44,7 +44,7 @@ describe('the plugin SDK’s panel entry, against the app’s bridge', () => {
   it('lists every code a panel’s call can be refused with, and no other', () => {
     const found = new Set<string>()
     // A code is a literal of its own (`no('BAD_KEY', …)`, `code: 'NOT_GRANTED'`) or a refusal's first word (`BUSY: …`)
-    for (const f of BROKER_FILES) for (const m of source(f).matchAll(/['`]([A-Z][A-Z_]{2,})(?::\s|['`])/g)) found.add(m[1])
+    for (const f of BROKER_FILES) for (const m of source(f).matchAll(/['`]([A-Z][A-Z0-9_]{2,})(?::\s|['`])/g)) found.add(m[1])
     // The panel storage's refusals name theirs in the error's type
     const storage = /class PluginStorageRefused[\s\S]*?code: ((?:'[A-Z_]+'\s*\|?\s*)+)/.exec(source('src/host/plugins/pluginData.ts'))
     expect(storage).not.toBeNull()

@@ -3,6 +3,14 @@
 `@astera-app/plugin-sdk` is versioned apart from the Astera app. [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md)
 is the guide.
 
+## 0.3.2
+
+- `PanelContext.lang`: the app's language (`en`, `ko`, `ja` or `es` today), so a panel can show its own text in it. An
+  Astera that does not send it leaves it out: fall back to English then, and for a language the panel has no text for.
+- `NOT_UTF8` in `PANEL_ERROR_CODES`: `files.read` always refused a file that is not UTF-8 text with it; the list missed it.
+
+Additive only: it needs the same Astera as 0.3.0.
+
 ## 0.3.1
 
 - `@astera-app/plugin-sdk/manifest.schema.json`, a JSON Schema of a plugin's `package.json`, for an editor: point

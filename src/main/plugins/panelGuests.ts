@@ -165,6 +165,8 @@ export function createPanelGuests(d: {
   watchKeys?: (guest: KeyGuest) => void
 }) {
   let listPlugins = d.listPlugins ?? (async () => [])
+  /** The app's language, once ipc.ts says where it comes from; until then a panel's context names none. */
+  let langOf: (() => string) | null = null
   /** Prepared pages by their exact URL: each admits one guest, once (review I3). */
   const prepared = new Map<string, Prepared>()
   /** The folder each plugin host serves, while its plugin is usable; forgetting it takes it away. */
@@ -521,6 +523,11 @@ export function createPanelGuests(d: {
       listPlugins = fn
     },
 
+    /** Where the app's language comes from (ipc.ts), read at each `context` call: the person can change it meanwhile. */
+    langFrom(fn: () => string): void {
+      langOf = fn
+    },
+
     /** Agrees to show a panel: the page (with a one-time token) and partition its guest must use, or why not. */
     async prepare(
       pluginId: string,
@@ -691,7 +698,8 @@ export function createPanelGuests(d: {
         throw new Error(refusal)
       }
       // context: what this guest was prepared as, whatever was prepared since (review I3)
-      if (method === 'context') return { plugin: s.pluginId, panel: s.panelId, ...(s.project ? { project: s.project } : {}) }
+      if (method === 'context')
+        return { plugin: s.pluginId, panel: s.panelId, ...(s.project ? { project: s.project } : {}), ...(langOf !== null ? { lang: langOf() } : {}) }
       try {
         return await brokerCall(guestId, g, method as BridgeMethod, payload)
       } catch (e) {

@@ -57,6 +57,7 @@ export const PANEL_ERROR_CODES = [
   'NOT_GRANTED',
   'NOT_INSTALLED',
   'NOT_SUPPORTED',
+  'NOT_UTF8',
   'NO_GESTURE',
   'NO_HOST_CODE',
   'NO_PERMISSION',
@@ -87,12 +88,14 @@ export const PANEL_ERROR_CODES = [
 ] as const
 export type PanelErrorCode = (typeof PANEL_ERROR_CODES)[number]
 
-/** What the panel was opened as: its plugin's id, its panel's id, and the project its tab was opened in, when the
- *  plugin was granted `workspace.read`. */
+/** What the panel was opened as: its plugin's id, its panel's id, the project its tab was opened in, when the plugin was
+ *  granted `workspace.read`, and the app's language: `en`, `ko`, `ja` or `es` today. More may come, so fall back to
+ *  English for one the panel has no text for, and when an older Astera leaves it out. */
 export interface PanelContext {
   plugin: string
   panel: string
   project?: { root: string; name: string }
+  lang?: string
 }
 
 /** A request to the network. `body` is text, at most 10 MiB; `timeoutMs` up to 120,000 (30 seconds without it). A

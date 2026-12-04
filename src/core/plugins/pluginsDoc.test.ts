@@ -516,7 +516,7 @@ describe('docs/plugins.md', () => {
       'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
       'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage'
     ])
-    expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project }`')
+    expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project, lang }`')
     expect(panels).toContain(`at most ${BRIDGE_MAX_CALLS_PER_SECOND} times a second`)
     // PE-B part 1: every broker method, the three permissions and the manifest fields are in the guide
     for (const m of BRIDGE_METHODS.filter((x) => x !== 'context')) expect(panels, m).toContain(`\`${m}(`)

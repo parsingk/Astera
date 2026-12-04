@@ -944,9 +944,10 @@ nothing after the app quits:
   inline handler such as `onclick`, a frame, and every request to the network are refused.
 - It has no Node, opens no window, navigates nowhere outside its own pages, downloads nothing, and gets no permission
   (camera, notifications, devices and the rest).
-- `window.astera.context()` answers `{ plugin, panel, project }`, with `project` (`{ root, name }`) only when the plugin
-  has `workspace.read` and a project was open when the panel opened. The bridge's other methods are the panel broker's,
-  below; it answers at most 20 times a second.
+- `window.astera.context()` answers `{ plugin, panel, project, lang }`, with `project` (`{ root, name }`) only when the
+  plugin has `workspace.read` and a project was open when the panel opened, and `lang` the app's language (`en`, `ko`,
+  `ja` or `es` today; fall back to English for any other, or when it is missing). The bridge's other methods are the
+  panel broker's, below; it answers at most 20 times a second.
 - Every Astera theme is dark, and the page does not follow it on its own: a page that follows the system's light mode
   stands white beside the app. Declaring `color-scheme: dark`, as the sample does, keeps it dark.
 

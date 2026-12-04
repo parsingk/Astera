@@ -424,6 +424,7 @@ Every code a call can be refused with. The sentence after the code is for a pers
 | `NOT_GRANTED` | the plugin may not reach that origin, or not for that method |
 | `NOT_INSTALLED` | the plugin is not installed |
 | `NOT_SUPPORTED` | this Host runs no plugin code |
+| `NOT_UTF8` | `files.read` reads UTF-8 text files only, and this file is not one |
 | `NO_GESTURE` | the method needs a key press or click in the panel within the last 5 seconds |
 | `NO_HOST_CODE` | `host.send` or `host.onMessage` in a plugin with no Host code |
 | `NO_PERMISSION` | the plugin was not granted the permission the method needs |
@@ -458,8 +459,10 @@ One of `PANEL_ERROR_CODES`.
 
 ### `PanelContext`
 
-What `context()` answers: `plugin` (its id), `panel` (the panel's id) and `project` (`project.root` and
-`project.name`, only with `workspace.read` and a project open when the panel opened).
+What `context()` answers: `plugin` (its id), `panel` (the panel's id), `project` (`project.root` and
+`project.name`, only with `workspace.read` and a project open when the panel opened) and `lang`, the app's language
+at the time of the call (`en`, `ko`, `ja` or `es` today). More languages may come, so fall back to English for one the
+panel has no text for, and when an Astera that does not send it leaves `lang` out.
 
 ### `PanelNetRequest`
 

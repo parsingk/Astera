@@ -241,6 +241,20 @@ describe('attaching and the bridge', () => {
     expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', project: { root: path.resolve('/work/proj'), name: 'proj' } })
     await expect(guests.call(7, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
   })
+
+  // PE-F: a panel shows its own text in the app's language, which the person can change while the app runs
+  it('answers the app language in context, read at each call', async () => {
+    const { guests } = make([row()])
+    const p = await guests.prepare('hello-panel', 'main', path.resolve('/work/proj'))
+    if (!p.ok) throw new Error(p.reason)
+    guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    guests.attached(guest(7, p.partition) as never)
+    let lang = 'ko'
+    guests.langFrom(() => lang)
+    expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', lang: 'ko' })
+    lang = 'ja'
+    expect(await guests.call(7, 'context', null)).toMatchObject({ lang: 'ja' })
+  })
 })
 
 // Screen check: a refused panel of a ready plugin took the plugin's other panels and files with it
