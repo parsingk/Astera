@@ -196,7 +196,9 @@ describe('serveMcpHttp', () => {
   })
 
   it('closes a session unseen for the idle time, and its link with it', async () => {
-    const s = await start({ idleMs: 50 })
+    // Long enough that a slow runner connects and calls before the session goes (CI 47273428564: with 50 ms, macOS
+    // closed it between the handshake and the call, "Session not found")
+    const s = await start({ idleMs: 1000 })
     const a = await connect(s.url, TOKEN, 'alpha')
     await a.client.callTool({ name: 'list_projects', arguments: {} })
     await expect.poll(() => s.links[0].closed, { timeout: 5000 }).toBe(true)
