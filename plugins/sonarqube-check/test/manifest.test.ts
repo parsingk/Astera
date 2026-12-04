@@ -50,8 +50,9 @@ describe('the SonarQube Quality Gate’s manifest', () => {
     const files = ['index.mjs', ...lib.map((e) => `lib/${e.name}`)]
     const specifiers = files.flatMap((file) => {
       const code = readFileSync(path.join(dir, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-      // `from 'x'`, `import 'x'` and `import('x')`, in any quotes, as examples/plugins/plugins.test.ts reads them
-      return [...code.matchAll(/\b(?:from|import)\s*\(?\s*(['"`])([^'"`]+)\1/g)].map((m) => `${file}: ${m[2]}`)
+      // `from 'x'`, `import 'x'` and `import('x')`, in any quotes, as examples/plugins/plugins.test.ts reads them; not a
+      // method of that name (`Buffer.from(`…`)`)
+      return [...code.matchAll(/(?<![.\w$])(?:from|import)\s*\(?\s*(['"`])([^'"`]+)\1/g)].map((m) => `${file}: ${m[2]}`)
     })
     expect(specifiers.filter((s) => !/: (node:|\.\/|\.\.\/)/.test(s))).toEqual([])
   })
