@@ -8,7 +8,7 @@ import path from 'node:path'
 import { withFileLock } from '../../core/fileLock'
 import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import { forgetPluginData, keptPluginData } from './pluginData'
-import { removalDetail, removePluginData } from './pluginRemoval'
+import { anyDataAt, removalDetail, removalWarning, removePluginData } from './pluginRemoval'
 import { moveRetrying, type Rename } from './moves'
 import { pluginsRoot, previousFolder, readRegistry, writeRegistry } from './registry'
 import { pluginLogFile } from './runtime'
@@ -63,14 +63,15 @@ export async function disableOffline(profileDir: string, a: { id?: string; all?:
 export async function removeOffline(
   profileDir: string,
   a: { id: string; deleteData: boolean },
-  o: { rename?: Rename; waitsMs?: readonly number[]; now?: () => number } = {}
+  o: { rename?: Rename; waitsMs?: readonly number[]; now?: () => number; removeTree?: (p: string) => Promise<void> } = {}
 ): Promise<Record<string, unknown>> {
   const root = pluginsRoot(profileDir)
   const records = await readRegistry(root)
   const r = records.find((x) => x.id === a.id)
   if (!r) {
+    // Kept data, or what a removal stopped half way left with no note (final review I3)
     const folder = pluginFolderName(a.id)
-    if ((await keptPluginData(profileDir, folder)) === null) throw new OfflineRefused(404, `no plugin ${a.id} is installed`)
+    if ((await keptPluginData(profileDir, folder)) === null && !(await anyDataAt(profileDir, folder))) throw new OfflineRefused(404, `no plugin ${a.id} is installed`)
     await forgetPluginData(profileDir, folder)
     const deleted = { id: a.id, removed: false, keptDataDeleted: true }
     await record(profileDir, { plugin: a.id, event: 'removed', detail: `with no Host running; ${removalDetail(deleted, false)}` })
@@ -93,20 +94,22 @@ export async function removeOffline(
     if (retired) await moveRetrying(retired, final, moves).catch(() => {})
     throw e
   }
-  const rmTree = (p: string): Promise<void> => fs.rm(p, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
-  if (retired) await rmTree(retired)
-  await rmTree(path.join(installed, previousFolder(r.folder)))
-  const log = pluginLogFile(profileDir, r.folder)
-  await Promise.all([fs.rm(log, { force: true }), fs.rm(`${log}.1`, { force: true })]).catch(() => {})
+  // Its data right after the record goes, before the slow deletions below, as the Host does (final review I3)
   const done = await removePluginData(profileDir, r.folder, { id: r.id, source: r.source, deleteData: a.deleteData, at: (o.now ?? Date.now)() })
+  const warning = removalWarning(r.id, done)
   const answer = {
     id: r.id,
     version: r.version,
     removed: true,
     ...(done.kept ? { kept: done.kept } : {}),
     deletedSecrets: done.deletedSecrets,
-    ...(done.left !== undefined ? { warning: `its settings or secrets could not be deleted (${done.left}); a plugin installed again as ${r.id} would find them` } : {})
+    ...(warning !== undefined ? { warning } : {})
   }
+  const rmTree = (p: string): Promise<void> => (o.removeTree ?? ((x: string) => fs.rm(x, { recursive: true, force: true, maxRetries: 3 })))(p).catch(() => {})
+  if (retired) await rmTree(retired)
+  await rmTree(path.join(installed, previousFolder(r.folder)))
+  const log = pluginLogFile(profileDir, r.folder)
+  await Promise.all([fs.rm(log, { force: true }), fs.rm(`${log}.1`, { force: true })]).catch(() => {})
   const detail = removalDetail(answer, a.deleteData)
   await record(profileDir, { plugin: r.id, event: 'removed', version: r.version, detail: `with no Host running${detail !== undefined ? `; ${detail}` : ''}` })
   return { ...answer, offline: true }

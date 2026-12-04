@@ -217,6 +217,21 @@ describe('pluginsCommand records changes in the audit log', () => {
     expect(audit.recs.map((r) => r.detail)).toEqual(['trusted; granted nothing; from /p/hello; operation req-1', 'was 1.0.0; trusted; granted nothing; from /p/hello; operation req-2'])
   })
 
+  // PE-D part 3 final review m8: what an install did with a removed plugin's kept data
+  it('an install audit line says it used or deleted kept data', async () => {
+    const audit = recorder()
+    const manager = fake()
+    const base = { id: 'acme.hello', version: '1.0.0', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/p/hello' } }
+    manager.install = vi.fn(answering({ ...base, keptDataUsed: true }))
+    await pluginsCommand({ manager, cmd: 'plugins-install', args: { path: '/p/hello', grant: [] }, role: 'cli', marks: { effects: 0 }, audit })
+    manager.install = vi.fn(answering({ ...base, keptDataDeleted: true }))
+    await pluginsCommand({ manager, cmd: 'plugins-install', args: { path: '/p/hello', grant: [] }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.map((r) => r.detail)).toEqual([
+      'trusted; granted nothing; from /p/hello; used the data kept from an earlier install',
+      'trusted; granted nothing; from /p/hello; deleted the data kept from an install from another place'
+    ])
+  })
+
   it('records enable and disable only when they changed something', async () => {
     const audit = recorder()
     const manager = fake()

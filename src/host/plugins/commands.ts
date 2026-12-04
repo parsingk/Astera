@@ -96,7 +96,9 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
       const granted = list(body.permissions)
       // PE-D part 1: the change's operation id, which its check's lines name too
       const op = str(body.operationId)
-      const what = `${str(body.trust) ?? 'trusted'}; granted ${granted.length > 0 ? granted.join(', ') : 'nothing'}; from ${sourceOf(body.source)}${op !== undefined ? `; operation ${op}` : ''}`
+      // PE-D part 3 final review m8: what it did with a removed plugin's kept data
+      const kept = body.keptDataUsed === true ? '; used the data kept from an earlier install' : body.keptDataDeleted === true ? '; deleted the data kept from an install from another place' : ''
+      const what = `${str(body.trust) ?? 'trusted'}; granted ${granted.length > 0 ? granted.join(', ') : 'nothing'}; from ${sourceOf(body.source)}${op !== undefined ? `; operation ${op}` : ''}${kept}`
       const replaced = str(body.replaced)
       return replaced !== undefined ? { ...at, event: 'updated', detail: `was ${replaced}; ${what}` } : { ...at, event: 'installed', detail: what }
     }

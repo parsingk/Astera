@@ -1540,6 +1540,16 @@ describe('plugins list and the catalog', () => {
     expect(humanFor('plugins-list', { plugins: [], kept: [] })).toBe('no plugins installed')
   })
 
+  // Final review m8: an install with --yes says what it did with kept data
+  it('plugins install says it used or deleted kept data', () => {
+    const plain = { id: 'a', version: '1.0.0', status: 'ready', enabled: true }
+    expect((humanFor('plugins-install', { ...plain, keptDataUsed: true }) as string).split('\n')[0]).toBe('used the settings and panel data kept from the earlier install')
+    expect((humanFor('plugins-catalog-install', { ...plain, keptDataDeleted: true }) as string).split('\n')[0]).toBe(
+      'deleted the settings and panel data kept from an earlier install from another place'
+    )
+    expect(humanFor('plugins-install', { ...plain, keptDataUsed: true })).not.toContain('keptDataUsed')
+  })
+
   it('plugins list says Safe Mode is on and why', () => {
     const at = new Date(2026, 11, 4, 9, 30, 5).getTime()
     const row = { id: 'a', version: '1.0.0', status: 'stopped', trust: 'trusted', permissions: [] }

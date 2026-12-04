@@ -84,6 +84,35 @@ describe('the CLI with no Host', () => {
     await expect(removeOffline(profile, { id: 'a', deleteData: false })).rejects.toMatchObject({ status: 404 })
   })
 
+  // Final review I3: as the Host does, the data first, then the slow deletion of the copy; and data a removal stopped half
+  // way left with no note is deleted by the id
+  it('remove with no Host handles the data before deleting the copy, and deletes data with no note by its id', async () => {
+    await writeRegistry(root, [await installedAs('a', 'a')])
+    await writeSettings(profile, 'a', { x: 1 })
+    await pluginSecrets(profile, 'a').setting.set('token', 'tok')
+    let reached = (): void => {}
+    const atDelete = new Promise<void>((r) => (reached = r))
+    let go = (): void => {}
+    const removing = removeOffline(profile, { id: 'a', deleteData: false }, {
+      removeTree: async (p) => {
+        if (path.basename(p).startsWith('.retired-')) {
+          reached()
+          await new Promise<void>((r) => (go = r))
+        }
+        await fs.rm(p, { recursive: true, force: true })
+      }
+    })
+    await atDelete
+    expect(existsSync(path.join(root, 'secrets', 'a'))).toBe(false)
+    expect(existsSync(path.join(root, 'settings', 'a.kept.json'))).toBe(true)
+    go()
+    expect(await removing).toMatchObject({ removed: true })
+    // Data with no note, as a removal stopped half way leaves it
+    await fs.rm(path.join(root, 'settings', 'a.kept.json'))
+    expect(await removeOffline(profile, { id: 'a', deleteData: false })).toEqual({ id: 'a', removed: false, keptDataDeleted: true, offline: true })
+    expect(existsSync(path.join(root, 'settings', 'a.json'))).toBe(false)
+  })
+
   it('remove refuses a copy that will not move and keeps the record', async () => {
     await writeRegistry(root, [await installedAs('a', 'a')])
     const rename: Rename = async () => {

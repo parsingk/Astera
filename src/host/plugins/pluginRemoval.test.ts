@@ -27,7 +27,7 @@ import {
   writeSettings
 } from './pluginData'
 import { takeBackup } from './pluginBackups'
-import { keptDataList, keptOf, removePluginData, settleKeptData } from './pluginRemoval'
+import { keptDataList, keptOf, removalWarning, removePluginData, settleKeptData } from './pluginRemoval'
 import { pluginsRoot, type PluginRecord } from './registry'
 
 let dir: string
@@ -146,8 +146,9 @@ describe('removePluginData', () => {
     try {
       const r = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 5 })
       expect(r.deletedSecrets).toEqual(['api', 'token'])
-      expect(r.left).toContain(keptNoteFile(profile, F))
-      expect(r.left).toContain('ENOSPC')
+      expect(r.unnoted).toContain(keptNoteFile(profile, F))
+      expect(r.unnoted).toContain('ENOSPC')
+      expect(r.left).toBeUndefined()
       expect(existsSync(secretsDir(profile, F))).toBe(false)
     } finally {
       noteFails.on = false
@@ -161,7 +162,9 @@ describe('settleKeptData', () => {
     await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 5 })
     expect(await settleKeptData(profile, F, { source: { ...CATALOG, version: '1.1.0', sha256: 'cd' }, dev: false })).toBe('taken-over')
     expect(await readSettings(profile, F)).toEqual({ a: 1, b: 2 })
-    expect(existsSync(keptNoteFile(profile, F))).toBe(false)
+    // Final review I3: the note stays until the install's record is written (the manager drops it then), so a copy that
+    // will not move leaves kept data that is still listed and still bound to its source
+    expect(existsSync(keptNoteFile(profile, F))).toBe(true)
     await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 6 })
     expect(await settleKeptData(profile, F, { source: FOLDER, dev: false })).toBe('deleted')
     expect(existsSync(settingsFile(profile, F))).toBe(false)
@@ -191,6 +194,79 @@ describe('settleKeptData', () => {
     expect((await keptPluginData(profile, F))?.source).toBeUndefined()
     expect(await settleKeptData(profile, F, { source: CATALOG, dev: false })).toBe('deleted')
     expect(existsSync(settingsFile(profile, F))).toBe(false)
+  })
+
+  // Final review I3: data at an id with no record and no readable note (a removal stopped half way, a note that does not
+  // read) never reaches the next install, whatever its source
+  it('data with no readable note goes before an install from any source', async () => {
+    await everything()
+    expect(await settleKeptData(profile, F, { source: CATALOG, dev: false })).toBe('deleted')
+    expect(existsSync(settingsFile(profile, F))).toBe(false)
+    expect(existsSync(secretsDir(profile, F))).toBe(false)
+    expect(existsSync(path.join(pluginsRoot(profile), 'backups', F))).toBe(false)
+    // A note that does not read (no keptAt) counts as none
+    await writeSettings(profile, F, { a: 1 })
+    await fs.writeFile(keptNoteFile(profile, F), JSON.stringify({ id: '@acme/jira', by: 'remove', source: CATALOG }))
+    expect(await settleKeptData(profile, F, { source: CATALOG, dev: false })).toBe('deleted')
+    expect(existsSync(settingsFile(profile, F))).toBe(false)
+    expect(existsSync(keptNoteFile(profile, F))).toBe(false)
+  })
+
+  it('a takeover from a removal drops any secret the removal could not delete', async () => {
+    await everything()
+    await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 5, removeFolder: async () => Promise.reject(new Error('EBUSY')) })
+    expect(existsSync(secretsDir(profile, F))).toBe(true)
+    expect(await settleKeptData(profile, F, { source: CATALOG, dev: false })).toBe('taken-over')
+    expect(existsSync(secretsDir(profile, F))).toBe(false)
+    expect(existsSync(panelBindingsFile(profile, F))).toBe(false)
+    expect(await readSettings(profile, F)).toEqual({ a: 1, b: 2 })
+  })
+})
+
+describe('deleting what cannot all go', () => {
+  /** Something in the settings file's place that a plain delete refuses: the first step deleteData takes. */
+  const blockSettings = async (): Promise<void> => {
+    await fs.rm(settingsFile(profile, F), { force: true })
+    await fs.mkdir(path.join(settingsFile(profile, F), 'x'), { recursive: true })
+  }
+
+  it('deleteData deletes the secrets first and tries every step, saying which secrets went', async () => {
+    await everything()
+    await blockSettings()
+    const r = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: true, at: 5 })
+    expect(r.deletedSecrets).toEqual(['api', 'token'])
+    expect(r.left).toBeDefined()
+    expect(existsSync(secretsDir(profile, F))).toBe(false)
+    expect(existsSync(storageFile(profile, F))).toBe(false)
+    expect(existsSync(path.join(pluginsRoot(profile), 'backups', F))).toBe(false)
+  })
+
+  // Final review I5: an unreadable file is never read as empty, so it is not deleted as nothing stored
+  it('a settings or storage file it cannot read is kept with a note', async () => {
+    await fs.mkdir(path.dirname(storageFile(profile, F)), { recursive: true })
+    await fs.writeFile(storageFile(profile, F), JSON.stringify({ version: 2, values: { k: 'v' } }))
+    const r = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 5 })
+    expect(r.kept).toBeDefined()
+    expect(existsSync(storageFile(profile, F))).toBe(true)
+    expect(await keptPluginData(profile, F)).not.toBeNull()
+    await fs.rm(storageFile(profile, F))
+    await fs.rm(keptNoteFile(profile, F))
+    await fs.mkdir(path.dirname(settingsFile(profile, F)), { recursive: true })
+    await fs.writeFile(settingsFile(profile, F), '{ not json')
+    const s = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 6 })
+    expect(s.kept).toBeDefined()
+    expect(existsSync(settingsFile(profile, F))).toBe(true)
+  })
+
+  // Final review m13: a note that will not write is said as that, not as data that could not be deleted
+  it('removalWarning says what could not be deleted and what could not be noted, and how to finish', () => {
+    expect(removalWarning('a', { left: 'S (EBUSY)' })).toBe(
+      'S (EBUSY) could not be deleted; installing a again deletes what is left, and astera plugins remove --id a deletes it now'
+    )
+    expect(removalWarning('a', { unnoted: 'N (ENOSPC)' })).toBe(
+      'what it kept could not be noted (N (ENOSPC)); installing a again deletes what is left, and astera plugins remove --id a deletes it now'
+    )
+    expect(removalWarning('a', {})).toBeUndefined()
   })
 })
 

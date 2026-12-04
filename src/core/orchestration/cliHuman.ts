@@ -1051,10 +1051,17 @@ export function humanFor(
     case 'plugins-catalog-install': {
       // PE-D part 1: a copy under its check and the last rollback, above the fields; the install's own word for the
       // check is that line, so it is not a field too
-      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, autoUpdate: _au, autoUpdateWaits: _aw, autoUpdateSkip: _as, autoUpdated: _ad, backups: _b, ...rest } = data
+      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, autoUpdate: _au, autoUpdateWaits: _aw, autoUpdateSkip: _as, autoUpdated: _ad, backups: _b, keptDataUsed: _ku, keptDataDeleted: _kd, ...rest } = data
       const waiting = activation === 'checking' && data.checking !== true ? ['checked once it starts'] : []
+      // PE-D part 3 final review m8: what an install did with a removed plugin's kept data, first
+      const kept =
+        data.keptDataUsed === true
+          ? ['used the settings and panel data kept from the earlier install']
+          : data.keptDataDeleted === true
+            ? ['deleted the settings and panel data kept from an earlier install from another place']
+            : []
       // PE-D part 2a: what the catalog says, above the fields too; PE-D part 2b: auto-update with it, the backups after
-      return [...catalogMarks(data), ...backupLines(data), ...checkLines(data), ...waiting, fields(rest)].join('\n')
+      return [...kept, ...catalogMarks(data), ...backupLines(data), ...checkLines(data), ...waiting, fields(rest)].join('\n')
     }
     // 잘 끝난 때만 여기까지 온다 — 나머지 끝은 종료 코드와 한 줄로 나간다(run.ts).
     case 'jobs-wait':

@@ -1155,7 +1155,7 @@ describe('settings', () => {
       await fs.mkdir(path.join(settingsFile(), 'inside'), { recursive: true })
       const r = await m.remove(ID, { deleteData: true })
       expect(r).toMatchObject({ status: 200, body: { removed: true, warning: expect.stringContaining('could not be deleted') } })
-      expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but its settings or secrets could not be deleted`))).toBe(true)
+      expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but `) && l.includes('could not be deleted'))).toBe(true)
     })
   })
 
@@ -2850,7 +2850,81 @@ describe('removing a plugin keeps its data', () => {
     const r = await m.remove(ID)
     expect(r.status).toBe(200)
     expect(body(r).warning).toContain(secretsAt())
-    expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but its settings or secrets could not be deleted`))).toBe(true)
+    expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but `))).toBe(true)
+  })
+
+  // Final review I3: the data is handled right after the record goes, before the slow deletion of the copy, so a Host
+  // stopped during that deletion leaves its note and no secret
+  it('handles the data before deleting the copy', async () => {
+    let reached = (): void => {}
+    const atDiscard = new Promise<void>((r) => (reached = r))
+    let go = (): void => {}
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      remove: async (p) => {
+        if (path.basename(p).startsWith('.retired-')) {
+          reached()
+          await new Promise<void>((r) => (go = r))
+        }
+        await fs.rm(p, { recursive: true, force: true })
+      }
+    })
+    await m.install({ path: await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } }), grant: [] })
+    await m.configure(ID, { baseUrl: 'https://a.example', token: 'tok' }, undefined)
+    const removing = m.remove(ID)
+    await atDiscard
+    expect(existsSync(secretsAt())).toBe(false)
+    expect(existsSync(path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.kept.json`))).toBe(true)
+    go()
+    expect((await removing).status).toBe(200)
+  })
+
+  it('a takeover whose copy will not move keeps the note, and the data stays listed', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    const refusing = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      renameWaitsMs: [],
+      rename: async (from, to) => {
+        if (to === path.join(installed(), FOLDER_NAME)) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+        await fs.rename(from, to)
+      }
+    })
+    expect((await refusing.install({ path: src, grant: [] })).status).not.toBe(200)
+    expect(body(await manager.list()).kept).toEqual([expect.objectContaining({ id: ID, settings: 1 })])
+  })
+
+  // Final review m8: an install with --yes never showed what it did with kept data
+  it('the install says whether it used or deleted kept data', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    expect(body(await manager.install({ path: src, grant: [] })).keptDataUsed).toBeUndefined()
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    expect(body(await manager.install({ path: src, grant: [] }))).toMatchObject({ keptDataUsed: true })
+    // The note goes once the record is written
+    expect(existsSync(path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.kept.json`))).toBe(false)
+    await manager.remove(ID)
+    const done = body(await manager.install({ path: await plugin('other place', { astera: { settingsSchema: SCHEMA } }), grant: [] }))
+    expect(done).toMatchObject({ keptDataDeleted: true })
+    expect(done.keptDataUsed).toBeUndefined()
+  })
+
+  // Final review I3: data a removal stopped half way left with no note is deleted by the id, and by the next install
+  it('data with no note is deleted by remove --id and by the next install', async () => {
+    const orphan = async (): Promise<void> => {
+      await fs.mkdir(path.dirname(settingsAt()), { recursive: true })
+      await fs.writeFile(settingsAt(), JSON.stringify({ version: 1, values: { baseUrl: 'https://left.example' } }))
+    }
+    await orphan()
+    expect(body(await manager.remove(ID))).toEqual({ id: ID, removed: false, keptDataDeleted: true })
+    expect(existsSync(settingsAt())).toBe(false)
+    await orphan()
+    expect(body(await manager.install({ path: await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } }), grant: [] }))).toMatchObject({ keptDataDeleted: true })
+    expect(body(await manager.settings(ID)).values).toEqual({})
   })
 })
 

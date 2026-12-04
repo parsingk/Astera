@@ -21,7 +21,7 @@ import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
 import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
 import { deltaReasons, updateChange } from './updateChange'
-import { keptDataList, keptOf, removePluginData, settleKeptData } from './pluginRemoval'
+import { anyDataAt, keptDataList, keptOf, removalWarning, removePluginData, settleKeptData } from './pluginRemoval'
 import { withPluginsEditLock } from './offline'
 import {
   CRASH_LOOP_STARTS,
@@ -1264,8 +1264,9 @@ export function createPluginManager(d: {
       // What a removal kept (PE-D part 3; PE-B part 3 for dev): an install from the source it came from takes it over, any
       // other deletes it (settleKeptData). Over a record, a non-dev install over a dev install never removed starts with
       // none (PE-B part 3 final review I5). Settled before anything moves, so a deletion that fails changes nothing.
+      let settled: Awaited<ReturnType<typeof settleKeptData>> = 'none'
       try {
-        if (!previous) await settleKeptData(d.profileDir, folder, { source, dev })
+        if (!previous) settled = await settleKeptData(d.profileDir, folder, { source, dev })
         else {
           if ((await keptPluginData(d.profileDir, folder)) !== null) await forgetKeptNote(d.profileDir, folder)
           if (!dev && previous.dev === true) await forgetPluginData(d.profileDir, folder)
@@ -1359,6 +1360,9 @@ export function createPluginManager(d: {
         await discard(final)
         await putBack(e, retired, final).finally(startPrevious)
       }
+      // A takeover's note goes once the record names the install (final review I3); one left by a failure here sits beside
+      // a record, where the next change of the id drops it and the kept list never shows it
+      if (settled === 'taken-over') await forgetKeptNote(d.profileDir, folder).catch(() => {})
       if (retired && !keep) await discard(retired)
       // The three newest backups stay (PE-D part 2b), and one the record names and the one just restored; a prune that
       // fails leaves more, never fails the change
@@ -1367,7 +1371,11 @@ export function createPluginManager(d: {
         await pruneBackups(d.profileDir, folder, keepNames).catch(() => {})
       }
       if (chosen) await removeRestoreMarker(d.profileDir, folder).catch(() => {})
-      const replaced = previous ? { replaced: previous.version } : {}
+      // What it did with a removed plugin's kept data, so an install approved with --yes says it too (final review m8)
+      const replaced = {
+        ...(previous ? { replaced: previous.version } : {}),
+        ...(settled === 'taken-over' ? { keptDataUsed: true } : settled === 'deleted' ? { keptDataDeleted: true } : {})
+      }
       // A copy this Astera does not run cannot start, so its check fails now rather than waiting for a start that will
       // not come (PE-D part 1). Disabled, Safe Mode or a missing setting only delay the start: the check waits for it.
       const cannotRun = checks ? incompatibility(m, host) : null
@@ -1646,9 +1654,10 @@ export function createPluginManager(d: {
     const records = await readRegistry(root)
     const r = records.find((x) => x.id === want)
     if (!r) {
-      // An id no longer installed whose data a dev removal kept: that data goes now, and the answer says so (PE-B part 3)
+      // An id no longer installed whose data a removal kept, or a removal stopped half way left with no note (final review
+      // I3): that data goes now, and the answer says so (PE-B part 3)
       const folder = pluginFolderName(want)
-      if (!keepData && (await keptPluginData(d.profileDir, folder)) !== null) {
+      if (!keepData && ((await keptPluginData(d.profileDir, folder)) !== null || (await anyDataAt(d.profileDir, folder)))) {
         await forgetPluginData(d.profileDir, folder)
         return { status: 200, body: { id: want, removed: false, keptDataDeleted: true } }
       }
@@ -1675,6 +1684,28 @@ export function createPluginManager(d: {
     } catch (e) {
       await putBack(e, retired, final).finally(() => startIfRunnable(r))
     }
+    // Its data is handled right after the record goes, before the slow deletions below (final review I3): a Host stopped
+    // during them leaves the note and no secret
+    let answer: Record<string, unknown>
+    if (keepData) {
+      // A dev removal: its settings and secrets stay for the next dev, with a note saying so (the person's decision 3)
+      await keepPluginDataForDev(d.profileDir, r.folder, { id: r.id, path: r.source.kind === 'folder' ? r.source.path : '', keptAt: now() })
+      answer = { id: r.id, version: r.version, removed: true, keptData: true }
+    } else {
+      // PE-D part 3 (spec §5.3, the person's decision 1): its settings and panel data are kept unless asked, with a note
+      // naming where it came from; its secrets and what its panels were allowed go. What cannot be deleted is said, not
+      // swallowed (2c final review M12).
+      const done = await removePluginData(d.profileDir, r.folder, {
+        id: r.id,
+        source: r.source,
+        deleteData: o.deleteData === true,
+        at: now(),
+        ...(d.remove ? { removeFolder: d.remove } : {})
+      })
+      const warning = removalWarning(r.id, done)
+      if (warning !== undefined) d.log?.(`plugins: ${r.id} was removed, but ${warning}`)
+      answer = { id: r.id, version: r.version, removed: true, ...(done.kept ? { kept: done.kept } : {}), deletedSecrets: done.deletedSecrets, ...(warning !== undefined ? { warning } : {}) }
+    }
     if (retired) await discard(retired)
     // A check in progress and the previous version it kept go with it (PE-D part 1)
     watch.drop(r.id)
@@ -1686,25 +1717,7 @@ export function createPluginManager(d: {
     if (r.source.kind === 'catalog') await pruneDownloads()
     const log = pluginLogFile(d.profileDir, r.folder)
     await Promise.all([fs.rm(log, { force: true }), fs.rm(`${log}.1`, { force: true })]).catch(() => {})
-    if (keepData) {
-      // A dev removal: its settings and secrets stay for the next dev, with a note saying so (the person's decision 3)
-      await keepPluginDataForDev(d.profileDir, r.folder, { id: r.id, path: r.source.kind === 'folder' ? r.source.path : '', keptAt: now() })
-      return { status: 200, body: { id: r.id, version: r.version, removed: true, keptData: true } }
-    }
-    // PE-D part 3 (spec §5.3, the person's decision 1): its settings and panel data are kept unless asked, with a note
-    // naming where it came from; its secrets and what its panels were allowed go. What cannot be deleted is said, not
-    // swallowed (2c final review M12).
-    const done = await removePluginData(d.profileDir, r.folder, {
-      id: r.id,
-      source: r.source,
-      deleteData: o.deleteData === true,
-      at: now(),
-      ...(d.remove ? { removeFolder: d.remove } : {})
-    })
-    const answer = { id: r.id, version: r.version, removed: true, ...(done.kept ? { kept: done.kept } : {}), deletedSecrets: done.deletedSecrets }
-    if (done.left === undefined) return { status: 200, body: answer }
-    d.log?.(`plugins: ${r.id} was removed, but its settings or secrets could not be deleted: ${done.left}`)
-    return { status: 200, body: { ...answer, warning: `its settings or secrets could not be deleted (${done.left}); a plugin installed again as ${r.id} would find them` } }
+    return { status: 200, body: answer }
   }
 
   /** The dev installs each connection holds (PE-B part 3), by the server's socket number. */

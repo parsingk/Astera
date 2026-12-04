@@ -460,16 +460,30 @@ export async function forgetPluginData(profileDir: string, folder: string): Prom
   const bindings = panelBindingsFile(profileDir, folder)
   const storage = storageFile(profileDir, folder)
   stores.delete(storage)
-  await fs.rm(settingsFile(profileDir, folder), { force: true })
-  await fs.rm(cursorFile(profileDir, folder), { force: true })
-  await inOrder(bindings, () => fs.rm(bindings, { force: true }))
-  await inOrder(storage, async () => {
-    await fs.rm(storage, { force: true })
-    forgetCopies.get(storage)?.()
-  })
-  await fs.rm(secretsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 })
+  // Every step is tried, the secrets first, so one that fails leaves no secret behind it (PE-D part 3 final review I3)
+  const failed: string[] = []
+  const step = (work: () => Promise<unknown>): Promise<void> =>
+    work().then(
+      () => {},
+      (e: unknown) => void failed.push(e instanceof Error ? e.message : String(e))
+    )
+  await step(() => fs.rm(secretsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 }))
+  await step(() => fs.rm(settingsFile(profileDir, folder), { force: true }))
+  await step(() => fs.rm(cursorFile(profileDir, folder), { force: true }))
+  await step(() => inOrder(bindings, () => fs.rm(bindings, { force: true })))
+  await step(() =>
+    inOrder(storage, async () => {
+      await fs.rm(storage, { force: true })
+      forgetCopies.get(storage)?.()
+    })
+  )
   // Its backups are its data too (PE-D part 2b)
-  await fs.rm(backupsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 })
-  // A note that kept them for dev goes last, once what it kept is gone: a failure above leaves it to say so again
+  await step(() => fs.rm(backupsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 }))
+  if (failed.length > 0) throw new Error(failed.join('; '))
+  // A note that kept them goes last, once what it kept is gone: a failure above leaves it to say so again
   await fs.rm(keptNoteFile(profileDir, folder), { force: true })
 }
+
+/** Whether `file` (a settings or storage file) reads as one: a file that is there and does not read is never taken for
+ *  empty (PE-D part 3 final review I5). */
+export const storeReads = async (file: string): Promise<boolean> => (await readKind(file, 'values')) !== null
