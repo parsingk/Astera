@@ -9,7 +9,8 @@ const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function loadUi(files: string[]): any {
-  const context = vm.createContext({})
+  // The web APIs a page has and a bare vm context lacks: the modules use them as the browser gives them
+  const context = vm.createContext({ URL, TextEncoder, TextDecoder, atob, btoa })
   for (const file of files) vm.runInContext(readFileSync(path.join(ui, file), 'utf8'), context, { filename: file })
   return (context as { httpClient?: unknown }).httpClient
 }
