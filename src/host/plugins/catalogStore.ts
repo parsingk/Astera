@@ -51,6 +51,8 @@ export interface CatalogView {
   /** The last index verified, null when none could be read yet. For a person's own catalog no entry is `official`. */
   catalog: Catalog | null
   fetchedAt?: number
+  /** The sha256 of the index bytes kept (PE-E part 2). */
+  sha256?: string
   /** The index, or the official key list, is past its expiry: nothing is installed from it. */
   expired?: boolean
   /** Why the kept copy could not be read (its keys changed, it is damaged). */
@@ -378,7 +380,14 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
         hit = lastVerified = { key, catalog, listExpires: r.list !== null ? r.list.expires : null }
       }
       const now = d.now()
-      return { ...view, catalog: hit.catalog, fetchedAt: k.fetchedAt, expired: isExpired(hit.catalog, now) || (hit.listExpires !== null && now > hit.listExpires) }
+      return {
+        ...view,
+        catalog: hit.catalog,
+        fetchedAt: k.fetchedAt,
+        // PE-E part 2: which index bytes these are, for a snapshot to name
+        sha256: k.sha256,
+        expired: isExpired(hit.catalog, now) || (hit.listExpires !== null && now > hit.listExpires)
+      }
     },
     async download(v, o = {}) {
       const s = await source()

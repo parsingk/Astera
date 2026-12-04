@@ -91,6 +91,16 @@ describe('createCatalogStore', () => {
     expect(c.expired).toBe(false)
   })
 
+  // PE-E part 2: a snapshot for astera.run names the exact index bytes it was taken from
+  it('the view names the sha256 of the index it kept', async () => {
+    const store = createCatalogStore({ root, now: () => 0 })
+    const text = indexText()
+    await store.setSource(SOURCE(await publish(text)))
+    expect((await store.current()).sha256).toBeUndefined()
+    expect(await store.refresh()).toEqual({ ok: true })
+    expect((await store.current()).sha256).toBe(createHash('sha256').update(Buffer.from(text)).digest('hex'))
+  })
+
   it('refuses an index whose signature does not match, keeping the copy it had', async () => {
     const store = createCatalogStore({ root, now: () => 0 })
     await store.setSource(SOURCE(await publish(indexText())))
