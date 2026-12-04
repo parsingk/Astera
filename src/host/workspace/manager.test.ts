@@ -724,7 +724,8 @@ describe('Stop, Close, the session, the helper, idleness', () => {
       expect(deps.startTimes).toHaveBeenCalledWith([501])
       await settle()
       expect(m.list()).toEqual([])
-      expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false)
+      // Removed after the app has ended, as in the tests above: a slow Windows runner had not removed it 20 ms later
+      await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false))
     })
 
   it('the session ending before the desktop exists opens none (ruling F1)', STARTS_A_SCRIPT, async () => {

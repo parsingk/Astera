@@ -27,6 +27,9 @@ let profile: string
 let registry: string
 let manager: PluginManager
 let clock: number
+// The catalog and auto-update flows pack, unpack and copy for real: a slow Windows runner took 2.5 s where vi.waitFor's
+// default gives 1 s
+const eventually = <T>(f: () => T | Promise<T>): Promise<T> => vi.waitFor(f, { timeout: 10_000, interval: 20 })
 
 type Pkg = { file: string; sha256: string; sizeBytes: number }
 /** Packs the Hello panel sample at `version`, asking for `permissions`, into the registry's artifacts. */
@@ -415,13 +418,13 @@ describe('a rollback and the catalog', () => {
     const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
     await install('0.1.0')
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await eventually(async () => expect((await recordOf())?.activation).toBeUndefined())
     await install('0.2.0')
     expect((await recordOf())?.previous?.version).toBe('0.1.0')
     await publishHost(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], { revoked: [{ id: ID, version: '0.1.0', reason: 'leaks a token' }] })
     await m.catalog({ refresh: true })
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await eventually(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.version).toBe('0.2.0')
     expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('the previous version 0.1.0 was revoked (leaks a token), so it was not restored')
     expect(audits.some((a) => a.event === 'rolled-back')).toBe(false)
@@ -612,7 +615,7 @@ describe('the catalog that is set', () => {
       expect(ticks).toHaveLength(1)
       await publish(2, [versionEntry('0.1.0', p)], REVOKED)
       tick()
-      await vi.waitFor(async () => expect((await recordOf())?.enabled).toBe(false))
+      await eventually(async () => expect((await recordOf())?.enabled).toBe(false))
       expect(audits).toContainEqual(expect.objectContaining(turnedOff))
     })
 
@@ -641,7 +644,7 @@ describe('the catalog that is set', () => {
       await new Promise((r) => setTimeout(r, 100))
       expect((await recordOf())?.enabled).toBe(true)
       expect(body(await m.catalogConfigure({ autoCheck: true }))).toEqual({ configured: true, autoCheck: true, changed: true })
-      await vi.waitFor(async () => expect((await recordOf())?.enabled).toBe(false))
+      await eventually(async () => expect((await recordOf())?.enabled).toBe(false))
     })
 
     // Review Focus 1
@@ -654,7 +657,7 @@ describe('the catalog that is set', () => {
       logs.length = 0
       await fs.rm(path.join(registry, 'index.json'))
       tick()
-      await vi.waitFor(() => expect(logs.filter((l) => l.startsWith('plugins: the catalog could not be checked'))).toHaveLength(1))
+      await eventually(() => expect(logs.filter((l) => l.startsWith('plugins: the catalog could not be checked'))).toHaveLength(1))
       expect((await recordOf())?.enabled).toBe(true)
       expect(body(await m.catalog({}))).toMatchObject({ problem: 'the index is not a file' })
     })
@@ -668,14 +671,14 @@ describe('the catalog that is set', () => {
       const index = await fs.readFile(path.join(registry, 'index.json'))
       await fs.rm(path.join(registry, 'index.json'))
       tick()
-      await vi.waitFor(() => expect(logs.some((l) => l.startsWith('plugins: the catalog could not be checked'))).toBe(true))
+      await eventually(() => expect(logs.some((l) => l.startsWith('plugins: the catalog could not be checked'))).toBe(true))
       expect(body(await m.catalog({})).problem).toBe('the index is not a file')
       await fs.writeFile(path.join(registry, 'index.json'), index)
       expect(body(await m.catalog({ refresh: true })).problem).toBeUndefined()
       expect(body(await m.catalog({})).problem).toBeUndefined()
       await fs.rm(path.join(registry, 'index.json'))
       tick()
-      await vi.waitFor(() => expect(logs.filter((l) => l.startsWith('plugins: the catalog could not be checked'))).toHaveLength(2))
+      await eventually(() => expect(logs.filter((l) => l.startsWith('plugins: the catalog could not be checked'))).toHaveLength(2))
       await m.catalogConfigure({ clear: true })
       expect(body(await m.catalog({})).problem).toBeUndefined()
     })
@@ -688,7 +691,7 @@ describe('the catalog that is set', () => {
       await publish(2, [versionEntry('0.1.0', p)], REVOKED)
       clock = 5_000
       tick()
-      await vi.waitFor(() => expect(audits).toContainEqual(expect.objectContaining({ ...turnedOff, at: 5_000 })))
+      await eventually(() => expect(audits).toContainEqual(expect.objectContaining({ ...turnedOff, at: 5_000 })))
     })
 
     // Final review minor 6
@@ -716,7 +719,7 @@ describe('the catalog that is set', () => {
       await m.startAll()
       await publish(2, [versionEntry('0.1.0', p)], REVOKED)
       ticks.forEach((t) => t())
-      await vi.waitFor(() => expect(logs.some((l) => l.startsWith('plugins: the catalog check could not be applied') && l.includes('the runtime would not stop it'))).toBe(true))
+      await eventually(() => expect(logs.some((l) => l.startsWith('plugins: the catalog check could not be applied') && l.includes('the runtime would not stop it'))).toBe(true))
     })
 
     // Final review minor 9: a plugin the catalog turned off has its panels' requests in flight ended, as a disable does
@@ -735,7 +738,7 @@ describe('the catalog that is set', () => {
       await m.startAll()
       await publish(2, [versionEntry('0.1.0', p)], REVOKED)
       ticks.forEach((t) => t())
-      await vi.waitFor(() => expect(off).toEqual([ID]))
+      await eventually(() => expect(off).toEqual([ID]))
     })
 
     it('the catalog answer says whether the check is on', async () => {
@@ -962,7 +965,7 @@ describe('auto-update', () => {
   }
   /** Waits until the manager's catalog has read index `sequence`, and a moment for what the check does after. */
   const checked = async (m: PluginManager, sequence: number): Promise<void> => {
-    await vi.waitFor(async () => expect(body(await m.catalog({})).sequence).toBe(sequence))
+    await eventually(async () => expect(body(await m.catalog({})).sequence).toBe(sequence))
     await new Promise((r) => setTimeout(r, 150))
   }
 
@@ -989,11 +992,11 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))])
     const { m, audits } = watching()
     await m.startAll()
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.2.0'))
+    await eventually(async () => expect((await recordOf())?.version).toBe('0.2.0'))
     const rec = await recordOf()
     expect(rec).toMatchObject({ autoUpdate: true, autoUpdated: { from: '0.1.0', to: '0.2.0', at: clock }, granted: ['commands.register', 'panels.register'] })
     // The audit line follows the install's answer, so it may land after the record does (CI macOS saw it later)
-    await vi.waitFor(() => expect(audits).toContainEqual(expect.objectContaining({ plugin: ID, event: 'updated', by: 'auto-update', version: '0.2.0' })))
+    await eventually(() => expect(audits).toContainEqual(expect.objectContaining({ plugin: ID, event: 'updated', by: 'auto-update', version: '0.2.0' })))
     expect((await listBackups(profile, ID)).map((b) => b.from)).toEqual(['0.1.0'])
     expect((await rowOf(m))?.autoUpdated).toMatchObject({ from: '0.1.0', to: '0.2.0' })
   })
@@ -1006,7 +1009,7 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2, WIDER)])
     const { m } = watching()
     await m.startAll()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'changes', detail: 'new permission network.request' }))
+    await eventually(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'changes', detail: 'new permission network.request' }))
     expect((await recordOf())?.version).toBe('0.1.0')
     const downloads = await fs.readdir(path.join(pluginsRoot(profile), CATALOG_DOWNLOADS)).catch(() => [] as string[])
     expect(downloads.some((n) => n.includes(p2.sha256))).toBe(false)
@@ -1021,11 +1024,11 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1, WIDER), versionEntry('0.2.0', p2, WIDER)])
     const { m, tick } = watching()
     await m.startAll()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'changes', detail: 'new origin https://b.example (read)' }))
+    await eventually(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'changes', detail: 'new origin https://b.example (read)' }))
     const p3 = await packAs('0.3.0', { permissions: WIDER, astera: { network: { origins: [a('send')] } } })
     await publishAs(3, [versionEntry('0.1.0', p1, WIDER), versionEntry('0.2.0', p2, WIDER), versionEntry('0.3.0', p3, WIDER)])
     tick()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.3.0', why: 'changes', detail: 'send access to https://a.example' }))
+    await eventually(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.3.0', why: 'changes', detail: 'send access to https://a.example' }))
     expect((await recordOf())?.version).toBe('0.1.0')
   })
 
@@ -1041,7 +1044,7 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], { trust: 'trusted' })
     const { m } = watching()
     await m.startAll()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'settings', detail: 'token' }))
+    await eventually(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'settings', detail: 'token' }))
     expect((await recordOf())?.version).toBe('0.1.0')
   })
 
@@ -1072,7 +1075,7 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))], { revoked: [{ id: ID, version: '0.1.0', reason: 'leaks a token' }] })
     const { m } = watching({ audit })
     await m.startAll()
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.2.0'))
+    await eventually(async () => expect((await recordOf())?.version).toBe('0.2.0'))
     expect((await recordOf())?.enabled).toBe(true)
     await audit.drain()
   })
@@ -1092,7 +1095,7 @@ describe('auto-update', () => {
     expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'rolled-back' })
     await publishAs(3, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2), versionEntry('0.3.0', await packAs('0.3.0'))])
     tick()
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.3.0'))
+    await eventually(async () => expect((await recordOf())?.version).toBe('0.3.0'))
   })
 
   it('going back skips the version left until a newer one', async () => {
@@ -1113,7 +1116,7 @@ describe('auto-update', () => {
     expect(row?.autoUpdateWaits).toBeUndefined()
     await publishAs(3, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2), versionEntry('0.3.0', await packAs('0.3.0'))])
     tick()
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.3.0'))
+    await eventually(async () => expect((await recordOf())?.version).toBe('0.3.0'))
     expect((await recordOf())?.autoUpdateSkip).toBeUndefined()
   })
 
@@ -1146,7 +1149,7 @@ describe('auto-update', () => {
     release()
     expect((await held).status).toBe(200)
     tick()
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.2.0'))
+    await eventually(async () => expect((await recordOf())?.version).toBe('0.2.0'))
   })
 
   // Final review I1: what the check read before it got to a plugin is read again under its lock
@@ -1176,10 +1179,10 @@ describe('auto-update', () => {
     }
     const { m } = watching({ copy })
     await m.startAll()
-    await vi.waitFor(() => expect(reached).toBe(true))
+    await eventually(() => expect(reached).toBe(true))
     expect(body(await m.autoUpdate({ id: ID, on: false })).changed).toBe(true)
     release()
-    await vi.waitFor(async () => expect((await readRegistry(pluginsRoot(profile))).find((r) => r.id === A)?.version).toBe('0.2.0'))
+    await eventually(async () => expect((await readRegistry(pluginsRoot(profile))).find((r) => r.id === A)?.version).toBe('0.2.0'))
     await new Promise((r) => setTimeout(r, 300))
     expect((await recordOf())?.version).toBe('0.1.0')
   })
@@ -1200,11 +1203,11 @@ describe('auto-update', () => {
     await m.startAll()
     // The copy is entered, and held at the gate, before the cancel: the 'copying' stage starts while the downloaded
     // package is still being unpacked, and a cancel then stops it before any copy (seen once on a slow Windows runner)
-    await vi.waitFor(() => expect(copies).toBe(1))
+    await eventually(() => expect(copies).toBe(1))
     expect((body(await m.progress()).changes as Record<string, unknown>[])[0]).toMatchObject({ id: ID, stage: 'copying' })
     expect(body(await m.cancel(ID))).toEqual({ id: ID, cancelled: true })
     release()
-    await vi.waitFor(async () => expect((await recordOf())?.autoUpdateCancelled).toBe('0.2.0'))
+    await eventually(async () => expect((await recordOf())?.autoUpdateCancelled).toBe('0.2.0'))
     expect((await recordOf())?.version).toBe('0.1.0')
     expect((await rowOf(m))?.autoUpdateCancelled).toBe('0.2.0')
     // The next check does not try 0.2.0 again
@@ -1214,7 +1217,7 @@ describe('auto-update', () => {
     // A newer version is tried
     await publishAs(3, [versionEntry('0.1.0', await packAs('0.1.0')), versionEntry('0.2.0', await packAs('0.2.0')), versionEntry('0.3.0', await packAs('0.3.0'))])
     tick()
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.3.0'))
+    await eventually(async () => expect((await recordOf())?.version).toBe('0.3.0'))
     expect((await recordOf())?.autoUpdateCancelled).toBeUndefined()
   })
 
@@ -1287,7 +1290,7 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0', { permissions: WIDER }), WIDER)])
     const { m } = watching()
     await m.startAll()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', items: { permissions: ['network.request'], origins: [] } }))
+    await eventually(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', items: { permissions: ['network.request'], origins: [] } }))
   })
 
   it('a refused install waits until the Host restarts', async () => {
@@ -1297,7 +1300,7 @@ describe('auto-update', () => {
     await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0', { name: 'astera-other-panel' }))])
     const { m, tick, logs } = watching()
     await m.startAll()
-    await vi.waitFor(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'failed' }))
+    await eventually(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.2.0', why: 'failed' }))
     tick()
     await new Promise((r) => setTimeout(r, 300))
     expect(logs.filter((l) => l.startsWith(`plugins: ${ID} could not update by itself to 0.2.0`))).toHaveLength(1)
@@ -1380,7 +1383,7 @@ describe('progress and cancel', () => {
     expect((await manager.catalogConfigure({ url: 'https://example.invalid/index.json', keys: [{ id: 'main', publicKey: key.publicKey }] })).status).toBe(200)
     await manager.catalog({ refresh: true })
     const inspecting = manager.catalogInspect({ id: ID, version: '0.1.0' })
-    await vi.waitFor(async () =>
+    await eventually(async () =>
       expect((body(await manager.progress()).changes as Row[])[0]).toMatchObject({ id: ID, stage: 'downloading', bytes: 100, total: p.sizeBytes, cancellable: true })
     )
     expect(body(await manager.cancel(ID))).toEqual({ id: ID, cancelled: true })
