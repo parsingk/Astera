@@ -12,7 +12,8 @@ const BODY_KEY: Record<DesktopNotifyEvent, MessageKey> = {
   inputNeeded: 'notify.inputNeeded',
   limitWaiting: 'notify.limitWaiting',
   accountSwitched: 'notify.accountSwitched',
-  pluginRevoked: 'notify.pluginRevoked'
+  pluginRevoked: 'notify.pluginRevoked',
+  pluginsCrashLoop: 'notify.pluginsCrashLoop'
 }
 
 /** What the OS sink is asked to show. `sessionId` travels with it because clicking the notification
@@ -148,6 +149,14 @@ export class DesktopNotifier {
     if (!this.deps.settings.getDesktopNotify().pluginRevoked) return
     const lang = this.deps.lang()
     this.deps.show({ event: 'pluginRevoked', sessionId: '', open: 'plugins', title: t(lang, 'notify.fallbackTitle'), body: t(lang, BODY_KEY.pluginRevoked, { name, version }) })
+  }
+
+  /** The Host turned Safe Mode on by itself after a crash loop (PE-D part 3): once per time, as main's crash loop watch
+   *  decides. No session owns it, so a focused window does not hold it back, and a click opens Settings, Plugins. */
+  pluginsCrashLoop(): void {
+    if (!this.deps.settings.getDesktopNotify().pluginsCrashLoop) return
+    const lang = this.deps.lang()
+    this.deps.show({ event: 'pluginsCrashLoop', sessionId: '', open: 'plugins', title: t(lang, 'notify.fallbackTitle'), body: t(lang, BODY_KEY.pluginsCrashLoop) })
   }
 
   private fire(

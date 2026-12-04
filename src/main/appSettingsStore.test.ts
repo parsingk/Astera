@@ -634,11 +634,12 @@ describe('AppSettingsStore desktop notifications', () => {
       inputNeeded: true,
       limitWaiting: true,
       accountSwitched: false,
-      pluginRevoked: true
+      pluginRevoked: true,
+      pluginsCrashLoop: true
     })
   })
 
-  it('stores and reloads all four', async () => {
+  it('stores and reloads every flag', async () => {
     const f = file()
     const a = new AppSettingsStore(f)
     await a.load()
@@ -646,7 +647,8 @@ describe('AppSettingsStore desktop notifications', () => {
       inputNeeded: false,
       limitWaiting: true,
       accountSwitched: true,
-      pluginRevoked: false
+      pluginRevoked: false,
+      pluginsCrashLoop: false
     })
 
     const b = new AppSettingsStore(f)
@@ -655,7 +657,8 @@ describe('AppSettingsStore desktop notifications', () => {
       inputNeeded: false,
       limitWaiting: true,
       accountSwitched: true,
-      pluginRevoked: false
+      pluginRevoked: false,
+      pluginsCrashLoop: false
     })
   })
 
@@ -667,7 +670,7 @@ describe('AppSettingsStore desktop notifications', () => {
     await fs.writeFile(
       f,
       JSON.stringify({
-        desktopNotify: { inputNeeded: 'no', limitWaiting: 0, accountSwitched: 'yes', pluginRevoked: 'no' }
+        desktopNotify: { inputNeeded: 'no', limitWaiting: 0, accountSwitched: 'yes', pluginRevoked: 'no', pluginsCrashLoop: 'no' }
       }),
       'utf8'
     )
@@ -677,7 +680,8 @@ describe('AppSettingsStore desktop notifications', () => {
       inputNeeded: true, // not an explicit false
       limitWaiting: true, // not an explicit false
       accountSwitched: false, // not an explicit true
-      pluginRevoked: true // not an explicit false
+      pluginRevoked: true, // not an explicit false
+      pluginsCrashLoop: true // not an explicit false
     })
   })
 
@@ -698,7 +702,8 @@ describe('AppSettingsStore desktop notifications', () => {
       inputNeeded: true, // not an explicit false
       limitWaiting: true, // not an explicit false
       accountSwitched: false, // not an explicit true
-      pluginRevoked: true // absent
+      pluginRevoked: true, // absent
+      pluginsCrashLoop: true // absent
     })
   })
 
@@ -712,7 +717,8 @@ describe('AppSettingsStore desktop notifications', () => {
         inputNeeded: true,
         limitWaiting: true,
         accountSwitched: false,
-        pluginRevoked: true
+        pluginRevoked: true,
+        pluginsCrashLoop: true
       })
     }
   })
@@ -727,7 +733,8 @@ describe('AppSettingsStore desktop notifications', () => {
       inputNeeded: false,
       limitWaiting: false,
       accountSwitched: true,
-      pluginRevoked: false
+      pluginRevoked: false,
+      pluginsCrashLoop: false
     })
     await fs.writeFile(f, '{ not json', 'utf8')
     const r = await s.load()
@@ -736,7 +743,8 @@ describe('AppSettingsStore desktop notifications', () => {
       inputNeeded: true,
       limitWaiting: true,
       accountSwitched: false,
-      pluginRevoked: true
+      pluginRevoked: true,
+      pluginsCrashLoop: true
     })
   })
 
@@ -748,7 +756,8 @@ describe('AppSettingsStore desktop notifications', () => {
       inputNeeded: true,
       limitWaiting: true,
       accountSwitched: false,
-      pluginRevoked: true
+      pluginRevoked: true,
+      pluginsCrashLoop: true
     })
     const parsed = JSON.parse(await fs.readFile(f, 'utf8')) as Record<string, unknown>
     expect(parsed.desktopNotify).toBeUndefined()

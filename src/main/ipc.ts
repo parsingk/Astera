@@ -6,6 +6,7 @@ import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
 import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
 import { createRevokedWatch } from './plugins/revokedWatch'
+import { createCrashLoopWatch } from './plugins/crashLoopWatch'
 import { inSafeMode, pluginRowsOf } from '../core/plugins/pluginRows'
 import { killProcessTree } from '../core/run/kill'
 import { cachedByStamp } from '../core/stampCache'
@@ -5301,10 +5302,15 @@ export function registerIpc(
   // CLI) is caught here. One timed read for both (final review M14).
   // PE-D part 2a: a plugin seen turned on and now turned off by a revocation is told once, as a desktop notification
   const revokedWatch = createRevokedWatch({ notify: (p) => desktop?.pluginRevoked(p.name, p.version) })
+  // PE-D part 3: Safe Mode the Host turned on after a crash loop is told once, as a desktop notification
+  const crashLoopWatch = createCrashLoopWatch({ notify: () => desktop?.pluginsCrashLoop() })
   const pluginListWatch = createPluginListWatch({
     list: async () => {
       const r = await plugins.list()
-      if (r.ok) revokedWatch.seen(r.body)
+      if (r.ok) {
+        revokedWatch.seen(r.body)
+        crashLoopWatch.seen(r.body)
+      }
       return r.ok ? pluginRowsOf(r.body) : null
     },
     send: () => {

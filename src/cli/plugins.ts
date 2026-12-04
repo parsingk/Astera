@@ -26,6 +26,14 @@ export function approvalMessage(inspection: Record<string, unknown>, o: { agent?
         : ` It replaces the installed ${installed.version}.`
       : ''
   const wontRun = inspection.compatible === false && typeof inspection.reason === 'string' ? ` It will not run here: ${inspection.reason}.` : ''
+  // PE-D part 3: the kept data of a removed plugin of the same id, used or deleted
+  const kept = inspection.kept as { keptAt?: unknown; used?: unknown } | undefined
+  const keptWords =
+    typeof kept === 'object' && kept !== null && typeof kept.keptAt === 'number'
+      ? kept.used === true
+        ? ` It uses the settings and panel data kept from the earlier install (${localDay(kept.keptAt)}).`
+        : ` It deletes the settings and panel data kept from an earlier install from another place (${localDay(kept.keptAt)}).`
+      : ''
   // A package file is approved by what it is: the file, and the sha256 of the bytes that will install (final review m8)
   const shown = (typeof inspection.source === 'object' && inspection.source !== null ? inspection.source : {}) as Record<string, unknown>
   // From the catalog (Phase 4): who published it, and the sha256 of the bytes the signed index names
@@ -53,7 +61,7 @@ export function approvalMessage(inspection: Record<string, unknown>, o: { agent?
   const trust =
     inspection.trust === 'restricted-ui' ? PLUGIN_RESTRICTED_UI_NOTICE : inspection.trust === 'declarative' ? PLUGIN_DECLARATIVE_NOTICE : PLUGIN_TRUST_WARNING
   return (
-    `${String(inspection.displayName)} ${String(inspection.version)} (${String(inspection.id)}) asks for: ${asks}.${from}${replaces}${changed} ` +
+    `${String(inspection.displayName)} ${String(inspection.version)} (${String(inspection.id)}) asks for: ${asks}.${from}${replaces}${keptWords}${changed} ` +
     `${trust}${wontRun}${how}`
   )
 }

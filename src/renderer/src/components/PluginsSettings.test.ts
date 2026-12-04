@@ -8,7 +8,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
 
-const { PluginCard, PluginLogs, PluginSettingsForm } = await import('./PluginsSettings')
+const { KeptDataList, PluginCard, PluginLogs, PluginSettingsForm } = await import('./PluginsSettings')
 
 const PLUGIN = {
   id: '@acme/astera-jira',
@@ -27,6 +27,24 @@ const card = (plugin: Record<string, unknown>): string =>
     React.createElement(PluginCard, { plugin, busy: false, onConfigure: noop, onToggle: noop, onStartAgain: noop, onRemove: noop, onLogs: noop })
   )
 const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])
+
+// PE-D part 3: the kept data of removed plugins, under the installed ones
+describe('KeptDataList', () => {
+  it('the kept data list shows each removed plugin with Delete', () => {
+    const at = new Date(2026, 11, 4, 9, 30).getTime()
+    const kept = [
+      { id: 'gone', keptAt: at, settings: 3, storageBytes: 2048, backups: 2, from: null },
+      { id: 'old', keptAt: at, settings: 0, storageBytes: 0, backups: 1, from: { kind: 'npm' } }
+    ]
+    const html = renderToStaticMarkup(React.createElement(KeptDataList, { kept, busy: false, onDelete: noop }))
+    expect(html).toContain('Kept data of removed plugins')
+    expect(html).toContain(`gone: kept on ${new Date(at).toLocaleDateString()} (settings: 3, panel data: 2.0KB, backups: 2)`)
+    expect(html).toContain('old: kept on')
+    expect(buttons(html)).toEqual(['Delete', 'Delete'])
+    expect(renderToStaticMarkup(React.createElement(KeptDataList, { kept, busy: true, onDelete: noop }))).toContain('disabled')
+    expect(renderToStaticMarkup(React.createElement(KeptDataList, { kept: [], busy: false, onDelete: noop }))).toBe('')
+  })
+})
 
 // PE-D part 2b: an update from the row, and the auto-update switch for an install from the catalog that is set
 describe('PluginCard and updates', () => {

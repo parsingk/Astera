@@ -77,7 +77,8 @@ describe('plugin panels: final review wiring', () => {
   it('forgets a plugin before the Host turns it off, removes or replaces it, and watches while anything is open', () => {
     const ipc = read('ipc.ts')
     expect(ipc).toMatch(/ipcMain\.handle\('plugins\.setEnabled', \(_e, id: unknown, enabled: unknown\) => \{[\s\S]*?if \(enabled !== true\) panelGuests\.forget\(id\)/)
-    expect(ipc).toMatch(/ipcMain\.handle\('plugins\.remove', async \(_e, id: unknown\) => \{[\s\S]*?panelGuests\.forget\(id\)\s*const answer = await afterChange\(panelGuests\.hold\(id, plugins\.remove\(id\)\)\)/)
+    // PE-D part 3: the removal carries whether to delete its data too
+    expect(ipc).toMatch(/ipcMain\.handle\('plugins\.remove', async \(_e, id: unknown, o: unknown\) => \{[\s\S]*?panelGuests\.forget\(id\)\s*const answer = await afterChange\(panelGuests\.hold\(id, plugins\.remove\(id, deleteData\)\)\)/)
     expect(ipc).toMatch(/const replaces = \(a as \{ expect\?: \{ name\?: unknown \} \} \| null\)\?\.expect\?\.name\s*if \(typeof replaces === 'string'\) \{\s*panelGuests\.forget\(replaces\)/)
     // Phase 2 remaining, final review M14: one timed list read, whose change both tells the renderer and refreshes the panels
     expect(ipc).not.toMatch(/setInterval\(\(\) => \{\s*if \(panelGuests\.active\(\)\) void panelGuests\.refresh\(\)/)
@@ -99,7 +100,7 @@ describe('plugin panels: final review wiring', () => {
     const ipc = read('ipc.ts')
     const handler = ipc.slice(ipc.indexOf("ipcMain.handle('plugins.remove'"), ipc.indexOf("ipcMain.handle('plugins.logs'"))
     // Phase 2 remaining: the change is followed by a read of the list (afterChange), which the wipe still waits behind
-    expect(handler).toMatch(/const answer = await afterChange\(panelGuests\.hold\(id, plugins\.remove\(id\)\)\)\s*\n[^\n]*\n\s*if \(answer\.ok\) panelGuests\.forget\(id, \{ wipe: true \}\)/)
+    expect(handler).toMatch(/const answer = await afterChange\(panelGuests\.hold\(id, plugins\.remove\(id, deleteData\)\)\)\s*\n[^\n]*\n\s*if \(answer\.ok\) panelGuests\.forget\(id, \{ wipe: true \}\)/)
   })
 
   // Phase 2 gate, spec E3 "audit": the app's half of the log, in the profile's plugins folder beside the Host's, its

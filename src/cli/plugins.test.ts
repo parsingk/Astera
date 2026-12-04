@@ -142,6 +142,15 @@ describe('a source change', () => {
     )
   })
 
+  // PE-D part 3: an install over the kept data of a removed plugin says what becomes of it
+  it('approvalMessage says kept data will be used or deleted', () => {
+    const at = new Date(2026, 11, 4, 9, 30).getTime()
+    const kept = (used: boolean) => ({ ...INSPECTION, kept: { from: { kind: 'npm' }, keptAt: at, used } })
+    expect(approvalMessage(kept(true))).toContain(' It uses the settings and panel data kept from the earlier install (2026-12-04).')
+    expect(approvalMessage(kept(false))).toContain(' It deletes the settings and panel data kept from an earlier install from another place (2026-12-04).')
+    expect(approvalMessage(INSPECTION)).not.toContain('kept')
+  })
+
   it('--yes passes expect.replaces from the inspect it printed', async () => {
     const h = host({ status: 200, body: CHANGED })
     await installPlugin({ args: { path: 'jira', yes: true }, cwd: CWD, request: undefined, call: h.call })

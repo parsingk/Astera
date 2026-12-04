@@ -1190,8 +1190,9 @@ does not open. Settings, Plugins has the same switch. `astera plugins disable --
 
 The Host turns Safe Mode on by itself when it stopped 3 times within 10 minutes while starting plugins. A start counts
 until its plugins have run for a minute with the Host up, or until the Host leaves on its own (`astera host stop`, the
-idle exit), so an ordinary stop never counts. It records why, and `astera plugins list` and `astera plugins doctor` say
-so. Turn off or remove the plugin at fault (with no Host if need be, above), then `astera plugins safe-mode --off`, which
+idle exit), so an ordinary stop never counts. It records why, and `astera plugins list`, `astera plugins doctor` and the
+Safe Mode banner in Settings, Plugins say so; the app sends one desktop notification (Settings, Notifications turns it
+off). Turn off or remove the plugin at fault (with no Host if need be, above), then `astera plugins safe-mode --off`, which
 also forgets the starts it counted.
 
 ## Compatibility and support

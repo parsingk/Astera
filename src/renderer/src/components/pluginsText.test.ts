@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, noticeLines, npmNotice, permissionLabel, reasonLine, rolledBackLine, splitChoices, statusLabel, trustLabel, updateConfirm } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, updateConfirm } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
@@ -62,6 +62,68 @@ describe('noticeLines', () => {
       expect(lines[1]).toContain('0.2.0')
       expect(lines[2]).toContain('leaks a token')
       expect(lines).not.toEqual(noticeLines(all, en).map((l) => l.text))
+    }
+  })
+})
+
+// PE-D part 3: what a removal kept and deleted, the kept data of a removed plugin, an install over it, and why Safe Mode
+// is on
+describe('removal, kept data and Safe Mode', () => {
+  it('removeDoneLines say what was kept and deleted in each language', () => {
+    const body = { id: 'a', removed: true, kept: { settings: 2, storageBytes: 10, backups: 1 }, deletedSecrets: ['api', 'token'] }
+    expect(removeDoneLines('Jira', body, en)).toEqual([
+      'Removed the Jira plugin. Its settings and panel data are kept for an install from the same place.',
+      'Deleted its secrets: api, token. A token you gave it may still work at its service: revoke it there.'
+    ])
+    expect(removeDoneLines('Jira', { id: 'a', removed: true, deletedSecrets: [] }, en)).toEqual(['Removed the Jira plugin.'])
+    expect(removeDoneLines('Jira', { id: 'a', removed: true, deletedSecrets: [], warning: 'x' }, en)).toEqual(['Removed the Jira plugin, but something could not be deleted: x'])
+    for (const t of [ko, ja, es]) {
+      const lines = removeDoneLines('Jira', body, t)
+      expect(lines).toHaveLength(2)
+      expect(lines[0]).toContain('Jira')
+      expect(lines[1]).toContain('api, token')
+      expect(lines).not.toEqual(removeDoneLines('Jira', body, en))
+    }
+  })
+
+  it('keptLine names the plugin, the day and what was kept', () => {
+    const at = new Date(2026, 11, 4, 9, 30).getTime()
+    const entry = { id: 'gone', keptAt: at, settings: 3, storageBytes: 2048, backups: 2, from: null }
+    expect(keptLine(entry, en)).toBe(`gone: kept on ${new Date(at).toLocaleDateString()} (settings: 3, panel data: 2.0KB, backups: 2)`)
+    for (const t of [ko, ja, es]) {
+      const line = keptLine(entry, t)
+      for (const part of ['gone', new Date(at).toLocaleDateString(), '2.0KB']) expect(line).toContain(part)
+      expect(line).not.toBe(keptLine(entry, en))
+    }
+  })
+
+  it('the install dialog says kept data will be used or deleted', () => {
+    const at = new Date(2026, 11, 4).getTime()
+    const day = new Date(at).toLocaleDateString()
+    const kept = (used: boolean) => ({ ...INSPECTION, kept: { from: { kind: 'npm' }, keptAt: at, used } })
+    expect(installPrompt(kept(true), 'D:/work/jira', en).body.split(lf)).toContain(`Uses the settings and panel data kept from the earlier install (${day}).`)
+    expect(installPrompt(kept(false), 'D:/work/jira', en).body.split(lf)).toContain(
+      `Deletes the settings and panel data kept from an earlier install from another place (${day}).`
+    )
+    expect(installPrompt(INSPECTION, 'D:/work/jira', en).body).not.toContain(day)
+    for (const t of [ko, ja, es]) {
+      expect(installPrompt(kept(true), 'D:/work/jira', t).body).toContain(day)
+      expect(installPrompt(kept(true), 'D:/work/jira', t).body).not.toBe(installPrompt(kept(false), 'D:/work/jira', t).body)
+    }
+  })
+
+  it('safeModeLine says why Safe Mode is on', () => {
+    const at = new Date(2026, 11, 4, 9, 30, 5).getTime()
+    const when = new Date(at).toLocaleString()
+    const body = { safeMode: true, safeModeBy: 'crash-loop', safeModeAt: at }
+    expect(safeModeLine(body, en)).toBe(
+      `Astera turned Safe Mode on at ${when}: the Host stopped 3 times within 10 minutes while starting plugins. Turn off or remove the plugin at fault, then turn Safe Mode off.`
+    )
+    expect(safeModeLine({ safeMode: true }, en)).toBeNull()
+    expect(safeModeLine({}, en)).toBeNull()
+    for (const t of [ko, ja, es]) {
+      expect(safeModeLine(body, t)).toContain(when)
+      expect(safeModeLine(body, t)).not.toBe(safeModeLine(body, en))
     }
   })
 })

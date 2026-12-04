@@ -4,6 +4,7 @@
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SettingField } from '../../../core/plugins/settings'
 import type { ConfirmRequest } from '../lib/confirm'
+import { formatBytes } from './WorktreeCreateStatus'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
@@ -112,6 +113,46 @@ export function rolledBackLine(plugin: Record<string, unknown>, t: T): string | 
   return t('settings.plugins.rolledBack', { from: back.from, to: back.to, reason: str(back.reason) })
 }
 
+/** What a removal says (PE-D part 3): removed, with what it kept for an install from the same place, or what it could not
+ *  delete; then the secrets it deleted, and that a token given to the plugin may still work at its service. */
+export function removeDoneLines(name: string, body: Record<string, unknown>, t: T): string[] {
+  const secrets = list(body.deletedSecrets)
+  return [
+    typeof body.warning === 'string'
+      ? t('settings.plugins.remove.left', { name, warning: body.warning })
+      : typeof body.kept === 'object' && body.kept !== null
+        ? t('settings.plugins.remove.kept', { name })
+        : t('settings.plugins.remove.done', { name }),
+    ...(secrets.length > 0 ? [t('settings.plugins.remove.secretsDeleted', { names: secrets.join(', ') })] : [])
+  ]
+}
+
+/** One removed plugin's kept data as the list shows it (PE-D part 3): its id, the day it was kept, and what is kept. */
+export function keptLine(entry: Record<string, unknown>, t: T): string {
+  const n = (v: unknown): number => (typeof v === 'number' ? v : 0)
+  return t('settings.plugins.kept.row', {
+    id: str(entry.id),
+    date: typeof entry.keptAt === 'number' ? new Date(entry.keptAt).toLocaleDateString() : '',
+    settings: String(n(entry.settings)),
+    size: formatBytes(n(entry.storageBytes)),
+    backups: String(n(entry.backups))
+  })
+}
+
+/** Why Safe Mode is on, when the Host turned it on after a crash loop (PE-D part 3); null for a person's Safe Mode. */
+export function safeModeLine(body: Record<string, unknown>, t: T): string | null {
+  if (body.safeMode !== true || body.safeModeBy !== 'crash-loop' || typeof body.safeModeAt !== 'number') return null
+  return t('settings.plugins.safeMode.crashLoop', { when: new Date(body.safeModeAt).toLocaleString() })
+}
+
+/** What an install does with the kept data of a removed plugin of the same id (PE-D part 3), else null. */
+function keptInstallLine(inspection: Record<string, unknown>, t: T): string | null {
+  const kept = inspection.kept as { keptAt?: unknown; used?: unknown } | undefined
+  if (typeof kept !== 'object' || kept === null || typeof kept.keptAt !== 'number') return null
+  const date = new Date(kept.keptAt).toLocaleDateString()
+  return kept.used === true ? t('settings.plugins.install.keptUsed', { date }) : t('settings.plugins.install.keptDeleted', { date })
+}
+
 /** The installed source an inspect showed as changed, for the install to carry back (`expect.replaces`). */
 export const replacesOf = (inspection: Record<string, unknown>): { replaces?: string } => {
   const installed = inspection.installed as { replaces?: unknown } | undefined
@@ -141,6 +182,8 @@ export function installPrompt(
   const installed = inspection.installed as { version?: unknown } | undefined
   // PE-D part 2b: what the Host says the update changes; nothing new starts checked
   const change = changeOf(inspection)
+  // PE-D part 3: the kept data of a removed plugin of the same id, used or deleted
+  const keptNow = keptInstallLine(inspection, t)
   const lines = [
     t('settings.plugins.install.what', { id: str(inspection.id), version: str(inspection.version) }),
     typeof from === 'string'
@@ -149,6 +192,7 @@ export function installPrompt(
         ? t('settings.plugins.install.fromNpm', { spec: from.npm })
         : t('settings.plugins.install.fromCatalog', { publisher: from.catalog.publisher, sha256: from.catalog.sha256 }),
     ...(installed && typeof installed.version === 'string' ? [replacesLine(installed as Record<string, unknown>, installed.version, t)] : []),
+    ...(keptNow !== null ? [keptNow] : []),
     ...(change ? changeLines(change, str(installed?.version), str(inspection.version), t) : []),
     ...(str(inspection.description) !== '' ? [str(inspection.description)] : []),
     ...(capabilities.length > 0 ? [t('settings.plugins.install.capabilities', { list: capabilities.join(', ') })] : []),

@@ -21,6 +21,7 @@ interface HarnessNotifier {
   announceOffline: (count: number, sessionId?: string) => void
   remoteInputNeeded: (key: string, title: string | null) => void
   pluginRevoked: (name: string, version: string) => void
+  pluginsCrashLoop: () => void
 }
 
 interface Harness {
@@ -56,7 +57,8 @@ function harness(flags: Partial<DesktopNotifySettings> = {}, sessions = ['s1', '
     setActiveSession: (sessionId) => real.setActiveSession(sessionId),
     announceOffline: (count, sessionId) => real.announceOffline(count, sessionId),
     remoteInputNeeded: (key, title) => real.remoteInputNeeded(key, title),
-    pluginRevoked: (name, version) => real.pluginRevoked(name, version)
+    pluginRevoked: (name, version) => real.pluginRevoked(name, version),
+    pluginsCrashLoop: () => real.pluginsCrashLoop()
   }
   return { notifier, shown, focused }
 }
@@ -445,5 +447,21 @@ describe('DesktopNotifier and a revoked plugin', () => {
     expect(readDesktopNotify({ pluginRevoked: 'no' }).pluginRevoked).toBe(true)
     expect(readDesktopNotify({ pluginRevoked: 0 }).pluginRevoked).toBe(true)
     expect(readDesktopNotify({ pluginRevoked: false }).pluginRevoked).toBe(false)
+  })
+})
+
+// PE-D part 3: Safe Mode the Host turned on after a crash loop
+describe('DesktopNotifier and a crash loop', () => {
+  it('pluginsCrashLoop shows once with the flag on, opening Settings › Plugins, and not with it off', () => {
+    const h = harness()
+    h.focused.value = true
+    h.notifier.pluginsCrashLoop()
+    expect(h.shown).toEqual([{ event: 'pluginsCrashLoop', sessionId: '', open: 'plugins', title: 'Astera', body: 'Safe Mode is on: the Host kept stopping while it started plugins' }])
+    const off = harness({ pluginsCrashLoop: false })
+    off.notifier.pluginsCrashLoop()
+    expect(off.shown).toEqual([])
+    expect(DESKTOP_NOTIFY_DEFAULTS.pluginsCrashLoop).toBe(true)
+    expect(readDesktopNotify({ pluginsCrashLoop: 'no' }).pluginsCrashLoop).toBe(true)
+    expect(readDesktopNotify({ pluginsCrashLoop: false }).pluginsCrashLoop).toBe(false)
   })
 })

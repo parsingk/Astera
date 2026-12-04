@@ -3,12 +3,12 @@ import type { PluginSource, PluginsCallAnswer } from '../../../core/types'
 import type { SettingField } from '../../../core/plugins/settings'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
-import { confirmModal } from '../lib/confirm'
+import { confirmModal, confirmModalWithChoices } from '../lib/confirm'
 import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
 import { PluginCatalog } from './PluginCatalog'
-import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, noticeLines, npmNotice, permissionLabel, reasonLine, replacesOf, rolledBackLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, permissionLabel, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { approveInstall, installFromCatalog } from './installFlow'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
 import { useFocusBack } from '../lib/focusBack'
@@ -22,6 +22,8 @@ type Failure = Extract<PluginsCallAnswer, { ok: false }>
 /** How often the list is read while the tab is open: a plugin's status (starting, a crash, failed) has no event yet. */
 const LIST_EVERY_MS = 3_000
 const LOG_LINES = 200
+/** The removal dialog's one choice (PE-D part 3): delete its settings and data too, off by default. */
+const DELETE_DATA = 'delete-data'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -48,6 +50,11 @@ export function PluginsSettings(): React.JSX.Element {
   const [plugins, setPlugins] = useState<Plugin[] | null>(null)
   /** Safe Mode, as the Host's list says (Phase 4). */
   const [safeMode, setSafeMode] = useState(false)
+  /** Why, when the Host turned it on after a crash loop (PE-D part 3): the list's fields, worded at render in the
+   *  person's language. */
+  const [safeModeWhy, setSafeModeWhy] = useState<Record<string, unknown>>({})
+  /** The kept data of removed plugins, as the Host's list says (PE-D part 3). */
+  const [kept, setKept] = useState<Record<string, unknown>[]>([])
   /** Why the last list could not be read; the list before it stays (review focus 1). */
   const [listFailure, setListFailure] = useState<Failure | null>(null)
   /** The install button's state: a folder being read and shown, or the install itself. */
@@ -113,6 +120,9 @@ export function PluginsSettings(): React.JSX.Element {
           setListFailure(null)
           setPlugins(listed)
           setSafeMode(body.safeMode === true)
+          // PE-D part 3: why the Host turned Safe Mode on, and the kept data of removed plugins
+          setSafeModeWhy({ safeMode: body.safeMode, safeModeBy: body.safeModeBy, safeModeAt: body.safeModeAt })
+          setKept(Array.isArray(body.kept) ? body.kept.filter(isObject) : [])
           // A plugin removed from elsewhere (the CLI) takes its form, typing and log with it (M3).
           const ids = new Set(listed.map((p) => str(p.id)))
           setOpen((o) => keepOnly(o, ids))
@@ -237,17 +247,34 @@ export function PluginsSettings(): React.JSX.Element {
   const remove = async (p: Plugin): Promise<void> => {
     const id = str(p.id)
     const name = str(p.displayName) || id
-    const ok = await confirmModal({ title: t('settings.plugins.remove.title', { name }), body: t('settings.plugins.remove.body'), confirmLabel: t('settings.plugins.remove') })
-    if (!ok) return
+    // PE-D part 3: its settings and panel data are kept unless the person checks the choice to delete them too
+    const answer = await confirmModalWithChoices({
+      title: t('settings.plugins.remove.title', { name }),
+      body: t('settings.plugins.remove.body'),
+      confirmLabel: t('settings.plugins.remove'),
+      choices: [{ id: DELETE_DATA, label: t('settings.plugins.remove.deleteData'), hint: t('settings.plugins.remove.deleteDataHint'), defaultChecked: false }]
+    })
+    if (!answer.ok) return
+    const deleteData = answer.checked.includes(DELETE_DATA)
     await change(
       id,
-      () => window.api.plugins.remove(id),
+      () => window.api.plugins.remove(id, deleteData ? { deleteData: true } : undefined),
       (body) => {
-        if (typeof body.warning === 'string') toast.error(t('settings.plugins.remove.left', { name, warning: body.warning }))
-        else toast.success(t('settings.plugins.remove.done', { name }))
+        const lines = removeDoneLines(name, body, t).join('\n')
+        if (typeof body.warning === 'string') toast.error(lines)
+        else toast.success(lines)
         forget(id)
         removedHere.current.add(id)
       }
+    )
+  }
+  /** PE-D part 3: the kept data of a removed plugin, deleted by its id after asking. */
+  const deleteKept = async (id: string): Promise<void> => {
+    if (!(await confirmModal({ title: t('settings.plugins.kept.deleteTitle', { id }), body: t('settings.plugins.kept.deleteBody'), confirmLabel: t('settings.plugins.kept.delete') }))) return
+    await change(
+      id,
+      () => window.api.plugins.remove(id),
+      () => toast.success(t('settings.plugins.kept.deleted', { id }))
     )
   }
 
@@ -381,9 +408,12 @@ export function PluginsSettings(): React.JSX.Element {
           </div>
         )
       })}
+      {/* PE-D part 3: under the installed plugins, what removed ones left */}
+      <KeptDataList kept={kept} busy={installHolds(installing)} onDelete={(id) => void deleteKept(id)} />
       {/* Phase 4: Safe Mode, and the catalog */}
       <h3 className="settings-subhead">{t('settings.plugins.safeMode.title')}</h3>
       {safeMode && <p className="settings-hint is-warning">{t('settings.plugins.safeMode.banner')}</p>}
+      {safeMode && safeModeLine(safeModeWhy, t) !== null && <p className="settings-hint is-warning">{safeModeLine(safeModeWhy, t)}</p>}
       <p className="settings-hint">{t('settings.plugins.safeMode.hint')}</p>
       <div className="remote-actions">
         <button
@@ -659,6 +689,25 @@ export function PluginSettingsForm({
 }
 
 /** The tail of a plugin's log, its secrets already redacted by the Host (design P13). */
+/** The kept data of removed plugins (PE-D part 3), each with Delete; nothing when there is none. */
+export function KeptDataList({ kept, busy, onDelete }: { kept: Record<string, unknown>[]; busy: boolean; onDelete: (id: string) => void }): React.JSX.Element | null {
+  const { t } = useI18n()
+  if (kept.length === 0) return null
+  return (
+    <>
+      <h3 className="settings-subhead">{t('settings.plugins.kept.title')}</h3>
+      {kept.map((k) => (
+        <div key={str(k.id)} className="remote-actions">
+          <span className="settings-hint remote-actions-grow">{keptLine(k, t)}</span>
+          <button className="ghost danger" disabled={busy} onClick={() => onDelete(str(k.id))}>
+            {t('settings.plugins.kept.delete')}
+          </button>
+        </div>
+      ))}
+    </>
+  )
+}
+
 export function PluginLogs({ lines, onRefresh }: { lines: string[] | null; onRefresh: () => void }): React.JSX.Element {
   const { t } = useI18n()
   const box = useRef<HTMLPreElement>(null)
