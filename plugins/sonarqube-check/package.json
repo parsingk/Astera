@@ -30,7 +30,7 @@
           "type": "string",
           "secret": true,
           "title": "Token",
-          "description": "A SonarQube token that may browse the project. Empty for a public project."
+          "description": "A SonarQube token that may browse the project. Leave it empty only for a server that lets anyone browse (SonarQube asks for a token unless an admin turned that off)."
         },
         "projectKey": {
           "type": "string",

@@ -30,6 +30,9 @@ describe('the SonarQube Quality Gate’s manifest', () => {
       ['projectKey', 'string', false, false, undefined],
       ['warnFails', 'boolean', false, false, false]
     ])
+    // SonarQube forces authentication unless an admin turns it off (seen on 26.12): a token is the rule, not the exception
+    const token = m.settings.find((s) => s.key === 'token')
+    expect(token?.description).toMatch(/only for a server that lets anyone browse/)
   })
 
   it('has no package, no script and no build, is private, and packs its code and release notes', () => {
