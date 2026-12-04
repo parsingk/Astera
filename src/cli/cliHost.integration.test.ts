@@ -1162,7 +1162,8 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     expect(asked.code, asked.stdout).toBe(2)
     expect(asked.envelope.error).toMatchObject({ code: 'INVALID_ARGUMENTS', details: { plugin: { id: 'astera-hello', permissions: ['jobs.read'] } } })
     expect(asked.envelope.error?.message).toContain('Hello 1.0.0 (astera-hello) asks for: jobs.read. Plugins run trusted code on this machine')
-    expect(okData(await astera(['plugins', 'list'], h.env), 'plugins list')).toEqual({ plugins: [] })
+    // PE-D part 3: the list carries the kept data of removed plugins too
+    expect(okData(await astera(['plugins', 'list'], h.env), 'plugins list')).toEqual({ plugins: [], kept: [] })
     // Inside an agent session the approval itself would be refused, so it is refused now, saying who can give it.
     const agent = await astera(['plugins', 'install', '--path', folder], { ...h.env, ASTERA_SESSION: 'sess_agent' })
     expect(agent.code, agent.stdout).toBe(5)
@@ -1184,7 +1185,8 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     expect(sick.code, sick.stdout).toBe(1)
     expect(sick.envelope.error).toMatchObject({ code: 'FAILED', message: expect.stringContaining('astera-hello has problems: entry: index.js is not a file in the installed copy') })
     expect(okData(await astera(['plugins', 'disable', '--id', 'astera-hello'], h.env), 'plugins disable')).toMatchObject({ status: 'disabled', changed: true })
-    expect(okData(await astera(['plugins', 'remove', '--id', 'astera-hello'], h.env), 'plugins remove')).toEqual({ id: 'astera-hello', version: '1.0.0', removed: true })
+    // PE-D part 3: a removal says which secrets it deleted (none here), and keeps nothing for a plugin that stored nothing
+    expect(okData(await astera(['plugins', 'remove', '--id', 'astera-hello'], h.env), 'plugins remove')).toEqual({ id: 'astera-hello', version: '1.0.0', removed: true, deletedSecrets: [] })
     expect((await astera(['plugins', 'get', '--id', 'astera-hello'], h.env)).code).toBe(4)
   })
 
