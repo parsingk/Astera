@@ -90,6 +90,33 @@ describe('the Mermaid editor’s build', () => {
     expect(existsSync(path.join(scripts, 'build.mjs'))).toBe(true)
   })
 
+  // License review (2026-12-04): elkjs (EPL-2.0 OR GPL-3.0-or-later) is inside mermaid.min.js, and EPL-2.0 §3.1 asks
+  // whoever passes it on to say that its source is available under the EPL and how to get it; a dual license names the
+  // one it is used under; a package's NOTICE file is carried too (es-toolkit has one)
+  it('says where each package’s source is, which license a dual-licensed one is used under, and carries NOTICE files', async () => {
+    const dir = await fixture('12.3.0', '12.3.0')
+    const nm = path.join(dir, 'node_modules')
+    const pkg = JSON.parse(await fs.readFile(path.join(nm, 'mermaid', 'package.json'), 'utf8'))
+    pkg.dependencies = { ...pkg.dependencies, layout: '^1.0.0', purify: '^1.0.0' }
+    pkg.repository = { type: 'git', url: 'git+https://github.com/mermaid-js/mermaid.git' }
+    await write(path.join(nm, 'mermaid', 'package.json'), pkg)
+    await write(path.join(nm, 'layout', 'package.json'), { name: 'layout', version: '0.12.2', license: 'EPL-2.0 OR GPL-3.0-or-later', repository: { type: 'git', url: 'https://github.com/kieler/elkjs.git' } })
+    await write(path.join(nm, 'layout', 'LICENSE.md'), 'Eclipse Public License - v 2.0')
+    await write(path.join(nm, 'purify', 'package.json'), { name: 'purify', version: '1.0.0', license: '(MPL-2.0 OR Apache-2.0)', repository: 'github:cure53/DOMPurify' })
+    await write(path.join(nm, 'a', 'NOTICE'), 'Parts of a come from lodash, Copyright OpenJS Foundation')
+    const n = await noticesOf(nm, 'mermaid')
+    expect(n.text).toContain('Source: https://github.com/mermaid-js/mermaid')
+    expect(n.text).toContain('Source: https://github.com/kieler/elkjs')
+    expect(n.text).toContain('Source: https://github.com/cure53/DOMPurify')
+    // No repository named: the package as npm published it
+    expect(n.text).toContain('Source: https://registry.npmjs.org/c/-/c-1.0.0.tgz')
+    expect(n.text).toContain('License: EPL-2.0 OR GPL-3.0-or-later\nUsed under: EPL-2.0')
+    expect(n.text).toContain('The source code of layout 0.12.2 is available under EPL-2.0 at https://github.com/kieler/elkjs.')
+    expect(n.text).toContain('License: (MPL-2.0 OR Apache-2.0)\nUsed under: Apache-2.0')
+    expect(n.text).not.toContain('The source code of purify')
+    expect(n.text).toContain('NOTICE:\nParts of a come from lodash, Copyright OpenJS Foundation')
+  })
+
   it('lists every package the file carries: production dependencies, nested first, no @types', async () => {
     const dir = await fixture('12.3.0', '12.3.0')
     const n = await noticesOf(path.join(dir, 'node_modules'), 'mermaid')

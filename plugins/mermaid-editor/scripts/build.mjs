@@ -28,12 +28,61 @@ async function resolve(from, dep, nodeModules) {
   }
 }
 
-/** One package's section: its name and version, its license field, and its license file's text. */
+/** Of a dual license (`A OR B`), the one the package is used under: the most permissive. */
+const PREFERRED = ['MIT', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Unlicense', 'MPL-2.0', 'EPL-2.0', 'LGPL-3.0-or-later', 'GPL-3.0-or-later']
+const rank = (id) => (PREFERRED.includes(id) ? PREFERRED.indexOf(id) : PREFERRED.length)
+function usedUnder(license) {
+  if (!/\sOR\s/.test(license)) return null
+  return license
+    .replace(/[()]/g, '')
+    .split(/\s+OR\s+/)
+    .map((s) => s.trim())
+    .sort((a, b) => rank(a) - rank(b))[0]
+}
+/** A license that asks whoever passes the code on to say where its source is (EPL-2.0 §3.1, MPL-2.0 §3.2, the GPLs). */
+const COPYLEFT = /^(?:EPL|MPL|LGPL|GPL|AGPL|CDDL)-/
+
+/** Where the package's source is: its repository as a web address, else the package as npm published it. */
+function sourceOf(pkg) {
+  const r = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url
+  if (typeof r === 'string' && r.trim() !== '') {
+    const short = /^(?:github:)?([\w.-]+\/[\w.-]+)$/.exec(r.trim())
+    if (short !== null) return `https://github.com/${short[1]}`
+    return r
+      .trim()
+      .replace(/^git\+/, '')
+      .replace(/^git:\/\//, 'https://')
+      .replace(/^ssh:\/\/git@/, 'https://')
+      .replace(/^git@([^:]+):/, 'https://$1/')
+      .replace(/\.git$/, '')
+  }
+  return `https://registry.npmjs.org/${pkg.name}/-/${pkg.name.split('/').pop()}-${pkg.version}.tgz`
+}
+
+const NOTICE_FILE = /^notice(?:\..*)?$/i
+
+/** One package's section: its name and version, its license (and the one of two it is used under), where its source
+ *  is (said in a sentence for a copyleft license), its license file's text, and its NOTICE file's when it has one. */
 async function section(dir, pkg) {
-  const files = (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && LICENSE_FILE.test(e.name)).map((e) => e.name)
-  files.sort()
-  const text = files.length > 0 ? (await fs.readFile(path.join(dir, files[0]), 'utf8')).trim() : 'The package has no license file.'
-  return `${pkg.name} ${pkg.version}\nLicense: ${licenseOf(pkg)}\n\n${text}\n`
+  const entries = (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isFile())
+  const named = (pattern) =>
+    entries
+      .filter((e) => pattern.test(e.name))
+      .map((e) => e.name)
+      .sort()
+  const licenses = named(LICENSE_FILE)
+  const text = licenses.length > 0 ? (await fs.readFile(path.join(dir, licenses[0]), 'utf8')).trim() : 'The package has no license file.'
+  const license = licenseOf(pkg)
+  const used = usedUnder(license)
+  const source = sourceOf(pkg)
+  const effective = used ?? license
+  const lines = [`${pkg.name} ${pkg.version}`, `License: ${license}`]
+  if (used !== null) lines.push(`Used under: ${used}`)
+  lines.push(`Source: ${source}`)
+  if (COPYLEFT.test(effective)) lines.push(`The source code of ${pkg.name} ${pkg.version} is available under ${effective} at ${source}.`)
+  const notices = named(NOTICE_FILE)
+  const notice = notices.length > 0 ? `\n\nNOTICE:\n${(await fs.readFile(path.join(dir, notices[0]), 'utf8')).trim()}` : ''
+  return `${lines.join('\n')}\n\n${text}${notice}\n`
 }
 
 /** The notices of `root` and its production dependencies (not @types/*, which carry no code), each name and version

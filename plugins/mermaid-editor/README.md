@@ -81,8 +81,12 @@ its data (Settings › Plugins, or `astera plugins remove --id @astera-app/merma
 
 ## Third-party code
 
-Mermaid 12.3.0 (MIT), copied as its prebuilt file. `ui/vendor/THIRD_PARTY_NOTICES.txt` holds Mermaid's license and the
-licenses of the code that file carries.
+Mermaid 12.3.0 (MIT), copied as its prebuilt file. `ui/vendor/THIRD_PARTY_NOTICES.txt` holds, for Mermaid and each of
+the 82 packages that file carries, its license text, its NOTICE file when it has one, and where its source is. Most are
+MIT, ISC, BSD-3-Clause or Apache-2.0. Two are dual-licensed and used under one of their licenses: elkjs (Mermaid's ELK
+layout) under EPL-2.0, of EPL-2.0 or GPL-3.0-or-later, whose source is available under EPL-2.0 at
+https://github.com/kieler/elkjs; and DOMPurify under Apache-2.0, of MPL-2.0 or Apache-2.0. This plugin's own code is
+Apache-2.0.
 
 ## License
 
