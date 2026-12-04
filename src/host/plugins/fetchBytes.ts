@@ -41,29 +41,45 @@ export const isHttpsUrl = (v: string): boolean => {
   }
 }
 
-export function createFetcher(d: { fetch?: typeof fetch; startMs?: number; idleMs?: number }): (url: string, max: number, what: string) => Promise<Buffer> {
+/** A person's cancel and a running count of the bytes (PE-E part 1). */
+export interface FetchWatch {
+  signal?: AbortSignal
+  onBytes?: (got: number) => void
+}
+
+export function createFetcher(d: {
+  fetch?: typeof fetch
+  startMs?: number
+  idleMs?: number
+}): (url: string, max: number, what: string, o?: FetchWatch) => Promise<Buffer> {
   const doFetch = d.fetch ?? fetch
   const idleMs = d.idleMs ?? IDLE_MS
   const startMs = d.startMs ?? FETCH_TIMEOUT_MS
 
   /** One request whose answer must start within `startMs`. The time limit ends once the answer has started: fetch cuts
    *  the body too when its signal fires, so a signal that still fired later would end a download that is still coming
-   *  (AbortSignal.timeout did, at 20 s in all). The body's own limit is the idle wait below. */
-  async function fetchStarted(at: string): Promise<Response> {
+   *  (AbortSignal.timeout did, at 20 s in all). The body's own limit is the idle wait below. A person's cancel ends the
+   *  wait too. */
+  async function fetchStarted(at: string, cancel?: AbortSignal): Promise<Response> {
     const started = new AbortController()
     const timer = setTimeout(() => started.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), startMs)
+    const onCancel = (): void => started.abort(cancel?.reason)
+    cancel?.addEventListener('abort', onCancel, { once: true })
     try {
       return await doFetch(at, { signal: started.signal, redirect: 'manual' })
     } finally {
       clearTimeout(timer)
+      cancel?.removeEventListener('abort', onCancel)
     }
   }
 
-  return async function fetchBytes(url: string, max: number, what: string): Promise<Buffer> {
+  return async function fetchBytes(url: string, max: number, what: string, o: FetchWatch = {}): Promise<Buffer> {
+    const cancel = o.signal
+    if (cancel?.aborted) throw cancel.reason
     let at = url
     let res: Response | null = null
     for (let hop = 0; ; hop++) {
-      res = await fetchStarted(at)
+      res = await fetchStarted(at, cancel)
       if (res.status < 300 || res.status >= 400) break
       const location = res.headers.get('location')
       if (location === null) throw new Error(`${what} answered ${res.status} with no address to go to`)
@@ -85,7 +101,22 @@ export function createFetcher(d: { fetch?: typeof fetch; startMs?: number; idleM
       const idle = new Promise<'idle'>((resolve) => {
         timer = setTimeout(() => resolve('idle'), idleMs)
       })
-      const next = await Promise.race([reader.read(), idle]).finally(() => clearTimeout(timer))
+      // A person's cancel ends the read at once (PE-E part 1)
+      let onCancel: (() => void) | undefined
+      const cancelled = new Promise<'cancelled'>((resolve) => {
+        if (!cancel) return
+        if (cancel.aborted) return resolve('cancelled')
+        onCancel = () => resolve('cancelled')
+        cancel.addEventListener('abort', onCancel, { once: true })
+      })
+      const next = await Promise.race([reader.read(), idle, cancelled]).finally(() => {
+        clearTimeout(timer)
+        if (onCancel) cancel?.removeEventListener('abort', onCancel)
+      })
+      if (next === 'cancelled') {
+        await reader.cancel().catch(() => {})
+        throw cancel?.reason
+      }
       if (next === 'idle') {
         await reader.cancel().catch(() => {})
         throw new Error(`${what} stopped sending for ${idleMs} ms`)
@@ -98,6 +129,7 @@ export function createFetcher(d: { fetch?: typeof fetch; startMs?: number; idleM
         throw new Error(`${what} is larger than the ${max} bytes the catalog names`)
       }
       parts.push(Buffer.from(value))
+      o.onBytes?.(size)
     }
     return Buffer.concat(parts)
   }

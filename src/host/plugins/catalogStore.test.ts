@@ -647,3 +647,42 @@ describe('the catalog store, one change at a time', () => {
     expect(Object.keys(floors)).not.toContain(url)
   })
 })
+
+// PE-E part 1 (Review Focus 2): a cancelled package download writes nothing, and the next one downloads again
+describe('a cancelled package download', () => {
+  it('a cancelled download leaves no file', async () => {
+    const text = indexText({}, { artifactUrl: 'https://cdn.example.invalid/hello.tgz' })
+    let hang = true
+    const fetchFake = (async (url: string) => {
+      if (url === 'https://example.invalid/index.json') return new Response(new Uint8Array(Buffer.from(text)), { status: 200 })
+      if (url === 'https://example.invalid/index.json.sig') return new Response(signIndex(Buffer.from(text), 'main', key.privateKeyPem), { status: 200 })
+      if (!hang) return new Response(new Uint8Array(ARTIFACT), { status: 200 })
+      let pulls = 0
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(c) {
+            pulls++
+            if (pulls === 1) return void c.enqueue(new Uint8Array(ARTIFACT.subarray(0, 4)))
+            return new Promise<void>(() => {})
+          }
+        }),
+        { status: 200 }
+      )
+    }) as unknown as typeof fetch
+    const store = createCatalogStore({ root, now: () => 0, fetch: fetchFake })
+    await store.setSource(SOURCE('https://example.invalid/index.json'))
+    expect(await store.refresh()).toEqual({ ok: true })
+    const c = await store.current()
+    if (!c.catalog) throw new Error('no catalog')
+    const v = c.catalog.plugins[0].versions[0]
+    const ctl = new AbortController()
+    const got: number[] = []
+    const downloading = store.download(v, { signal: ctl.signal, onBytes: (n) => void got.push(n) })
+    await vi.waitFor(() => expect(got).toEqual([4]))
+    ctl.abort(new Error('astera-hello-panel: cancelled'))
+    await expect(downloading).rejects.toThrow('astera-hello-panel: cancelled')
+    expect(await fs.readdir(path.join(root, '.downloads')).catch(() => [] as string[])).toEqual([])
+    hang = false
+    expect(await fs.readFile(await store.download(v))).toEqual(ARTIFACT)
+  })
+})

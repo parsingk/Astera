@@ -14,7 +14,7 @@ import path from 'node:path'
 import { CATALOG_INDEX_MAX_BYTES, generatedAtProblem, isBesideIndex, isExpired, officialProblems, parseCatalog, type Catalog, type CatalogVersion } from '../../core/plugins/catalog'
 import { KEY_LIST_MAX_BYTES, parseKeyList, type KeyList } from '../../core/plugins/keyList'
 import { acceptIndex, acceptKeyList, isEd25519PublicKey, verifyIndex, type CatalogKey } from './catalogVerify'
-import { createFetcher, isHttpsUrl } from './fetchBytes'
+import { createFetcher, isHttpsUrl, type FetchWatch } from './fetchBytes'
 import { OFFICIAL_CATALOG, keysUrl, type OfficialCatalog } from './trustRoot'
 
 export const CATALOG_SOURCE_FILE = 'catalog-source.json'
@@ -99,7 +99,8 @@ export interface CatalogStore {
   refresh(): Promise<{ ok: true } | { ok: false; problem: string }>
   current(): Promise<CatalogView>
   /** The artifact's file in `.downloads`, its bytes checked against the index. */
-  download(v: CatalogVersion): Promise<string>
+  /** A person's cancel and the bytes so far go to the read (PE-E part 1); nothing is written when it is cancelled. */
+  download(v: CatalogVersion, o?: FetchWatch): Promise<string>
   /** Removes every downloaded package but those named by `keep` (sha256s), and any left half written (final review m5). */
   prune(keep: readonly string[]): Promise<void>
 }
@@ -144,14 +145,17 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
     return own !== null ? { kind: 'own', url: own.url, keys: own.keys } : { kind: 'official', url: official.url, official }
   }
 
-  async function readLocal(file: string, max: number, what: string): Promise<Buffer> {
+  async function readLocal(file: string, max: number, what: string, o: FetchWatch = {}): Promise<Buffer> {
+    if (o.signal?.aborted) throw o.signal.reason
     const st = await fs.stat(file).catch(() => null)
     if (!st || !st.isFile()) throw new Error(`${what} is not a file`)
     if (st.size > max) throw new Error(`${what} is larger than the ${max} bytes the catalog names`)
-    return fs.readFile(file)
+    const bytes = await fs.readFile(file)
+    o.onBytes?.(bytes.length)
+    return bytes
   }
 
-  const read = (url: string, max: number, what: string): Promise<Buffer> => (isHttpsUrl(url) ? fetchBytes(url, max, what) : readLocal(url, max, what))
+  const read = (url: string, max: number, what: string, o: FetchWatch = {}): Promise<Buffer> => (isHttpsUrl(url) ? fetchBytes(url, max, what, o) : readLocal(url, max, what, o))
 
   /** The copy kept: the index and its signature, and for the official source the key list and its signature too. */
   type Kept = { url: string; fetchedAt: number; sequence: number; sha256: string; index: string; sig: string; keys?: string; keysSig?: string }
@@ -376,7 +380,7 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
       const now = d.now()
       return { ...view, catalog: hit.catalog, fetchedAt: k.fetchedAt, expired: isExpired(hit.catalog, now) || (hit.listExpires !== null && now > hit.listExpires) }
     },
-    async download(v) {
+    async download(v, o = {}) {
       const s = await source()
       let at: string
       if (isHttpsUrl(v.artifactUrl)) at = v.artifactUrl
@@ -393,7 +397,7 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
       const file = path.join(downloads, `${v.sha256}.tgz`)
       const have = await fs.readFile(file).catch(() => null)
       if (have && have.length === v.sizeBytes && sha256Of(have) === v.sha256) return file
-      const bytes = await read(at, v.sizeBytes, v.artifactUrl)
+      const bytes = await read(at, v.sizeBytes, v.artifactUrl, o)
       if (bytes.length !== v.sizeBytes) throw new Error(`${v.artifactUrl} is not the package the catalog names: it is ${bytes.length} bytes, not ${v.sizeBytes}`)
       if (sha256Of(bytes) !== v.sha256) throw new Error(`${v.artifactUrl} is not the package the catalog names: its sha256 differs`)
       await fs.mkdir(downloads, { recursive: true })

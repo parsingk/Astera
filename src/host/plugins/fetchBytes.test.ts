@@ -1,6 +1,6 @@
 // PE-D part 2a: a plugin download follows redirects only to the host it started from or to the hosts GitHub serves
 // release files from, and never to localhost or a loopback or private address.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { PLUGIN_FILE_HOSTS, createFetcher, redirectRefusal } from './fetchBytes'
 
 /** A fetch that answers each address in `hops` with a redirect to the next, and the last with `bytes`. */
@@ -60,5 +60,26 @@ describe('redirectRefusal', () => {
 
   it('takes each built-in host', () => {
     for (const host of PLUGIN_FILE_HOSTS) expect(redirectRefusal('https://example.com/a', `https://${host}/x`), host).toBeNull()
+  })
+})
+
+// PE-E part 1: a person's cancel ends a download at once, and the bytes so far are reported as they come
+describe('a cancelled download', () => {
+  it('an aborted signal ends a download and reports the bytes so far', async () => {
+    let pulls = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls++
+        if (pulls === 1) return void c.enqueue(new Uint8Array(10))
+        return new Promise<void>(() => {})
+      }
+    })
+    const f = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch
+    const ctl = new AbortController()
+    const seen: number[] = []
+    const reading = createFetcher({ fetch: f, idleMs: 60_000 })('https://x.example/a.tgz', 1024, 'the package', { signal: ctl.signal, onBytes: (n) => void seen.push(n) })
+    await vi.waitFor(() => expect(seen).toEqual([10]))
+    ctl.abort(new Error('a: cancelled'))
+    await expect(reading).rejects.toThrow('a: cancelled')
   })
 })

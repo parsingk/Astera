@@ -37,7 +37,8 @@ export class NpmFailed extends Error {
   }
 }
 
-export type NpmRun = (args: string[], o: { cwd: string; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>
+/** `signal`: a person's cancel of the install (PE-E part 1); the npm it runs is ended and the call rejects with its reason. */
+export type NpmRun = (args: string[], o: { cwd: string; timeoutMs?: number; signal?: AbortSignal }) => Promise<{ code: number; stdout: string; stderr: string }>
 /** An npm runner that can end what it still runs, for a Host that leaves (2e final review M8). */
 export type NpmRunner = NpmRun & { stopAll(): void }
 
@@ -164,6 +165,7 @@ export function createNpmRunner(d: {
   /** The npm calls still running, and how to end each. */
   const running = new Set<() => void>()
   const run: NpmRun = async (args, o) => {
+    if (o.signal?.aborted) throw o.signal.reason
     const env = envNow()
     let cmd: { file: string; args: string[]; verbatim: boolean }
     if (d.own) cmd = npmCommand(args, platform, env, { own: d.own })
@@ -185,17 +187,20 @@ export function createNpmRunner(d: {
       child.stdout?.setEncoding('utf8').on('data', (c: string) => (stdout = keep(stdout, c)))
       child.stderr?.setEncoding('utf8').on('data', (c: string) => (stderr = keep(stderr, c)))
       const ms = o.timeoutMs ?? NPM_TIMEOUT_MS
-      let ended: 'late' | 'stopped' | null = null
-      const end = (why: 'late' | 'stopped'): void => {
+      let ended: 'late' | 'stopped' | 'cancelled' | null = null
+      const end = (why: 'late' | 'stopped' | 'cancelled'): void => {
         ended = why
         kill(child)
       }
       const timer = setTimeout(() => end('late'), ms)
       const stop = (): void => end('stopped')
+      const cancel = (): void => end('cancelled')
       running.add(stop)
+      o.signal?.addEventListener('abort', cancel, { once: true })
       const settle = (): void => {
         clearTimeout(timer)
         running.delete(stop)
+        o.signal?.removeEventListener('abort', cancel)
       }
       child.on('error', (e: NodeJS.ErrnoException) => {
         settle()
@@ -205,6 +210,7 @@ export function createNpmRunner(d: {
         settle()
         if (ended === 'late') return reject(new Error(`npm did not finish within ${ms / 1000} s`))
         if (ended === 'stopped') return reject(new Error('npm was stopped: the Host is leaving'))
+        if (ended === 'cancelled') return reject(o.signal?.reason)
         resolve({ code: code ?? 1, stdout, stderr })
       })
     })
@@ -263,9 +269,9 @@ export function createNpm(d: {
 /** Fetches `spec` with `npm pack` into `dir`, an empty folder of the Host's, and extracts it to `dir/package`. The name
  *  and version are the package's own, read from what was extracted: npm's JSON about it can be cut short for a package
  *  of many files, and a registry's word on a package need not be what its tarball holds (2e final review M2, M3). */
-export async function packAndExtract(spec: string, dir: string, run: NpmRun): Promise<{ name: string; version: string; folder: string }> {
+export async function packAndExtract(spec: string, dir: string, run: NpmRun, signal?: AbortSignal): Promise<{ name: string; version: string; folder: string }> {
   // `--prefix .`: npm takes this folder as the project, and reads no .npmrc above it.
-  const r = await run(['pack', spec, '--prefix', '.', '--ignore-scripts', '--pack-destination', '.'], { cwd: dir })
+  const r = await run(['pack', spec, '--prefix', '.', '--ignore-scripts', '--pack-destination', '.'], { cwd: dir, ...(signal ? { signal } : {}) })
   if (r.code !== 0)
     throw new NpmFailed(`npm could not fetch ${spec}: ${npmOutputTail(r.stderr || r.stdout, 6)}`, /\b(?:E404|ETARGET)\b/.test(r.stderr + r.stdout))
   const tarballs = (await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))
@@ -283,7 +289,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
  *  holding only a package.json with the package's dependencies, optional dependencies and overrides (none it bundles),
  *  so it builds the same tree it would for the package and reads nothing the package holds; the tree is then moved in
  *  beside what the package bundles. Says whether npm ran. */
-export async function installDependencies(folder: string, staging: string, run: NpmRun): Promise<boolean> {
+export async function installDependencies(folder: string, staging: string, run: NpmRun, signal?: AbortSignal): Promise<boolean> {
   const pkg = JSON.parse((await fs.readFile(path.join(folder, 'package.json'), 'utf8')).replace(/^\uFEFF/, '')) as Record<string, unknown>
   const bundled = pkg.bundleDependencies ?? pkg.bundledDependencies
   const own = (k: string): Record<string, unknown> => {
@@ -314,7 +320,7 @@ export async function installDependencies(folder: string, staging: string, run: 
   )
   const r = await run(
     ['install', '--prefix', '.', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-package-lock', '--no-save', '--no-audit', '--no-fund', '--install-strategy=hoisted', '--workspaces=false'],
-    { cwd: deps }
+    { cwd: deps, ...(signal ? { signal } : {}) }
   )
   if (r.code !== 0) throw new NpmFailed(`npm could not install the dependencies of ${String(pkg.name)}: ${npmOutputTail(r.stderr || r.stdout, 6)}`)
   await moveInto(path.join(deps, 'node_modules'), path.join(folder, 'node_modules'))
