@@ -7,10 +7,11 @@ import { confirmModal, confirmModalWithChoices } from '../lib/confirm'
 import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
-import { PluginCatalog } from './PluginCatalog'
-import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, permissionLabel, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { InstallProgress, PluginCatalog } from './PluginCatalog'
+import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { approveInstall, installFromCatalog } from './installFlow'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
+import { createProgressPoller } from './pluginsProgress'
 import { useFocusBack } from '../lib/focusBack'
 import { restoreTarget } from '../lib/dialogFocus'
 
@@ -94,10 +95,21 @@ export function PluginsSettings(): React.JSX.Element {
    *  install from npm works (plugins 2e-2; the user's decision 2026-10-13). */
   const [npmProblem, setNpmProblem] = useState<string | null>(null)
 
+  /** What the Host is installing (PE-E part 1), and the last failed install's line for a screen reader's alert. */
+  const [progress, setProgress] = useState<Record<string, unknown>[]>([])
+  const [alert, setAlert] = useState('')
   /** Changes in flight (installs, saves, enables, removals): the list is not polled meanwhile (2d final review I1). */
   const inFlight = useRef(0)
+  const progressPoller = useMemo(
+    () => createProgressPoller({ read: () => window.api.plugins.progress().catch(failed), onRecords: setProgress, fast: () => inFlight.current > 0 }),
+    []
+  )
+  useEffect(() => progressPoller.start(), [progressPoller])
   const during = async <R,>(work: () => Promise<R>): Promise<R> => {
     inFlight.current += 1
+    // PE-E part 1: the progress is read often from now on, and an alert of an earlier failure is not said again
+    setAlert('')
+    void progressPoller.now()
     try {
       return await work()
     } finally {
@@ -160,6 +172,7 @@ export function PluginsSettings(): React.JSX.Element {
       const seen = await during(() => window.api.plugins.inspect(source).catch(failed))
       if (!seen.ok) {
         toast.error(failureLine(seen, t, { read: true }))
+        setAlert(failureLine(seen, t, { read: true }))
         if (npmNotice(seen)) setNpmProblem(failureLine(seen, t))
         return false
       }
@@ -185,7 +198,13 @@ export function PluginsSettings(): React.JSX.Element {
           .catch(failed)
       )
       if (!r.ok) {
+        // PE-E part 1: a person cancelled it, which is no failure
+        if (r.cancelled === true) {
+          toast.info(t('settings.plugins.progress.cancelled', { name: str(seen.body.displayName) || id }))
+          return false
+        }
         toast.error(installFailureLine(r, t))
+        setAlert(installFailureLine(r, t))
         if (npmNotice(r)) setNpmProblem(failureLine(r, t))
         return false
       }
@@ -226,7 +245,7 @@ export function PluginsSettings(): React.JSX.Element {
     markFocus()
     setBusy((s) => new Set(s).add(id))
     try {
-      if (await during(() => installFromCatalog(id, version, p, t))) forget(id)
+      if (await during(() => installFromCatalog(id, version, p, t, setAlert))) forget(id)
     } finally {
       setBusy((s) => {
         const next = new Set(s)
@@ -242,6 +261,14 @@ export function PluginsSettings(): React.JSX.Element {
     const ask = on ? autoUpdateConfirm(p, t) : null
     if (ask && !(await confirmModal(ask))) return
     await change(id, () => window.api.plugins.autoUpdate(id, on))
+  }
+
+  /** PE-E part 1: asks the Host to cancel an install. Only the install's own answer says it was cancelled: a refusal (it
+   *  is being placed, or nothing of it runs any more) is said here. */
+  const cancel = async (id: string): Promise<void> => {
+    const r = await window.api.plugins.cancel(id).catch(failed)
+    if (!r.ok) toast.error(failureLine(r, t))
+    void progressPoller.now()
   }
 
   const remove = async (p: Plugin): Promise<void> => {
@@ -379,6 +406,9 @@ export function PluginsSettings(): React.JSX.Element {
               // PE-D part 2b: an update from the row, and auto-update for an install from the catalog that is set
               onUpdate={() => void updateFromRow(p)}
               onAutoUpdate={(on) => void setAutoUpdate(p, on)}
+              // PE-E part 1: an update or auto-update of it in flight, with Cancel
+              progress={progress.find((r) => str(r.id) === id)}
+              onCancel={() => void cancel(id)}
               // A plugin with panels: what they were allowed (PE-B part 1)
               {...(str(p.ui) !== '' ? { onAccess: () => toggleOpen(id, 'access') } : {})}
             />
@@ -434,8 +464,26 @@ export function PluginsSettings(): React.JSX.Element {
         </button>
       </div>
       <h3 className="settings-subhead">{t('settings.plugins.catalog.title')}</h3>
-      <PluginCatalog installed={plugins} onChanged={reload} />
+      <PluginCatalog installed={plugins} onChanged={reload} progress={progress} onCancel={(id) => void cancel(id)} during={during} onFailed={setAlert} />
+      <ProgressAnnouncer progress={progress} alert={alert} />
     </div>
+  )
+}
+
+/** What a screen reader hears of installs (PE-E part 1): each stage once, politely (a download's bytes are left out, so
+ *  the text changes only with the stage), and a failed install at once. Both regions stay in the page so a change of
+ *  their text is announced. */
+export function ProgressAnnouncer({ progress, alert }: { progress: Record<string, unknown>[]; alert: string }): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <>
+      <p className="sr-only" aria-live="polite">
+        {progress.map((r) => `${str(r.id)}: ${progressLine(r, t, { bytes: false })}`).join('. ')}
+      </p>
+      <p className="sr-only" role="alert">
+        {alert}
+      </p>
+    </>
   )
 }
 
@@ -451,7 +499,9 @@ export function PluginCard({
   onInspect,
   onAccess,
   onUpdate,
-  onAutoUpdate
+  onAutoUpdate,
+  progress,
+  onCancel
 }: {
   plugin: Record<string, unknown>
   /** A change to it, or an install, is in flight: its buttons wait, Logs too, since a read would wait behind it. */
@@ -470,6 +520,9 @@ export function PluginCard({
   onUpdate?: () => void
   /** PE-D part 2b: turns auto-update on or off; shown only on a row that can have it. */
   onAutoUpdate?: (on: boolean) => void
+  /** PE-E part 1: the Host's record of an install of this plugin in flight (an update, an auto-update), and its Cancel. */
+  progress?: Record<string, unknown>
+  onCancel?: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const id = str(plugin.id)
@@ -517,6 +570,7 @@ export function PluginCard({
           <input type="checkbox" checked={plugin.autoUpdate} disabled={busy} onChange={(e) => onAutoUpdate(e.target.checked)} />
         </label>
       )}
+      {progress && onCancel && <InstallProgress record={progress} onCancel={onCancel} />}
       {reason !== '' && <span className={`settings-hint${status === 'failed' || status === 'incompatible' ? ' is-warning' : ''}`}>{reasonLine(reason, t)}</span>}
       {capabilities.length > 0 && (
         <div className="plugin-facts">

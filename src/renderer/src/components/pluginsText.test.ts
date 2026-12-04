@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, updateConfirm } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, changelogOf, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, updateConfirm } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
@@ -366,6 +366,56 @@ describe('an update’s dialog', () => {
     expect(autoUpdateConfirm({ displayName: 'Jira', trust: 'trusted' }, en)).toMatchObject({ title: 'Let Jira update by itself?', confirmLabel: 'Continue' })
     expect(autoUpdateConfirm({ displayName: 'Jira', trust: 'trusted' }, en)?.body).toContain('Jira runs code on this computer.')
     expect(autoUpdateConfirm({ displayName: 'Hello', trust: 'restricted-ui' }, en)).toBeNull()
+  })
+
+  // PE-E part 1: an auto-update a person cancelled waits on that version, and the row says so
+  it('autoUpdateLines says a cancelled version', () => {
+    expect(autoUpdateLines({ autoUpdate: true, autoUpdateCancelled: '0.3.0' }, en)).toEqual([{ text: 'Does not update to 0.3.0 by itself: you cancelled it.', warning: false }])
+    for (const t of [ko, ja, es]) {
+      const [line] = autoUpdateLines({ autoUpdate: true, autoUpdateCancelled: '0.3.0' }, t)
+      expect(line.text).toContain('0.3.0')
+      expect(line.text).not.toBe('Does not update to 0.3.0 by itself: you cancelled it.')
+    }
+    expect(autoUpdateLines({ autoUpdate: true, autoUpdateCancelled: 3 }, en)).toEqual([])
+  })
+})
+
+// PE-E part 1: what an install in flight is doing, and every version of a catalog entry
+describe('progressLine and changelogOf', () => {
+  const rec = (stage: string, o: Record<string, unknown> = {}) => ({ id: 'astera-hello-panel', stage, startedAt: 1, cancellable: stage !== 'committing', ...o })
+  it('progressLine reads each stage in each language', () => {
+    expect(progressLine(rec('downloading', { bytes: 1536, total: 4096 }), en)).toBe('Downloading 1.5KB of 4.0KB')
+    expect(progressLine(rec('downloading', { bytes: 1536 }), en)).toBe('Downloading 1.5KB')
+    expect(progressLine(rec('downloading'), en)).toBe('Downloading 0B')
+    expect(progressLine(rec('installing-dependencies'), en)).toBe('Installing dependencies')
+    expect(progressLine(rec('copying'), en)).toBe('Copying')
+    expect(progressLine(rec('committing'), en)).toBe('Placing it, can no longer be cancelled')
+    // A stage a newer Host names is shown by its name
+    expect(progressLine(rec('verifying'), en)).toBe('verifying')
+    for (const t of [ko, ja, es]) {
+      const lines = ['downloading', 'installing-dependencies', 'copying', 'committing'].map((s) => progressLine(rec(s, { bytes: 1536, total: 4096 }), t))
+      expect(lines[0]).toContain('1.5KB')
+      expect(lines[0]).toContain('4.0KB')
+      expect(new Set(lines).size).toBe(4)
+      expect(lines).not.toEqual(['downloading', 'installing-dependencies', 'copying', 'committing'].map((s) => progressLine(rec(s, { bytes: 1536, total: 4096 }), en)))
+    }
+  })
+
+  it('changelogOf lists every version newest first', () => {
+    const entry = {
+      versions: [
+        { version: '0.9.0', releaseNotes: 'Old' },
+        { version: '1.10.0', releaseNotes: 'Newest' },
+        { version: '1.2.0' },
+        { version: 7 }
+      ]
+    }
+    expect(changelogOf(entry, { '0.9.0': 'leaks a token' })).toEqual([
+      { version: '1.10.0', notes: 'Newest' },
+      { version: '1.2.0', notes: '' },
+      { version: '0.9.0', notes: 'Old', revoked: 'leaks a token' }
+    ])
+    expect(changelogOf({}, {})).toEqual([])
   })
 })
 

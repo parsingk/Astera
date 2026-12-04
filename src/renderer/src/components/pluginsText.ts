@@ -3,6 +3,7 @@
 // how a plugin stands after a save, and why a call came back with nothing.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SettingField } from '../../../core/plugins/settings'
+import { compareVersions } from '../../../core/plugins/catalog'
 import type { ConfirmRequest } from '../lib/confirm'
 import { formatBytes } from './WorktreeCreateStatus'
 
@@ -355,8 +356,40 @@ export function autoUpdateLines(plugin: Record<string, unknown>, t: T): { text: 
     ...(wait !== null && waitKey !== null
       ? [{ text: t(waitKey, { version: str(wait.version), detail: wait.why === 'changes' ? changeItemsWords(wait.items, t) ?? str(wait.detail) : str(wait.detail) }), warning: wait.why === 'failed' }]
       : []),
-    ...(typeof plugin.autoUpdateSkip === 'string' ? [{ text: t('settings.plugins.autoUpdate.skipped', { version: plugin.autoUpdateSkip }), warning: false }] : [])
+    ...(typeof plugin.autoUpdateSkip === 'string' ? [{ text: t('settings.plugins.autoUpdate.skipped', { version: plugin.autoUpdateSkip }), warning: false }] : []),
+    // PE-E part 1: the version a person cancelled, which auto-update waits on until a newer one or a switch off and on
+    ...(typeof plugin.autoUpdateCancelled === 'string' ? [{ text: t('settings.plugins.autoUpdate.cancelled', { version: plugin.autoUpdateCancelled }), warning: false }] : [])
   ]
+}
+
+const STAGES: Record<string, MessageKey> = {
+  'installing-dependencies': 'settings.plugins.progress.installingDependencies',
+  copying: 'settings.plugins.progress.copying',
+  committing: 'settings.plugins.progress.committing'
+}
+
+/** What an install in flight is doing (PE-E part 1), from the Host's progress record: a download with its bytes, then
+ *  each stage; a stage a newer Host names is shown by its name. With `o.bytes` false a download says no bytes, so a
+ *  screen reader hears the stage once and not every byte. */
+export function progressLine(r: Record<string, unknown>, t: T, o: { bytes?: boolean } = {}): string {
+  const stage = str(r.stage)
+  if (stage === 'downloading') {
+    if (o.bytes === false) return t('settings.plugins.progress.downloadingStage')
+    const got = formatBytes(typeof r.bytes === 'number' ? r.bytes : 0)
+    return typeof r.total === 'number' && r.total > 0 ? t('settings.plugins.progress.downloading', { got, total: formatBytes(r.total) }) : t('settings.plugins.progress.downloadingUnknown', { got })
+  }
+  return Object.hasOwn(STAGES, stage) ? t(STAGES[stage]) : stage
+}
+
+/** Every version of a catalog entry (PE-E part 1), newest first, each with its release notes and, for one the catalog
+ *  revoked, why. */
+export function changelogOf(entry: Record<string, unknown>, revoked: Record<string, string>): { version: string; notes: string; revoked?: string }[] {
+  const versions = (Array.isArray(entry.versions) ? entry.versions : []).filter(
+    (v): v is Record<string, unknown> => typeof v === 'object' && v !== null && typeof (v as { version?: unknown }).version === 'string'
+  )
+  return versions
+    .map((v) => ({ version: str(v.version), notes: str(v.releaseNotes), ...(Object.hasOwn(revoked, str(v.version)) ? { revoked: revoked[str(v.version)] } : {}) }))
+    .sort((a, b) => compareVersions(b.version, a.version))
 }
 
 /** What an update newly asks for, as the Host's wait names it in items (final review M8), in the person's language; null

@@ -1112,6 +1112,18 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   of at most 1 MiB beside the index with its sha256 and alt text (at most 200 characters). Screenshots are shown on
   astera.run, not in the app. A value Astera cannot read is left out of the entry rather than refusing the index;
   `astera plugins registry-validate` names each problem.
+- Settings, Plugins, Catalog finds a plugin by its name, id, publisher, description or tags, and narrows the list by
+  category, source (Official or Community), trust level, and what it shows: Runs on this Astera, the default, lists
+  what this Astera can install or has installed, and All adds each entry that needs a newer Astera or another platform,
+  with why and no install. An official catalog with no plugins yet says so. Each plugin's Details show the signed index
+  it was verified in and when, the package's sha256, the Astera versions and platforms its newest version runs on, the
+  Plugin API it speaks, its documentation, and a changelog of every version with a revoked one marked.
+- While a plugin installs, its card and its row say what the install is doing: downloading (how much of how much),
+  installing dependencies, copying, then placing it. Cancel stops it, as does `astera plugins cancel --id <id>`, and
+  `astera plugins progress` lists what is being installed. Once the plugin is being placed it can no longer be
+  cancelled; until then a cancel leaves the installed version as it was. A cancelled auto-update waits on that version
+  until a newer one is listed or auto-update is turned off and on again. An agent may read the progress, but only a
+  person can cancel.
 - A download (the index, its signature, the key list, a package) follows a redirect only to the host it started from,
   or to `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `astera.run`, where
   GitHub serves release files and Astera has its site; never to `localhost` or a loopback or private address.

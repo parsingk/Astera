@@ -2213,8 +2213,8 @@ export interface OrchApi {
 /** An answer to one of Settings › Plugins' calls (main/host/pluginsRoute.ts): the Host's body, or why there is none.
  *  `code` is the Host's own when it sends one, else one for its status (INVALID_ARGUMENTS, FORBIDDEN, NOT_FOUND,
  *  CONFLICT, NOT_SUPPORTED, FAILED), or HOST_NOT_RUNNING (nothing was sent), TIMEOUT or HOST_LOST (it was, and the
- *  change may have been made). */
-export type PluginsCallAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string; reason?: string }
+ *  change may have been made). `cancelled` marks an install a person cancelled (PE-E part 1). */
+export type PluginsCallAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string; reason?: string; cancelled?: true }
 
 /** Where a plugin is installed from: a folder on this machine, or a package on npm (plugins 2e). */
 export type PluginSource = { path: string } | { npm: string }

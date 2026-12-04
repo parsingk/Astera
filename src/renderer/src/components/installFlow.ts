@@ -26,12 +26,20 @@ export async function approveInstall(
 }
 
 /** Installs `version` of `id` from the catalog after the person approves it (`before` is the installed plugin's row, on
- *  an update or going back); says whether it was installed. */
-export async function installFromCatalog(id: string, version: string, before: Row | undefined, t: T): Promise<boolean> {
+ *  an update or going back); says whether it was installed. A failure's line goes to `onFailed` too (the tab's alert,
+ *  PE-E part 1); an install a person cancelled says so, as no failure. */
+export async function installFromCatalog(id: string, version: string, before: Row | undefined, t: T, onFailed?: (line: string) => void): Promise<boolean> {
   const failed = (e: unknown) => ({ ok: false as const, code: 'HOST_LOST', message: e instanceof Error ? e.message : String(e) })
+  const name = str(before?.displayName) || id
   const seen = await window.api.plugins.catalogInspect({ id, version }).catch(failed)
   if (!seen.ok) {
-    toast.error(failureLine(seen, t))
+    if ('cancelled' in seen && seen.cancelled === true) {
+      toast.info(t('settings.plugins.progress.cancelled', { name }))
+      return false
+    }
+    const line = failureLine(seen, t)
+    toast.error(line)
+    onFailed?.(line)
     return false
   }
   const shown = seen.body
@@ -49,7 +57,13 @@ export async function installFromCatalog(id: string, version: string, before: Ro
     })
     .catch(failed)
   if (!r.ok) {
-    toast.error(installFailureLine(r, t))
+    if ('cancelled' in r && r.cancelled === true) {
+      toast.info(t('settings.plugins.progress.cancelled', { name: str(shown.displayName) || name }))
+      return false
+    }
+    const line = installFailureLine(r, t)
+    toast.error(line)
+    onFailed?.(line)
     return false
   }
   toast.success(t('settings.plugins.installed', { name: str(shown.displayName) || id }))

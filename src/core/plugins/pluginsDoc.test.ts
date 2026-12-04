@@ -655,6 +655,16 @@ describe('docs/plugins.md', () => {
     for (const s of ['docsUrl', 'screenshots', `${CATALOG_SCREENSHOTS_MAX}`, '1 MiB', 'astera.run']) expect(catalog).toContain(s)
   })
 
+  it('says how to find, judge and cancel', () => {
+    const catalog = prose(section(guide, '## Catalog'))
+    // Finding: the filters Settings has, and what is listed by default
+    for (const s of ['description', 'tags', 'Official', 'Community', 'trust level', 'Runs on this Astera']) expect(catalog).toContain(s)
+    // Judging: what Details shows
+    for (const s of ['Details', 'sha256', 'changelog']) expect(catalog).toContain(s)
+    // Cancelling: in Settings and from the CLI, never once the plugin is being placed, and never by an agent
+    for (const s of ['Cancel', 'astera plugins progress', 'astera plugins cancel --id', 'can no longer be cancelled', 'agent']) expect(catalog).toContain(s)
+  })
+
   it('says when Safe Mode turns on by itself', () => {
     const safe = prose(section(guide, '## Safe Mode'))
     expect(safe).toContain(`${CRASH_LOOP_STARTS} times within ${CRASH_LOOP_WINDOW_MS / 60_000} minutes`)

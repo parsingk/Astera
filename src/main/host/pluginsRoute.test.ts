@@ -193,6 +193,14 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     expect(await route.list()).toEqual({ ok: false, code: 'PLUGIN_NPM_BLOCKED', message: 'npm is not installed, and ...', reason: 'answered 407' })
   })
 
+  // PE-E part 1: an install a person cancelled is told apart from one that failed, so the tab says it was cancelled
+  it('says an install was cancelled when the Host does', async () => {
+    const { route } = host(async () => ({ status: 409, body: { error: 'a: cancelled', cancelled: true } }))
+    expect(await route.catalogInstall({ id: 'a', version: '1.0.0', grant: [], expect: { name: 'a', version: '1.0.0', sha256: 'x' } })).toEqual({ ok: false, code: 'CONFLICT', message: 'a: cancelled', cancelled: true })
+    const { route: other } = host(async () => ({ status: 409, body: { error: 'busy', cancelled: 'yes' } }))
+    expect(await other.catalogInstall({ id: 'a', version: '1.0.0', grant: [], expect: { name: 'a', version: '1.0.0', sha256: 'x' } })).toEqual({ ok: false, code: 'CONFLICT', message: 'busy' })
+  })
+
   it('says a Host older than plugins, or one that runs none, does not support them', async () => {
     for (const error of ['unknown command: plugins-list', 'this Host does not run plugins']) {
       const { route } = host(async () => ({ status: 501, body: { error } }))

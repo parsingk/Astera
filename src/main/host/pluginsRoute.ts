@@ -41,7 +41,9 @@ export function hostSender(
       code: typeof body.code === 'string' ? body.code : (CODES[r.status] ?? 'FAILED'),
       message: typeof body.error === 'string' ? body.error : `the Host answered ${r.status}`,
       // What went wrong in a few words, when the Host gives it beside its sentence (2e-2 final review M1).
-      ...(typeof body.reason === 'string' ? { reason: body.reason } : {})
+      ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+      // PE-E part 1: a person cancelled it, which the tab says as such and not as a failure
+      ...(body.cancelled === true ? { cancelled: true as const } : {})
     }
   }
 }

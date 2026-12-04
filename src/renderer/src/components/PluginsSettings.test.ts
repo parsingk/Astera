@@ -8,7 +8,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
 
-const { KeptDataList, PluginCard, PluginLogs, PluginSettingsForm } = await import('./PluginsSettings')
+const { KeptDataList, PluginCard, PluginLogs, PluginSettingsForm, ProgressAnnouncer } = await import('./PluginsSettings')
 
 const PLUGIN = {
   id: '@acme/astera-jira',
@@ -70,6 +70,40 @@ describe('PluginCard and updates', () => {
     const plain = card(PLUGIN)
     expect(plain).not.toContain('Update by itself')
     expect(buttons(plain).some((b) => b.startsWith('Update to'))).toBe(false)
+  })
+
+  // PE-E part 1: an update or auto-update in flight shows on its row, with Cancel until it is being placed
+  it('a row being installed shows its stage and Cancel', () => {
+    const row = (progress: Record<string, unknown> | undefined): string =>
+      renderToStaticMarkup(
+        React.createElement(PluginCard, { plugin: PLUGIN, busy: true, onConfigure: noop, onToggle: noop, onStartAgain: noop, onRemove: noop, onLogs: noop, progress, onCancel: noop })
+      )
+    const copying = row({ id: PLUGIN.id, stage: 'copying', startedAt: 1, cancellable: true })
+    expect(copying).toContain('Copying')
+    expect(buttons(copying)).toContain('Cancel')
+    // Cancel is the one button that does not wait on the change
+    expect(copying).toMatch(/<button(?![^>]*disabled)[^>]*>Cancel</)
+    const placing = row({ id: PLUGIN.id, stage: 'committing', startedAt: 1, cancellable: false })
+    expect(placing).toContain('Placing it, can no longer be cancelled')
+    expect(buttons(placing)).not.toContain('Cancel')
+    expect(buttons(row(undefined))).not.toContain('Cancel')
+  })
+
+  // PE-E part 1: a screen reader hears each stage once, not every byte, and a failed install at once
+  it('the announcer says each install stage politely and a failure as an alert', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ProgressAnnouncer, {
+        progress: [
+          { id: 'a', stage: 'downloading', bytes: 10, total: 100, startedAt: 1, cancellable: true },
+          { id: 'b', stage: 'copying', startedAt: 1, cancellable: true }
+        ],
+        alert: 'Could not install a: the package is altered'
+      })
+    )
+    expect(html).toMatch(/<p class="sr-only" aria-live="polite">a: Downloading\. b: Copying<\/p>/)
+    expect(html).toMatch(/<p class="sr-only" role="alert">Could not install a: the package is altered<\/p>/)
+    // The byte count is not part of what is said, so the text changes only with the stage
+    expect(html).not.toContain('100B')
   })
 })
 
