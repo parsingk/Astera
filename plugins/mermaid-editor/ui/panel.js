@@ -473,6 +473,7 @@
       }
       const body = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}\n`
       await bridge.files.save(exportHandle.handle, body, { revision: null })
+      clearAlert()
       showStatus(t('exported', { name: exportHandle.name }))
       exportHandle = null
     } catch (e) {
