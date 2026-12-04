@@ -1166,12 +1166,14 @@ Its setting values, its panel storage and its backups are kept, so installing it
 folder, npm, a package file, or the same catalog and publisher) picks them up. What it was given is taken back: its
 secrets are deleted (setting secrets, the secrets it kept, the ones its panels were given), with which addresses each
 panel secret could go to, its network address grants and its place in the event log; its log goes too. A token you gave
-it may still work at its service: revoke it there. The removal says what was kept and which secrets were deleted.
+it may still work at its service: revoke it there. The removal says what was kept, where, how to delete it, and which
+secrets were deleted.
 
 - `--delete-data` (or "Also delete its settings and data" in the dialog, off by default) deletes everything, backups
   included; nothing comes back on the next install.
 - Installing the same id from another place deletes what was kept first, and its approval says so: another package
-  under the same name never finds a removed plugin's data.
+  under the same name never finds a removed plugin's data. The install's answer says whether it used or deleted kept
+  data, and data with no note (a removal stopped half way) is deleted by any install of the id.
 - `astera plugins list` and Settings, Plugins list the kept data of removed plugins; `astera plugins remove --id <id>`
   for an id that is not installed, or Delete in Settings, deletes it.
 - A plugin `astera plugins dev` installed keeps its settings and secrets for the next dev of the same folder when dev
@@ -1188,9 +1190,10 @@ view, status item or theme) until `astera plugins safe-mode --off`, which starts
 the profile, so a Host that starts with it on starts none, and it can be set with no Host running, for when the app
 does not open. Settings, Plugins has the same switch. `astera plugins disable --all` turns every plugin off instead.
 
-The Host turns Safe Mode on by itself when it stopped 3 times within 10 minutes while starting plugins. A start counts
-until its plugins have run for a minute with the Host up, or until the Host leaves on its own (`astera host stop`, the
-idle exit), so an ordinary stop never counts. It records why, and `astera plugins list`, `astera plugins doctor` and the
+The Host turns Safe Mode on by itself when it stopped 3 times within 10 minutes while starting plugins. Only a start
+that runs a plugin process counts, until its plugins have run for a minute with the Host up or until the Host leaves on
+its own (`astera host stop`, the idle exit), so an ordinary stop never counts; a Host ended by force within that minute
+(a shutdown, the app ending a Host that does not answer) does. It records why, and `astera plugins list`, `astera plugins doctor` and the
 Safe Mode banner in Settings, Plugins say so; the app sends one desktop notification (Settings, Notifications turns it
 off). Turn off or remove the plugin at fault (with no Host if need be, above), then `astera plugins safe-mode --off`, which
 also forgets the starts it counted.
