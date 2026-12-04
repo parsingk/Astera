@@ -9,6 +9,7 @@
 //                              --role root|catalog for the official catalog's two key roles (PE-C)
 //   plugins registry-keys-sign signs the official catalog's key list with a root key (keys.json.sig, PE-C)
 //   plugins registry-stamp     sets sequence, generatedAt and expires, as the signing run does (PE-C)
+//   plugins registry-snapshot  writes a verified snapshot of the catalog for astera.run (PE-E part 2, registrySnapshot.ts)
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -24,6 +25,7 @@ import { PackageRefused, extractPackage } from '../host/plugins/tarball'
 import { OFFICIAL_CATALOG, keysUrl, type OfficialCatalog } from '../host/plugins/trustRoot'
 import { pluginDevCommand, within } from './pluginDev'
 import { addToIndex, indexDiff, pullRequestDraft, serialise, type PublishEntry } from './registryPatch'
+import { snapshotCommand } from './registrySnapshot'
 
 type Outcome = { ok: true; body: Record<string, unknown> } | { ok: false; error: CliError }
 const invalid = (message: string): Outcome => ({ ok: false, error: { code: 'INVALID_ARGUMENTS', message } })
@@ -60,6 +62,12 @@ export async function pluginRegistryCommand(a: {
     if (a.cmd === 'plugins-registry-keygen') return await keygen(c)
     if (a.cmd === 'plugins-registry-keys-sign') return await keysSign(c)
     if (a.cmd === 'plugins-registry-stamp') return await stamp(c)
+    // PE-E part 2: the verified snapshot astera.run is built from
+    if (a.cmd === 'plugins-registry-snapshot') {
+      const keys = c.args.key === undefined ? undefined : keysOf(c.args.key)
+      if (typeof keys === 'string') return invalid(keys)
+      return await snapshotCommand({ ...c, ...(keys !== undefined ? { keys } : {}) })
+    }
   } catch (e) {
     return failed(`${a.cmd.replace('-', ' ')} could not finish: ${e instanceof Error ? e.message : String(e)}`)
   }

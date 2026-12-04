@@ -1197,6 +1197,9 @@ export function humanFor(
       return `wrote ${str(data.signature)} (key ${str(data.keyId)}, key list version ${str(data.version)})`
     case 'plugins-registry-stamp':
       return `index ${str(data.sequence)}, generated ${str(data.generatedAt)}, good until ${str(data.expires)}`
+    // PE-E part 2: the verified snapshot astera.run is built from
+    case 'plugins-registry-snapshot':
+      return `snapshot of index ${str(data.sequence)} (${str(data.plugins)} plugins, ${str(data.screenshots)} screenshots) written to ${str(data.out)}; good until ${str(data.expires)}`
     case 'plugins-registry-sign':
       return `wrote ${str(data.signature)} (key ${str(data.keyId)}, index sha256 ${str(data.sha256)})`
     case 'plugins-registry-validate': {

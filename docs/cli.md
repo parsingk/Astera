@@ -742,6 +742,13 @@ is placing the copy it can no longer be cancelled, and a second cancel of one al
 with `details.reason` `committing` or `cancelling`). A cancelled auto-update does not install that
 version again by itself. A version that names platforms is never offered or installed on another platform.
 
+`plugins registry-snapshot --out <snapshot.json>` is a maintainer's command for astera.run: it verifies the official
+catalog with the trust root built into this Astera, as the Host does, refuses an expired index, checks every screenshot
+against its sha256 and writes a snapshot the site's build renders, with the screenshots in the `screenshots` folder
+beside it (replaced each time). Nothing is written when anything fails. `--index <url or path> --key <id=publicKey>`
+snapshots another index instead, checked with that key. [The registry guide](plugin-registry.md#the-snapshot-for-asterarun)
+says when to run it.
+
 `plugins remove` keeps the plugin's settings, panel data and backups for an install from the same place, deletes its
 secrets and what its panels were given, and says both: `kept its settings and panel data (...) in <folder>`, how to delete
 them, and `deleted its secrets: ...; a token you gave it may still work at its service: revoke it there`. `--delete-data`
@@ -908,6 +915,7 @@ astera plugins registry-sign --path <index.json> --key-file <pem> --key-id <id> 
 astera plugins registry-keygen --out <folder> --key-id <id> [--role <root|catalog>]
 astera plugins registry-keys-sign --path <keys.json> --key-file <pem> --key-id <id> [--previous <keys.json>]
 astera plugins registry-stamp --path <index.json> [--previous <index.json>] [--days <n>]
+astera plugins registry-snapshot --out <snapshot.json> [--index <url or path> --key <id=publicKey>]
 
 astera sources list
 astera sources items --source <sourceId> [--query <text>] [--cursor <cursor>] [--project <projectId>]

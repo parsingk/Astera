@@ -1411,6 +1411,13 @@ describe('humanFor and the catalog', () => {
       'index 5: 2 plugins, 0 packages checked, no problem found\nfor a maintainer to review:\n  new plugin acme-b'
     )
   })
+
+  // PE-E part 2: the snapshot astera.run is built from
+  it('plugins registry-snapshot reads as a person reads it', () => {
+    expect(humanFor('plugins-registry-snapshot', { out: '/w/content/plugins/snapshot.json', official: true, sequence: 2, plugins: 3, screenshots: 4, expires: '2027-03-01T00:00:00.000Z' })).toBe(
+      'snapshot of index 2 (3 plugins, 4 screenshots) written to /w/content/plugins/snapshot.json; good until 2027-03-01T00:00:00.000Z'
+    )
+  })
 })
 
 // Phase 4 screen check: the catalog's changes as a person reads them, not as JSON

@@ -163,6 +163,7 @@ const NOT_SWITCHED = [
   'plugins-registry-keygen',
   'plugins-registry-keys-sign',
   'plugins-registry-stamp',
+  'plugins-registry-snapshot',
   'mcp-serve',
   'mcp-status',
   'projects-add',

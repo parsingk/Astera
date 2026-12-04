@@ -1,8 +1,17 @@
 // A verified snapshot of the plugin catalog for astera.run (PE-E part 2, the person's decision 2): the maintainer's
 // `astera plugins registry-snapshot` checks the catalog with the trust root built into Astera, as the Host does, and
 // writes what the site's pages show. The site renders this file and never reads the signed index itself.
+import { createHash, randomBytes } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { t, type MessageKey } from '../core/i18n'
-import { CATALOG_CATEGORIES, compareVersions, isRevoked, type Catalog, type CatalogEntry, type CatalogVersion } from '../core/plugins/catalog'
+import type { CliError } from '../core/orchestration/cliOutput'
+import { CATALOG_CATEGORIES, CATALOG_SCREENSHOT_MAX_BYTES, compareVersions, isExpired, isRevoked, type Catalog, type CatalogEntry, type CatalogVersion } from '../core/plugins/catalog'
+import { catalogSourceProblem, createCatalogStore } from '../host/plugins/catalogStore'
+import type { CatalogKey } from '../host/plugins/catalogVerify'
+import { createFetcher, isHttpsUrl } from '../host/plugins/fetchBytes'
+import type { OfficialCatalog } from '../host/plugins/trustRoot'
 
 export interface SnapshotVersion {
   version: string
@@ -157,4 +166,95 @@ export function imageSize(b: Buffer): { width: number; height: number } | null {
   }
   if (chunk === 'VP8 ' && b.length >= 30 && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) return ok(b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff)
   return null
+}
+
+type Outcome = { ok: true; body: Record<string, unknown> } | { ok: false; error: CliError }
+const invalid = (message: string): Outcome => ({ ok: false, error: { code: 'INVALID_ARGUMENTS', message } })
+const failed = (message: string): Outcome => ({ ok: false, error: { code: 'FAILED', message } })
+const sha256Of = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
+
+/** `astera plugins registry-snapshot --out <snapshot.json> [--index <url or path> --key <id=publicKey>]`, with no Host.
+ *  The index is verified by the Host's own catalog store, rooted in a throwaway folder: the official catalog with the
+ *  trust root built into this Astera (its key list first), or the given index with the given key, as a catalog of one's
+ *  own is. Nothing is written until every screenshot is read and checked; then the `screenshots/` folder beside the
+ *  snapshot (the command's own) is replaced and the snapshot written last, so a failure leaves the previous one as it was. */
+export async function snapshotCommand(c: {
+  args: Record<string, unknown>
+  cwd: string
+  now: () => number
+  official: OfficialCatalog
+  fetch?: typeof fetch
+  keys?: CatalogKey[]
+}): Promise<Outcome> {
+  const out = c.args.out
+  if (typeof out !== 'string' || !/\.json$/i.test(out)) return invalid('plugins registry-snapshot needs --out <snapshot.json>')
+  const given = c.args.index
+  if (given !== undefined && (typeof given !== 'string' || given === '')) return invalid('--index needs the address or path of an index.json')
+  if ((given !== undefined) !== (c.keys !== undefined)) return invalid('--index and --key go together: the given index is checked with the given key')
+  const indexUrl = typeof given === 'string' ? (isHttpsUrl(given) ? given : path.resolve(c.cwd, given)) : c.official.url
+  if (typeof given === 'string') {
+    const problem = catalogSourceProblem({ url: indexUrl, keys: c.keys })
+    if (problem !== null) return invalid(problem)
+  }
+  const target = path.resolve(c.cwd, out)
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-snapshot-'))
+  let staging: string | null = null
+  try {
+    const store = createCatalogStore({ root: work, now: c.now, official: c.official, ...(c.fetch ? { fetch: c.fetch } : {}) })
+    if (typeof given === 'string' && c.keys) await store.setSource({ url: indexUrl, keys: c.keys })
+    const refreshed = await store.refresh()
+    if (!refreshed.ok) return failed(`the catalog could not be verified: ${refreshed.problem}`)
+    const view = await store.current()
+    if (view.catalog === null || view.sha256 === undefined) return failed(`the catalog could not be read: ${view.problem ?? 'nothing was kept'}`)
+    const now = c.now()
+    if (isExpired(view.catalog, now))
+      return failed(`the index expired on ${new Date(view.catalog.expires).toISOString()}: a snapshot recommends installs, and an expired index installs nothing`)
+    if (view.expired === true) return failed('the catalog\'s key list has expired: a snapshot recommends installs, and an expired catalog installs nothing')
+    // Every screenshot read beside the index and checked before anything is written
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    staging = path.join(path.dirname(target), `.snapshot-${randomBytes(4).toString('hex')}`)
+    await fs.mkdir(staging)
+    const fetchFile = createFetcher({ ...(c.fetch ? { fetch: c.fetch } : {}) })
+    const screenshots: Record<string, SnapshotPlugin['screenshots']> = {}
+    let count = 0
+    for (const e of view.catalog.plugins) {
+      const shots: SnapshotPlugin['screenshots'] = []
+      for (const [i, s] of (e.screenshots ?? []).entries()) {
+        const what = `${e.id}: screenshot ${s.path}`
+        let bytes: Buffer
+        if (isHttpsUrl(indexUrl)) bytes = await fetchFile(new URL(s.path, indexUrl).href, CATALOG_SCREENSHOT_MAX_BYTES, what)
+        else {
+          const file = path.resolve(path.dirname(indexUrl), s.path)
+          const size = await fs.stat(file).then((st) => (st.isFile() ? st.size : null), () => null)
+          if (size === null) return failed(`${what} is missing`)
+          if (size > CATALOG_SCREENSHOT_MAX_BYTES) return failed(`${what} is larger than 1 MiB`)
+          bytes = await fs.readFile(file)
+        }
+        if (sha256Of(bytes) !== s.sha256) return failed(`${what} does not have the sha256 the index names`)
+        const size = imageSize(bytes)
+        if (size === null) return failed(`${what}: its width and height cannot be read`)
+        const file = `screenshots/${e.id}/${i + 1}.${/\.webp$/i.test(s.path) ? 'webp' : 'png'}`
+        await fs.mkdir(path.dirname(path.join(staging, file)), { recursive: true })
+        await fs.writeFile(path.join(staging, file), bytes)
+        shots.push({ file, alt: s.alt, sha256: s.sha256, ...size })
+        count++
+      }
+      screenshots[e.id] = shots
+    }
+    const snapshot = buildSnapshot({ catalog: view.catalog, source: view.url, official: view.official, indexSha256: view.sha256, takenAt: now, screenshots })
+    const text = `${JSON.stringify(snapshot, null, 2)}\n`
+    await fs.writeFile(path.join(staging, 'snapshot.json'), text, 'utf8')
+    // In place: the screenshots folder, then the snapshot last
+    const shotsDir = path.join(path.dirname(target), 'screenshots')
+    await fs.rm(shotsDir, { recursive: true, force: true })
+    await fs.mkdir(path.join(staging, 'screenshots'), { recursive: true })
+    await fs.rename(path.join(staging, 'screenshots'), shotsDir)
+    await fs.rename(path.join(staging, 'snapshot.json'), target)
+    return { ok: true, body: { out: target, official: snapshot.official, sequence: snapshot.sequence, plugins: snapshot.plugins.length, screenshots: count, expires: snapshot.expires } }
+  } catch (e) {
+    return failed(`plugins registry-snapshot could not finish: ${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    if (staging !== null) await fs.rm(staging, { recursive: true, force: true }).catch(() => {})
+    await fs.rm(work, { recursive: true, force: true }).catch(() => {})
+  }
 }

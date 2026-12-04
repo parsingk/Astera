@@ -222,6 +222,8 @@ export const NOUNS = {
     // PE-C: the official catalog's key list and the signing run's stamp
     'registry-keys-sign',
     'registry-stamp',
+    // PE-E part 2: the verified snapshot astera.run is built from
+    'registry-snapshot',
     // PE-B part 1: what a plugin's panels were allowed, and taking one back
     'grants',
     // PE-B part 4: the plugin authoring guide this Astera ships, and its SDK reference; answered in the CLI process with

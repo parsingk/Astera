@@ -1,9 +1,16 @@
 // PE-E part 2 (spec §6.2): what a verified snapshot of the catalog holds for astera.run, built from the index the Host's
 // own store verified, and the words the site shows for trust levels, permissions and categories.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { createHash } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { t } from '../core/i18n'
 import type { Catalog, CatalogEntry, CatalogVersion } from '../core/plugins/catalog'
-import { buildSnapshot, imageSize, snapshotWords } from './registrySnapshot'
+import { removeFixture } from '../core/testFixtures'
+import { generateCatalogKey, signIndex } from '../host/plugins/catalogVerify'
+import { pluginRegistryCommand } from './pluginRegistry'
+import { buildSnapshot, imageSize, snapshotWords, type RegistrySnapshot } from './registrySnapshot'
 
 const version = (v: string, o: Partial<CatalogVersion> = {}): CatalogVersion => ({
   version: v,
@@ -104,5 +111,142 @@ describe('imageSize', () => {
     vp8l.writeUInt32LE((99 & 0x3fff) | ((49 & 0x3fff) << 14), 21)
     expect(imageSize(vp8l)).toEqual({ width: 100, height: 50 })
     expect(imageSize(Buffer.from('not an image at all, just text'))).toBeNull()
+  })
+})
+
+// The command: the catalog verified by the Host's own store, an expired index refused, each screenshot checked
+describe('plugins registry-snapshot', () => {
+  const NOW = Date.UTC(2026, 11, 4)
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+  const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
+  const key = generateCatalogKey()
+  let dir: string
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'registry-snapshot-'))
+  })
+  afterEach(async () => {
+    await removeFixture(dir)
+  })
+  const index = (over: Record<string, unknown> = {}, plugins?: unknown[]): Record<string, unknown> => ({
+    schemaVersion: 1,
+    sequence: 3,
+    generatedAt: '2026-12-03T00:00:00Z',
+    expires: '2027-02-01T00:00:00Z',
+    publishers: [{ id: 'example', name: 'Example Org', ids: ['astera-hello-panel'] }],
+    plugins: plugins ?? [
+      {
+        id: 'astera-hello-panel',
+        publisher: 'example',
+        name: 'Hello Panel',
+        category: 'development',
+        trustLevel: 'restricted-ui',
+        license: 'Apache-2.0',
+        screenshots: [
+          { path: 'shots/a.png', sha256: sha(PNG), alt: 'The panel' },
+          { path: 'shots/b.png', sha256: sha(PNG), alt: 'The command' }
+        ],
+        versions: [{ version: '0.1.0', asteraRange: '>=1.0.0', artifactUrl: 'artifacts/a.tgz', sha256: 'a'.repeat(64), sizeBytes: 10, permissions: ['panels.register'] }]
+      }
+    ],
+    ...over
+  })
+  const write = async (rel: string, v: Buffer | string): Promise<void> => {
+    await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true })
+    await fs.writeFile(path.join(dir, rel), v)
+  }
+  const publishLocal = async (over: Record<string, unknown> = {}, plugins?: unknown[]): Promise<void> => {
+    const text = JSON.stringify(index(over, plugins))
+    await write('registry/index.json', text)
+    await write('registry/index.json.sig', signIndex(Buffer.from(text), 'main', key.privateKeyPem))
+    await write('registry/shots/a.png', PNG)
+    await write('registry/shots/b.png', PNG)
+  }
+  const run = (args: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+    pluginRegistryCommand({ cmd: 'plugins-registry-snapshot', args, cwd: dir, version: '1.6.0', now: () => NOW, ...more })
+  const local = { index: 'registry/index.json', key: `main=${key.publicKey}`, out: 'site/content/plugins/snapshot.json' }
+  const read = async (): Promise<RegistrySnapshot> => JSON.parse(await fs.readFile(path.join(dir, 'site/content/plugins/snapshot.json'), 'utf8'))
+
+  it('writes a snapshot and its screenshots from a verified index', async () => {
+    await publishLocal()
+    const r = await run(local)
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    expect(r.body).toMatchObject({ sequence: 3, plugins: 1, screenshots: 2, expires: '2027-02-01T00:00:00.000Z' })
+    const s = await read()
+    expect(s.official).toBe(false)
+    expect(s.indexSha256).toBe(sha(await fs.readFile(path.join(dir, 'registry/index.json'))))
+    expect(s.plugins[0].screenshots).toEqual([
+      { file: 'screenshots/astera-hello-panel/1.png', alt: 'The panel', sha256: sha(PNG), width: 1, height: 1 },
+      { file: 'screenshots/astera-hello-panel/2.png', alt: 'The command', sha256: sha(PNG), width: 1, height: 1 }
+    ])
+    expect(await fs.readFile(path.join(dir, 'site/content/plugins', s.plugins[0].screenshots[0].file))).toEqual(PNG)
+  })
+
+  it('refuses an index whose signature does not verify, and an expired one, writing nothing', async () => {
+    await publishLocal()
+    const wrong = await run({ ...local, key: `main=${generateCatalogKey().publicKey}` })
+    expect(wrong.ok).toBe(false)
+    if (!wrong.ok) expect(wrong.error.code).toBe('FAILED')
+    await publishLocal({ generatedAt: '2026-10-01T00:00:00Z', expires: '2026-12-01T00:00:00Z' })
+    const old = await run(local)
+    expect(old.ok).toBe(false)
+    if (!old.ok) expect(old.error.message).toBe('the index expired on 2026-12-01T00:00:00.000Z: a snapshot recommends installs, and an expired index installs nothing')
+    await expect(fs.stat(path.join(dir, 'site/content/plugins/snapshot.json'))).rejects.toThrow()
+  })
+
+  it('a bad screenshot leaves the previous snapshot as it was', async () => {
+    await publishLocal()
+    expect((await run(local)).ok).toBe(true)
+    const before = await fs.readFile(path.join(dir, 'site/content/plugins/snapshot.json'))
+    await write('registry/shots/b.png', Buffer.concat([PNG, Buffer.from('x')]))
+    const r = await run(local)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.message).toContain('shots/b.png')
+    expect(await fs.readFile(path.join(dir, 'site/content/plugins/snapshot.json'))).toEqual(before)
+    expect(await fs.readdir(path.join(dir, 'site/content/plugins/screenshots/astera-hello-panel'))).toEqual(['1.png', '2.png'])
+    expect((await fs.readdir(path.join(dir, 'site/content/plugins'))).sort()).toEqual(['screenshots', 'snapshot.json'])
+  })
+
+  it('an index with no plugin is a snapshot with none', async () => {
+    await publishLocal({}, [])
+    const r = await run(local)
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    expect(r.body).toMatchObject({ plugins: 0, screenshots: 0 })
+    expect((await read()).plugins).toEqual([])
+  })
+
+  it('reads the official catalog with the trust root by default', async () => {
+    const root = generateCatalogKey()
+    const official = { url: 'https://o.invalid/index.json', rootEpoch: 1, rootKeys: [{ id: 'root-a', publicKey: root.publicKey }] }
+    const indexText = JSON.stringify(index())
+    const keysText = JSON.stringify({ schemaVersion: 1, version: 1, expires: '2027-12-01T00:00:00Z', minIndexSequence: 1, catalogKeys: [{ id: 'main', publicKey: key.publicKey }] })
+    const files: Record<string, Buffer | string> = {
+      'https://o.invalid/index.json': indexText,
+      'https://o.invalid/index.json.sig': signIndex(Buffer.from(indexText), 'main', key.privateKeyPem),
+      'https://o.invalid/keys.json': keysText,
+      'https://o.invalid/keys.json.sig': signIndex(Buffer.from(keysText), 'root-a', root.privateKeyPem),
+      'https://o.invalid/shots/a.png': PNG,
+      'https://o.invalid/shots/b.png': PNG
+    }
+    const asked: string[] = []
+    const fetchFake = (async (url: string) => {
+      asked.push(url)
+      const body = files[url]
+      return body === undefined ? new Response('no', { status: 404 }) : new Response(new Uint8Array(Buffer.from(body)), { status: 200 })
+    }) as unknown as typeof fetch
+    const r = await run({ out: 'snap/snapshot.json' }, { official, fetch: fetchFake })
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    const s = JSON.parse(await fs.readFile(path.join(dir, 'snap/snapshot.json'), 'utf8')) as RegistrySnapshot
+    expect(s.official).toBe(true)
+    expect(s.source).toBe('https://o.invalid/index.json')
+    // Only the catalog's own files are read
+    expect(asked.every((u) => u.startsWith('https://o.invalid/'))).toBe(true)
+  })
+
+  it('asks for --out, and for --index and --key together', async () => {
+    const code = (r: Awaited<ReturnType<typeof run>>): string => (r.ok ? 'ok' : r.error.code)
+    expect(code(await run({}))).toBe('INVALID_ARGUMENTS')
+    expect(code(await run({ out: 'snapshot.txt' }))).toBe('INVALID_ARGUMENTS')
+    expect(code(await run({ out: 'snapshot.json', index: 'registry/index.json' }))).toBe('INVALID_ARGUMENTS')
+    expect(code(await run({ out: 'snapshot.json', key: `main=${key.publicKey}` }))).toBe('INVALID_ARGUMENTS')
   })
 })

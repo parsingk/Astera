@@ -96,7 +96,8 @@ const PLUGIN_REGISTRY_COMMANDS: readonly string[] = [
   'plugins-registry-sign',
   'plugins-registry-keygen',
   'plugins-registry-keys-sign',
-  'plugins-registry-stamp'
+  'plugins-registry-stamp',
+  'plugins-registry-snapshot'
 ]
 import {
   DEFAULT_WAIT_TIMEOUT_MS
