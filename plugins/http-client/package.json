@@ -1,0 +1,23 @@
+{
+  "name": "@astera-app/http-client",
+  "version": "0.1.0",
+  "private": true,
+  "displayName": "HTTP API Client",
+  "description": "Compose and send HTTP requests from Astera through its network broker, with environments, history and collections kept per project and credentials masked.",
+  "license": "Apache-2.0",
+  "files": [
+    "ui",
+    "CHANGELOG.md"
+  ],
+  "astera": {
+    "apiVersion": "2",
+    "ui": "ui/index.html",
+    "minAsteraVersion": "1.5.7",
+    "permissions": ["commands.register", "files.read", "files.write", "network.request", "panels.register", "workspace.read"],
+    "contributes": {
+      "panels": [{ "id": "client", "title": "HTTP" }],
+      "commands": [{ "id": "open", "title": "Open HTTP client", "panel": "client" }],
+      "sidebar": [{ "id": "side", "title": "HTTP", "panel": "client" }]
+    }
+  }
+}

@@ -68,8 +68,8 @@ jobs:
 
       - run: npm run build
 
-      # The official plugins (plugins/README.md): each installs its own dependencies with no install scripts, builds, and
-      # is validated and packed by this build's CLI, as an outside author's plugin would be.
+      # The official plugins (plugins/README.md): each installs its own dependencies with no install scripts, builds when
+      # it has a build script, and is validated and packed by this build's CLI, as an outside author's plugin would be.
       - name: Official plugins
         shell: bash
         env:
@@ -77,7 +77,7 @@ jobs:
         run: |
           electron="$(node -p "require('electron')")"
           for dir in plugins/*/; do
-            (cd "$dir" && npm ci --ignore-scripts && npm run build)
+            (cd "$dir" && npm ci --ignore-scripts && npm run --if-present build)
             "$electron" out/main/cli.js plugins validate --path "$dir"
             "$electron" out/main/cli.js plugins pack --path "$dir" --out "$RUNNER_TEMP/plugins/$(basename "$dir").tgz"
           done
