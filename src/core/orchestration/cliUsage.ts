@@ -457,7 +457,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-registry-snapshot': {
     summary: 'write a verified snapshot of the official catalog for astera.run',
     detail:
-      "Starts no Host. Verifies the official catalog with the trust root built into this Astera, as the Host does (or --index with --key, as a catalog of one's own), refuses an expired index, checks every screenshot against its sha256, and replaces the screenshots folder beside --out. Nothing is written when anything fails.",
+      "Starts no Host. Verifies the official catalog with the trust root built into this Astera, as the Host does (or --index with --key, as a catalog of one's own), refuses an expired index, checks every screenshot against its sha256, and replaces the screenshots folder it wrote beside --out (refusing one it did not). A failure leaves the previous snapshot and screenshots as they were.",
     flags: [
       { name: 'out', value: '<snapshot.json>', about: 'where to write the snapshot; its screenshots go in the screenshots folder beside it', required: true },
       { name: 'index', value: '<url or path>', about: 'another index to snapshot instead of the official catalog (with --key)' },

@@ -242,6 +242,94 @@ describe('plugins registry-snapshot', () => {
     expect(asked.every((u) => u.startsWith('https://o.invalid/'))).toBe(true)
   })
 
+  // Final review C1: a screenshots folder beside --out was deleted whoever owned it
+  it('never removes a screenshots folder it did not write', async () => {
+    await publishLocal()
+    await write('site/content/plugins/screenshots/mine.png', 'my own file')
+    const r = await run(local)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.message).toContain('was not written by astera plugins registry-snapshot')
+    expect(await fs.readFile(path.join(dir, 'site/content/plugins/screenshots/mine.png'), 'utf8')).toBe('my own file')
+    await expect(fs.stat(path.join(dir, 'site/content/plugins/snapshot.json'))).rejects.toThrow()
+    // Its own folder is marked, so the next run replaces it
+    await fs.rm(path.join(dir, 'site/content/plugins/screenshots'), { recursive: true })
+    expect((await run(local)).ok).toBe(true)
+    await expect(fs.stat(path.join(dir, 'site/content/plugins/screenshots/.astera-snapshot'))).resolves.toBeTruthy()
+    expect((await run(local)).ok).toBe(true)
+  })
+
+  // Final review m8 and m9: the other refusals a screenshot can meet, each naming what failed
+  it('a screenshot over 1 MiB, redirected elsewhere, or not the bytes named fails, saying which and leaving the previous snapshot', async () => {
+    await publishLocal()
+    expect((await run(local)).ok).toBe(true)
+    const before = await fs.readFile(path.join(dir, 'site/content/plugins/snapshot.json'))
+    const big = Buffer.concat([PNG, Buffer.alloc(1024 * 1024)])
+    await publishLocal({ plugins: [{ ...(index().plugins as Record<string, unknown>[])[0], screenshots: [{ path: 'shots/a.png', sha256: sha(big), alt: 'Big' }] }] })
+    await write('registry/shots/a.png', big)
+    const tooBig = await run(local)
+    if (!tooBig.ok) expect(tooBig.error.message).toBe('astera-hello-panel: screenshot shots/a.png is larger than 1 MiB')
+    expect(tooBig.ok).toBe(false)
+    await publishLocal()
+    await write('registry/shots/b.png', Buffer.concat([PNG, Buffer.from('x')]))
+    const wrong = await run(local)
+    if (!wrong.ok) expect(wrong.error.message).toBe(`astera-hello-panel: screenshot shots/b.png has sha256 ${sha(Buffer.concat([PNG, Buffer.from('x')]))}, not ${sha(PNG)} as the index names`)
+    expect(await fs.readFile(path.join(dir, 'site/content/plugins/snapshot.json'))).toEqual(before)
+  })
+
+  it('a screenshot redirected away from the catalog is refused', async () => {
+    const root = generateCatalogKey()
+    const official = { url: 'https://o.invalid/index.json', rootEpoch: 1, rootKeys: [{ id: 'root-a', publicKey: root.publicKey }] }
+    const indexText = JSON.stringify(index())
+    const keysText = JSON.stringify({ schemaVersion: 1, version: 1, expires: '2027-12-01T00:00:00Z', minIndexSequence: 1, catalogKeys: [{ id: 'main', publicKey: key.publicKey }] })
+    const files: Record<string, Buffer | string> = {
+      'https://o.invalid/index.json': indexText,
+      'https://o.invalid/index.json.sig': signIndex(Buffer.from(indexText), 'main', key.privateKeyPem),
+      'https://o.invalid/keys.json': keysText,
+      'https://o.invalid/keys.json.sig': signIndex(Buffer.from(keysText), 'root-a', root.privateKeyPem),
+      'https://o.invalid/shots/a.png': PNG
+    }
+    const asked: string[] = []
+    const fetchFake = (async (url: string) => {
+      asked.push(url)
+      if (url === 'https://o.invalid/shots/b.png') return new Response(null, { status: 302, headers: { location: 'https://evil.invalid/b.png' } })
+      const body = files[url]
+      return body === undefined ? new Response('no', { status: 404 }) : new Response(new Uint8Array(Buffer.from(body)), { status: 200 })
+    }) as unknown as typeof fetch
+    const r = await run({ out: 'snap/snapshot.json' }, { official, fetch: fetchFake })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.message).toContain('shots/b.png')
+    expect(asked).not.toContain('https://evil.invalid/b.png')
+    await expect(fs.stat(path.join(dir, 'snap/snapshot.json'))).rejects.toThrow()
+  })
+
+  // Final review m10 and m11: a screenshot's type is its bytes'; a plugin no page offers keeps no screenshot
+  it('keeps a screenshot under the type its bytes are, and none for a plugin with every version revoked', async () => {
+    const webp = Buffer.alloc(30)
+    webp.write('RIFF', 0, 'latin1')
+    webp.writeUInt32LE(22, 4)
+    webp.write('WEBP', 8, 'latin1')
+    webp.write('VP8X', 12, 'latin1')
+    webp.writeUIntLE(9, 24, 3)
+    webp.writeUIntLE(9, 27, 3)
+    await publishLocal({ plugins: [{ ...(index().plugins as Record<string, unknown>[])[0], screenshots: [{ path: 'shots/a.png', sha256: sha(webp), alt: 'A WebP' }] }] })
+    await write('registry/shots/a.png', webp)
+    expect((await run(local)).ok).toBe(true)
+    expect((await read()).plugins[0].screenshots[0]).toMatchObject({ file: 'screenshots/astera-hello-panel/1.webp', width: 10, height: 10 })
+    await publishLocal({ revoked: [{ id: 'astera-hello-panel', version: '*', reason: 'malware' }] })
+    await fs.rm(path.join(dir, 'registry/shots'), { recursive: true })
+    const r = await run(local)
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    expect(r.body).toMatchObject({ plugins: 1, screenshots: 0 })
+    expect((await read()).plugins[0].screenshots).toEqual([])
+  })
+
+  // Final review m12: the official catalog given as --index pointed at catalog-configure
+  it('--index naming the official catalog says to leave it out', async () => {
+    const r = await run({ out: 'snapshot.json', index: 'https://parsingk.github.io/astera-plugins/index.json', key: `main=${key.publicKey}` })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toEqual({ code: 'INVALID_ARGUMENTS', message: '--index names the official catalog: leave --index and --key out to snapshot it with the trust root built into Astera' })
+  })
+
   it('asks for --out, and for --index and --key together', async () => {
     const code = (r: Awaited<ReturnType<typeof run>>): string => (r.ok ? 'ok' : r.error.code)
     expect(code(await run({}))).toBe('INVALID_ARGUMENTS')

@@ -745,7 +745,8 @@ version again by itself. A version that names platforms is never offered or inst
 `plugins registry-snapshot --out <snapshot.json>` is a maintainer's command for astera.run: it verifies the official
 catalog with the trust root built into this Astera, as the Host does, refuses an expired index, checks every screenshot
 against its sha256 and writes a snapshot the site's build renders, with the screenshots in the `screenshots` folder
-beside it (replaced each time). Nothing is written when anything fails. `--index <url or path> --key <id=publicKey>`
+beside it, which it replaces each time (a `screenshots` folder it did not write is refused, never replaced). A failure
+leaves the previous snapshot and screenshots as they were. `--index <url or path> --key <id=publicKey>`
 snapshots another index instead, checked with that key. [The registry guide](plugin-registry.md#the-snapshot-for-asterarun)
 says when to run it.
 

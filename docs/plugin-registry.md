@@ -275,14 +275,16 @@ workflows, the submission templates and the security policy. It is not operated.
 
 The plugin pages on astera.run are built from a snapshot of the official catalog, never from the signed index itself.
 `astera plugins registry-snapshot --out content/plugins/snapshot.json`, run in a clone of astera-web with an Astera that
-has the command, verifies the catalog with the trust root built into Astera exactly as the Host does (the key list with
-the root keys, the index with a key the list names, the official rules), refuses an index past its `expires`, downloads
+has the command, verifies the catalog with the trust root built into Astera as the Host does on a first read (the key
+list with the root keys, the index with a key the list names, the official rules; no floor is kept between runs), refuses an index past its `expires`, downloads
 each screenshot beside the index and checks its sha256, and writes the snapshot: where the index came from, its
 `sequence`, `generatedAt`, `expires` and sha256, every entry this Astera can read with every version (a revoked one
 marked with why) and the newest version not revoked, and the app's English and Korean words for trust levels,
 permissions and categories. The screenshots go in the `screenshots` folder beside the snapshot, which the command
-replaces; when anything fails, the previous snapshot and screenshots stay as they were.
+marks and replaces each time (it refuses a `screenshots` folder it did not write); when anything fails, the previous
+snapshot and screenshots stay as they were.
 
 Run it after every signing run (at least every 90 days, before the index expires) and right after a revocation is
-signed, then build, check and publish the site as astera-web's README says. A site built from a snapshot past its
+signed, then build, check and publish the site as [astera-web's README](https://github.com/parsingk/astera-web#plugin-pages)
+says. A site built from a snapshot past its
 `expires` leaves the plugin pages out, and a published page read after it hides its install steps.

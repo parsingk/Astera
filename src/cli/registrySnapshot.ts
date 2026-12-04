@@ -172,6 +172,8 @@ type Outcome = { ok: true; body: Record<string, unknown> } | { ok: false; error:
 const invalid = (message: string): Outcome => ({ ok: false, error: { code: 'INVALID_ARGUMENTS', message } })
 const failed = (message: string): Outcome => ({ ok: false, error: { code: 'FAILED', message } })
 const sha256Of = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
+/** The file in a screenshots folder that says this command wrote it, and may replace it. */
+const SNAPSHOT_MARKER = '.astera-snapshot'
 
 /** `astera plugins registry-snapshot --out <snapshot.json> [--index <url or path> --key <id=publicKey>]`, with no Host.
  *  The index is verified by the Host's own catalog store, rooted in a throwaway folder: the official catalog with the
@@ -193,10 +195,17 @@ export async function snapshotCommand(c: {
   if ((given !== undefined) !== (c.keys !== undefined)) return invalid('--index and --key go together: the given index is checked with the given key')
   const indexUrl = typeof given === 'string' ? (isHttpsUrl(given) ? given : path.resolve(c.cwd, given)) : c.official.url
   if (typeof given === 'string') {
+    // The official catalog is read with the trust root, never as a catalog of one's own (final review m12)
+    if (indexUrl === c.official.url) return invalid('--index names the official catalog: leave --index and --key out to snapshot it with the trust root built into Astera')
     const problem = catalogSourceProblem({ url: indexUrl, keys: c.keys })
     if (problem !== null) return invalid(problem)
   }
   const target = path.resolve(c.cwd, out)
+  // Only a screenshots folder this command wrote is ever replaced (final review C1): its marker says so
+  const shotsDir = path.join(path.dirname(target), 'screenshots')
+  const shotsThere = await fs.stat(shotsDir).then(() => true, () => false)
+  if (shotsThere && !(await fs.stat(path.join(shotsDir, SNAPSHOT_MARKER)).then(() => true, () => false)))
+    return invalid(`${shotsDir} was not written by astera plugins registry-snapshot: move it, or choose another --out folder`)
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-snapshot-'))
   let staging: string | null = null
   try {
@@ -219,6 +228,10 @@ export async function snapshotCommand(c: {
     let count = 0
     for (const e of view.catalog.plugins) {
       const shots: SnapshotPlugin['screenshots'] = []
+      screenshots[e.id] = shots
+      // A plugin whose every version is revoked gets no page, so none of its screenshots is kept (final review m11)
+      const catalog = view.catalog
+      if (!e.versions.some((v) => isRevoked(catalog, e.id, v.version) === null)) continue
       for (const [i, s] of (e.screenshots ?? []).entries()) {
         const what = `${e.id}: screenshot ${s.path}`
         let bytes: Buffer
@@ -230,26 +243,38 @@ export async function snapshotCommand(c: {
           if (size > CATALOG_SCREENSHOT_MAX_BYTES) return failed(`${what} is larger than 1 MiB`)
           bytes = await fs.readFile(file)
         }
-        if (sha256Of(bytes) !== s.sha256) return failed(`${what} does not have the sha256 the index names`)
+        const got = sha256Of(bytes)
+        if (got !== s.sha256) return failed(`${what} has sha256 ${got}, not ${s.sha256} as the index names`)
         const size = imageSize(bytes)
         if (size === null) return failed(`${what}: its width and height cannot be read`)
-        const file = `screenshots/${e.id}/${i + 1}.${/\.webp$/i.test(s.path) ? 'webp' : 'png'}`
+        // Served under the type its bytes are (final review m10): imageSize read a PNG or a WebP
+        const file = `screenshots/${e.id}/${i + 1}.${bytes[0] === 0x89 ? 'png' : 'webp'}`
         await fs.mkdir(path.dirname(path.join(staging, file)), { recursive: true })
         await fs.writeFile(path.join(staging, file), bytes)
         shots.push({ file, alt: s.alt, sha256: s.sha256, ...size })
         count++
       }
-      screenshots[e.id] = shots
     }
     const snapshot = buildSnapshot({ catalog: view.catalog, source: view.url, official: view.official, indexSha256: view.sha256, takenAt: now, screenshots })
     const text = `${JSON.stringify(snapshot, null, 2)}\n`
     await fs.writeFile(path.join(staging, 'snapshot.json'), text, 'utf8')
-    // In place: the screenshots folder, then the snapshot last
-    const shotsDir = path.join(path.dirname(target), 'screenshots')
-    await fs.rm(shotsDir, { recursive: true, force: true })
     await fs.mkdir(path.join(staging, 'screenshots'), { recursive: true })
-    await fs.rename(path.join(staging, 'screenshots'), shotsDir)
-    await fs.rename(path.join(staging, 'snapshot.json'), target)
+    await fs.writeFile(path.join(staging, 'screenshots', SNAPSHOT_MARKER), 'Written by astera plugins registry-snapshot, which replaces this folder.\n', 'utf8')
+    // In place: the old screenshots set aside, the new ones moved in, the snapshot last; a step that fails puts the old
+    // ones back, so the snapshot beside them never names files that are gone (final review m4)
+    const aside = `${shotsDir}.old-${randomBytes(4).toString('hex')}`
+    if (shotsThere) await fs.rename(shotsDir, aside)
+    try {
+      await fs.rename(path.join(staging, 'screenshots'), shotsDir)
+      await fs.rename(path.join(staging, 'snapshot.json'), target)
+    } catch (e) {
+      if (shotsThere) {
+        await fs.rm(shotsDir, { recursive: true, force: true }).catch(() => {})
+        await fs.rename(aside, shotsDir).catch(() => {})
+      }
+      throw e
+    }
+    if (shotsThere) await fs.rm(aside, { recursive: true, force: true }).catch(() => {})
     return { ok: true, body: { out: target, official: snapshot.official, sequence: snapshot.sequence, plugins: snapshot.plugins.length, screenshots: count, expires: snapshot.expires } }
   } catch (e) {
     return failed(`plugins registry-snapshot could not finish: ${e instanceof Error ? e.message : String(e)}`)
