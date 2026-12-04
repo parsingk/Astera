@@ -1,0 +1,101 @@
+// The Mermaid editor's build (PE-F design): Mermaid is a devDependency, and its prebuilt dist/mermaid.min.js is copied
+// into the panel's ui/vendor/, the folder the package carries. Only the version package.json pins is copied, so the
+// file a release ships is the one its lockfile names. The notices of every package that file carries go beside it:
+// Mermaid's MIT license and the licenses of the code it bundles, which the minified file no longer states.
+//
+//   npm ci --ignore-scripts && npm run build
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const EXACT = /^\d+\.\d+\.\d+$/
+const LICENSE_FILE = /^licen[cs]e(?:\..*)?$/i
+
+const readJson = async (file) => JSON.parse(await fs.readFile(file, 'utf8'))
+const exists = (file) => fs.stat(file).then(() => true, () => false)
+const namesOf = (deps) => (deps !== null && typeof deps === 'object' ? Object.keys(deps) : [])
+const licenseOf = (pkg) =>
+  typeof pkg.license === 'string' ? pkg.license : typeof pkg.license?.type === 'string' ? pkg.license.type : 'not stated'
+
+/** Where `dep` is for a package in `from`: its own node_modules first, then each one above it up to `nodeModules`, as
+ *  Node finds it. Null when it is not installed (an optional dependency of another platform). */
+async function resolve(from, dep, nodeModules) {
+  const top = path.dirname(path.resolve(nodeModules))
+  for (let at = path.resolve(from); ; at = path.dirname(at)) {
+    const candidate = path.join(at, 'node_modules', ...dep.split('/'))
+    if (await exists(path.join(candidate, 'package.json'))) return candidate
+    if (at === top || path.dirname(at) === at) return null
+  }
+}
+
+/** One package's section: its name and version, its license field, and its license file's text. */
+async function section(dir, pkg) {
+  const files = (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && LICENSE_FILE.test(e.name)).map((e) => e.name)
+  files.sort()
+  const text = files.length > 0 ? (await fs.readFile(path.join(dir, files[0]), 'utf8')).trim() : 'The package has no license file.'
+  return `${pkg.name} ${pkg.version}\nLicense: ${licenseOf(pkg)}\n\n${text}\n`
+}
+
+/** The notices of `root` and its production dependencies (not @types/*, which carry no code), each name and version
+ *  once: `packages` names them, `root` first and then by name, and `text` holds their sections in that order. */
+export async function noticesOf(nodeModules, root) {
+  const found = new Map()
+  const queue = [path.join(nodeModules, ...root.split('/'))]
+  const visited = new Set()
+  while (queue.length > 0) {
+    const dir = queue.shift()
+    if (visited.has(dir)) continue
+    visited.add(dir)
+    const pkg = await readJson(path.join(dir, 'package.json'))
+    const id = `${pkg.name} ${pkg.version}`
+    if (!found.has(id)) found.set(id, { name: pkg.name, root: found.size === 0, text: await section(dir, pkg) })
+    for (const dep of [...namesOf(pkg.dependencies), ...namesOf(pkg.optionalDependencies)]) {
+      if (dep.startsWith('@types/')) continue
+      const at = await resolve(dir, dep, nodeModules)
+      if (at !== null) queue.push(at)
+    }
+  }
+  const ids = [...found.keys()].sort((a, b) => {
+    const x = found.get(a)
+    const y = found.get(b)
+    if (x.root !== y.root) return x.root ? -1 : 1
+    return x.name === y.name ? a.localeCompare(b) : x.name < y.name ? -1 : 1
+  })
+  const head =
+    `Mermaid's prebuilt file (dist/mermaid.min.js) carries code from the packages below. The versions are the ones npm\n` +
+    `installed for this build from the ranges Mermaid declares; the licenses are each package's own.\n`
+  const rule = `\n${'='.repeat(78)}\n\n`
+  return { text: head + rule + ids.map((id) => found.get(id).text).join(rule), packages: ids }
+}
+
+/** Copies the pinned Mermaid's prebuilt file and writes the notices into `pluginDir`/ui/vendor. Refuses, writing
+ *  nothing, when package.json does not pin an exact version or node_modules holds another one. */
+export async function build(pluginDir) {
+  const pkg = await readJson(path.join(pluginDir, 'package.json'))
+  const pin = pkg.devDependencies?.mermaid
+  if (typeof pin !== 'string') throw new Error('package.json names no Mermaid in devDependencies')
+  if (!EXACT.test(pin)) throw new Error(`package.json pins Mermaid as a range (${pin}): pin the exact version`)
+  const nodeModules = path.join(pluginDir, 'node_modules')
+  const installed = await readJson(path.join(nodeModules, 'mermaid', 'package.json')).catch(() => null)
+  if (installed === null) throw new Error('node_modules/mermaid is not installed: run npm ci')
+  if (installed.version !== pin) throw new Error(`node_modules/mermaid is ${installed.version}, package.json pins ${pin}: run npm ci`)
+  const notices = await noticesOf(nodeModules, 'mermaid')
+  // What an older build left goes first, so the folder holds this build's files only
+  const vendor = path.join(pluginDir, 'ui', 'vendor')
+  await fs.rm(vendor, { recursive: true, force: true })
+  await fs.mkdir(vendor, { recursive: true })
+  await fs.copyFile(path.join(nodeModules, 'mermaid', 'dist', 'mermaid.min.js'), path.join(vendor, 'mermaid.min.js'))
+  await fs.writeFile(path.join(vendor, 'THIRD_PARTY_NOTICES.txt'), notices.text)
+  return { mermaid: pin, packages: notices.packages }
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const pluginDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+  build(pluginDir).then(
+    (r) => console.log(`ui/vendor: Mermaid ${r.mermaid}, notices of ${r.packages.length} packages`),
+    (e) => {
+      console.error(e instanceof Error ? e.message : String(e))
+      process.exit(1)
+    }
+  )
+}

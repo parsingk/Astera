@@ -68,6 +68,20 @@ jobs:
 
       - run: npm run build
 
+      # The official plugins (plugins/README.md): each installs its own dependencies with no install scripts, builds, and
+      # is validated and packed by this build's CLI, as an outside author's plugin would be.
+      - name: Official plugins
+        shell: bash
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          electron="$(node -p "require('electron')")"
+          for dir in plugins/*/; do
+            (cd "$dir" && npm ci --ignore-scripts && npm run build)
+            "$electron" out/main/cli.js plugins validate --path "$dir"
+            "$electron" out/main/cli.js plugins pack --path "$dir" --out "$RUNNER_TEMP/plugins/$(basename "$dir").tgz"
+          done
+
       # MCP over HTTP against a real Host (docs/mcp.md). The test spawns the built `astera mcp http`
       # (out/main/cli.js), so `npm test` above, which runs before the build, skips it. It runs here by name,
       # and the step reads vitest's JSON report and fails unless that one test passed: a skip is a red step.

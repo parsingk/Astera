@@ -35,6 +35,8 @@ export default defineConfig({
       'src/sandboxCheck/**/*.test.ts',
       'packages/*/src/**/*.test.ts',
       'examples/**/*.test.ts',
+      // The official plugins (plugins/README.md): their DOM-free modules, tested in Node as the app is
+      'plugins/*/test/**/*.test.ts',
       'scripts/**/*.test.mjs',
       'vitest.globalSetup.test.ts',
       'vitest.config.test.ts',
