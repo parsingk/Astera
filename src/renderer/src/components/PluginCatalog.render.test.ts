@@ -145,6 +145,24 @@ describe('PluginCatalogView, discover and details', () => {
     expect(unread).toContain(en('settings.plugins.catalog.notRead'))
     expect(unread).not.toContain(en('settings.plugins.catalog.officialEmpty'))
     expect(unread).not.toContain(en('settings.plugins.catalog.empty'))
+    // Final review minor 4: entries a newer Astera can read are not "no plugins yet"
+    const newer = render({ configured: true, official: true, url: 'u', sequence: 3, plugins: [], unavailable: [{ id: 'x', reason: 'r' }] }, { filter: RUNS })
+    expect(newer).not.toContain(en('settings.plugins.catalog.officialEmpty'))
+    expect(newer).toContain(en('settings.plugins.catalog.empty'))
+  })
+
+  // Final review I2: under "all", an entry with no version for this Astera says why
+  it('a card with no version for this Astera says why its newest cannot be used', () => {
+    const entry = (needs: string, extra: Record<string, unknown>) => ({
+      ...DUSK,
+      unusable: { '2.0.0': needs, '1.0.0': needs },
+      versions: [{ version: '1.0.0', asteraRange: '>=8.0.0' }, { version: '2.0.0', asteraRange: '>=9.0.0', ...extra }]
+    })
+    const astera = render({ configured: true, url: 'u', sequence: 1, plugins: [entry('astera', {})] })
+    expect(astera).toContain(en('settings.plugins.catalog.noVersion'))
+    expect(astera).toContain(en('settings.plugins.catalog.needsAstera', { range: '&gt;=9.0.0' }))
+    const platform = render({ configured: true, url: 'u', sequence: 1, plugins: [entry('platform', { platforms: [{ os: 'linux', arch: 'x64' }] })] })
+    expect(platform).toContain(en('settings.plugins.catalog.notThisPlatform'))
   })
 
   it('lists what needs a newer Astera under all, with no install', () => {
@@ -169,6 +187,7 @@ describe('PluginCatalogView, discover and details', () => {
       publisherName: 'Example Org',
       docsUrl: 'https://example.invalid/hello/docs',
       revokedVersions: { '0.0.9': 'leaks a token' },
+      unusable: { '0.3.0': 'platform' },
       latest: { version: '0.2.0', asteraRange: '>=1.5.0', apiVersion: '2', platforms: [{ os: 'win32', arch: 'x64' }, { os: 'darwin', arch: 'arm64' }], sha256: sha, permissions: [], releaseNotes: 'A sidebar view' },
       versions: [
         { version: '0.0.9', releaseNotes: 'Old' },
@@ -190,6 +209,7 @@ describe('PluginCatalogView, discover and details', () => {
     expect(html).toContain(en('settings.plugins.catalog.revokedVersion', { version: '0.0.9', reason: 'leaks a token' }))
     // A version for another platform says where it runs (PE-E part 1 real run)
     expect(html).toContain(`>0.3.0</strong><span class="plugin-inspector-dim"> (linux/x64)</span>`)
+    expect(html).toContain(en('settings.plugins.catalog.notThisPlatform'))
     const order = ['0.3.0', '0.2.0', '0.1.0', '0.0.9'].map((v) => html.indexOf(`>${v}<`))
     expect(order.every((i) => i > 0)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
@@ -210,6 +230,10 @@ describe('PluginCatalogView, discover and details', () => {
     expect(placing).not.toContain(cancel)
     // Another plugin's install shows nothing on this card
     expect(render(catalog, { progress: [{ id: 'other', stage: 'copying', startedAt: 1, cancellable: true }] })).not.toContain(cancel)
+    // Final review minor 2: a cancel taken says so, with no Cancel to press again
+    const cancelling = render(catalog, { busy: 'astera-hello-panel', progress: [{ id: 'astera-hello-panel', stage: 'copying', startedAt: 1, cancellable: false, cancelling: true }] })
+    expect(cancelling).toContain(en('settings.plugins.progress.cancelling'))
+    expect(cancelling).not.toContain(cancel)
   })
 })
 

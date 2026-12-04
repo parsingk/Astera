@@ -353,6 +353,23 @@ describe('createNpmRunner', () => {
     expect((before as Error).message).toBe('a: cancelled')
   })
 
+  // Final review minor 3: a cancel given while npm was being found was lost, and npm ran to its end
+  it('a cancel given while npm is being found starts nothing', async () => {
+    const f = fakeSpawn({ code: 0 })
+    const ctl = new AbortController()
+    const run = createNpmRunner({
+      env: {},
+      spawn: f.spawn,
+      platform: 'linux',
+      locate: async () => {
+        ctl.abort(new Error('a: cancelled'))
+        return '/usr/bin/npm'
+      }
+    })
+    expect(((await run(['install'], { cwd: '.', signal: ctl.signal }).catch((err: unknown) => err)) as Error).message).toBe('a: cancelled')
+    expect(f.calls).toEqual([])
+  })
+
   it('ends an npm that runs past its time, and says so', async () => {
     const run = createNpmRunner({ env: {}, spawn: fakeSpawn({ hang: true }).spawn, platform: 'linux', locate: async () => '/usr/bin/npm', kill: (c) => void c.kill() })
     const e = await run(['install'], { cwd: '.', timeoutMs: 50 }).catch((err: unknown) => err)

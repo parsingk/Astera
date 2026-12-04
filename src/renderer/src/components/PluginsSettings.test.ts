@@ -8,7 +8,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
 
-const { KeptDataList, PluginCard, PluginLogs, PluginSettingsForm, ProgressAnnouncer } = await import('./PluginsSettings')
+const { KeptDataList, NewInstalls, PluginCard, PluginLogs, PluginSettingsForm, ProgressAnnouncer } = await import('./PluginsSettings')
 
 const PLUGIN = {
   id: '@acme/astera-jira',
@@ -87,6 +87,21 @@ describe('PluginCard and updates', () => {
     expect(placing).toContain('Placing it, can no longer be cancelled')
     expect(buttons(placing)).not.toContain('Cancel')
     expect(buttons(row(undefined))).not.toContain('Cancel')
+  })
+
+  // Final review I3: a new install from npm, a folder or a package file (or one the CLI started) has no row yet, so it
+  // shows under the install buttons, with Cancel
+  it('a new install with no row yet shows its stage and Cancel under the install buttons', () => {
+    const progress = [
+      { id: 'astera-new', stage: 'installing-dependencies', startedAt: 1, cancellable: true },
+      { id: PLUGIN.id, stage: 'copying', startedAt: 1, cancellable: true }
+    ]
+    const html = renderToStaticMarkup(React.createElement(NewInstalls, { progress, installed: [PLUGIN], onCancel: noop }))
+    expect(html).toContain('astera-new: Installing dependencies')
+    expect(buttons(html)).toEqual(['Cancel'])
+    // The installed plugin's update shows on its row instead
+    expect(html).not.toContain(PLUGIN.id)
+    expect(renderToStaticMarkup(React.createElement(NewInstalls, { progress: [], installed: [PLUGIN], onCancel: noop }))).toBe('')
   })
 
   // PE-E part 1: a screen reader hears each stage once, not every byte, and a failed install at once

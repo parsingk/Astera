@@ -139,7 +139,10 @@ const isHttps = (v: unknown): v is string => {
     return false
   }
 }
+/** Text the parser keeps: a string of 1 to `max` characters with no control or direction character (PE-E: registry-validate
+ *  names the same rule). */
 const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() !== '' && v.length <= max && !UNSAFE_TEXT.test(v) ? v.trim() : null)
+export const catalogText = text
 
 function versionOf(v: unknown, at: string, problems: string[]): { read: CatalogVersion; unavailable: string | null } | null {
   if (!isObject(v)) {

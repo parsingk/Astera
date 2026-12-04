@@ -8,7 +8,7 @@ import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
 import { InstallProgress, PluginCatalog } from './PluginCatalog'
-import { autoUpdateConfirm, autoUpdateLines, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel, trustClass, trustLabel } from './pluginsText'
 import { approveInstall, installFromCatalog } from './installFlow'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
 import { createProgressPoller } from './pluginsProgress'
@@ -198,11 +198,8 @@ export function PluginsSettings(): React.JSX.Element {
           .catch(failed)
       )
       if (!r.ok) {
-        // PE-E part 1: a person cancelled it, which is no failure
-        if (r.cancelled === true) {
-          toast.info(t('settings.plugins.progress.cancelled', { name: str(seen.body.displayName) || id }))
-          return false
-        }
+        // PE-E part 1: a person cancelled it, which is no failure; the cancel's own answer said so
+        if (r.cancelled === true) return false
         toast.error(installFailureLine(r, t))
         setAlert(installFailureLine(r, t))
         if (npmNotice(r)) setNpmProblem(failureLine(r, t))
@@ -263,11 +260,18 @@ export function PluginsSettings(): React.JSX.Element {
     await change(id, () => window.api.plugins.autoUpdate(id, on))
   }
 
-  /** PE-E part 1: asks the Host to cancel an install. Only the install's own answer says it was cancelled: a refusal (it
-   *  is being placed, or nothing of it runs any more) is said here. */
+  /** PE-E part 1: asks the Host to cancel an install, and says what it answered: cancelled (the install then ends as
+   *  cancelled, whoever started it, so its own answer says nothing more), or why not, a late click's refusals as
+   *  information in the person's language (final review I4). */
   const cancel = async (id: string): Promise<void> => {
+    const name = str(plugins?.find((p) => str(p.id) === id)?.displayName) || id
     const r = await window.api.plugins.cancel(id).catch(failed)
-    if (!r.ok) toast.error(failureLine(r, t))
+    if (r.ok) toast.info(t('settings.plugins.progress.cancelled', { name }))
+    else {
+      const said = cancelRefusal(r, name, t)
+      if (said.info) toast.info(said.text)
+      else toast.error(said.text)
+    }
     void progressPoller.now()
   }
 
@@ -385,6 +389,8 @@ export function PluginsSettings(): React.JSX.Element {
       </div>
       <p className="settings-hint">{t('settings.plugins.npmHint')}</p>
       {npmProblem !== null && <p className="settings-hint is-warning">{npmProblem}</p>}
+      {/* Final review I3: a new install's stage and Cancel, which has no row yet */}
+      <NewInstalls progress={progress} installed={plugins} onCancel={(id) => void cancel(id)} />
       {listFailure !== null && <p className="settings-hint is-warning">{failureLine(listFailure, t, { read: true })}</p>}
       {plugins !== null && plugins.length === 0 && <p className="settings-hint">{t('settings.plugins.none')}</p>}
       {plugins?.map((p) => {
@@ -466,6 +472,21 @@ export function PluginsSettings(): React.JSX.Element {
       <h3 className="settings-subhead">{t('settings.plugins.catalog.title')}</h3>
       <PluginCatalog installed={plugins} onChanged={reload} progress={progress} onCancel={(id) => void cancel(id)} during={during} onFailed={setAlert} />
       <ProgressAnnouncer progress={progress} alert={alert} />
+    </div>
+  )
+}
+
+/** Installs of plugins with no row yet (final review I3): a new install from a folder, npm or a package file, or one the
+ *  CLI started, with its stage and Cancel under the install buttons. An installed plugin's update shows on its row. */
+export function NewInstalls({ progress, installed, onCancel }: { progress: Record<string, unknown>[]; installed: Plugin[] | null; onCancel: (id: string) => void }): React.JSX.Element | null {
+  const rows = new Set((installed ?? []).map((p) => str(p.id)))
+  const fresh = progress.filter((r) => !rows.has(str(r.id)))
+  if (fresh.length === 0) return null
+  return (
+    <div className="plugin-new-installs">
+      {fresh.map((r) => (
+        <InstallProgress key={str(r.id)} record={r} named onCancel={() => onCancel(str(r.id))} />
+      ))}
     </div>
   )
 }

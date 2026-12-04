@@ -510,6 +510,12 @@ describe('refusalDetailsOf — 요청을 이름 댄 거절만 그 id 를 싣는�
     })
   })
 
+  // PE-E part 1 final review minor 9: an install a person cancelled is said as such, so no next step sends them to astera status
+  it('사람이 취소한 설치는 cancelled 를 올린다', () => {
+    expect(refusalDetailsOf({ error: 'a: cancelled', cancelled: true })).toEqual({ cancelled: true })
+    expect(refusalDetailsOf({ error: 'x', cancelled: 'yes' })).toBeUndefined()
+  })
+
   it('없거나 모양이 아니면 아무것도 올리지 않는다 — 없던 details 를 만들지 않는다', () => {
     expect(refusalDetailsOf({ error: 'unknown job: job_x' })).toBeUndefined()
     expect(refusalDetailsOf({ requestId: '' })).toBeUndefined()

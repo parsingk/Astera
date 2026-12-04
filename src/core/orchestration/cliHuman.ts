@@ -162,7 +162,7 @@ function progressLine(c: Record<string, unknown>): string {
           : c.stage === 'committing'
             ? `placing ${id}`
             : `${str(c.stage)} ${id}`
-  return c.cancellable === false ? `${line} (can no longer be cancelled)` : line
+  return c.cancelling === true ? `${line} (cancelling)` : c.cancellable === false ? `${line} (can no longer be cancelled)` : line
 }
 
 /** What a removal kept of a plugin (PE-D part 3): its settings, its panel data in bytes, its backups. */

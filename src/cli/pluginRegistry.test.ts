@@ -137,8 +137,12 @@ describe('plugins registry-validate, docs and screenshots', () => {
       [{ screenshots: [{ path: '../a.png', sha256: sha(PNG), alt: 'x' }] }, 'astera-hello-panel: screenshot ../a.png must be a .png or .webp file beside the index'],
       [{ screenshots: [{ path: 'shots/c.png', sha256: sha(PNG), alt: 'x' }] }, 'astera-hello-panel: screenshot shots/c.png is missing'],
       [{ screenshots: [{ path: 'shots/a.png', sha256: 'f'.repeat(64), alt: 'x' }] }, 'astera-hello-panel: screenshot shots/a.png does not have the sha256 the index names'],
-      [{ screenshots: [{ path: 'shots/a.png', sha256: sha(PNG), alt: '' }] }, 'astera-hello-panel: screenshot shots/a.png needs alt text of 1 to 200 characters'],
-      [{ screenshots: [{ path: 'shots/a.png', sha256: sha(PNG), alt: 'x'.repeat(201) }] }, 'astera-hello-panel: screenshot shots/a.png needs alt text of 1 to 200 characters']
+      [{ screenshots: [{ path: 'shots/a.png', sha256: sha(PNG), alt: '' }] }, 'astera-hello-panel: screenshot shots/a.png needs alt text of 1 to 200 characters, with no line break or control character'],
+      [{ screenshots: [{ path: 'shots/a.png', sha256: sha(PNG), alt: 'x'.repeat(201) }] }, 'astera-hello-panel: screenshot shots/a.png needs alt text of 1 to 200 characters, with no line break or control character'],
+      // Final review minor 5: what Astera would drop, validate names (a line break or a direction mark in alt, an empty list)
+      [{ screenshots: [{ path: 'shots/a.png', sha256: sha(PNG), alt: 'two\nlines' }] }, 'astera-hello-panel: screenshot shots/a.png needs alt text of 1 to 200 characters, with no line break or control character'],
+      [{ screenshots: [{ path: 'shots/a.png', sha256: sha(PNG), alt: 'a‮b' }] }, 'astera-hello-panel: screenshot shots/a.png needs alt text of 1 to 200 characters, with no line break or control character'],
+      [{ screenshots: [] }, 'astera-hello-panel: screenshots is empty; leave it out instead']
     ]
     for (const [over, want] of cases) {
       await registryWith(over)

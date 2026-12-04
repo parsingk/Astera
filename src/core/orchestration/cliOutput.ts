@@ -53,6 +53,8 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     const id = (body as Record<string, unknown>)[key]
     if (typeof id === 'string' && id !== '') out[key] = id
   }
+  // PE-E part 1: an install a person cancelled, which has no next step to take
+  if ((body as Record<string, unknown>).cancelled === true) out.cancelled = true
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -372,8 +374,9 @@ const STEPS: Record<
     typeof details.requestId === 'string'
       ? // A Runtime's receipt is asked of that Runtime (remote runtime design §3.9).
         [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} requests show --id <requestId>` : 'astera requests show --id <requestId>']
-      : typeof details.repair === 'string'
-        ? []
+      : typeof details.repair === 'string' || details.cancelled === true
+        ? // (or a person cancelled the install themselves, PE-E part 1: nothing to look at or run)
+          []
         : // A Host that is leaving refused a start (Host S2, ruling a): the same command again once a
           // Host is up. Its line when the envelope carries one; `host status` says when there is one.
           //

@@ -174,6 +174,8 @@ export function createNpmRunner(d: {
       if (where === null) throw new NpmMissing()
       cmd = npmCommand(args, platform, env, { path: where })
     }
+    // A cancel given while npm was being found (or Astera's own fetched) starts nothing (final review minor 3)
+    if (o.signal?.aborted) throw o.signal.reason
     return new Promise((resolve, reject) => {
       let child: ChildProcess
       try {

@@ -12,8 +12,10 @@ export interface ProgressRecord {
   bytes?: number
   total?: number
   startedAt: number
-  /** False once it is placing the copy: from then on it finishes or fails whole. */
+  /** False once it is placing the copy (from then on it finishes or fails whole), or once a cancel was taken. */
   cancellable: boolean
+  /** A person's cancel was taken and the work is unwinding (final review minor 2). */
+  cancelling?: true
 }
 
 /** A change a person cancelled; its message names the plugin. */
@@ -33,16 +35,16 @@ export interface ProgressTracker {
 }
 
 export function createProgress(o: { now: () => number }): {
-  begin(id: string, operationId?: string): ProgressTracker
+  begin(id: string, stage: ProgressStage, operationId?: string): ProgressTracker
   list(): ProgressRecord[]
-  cancel(id: string): 'cancelled' | 'committing' | 'none'
+  cancel(id: string): 'cancelled' | 'cancelling' | 'committing' | 'none'
 } {
   const live = new Map<object, { record: ProgressRecord; abort: AbortController }>()
   return {
-    begin(id, operationId) {
+    begin(id, stage, operationId) {
       const token = {}
       const abort = new AbortController()
-      const record: ProgressRecord = { id, ...(operationId !== undefined ? { operationId } : {}), stage: 'downloading', startedAt: o.now(), cancellable: true }
+      const record: ProgressRecord = { id, ...(operationId !== undefined ? { operationId } : {}), stage, startedAt: o.now(), cancellable: true }
       live.set(token, { record, abort })
       return {
         signal: abort.signal,
@@ -67,10 +69,37 @@ export function createProgress(o: { now: () => number }): {
     cancel(id) {
       const mine = [...live.values()].filter((l) => l.record.id === id)
       if (mine.length === 0) return 'none'
+      // A change of this plugin being placed wins: nothing of it is cancelled, and the person is told it is being placed
+      // (final review minor 6)
+      if (mine.some((l) => l.record.stage === 'committing')) return 'committing'
       const cancellable = mine.filter((l) => l.record.cancellable)
-      if (cancellable.length === 0) return 'committing'
-      for (const l of cancellable) l.abort.abort(new OperationCancelled(id))
+      if (cancellable.length === 0) return 'cancelling'
+      for (const l of cancellable) {
+        l.record.cancellable = false
+        l.record.cancelling = true
+        l.abort.abort(new OperationCancelled(id))
+      }
       return 'cancelled'
     }
+  }
+}
+
+/** Runs `work` under a record of `id` that starts at `stage`, and ends the record however it ends. A cancel taken while it
+ *  could still be cancelled ends it cancelled even when the work had no check left (a download's file still being
+ *  written, final review I1): a change that began placing its copy cannot be cancelled, so its result stands. */
+export async function track<T>(
+  progress: Pick<ReturnType<typeof createProgress>, 'begin'>,
+  id: string,
+  stage: ProgressStage,
+  operationId: string | undefined,
+  work: (t: ProgressTracker) => Promise<T>
+): Promise<T> {
+  const t = progress.begin(id, stage, operationId)
+  try {
+    const out = await work(t)
+    if (t.signal.aborted) throw t.signal.reason
+    return out
+  } finally {
+    t.end()
   }
 }

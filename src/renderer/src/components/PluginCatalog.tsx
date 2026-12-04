@@ -8,7 +8,7 @@ import { CATALOG_CATEGORIES, compareVersions } from '../../../core/plugins/catal
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { Select } from './Select'
-import { changelogOf, failureLine, permissionLabel, progressLine, trustClass, trustLabel } from './pluginsText'
+import { changelogOf, failureLine, permissionLabel, progressLine, trustClass, trustLabel, unusableLine } from './pluginsText'
 import { installFromCatalog } from './installFlow'
 
 type Row = Record<string, unknown>
@@ -185,7 +185,7 @@ export function PluginCatalogView({
       {/* PE-E part 1: an official catalog with nothing in it yet says so, not that nothing matched; an index never read
           is not known to be empty, and the head says it was not read */}
       {shown.length === 0 && (typeof catalog.sequence === 'number' || plugins.length > 0) && (
-        <p className="settings-hint">{official && plugins.length === 0 ? t('settings.plugins.catalog.officialEmpty') : t('settings.plugins.catalog.empty')}</p>
+        <p className="settings-hint">{official && plugins.length === 0 && unavailable === 0 ? t('settings.plugins.catalog.officialEmpty') : t('settings.plugins.catalog.empty')}</p>
       )}
       {shown.map((p) => {
         const id = str(p.id)
@@ -197,6 +197,8 @@ export function PluginCatalogView({
         const fresh = strings(p.newPermissions)
         const doing = progress.find((r) => str(r.id) === id)
         const publisherName = str(p.publisherName)
+        const newestUsable = changelogOf(p).find((v) => v.revoked === undefined)
+        const whyNot = newestUsable ? unusableLine(newestUsable, t) : null
         return (
           <div key={id} className="plugin-catalog-card">
             <div className="plugin-catalog-title">
@@ -208,6 +210,8 @@ export function PluginCatalogView({
             {str(p.description) !== '' && <p className="plugin-catalog-desc">{str(p.description)}</p>}
             <div className="plugin-catalog-facts">
               <span>{latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')}</span>
+              {/* Final review I2: and why, from its newest version not revoked */}
+              {!latest && whyNot !== null && <span className="is-warning">{whyNot}</span>}
               {installed && <span>{t('settings.plugins.catalog.installedVersion', { version: str(installed.version) })}</span>}
               <span>{t('settings.plugins.catalog.publisher', { publisher: publisherName !== '' ? `${publisherName} (${str(p.publisher)})` : str(p.publisher) })}</span>
               {str(p.license) !== '' && <span>{t('settings.plugins.catalog.license', { license: str(p.license) })}</span>}
@@ -261,11 +265,12 @@ export function PluginCatalogView({
 
 /** An install in flight (PE-E part 1): its stage in words, and Cancel until the plugin is being placed. Cancel never
  *  waits on the install's busy state: stopping it is what it is for. */
-export function InstallProgress({ record, onCancel }: { record: Row; onCancel: () => void }): React.JSX.Element {
+export function InstallProgress({ record, onCancel, named = false }: { record: Row; onCancel: () => void; named?: boolean }): React.JSX.Element {
   const { t } = useI18n()
   return (
     <div className="settings-row plugin-progress">
-      <span>{progressLine(record, t)}</span>
+      {/* Named where no card or row says whose install it is (final review I3) */}
+      <span>{named ? `${str(record.id)}: ${progressLine(record, t)}` : progressLine(record, t)}</span>
       {record.cancellable === true && (
         <button className="ghost" onClick={onCancel}>
           {t('settings.plugins.progress.cancel')}
@@ -281,8 +286,7 @@ export function InstallProgress({ record, onCancel }: { record: Row; onCancel: (
 function CatalogDetails({ entry, sequence, verifiedAt }: { entry: Row; sequence: number | null; verifiedAt: string | null }): React.JSX.Element {
   const { t } = useI18n()
   const latest = isRow(entry.latest) ? entry.latest : null
-  const revoked = Object.fromEntries(Object.entries(isRow(entry.revokedVersions) ? entry.revokedVersions : {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
-  const changelog = changelogOf(entry, revoked)
+  const changelog = changelogOf(entry)
   const platforms = latest && Array.isArray(latest.platforms) ? latest.platforms.filter(isRow).map((x) => `${str(x.os)}/${str(x.arch)}`) : []
   return (
     <details className="plugin-catalog-details">
@@ -304,6 +308,8 @@ function CatalogDetails({ entry, sequence, verifiedAt }: { entry: Row; sequence:
                 {v.platforms !== undefined && <span className="plugin-inspector-dim"> ({v.platforms})</span>}
                 {v.notes !== '' && <span> {v.notes}</span>}
                 {v.revoked !== undefined && <span className="is-warning"> {t('settings.plugins.catalog.revokedVersion', { version: v.version, reason: v.revoked })}</span>}
+                {/* Final review I2: why this Astera cannot use it */}
+                {unusableLine(v, t) !== null && <span className="plugin-inspector-dim"> {unusableLine(v, t)}</span>}
               </li>
             ))}
           </ul>

@@ -737,7 +737,9 @@ back, `auto-update skips <version>: you cancelled it`, and `auto-updated from <v
 `plugins progress` lists what is being installed: each install and catalog download with its stage (`downloading`, with
 its bytes and, from the catalog, its size; `installing dependencies of`; `copying`; `placing`). `plugins cancel --id <id>`
 cancels it before it is placed: nothing is installed, the plugin stays as it was, and the install answers that it was
-cancelled (exit 6). Once it is placing the copy it can no longer be cancelled. A cancelled auto-update does not install that
+cancelled (exit 6, `details.cancelled`, no next step); `plugins progress` says `(cancelling)` until it has stopped. Once it
+is placing the copy it can no longer be cancelled, and a second cancel of one already cancelling is refused (both exit 6,
+with `details.reason` `committing` or `cancelling`). A cancelled auto-update does not install that
 version again by itself. A version that names platforms is never offered or installed on another platform.
 
 `plugins remove` keeps the plugin's settings, panel data and backups for an install from the same place, deletes its

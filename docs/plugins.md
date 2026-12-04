@@ -1083,7 +1083,7 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   official catalog, a catalog key its root-signed key list names; for your own, one of the keys you set. Astera keeps
   the last one it verified: an older index, or another index of the same number, is refused, and a network failure
   keeps the copy it had and says so. An index past its expiry is shown and installs nothing. An entry that needs a
-  newer Astera is listed as such and not offered.
+  newer Astera is counted, listed with why under All in Settings, and not offered.
 - `astera plugins catalog [--refresh]` lists each plugin with the newest version this Astera runs and the one
   installed. `astera plugins catalog-install --id <id> [--version <v>]` downloads that version (https, or a path beside
   a local index; at most the size the index names and never over 50 MiB), checks its sha256 and size, checks that the
@@ -1115,15 +1115,19 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
 - Settings, Plugins, Catalog finds a plugin by its name, id, publisher, description or tags, and narrows the list by
   category, source (Official or Community), trust level, and what it shows: Runs on this Astera, the default, lists
   what this Astera can install or has installed, and All adds each entry that needs a newer Astera or another platform,
-  with why and no install. An official catalog with no plugins yet says so. Each plugin's Details show the signed index
-  it was verified in and when, the package's sha256, the Astera versions and platforms its newest version runs on, the
-  Plugin API it speaks, its documentation, and a changelog of every version with a revoked one marked.
-- While a plugin installs, its card and its row say what the install is doing: downloading (how much of how much),
-  installing dependencies, copying, then placing it. Cancel stops it, as does `astera plugins cancel --id <id>`, and
-  `astera plugins progress` lists what is being installed. Once the plugin is being placed it can no longer be
-  cancelled; until then a cancel leaves the installed version as it was. A cancelled auto-update waits on that version
-  until a newer one is listed or auto-update is turned off and on again. An agent may read the progress, but only a
-  person can cancel.
+  with why and no install. An official catalog with no plugins yet says so, once its index was read. Each plugin's
+  Details show the signed index it was verified in and when, the package's sha256, the Astera versions and platforms its
+  newest version runs on, the Plugin API it speaks, its documentation, and a changelog of every version: the platforms
+  it names, a revoked one marked with why, and why this Astera cannot use one (it needs a newer Astera, or it is for
+  another platform). A card with no version this Astera runs says why its newest cannot be used.
+- While a plugin installs, its card and its row say what the install is doing: downloading (how much of how much,
+  when the size is known), installing dependencies, copying, then placing it. A new install from a folder, npm or a
+  package file, which has no row yet, shows under the install buttons, and so does one the CLI started. Cancel stops
+  it, as does `astera plugins cancel --id <id>`, and `astera plugins progress` lists what is being installed. Once the
+  plugin is being placed it can no longer be cancelled; until then a cancel leaves the installed version as it was, and
+  the install says it is cancelling until it has stopped. A cancelled auto-update waits on that version until a newer
+  one is listed, the plugin is updated by hand, or auto-update is turned off and on again. An agent may read the
+  progress, but only a person can cancel.
 - A download (the index, its signature, the key list, a package) follows a redirect only to the host it started from,
   or to `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `astera.run`, where
   GitHub serves release files and Astera has its site; never to `localhost` or a loopback or private address.

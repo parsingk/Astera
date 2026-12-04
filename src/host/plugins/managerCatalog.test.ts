@@ -1215,9 +1215,25 @@ describe('auto-update', () => {
     expect((await recordOf())?.autoUpdateCancelled).toBeUndefined()
   })
 
+  // Final review minor 7: the row kept saying 0.2.0 was skipped when 0.3.0 was about to install by itself
+  it('the row says a cancelled version only while it is the one auto-update would install', async () => {
+    await publishAs(1, [versionEntry('0.1.0', await packAs('0.1.0'))])
+    await installedAt('0.1.0')
+    await publishAs(2, [versionEntry('0.1.0', await packAs('0.1.0')), versionEntry('0.2.0', await packAs('0.2.0'))])
+    await manager.catalog({ refresh: true })
+    const root = pluginsRoot(profile)
+    await writeRegistry(root, (await readRegistry(root)).map((r) => (r.id === ID ? { ...r, autoUpdateCancelled: '0.2.0' } : r)))
+    expect((await rowOf(manager))?.autoUpdateCancelled).toBe('0.2.0')
+    await publishAs(3, [versionEntry('0.1.0', await packAs('0.1.0')), versionEntry('0.2.0', await packAs('0.2.0')), versionEntry('0.3.0', await packAs('0.3.0'))])
+    await manager.catalog({ refresh: true })
+    expect((await rowOf(manager))?.autoUpdateCancelled).toBeUndefined()
+  })
+
   it('turning auto-update off and on clears a cancelled version', async () => {
     await publishAs(1, [versionEntry('0.1.0', await packAs('0.1.0'))])
     await installedAt('0.1.0')
+    await publishAs(2, [versionEntry('0.1.0', await packAs('0.1.0')), versionEntry('0.2.0', await packAs('0.2.0'))])
+    await manager.catalog({ refresh: true })
     const root = pluginsRoot(profile)
     await writeRegistry(root, (await readRegistry(root)).map((r) => (r.id === ID ? { ...r, autoUpdateCancelled: '0.2.0' } : r)))
     expect((await rowOf(manager))?.autoUpdateCancelled).toBe('0.2.0')
@@ -1311,6 +1327,23 @@ describe('the catalog and where a version runs', () => {
     await configure()
     const entry = (body(await manager.catalog({ refresh: true })).plugins as Row[])[0]
     expect(entry).toMatchObject({ publisherName: 'Example Org', revokedVersions: { '0.1.0': 'leaks a token' } })
+    expect(entry.unusable).toBeUndefined()
+  })
+
+  // Final review I2: under "all", an entry or version this Astera cannot use said no more than "no version runs here"
+  it('the catalog answer says why each version cannot be used here', async () => {
+    manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock, officialCatalog: OFFICIAL(), platform: { os: 'win32', arch: 'x64' } })
+    const p1 = await pack('0.1.0')
+    await publish(1, [
+      versionEntry('0.1.0', p1),
+      { ...versionEntry('0.2.0', await pack('0.2.0')), asteraRange: '>=9.0.0' },
+      { ...versionEntry('0.3.0', await pack('0.3.0')), platforms: [{ os: 'linux', arch: 'x64' }] },
+      { ...versionEntry('0.4.0', await pack('0.4.0')), asteraRange: '>=9.0.0', platforms: [{ os: 'linux', arch: 'x64' }] }
+    ])
+    await configure()
+    const entry = (body(await manager.catalog({ refresh: true })).plugins as Row[])[0]
+    expect(entry.unusable).toEqual({ '0.2.0': 'astera', '0.3.0': 'platform', '0.4.0': 'astera' })
+    expect((entry.latest as Row).version).toBe('0.1.0')
   })
 })
 
@@ -1384,6 +1417,8 @@ describe('progress and cancel', () => {
     const late = await manager.cancel(ID)
     expect(late.status).toBe(409)
     expect(body(late).error).toBe(`${ID} is being placed; it can no longer be cancelled`)
+    // Final review I4: a reason the app words in the person's language
+    expect(body(late).reason).toBe('committing')
     go()
     expect((await installing).status).toBe(200)
     expect((await readRegistry(pluginsRoot(profile))).map((r) => r.id)).toEqual([ID])

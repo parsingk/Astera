@@ -1549,14 +1549,17 @@ describe('plugins list and the catalog', () => {
       { id: 'b', stage: 'installing-dependencies', startedAt: 1, cancellable: true },
       { id: 'c', stage: 'copying', startedAt: 1, cancellable: true },
       { id: 'd', stage: 'committing', startedAt: 1, cancellable: false },
-      { id: 'e', stage: 'downloading', bytes: 2048, startedAt: 1, cancellable: true }
+      { id: 'e', stage: 'downloading', bytes: 2048, startedAt: 1, cancellable: true },
+      // Final review minor 2: a cancel taken, still unwinding
+      { id: 'f', stage: 'installing-dependencies', startedAt: 1, cancellable: false, cancelling: true }
     ]
     expect((humanFor('plugins-progress', { changes }) as string).split('\n')).toEqual([
       'downloading astera-hello-panel: 1.2 MB of 5.0 MB',
       'installing dependencies of b',
       'copying c',
       'placing d (can no longer be cancelled)',
-      'downloading e: 2.0 KB'
+      'downloading e: 2.0 KB',
+      'installing dependencies of f (cancelling)'
     ])
     expect(humanFor('plugins-progress', { changes: [] })).toBe('nothing is being installed')
     expect(humanFor('plugins-cancel', { id: 'a', cancelled: true })).toBe('cancelled the install of a')

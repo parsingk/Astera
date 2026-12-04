@@ -23,7 +23,7 @@ import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readA
 import { deltaReasons, updateChange } from './updateChange'
 import { anyDataAt, keptDataList, keptOf, removalWarning, removePluginData, settleKeptData } from './pluginRemoval'
 import { withPluginsEditLock } from './offline'
-import { OperationCancelled, createProgress, type ProgressTracker } from './progress'
+import { OperationCancelled, createProgress, track, type ProgressStage, type ProgressTracker } from './progress'
 import {
   CRASH_LOOP_STARTS,
   CRASH_LOOP_WINDOW_MS,
@@ -420,14 +420,8 @@ export function createPluginManager(d: {
   /** What each install and catalog download is doing (PE-E part 1). */
   const progress = createProgress({ now })
   /** `work` with a progress record of `id`, gone however it ends. */
-  const tracked = async <T>(id: string, operationId: string | undefined, work: (t: ProgressTracker) => Promise<T>): Promise<T> => {
-    const t = progress.begin(id, operationId)
-    try {
-      return await work(t)
-    } finally {
-      t.end()
-    }
-  }
+  const tracked = <T,>(id: string, stage: ProgressStage, operationId: string | undefined, work: (t: ProgressTracker) => Promise<T>): Promise<T> =>
+    track(progress, id, stage, operationId, work)
   /** Throws the person's cancel when it came, at a step that cannot itself be cut short (a copy, an extraction). */
   const goOn = (t: ProgressTracker | undefined): void => {
     if (t?.signal.aborted) throw t.signal.reason
@@ -888,7 +882,11 @@ export function createPluginManager(d: {
       ...(autoWait !== null ? { autoUpdateWaits: autoWait } : {}),
       // The skip matters only to auto-update, so the row says it only while auto-update is on
       ...(r.autoUpdateSkip !== undefined && r.autoUpdate === true ? { autoUpdateSkip: r.autoUpdateSkip } : {}),
-      ...(r.autoUpdateCancelled !== undefined && r.autoUpdate === true ? { autoUpdateCancelled: r.autoUpdateCancelled } : {}),
+      // PE-E part 1: said only while it is what auto-update would install; a newer version is installed as usual (final
+      // review minor 7)
+      ...(r.autoUpdateCancelled !== undefined && r.autoUpdate === true && (f.update ?? f.replacement)?.version === r.autoUpdateCancelled
+        ? { autoUpdateCancelled: r.autoUpdateCancelled }
+        : {}),
       ...(r.autoUpdated !== undefined ? { autoUpdated: r.autoUpdated } : {}),
       ...(m?.ui !== undefined ? { ui: m.ui } : {}),
       ...(m?.apiVersion === '2' ? { contributes: m.contributes } : {}),
@@ -1139,7 +1137,7 @@ export function createPluginManager(d: {
       // again, because the copy is what will run (design P6).
       const { manifest } = await installable(source.folder, source.folder, grant as string[], expected)
       return locks.run(manifest.id, 'change', op, () =>
-        tracked(manifest.id, op, (t) => place(source.folder, source.folder, grant as string[], expected, { kind: 'folder', path: source.folder }, op, dev, manifest.id, o, t))
+        tracked(manifest.id, 'copying', op, (t) => place(source.folder, source.folder, grant as string[], expected, { kind: 'folder', path: source.folder }, op, dev, manifest.id, o, t))
       )
     }
     if (source.kind === 'file') {
@@ -1152,7 +1150,7 @@ export function createPluginManager(d: {
         if (got !== sha256) throw new Refused(409, `${source.file} changed after it was shown; run the install again`)
         const { manifest } = await installable(folder, source.file, grant as string[], expected)
         return locks.run(manifest.id, 'change', op, () =>
-          tracked(manifest.id, op, (t) => place(folder, source.file, grant as string[], expected, { kind: 'file', path: source.file, sha256: got }, op, dev, manifest.id, o, t))
+          tracked(manifest.id, 'copying', op, (t) => place(folder, source.file, grant as string[], expected, { kind: 'file', path: source.file, sha256: got }, op, dev, manifest.id, o, t))
         )
       })
     }
@@ -1167,7 +1165,7 @@ export function createPluginManager(d: {
     const exact = `${expected.name}@${expected.version}`
     // The npm name is the plugin's id: the lock is taken before npm fetches anything
     return locks.run(expected.name, 'change', op, () =>
-      tracked(expected.name, op, (t) =>
+      tracked(expected.name, 'downloading', op, (t) =>
         fromNpm(
           exact,
           async (folder, got, staging) => {
@@ -1905,7 +1903,7 @@ export function createPluginManager(d: {
   async function catalogPrefetch(cmd: string, a: { id?: unknown; version?: unknown; older?: unknown }): Promise<{ ready: true }> {
     const { entry, version } = await catalogPick(cmd, a)
     // PE-E part 1: the download a catalog inspect or install starts with, its bytes shown and a person able to cancel it
-    await tracked(entry.id, undefined, (t) => catalogFile(entry, version, t))
+    await tracked(entry.id, 'downloading', undefined, (t) => catalogFile(entry, version, t))
     return { ready: true }
   }
 
@@ -2007,10 +2005,23 @@ export function createPluginManager(d: {
           return why !== null ? [[v.version, why]] : []
         })
       )
+      // Final review I2: why each other version cannot be used here, a newer Astera before another platform
+      const unusable = Object.fromEntries(
+        e.versions.flatMap((v) =>
+          Object.hasOwn(revokedVersions, v.version)
+            ? []
+            : satisfiesRange(host.version, v.asteraRange) !== true
+              ? [[v.version, 'astera']]
+              : !runsOn(v, host.platform)
+                ? [[v.version, 'platform']]
+                : []
+        )
+      )
       return {
         ...e,
         ...(publisherName !== undefined ? { publisherName } : {}),
         ...(Object.keys(revokedVersions).length > 0 ? { revokedVersions } : {}),
+        ...(Object.keys(unusable).length > 0 ? { unusable } : {}),
         latest,
         installed: rec ? { version: rec.version, enabled: rec.enabled, fromCatalog: rec.source.kind === 'catalog' } : null,
         // PE-D part 2a (final review minor 15): the same rule as the plugin's row, revoked for an install from this
@@ -2195,7 +2206,7 @@ export function createPluginManager(d: {
     await readRegistry(root)
     const op = operationIdOf(a.operationId)
     return locks.run(entry.id, 'change', op, () =>
-      tracked(entry.id, op, (t) =>
+      tracked(entry.id, 'downloading', op, (t) =>
         withCatalogPackage(
           entry,
           version,
@@ -2294,7 +2305,7 @@ export function createPluginManager(d: {
     const op = hex()
     try {
       await locks.run(r.id, 'change', op, () =>
-        tracked(r.id, op, (t) => withCatalogPackage(entry, version, async (folder, sha256) => {
+        tracked(r.id, 'downloading', op, (t) => withCatalogPackage(entry, version, async (folder, sha256) => {
           // Read again under the lock: a change that ran meanwhile decides, a person's no included (final review I1)
           const rec = (await readRegistry(root)).find((x) => x.id === r.id)
           if (!rec || rec.version !== r.version) return
@@ -2465,7 +2476,9 @@ export function createPluginManager(d: {
         const want = idOf('plugins-cancel', id)
         const r = progress.cancel(want)
         if (r === 'none') throw new Refused(404, `nothing of ${want} is being installed`)
-        if (r === 'committing') throw new Refused(409, `${want} is being placed; it can no longer be cancelled`)
+        if (r === 'committing') throw new Refused(409, `${want} is being placed; it can no longer be cancelled`, undefined, 'committing')
+        // Final review minor 2: a cancel already taken is not taken (or audited) again
+        if (r === 'cancelling') throw new Refused(409, `${want} is already being cancelled`, undefined, 'cancelling')
         return { status: 200, body: { id: want, cancelled: true } }
       }),
     records: () => readRegistry(root)

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { autoUpdateConfirm, autoUpdateLines, changelogOf, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, updateConfirm } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, changelogOf, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, unusableLine, updateConfirm } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
@@ -386,12 +386,15 @@ describe('progressLine and changelogOf', () => {
   it('progressLine reads each stage in each language', () => {
     expect(progressLine(rec('downloading', { bytes: 1536, total: 4096 }), en)).toBe('Downloading 1.5KB of 4.0KB')
     expect(progressLine(rec('downloading', { bytes: 1536 }), en)).toBe('Downloading 1.5KB')
-    expect(progressLine(rec('downloading'), en)).toBe('Downloading 0B')
+    // Final review minor 1: no byte count yet (npm's pack) is said with none, not as 0B
+    expect(progressLine(rec('downloading'), en)).toBe('Downloading')
     expect(progressLine(rec('installing-dependencies'), en)).toBe('Installing dependencies')
     expect(progressLine(rec('copying'), en)).toBe('Copying')
     expect(progressLine(rec('committing'), en)).toBe('Placing it, can no longer be cancelled')
     // A stage a newer Host names is shown by its name
     expect(progressLine(rec('verifying'), en)).toBe('verifying')
+    // Final review minor 2: a cancel taken, still unwinding
+    expect(progressLine(rec('installing-dependencies', { cancellable: false, cancelling: true }), en)).toBe('Cancelling')
     for (const t of [ko, ja, es]) {
       const lines = ['downloading', 'installing-dependencies', 'copying', 'committing'].map((s) => progressLine(rec(s, { bytes: 1536, total: 4096 }), t))
       expect(lines[0]).toContain('1.5KB')
@@ -403,20 +406,44 @@ describe('progressLine and changelogOf', () => {
 
   it('changelogOf lists every version newest first', () => {
     const entry = {
+      revokedVersions: { '0.9.0': 'leaks a token' },
+      // Final review I2: why each version cannot be used here, as the Host says it
+      unusable: { '2.0.0': 'astera', '1.10.0': 'platform' },
       versions: [
         { version: '0.9.0', releaseNotes: 'Old' },
         { version: '1.10.0', releaseNotes: 'Newest', platforms: [{ os: 'linux', arch: 'x64' }, { os: 'darwin', arch: 'arm64' }] },
+        { version: '2.0.0', asteraRange: '>=9.0.0' },
         { version: '1.2.0', platforms: [] },
         { version: 7 }
       ]
     }
     // Found by the PE-E part 1 real run: a version for another platform read as any other in the changelog
-    expect(changelogOf(entry, { '0.9.0': 'leaks a token' })).toEqual([
-      { version: '1.10.0', notes: 'Newest', platforms: 'linux/x64, darwin/arm64' },
+    expect(changelogOf(entry)).toEqual([
+      { version: '2.0.0', notes: '', needs: 'astera', range: '>=9.0.0' },
+      { version: '1.10.0', notes: 'Newest', platforms: 'linux/x64, darwin/arm64', needs: 'platform', range: '' },
       { version: '1.2.0', notes: '' },
       { version: '0.9.0', notes: 'Old', revoked: 'leaks a token' }
     ])
-    expect(changelogOf({}, {})).toEqual([])
+    expect(changelogOf({})).toEqual([])
+  })
+
+  it('unusableLine says why a version cannot be used here, in each language', () => {
+    expect(unusableLine({ needs: 'astera', range: '>=9.0.0' }, en)).toBe('Needs Astera >=9.0.0')
+    expect(unusableLine({ needs: 'platform', range: '' }, en)).toBe('Not for this platform')
+    expect(unusableLine({}, en)).toBeNull()
+    for (const t of [ko, ja, es]) {
+      expect(unusableLine({ needs: 'astera', range: '>=9.0.0' }, t)).toContain('>=9.0.0')
+      expect(unusableLine({ needs: 'platform', range: '' }, t)).not.toBe('Not for this platform')
+    }
+  })
+
+  // Final review I4: Cancel's two expected refusals were red errors in the Host's English
+  it('cancelRefusal words the expected refusals as information in each language', () => {
+    expect(cancelRefusal({ ok: false, code: 'CONFLICT', message: 'a is being placed; it can no longer be cancelled', reason: 'committing' }, 'Hello', en)).toEqual({ text: 'Placing it, can no longer be cancelled', info: true })
+    expect(cancelRefusal({ ok: false, code: 'CONFLICT', message: 'a is already being cancelled', reason: 'cancelling' }, 'Hello', en)).toEqual({ text: 'Cancelling', info: true })
+    expect(cancelRefusal({ ok: false, code: 'NOT_FOUND', message: 'nothing of a is being installed' }, 'Hello', en)).toEqual({ text: 'Hello is no longer being installed.', info: true })
+    expect(cancelRefusal({ ok: false, code: 'HOST_NOT_RUNNING', message: 'x' }, 'Hello', en).info).toBe(false)
+    for (const t of [ko, ja, es]) expect(cancelRefusal({ ok: false, code: 'NOT_FOUND', message: 'nothing of a is being installed' }, 'Hello', t).text).not.toContain('nothing of')
   })
 
   // Found by the PE-E part 1 real run: in Korean and Japanese the catalog's details and a row's Inspector button read

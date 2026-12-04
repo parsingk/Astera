@@ -368,38 +368,63 @@ const STAGES: Record<string, MessageKey> = {
   committing: 'settings.plugins.progress.committing'
 }
 
-/** What an install in flight is doing (PE-E part 1), from the Host's progress record: a download with its bytes, then
- *  each stage; a stage a newer Host names is shown by its name. With `o.bytes` false a download says no bytes, so a
- *  screen reader hears the stage once and not every byte. */
+/** What an install in flight is doing (PE-E part 1), from the Host's progress record: a download with its bytes when
+ *  the Host counts them, then each stage; a stage a newer Host names is shown by its name, and a cancel taken says so.
+ *  With `o.bytes` false a download says no bytes, so a screen reader hears the stage once and not every byte. */
 export function progressLine(r: Record<string, unknown>, t: T, o: { bytes?: boolean } = {}): string {
+  if (r.cancelling === true) return t('settings.plugins.progress.cancelling')
   const stage = str(r.stage)
   if (stage === 'downloading') {
-    if (o.bytes === false) return t('settings.plugins.progress.downloadingStage')
-    const got = formatBytes(typeof r.bytes === 'number' ? r.bytes : 0)
+    // No count yet (npm's own download, final review minor 1): the stage alone, not "0B"
+    if (o.bytes === false || typeof r.bytes !== 'number') return t('settings.plugins.progress.downloadingStage')
+    const got = formatBytes(r.bytes)
     return typeof r.total === 'number' && r.total > 0 ? t('settings.plugins.progress.downloading', { got, total: formatBytes(r.total) }) : t('settings.plugins.progress.downloadingUnknown', { got })
   }
   return Object.hasOwn(STAGES, stage) ? t(STAGES[stage]) : stage
 }
 
+/** One version of a catalog entry as its details list it. `needs` says why this Astera cannot use it (the Host's word:
+ *  a newer Astera, or another platform), with `range` the Astera versions it names. */
+export type ChangelogItem = { version: string; notes: string; platforms?: string; revoked?: string; needs?: 'astera' | 'platform'; range?: string }
+
 /** Every version of a catalog entry (PE-E part 1), newest first, each with its release notes, the platforms it names
- *  (none: it runs everywhere) and, for one the catalog revoked, why. */
-export function changelogOf(
-  entry: Record<string, unknown>,
-  revoked: Record<string, string>
-): { version: string; notes: string; platforms?: string; revoked?: string }[] {
+ *  (none: it runs everywhere), for one the catalog revoked why, and for one this Astera cannot use why not (final review
+ *  I2), all from the Host's answer. */
+export function changelogOf(entry: Record<string, unknown>): ChangelogItem[] {
   const isRow = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+  const revoked = isRow(entry.revokedVersions) ? entry.revokedVersions : {}
+  const unusable = isRow(entry.unusable) ? entry.unusable : {}
   const versions = (Array.isArray(entry.versions) ? entry.versions : []).filter((v): v is Record<string, unknown> => isRow(v) && typeof v.version === 'string')
   return versions
-    .map((v) => {
+    .map((v): ChangelogItem => {
+      const version = str(v.version)
       const platforms = (Array.isArray(v.platforms) ? v.platforms : []).filter(isRow).map((p) => `${str(p.os)}/${str(p.arch)}`)
+      const needs = Object.hasOwn(unusable, version) ? unusable[version] : undefined
       return {
-        version: str(v.version),
+        version,
         notes: str(v.releaseNotes),
         ...(platforms.length > 0 ? { platforms: platforms.join(', ') } : {}),
-        ...(Object.hasOwn(revoked, str(v.version)) ? { revoked: revoked[str(v.version)] } : {})
+        ...(Object.hasOwn(revoked, version) && typeof revoked[version] === 'string' ? { revoked: revoked[version] as string } : {}),
+        ...(needs === 'astera' || needs === 'platform' ? { needs, range: str(v.asteraRange) } : {})
       }
     })
     .sort((a, b) => compareVersions(b.version, a.version))
+}
+
+/** Why this Astera cannot use a version, in the person's language, or null when it can. */
+export function unusableLine(v: Pick<ChangelogItem, 'needs' | 'range'>, t: T): string | null {
+  if (v.needs === 'astera') return t('settings.plugins.catalog.needsAstera', { range: v.range ?? '' })
+  if (v.needs === 'platform') return t('settings.plugins.catalog.notThisPlatform')
+  return null
+}
+
+/** What a refused Cancel says (final review I4): being placed, already cancelling, or no longer installing are what a
+ *  late click meets, said as information in the person's language; anything else is the failure it is. */
+export function cancelRefusal(r: { ok: false; code: string; message: string; reason?: string }, name: string, t: T): { text: string; info: boolean } {
+  if (r.reason === 'committing') return { text: t('settings.plugins.progress.committing'), info: true }
+  if (r.reason === 'cancelling') return { text: t('settings.plugins.progress.cancelling'), info: true }
+  if (r.code === 'NOT_FOUND') return { text: t('settings.plugins.progress.notRunning', { name }), info: true }
+  return { text: failureLine(r, t), info: false }
 }
 
 /** What an update newly asks for, as the Host's wait names it in items (final review M8), in the person's language; null

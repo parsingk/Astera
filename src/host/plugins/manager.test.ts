@@ -1476,6 +1476,40 @@ describe('installing from npm', () => {
       expect(body(await m.progress()).changes).toEqual([])
     })
 
+    // Final review minor 10 (no manager test of a cancel mid way) and minor 2 (a cancel taken is not taken again)
+    it('an npm install cancelled while its dependencies install answers cancelled and leaves nothing', async () => {
+      const npm = fakeNpm([{ json: JIRA }])
+      let atInstall = (): void => {}
+      const reached = new Promise<void>((r) => (atInstall = r))
+      let release = (): void => {}
+      const gate = new Promise<void>((r) => (release = r))
+      const run: NpmRun = async (args, o) => {
+        if (args[0] === 'install') {
+          atInstall()
+          // npm takes its time to end, as a real one does
+          await gate
+        }
+        return npm.run(args, o)
+      }
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: run })
+      const installing = m.install(npmInstall)
+      await reached
+      expect((body(await m.progress()).changes as Record<string, unknown>[])[0]).toMatchObject({ id: ID, stage: 'installing-dependencies', cancellable: true })
+      expect(body(await m.cancel(ID))).toEqual({ id: ID, cancelled: true })
+      expect((body(await m.progress()).changes as Record<string, unknown>[])[0]).toMatchObject({ id: ID, cancellable: false, cancelling: true })
+      const again = await m.cancel(ID)
+      expect(again.status).toBe(409)
+      expect(body(again).error).toBe(`${ID} is already being cancelled`)
+      expect(body(again).reason).toBe('cancelling')
+      release()
+      const r = await installing
+      expect(r.status).toBe(409)
+      expect(body(r)).toEqual({ error: `${ID}: cancelled`, cancelled: true })
+      expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+      expect(await leftovers()).toEqual([])
+      expect(body(await m.progress()).changes).toEqual([])
+    })
+
     it('a failed install leaves no progress record', async () => {
       const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: fakeNpm([{ json: JIRA }], { failInstall: true }).run })
       expect((await m.install(npmInstall)).status).toBe(500)

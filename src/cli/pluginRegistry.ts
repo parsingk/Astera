@@ -14,7 +14,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CliError } from '../core/orchestration/cliOutput'
-import { CATALOG_CATEGORIES, CATALOG_EXPIRES_CEILING_DAYS, CATALOG_SCREENSHOT_ALT_MAX, CATALOG_SCREENSHOT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX, entryMismatch, generatedAtProblem, isBesideIndex, officialProblems, parseCatalog, type Catalog } from '../core/plugins/catalog'
+import { CATALOG_CATEGORIES, CATALOG_EXPIRES_CEILING_DAYS, CATALOG_SCREENSHOT_ALT_MAX, CATALOG_SCREENSHOT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX, catalogText, entryMismatch, generatedAtProblem, isBesideIndex, officialProblems, parseCatalog, type Catalog } from '../core/plugins/catalog'
 import { parseKeyList } from '../core/plugins/keyList'
 import { parseManifest } from '../core/plugins/manifest'
 import { parseStrictJson } from '../core/plugins/strictJson'
@@ -368,6 +368,8 @@ async function presentationProblems(text: string, base: string): Promise<string[
       out.push(`${id}: screenshots must be a list`)
       continue
     }
+    // An empty list is left out by Astera as if absent (final review minor 5)
+    if (e.screenshots.length === 0) out.push(`${id}: screenshots is empty; leave it out instead`)
     if (e.screenshots.length > CATALOG_SCREENSHOTS_MAX) out.push(`${id}: at most ${CATALOG_SCREENSHOTS_MAX} screenshots`)
     for (const s of e.screenshots as Record<string, unknown>[]) {
       const at = String(s?.path)
@@ -376,14 +378,20 @@ async function presentationProblems(text: string, base: string): Promise<string[
         out.push(`${id}: screenshot ${at} must be a .png or .webp file beside the index`)
         continue
       }
-      if (typeof s.alt !== 'string' || s.alt.trim() === '' || s.alt.length > CATALOG_SCREENSHOT_ALT_MAX)
-        out.push(`${id}: screenshot ${at} needs alt text of 1 to ${CATALOG_SCREENSHOT_ALT_MAX} characters`)
-      const bytes = await fs.readFile(path.resolve(base, at)).catch(() => null)
-      if (bytes === null) {
+      // The parser's own rule: text it would drop (with the whole list) is named here (final review minor 5)
+      if (catalogText(s.alt, CATALOG_SCREENSHOT_ALT_MAX) === null)
+        out.push(`${id}: screenshot ${at} needs alt text of 1 to ${CATALOG_SCREENSHOT_ALT_MAX} characters, with no line break or control character`)
+      // Its size first, so a large file is not read whole
+      const size = await fs.stat(path.resolve(base, at)).then((st) => (st.isFile() ? st.size : null), () => null)
+      if (size === null) {
         out.push(`${id}: screenshot ${at} is missing`)
         continue
       }
-      if (bytes.length > CATALOG_SCREENSHOT_MAX_BYTES) out.push(`${id}: screenshot ${at} is larger than 1 MiB`)
+      if (size > CATALOG_SCREENSHOT_MAX_BYTES) {
+        out.push(`${id}: screenshot ${at} is larger than 1 MiB`)
+        continue
+      }
+      const bytes = await fs.readFile(path.resolve(base, at))
       const png = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
       const webp = bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP'
       if ((kind === 'PNG' && !png) || (kind === 'WebP' && !webp)) out.push(`${id}: screenshot ${at} is not a ${kind}`)
