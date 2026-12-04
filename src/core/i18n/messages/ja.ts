@@ -533,7 +533,7 @@ export const ja: Catalog = {
   'settings.plugins.catalog.shows.all': 'すべて (新しい Astera や別のプラットフォームが必要なものも)',
   'settings.plugins.catalog.officialEmpty': '公式カタログにはまだプラグインがありません。',
   'settings.plugins.catalog.unavailableRow': '{id}: {reason}',
-  'settings.plugins.catalog.details': '詳細',
+  'settings.plugins.catalog.details': '詳細情報',
   'settings.plugins.catalog.verified': '署名付きインデックス {sequence}、{when} に検証',
   'settings.plugins.catalog.package': 'パッケージ sha256 {sha}',
   'settings.plugins.catalog.runsOn': 'Astera {range}、{platforms} で動作',

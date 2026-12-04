@@ -139,6 +139,12 @@ describe('PluginCatalogView, discover and details', () => {
     expect(html).not.toContain(en('settings.plugins.catalog.empty'))
     // One's own catalog with nothing that matches still says nothing was found
     expect(render({ configured: true, url: 'u', sequence: 2, plugins: [DUSK] }, { filter: RUNS })).toContain(en('settings.plugins.catalog.empty'))
+    // Found by the PE-E part 1 real run: an official index never read is not known to be empty; the head says it was not
+    // read, and no line claims what it lists
+    const unread = render({ configured: true, official: true, url: 'u', plugins: [] }, { filter: RUNS })
+    expect(unread).toContain(en('settings.plugins.catalog.notRead'))
+    expect(unread).not.toContain(en('settings.plugins.catalog.officialEmpty'))
+    expect(unread).not.toContain(en('settings.plugins.catalog.empty'))
   })
 
   it('lists what needs a newer Astera under all, with no install', () => {
@@ -148,6 +154,12 @@ describe('PluginCatalogView, discover and details', () => {
     expect(html).toContain(en('settings.plugins.catalog.unavailableRow', { id: 'astera-next', reason: 'needs a newer Astera (category games)' }))
     // The one install button is Hello's: an unavailable row has none
     expect(html.split(`>${en('settings.plugins.catalog.install')}<`).length - 1).toBe(1)
+    // Found by the PE-E part 1 real run: the row stayed under a filter that found nothing. It names no category, source
+    // or trust level, so it shows only while none is chosen, and only when the search matches its id
+    const row = en('settings.plugins.catalog.unavailableRow', { id: 'astera-next', reason: 'needs a newer Astera (category games)' })
+    expect(render(catalog, { filter: { ...ALL, query: 'NEXT' } })).toContain(row)
+    for (const f of [{ query: 'hello' }, { source: 'official' }, { source: 'community' }, { trust: 'trusted' }, { category: 'themes' }])
+      expect(render(catalog, { filter: { ...ALL, ...f } }), JSON.stringify(f)).not.toContain(row)
   })
 
   it('the details show verification, what it runs on, docs and the changelog with a revoked version marked', () => {
@@ -161,7 +173,8 @@ describe('PluginCatalogView, discover and details', () => {
       versions: [
         { version: '0.0.9', releaseNotes: 'Old' },
         { version: '0.2.0', releaseNotes: 'A sidebar view' },
-        { version: '0.1.0', releaseNotes: 'First' }
+        { version: '0.1.0', releaseNotes: 'First' },
+        { version: '0.3.0', releaseNotes: 'Linux only', platforms: [{ os: 'linux', arch: 'x64' }] }
       ]
     }
     const fetchedAt = Date.UTC(2026, 11, 4)
@@ -175,7 +188,9 @@ describe('PluginCatalogView, discover and details', () => {
     expect(html).toContain(en('settings.plugins.catalog.docs', { url: 'https://example.invalid/hello/docs' }))
     expect(html).toContain(en('settings.plugins.catalog.changelog'))
     expect(html).toContain(en('settings.plugins.catalog.revokedVersion', { version: '0.0.9', reason: 'leaks a token' }))
-    const order = ['0.2.0', '0.1.0', '0.0.9'].map((v) => html.indexOf(`>${v}<`))
+    // A version for another platform says where it runs (PE-E part 1 real run)
+    expect(html).toContain(`>0.3.0</strong><span class="plugin-inspector-dim"> (linux/x64)</span>`)
+    const order = ['0.3.0', '0.2.0', '0.1.0', '0.0.9'].map((v) => html.indexOf(`>${v}<`))
     expect(order.every((i) => i > 0)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
     const anywhere = render({ configured: true, url: 'u', sequence: 7, plugins: [{ ...entry, latest: { ...entry.latest, platforms: undefined } }] })

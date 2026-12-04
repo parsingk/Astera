@@ -381,14 +381,24 @@ export function progressLine(r: Record<string, unknown>, t: T, o: { bytes?: bool
   return Object.hasOwn(STAGES, stage) ? t(STAGES[stage]) : stage
 }
 
-/** Every version of a catalog entry (PE-E part 1), newest first, each with its release notes and, for one the catalog
- *  revoked, why. */
-export function changelogOf(entry: Record<string, unknown>, revoked: Record<string, string>): { version: string; notes: string; revoked?: string }[] {
-  const versions = (Array.isArray(entry.versions) ? entry.versions : []).filter(
-    (v): v is Record<string, unknown> => typeof v === 'object' && v !== null && typeof (v as { version?: unknown }).version === 'string'
-  )
+/** Every version of a catalog entry (PE-E part 1), newest first, each with its release notes, the platforms it names
+ *  (none: it runs everywhere) and, for one the catalog revoked, why. */
+export function changelogOf(
+  entry: Record<string, unknown>,
+  revoked: Record<string, string>
+): { version: string; notes: string; platforms?: string; revoked?: string }[] {
+  const isRow = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+  const versions = (Array.isArray(entry.versions) ? entry.versions : []).filter((v): v is Record<string, unknown> => isRow(v) && typeof v.version === 'string')
   return versions
-    .map((v) => ({ version: str(v.version), notes: str(v.releaseNotes), ...(Object.hasOwn(revoked, str(v.version)) ? { revoked: revoked[str(v.version)] } : {}) }))
+    .map((v) => {
+      const platforms = (Array.isArray(v.platforms) ? v.platforms : []).filter(isRow).map((p) => `${str(p.os)}/${str(p.arch)}`)
+      return {
+        version: str(v.version),
+        notes: str(v.releaseNotes),
+        ...(platforms.length > 0 ? { platforms: platforms.join(', ') } : {}),
+        ...(Object.hasOwn(revoked, str(v.version)) ? { revoked: revoked[str(v.version)] } : {})
+      }
+    })
     .sort((a, b) => compareVersions(b.version, a.version))
 }
 

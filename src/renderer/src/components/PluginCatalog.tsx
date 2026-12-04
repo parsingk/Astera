@@ -182,8 +182,11 @@ export function PluginCatalogView({
           ]}
         />
       </div>
-      {/* PE-E part 1: an official catalog with nothing in it yet says so, not that nothing matched */}
-      {shown.length === 0 && <p className="settings-hint">{official && plugins.length === 0 ? t('settings.plugins.catalog.officialEmpty') : t('settings.plugins.catalog.empty')}</p>}
+      {/* PE-E part 1: an official catalog with nothing in it yet says so, not that nothing matched; an index never read
+          is not known to be empty, and the head says it was not read */}
+      {shown.length === 0 && (typeof catalog.sequence === 'number' || plugins.length > 0) && (
+        <p className="settings-hint">{official && plugins.length === 0 ? t('settings.plugins.catalog.officialEmpty') : t('settings.plugins.catalog.empty')}</p>
+      )}
       {shown.map((p) => {
         const id = str(p.id)
         const latest = isRow(p.latest) ? p.latest : null
@@ -239,9 +242,15 @@ export function PluginCatalogView({
           </div>
         )
       })}
-      {/* PE-E part 1: under "all", what this Astera cannot use, with why and no install */}
+      {/* PE-E part 1: under "all", what this Astera cannot use, with why and no install. Such a row names no category,
+          source or trust level, so it shows only while none is chosen, and when the search matches its id */}
       {filter.shows === 'all' &&
-        unavailableRows.map((u) => (
+        filter.category === '' &&
+        filter.source === 'all' &&
+        filter.trust === '' &&
+        unavailableRows
+          .filter((u) => str(u.id).toLowerCase().includes(filter.query.trim().toLowerCase()))
+          .map((u) => (
           <p key={`${str(u.id)}@${str(u.version)}`} className="settings-hint plugin-catalog-unavailable">
             {t('settings.plugins.catalog.unavailableRow', { id: str(u.version) !== '' ? `${str(u.id)} ${str(u.version)}` : str(u.id), reason: str(u.reason) })}
           </p>
@@ -292,6 +301,7 @@ function CatalogDetails({ entry, sequence, verifiedAt }: { entry: Row; sequence:
             {changelog.map((v) => (
               <li key={v.version}>
                 <strong>{v.version}</strong>
+                {v.platforms !== undefined && <span className="plugin-inspector-dim"> ({v.platforms})</span>}
                 {v.notes !== '' && <span> {v.notes}</span>}
                 {v.revoked !== undefined && <span className="is-warning"> {t('settings.plugins.catalog.revokedVersion', { version: v.version, reason: v.revoked })}</span>}
               </li>

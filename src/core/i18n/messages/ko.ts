@@ -548,7 +548,7 @@ export const ko = {
   'settings.plugins.catalog.shows.all': '전부 (새 Astera 나 다른 플랫폼이 필요한 것까지)',
   'settings.plugins.catalog.officialEmpty': '공식 카탈로그에는 아직 플러그인이 없습니다.',
   'settings.plugins.catalog.unavailableRow': '{id}: {reason}',
-  'settings.plugins.catalog.details': '자세히',
+  'settings.plugins.catalog.details': '세부 정보',
   'settings.plugins.catalog.verified': '서명된 인덱스 {sequence}, {when}에 확인함',
   'settings.plugins.catalog.package': '패키지 sha256 {sha}',
   'settings.plugins.catalog.runsOn': 'Astera {range}, {platforms}에서 실행됩니다',

@@ -405,17 +405,24 @@ describe('progressLine and changelogOf', () => {
     const entry = {
       versions: [
         { version: '0.9.0', releaseNotes: 'Old' },
-        { version: '1.10.0', releaseNotes: 'Newest' },
-        { version: '1.2.0' },
+        { version: '1.10.0', releaseNotes: 'Newest', platforms: [{ os: 'linux', arch: 'x64' }, { os: 'darwin', arch: 'arm64' }] },
+        { version: '1.2.0', platforms: [] },
         { version: 7 }
       ]
     }
+    // Found by the PE-E part 1 real run: a version for another platform read as any other in the changelog
     expect(changelogOf(entry, { '0.9.0': 'leaks a token' })).toEqual([
-      { version: '1.10.0', notes: 'Newest' },
+      { version: '1.10.0', notes: 'Newest', platforms: 'linux/x64, darwin/arm64' },
       { version: '1.2.0', notes: '' },
       { version: '0.9.0', notes: 'Old', revoked: 'leaks a token' }
     ])
     expect(changelogOf({}, {})).toEqual([])
+  })
+
+  // Found by the PE-E part 1 real run: in Korean and Japanese the catalog's details and a row's Inspector button read
+  // the same word, side by side in one tab
+  it('the catalog card’s details are not named as a row’s Inspector in any language', () => {
+    for (const t of [en, ko, ja, es]) expect(t('settings.plugins.catalog.details')).not.toBe(t('settings.plugins.inspect'))
   })
 })
 
