@@ -202,6 +202,17 @@ function GoBack({ versions, disabled, onGoBack }: { versions: string[]; disabled
 }
 
 /** The catalog section: reads the catalog when it opens, and installs through the approval every install has. */
+/** What is installed, as the catalog reads it: each id at its version. The catalog is read again when this changes (a
+ *  plugin removed, installed or updated in this tab or by the CLI), so its rows never show a removed plugin as installed
+ *  (PE-D part 3 real run). */
+export const installedKey = (installed: Row[] | null): string =>
+  installed === null
+    ? ''
+    : installed
+        .map((p) => `${str(p.id)}@${str(p.version)}`)
+        .sort()
+        .join('\n')
+
 export function PluginCatalog({ installed, onChanged }: { installed: Row[] | null; onChanged: () => void }): React.JSX.Element {
   const { t } = useI18n()
   const [catalog, setCatalog] = useState<Row | null>(null)
@@ -220,11 +231,13 @@ export function PluginCatalog({ installed, onChanged }: { installed: Row[] | nul
     setFailure(undefined)
     setCatalog(r.body)
   }
+  const installedNow = installedKey(installed)
   useEffect(() => {
     void read(false)
-    // read is this render's; the catalog is read once when the section opens
+    // read is this render's; the catalog is read when the section opens and again when what is installed changes, from
+    // the index the Host kept (no network)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [installedNow])
   // PE-D part 2b: the approval every install has (installFlow.ts), going back included
   const install = async (id: string, version: string): Promise<void> => {
     setBusy(id)

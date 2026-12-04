@@ -6,7 +6,7 @@ import { t as translate, type MessageKey, type MessageParams } from '../../../co
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
-const { PluginCatalogView, filterCatalog } = await import('./PluginCatalog')
+const { PluginCatalogView, filterCatalog, installedKey } = await import('./PluginCatalog')
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 
 const HELLO = {
@@ -26,6 +26,19 @@ const DUSK = { id: 'astera-dusk-theme', publisher: 'example', name: 'Dusk', cate
 const noop = (): void => {}
 const render = (catalog: Record<string, unknown> | null, over: Record<string, unknown> = {}): string =>
   renderToStaticMarkup(React.createElement(PluginCatalogView, { catalog, query: '', category: '', busy: null, onQuery: noop, onCategory: noop, onRefresh: noop, onInstall: noop, onConfigure: noop, onClear: noop, ...over }))
+
+// Found by the PE-D part 3 real run: the catalog was read once when the tab opened, so a plugin removed in the tab (or by
+// the CLI) still read as installed there, and its Install was hidden; it is read again when what is installed changes
+describe('installedKey', () => {
+  it('changes when a plugin is removed, added or changes version, and not when the list is read again unchanged', () => {
+    const a = [{ id: 'astera-hello-panel', version: '0.3.0', status: 'ready' }]
+    expect(installedKey(a)).toBe(installedKey([{ id: 'astera-hello-panel', version: '0.3.0', status: 'running' }]))
+    expect(installedKey([])).not.toBe(installedKey(a))
+    expect(installedKey([{ id: 'astera-hello-panel', version: '0.2.0' }])).not.toBe(installedKey(a))
+    expect(installedKey([...a, { id: 'b', version: '1.0.0' }])).not.toBe(installedKey(a))
+    expect(installedKey(null)).toBe(installedKey(null))
+  })
+})
 
 // Phase 4 (spec M3): the catalog in Settings, Plugins
 describe('PluginCatalogView', () => {
