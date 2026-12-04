@@ -2356,6 +2356,8 @@ export function createPluginManager(d: {
           await turnOffRevoked(kept).catch((e: unknown) => d.log?.(`plugins: a version the kept catalog revokes could not be turned off at start: ${e instanceof Error ? e.message : String(e)}`))
           // One that could not be turned off is still not started (final review minor 4)
           for (const r of await readRegistry(root)) if (catalogFacts(r, kept, host.version).revoked === undefined) await startOrFail(r)
+          // PE-D part 3 final review m14: a package a removal with no Host left behind goes now
+          await pruneDownloads().catch(() => {})
           return { status: 200, body: {} }
         })
       ).then((a) => {

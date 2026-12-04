@@ -254,6 +254,15 @@ describe('the plugin catalog in the manager, final review fixes', () => {
     expect(await fs.readdir(downloads)).toEqual([])
   })
 
+  // PE-D part 3 final review m14: a package that a removal with no Host left in .downloads goes at the next Host start
+  it('prunes at the Host start what a removal with no Host left in .downloads', async () => {
+    const downloads = path.join(pluginsRoot(profile), '.downloads')
+    await fs.mkdir(downloads, { recursive: true })
+    await fs.writeFile(path.join(downloads, `${'a'.repeat(64)}.tgz`), 'x')
+    await manager.startAll()
+    expect(await fs.readdir(downloads)).toEqual([])
+  })
+
   it('refuses a package whose own manifest says it does not run on this Astera (m15)', async () => {
     const p = await pack('0.1.0')
     await publish(1, [versionEntry('0.1.0', p)])
