@@ -48,6 +48,12 @@ export const OVERRIDE_TRIES = 5
 export const DISPOSE_CAP_MS = 10_000
 /** 55 blurred text edges in the mirror tab; 80 keeps them at about twice the bytes. */
 const FRAME_QUALITY = 80
+/** Whether the page holds an Electron <webview>. Measured on the Windows hidden desktop (2026-12-04): under the page
+ *  size override, Page.captureScreenshot with a clip lays every <webview> guest out at the override's size until the
+ *  next override (a plugin panel 499 px wide read 1280 and drew off its own edge), and one with no clip leaves it. So a
+ *  page holding one is captured whole and unscaled: its mirror frame is less sharp on a high-density screen, and the
+ *  app under test stays as a person sees it. */
+export const WEBVIEW_PROBE = "!!document.querySelector('webview')"
 
 /** Settles when `work` does or when `ms` passes, whichever is first, and calls `onCap` if the cap came
  *  first. `work` keeps running past the cap; the caller gives it its own `.catch` (R3). */
@@ -322,6 +328,12 @@ export function createWorkspaceManager(d: WorkspaceManagerDeps): WorkspaceManage
       (r) => (r.result as { value?: unknown } | undefined)?.value,
       () => undefined
     )
+  /** Whether the page holds an Electron <webview> (WEBVIEW_PROBE); a page that does not answer holds none. */
+  const holdsWebview = (cdp: Cdp): Promise<boolean> =>
+    cdp.send('Runtime.evaluate', { expression: WEBVIEW_PROBE, returnByValue: true }).then(
+      (r) => (r.result as { value?: unknown } | undefined)?.value === true,
+      () => false
+    )
   /** The page layer workaround of pageSizedByCdp (size.ts): this page target only, so a popup or a second
    *  window keeps its own size, and the override goes with this CDP socket if it drops. */
   const overridePageSize = (cdp: Cdp, size: AppSize): Promise<unknown> =>
@@ -433,9 +445,12 @@ export function createWorkspaceManager(d: WorkspaceManagerDeps): WorkspaceManage
     if (cdp) {
       const fc = frameClip(await cdp.send('Page.getLayoutMetrics'), FRAME_MAX_WIDTH, await innerSize(cdp), sizes.get(e.sessionId)?.scale)
       if (fc) checkFit(e, fc.css)
-      const r = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: FRAME_QUALITY, ...(fc ? { clip: fc.clip } : {}) })
+      // A page with a <webview> is captured with no clip (WEBVIEW_PROBE says why), at its own size
+      const whole = fc !== null && (await holdsWebview(cdp))
+      const r = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: FRAME_QUALITY, ...(fc && !whole ? { clip: fc.clip } : {}) })
       if (typeof r.data !== 'string' || r.data === '') return null
-      return { jpeg: r.data, width: fc?.frame.width ?? 0, height: fc?.frame.height ?? 0, at: now() }
+      const size = fc === null ? { width: 0, height: 0 } : whole ? fc.css : fc.frame
+      return { jpeg: r.data, width: size.width, height: size.height, at: now() }
     }
     if (e.desk && e.state.launched) {
       const s = await e.desk.shot({ format: 'jpeg', maxWidth: FRAME_MAX_WIDTH })

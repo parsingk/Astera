@@ -7,7 +7,7 @@ import type { Cdp, DeskHandle } from '../../core/workspace/helpers'
 import type { DeskShot, DeskWindow } from '../../core/workspace/protocol'
 import type { DesktopHelper } from './desktopHelper'
 import { DEFAULT_APP_SIZE } from '../../core/workspace/size'
-import { DISPOSE_CAP_MS, FRAME_EVERY_MS, OVERRIDE_TRIES, REFIT_AFTER_MS, REFIT_TRIES, createWorkspaceManager, disposeWithin, type WorkspaceEvent, type WorkspaceManager, type WorkspaceManagerDeps } from './manager'
+import { DISPOSE_CAP_MS, FRAME_EVERY_MS, OVERRIDE_TRIES, REFIT_AFTER_MS, REFIT_TRIES, WEBVIEW_PROBE, createWorkspaceManager, disposeWithin, type WorkspaceEvent, type WorkspaceManager, type WorkspaceManagerDeps } from './manager'
 
 // Records the child processes the script runner spawns (scriptWorker.ts), delegating to the real spawn.
 const spawned = vi.hoisted(() => ({ children: [] as import('node:child_process').ChildProcess[] }))
@@ -76,7 +76,7 @@ class FakeDesk implements DesktopHelper {
   }
 }
 
-const fakeCdp = (o: { viewport?: { width: number; height: number }; dpr?: number; pageReads?: Array<[number, number]>; pageAfter?: [number, number]; inner?: [number, number] } = {}): Cdp & { closed: boolean; calls: string[]; sent: Array<{ method: string; params?: Record<string, unknown> }>; viewport: { width: number; height: number } } => {
+const fakeCdp = (o: { viewport?: { width: number; height: number }; dpr?: number; pageReads?: Array<[number, number]>; pageAfter?: [number, number]; inner?: [number, number]; webview?: boolean } = {}): Cdp & { closed: boolean; calls: string[]; sent: Array<{ method: string; params?: Record<string, unknown> }>; viewport: { width: number; height: number } } => {
   const c = {
     closed: false,
     calls: [] as string[],
@@ -91,6 +91,8 @@ const fakeCdp = (o: { viewport?: { width: number; height: number }; dpr?: number
       if (method === 'Runtime.evaluate' && params?.expression === '[window.innerWidth, window.innerHeight]' && o.pageReads)
         return { result: { value: o.pageReads.shift() ?? o.pageAfter } }
       if (method === 'Runtime.evaluate' && params?.expression === '[window.innerWidth, window.innerHeight]' && o.inner) return { result: { value: o.inner } }
+      // Whether the page holds an Electron <webview> (a plugin panel, a preview): asked before each frame
+      if (method === 'Runtime.evaluate' && params?.expression === WEBVIEW_PROBE) return { result: { value: o.webview === true } }
       if (method === 'Page.captureScreenshot') return { data: '/9j/frame' }
       return {}
     },
@@ -1110,6 +1112,21 @@ describe('the app size (the mirror tab fills with the app)', () => {
     expect(shot.params).toMatchObject({ format: 'jpeg', quality: 80, clip: { x: 0, y: 0, width: 1578, height: 989, scale: 1 } })
     const f = events.find((e) => e.kind === 'frame') as Extract<WorkspaceEvent, { kind: 'frame' }>
     expect(f.frame).toMatchObject({ width: 1578, height: 989 })
+  })
+
+  // Measured on the hidden desktop (2026-12-04): under the page size override, a capture with a clip lays every
+  // <webview> guest out at the override's size until the next override, so a plugin panel 499 px wide reads 1280 and
+  // draws off its own edge; a capture with no clip leaves it. A page holding one is captured whole, unscaled.
+  it('a page that holds a webview is captured with no clip, so its guests keep their own size', async () => {
+    const cdp = fakeCdp({ viewport: { width: 1200, height: 800 }, webview: true })
+    const { m, events } = await rig({ connectCdp: vi.fn(async () => cdp) })
+    m.resize('s1', { width: 1200, height: 800, scale: 1.5 })
+    await m.run('s1', "await launch({ command: 'app.exe' })")
+    await vi.waitFor(() => expect(events.some((e) => e.kind === 'frame')).toBe(true))
+    const shots = cdp.sent.filter((x) => x.method === 'Page.captureScreenshot')
+    expect(shots.length).toBeGreaterThan(0)
+    for (const s of shots) expect(s.params).toEqual({ format: 'jpeg', quality: 80 })
+    expect((events.filter((e) => e.kind === 'frame').at(-1) as Extract<WorkspaceEvent, { kind: 'frame' }>).frame).toMatchObject({ width: 1200, height: 800 })
   })
 
   it("the frame is captured at the tab's pixel density, so a 150% screen is not shown a stretched picture", async () => {
