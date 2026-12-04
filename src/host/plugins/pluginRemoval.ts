@@ -11,6 +11,7 @@ import {
   forgetPanelBindings,
   forgetPluginData,
   forgetSecrets,
+  keptNoteFile,
   keptPluginData,
   pluginSecrets,
   pluginStorage,
@@ -51,8 +52,13 @@ export async function removePluginData(
   folder: string,
   o: { id: string; source: PluginRecord['source']; deleteData: boolean; at: number; removeFolder?: (p: string) => Promise<void> }
 ): Promise<{ kept?: KeptSummary; deletedSecrets: string[]; left?: string }> {
+  // Named only when the store opens: one it refuses (a folder whose permissions are open, as a copied profile can have)
+  // is still deleted below, unnamed, rather than leaving the removal half done with no note (PE-D part 3 real run)
   const store = pluginSecrets(profileDir, folder)
-  const names = [...new Set([...(await store.setting.names()), ...(await store.secret.names()), ...(await store.panel.names())])].sort()
+  const names = await Promise.all([store.setting.names(), store.secret.names(), store.panel.names()]).then(
+    (lists) => [...new Set(lists.flat())].sort(),
+    () => [] as string[]
+  )
   if (o.deleteData) {
     try {
       await forgetPluginData(profileDir, folder)
@@ -70,7 +76,11 @@ export async function removePluginData(
   await forgetPanelBindings(profileDir, folder).catch((e: unknown) => left.push(messageOf(e)))
   await fs.rm(cursorFile(profileDir, folder), { force: true }).catch((e: unknown) => left.push(messageOf(e)))
   const c = await countsOf(profileDir, folder)
-  if (c.any) await writeKeptNote(profileDir, folder, { id: o.id, keptAt: o.at, by: 'remove', source: o.source })
+  // The record is gone by now: a note that will not write is said rather than thrown, so the removal still answers
+  if (c.any)
+    await writeKeptNote(profileDir, folder, { id: o.id, keptAt: o.at, by: 'remove', source: o.source }).catch((e: unknown) =>
+      left.push(`${keptNoteFile(profileDir, folder)} (${messageOf(e)})`)
+    )
   return {
     ...(c.any ? { kept: { settings: c.settings, storageBytes: c.storageBytes, backups: c.backups, dir: pluginsRoot(profileDir) } } : {}),
     deletedSecrets: secretsGone ? names : [],

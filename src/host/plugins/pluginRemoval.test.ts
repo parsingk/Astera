@@ -1,8 +1,16 @@
 // PE-D part 3 (spec §5.3): what a removal keeps and deletes, and which install takes kept data over.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+
+/** The kept note's write fails at once while `on` (a full disk), without the retries a refused move takes on Windows. */
+const noteFails = vi.hoisted(() => ({ on: false }))
+vi.mock('./pluginData', async (original) => {
+  const m = await original<typeof import('./pluginData')>()
+  return { ...m, writeKeptNote: (...a: Parameters<typeof m.writeKeptNote>) => (noteFails.on ? Promise.reject(new Error('ENOSPC: no space left on device')) : m.writeKeptNote(...a)) }
+})
+
 import {
   cursorFile,
   keepPluginDataForDev,
@@ -90,6 +98,45 @@ describe('removePluginData', () => {
     })
     expect(r.left).toContain(secretsDir(profile, F))
     expect(await keptPluginData(profile, F)).not.toBeNull()
+  })
+
+  // Found by the real run (PE-D part 3 Task 6): a secrets folder the store will not open (made by hand, its permissions
+  // open to others or inherited, as a copied profile can have) made the removal throw after the record was gone, with no
+  // note: the kept data was neither listed nor deletable, and an install from another place would have found it
+  it('a secret store that will not open still goes, and the note is still written', async () => {
+    const unsafeStore = async (): Promise<void> => {
+      await fs.mkdir(secretsDir(profile, F), { recursive: true })
+      await fs.chmod(secretsDir(profile, F), 0o755)
+      await fs.writeFile(path.join(secretsDir(profile, F), 'probe'), 'x')
+    }
+    await writeSettings(profile, F, { a: 1 })
+    await unsafeStore()
+    await expect(pluginSecrets(profile, F).setting.names()).rejects.toThrow('is not safe to use for secrets')
+    const r = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 5 })
+    expect(r.kept).toMatchObject({ settings: 1 })
+    expect(r.deletedSecrets).toEqual([])
+    expect(existsSync(secretsDir(profile, F))).toBe(false)
+    expect(await keptPluginData(profile, F)).not.toBeNull()
+    // With deleteData too: everything goes
+    await unsafeStore()
+    const all = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: true, at: 6 })
+    expect(all.left).toBeUndefined()
+    expect(existsSync(secretsDir(profile, F))).toBe(false)
+    expect(existsSync(settingsFile(profile, F))).toBe(false)
+  })
+
+  it('a note it cannot write is said, not thrown, once the secrets are gone', async () => {
+    await everything()
+    noteFails.on = true
+    try {
+      const r = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 5 })
+      expect(r.deletedSecrets).toEqual(['api', 'token'])
+      expect(r.left).toContain(keptNoteFile(profile, F))
+      expect(r.left).toContain('ENOSPC')
+      expect(existsSync(secretsDir(profile, F))).toBe(false)
+    } finally {
+      noteFails.on = false
+    }
   })
 })
 
