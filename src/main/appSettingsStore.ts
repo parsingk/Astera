@@ -99,6 +99,8 @@ export class AppSettingsStore {
   private lang: Lang | null = null
   /** The update campaign the user dismissed. The basis for not showing the same campaign again. */
   private dismissedCampaignId: string | null = null
+  /** The crash loop the desktop notification last told of (PE-D part 3 final review m10): its Safe Mode time. */
+  private pluginsCrashLoopToldAt: number | null = null
   private workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
   private agentBrowserEnabled = SKILL_SETTINGS_DEFAULTS.agentBrowserEnabled
   private agentAppEnabled = SKILL_SETTINGS_DEFAULTS.agentAppEnabled
@@ -193,6 +195,8 @@ export class AppSettingsStore {
       const dismissed = (parsed as { dismissedCampaignId?: unknown }).dismissedCampaignId
       this.dismissedCampaignId =
         typeof dismissed === 'string' && dismissed.trim() ? dismissed : null
+      const toldAt = (parsed as { pluginsCrashLoopToldAt?: unknown }).pluginsCrashLoopToldAt
+      this.pluginsCrashLoopToldAt = typeof toldAt === 'number' && Number.isFinite(toldAt) ? toldAt : null
       this.workUnitTrackingEnabled = gates.workUnitTrackingEnabled
       this.agentBrowserEnabled = gates.agentBrowserEnabled
       this.agentAppEnabled = gates.agentAppEnabled
@@ -278,6 +282,7 @@ export class AppSettingsStore {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         this.lang = null
         this.dismissedCampaignId = null
+        this.pluginsCrashLoopToldAt = null
         this.workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
         this.agentBrowserEnabled = SKILL_SETTINGS_DEFAULTS.agentBrowserEnabled
         this.agentAppEnabled = SKILL_SETTINGS_DEFAULTS.agentAppEnabled
@@ -312,6 +317,7 @@ export class AppSettingsStore {
       await fs.copyFile(this.filePath, this.filePath + '.bak').catch(() => {})
       this.lang = null
       this.dismissedCampaignId = null
+      this.pluginsCrashLoopToldAt = null
       // The failure branch resets these too — otherwise, on a reload through the same instance, the previous value
       // survives the corrupt-file recovery and leaves a setting enabled that the file does not contain
       this.workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
@@ -387,6 +393,15 @@ export class AppSettingsStore {
 
   async setDismissedCampaignId(id: string): Promise<void> {
     this.dismissedCampaignId = id
+    await this.persist()
+  }
+
+  getPluginsCrashLoopToldAt(): number | null {
+    return this.pluginsCrashLoopToldAt
+  }
+
+  async setPluginsCrashLoopToldAt(at: number): Promise<void> {
+    this.pluginsCrashLoopToldAt = at
     await this.persist()
   }
 
@@ -698,6 +713,7 @@ export class AppSettingsStore {
     const data: {
       lang?: Lang
       dismissedCampaignId?: string
+      pluginsCrashLoopToldAt?: number
       workUnitTrackingEnabled?: boolean
       agentBrowserEnabled?: boolean
       agentAppEnabled?: boolean
@@ -727,6 +743,7 @@ export class AppSettingsStore {
     } = {}
     if (this.lang) data.lang = this.lang
     if (this.dismissedCampaignId) data.dismissedCampaignId = this.dismissedCampaignId
+    if (this.pluginsCrashLoopToldAt !== null) data.pluginsCrashLoopToldAt = this.pluginsCrashLoopToldAt
     if (this.workUnitTrackingEnabled) data.workUnitTrackingEnabled = true
     if (this.agentBrowserEnabled) data.agentBrowserEnabled = true
     if (this.agentAppEnabled) data.agentAppEnabled = true

@@ -626,6 +626,23 @@ describe('theme', () => {
   })
 })
 
+// PE-D part 3 final review m10: the crash loop the desktop notification last told of, so a restart does not tell it again
+describe('AppSettingsStore and the crash loop told', () => {
+  it('remembers the crash loop it last told of across a reload, and forgets it with a corrupt file', async () => {
+    const f = file()
+    const a = new AppSettingsStore(f)
+    await a.load()
+    expect(a.getPluginsCrashLoopToldAt()).toBeNull()
+    await a.setPluginsCrashLoopToldAt(1234)
+    const b = new AppSettingsStore(f)
+    await b.load()
+    expect(b.getPluginsCrashLoopToldAt()).toBe(1234)
+    await fs.writeFile(f, '{ not json', 'utf8')
+    await b.load()
+    expect(b.getPluginsCrashLoopToldAt()).toBeNull()
+  })
+})
+
 describe('AppSettingsStore desktop notifications', () => {
   it('defaults: the two stopped-work events on, the two progress events off', async () => {
     const s = new AppSettingsStore(file())

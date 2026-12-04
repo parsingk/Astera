@@ -5303,7 +5303,11 @@ export function registerIpc(
   // PE-D part 2a: a plugin seen turned on and now turned off by a revocation is told once, as a desktop notification
   const revokedWatch = createRevokedWatch({ notify: (p) => desktop?.pluginRevoked(p.name, p.version) })
   // PE-D part 3: Safe Mode the Host turned on after a crash loop is told once, as a desktop notification
-  const crashLoopWatch = createCrashLoopWatch({ notify: () => desktop?.pluginsCrashLoop() })
+  // The time last told is kept with the app's settings, so opening the app again does not tell the same loop again
+  const crashLoopWatch = createCrashLoopWatch({
+    notify: () => desktop?.pluginsCrashLoop(),
+    told: { get: () => core.appSettings.getPluginsCrashLoopToldAt(), set: (at) => void core.appSettings.setPluginsCrashLoopToldAt(at).catch(() => {}) }
+  })
   const pluginListWatch = createPluginListWatch({
     list: async () => {
       const r = await plugins.list()

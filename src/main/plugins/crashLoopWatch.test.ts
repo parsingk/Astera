@@ -22,4 +22,19 @@ describe('createCrashLoopWatch', () => {
     w.seen(loop(9))
     expect(told).toBe(2)
   })
+
+  // Final review m10: the app opened again while Safe Mode stays on does not tell the same loop again
+  it('does not tell again a loop it told before the app opened again', () => {
+    let kept: number | null = null
+    const store = { get: () => kept, set: (at: number) => void (kept = at) }
+    let told = 0
+    const first = createCrashLoopWatch({ notify: () => void (told += 1), told: store })
+    first.seen({ plugins: [], safeMode: true, safeModeBy: 'crash-loop', safeModeAt: 5 })
+    expect([told, kept]).toEqual([1, 5])
+    const again = createCrashLoopWatch({ notify: () => void (told += 1), told: store })
+    again.seen({ plugins: [], safeMode: true, safeModeBy: 'crash-loop', safeModeAt: 5 })
+    expect(told).toBe(1)
+    again.seen({ plugins: [], safeMode: true, safeModeBy: 'crash-loop', safeModeAt: 9 })
+    expect([told, kept]).toEqual([2, 9])
+  })
 })
