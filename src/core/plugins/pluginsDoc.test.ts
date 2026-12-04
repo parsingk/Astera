@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PLUGIN_CAPABILITIES, PLUGIN_CONTRIBUTION_LIMITS, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
 import { STATUS_ITEMS_MAX } from './pluginRows'
-import { CATALOG_ARTIFACT_MAX_BYTES } from './catalog'
+import { CATALOG_ARTIFACT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX } from './catalog'
 import { BRIGHTEST_SURFACE, THEME_CONTRAST_CHECKS } from '../theme/contrastChecks'
 import { themeById } from '../theme/themes'
 import { SETTING_KEYWORDS, SETTING_TYPES, SETTINGS_MAX, parseSettingsSchema } from './settings'
@@ -647,6 +647,12 @@ describe('docs/plugins.md', () => {
     const removing = prose(section(guide, '## Removing a plugin'))
     for (const s of ['plugins disable --id', 'plugins remove --id', 'no Host']) expect(removing).toContain(s)
     expect(read('docs/cli.md')).toContain('with no Host running')
+  })
+
+  // PE-E part 1
+  it('says what docsUrl and screenshots are', () => {
+    const catalog = prose(section(guide, '## Catalog'))
+    for (const s of ['docsUrl', 'screenshots', `${CATALOG_SCREENSHOTS_MAX}`, '1 MiB', 'astera.run']) expect(catalog).toContain(s)
   })
 
   it('says when Safe Mode turns on by itself', () => {

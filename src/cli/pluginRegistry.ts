@@ -14,7 +14,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CliError } from '../core/orchestration/cliOutput'
-import { CATALOG_CATEGORIES, CATALOG_EXPIRES_CEILING_DAYS, entryMismatch, generatedAtProblem, isBesideIndex, officialProblems, parseCatalog, type Catalog } from '../core/plugins/catalog'
+import { CATALOG_CATEGORIES, CATALOG_EXPIRES_CEILING_DAYS, CATALOG_SCREENSHOT_ALT_MAX, CATALOG_SCREENSHOT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX, entryMismatch, generatedAtProblem, isBesideIndex, officialProblems, parseCatalog, type Catalog } from '../core/plugins/catalog'
 import { parseKeyList } from '../core/plugins/keyList'
 import { parseManifest } from '../core/plugins/manifest'
 import { parseStrictJson } from '../core/plugins/strictJson'
@@ -351,6 +351,48 @@ async function keyListProblem(a: Ctx): Promise<string | null> {
   return null
 }
 
+/** The problems of each entry's `docsUrl` and `screenshots` (PE-E part 1), read from the raw index since the parser drops
+ *  what it cannot read: an https docs address; at most CATALOG_SCREENSHOTS_MAX screenshots, each a `.png` or `.webp` file
+ *  beside the index, at most CATALOG_SCREENSHOT_MAX_BYTES, really that image, with the sha256 the index names and alt text
+ *  of 1 to CATALOG_SCREENSHOT_ALT_MAX characters. */
+async function presentationProblems(text: string, base: string): Promise<string[]> {
+  const out: string[] = []
+  const raw = JSON.parse(text) as { plugins?: unknown }
+  for (const p of Array.isArray(raw.plugins) ? raw.plugins : []) {
+    if (typeof p !== 'object' || p === null) continue
+    const e = p as Record<string, unknown>
+    const id = String(e.id)
+    if (e.docsUrl !== undefined && !(typeof e.docsUrl === 'string' && isHttps(e.docsUrl))) out.push(`${id}: docsUrl must be an https address`)
+    if (e.screenshots === undefined) continue
+    if (!Array.isArray(e.screenshots)) {
+      out.push(`${id}: screenshots must be a list`)
+      continue
+    }
+    if (e.screenshots.length > CATALOG_SCREENSHOTS_MAX) out.push(`${id}: at most ${CATALOG_SCREENSHOTS_MAX} screenshots`)
+    for (const s of e.screenshots as Record<string, unknown>[]) {
+      const at = String(s?.path)
+      const kind = /\.png$/i.test(at) ? 'PNG' : /\.webp$/i.test(at) ? 'WebP' : null
+      if (typeof s?.path !== 'string' || !isBesideIndex(s.path) || kind === null) {
+        out.push(`${id}: screenshot ${at} must be a .png or .webp file beside the index`)
+        continue
+      }
+      if (typeof s.alt !== 'string' || s.alt.trim() === '' || s.alt.length > CATALOG_SCREENSHOT_ALT_MAX)
+        out.push(`${id}: screenshot ${at} needs alt text of 1 to ${CATALOG_SCREENSHOT_ALT_MAX} characters`)
+      const bytes = await fs.readFile(path.resolve(base, at)).catch(() => null)
+      if (bytes === null) {
+        out.push(`${id}: screenshot ${at} is missing`)
+        continue
+      }
+      if (bytes.length > CATALOG_SCREENSHOT_MAX_BYTES) out.push(`${id}: screenshot ${at} is larger than 1 MiB`)
+      const png = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      const webp = bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+      if ((kind === 'PNG' && !png) || (kind === 'WebP' && !webp)) out.push(`${id}: screenshot ${at} is not a ${kind}`)
+      if (createHash('sha256').update(bytes).digest('hex') !== s.sha256) out.push(`${id}: screenshot ${at} does not have the sha256 the index names`)
+    }
+  }
+  return out
+}
+
 async function validate(a: Ctx): Promise<Outcome> {
   if (typeof a.args.path !== 'string' || a.args.path === '') return invalid('plugins registry-validate needs --path <index.json>')
   const file = path.resolve(a.cwd, a.args.path)
@@ -438,6 +480,8 @@ async function validate(a: Ctx): Promise<Outcome> {
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {})
   }
+  // PE-E part 1: the parser drops a docs address or screenshots it cannot read; a maintainer hears each problem
+  problems.push(...(await presentationProblems(text, base)))
   const reviewed = a.args.previous !== undefined ? { review } : {}
   if (problems.length > 0) return failed(`${a.args.path} has problems: ${problems.join('; ')}`, { problems, ...(warnings.length > 0 ? { warnings } : {}), ...reviewed })
   return {

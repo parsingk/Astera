@@ -57,6 +57,8 @@ repository, named by exact version and pinned by their sha256.
       "license": "Apache-2.0",
       "sourceUrl": "https://example.invalid/hello",
       "issuesUrl": "https://example.invalid/hello/issues",
+      "docsUrl": "https://example.invalid/hello/docs",
+      "screenshots": [{ "path": "screenshots/hello-panel.png", "sha256": "<the image's sha256>", "alt": "The Hello panel open beside a project" }],
       "versions": [
         {
           "version": "0.1.0",
@@ -81,14 +83,17 @@ repository, named by exact version and pinned by their sha256.
   index is shown with a warning and installs nothing, so publish a fresh one before then. `generatedAt`, optional, is
   when it was made; one more than a day in the future is refused.
 - `id` is the package name, `publisher` lower-case letters, digits and `-`, `category` one of development, agents,
-  devops, themes, quality. `tags` are up to 8 short lower-case words for search.
+  devops, themes, quality. `tags` are up to 8 short lower-case words for search. `docsUrl`, optional, is the plugin's
+  documentation (https). `screenshots`, optional, lists up to 6 PNG or WebP files beside the index, each at most 1 MiB,
+  with its sha256 and alt text of at most 200 characters; astera.run shows them, the app does not. `registry-validate`
+  checks each file.
 - `trustLevel` is the level the package's manifest gives: `trusted` (a host program, native code with the person's
   rights), `restricted-ui` (pages only) or `declarative` (themes only). Astera refuses a package whose manifest says
   otherwise.
 - Each version is exact: `artifactUrl`, `sha256` and `sizeBytes` of the package bytes, `asteraRange` (comparators such
   as `>=1.6.0 <2.0.0`), and `permissions`, the most the package may ask for. Astera refuses a package that asks for one
   not listed. `apiVersion`, optional, is the Plugin API the package speaks, and must be its manifest's. `platforms`,
-  optional, is where it runs; absent means everywhere.
+  optional, is where it runs; absent means everywhere. Astera never offers or installs a version for another platform.
 - `revoked` names a version, or `*` for all, with a reason. A revoked version is never offered; one installed from the
   catalog is turned off when a verified index names it, cannot be turned on, and is not deleted.
 - `publishers` says who may publish which package names: an exact name, or `@scope/*` for a whole scope.

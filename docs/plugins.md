@@ -1105,6 +1105,12 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   Settings, Plugins, Catalog) stops the checks after the start's offline one, and the catalog then says that
   revocations are not checked automatically; `--auto-check on` checks at once.
 - Catalog installs are told apart from folder, npm and package-file installs, which stay as they were.
+- A version that names `platforms` runs only there: Astera never offers or installs another platform's version, and
+  refuses one named by `--version`, saying where it runs.
+- An entry may name `docsUrl`, its documentation (an https address), and up to 6 `screenshots`, each a PNG or WebP file
+  of at most 1 MiB beside the index with its sha256 and alt text (at most 200 characters). Screenshots are shown on
+  astera.run, not in the app. A value Astera cannot read is left out of the entry rather than refusing the index;
+  `astera plugins registry-validate` names each problem.
 - A download (the index, its signature, the key list, a package) follows a redirect only to the host it started from,
   or to `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `astera.run`, where
   GitHub serves release files and Astera has its site; never to `localhost` or a loopback or private address.

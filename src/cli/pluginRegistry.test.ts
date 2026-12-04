@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { execFile } from 'node:child_process'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -92,6 +92,66 @@ describe('plugins registry-validate', () => {
     await fs.writeFile(path.join(dir, 'index.json'), JSON.stringify({ schemaVersion: 1, sequence: 0, expires: 'x', plugins: [] }))
     const r = await run('plugins-registry-validate', { path: 'index.json' })
     expect(r.ok === false && r.error.message).toBe('index.json has problems: sequence must be a whole number of 1 or more; expires must be a date and time')
+  })
+})
+
+// PE-E part 1: the parser drops a docs address or screenshots it cannot read; the maintainer's check names each problem
+describe('plugins registry-validate, docs and screenshots', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)])
+  const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x20, 0, 0, 0]), Buffer.from('WEBP'), Buffer.alloc(32, 2)])
+  const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
+  let published: Record<string, unknown> | null = null
+  /** A good registry entry with two screenshots beside its index, and the index as written with `over` merged into it. */
+  async function registryWith(over: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (published === null) {
+      await copyPluginFolder(path.join(examples, 'hello-panel'), path.join(dir, 'hello'))
+      published = (await okBody('plugins-publish', { path: 'hello', artifactUrl: 'artifacts/astera-hello-panel-0.1.0.tgz', publisher: 'example', category: 'development', out: 'registry/artifacts/astera-hello-panel-0.1.0.tgz' })).entry as Record<string, unknown>
+    }
+    const b = { entry: published }
+    await fs.mkdir(path.join(dir, 'registry', 'shots'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'registry', 'shots', 'a.png'), PNG)
+    await fs.writeFile(path.join(dir, 'registry', 'shots', 'b.webp'), WEBP)
+    const entry = {
+      ...(b.entry as Record<string, unknown>),
+      docsUrl: 'https://example.invalid/docs',
+      screenshots: [
+        { path: 'shots/a.png', sha256: sha(PNG), alt: 'The panel open' },
+        { path: 'shots/b.webp', sha256: sha(WEBP), alt: 'Its settings' }
+      ],
+      ...over
+    }
+    await fs.writeFile(path.join(dir, 'registry', 'index.json'), JSON.stringify({ schemaVersion: 1, sequence: 1, expires: '2099-01-01T00:00:00Z', plugins: [entry] }))
+    return entry
+  }
+  const problemsOf = async (): Promise<string> => {
+    const r = await run('plugins-registry-validate', { path: 'registry/index.json' })
+    return r.ok ? '' : r.error.message
+  }
+
+  it('registry-validate checks docsUrl and every screenshot', async () => {
+    await registryWith({})
+    expect(await problemsOf()).toBe('')
+    const cases: [Record<string, unknown>, string][] = [
+      [{ docsUrl: 'http://example.invalid/docs' }, 'astera-hello-panel: docsUrl must be an https address'],
+      [{ screenshots: Array.from({ length: 7 }, () => ({ path: 'shots/a.png', sha256: sha(PNG), alt: 'x' })) }, 'astera-hello-panel: at most 6 screenshots'],
+      [{ screenshots: [{ path: '../a.png', sha256: sha(PNG), alt: 'x' }] }, 'astera-hello-panel: screenshot ../a.png must be a .png or .webp file beside the index'],
+      [{ screenshots: [{ path: 'shots/c.png', sha256: sha(PNG), alt: 'x' }] }, 'astera-hello-panel: screenshot shots/c.png is missing'],
+      [{ screenshots: [{ path: 'shots/a.png', sha256: 'f'.repeat(64), alt: 'x' }] }, 'astera-hello-panel: screenshot shots/a.png does not have the sha256 the index names'],
+      [{ screenshots: [{ path: 'shots/a.png', sha256: sha(PNG), alt: '' }] }, 'astera-hello-panel: screenshot shots/a.png needs alt text of 1 to 200 characters'],
+      [{ screenshots: [{ path: 'shots/a.png', sha256: sha(PNG), alt: 'x'.repeat(201) }] }, 'astera-hello-panel: screenshot shots/a.png needs alt text of 1 to 200 characters']
+    ]
+    for (const [over, want] of cases) {
+      await registryWith(over)
+      expect(await problemsOf(), JSON.stringify(over)).toContain(want)
+    }
+    // Not the image its name says, and too large (each file written over the good one the entry starts with)
+    await registryWith({ screenshots: [{ path: 'shots/a.png', sha256: sha(WEBP), alt: 'x' }] })
+    await fs.writeFile(path.join(dir, 'registry', 'shots', 'a.png'), WEBP)
+    expect(await problemsOf()).toContain('astera-hello-panel: screenshot shots/a.png is not a PNG')
+    const big = Buffer.concat([PNG, Buffer.alloc(1024 * 1024)])
+    await registryWith({ screenshots: [{ path: 'shots/a.png', sha256: sha(big), alt: 'x' }] })
+    await fs.writeFile(path.join(dir, 'registry', 'shots', 'a.png'), big)
+    expect(await problemsOf()).toContain('astera-hello-panel: screenshot shots/a.png is larger than 1 MiB')
   })
 })
 
