@@ -713,7 +713,7 @@ export const ko = {
   'settings.plugins.remove.left': '{name} 플러그인을 제거했지만 지우지 못한 것이 있습니다: {warning}',
   'settings.plugins.remove.deleteData': '설정과 데이터도 함께 지우기',
   'settings.plugins.remove.deleteDataHint': '설정, 패널 데이터, 백업까지 지웁니다. 다시 설치해도 아무것도 돌아오지 않습니다.',
-  'settings.plugins.remove.kept': '{name} 플러그인을 제거했습니다. 같은 곳에서 다시 설치할 때 쓰도록 설정과 패널 데이터는 남겨 두었습니다.',
+  'settings.plugins.remove.kept': '{name} 플러그인을 제거했습니다. 같은 곳에서 다시 설치할 때 쓰도록 설정과 패널 데이터는 {dir}에 남겨 두었습니다. 지우려면 남긴 데이터 목록에서 지우기를 누르거나 astera plugins remove --id {id} --delete-data 를 실행하세요.',
   'settings.plugins.remove.secretsDeleted': '비밀 값을 지웠습니다: {names}. 플러그인에 준 토큰은 그 서비스에서 아직 쓰일 수 있으니 거기서 폐기하세요.',
   'settings.plugins.kept.title': '제거한 플러그인이 남긴 데이터',
   'settings.plugins.kept.row': '{id}: {date}에 남김 (설정 {settings}개, 패널 데이터 {size}, 백업 {backups}개)',

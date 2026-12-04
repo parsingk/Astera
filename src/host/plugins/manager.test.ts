@@ -3018,6 +3018,40 @@ describe('the crash loop', () => {
     expect(await starts()).toEqual([])
   })
 
+  // Final review m1: a Host that leaves on its own while its start still waits for the lock has started nothing
+  it('a Host that leaves while its start waits for the lock counts nothing', async () => {
+    await installOne()
+    let release = (): void => {}
+    const held = withPluginsEditLock(pluginsRoot(profile), () => new Promise<void>((r) => (release = r)))
+    await new Promise((r) => setTimeout(r, 50))
+    const h = host()
+    const starting = h.m.startAll()
+    await new Promise((r) => setTimeout(r, 100))
+    await h.m.leaving()
+    release()
+    await held
+    await starting
+    expect(await starts()).toEqual([])
+  })
+
+  // Final review m11: only a start that runs a plugin process counts; a panel-only plugin starts none
+  it('a start that runs no plugin process counts nothing', async () => {
+    const at = await plugin('panel only', {
+      name: 'hello-panel',
+      permissions: ['commands.register', 'panels.register'],
+      astera: { apiVersion: '2', entry: undefined, ui: 'dist/ui/index.html', contributes: { commands: [{ id: 'open', title: 'Open', panel: 'main' }], panels: [{ id: 'main', title: 'Hello' }] } }
+    })
+    await fs.mkdir(path.join(at, 'dist', 'ui'), { recursive: true })
+    await fs.writeFile(path.join(at, 'dist', 'ui', 'index.html'), '<!doctype html><title>hello</title>')
+    expect((await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).install({ path: at, grant: ['commands.register', 'panels.register'] })).status).toBe(200)
+    await host().m.startAll()
+    expect(existsSync(startsFile())).toBe(false)
+    // Nor a Host with no runtime to start one
+    await installOne()
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0', now: () => clock }).startAll()
+    expect(existsSync(startsFile())).toBe(false)
+  })
+
   it('a start with no enabled plugin, and starts spread over more than 10 minutes, count nothing', async () => {
     await host().m.startAll()
     expect(existsSync(startsFile())).toBe(false)

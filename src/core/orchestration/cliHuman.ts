@@ -841,7 +841,13 @@ export function humanFor(
       const secrets = Array.isArray(data.deletedSecrets) ? (data.deletedSecrets as unknown[]).map(str) : []
       return [
         `removed ${str(data.id)}${typeof data.version === 'string' ? ` ${data.version}` : ''}${noHost}`,
-        ...(kept !== null ? [`kept its settings and panel data (${keptCounts(kept)}) for an install from the same place`] : []),
+        // Final review I4: where, and how to delete it, as the design's words say
+        ...(kept !== null
+          ? [
+              `kept its settings and panel data (${keptCounts(kept)})${typeof kept.dir === 'string' ? ` in ${kept.dir}` : ''} for an install from the same place`,
+              `astera plugins remove --id ${str(data.id)} --delete-data deletes them, as Delete under the kept data in Settings, Plugins does`
+            ]
+          : []),
         ...(secrets.length > 0 ? [`deleted its secrets: ${secrets.join(', ')}; a token you gave it may still work at its service: revoke it there`] : []),
         ...(typeof data.warning === 'string' ? [`warning: ${data.warning}`] : [])
       ].join('\n')

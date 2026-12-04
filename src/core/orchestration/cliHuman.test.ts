@@ -1517,9 +1517,11 @@ describe('plugins list and the catalog', () => {
       kept: { settings: 2, storageBytes: 10, backups: 1, dir: '/p' },
       deletedSecrets: ['api', 'token']
     }) as string
+    // Final review I4: where it was kept, and how to delete it, as the design's words say
     expect(out.split('\n')).toEqual([
       'removed a 1.0.0',
-      'kept its settings and panel data (2 settings, 10 bytes, 1 backup) for an install from the same place',
+      'kept its settings and panel data (2 settings, 10 bytes, 1 backup) in /p for an install from the same place',
+      'astera plugins remove --id a --delete-data deletes them, as Delete under the kept data in Settings, Plugins does',
       'deleted its secrets: api, token; a token you gave it may still work at its service: revoke it there'
     ])
     expect(humanFor('plugins-remove', { id: 'a', version: '1.0.0', removed: true, deletedSecrets: [], offline: true })).toBe(

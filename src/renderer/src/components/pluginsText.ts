@@ -121,7 +121,8 @@ export function removeDoneLines(name: string, body: Record<string, unknown>, t: 
     typeof body.warning === 'string'
       ? t('settings.plugins.remove.left', { name, warning: body.warning })
       : typeof body.kept === 'object' && body.kept !== null
-        ? t('settings.plugins.remove.kept', { name })
+        ? // Final review I4: where, and how to delete it
+          t('settings.plugins.remove.kept', { name, dir: str((body.kept as { dir?: unknown }).dir), id: str(body.id) })
         : t('settings.plugins.remove.done', { name }),
     ...(secrets.length > 0 ? [t('settings.plugins.remove.secretsDeleted', { names: secrets.join(', ') })] : [])
   ]

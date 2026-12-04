@@ -702,7 +702,7 @@ export const es: Catalog = {
   'settings.plugins.remove.left': 'Se quitó el plugin {name}, pero no se pudo eliminar algo: {warning}',
   'settings.plugins.remove.deleteData': 'Eliminar también su configuración y sus datos',
   'settings.plugins.remove.deleteDataHint': 'También se eliminan la configuración, los datos de panel y las copias de seguridad; nada vuelve si lo instalas de nuevo.',
-  'settings.plugins.remove.kept': 'Se quitó el plugin {name}. Su configuración y sus datos de panel se conservan para una instalación desde el mismo lugar.',
+  'settings.plugins.remove.kept': 'Se quitó el plugin {name}. Su configuración y sus datos de panel se conservan en {dir} para una instalación desde el mismo lugar. Elimínalos en Datos conservados de plugins quitados o con astera plugins remove --id {id} --delete-data.',
   'settings.plugins.remove.secretsDeleted': 'Se eliminaron sus secretos: {names}. Un token que le diste puede seguir funcionando en su servicio: revócalo allí.',
   'settings.plugins.kept.title': 'Datos conservados de plugins quitados',
   'settings.plugins.kept.row': '{id}: conservado el {date} (configuración: {settings}, datos de panel: {size}, copias de seguridad: {backups})',

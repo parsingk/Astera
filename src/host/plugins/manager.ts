@@ -696,12 +696,22 @@ export function createPluginManager(d: {
   /** This Host's start, until it settles (PE-D part 3): its time in the starts file and the timer that removes it. */
   let unsettled: { at: number; timer: ReturnType<typeof setTimeout> } | null = null
 
+  /** Set once the Host leaves on its own (final review m1): a start still waiting for the lock then counts nothing. */
+  let left = false
+
   /** Counts this Host's start toward a crash loop, before anything starts: three unsettled starts within the window turn
    *  Safe Mode on, with its reason; otherwise this start is added and settles after `startSettleMs`. A start with Safe Mode
-   *  already on, or with no enabled plugin, counts nothing. */
-  async function countStart(): Promise<void> {
-    if (await inSafeMode()) return
-    if (!(await readRegistry(root).catch(() => [] as PluginRecord[])).some((r) => r.enabled)) return
+   *  already on, or one that would start no plugin process (none enabled and runnable here, or no runtime: final review
+   *  m11), counts nothing. */
+  async function countStart(kept: Parameters<typeof catalogFacts>[1]): Promise<void> {
+    if (left || !d.runtime || (await inSafeMode())) return
+    let runs = false
+    for (const r of await readRegistry(root).catch(() => [] as PluginRecord[]))
+      if (catalogFacts(r, kept, host.version).revoked === undefined && (await runnable(r)) !== null) {
+        runs = true
+        break
+      }
+    if (!runs) return
     const at = now()
     const { recent, loop } = crashLoopOf(await readStarts(root), at)
     if (loop) {
@@ -2338,11 +2348,11 @@ export function createPluginManager(d: {
       serial(() =>
         // PE-D part 3: under the CLI's edit lock, so an edit made with no Host finishes before anything starts
         underEditLock(async () => {
+          const kept = await catalogStore.current()
           // PE-D part 3: counted before anything starts, so a crash loop starts nothing
-          await countStart().catch((e: unknown) => d.log?.(`plugins: the Host's start could not be counted toward a crash loop: ${e instanceof Error ? e.message : String(e)}`))
+          await countStart(kept).catch((e: unknown) => d.log?.(`plugins: the Host's start could not be counted toward a crash loop: ${e instanceof Error ? e.message : String(e)}`))
           // PE-D part 2a: what the kept index revokes is turned off before anything starts, with no network and expired or
           // not (an expired index still knows what it revoked)
-          const kept = await catalogStore.current()
           await turnOffRevoked(kept).catch((e: unknown) => d.log?.(`plugins: a version the kept catalog revokes could not be turned off at start: ${e instanceof Error ? e.message : String(e)}`))
           // One that could not be turned off is still not started (final review minor 4)
           for (const r of await readRegistry(root)) if (catalogFacts(r, kept, host.version).revoked === undefined) await startOrFail(r)
@@ -2354,7 +2364,10 @@ export function createPluginManager(d: {
         // PE-D part 2a: then the catalog is checked, never before the plugins have started
         watchCatalog()
       }),
-    leaving: () => settle(),
+    leaving: () => {
+      left = true
+      return settle()
+    },
     records: () => readRegistry(root)
   }
 }

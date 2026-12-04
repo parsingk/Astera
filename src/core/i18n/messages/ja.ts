@@ -698,7 +698,7 @@ export const ja: Catalog = {
   'settings.plugins.remove.left': '{name} プラグインを削除しましたが、削除できなかったものがあります: {warning}',
   'settings.plugins.remove.deleteData': '設定とデータも削除する',
   'settings.plugins.remove.deleteDataHint': '設定、パネルのデータ、バックアップも削除します。再びインストールしても何も戻りません。',
-  'settings.plugins.remove.kept': '{name} プラグインを削除しました。同じ場所から再びインストールするときのために設定とパネルのデータは残してあります。',
+  'settings.plugins.remove.kept': '{name} プラグインを削除しました。同じ場所から再びインストールするときのために設定とパネルのデータは {dir} に残してあります。削除するには「削除したプラグインの残っているデータ」で削除するか、astera plugins remove --id {id} --delete-data を実行してください。',
   'settings.plugins.remove.secretsDeleted': '秘密の値を削除しました: {names}。プラグインに渡したトークンはそのサービスでまだ使えるかもしれません。そちらで無効にしてください。',
   'settings.plugins.kept.title': '削除したプラグインの残っているデータ',
   'settings.plugins.kept.row': '{id}: {date} に保持 (設定: {settings}、パネルのデータ: {size}、バックアップ: {backups})',

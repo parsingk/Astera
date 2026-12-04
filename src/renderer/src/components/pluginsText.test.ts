@@ -70,9 +70,10 @@ describe('noticeLines', () => {
 // is on
 describe('removal, kept data and Safe Mode', () => {
   it('removeDoneLines say what was kept and deleted in each language', () => {
-    const body = { id: 'a', removed: true, kept: { settings: 2, storageBytes: 10, backups: 1 }, deletedSecrets: ['api', 'token'] }
+    const body = { id: 'a', removed: true, kept: { settings: 2, storageBytes: 10, backups: 1, dir: 'D:/p/plugins' }, deletedSecrets: ['api', 'token'] }
+    // Final review I4: where it was kept, and how to delete it
     expect(removeDoneLines('Jira', body, en)).toEqual([
-      'Removed the Jira plugin. Its settings and panel data are kept for an install from the same place.',
+      'Removed the Jira plugin. Its settings and panel data are kept in D:/p/plugins for an install from the same place. Delete them under Kept data of removed plugins, or with astera plugins remove --id a --delete-data.',
       'Deleted its secrets: api, token. A token you gave it may still work at its service: revoke it there.'
     ])
     expect(removeDoneLines('Jira', { id: 'a', removed: true, deletedSecrets: [] }, en)).toEqual(['Removed the Jira plugin.'])
@@ -81,6 +82,8 @@ describe('removal, kept data and Safe Mode', () => {
       const lines = removeDoneLines('Jira', body, t)
       expect(lines).toHaveLength(2)
       expect(lines[0]).toContain('Jira')
+      expect(lines[0]).toContain('D:/p/plugins')
+      expect(lines[0]).toContain('astera plugins remove --id a --delete-data')
       expect(lines[1]).toContain('api, token')
       expect(lines).not.toEqual(removeDoneLines('Jira', body, en))
     }

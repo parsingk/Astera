@@ -708,7 +708,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.remove.left': 'Removed the {name} plugin, but something could not be deleted: {warning}',
   'settings.plugins.remove.deleteData': 'Also delete its settings and data',
   'settings.plugins.remove.deleteDataHint': 'Settings, panel data and backups go too; nothing comes back if you install it again.',
-  'settings.plugins.remove.kept': 'Removed the {name} plugin. Its settings and panel data are kept for an install from the same place.',
+  'settings.plugins.remove.kept': 'Removed the {name} plugin. Its settings and panel data are kept in {dir} for an install from the same place. Delete them under Kept data of removed plugins, or with astera plugins remove --id {id} --delete-data.',
   'settings.plugins.remove.secretsDeleted': 'Deleted its secrets: {names}. A token you gave it may still work at its service: revoke it there.',
   'settings.plugins.kept.title': 'Kept data of removed plugins',
   'settings.plugins.kept.row': '{id}: kept on {date} (settings: {settings}, panel data: {size}, backups: {backups})',
