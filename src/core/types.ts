@@ -2252,7 +2252,9 @@ export interface PluginsApi {
   install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
   setEnabled(id: string, enabled: boolean): Promise<PluginsCallAnswer>
   /** `deleteData`: its settings, panel data and backups go too; otherwise they are kept (PE-D part 3). */
-  remove(id: string, o?: { deleteData?: boolean }): Promise<PluginsCallAnswer>
+  /** `deleteData`: its settings and data go too (PE-D part 3); `keptOnly`: only the kept data of an id no longer installed,
+   *  refused for one installed again (Settings' Delete, final review m9). */
+  remove(id: string, o?: { deleteData?: boolean; keptOnly?: boolean }): Promise<PluginsCallAnswer>
   logs(id: string, lines: number): Promise<PluginsCallAnswer>
   /** The Plugin Inspector (Phase 2 remaining): one plugin with its call counts, its checks, its recent records. */
   get(id: string): Promise<PluginsCallAnswer>

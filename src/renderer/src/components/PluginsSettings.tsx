@@ -273,7 +273,8 @@ export function PluginsSettings(): React.JSX.Element {
     if (!(await confirmModal({ title: t('settings.plugins.kept.deleteTitle', { id }), body: t('settings.plugins.kept.deleteBody'), confirmLabel: t('settings.plugins.kept.delete') }))) return
     await change(
       id,
-      () => window.api.plugins.remove(id),
+      // Kept data only: a plugin installed again since the list was read is refused, not removed (final review m9)
+      () => window.api.plugins.remove(id, { keptOnly: true }),
       () => toast.success(t('settings.plugins.kept.deleted', { id }))
     )
   }

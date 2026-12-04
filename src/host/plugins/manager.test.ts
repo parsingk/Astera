@@ -2913,6 +2913,21 @@ describe('removing a plugin keeps its data', () => {
     expect(done.keptDataUsed).toBeUndefined()
   })
 
+  // Final review m9: Settings' Delete of kept data never removes the plugin installed again since the list was read
+  it('a removal of kept data only refuses an id that is installed', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    await manager.install({ path: src, grant: [] })
+    const r = await manager.remove(ID, { keptOnly: true })
+    expect(r.status).toBe(409)
+    expect(body(r).error).toBe(`${ID} is installed again; remove it instead`)
+    expect((await listed()).map((p) => p.id)).toEqual([ID])
+    await manager.remove(ID)
+    expect(body(await manager.remove(ID, { keptOnly: true }))).toEqual({ id: ID, removed: false, keptDataDeleted: true })
+  })
+
   // Final review I3: data a removal stopped half way left with no note is deleted by the id, and by the next install
   it('data with no note is deleted by remove --id and by the next install', async () => {
     const orphan = async (): Promise<void> => {

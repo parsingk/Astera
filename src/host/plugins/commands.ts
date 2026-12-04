@@ -303,8 +303,10 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
     case 'plugins-remove':
       answer = await manager.remove(args.id, {
         ...(args.keepData !== undefined ? { keepData: args.keepData } : {}),
-        // PE-D part 3: its settings and data go too only when asked
-        ...(args.deleteData !== undefined ? { deleteData: args.deleteData } : {})
+        // PE-D part 3: its settings and data go too only when asked; Settings' Delete asks for kept data only (final
+        // review m9)
+        ...(args.deleteData !== undefined ? { deleteData: args.deleteData } : {}),
+        ...(args.keptOnly !== undefined ? { keptOnly: args.keptOnly } : {})
       })
       break
     case 'plugins-dev-hold':

@@ -95,9 +95,12 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     const { route, sent } = host()
     await route.remove('a', { deleteData: true })
     await route.remove('b')
+    // Final review m9: Settings' Delete of kept data asks for kept data only
+    await route.remove('c', { keptOnly: true })
     expect(sent.map((m) => [m.cmd, m.args])).toEqual([
       ['plugins-remove', { id: 'a', deleteData: true }],
-      ['plugins-remove', { id: 'b' }]
+      ['plugins-remove', { id: 'b' }],
+      ['plugins-remove', { id: 'c', keptOnly: true }]
     ])
   })
 

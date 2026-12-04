@@ -67,8 +67,9 @@ export interface PluginManager {
   listNow(): Promise<PluginsAnswer>
   get(id: unknown): Promise<PluginsAnswer>
   setEnabled(id: unknown, enabled: boolean): Promise<PluginsAnswer>
-  /** With `keepData: true`, a dev install's removal: its settings and secrets stay for the next dev (PE-B part 3). */
-  remove(id: unknown, o?: { keepData?: unknown; deleteData?: unknown }): Promise<PluginsAnswer>
+  /** With `keepData: true`, a dev install's removal: its settings and secrets stay for the next dev (PE-B part 3). With
+   *  `keptOnly: true`, only the kept data of an id no longer installed (Settings' Delete, PE-D part 3 final review m9). */
+  remove(id: unknown, o?: { keepData?: unknown; deleteData?: unknown; keptOnly?: unknown }): Promise<PluginsAnswer>
   /** Holds a dev install for the connection `socket` (PE-B part 3): when that connection goes, however `plugins dev`
    *  ended, the install is removed as dev's own removal would remove it. */
   holdDev(id: unknown, socket: unknown): Promise<PluginsAnswer>
@@ -1658,11 +1659,13 @@ export function createPluginManager(d: {
     }
   }
 
-  async function remove(id: unknown, o: { keepData?: unknown; deleteData?: unknown } = {}): Promise<PluginsAnswer> {
+  async function remove(id: unknown, o: { keepData?: unknown; deleteData?: unknown; keptOnly?: unknown } = {}): Promise<PluginsAnswer> {
     const want = idOf('plugins-remove', id)
     const keepData = o.keepData === true
     const records = await readRegistry(root)
     const r = records.find((x) => x.id === want)
+    // Settings' Delete of kept data, read a moment ago: an id installed again since is not taken away (final review m9)
+    if (r && o.keptOnly === true) throw new Refused(409, `${want} is installed again; remove it instead`)
     if (!r) {
       // An id no longer installed whose data a removal kept, or a removal stopped half way left with no note (final review
       // I3): that data goes now, and the answer says so (PE-B part 3)

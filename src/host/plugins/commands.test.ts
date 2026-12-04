@@ -266,6 +266,10 @@ describe('pluginsCommand records changes in the audit log', () => {
     manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, kept: { settings: 2, storageBytes: 9, backups: 1, dir: '/x' }, deletedSecrets: ['a', 'b'] }))
     await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p', deleteData: true }, role: 'cli', marks: { effects: 0 }, audit })
     expect(manager.remove).toHaveBeenCalledWith('p', { deleteData: true })
+    // Final review m9: kept data only, as Settings' Delete asks
+    const only = fake()
+    await pluginsCommand({ manager: only, cmd: 'plugins-remove', args: { id: 'p', keptOnly: true }, role: 'app', marks: { effects: 0 }, audit: recorder() })
+    expect(only.remove).toHaveBeenCalledWith('p', { keptOnly: true })
     expect(audit.recs).toEqual([{ plugin: 'p', event: 'removed', by: 'cli', version: '2.0.0', detail: 'kept its settings and panel data; deleted 2 secrets' }])
     manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, deletedSecrets: [] }))
     await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p', deleteData: true }, role: 'cli', marks: { effects: 0 }, audit })
