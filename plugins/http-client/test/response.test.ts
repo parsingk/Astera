@@ -1,0 +1,40 @@
+// Showing a response (PE-02): JSON pretty-printed, anything else as text (HTML never rendered), a binary body as its
+// size, and what the broker says about a cut body or a redirect it stopped at.
+import { describe, it, expect } from 'vitest'
+import { loadUi } from './loadUi'
+
+const { response } = loadUi(['lib/response.js'])
+const res = (over: Record<string, unknown> = {}) => ({ status: 200, headers: {}, body: '', bodyEncoding: 'text', ms: 5, ...over })
+
+describe('showing a response', () => {
+  // Review Focus 5
+  it('shows JSON pretty, HTML and anything else as text, and binary as its size', () => {
+    expect(response.viewOf(res({ headers: { 'content-type': 'application/json; charset=utf-8' }, body: '{"a":[1,2]}' }))).toEqual({
+      kind: 'json',
+      text: '{\n  "a": [\n    1,\n    2\n  ]\n}',
+      bytes: 11,
+      truncated: false,
+      redirectedTo: null
+    })
+    expect(response.viewOf(res({ headers: { 'Content-Type': 'application/problem+json' }, body: '{"t":1}' })).kind).toBe('json')
+    expect(response.viewOf(res({ headers: { 'content-type': 'application/json' }, body: '{oops' }))).toMatchObject({ kind: 'text', text: '{oops' })
+    const html = '<script>alert(1)</script><h1>Hi</h1>'
+    expect(response.viewOf(res({ headers: { 'content-type': 'text/html' }, body: html }))).toMatchObject({ kind: 'text', text: html })
+    expect(response.viewOf(res({ body: '한글' })).bytes).toBe(6)
+    expect(response.viewOf(res({ bodyEncoding: 'base64', body: 'AAEC/w==' }))).toEqual({ kind: 'binary', text: null, bytes: 4, truncated: false, redirectedTo: null })
+    expect(response.viewOf(res({ bodyEncoding: 'base64', body: 'AAECAw' })).bytes).toBe(4)
+  })
+
+  it('says when the body was cut and where a redirect stopped', () => {
+    expect(response.viewOf(res({ body: 'x', truncated: true }))).toMatchObject({ truncated: true })
+    expect(response.viewOf(res({ status: 302, redirectedTo: 'http://localhost:9' }))).toMatchObject({ redirectedTo: 'http://localhost:9' })
+  })
+
+  it('formats sizes and times', () => {
+    expect(response.formatBytes(512)).toBe('512 B')
+    expect(response.formatBytes(1536)).toBe('1.5 KiB')
+    expect(response.formatBytes(20 * 1024 * 1024)).toBe('20.0 MiB')
+    expect(response.formatMs(85)).toBe('85 ms')
+    expect(response.formatMs(1234)).toBe('1.2 s')
+  })
+})
