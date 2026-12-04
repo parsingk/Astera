@@ -1243,3 +1243,31 @@ describe('auto-update', () => {
     expect((await recordOf())?.version).toBe('0.1.0')
   })
 })
+
+// PE-E part 1: where a version runs decides what is offered, and the answer says who publishes and what is revoked
+describe('the catalog and where a version runs', () => {
+  type Row = Record<string, unknown>
+  it('an exact version for another platform is refused by name', async () => {
+    manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock, officialCatalog: OFFICIAL(), platform: { os: 'win32', arch: 'x64' } })
+    const p = await pack('1.1.0')
+    await publish(1, [{ ...versionEntry('1.1.0', p), platforms: [{ os: 'linux', arch: 'x64' }] }])
+    await configure()
+    await manager.catalog({ refresh: true })
+    const r = await manager.catalogInspect({ id: 'astera-hello-panel', version: '1.1.0' })
+    expect(r.status).toBe(409)
+    expect(body(r).error).toBe('astera-hello-panel 1.1.0 runs on linux/x64, not win32/x64')
+    expect((body(await manager.catalog({})).plugins as Row[])[0].latest).toBeNull()
+  })
+
+  it('the catalog answer names the publisher and the revoked versions', async () => {
+    const p1 = await pack('0.1.0')
+    const p2 = await pack('0.2.0')
+    await publish(1, [versionEntry('0.1.0', p1), versionEntry('0.2.0', p2)], {
+      publishers: [{ id: 'example', name: 'Example Org', ids: ['astera-hello-panel'] }],
+      revoked: [{ id: 'astera-hello-panel', version: '0.1.0', reason: 'leaks a token' }]
+    })
+    await configure()
+    const entry = (body(await manager.catalog({ refresh: true })).plugins as Row[])[0]
+    expect(entry).toMatchObject({ publisherName: 'Example Org', revokedVersions: { '0.1.0': 'leaks a token' } })
+  })
+})

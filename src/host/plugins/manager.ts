@@ -8,7 +8,7 @@ import { capabilityPermissionProblem, incompatibility, isSemver, parseManifest, 
 import { PluginCopyRefused, copyPluginFolder, layoutProblem } from './copyFolder'
 import { readPackage } from './packageFile'
 import type { PluginCalls } from '../../core/plugins/pluginCalls'
-import { compareVersions, entryMismatch, isRevoked, latestCompatible, type CatalogEntry, type CatalogVersion } from '../../core/plugins/catalog'
+import { compareVersions, entryMismatch, isRevoked, latestCompatible, runsOn, type CatalogEntry, type CatalogPlatform, type CatalogVersion } from '../../core/plugins/catalog'
 import { SourceRefused, catalogSourceProblem, createCatalogStore } from './catalogStore'
 import type { CatalogKey } from './catalogVerify'
 import type { OfficialCatalog } from './trustRoot'
@@ -270,13 +270,15 @@ export function createPluginManager(d: {
   editLockWaitMs?: number
   /** How long the plugins run before the Host's start settles (PE-D part 3); START_SETTLE_MS unless a test says. */
   startSettleMs?: number
+  /** Where this Astera runs, for choosing a catalog version (PE-E): this process's own unless a test says. */
+  platform?: CatalogPlatform
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
   // every plugin beside it (design P4). Staging and retired folders sit beside the copies and start with a dot, which
   // no npm name does.
   const installed = path.join(root, 'installed')
-  const host = { version: d.hostVersion, capabilities: d.capabilities ?? PLUGIN_SERVED_CAPABILITIES }
+  const host = { version: d.hostVersion, capabilities: d.capabilities ?? PLUGIN_SERVED_CAPABILITIES, platform: d.platform ?? { os: process.platform, arch: process.arch } }
   // The person's npm, or where there is none Astera's own, run on the Host's own Node (plugins 2e-2).
   const npm = d.npm ?? createNpm({ profileDir: d.profileDir, env: process.env, node: process.execPath })
   const now = d.now ?? Date.now
@@ -708,7 +710,7 @@ export function createPluginManager(d: {
     if (left || !d.runtime || (await inSafeMode())) return
     let runs = false
     for (const r of await readRegistry(root).catch(() => [] as PluginRecord[]))
-      if (catalogFacts(r, kept, host.version).revoked === undefined && (await runnable(r)) !== null) {
+      if (catalogFacts(r, kept, host.version, host.platform).revoked === undefined && (await runnable(r)) !== null) {
         runs = true
         break
       }
@@ -758,12 +760,12 @@ export function createPluginManager(d: {
     if (r.source.index !== undefined && r.source.index !== c.url) return undefined
     const entry = catalog.plugins.find((e) => e.id === r.id)
     if (!entry || entry.publisher === r.source.publisher) return undefined
-    const best = c.expired === true ? null : latestCompatible(entry, host.version, (v) => isRevoked(catalog, r.id, v))
+    const best = c.expired === true ? null : latestCompatible(entry, host.version, (v) => isRevoked(catalog, r.id, v), host.platform)
     return { from: r.source.publisher, to: entry.publisher, ...(best && compareVersions(best.version, r.version) > 0 ? { version: best.version } : {}) }
   }
   const factsOf = (r: PluginRecord, c: Parameters<typeof catalogFacts>[1]): RowFacts => {
     const publisherChange = publisherChangeOf(r, c)
-    return { ...catalogFacts(r, c, host.version), ...(isFromCatalog(r, c) ? { fromCatalog: true as const } : {}), ...(publisherChange ? { publisherChange } : {}) }
+    return { ...catalogFacts(r, c, host.version, host.platform), ...(isFromCatalog(r, c) ? { fromCatalog: true as const } : {}), ...(publisherChange ? { publisherChange } : {}) }
   }
 
   // Auto-update's waits (PE-D part 2b), from the last check, in memory: the next check works them out again. A failure is
@@ -1868,7 +1870,7 @@ export function createPluginManager(d: {
   async function revokedReason(r: PluginRecord): Promise<string | null> {
     if (r.source.kind !== 'catalog') return null
     // PE-D part 2a: only for an install from the catalog that is set; one from another catalog is warned, not refused
-    return catalogFacts(r, await catalogStore.current(), host.version).revoked ?? null
+    return catalogFacts(r, await catalogStore.current(), host.version, host.platform).revoked ?? null
   }
 
   // The Host's own check of the catalog (PE-D part 2a, spec §4.3 and §5.2). Off when the person turned it off, and with no
@@ -1926,7 +1928,7 @@ export function createPluginManager(d: {
     const off: string[] = []
     if (!c.catalog) return off
     for (const r of await readRegistry(root)) {
-      if (!r.enabled || catalogFacts(r, c, host.version).revoked === undefined) continue
+      if (!r.enabled || catalogFacts(r, c, host.version, host.platform).revoked === undefined) continue
       // Recorded at the moment it was decided, so the line comes before the stop it causes (final review minor 5)
       const at = now()
       await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
@@ -1946,21 +1948,31 @@ export function createPluginManager(d: {
     const now = await readRegistry(root)
     const plugins = await Promise.all((c.catalog?.plugins ?? []).map(async (e) => {
       const rec = now.find((r) => r.id === e.id)
-      const latest = latestCompatible(e, host.version, (v) => (c.catalog ? isRevoked(c.catalog, e.id, v) : null))
+      const latest = latestCompatible(e, host.version, (v) => (c.catalog ? isRevoked(c.catalog, e.id, v) : null), host.platform)
       // PE-D part 2b: what the newest version asks for that the installed copy did not ask for, as an update's dialog
       // says it; a permission asked before and withheld is not new
       const asked = rec ? await readManifest(path.join(installed, rec.folder)).then((read) => (read.ok ? (read.manifest.permissions as string[]) : [])) : []
       const newPermissions = latest && rec ? latest.permissions.filter((p) => !asked.includes(p)) : []
       // PE-D part 2b: the versions an install from this catalog can go back to
-      const older = rec ? olderVersions(rec, c, host.version) : []
+      const older = rec ? olderVersions(rec, c, host.version, host.platform) : []
+      // PE-E part 1: who publishes it, by name, and which of its versions the catalog revoked, for the details
+      const publisherName = c.catalog?.publishers?.find((p) => p.id === e.publisher)?.name
+      const revokedVersions = Object.fromEntries(
+        e.versions.flatMap((v) => {
+          const why = c.catalog ? isRevoked(c.catalog, e.id, v.version) : null
+          return why !== null ? [[v.version, why]] : []
+        })
+      )
       return {
         ...e,
+        ...(publisherName !== undefined ? { publisherName } : {}),
+        ...(Object.keys(revokedVersions).length > 0 ? { revokedVersions } : {}),
         latest,
         installed: rec ? { version: rec.version, enabled: rec.enabled, fromCatalog: rec.source.kind === 'catalog' } : null,
         // PE-D part 2a (final review minor 15): the same rule as the plugin's row, revoked for an install from this
         // catalog, a softer warning for one from elsewhere
-        ...(rec && catalogFacts(rec, c, host.version).revoked !== undefined ? { installedRevoked: catalogFacts(rec, c, host.version).revoked } : {}),
-        ...(rec && catalogFacts(rec, c, host.version).catalogRevoked !== undefined ? { installedCatalogRevoked: catalogFacts(rec, c, host.version).catalogRevoked } : {}),
+        ...(rec && catalogFacts(rec, c, host.version, host.platform).revoked !== undefined ? { installedRevoked: catalogFacts(rec, c, host.version, host.platform).revoked } : {}),
+        ...(rec && catalogFacts(rec, c, host.version, host.platform).catalogRevoked !== undefined ? { installedCatalogRevoked: catalogFacts(rec, c, host.version, host.platform).catalogRevoked } : {}),
         ...(rec && latest && newPermissions.length > 0 ? { newPermissions } : {}),
         ...(older.length > 0 ? { older } : {})
       }
@@ -2039,7 +2051,7 @@ export function createPluginManager(d: {
           `${rec.id} came from ${describeSource(rec.source)}, not the catalog that is set: go back by installing the older version from there (astera plugins install --npm <name>@<version>, --path <folder> or --file <package.tgz>)`
         )
       if (a.version === undefined) {
-        const newest = olderVersions(rec, c, host.version)[0]
+        const newest = olderVersions(rec, c, host.version, host.platform)[0]
         if (newest === undefined) throw new Refused(404, `the catalog has no older version of ${rec.id} this Astera runs that is not revoked`)
         a = { id: a.id, version: newest }
       } else if (typeof a.version !== 'string' || compareVersions(a.version, rec.version) >= 0)
@@ -2052,13 +2064,16 @@ export function createPluginManager(d: {
     if (!entry) throw new Refused(404, `the catalog lists no plugin ${a.id}`)
     const catalog = c.catalog
     const revoked = (v: string): string | null => isRevoked(catalog, entry.id, v)
-    const version = a.version === undefined ? latestCompatible(entry, host.version, revoked) : entry.versions.find((v) => v.version === a.version)
+    const version = a.version === undefined ? latestCompatible(entry, host.version, revoked, host.platform) : entry.versions.find((v) => v.version === a.version)
     if (!version) throw new Refused(404, a.version === undefined ? `the catalog has no version of ${entry.id} this Astera runs` : `the catalog lists no version ${String(a.version)} of ${entry.id}`)
     const why = revoked(version.version)
     if (why !== null) throw new Refused(409, `${entry.id} ${version.version} was revoked by the catalog (${why})`)
     // An exact version this Astera does not run is refused, not installed to sit idle (Phase 4 gate)
     if (satisfiesRange(host.version, version.asteraRange) !== true)
       throw new Refused(409, `${entry.id} ${version.version} runs on Astera ${version.asteraRange}, and this is ${host.version}`)
+    // PE-E part 1: nor one for another platform
+    if (!runsOn(version, host.platform))
+      throw new Refused(409, `${entry.id} ${version.version} runs on ${(version.platforms ?? []).map((p) => `${p.os}/${p.arch}`).join(', ')}, not ${host.platform.os}/${host.platform.arch}`)
     return { entry, version }
   }
 
@@ -2185,7 +2200,7 @@ export function createPluginManager(d: {
     const entry = c.catalog?.plugins.find((e) => e.id === r.id)
     if (r.autoUpdate !== true || !entry || !isFromCatalog(r, c) || r.activation !== undefined || (await inSafeMode())) return null
     if (!r.enabled && !(await turnedOffByCatalog(r))) return null
-    const f = catalogFacts(r, c, host.version)
+    const f = catalogFacts(r, c, host.version, host.platform)
     const target = f.update ?? f.replacement
     if (!target) return null
     if (r.autoUpdateSkip !== undefined && compareVersions(target.version, r.autoUpdateSkip) <= 0) return null
@@ -2358,7 +2373,7 @@ export function createPluginManager(d: {
           // not (an expired index still knows what it revoked)
           await turnOffRevoked(kept).catch((e: unknown) => d.log?.(`plugins: a version the kept catalog revokes could not be turned off at start: ${e instanceof Error ? e.message : String(e)}`))
           // One that could not be turned off is still not started (final review minor 4)
-          for (const r of await readRegistry(root)) if (catalogFacts(r, kept, host.version).revoked === undefined) await startOrFail(r)
+          for (const r of await readRegistry(root)) if (catalogFacts(r, kept, host.version, host.platform).revoked === undefined) await startOrFail(r)
           // PE-D part 3 final review m14: a package a removal with no Host left behind goes now
           await pruneDownloads().catch(() => {})
           return { status: 200, body: {} }

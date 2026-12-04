@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CATALOG_ARTIFACT_MAX_BYTES, compareVersions, entryMismatch, generatedAtProblem, isExpired, isRevoked, latestCompatible, officialProblems, parseCatalog, publisherProblems, type Catalog, type CatalogEntry } from './catalog'
+import { CATALOG_ARTIFACT_MAX_BYTES, compareVersions, entryMismatch, generatedAtProblem, isExpired, isRevoked, latestCompatible, officialProblems, parseCatalog, publisherProblems, runsOn, type Catalog, type CatalogEntry } from './catalog'
 import type { PluginManifest } from './manifest'
 
 const SHA = 'a'.repeat(64)
@@ -92,12 +92,55 @@ describe('parseCatalog', () => {
 
 describe('latestCompatible', () => {
   const entry = (versions: Record<string, unknown>[]): CatalogEntry => ok(index({ plugins: [plugin({ versions })] })).plugins[0]
+  const ANY = { os: 'linux', arch: 'x64' }
   it('picks the highest version this Astera runs, never a revoked one', () => {
     const e = entry([version({ version: '0.1.0' }), version({ version: '0.3.0', asteraRange: '>=1.9.0' }), version({ version: '0.2.0' })])
-    expect(latestCompatible(e, '1.5.5', () => null)?.version).toBe('0.2.0')
-    expect(latestCompatible(e, '1.9.0', () => null)?.version).toBe('0.3.0')
-    expect(latestCompatible(e, '1.5.5', (v) => (v === '0.2.0' ? 'bad' : null))?.version).toBe('0.1.0')
-    expect(latestCompatible(e, '1.0.0', () => null)).toBeNull()
+    expect(latestCompatible(e, '1.5.5', () => null, ANY)?.version).toBe('0.2.0')
+    expect(latestCompatible(e, '1.9.0', () => null, ANY)?.version).toBe('0.3.0')
+    expect(latestCompatible(e, '1.5.5', (v) => (v === '0.2.0' ? 'bad' : null), ANY)?.version).toBe('0.1.0')
+    expect(latestCompatible(e, '1.0.0', () => null, ANY)).toBeNull()
+  })
+})
+
+// PE-E part 1: where a version runs decides what is offered, and an entry's docs and screenshots are read for display
+describe('platforms, docs and screenshots', () => {
+  const WIN = { os: 'win32', arch: 'x64' }
+  const entry = (versions: Record<string, unknown>[]): CatalogEntry => ok(index({ plugins: [plugin({ versions })] })).plugins[0]
+
+  it('runsOn reads platforms', () => {
+    expect(runsOn({}, WIN)).toBe(true)
+    expect(runsOn({ platforms: [{ os: 'win32', arch: 'x64' }] }, WIN)).toBe(true)
+    expect(runsOn({ platforms: [{ os: 'linux', arch: 'x64' }, { os: 'win32', arch: 'arm64' }] }, WIN)).toBe(false)
+  })
+
+  it('latestCompatible skips a version for another platform', () => {
+    const e = entry([version({ version: '1.0.0' }), version({ version: '1.1.0', platforms: [{ os: 'linux', arch: 'x64' }] })])
+    expect(latestCompatible(e, '1.5.5', () => null, WIN)?.version).toBe('1.0.0')
+    expect(latestCompatible(e, '1.5.5', () => null, { os: 'linux', arch: 'x64' })?.version).toBe('1.1.0')
+  })
+
+  it('reads docsUrl and screenshots, and drops a malformed one without refusing the index', () => {
+    const shot = { path: 'shots/hello.png', sha256: SHA, alt: 'The Hello panel open beside a project' }
+    const good = ok(index({ plugins: [plugin({ docsUrl: 'https://example.invalid/docs', screenshots: [shot, { ...shot, path: 'shots/b.webp' }] })] })).plugins[0]
+    expect(good.docsUrl).toBe('https://example.invalid/docs')
+    expect(good.screenshots).toEqual([shot, { ...shot, path: 'shots/b.webp' }])
+    const bad: Record<string, unknown>[] = [
+      { docsUrl: 'http://example.invalid/docs' },
+      { screenshots: [{ ...shot, path: '../outside.png' }] },
+      { screenshots: [{ ...shot, path: 'shots/a.gif' }] },
+      { screenshots: [{ ...shot, sha256: 'abc' }] },
+      { screenshots: [{ ...shot, alt: 'x'.repeat(201) }] },
+      { screenshots: [{ ...shot, alt: '' }] },
+      { screenshots: Array.from({ length: 7 }, (_, i) => ({ ...shot, path: `shots/${i}.png` })) },
+      { screenshots: 'shots/a.png' }
+    ]
+    for (const over of bad) {
+      const c = ok(index({ plugins: [plugin(over)], revoked: [{ id: 'astera-hello-panel', version: '0.0.1', reason: 'r' }] }))
+      const field = Object.keys(over)[0] as 'docsUrl' | 'screenshots'
+      expect(c.plugins[0][field], JSON.stringify(over)).toBeUndefined()
+      expect(c.plugins[0].versions).toHaveLength(1)
+      expect(c.revoked).toHaveLength(1)
+    }
   })
 })
 
@@ -236,7 +279,7 @@ describe('the index, PE-C additions', () => {
   it('keeps an entry whose every version is unavailable, with none offered', () => {
     const c = ok(index({ plugins: [plugin({ versions: [version({ apiVersion: '9' })] })] }))
     expect(c.plugins[0].versions).toEqual([])
-    expect(latestCompatible(c.plugins[0], '1.6.0', () => null)).toBeNull()
+    expect(latestCompatible(c.plugins[0], '1.6.0', () => null, { os: 'linux', arch: 'x64' })).toBeNull()
   })
 
   it('still refuses the whole index for a structural problem in an entry it cannot use', () => {

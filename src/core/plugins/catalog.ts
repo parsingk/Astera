@@ -17,6 +17,11 @@ const TRUST_LEVELS: readonly PluginTrust[] = ['trusted', 'restricted-ui', 'decla
 export const CATALOG_PLATFORM_OS = ['win32', 'darwin', 'linux'] as const
 export const CATALOG_PLATFORM_ARCH = ['x64', 'arm64'] as const
 export const CATALOG_TAGS_MAX = 8
+/** An entry's screenshots (PE-E): at most this many, each a PNG or WebP of at most this size beside the index, with alt
+ *  text of at most this length. Shown on astera.run only. */
+export const CATALOG_SCREENSHOTS_MAX = 6
+export const CATALOG_SCREENSHOT_MAX_BYTES = 1024 * 1024
+export const CATALOG_SCREENSHOT_ALT_MAX = 200
 /** The official catalog's index may not be good for longer than this after it was generated (PE-C). */
 export const CATALOG_EXPIRES_CEILING_DAYS = 180
 /** How far in the future an index's generatedAt may be, for clocks that disagree (PE-C). */
@@ -59,6 +64,19 @@ export interface CatalogVersion {
   platforms?: { os: string; arch: string }[]
 }
 
+/** One screenshot of an entry (PE-E): a file beside the index, its sha256, and what it shows in words. */
+export interface CatalogScreenshot {
+  path: string
+  sha256: string
+  alt: string
+}
+
+/** Where Astera runs, as a version's `platforms` names it (PE-E). */
+export interface CatalogPlatform {
+  os: string
+  arch: string
+}
+
 export interface CatalogEntry {
   id: string
   publisher: string
@@ -69,6 +87,10 @@ export interface CatalogEntry {
   license?: string
   sourceUrl?: string
   issuesUrl?: string
+  /** Its documentation (PE-E). */
+  docsUrl?: string
+  /** Shown on astera.run only (PE-E). */
+  screenshots?: CatalogScreenshot[]
   /** Honoured only from the built-in official catalog (the Host drops it for any other, PE-C). */
   official?: boolean
   tags?: string[]
@@ -178,6 +200,22 @@ function versionOf(v: unknown, at: string, problems: string[]): { read: CatalogV
 
 type EntryRead = { kind: 'entry'; entry: CatalogEntry; unavailable: CatalogUnavailable[] } | { kind: 'unavailable'; id: string; reason: string }
 
+/** An entry's screenshots as this Astera reads them (PE-E), or undefined for a list it cannot read: at most
+ *  CATALOG_SCREENSHOTS_MAX, each a PNG or WebP beside the index, a sha256, and alt text of 1 to CATALOG_SCREENSHOT_ALT_MAX
+ *  characters. */
+function screenshotsOf(v: unknown): CatalogScreenshot[] | undefined {
+  if (!Array.isArray(v) || v.length === 0 || v.length > CATALOG_SCREENSHOTS_MAX) return undefined
+  const read: CatalogScreenshot[] = []
+  for (const s of v) {
+    if (!isObject(s) || typeof s.path !== 'string' || !isBesideIndex(s.path) || !/\.(?:png|webp)$/i.test(s.path)) return undefined
+    if (typeof s.sha256 !== 'string' || !SHA256.test(s.sha256)) return undefined
+    const alt = text(s.alt, CATALOG_SCREENSHOT_ALT_MAX)
+    if (alt === null) return undefined
+    read.push({ path: s.path, sha256: s.sha256, alt })
+  }
+  return read
+}
+
 function entryOf(p: unknown, problems: string[]): EntryRead | null {
   if (!isObject(p)) {
     problems.push('plugins: an entry is not an object')
@@ -208,6 +246,10 @@ function entryOf(p: unknown, problems: string[]): EntryRead | null {
   // Tags are for search only: a list this Astera does not read (a later one may allow more, or longer) is dropped for the
   // entry rather than refusing the index and its revocations (final review m9)
   const tags = Array.isArray(p.tags) && p.tags.length <= CATALOG_TAGS_MAX && p.tags.every((t) => typeof t === 'string' && TAG.test(t)) ? (p.tags as string[]) : undefined
+  // PE-E: the documentation address and the screenshots are for display; one this Astera cannot read is dropped for the
+  // entry, as tags are, never refusing the index and its revocations (registry-validate is the strict check)
+  const docsUrl = isHttps(p.docsUrl) ? p.docsUrl : undefined
+  const screenshots = screenshotsOf(p.screenshots)
   const description = p.description === undefined ? undefined : text(p.description, DESCRIPTION_MAX)
   if (description === null) problems.push(`plugins: ${id}: description must be text of at most ${DESCRIPTION_MAX} characters`)
   const license = p.license === undefined ? undefined : text(p.license, TEXT_MAX)
@@ -245,6 +287,8 @@ function entryOf(p: unknown, problems: string[]): EntryRead | null {
       ...(license !== undefined ? { license: license as string } : {}),
       ...(p.sourceUrl !== undefined ? { sourceUrl: p.sourceUrl as string } : {}),
       ...(p.issuesUrl !== undefined ? { issuesUrl: p.issuesUrl as string } : {}),
+      ...(docsUrl !== undefined ? { docsUrl } : {}),
+      ...(screenshots !== undefined ? { screenshots } : {}),
       ...(typeof p.official === 'boolean' ? { official: p.official } : {}),
       ...(tags !== undefined ? { tags: [...tags] } : {}),
       versions
@@ -409,11 +453,16 @@ export function compareVersions(a: string, b: string): number {
   return pa.length === pb.length ? 0 : pa.length < pb.length ? -1 : 1
 }
 
-/** The highest version of `entry` this Astera runs that is not revoked, or null. */
-export function latestCompatible(entry: CatalogEntry, hostVersion: string, revoked: (version: string) => string | null): CatalogVersion | null {
+/** Whether `v` runs on `p` (PE-E): a version that names no platform runs on every one. */
+export function runsOn(v: Pick<CatalogVersion, 'platforms'>, p: CatalogPlatform): boolean {
+  return v.platforms === undefined || v.platforms.some((x) => x.os === p.os && x.arch === p.arch)
+}
+
+/** The highest version of `entry` this Astera runs on `platform` that is not revoked, or null. */
+export function latestCompatible(entry: CatalogEntry, hostVersion: string, revoked: (version: string) => string | null, platform: CatalogPlatform): CatalogVersion | null {
   return (
     [...entry.versions]
-      .filter((v) => satisfiesRange(hostVersion, v.asteraRange) === true && revoked(v.version) === null)
+      .filter((v) => satisfiesRange(hostVersion, v.asteraRange) === true && runsOn(v, platform) && revoked(v.version) === null)
       .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null
   )
 }
