@@ -35,6 +35,11 @@
 
   const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
   const clone = (v) => JSON.parse(JSON.stringify(v))
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  /** A bridge call, tried again when the bridge refused it for coming too fast (store.paced). */
+  const paced = (call) => store.paced(call, pause)
+  /** A project list as stored now, not as this view last read it: a tab of this panel and its sidebar view both write it. */
+  const readNow = async (key, isItem) => store.readList(await paced(() => bridge.storage.get(key)), isItem)
   const el = (tag, props = {}, children = []) => {
     const e = document.createElement(tag)
     for (const [k, v] of Object.entries(props)) {
@@ -263,9 +268,10 @@
 
   async function setSecret(name, origin) {
     try {
-      const r = await bridge.secrets.request(name, `${name} for ${origin}`.slice(0, 120), { origins: [origin] })
+      const r = await bridge.secrets.request(name, t('secretLabel', { name, origin }).slice(0, 120), { origins: [origin] })
       secrets = r.secrets
       renderSecrets()
+      clearAlert()
       showStatus(t('secretSaved'))
     } catch (e) {
       refusal(e, { origin })
@@ -323,10 +329,13 @@
     const a = await ask(t('askClearHistory'), t('clear'), t('cancel'))
     if (a.answer !== true) return
     try {
-      for (const h of history) await bridge.storage.delete(K.entry(h.id)).catch(() => undefined)
-      await bridge.storage.set(K.history, [])
+      // The list first, so it never names an entry already gone; then every entry of this project, listed or not, so
+      // none the other view or a failed trim left behind stays
+      await paced(() => bridge.storage.set(K.history, []))
       history = []
       renderHistory()
+      const prefix = K.entry('')
+      for (const key of (await paced(() => bridge.storage.keys())).filter((k) => k.startsWith(prefix))) await paced(() => bridge.storage.delete(key)).catch(() => undefined)
     } catch (e) {
       refusal(e)
     }
@@ -352,9 +361,9 @@
         const up = el('button', { type: 'button', className: 'small', text: '↑', ariaLabel: t('moveUp'), title: t('moveUp'), disabled: i === 0 })
         const down = el('button', { type: 'button', className: 'small', text: '↓', ariaLabel: t('moveDown'), title: t('moveDown'), disabled: i === collection.requests.length - 1 })
         const del = el('button', { type: 'button', className: 'small', text: '×', ariaLabel: t('remove'), title: t('remove') })
-        up.addEventListener('click', () => void changeRequests((list) => list.splice(i - 1, 2, list[i], list[i - 1])))
-        down.addEventListener('click', () => void changeRequests((list) => list.splice(i, 2, list[i + 1], list[i])))
-        del.addEventListener('click', () => void changeRequests((list) => list.splice(i, 1)))
+        up.addEventListener('click', () => void changeRequests((list) => store.movedRequest(list, r.id, -1)))
+        down.addEventListener('click', () => void changeRequests((list) => store.movedRequest(list, r.id, 1)))
+        del.addEventListener('click', () => void changeRequests((list) => list.filter((x) => x.id !== r.id)))
         return el('li', {}, [open, up, down, del])
       })
     )
@@ -368,7 +377,7 @@
       return false
     }
     try {
-      await bridge.storage.set(K.collection(c.id), v.value)
+      await paced(() => bridge.storage.set(K.collection(c.id), v.value))
       return true
     } catch (e) {
       refusal(e)
@@ -376,18 +385,52 @@
     }
   }
 
-  async function keepIndex() {
+  const readCollections = async () => (await readNow(K.collections, isNamed)).map((c) => ({ id: c.id, name: c.name }))
+
+  /** Changes the list of collections as stored now, not as this view last read it. */
+  async function keepIndex(change) {
     try {
-      await bridge.storage.set(K.collections, collections)
+      collections = change(await readCollections())
+      await paced(() => bridge.storage.set(K.collections, collections))
     } catch (e) {
       refusal(e)
     }
   }
 
+  /** A collection as stored now, or null when there is none. Its own name first: a rename writes it before the list. */
+  async function readCollection(id) {
+    const v = await paced(() => bridge.storage.get(K.collection(id)))
+    if (v === null || typeof v !== 'object' || !Array.isArray(v.requests)) return null
+    return {
+      id,
+      name: typeof v.name === 'string' && v.name !== '' ? v.name : (collections.find((c) => c.id === id)?.name ?? id),
+      requests: v.requests
+        .filter(isNamed)
+        .map((r) => ({ id: r.id, name: r.name, draft: store.readDraft(r.draft) }))
+        .filter((r) => r.draft !== null)
+    }
+  }
+
+  /** The open collection as stored now; null, and closed, when the other view deleted it meanwhile. */
+  async function openNow() {
+    try {
+      const now = await readCollection(collection.id)
+      if (now !== null) return now
+      collection = null
+      collections = await readCollections()
+    } catch (e) {
+      refusal(e)
+    }
+    renderCollections()
+    return null
+  }
+
+  /** `change` takes the requests as stored now and answers the new list. */
   async function changeRequests(change) {
     if (collection === null) return
-    const next = clone(collection)
-    change(next.requests)
+    const now = await openNow()
+    if (now === null) return
+    const next = { ...now, requests: change(now.requests) }
     if (await keepCollection(next)) collection = next
     renderCollections()
   }
@@ -399,16 +442,7 @@
       return
     }
     try {
-      const v = await bridge.storage.get(K.collection(id))
-      const requests = v !== null && typeof v === 'object' && Array.isArray(v.requests) ? v.requests : []
-      collection = {
-        id,
-        name: collections.find((c) => c.id === id)?.name ?? (typeof v?.name === 'string' ? v.name : id),
-        requests: requests
-          .filter(isNamed)
-          .map((r) => ({ id: r.id, name: r.name, draft: store.readDraft(r.draft) }))
-          .filter((r) => r.draft !== null)
-      }
+      collection = (await readCollection(id)) ?? { id, name: collections.find((c) => c.id === id)?.name ?? id, requests: [] }
     } catch (e) {
       collection = null
       refusal(e)
@@ -422,8 +456,7 @@
     if (a.answer !== true || name === '') return
     const c = { id: newId(), name, requests: [] }
     if (!(await keepCollection(c))) return
-    collections = [...collections, { id: c.id, name }]
-    await keepIndex()
+    await keepIndex((list) => [...list, { id: c.id, name }])
     collection = c
     renderCollections()
   }
@@ -433,7 +466,7 @@
     const a = await ask(t('nameRequest', { collection: collection.name }), t('ok'), t('cancel'), { input: `${draft.method} ${draft.url}`.trim() })
     const name = a.value.trim()
     if (a.answer !== true || name === '') return
-    await changeRequests((list) => list.push({ id: newId(), name, draft: clone(draft) }))
+    await changeRequests((list) => [...list, { id: newId(), name, draft: clone(draft) }])
   }
 
   async function renameCollection() {
@@ -441,11 +474,12 @@
     const a = await ask(t('renameCollection', { name: collection.name }), t('ok'), t('cancel'), { input: collection.name })
     const name = a.value.trim()
     if (a.answer !== true || name === '') return
-    const next = { ...collection, name }
+    const now = await openNow()
+    if (now === null) return
+    const next = { ...now, name }
     if (!(await keepCollection(next))) return
     collection = next
-    collections = collections.map((c) => (c.id === next.id ? { id: c.id, name } : c))
-    await keepIndex()
+    await keepIndex((list) => list.map((c) => (c.id === next.id ? { id: c.id, name } : c)))
     renderCollections()
   }
 
@@ -454,9 +488,8 @@
     const gone = collection
     const a = await ask(t('askDeleteCollection', { name: gone.name }), t('delete'), t('cancel'))
     if (a.answer !== true) return
-    await bridge.storage.delete(K.collection(gone.id)).catch(() => undefined)
-    collections = collections.filter((c) => c.id !== gone.id)
-    await keepIndex()
+    await paced(() => bridge.storage.delete(K.collection(gone.id))).catch(() => undefined)
+    await keepIndex((list) => list.filter((c) => c.id !== gone.id))
     collection = null
     renderCollections()
   }
@@ -492,10 +525,10 @@
         return
       }
       if (!(await keepCollection(r.collection))) return
-      collections = [...collections, { id: r.collection.id, name: r.collection.name }]
-      await keepIndex()
+      await keepIndex((list) => [...list, { id: r.collection.id, name: r.collection.name }])
       collection = r.collection
       renderCollections()
+      clearAlert()
       showStatus(t('imported', { name: r.collection.name }))
     } catch (e) {
       refusal(e)
@@ -505,6 +538,8 @@
   // ---- Environments
 
   const isEnv = (x) => isNamed(x) && Array.isArray(x.vars)
+  const envOf = (e) => ({ id: e.id, name: e.name, vars: e.vars.filter((v) => v !== null && typeof v === 'object' && typeof v.name === 'string' && typeof v.value === 'string') })
+  const readEnvs = async () => (await readNow(K.environments, isEnv)).map(envOf)
 
   function renderEnvs() {
     $('env').replaceChildren(el('option', { value: '', text: t('noEnv') }), ...envs.map((e) => el('option', { value: e.id, text: e.name })))
@@ -540,14 +575,16 @@
       showAlert(check.reason === 'secret-name' ? t('envSecretName', { names, example: `{{secret:${check.names[0]}}}` }) : t('envBadName', { names }))
       return
     }
-    const list = envs.some((e) => e.id === editing.id) ? envs.map((e) => (e.id === editing.id ? editing : e)) : [...envs, editing]
-    const v = store.environmentsValue(list)
-    if (!v.ok) {
-      showAlert(t('envTooLarge'))
-      return
-    }
     try {
-      await bridge.storage.set(K.environments, v.value)
+      // As stored now: the other view of this project may have saved an environment meanwhile
+      const now = await readEnvs()
+      const list = now.some((e) => e.id === editing.id) ? now.map((e) => (e.id === editing.id ? editing : e)) : [...now, editing]
+      const v = store.environmentsValue(list)
+      if (!v.ok) {
+        showAlert(t('envTooLarge'))
+        return
+      }
+      await paced(() => bridge.storage.set(K.environments, v.value))
       envs = clone(list)
       envId = editing.id
       editing = null
@@ -564,9 +601,9 @@
     const gone = editing
     const a = await ask(t('askDeleteEnv', { name: gone.name }), t('delete'), t('cancel'))
     if (a.answer !== true) return
-    const list = envs.filter((e) => e.id !== gone.id)
     try {
-      await bridge.storage.set(K.environments, list)
+      const list = (await readEnvs()).filter((e) => e.id !== gone.id)
+      await paced(() => bridge.storage.set(K.environments, list))
       envs = list
       if (envId === gone.id) envId = ''
       editing = null
@@ -730,14 +767,31 @@
   async function loadProject() {
     const read = async (key, isItem) => {
       try {
-        return store.readList(await bridge.storage.get(key), isItem)
+        return await readNow(key, isItem)
       } catch {
         return []
       }
     }
-    envs = (await read(K.environments, isEnv)).map((e) => ({ id: e.id, name: e.name, vars: e.vars.filter((v) => v !== null && typeof v === 'object' && typeof v.name === 'string' && typeof v.value === 'string') }))
+    envs = (await read(K.environments, isEnv)).map(envOf)
     history = await read(K.history, isHistoryItem)
     collections = (await read(K.collections, isNamed)).map((c) => ({ id: c.id, name: c.name }))
+  }
+
+  /** The project's lists read again when this view comes back, for what the other view of this project changed
+   *  meanwhile. Drawn again only when something did change, so the click that brought the person back still lands on
+   *  the button it was meant for; an environment being edited keeps what was typed. */
+  async function refresh() {
+    const before = JSON.stringify({ envs, history, collections, collection })
+    await loadProject()
+    if (collection !== null) {
+      const id = collection.id
+      collection = collections.some((c) => c.id === id) ? ((await readCollection(id).catch(() => null)) ?? collection) : null
+    }
+    if (JSON.stringify({ envs, history, collections, collection }) === before) return
+    if (!envs.some((e) => e.id === envId)) envId = ''
+    if (editing === null) renderEnvs()
+    renderHistory()
+    renderCollections()
   }
 
   /** Works in English at once; the app's language and the project arrive with context(), and the project's data then. */
@@ -762,6 +816,11 @@
     await loadProject()
     await loadSecrets()
     renderAll()
+    // A tab of this panel and its sidebar view can both be open on one project
+    window.addEventListener('focus', () => void refresh())
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) void refresh()
+    })
   }
 
   void start()

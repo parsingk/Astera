@@ -51,4 +51,14 @@ describe('the HTTP client’s page', () => {
   it('asks Astera for the language and the project', () => {
     expect(read('panel.js')).toContain('window.astera.context()')
   })
+
+  // The real run showed Astera's secret prompt with an English purpose on a Korean app
+  it('states a secret’s purpose in the panel’s language', () => {
+    expect(read('panel.js')).toMatch(/secrets\.request\(name, t\('secretLabel', \{ name, origin \}\)/)
+  })
+
+  // The real run showed a long request name pushing its row's buttons under the request column in a 730 px tab
+  it('lets the side column’s lists shrink to the column', () => {
+    expect(read('panel.css')).toMatch(/\.list \{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
+  })
 })

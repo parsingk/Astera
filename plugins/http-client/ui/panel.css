@@ -75,11 +75,13 @@ h2 {
   border: 1px solid var(--line);
   border-radius: 4px;
 }
+/* minmax(0, 1fr): a long request name is cut short instead of pushing its row's buttons under the request column */
 .list {
   margin: 0;
   padding: 0;
   list-style: none;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .list li {

@@ -19,7 +19,7 @@ describe('the panel’s text', () => {
 
   // Every refusal the broker can answer a send with, and the two a secret can, has a sentence of its own
   it('says each refusal', () => {
-    const codes = ['NOT_GRANTED', 'REFUSED', 'NOT_ANSWERED', 'BUSY', 'PRIVATE_ADDRESS', 'BLOCKED_ADDRESS', 'TIMEOUT', 'TLS', 'NETWORK', 'REDIRECT_LIMIT', 'TOO_MANY_REQUESTS', 'CANCELLED', 'ENCODING', 'NO_GESTURE', 'BAD_REQUEST', 'STORAGE_FULL', 'SECRET_UNKNOWN', 'SECRET_NOT_BOUND']
+    const codes = ['NOT_GRANTED', 'REFUSED', 'NOT_ANSWERED', 'BUSY', 'PRIVATE_ADDRESS', 'BLOCKED_ADDRESS', 'TIMEOUT', 'TLS', 'NETWORK', 'REDIRECT_LIMIT', 'TOO_MANY_REQUESTS', 'TOO_MANY_CALLS', 'CANCELLED', 'ENCODING', 'NO_GESTURE', 'BAD_REQUEST', 'STORAGE_FULL', 'SECRET_UNKNOWN', 'SECRET_NOT_BOUND']
     for (const code of codes) expect(Object.keys(text.STRINGS.en), code).toContain(`err.${code}`)
     for (const reason of ['url', 'userinfo', 'scheme', 'missing', 'json', 'body-size', 'timeout']) expect(Object.keys(text.STRINGS.en), reason).toContain(`compose.${reason}`)
     for (const reason of ['not-json', 'not-a-collection', 'newer']) expect(Object.keys(text.STRINGS.en), reason).toContain(`import.${reason}`)
@@ -43,6 +43,12 @@ describe('the panel’s text', () => {
     expect(text.translator(undefined)('save')).toBe(text.STRINGS.en.save)
     expect(text.translator('en')('exported', { name: 'a.svg' })).toContain('a.svg')
     expect(text.translator('ja')('exported', { name: 'b.svg' })).toContain('b.svg')
+  })
+
+  // The purpose Astera's secret prompt shows is the panel's, so it reads in the person's language
+  it('names what a secret is for', () => {
+    expect(text.translator('ko')('secretLabel', { name: 'tok', origin: 'http://127.0.0.1:18777' })).toBe('http://127.0.0.1:18777에 보낼 tok')
+    expect(text.translator('en')('secretLabel', { name: 'tok', origin: 'https://api.example.com' })).toBe('tok sent to https://api.example.com')
   })
 
   it('reads a refusal’s code', () => {

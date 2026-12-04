@@ -112,6 +112,44 @@ describe('storage, per project', () => {
     expect(store.readDraft(null)).toBeNull()
   })
 
+  // The tab and the sidebar view can each have changed a collection since the other read it: a move names the request,
+  // not the row it was drawn in
+  it('moves a request by its id, leaving the order alone at an end or when it is gone', () => {
+    const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+    const ids = (l: Array<{ id: string }>) => l.map((r) => r.id)
+    expect(ids(store.movedRequest(list, 'b', -1))).toEqual(['b', 'a', 'c'])
+    expect(ids(store.movedRequest(list, 'b', 1))).toEqual(['a', 'c', 'b'])
+    expect(ids(store.movedRequest(list, 'a', -1))).toEqual(['a', 'b', 'c'])
+    expect(ids(store.movedRequest(list, 'c', 1))).toEqual(['a', 'b', 'c'])
+    expect(ids(store.movedRequest(list, 'gone', 1))).toEqual(['a', 'b', 'c'])
+    expect(ids(list)).toEqual(['a', 'b', 'c'])
+  })
+
+  // The bridge answers at most 20 calls a second for a panel: Clear on a full history (50 entries) went past it in the
+  // real run, deleting 17 entries and leaving the list naming them
+  it('tries a storage call again a second later when the bridge refused it for coming too fast, and only then', async () => {
+    const waits: number[] = []
+    const pause = async (ms: number) => {
+      waits.push(ms)
+    }
+    let n = 0
+    const flaky = async () => {
+      if (++n < 3) throw new Error('TOO_MANY_CALLS: at most 20 a second')
+      return 'ok'
+    }
+    expect(await store.paced(flaky, pause)).toBe('ok')
+    expect([n, waits]).toEqual([3, [1000, 1000]])
+    await expect(store.paced(async () => Promise.reject(new Error('STORAGE_FULL: at most 5 MiB')), pause)).rejects.toThrow('STORAGE_FULL')
+    expect(waits).toHaveLength(2)
+    let m = 0
+    const always = async () => {
+      m++
+      throw new Error('TOO_MANY_CALLS: at most 20 a second')
+    }
+    await expect(store.paced(always, pause)).rejects.toThrow('TOO_MANY_CALLS')
+    expect(m).toBe(5)
+  })
+
   it('reads a missing or malformed list as empty', () => {
     const isItem = (x: unknown) => typeof x === 'object' && x !== null && typeof (x as { id?: unknown }).id === 'string'
     expect(store.readList(undefined, isItem)).toEqual([])

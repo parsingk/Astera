@@ -129,6 +129,29 @@
   /** What storage answered for a list, which may be missing or written by another version: its well-formed items. */
   const readList = (value, isItem) => (Array.isArray(value) ? value.filter(isItem) : [])
 
+  /** One bridge call, tried again a second later (at most five times in all) when the bridge refused it for coming too
+   *  fast: a panel's bridge answers at most 20 calls a second. Any other refusal is thrown at once. */
+  async function paced(call, pause) {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await call()
+      } catch (e) {
+        if (!String(e?.message ?? e).startsWith('TOO_MANY_CALLS') || tries === 5) throw e
+        await pause(1000)
+      }
+    }
+  }
+
+  /** A new list with the request named by id moved one place up (-1) or down (1); the same order at an end or when it is gone. */
+  function movedRequest(list, id, delta) {
+    const next = [...list]
+    const i = next.findIndex((r) => r.id === id)
+    const j = i + delta
+    if (i < 0 || j < 0 || j >= next.length) return next
+    ;[next[i], next[j]] = [next[j], next[i]]
+    return next
+  }
+
   ;(globalThis.httpClient ??= {}).store = {
     ENTRY_MAX_JSON,
     HISTORY_KEPT,
@@ -144,6 +167,8 @@
     exportCollection,
     importCollection,
     readDraft,
-    readList
+    readList,
+    paced,
+    movedRequest
   }
 })()
