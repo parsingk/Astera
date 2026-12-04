@@ -10,8 +10,13 @@ name: Release an official plugin
 # on develop, and the tarball is built from it after the plugin's own tests pass. The release is never marked latest:
 # installed apps read this repository's latest release for their updates (electron-updater, policy.json), and a plugin
 # release there would break every app's update check, so the run fails loudly if the latest release is not an app tag
-# afterwards. Run by hand (Actions, Run workflow, from the default branch), it builds, tests and packs the plugin it is
-# given at the version it holds and uploads the tarball as an artifact: nothing is released.
+# afterwards.
+#
+# Two jobs, so no write token is near the dependencies' install scripts (Plugin Ecosystem spec §4.4): `build` reads
+# only, installs, builds, tests and packs, and hands the tarball and its notes over as an artifact; `release` installs
+# and runs nothing of the repository, and alone may write. Run by hand (Actions, Run workflow, from the default branch),
+# only `build` runs, for the plugin it is given at the version it holds, and its artifact is the result: nothing is
+# released.
 on:
   push:
     tags: ['plugin-*-v[0-9]+.[0-9]+.[0-9]+', '!plugin-sdk-v*']
@@ -26,14 +31,19 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # to create the release and upload its asset
+      contents: read
+    outputs:
+      name: ${{ steps.target.outputs.name }}
+      version: ${{ steps.target.outputs.version }}
+      asset: ${{ steps.target.outputs.asset }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -50,18 +60,19 @@ jobs:
             exit 1
           fi
 
-      # Before anything is installed: a tag that names no plugin, another version than its package.json's, or a version
-      # with no CHANGELOG section stops here.
+      # Before anything is installed: a tag that names no plugin, another version than its package.json's, a package
+      # outside the official scope, or a version with no CHANGELOG section stops here.
       - name: Which plugin, at which version
         id: target
         shell: bash
         env:
           PLUGIN: ${{ inputs.plugin }}
         run: |
+          mkdir -p "$RUNNER_TEMP/release"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            node scripts/plugin-release-target.mjs --plugin "$PLUGIN" --notes-out "$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
+            node scripts/plugin-release-target.mjs --plugin "$PLUGIN" --notes-out "$RUNNER_TEMP/release/notes.md" >> "$GITHUB_OUTPUT"
           else
-            node scripts/plugin-release-target.mjs --tag "$GITHUB_REF_NAME" --notes-out "$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
+            node scripts/plugin-release-target.mjs --tag "$GITHUB_REF_NAME" --notes-out "$RUNNER_TEMP/release/notes.md" >> "$GITHUB_OUTPUT"
           fi
 
       # The app's build gives the CLI that validates and packs, the same one CI uses ("Official plugins").
@@ -90,32 +101,40 @@ jobs:
         run: |
           electron="$(node -p "require('electron')")"
           "$electron" out/main/cli.js plugins validate --path "plugins/$DIR"
-          "$electron" out/main/cli.js plugins pack --path "plugins/$DIR" --out "$RUNNER_TEMP/$ASSET"
-          sum="$(cd "$RUNNER_TEMP" && sha256sum "$ASSET")"
+          "$electron" out/main/cli.js plugins pack --path "plugins/$DIR" --out "$RUNNER_TEMP/release/$ASSET"
+          sum="$(cd "$RUNNER_TEMP/release" && sha256sum "$ASSET")"
           echo "$sum"
-          printf '\nsha256:\n\n```\n%s\n```\n' "$sum" >> "$RUNNER_TEMP/notes.md"
+          printf '\nsha256:\n\n```\n%s\n```\n' "$sum" >> "$RUNNER_TEMP/release/notes.md"
 
-      - name: Upload the tarball (run by hand)
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
+      # The release job's input on a tag; the result itself on a run by hand.
+      - uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.target.outputs.asset }}
-          path: |
-            ${{ runner.temp }}/${{ steps.target.outputs.asset }}
-            ${{ runner.temp }}/notes.md
+          name: plugin-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the release and upload its asset
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-release
+          path: ${{ runner.temp }}/release
 
       - name: Release, not as latest
-        if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: ${{ steps.target.outputs.name }}
-          VERSION: ${{ steps.target.outputs.version }}
-          ASSET: ${{ steps.target.outputs.asset }}
-        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/$ASSET" --verify-tag --latest=false --title "$NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          NAME: ${{ needs.build.outputs.name }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ASSET: ${{ needs.build.outputs.asset }}
+        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/$ASSET" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$NAME $VERSION" --notes-file "$RUNNER_TEMP/release/notes.md"
 
       - name: The app's release is still the latest
-        if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

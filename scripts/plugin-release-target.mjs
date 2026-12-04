@@ -24,7 +24,12 @@ function readManifest(dir) {
   return { name: m.name, version: m.version }
 }
 
-const target = (dir, m) => ({ dir, name: m.name, version: m.version, asset: `${dir}-${m.version}.tgz` })
+/** What a release of the folder holds; its package must be the official one of that folder (`@astera-app/<folder>`), so a
+ *  mistyped name never reaches the release title or the catalog. */
+function target(dir, m) {
+  if (m.name !== `@astera-app/${dir}`) throw new Error(`plugins/${dir}/package.json names ${m.name}: an official plugin is @astera-app/${dir}`)
+  return { dir, name: m.name, version: m.version, asset: `${dir}-${m.version}.tgz` }
+}
 
 /** The plugin a tag releases. Throws, saying what to push, when the tag names none or another version. */
 export function pluginReleaseTarget(tag, read = readManifest) {

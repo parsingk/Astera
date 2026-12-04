@@ -181,7 +181,9 @@ Astera's own plugins (under `plugins/`, see [plugins/README.md](../plugins/READM
 time as GitHub releases of this repository, each with the plugin's packed tarball as its asset, by pushing a tag:
 `plugin-<folder>-vX.Y.Z`. [plugin-release.yml](../.github/workflows/plugin-release.yml) checks that the tagged commit
 is on develop and that the version is the one the plugin's `package.json` holds, runs the plugin's own tests, validates
-and packs it with the CLI of the same build, and creates the release with the tarball and its sha256. The tag
+and packs it with the CLI of the same build, and creates the release with the tarball and its sha256. The install,
+build, tests and pack run in a job that can only read; a second job, which checks out and installs nothing, takes the
+tarball and alone may write, so no dependency's install script ever runs beside a token that can make releases. The tag
 `plugin-sdk-vX.Y.Z` is the SDK's npm publish (below), never a plugin release.
 
 A plugin release is **never marked latest**. Installed apps read this repository's latest release for their updates

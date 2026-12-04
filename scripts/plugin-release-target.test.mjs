@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { removeFixture } from '../src/core/testFixtures'
-import { pluginNotes, pluginReleaseTarget } from './plugin-release-target.mjs'
+import { pluginDryRunTarget, pluginNotes, pluginReleaseTarget } from './plugin-release-target.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const script = path.join(here, 'plugin-release-target.mjs')
@@ -32,6 +32,17 @@ describe('pluginReleaseTarget', () => {
     for (const tag of ['plugin-sdk-v0.3.2', 'v1.5.7', 'client-v0.1.1', 'plugin-sonarqube-check-v0.1', 'plugin-sonarqube-check-v0.1.0-beta.1', 'plugin--v0.1.0', 'plugin-../x-v0.1.0']) {
       expect(() => pluginReleaseTarget(tag, read), tag).toThrow()
     }
+  })
+
+  it('never takes the SDK’s tag, even with a folder of that name, nor a package outside the official scope', () => {
+    const any = (dir) => ({ name: `@astera-app/${dir}`, version: '0.3.2' })
+    expect(() => pluginReleaseTarget('plugin-sdk-v0.3.2', any)).toThrow(/names no plugin/)
+    expect(pluginDryRunTarget('mermaid-editor', any)).toMatchObject({ name: '@astera-app/mermaid-editor' })
+    const stray = () => ({ name: 'mermaid-editor', version: '0.3.2' })
+    expect(() => pluginReleaseTarget('plugin-mermaid-editor-v0.3.2', stray)).toThrow(
+      'plugins/mermaid-editor/package.json names mermaid-editor: an official plugin is @astera-app/mermaid-editor'
+    )
+    expect(() => pluginDryRunTarget('mermaid-editor', stray)).toThrow(/an official plugin is @astera-app\/mermaid-editor/)
   })
 
   it('reads the real plugins folder', () => {
