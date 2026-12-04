@@ -3,7 +3,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { fixtureSonar, closedPort, type FixtureRoute } from './fixtureSonar'
 
-const { createSonar, SonarError } = await import('../lib/sonar.mjs')
+const { createSonar, SonarError, CALL_TIMEOUT_MS } = await import('../lib/sonar.mjs')
 const { serverBase } = await import('../lib/config.mjs')
 
 const closers: Array<() => Promise<void>> = []
@@ -153,7 +153,27 @@ describe('the SonarQube client', () => {
     for (const e of [http, busy7, moved, timeout, unreachable]) expect(e.message, e.kind).toMatch(/^SonarQube/)
   })
 
+  it('says a 404 on the version is the server URL or its context path', async () => {
+    const f = await start({})
+    const e = await failure(createSonar({ base: baseOf(f.url), token: '' }).version())
+    expect([e.kind, e.status]).toEqual(['http', 404])
+    expect(e.message).toBe('SonarQube answered 404 for api/server/version: check that the server URL setting names the server and its context path')
+  })
+
+  it('names the main branch the server keeps, and null when it names none', async () => {
+    let branches: unknown = [{ name: 'feat', isMain: false }, { name: 'trunk', isMain: true }]
+    const f = await start({ '/api/project_branches/list': () => ({ json: { branches } }) })
+    const sonar = createSonar({ base: baseOf(f.url), token: '' })
+    expect(await sonar.mainBranch('my:app')).toBe('trunk')
+    expect(f.requests[0].query).toEqual({ project: 'my:app' })
+    branches = [{ name: 'feat', isMain: false }]
+    expect(await sonar.mainBranch('my:app')).toBeNull()
+    branches = 'nope'
+    expect((await failure(sonar.mainBranch('my:app'))).kind).toBe('bad-answer')
+  })
+
   it('waits 20 s by default before it calls a silent server timed out', async () => {
+    expect(CALL_TIMEOUT_MS).toBe(20_000)
     const f = await start({ '/api/server/version': () => ({ hang: true }) })
     const sonar = createSonar({ base: baseOf(f.url), token: '', signal: AbortSignal.timeout(300) })
     // Astera's own signal ends first: the call's own timer, 20 s, has not run out

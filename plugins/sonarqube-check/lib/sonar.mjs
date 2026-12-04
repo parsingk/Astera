@@ -5,11 +5,13 @@
 // never in it, even when the server echoes it back, and the server's own words are kept only as data, cut short.
 
 /** How long one call may take, in milliseconds, unless the caller says otherwise. */
-const TIMEOUT_MS = 20_000
+export const CALL_TIMEOUT_MS = 20_000
 /** How many analyses one search reads: the newest ones, enough to find the Task's commit among recent pushes. */
 const ANALYSES_READ = 20
 /** How much of the server's own explanation a sentence keeps. */
 const SERVER_TEXT_MAX = 300
+/** How much of one value from a successful answer (a version, a metric, a status) a sentence keeps. */
+const SERVER_FIELD_MAX = 100
 /** What stands in for the token wherever the server's words held it. */
 const MASK = '••••'
 
@@ -73,11 +75,22 @@ const str = (/** @type {unknown} */ v) => (typeof v === 'string' ? v : undefined
  */
 export function createSonar(o) {
   const doFetch = o.fetch ?? fetch
-  const timeoutMs = o.timeoutMs ?? TIMEOUT_MS
+  const timeoutMs = o.timeoutMs ?? CALL_TIMEOUT_MS
   const mask = masker(o.token)
   /** @type {Record<string, string>} */
   const headers = { accept: 'application/json' }
   if (o.token !== '') headers.authorization = `Basic ${Buffer.from(`${o.token}:`).toString('base64')}`
+
+  /**
+   * A string from an answer SonarQube gave with 2xx (a version, a gate's status and conditions, a revision), as it may go
+   * into a sentence or a finding: the token masked, on one line, cut short. A broken or hostile server's words never
+   * carry the token or forge extra lines in the worker's repair request.
+   * @param {string} text
+   */
+  function serverText(text) {
+    const one = mask(text).replace(/\s+/g, ' ').trim()
+    return one.length > SERVER_FIELD_MAX ? `${one.slice(0, SERVER_FIELD_MAX - 1)}…` : one
+  }
 
   /**
    * The server's explanation in a JSON error body (`{ errors: [{ msg }] }`), the token masked, on one line, cut short;
@@ -163,8 +176,19 @@ export function createSonar(o) {
   return {
     /** The server's version, as `api/server/version` writes it. */
     async version() {
-      const v = (await get('api/server/version')).trim()
-      if (v === '' || v.length > 64) throw badAnswer('api/server/version')
+      /** @type {string} */
+      let body
+      try {
+        body = await get('api/server/version')
+      } catch (e) {
+        // Every SonarQube answers this path, so a 404 means the URL names something else: most often a context path
+        if (e instanceof SonarError && e.kind === 'missing') {
+          throw new SonarError('http', 'SonarQube answered 404 for api/server/version: check that the server URL setting names the server and its context path', { status: 404 })
+        }
+        throw e
+      }
+      const v = serverText(body)
+      if (v === '') throw badAnswer('api/server/version')
       return v
     },
 
@@ -189,9 +213,22 @@ export function createSonar(o) {
         if (!isObject(a) || str(a.key) === undefined || str(a.date) === undefined) throw badAnswer(path)
         /** @type {Analysis} */
         const analysis = { key: a.key, date: a.date }
-        if (typeof a.revision === 'string' && a.revision !== '') analysis.revision = a.revision
+        if (typeof a.revision === 'string' && a.revision !== '') analysis.revision = serverText(a.revision)
         return analysis
       })
+    },
+
+    /**
+     * The name of the project's main branch, as the server keeps it; null when it names none.
+     * @param {string} project
+     * @returns {Promise<string | null>}
+     */
+    async mainBranch(project) {
+      const path = 'api/project_branches/list'
+      const data = await getJson(path, { project })
+      if (!Array.isArray(data.branches)) throw badAnswer(path)
+      const main = data.branches.find((b) => isObject(b) && b.isMain === true && typeof b.name === 'string' && b.name !== '')
+      return main === undefined ? null : serverText(main.name)
     },
 
     /**
@@ -223,12 +260,12 @@ export function createSonar(o) {
       /** @type {GateCondition[]} */
       const conditions = (raw ?? []).filter(isObject).map((/** @type {any} */ c) => {
         /** @type {GateCondition} */
-        const condition = { status: str(c.status) ?? '', metricKey: str(c.metricKey) ?? '', comparator: str(c.comparator) ?? '' }
-        if (str(c.errorThreshold) !== undefined) condition.errorThreshold = c.errorThreshold
-        if (str(c.actualValue) !== undefined) condition.actualValue = c.actualValue
+        const condition = { status: serverText(str(c.status) ?? ''), metricKey: serverText(str(c.metricKey) ?? ''), comparator: serverText(str(c.comparator) ?? '') }
+        if (str(c.errorThreshold) !== undefined) condition.errorThreshold = serverText(c.errorThreshold)
+        if (str(c.actualValue) !== undefined) condition.actualValue = serverText(c.actualValue)
         return condition
       })
-      return { status: /** @type {any} */ (ps).status, conditions }
+      return { status: serverText(/** @type {any} */ (ps).status), conditions }
     }
   }
 }

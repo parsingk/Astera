@@ -78,6 +78,32 @@ export function gateAnswer(gate, o) {
 }
 
 /**
+ * On Community edition, which analyses the main branch only: why an analysis of a folder on another branch may never
+ * come, said from the first wait. The note names the main branch as the server keeps it, and is left out when the folder
+ * is on it. A server that cannot name its main branch (an older one) gets the note only when the check gives up, as the
+ * folder may well be on that branch.
+ * @param {ReturnType<typeof createSonar>} sonar
+ * @param {string} key
+ * @param {string | null} folderBranch
+ * @param {boolean} givingUp
+ * @returns {Promise<string>}
+ */
+async function communityNote(sonar, key, folderBranch, givingUp) {
+  if (folderBranch === null) return ''
+  /** @type {string | null} */
+  let main
+  try {
+    main = await sonar.mainBranch(key)
+  } catch (e) {
+    if (!(e instanceof SonarError)) throw e
+    main = null
+  }
+  if (main === folderBranch) return ''
+  if (main !== null) return `Community edition analyses only the main branch, ${main}, and this folder is on ${folderBranch}`
+  return givingUp ? `Community edition analyses only the main branch, and this folder is on ${folderBranch}` : ''
+}
+
+/**
  * One ask of the check.
  * @param {CompletionCheckInput} input
  * @param {{ settings: Readonly<Record<string, string | number | boolean>>, fetch?: typeof fetch, readFile: (p: string) => Promise<string>, branchOf: (root: string) => Promise<string | null>, now: () => number, signal?: AbortSignal, timeoutMs?: number }} deps
@@ -97,7 +123,9 @@ export async function runSonarCheck(input, deps) {
   const key = projectKeyOf(properties) ?? (setting === '' ? null : setting)
   if (key === null) return { status: 'error', summary: "No project key: set sonar.projectKey in sonar-project.properties or the plugin's projectKey setting" }
 
-  const sonar = createSonar({ base: server.base, token: typeof s.token === 'string' ? s.token : '', fetch: deps.fetch, signal: deps.signal, timeoutMs: deps.timeoutMs })
+  // A pasted token often carries a space or a line end, which SonarQube would refuse
+  const token = typeof s.token === 'string' ? s.token.trim() : ''
+  const sonar = createSonar({ base: server.base, token, fetch: deps.fetch, signal: deps.signal, timeoutMs: deps.timeoutMs })
   const notFound = `Project ${key} was not found on SonarQube, or the token may not see it: check sonar.projectKey or the projectKey setting`
   try {
     const version = await sonar.version()
@@ -125,14 +153,12 @@ export async function runSonarCheck(input, deps) {
     const mine = analyses.find((a) => a.revision !== undefined && a.revision.toLowerCase() === head.toLowerCase())
     if (mine === undefined) {
       const wait = pendingWait(input.previous, deps.now())
-      if ('giveUp' in wait) {
-        const folderBranch = community ? await deps.branchOf(root) : null
-        const note = folderBranch === null ? '' : ` (Community edition analyses only the main branch, and this folder is on ${folderBranch})`
-        return { status: 'unknown', summary: `No analysis of ${short(head)} on ${where} after 30 minutes${note}` }
-      }
+      const giveUp = 'giveUp' in wait
+      const note = community ? await communityNote(sonar, key, await deps.branchOf(root), giveUp) : ''
+      if (giveUp) return { status: 'unknown', summary: `No analysis of ${short(head)} on ${where} after 30 minutes${note === '' ? '' : ` (${note})`}` }
       const latest = analyses.find((a) => a.revision !== undefined)?.revision
       const known = latest === undefined ? 'there is no analysis yet' : `its latest analysis is of ${short(latest)}`
-      return { status: 'pending', retryAfterSeconds: wait.wait, summary: `Waiting for SonarQube to analyse ${short(head)} on ${where} (${known})` }
+      return { status: 'pending', retryAfterSeconds: wait.wait, summary: `Waiting for SonarQube to analyse ${short(head)} on ${where} (${known}${note === '' ? '' : `; ${note}`})` }
     }
 
     const gate = await sonar.gate(mine.key)

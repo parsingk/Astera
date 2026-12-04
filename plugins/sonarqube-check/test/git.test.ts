@@ -30,6 +30,16 @@ describe('branchOf', () => {
     expect(await branchOf(at)).toBe('feat/x')
   })
 
+  it('names the branch, not a ref git would have to tell apart from a tag, and a branch with no commit yet', async () => {
+    const at = await repo()
+    gitSync(at, ['tag', 'main'])
+    expect(await branchOf(at)).toBe('main')
+    const unborn = await tempDir('astera-sonar-unborn-')
+    dirs.push(unborn)
+    gitSync(unborn, ['init', '-q', '-b', 'feat/new'])
+    expect(await branchOf(unborn)).toBe('feat/new')
+  })
+
   it('answers null on a detached HEAD, outside a checkout, and without git', async () => {
     const at = await repo()
     gitSync(at, ['checkout', '-q', '--detach'])

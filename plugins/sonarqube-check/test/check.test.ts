@@ -25,15 +25,19 @@ const analysis = (key: string, revision?: string) => ({ key, date: '2026-12-04T1
 const gateOf = (status: string, conditions: unknown[] = []): FixtureRoute => json({ projectStatus: { status, conditions } })
 
 /** A Community server whose one analysis is of HEAD, its gate OK; `routes` replaces any of it. */
-async function sonar(routes: Record<string, FixtureRoute> = {}) {
-  const f = await fixtureSonar({
-    '/api/server/version': () => ({ text: '10.7.0.96327' }),
-    '/api/navigation/global': json({ edition: 'community' }),
-    '/api/project_analyses/search': json({ analyses: [analysis('AN_HEAD', HEAD)] }),
-    '/api/components/show': json({ component: { key: 'astera-fixture' } }),
-    '/api/qualitygates/project_status': gateOf('OK'),
-    ...routes
-  })
+async function sonar(routes: Record<string, FixtureRoute> = {}, prefix = '') {
+  const f = await fixtureSonar(
+    {
+      '/api/server/version': () => ({ text: '10.7.0.96327' }),
+      '/api/navigation/global': json({ edition: 'community' }),
+      '/api/project_analyses/search': json({ analyses: [analysis('AN_HEAD', HEAD)] }),
+      '/api/components/show': json({ component: { key: 'astera-fixture' } }),
+      '/api/qualitygates/project_status': gateOf('OK'),
+      '/api/project_branches/list': json({ branches: [{ name: 'main', isMain: true, type: 'BRANCH' }] }),
+      ...routes
+    },
+    prefix
+  )
   cleanups.push(f.close)
   return f
 }
@@ -221,16 +225,52 @@ describe('the SonarQube check', () => {
   })
 
   // Review Focus 5
-  it('on Community, a Task on another branch gives up saying only the main branch is analysed', async () => {
+  it('on Community, a Task on another branch says from the first ask that only the main branch is analysed', async () => {
     const f = await sonar({ '/api/project_analyses/search': json({ analyses: [analysis('AN_OTHER', OTHER)] }) })
     const waiting = await run(f.url, { branch: 'feat/x' })
-    expect(waiting.answer).toMatchObject({ status: 'pending', summary: 'Waiting for SonarQube to analyse 1111111 on the main branch (its latest analysis is of 2222222)' })
+    expect(waiting.answer).toEqual({
+      status: 'pending',
+      retryAfterSeconds: 15,
+      summary: 'Waiting for SonarQube to analyse 1111111 on the main branch (its latest analysis is of 2222222; Community edition analyses only the main branch, main, and this folder is on feat/x)'
+    })
     expect(f.requests.find((r) => r.path === '/api/project_analyses/search')?.query.branch).toBeUndefined()
+    expect(f.requests.find((r) => r.path === '/api/project_branches/list')?.query).toEqual({ project: 'astera-fixture' })
     const { answer } = await run(f.url, { branch: 'feat/x', previous: { pending: 5, since: iso(1700_000) } })
     expect(answer).toEqual({
       status: 'unknown',
-      summary: 'No analysis of 1111111 on the main branch after 30 minutes (Community edition analyses only the main branch, and this folder is on feat/x)'
+      summary: 'No analysis of 1111111 on the main branch after 30 minutes (Community edition analyses only the main branch, main, and this folder is on feat/x)'
     })
+  })
+
+  it('on Community, a folder on the main branch gets no note, and a server that cannot name its main branch gets one only when giving up', async () => {
+    const f = await sonar({
+      '/api/project_analyses/search': json({ analyses: [analysis('AN_OTHER', OTHER)] }),
+      '/api/project_branches/list': json({ branches: [{ name: 'feature', isMain: false }, { name: 'trunk', isMain: true }] })
+    })
+    expect((await run(f.url, { branch: 'trunk' })).answer.summary).toBe('Waiting for SonarQube to analyse 1111111 on the main branch (its latest analysis is of 2222222)')
+    expect((await run(f.url, { branch: 'trunk', previous: { pending: 5, since: iso(1700_000) } })).answer.summary).toBe('No analysis of 1111111 on the main branch after 30 minutes')
+    expect((await run(f.url, { branch: null })).answer.summary).toBe('Waiting for SonarQube to analyse 1111111 on the main branch (its latest analysis is of 2222222)')
+
+    const old = await sonar({ '/api/project_analyses/search': json({ analyses: [analysis('AN_OTHER', OTHER)] }), '/api/project_branches/list': () => ({ status: 404, text: '' }) })
+    expect((await run(old.url, { branch: 'feat/x' })).answer.summary).toBe('Waiting for SonarQube to analyse 1111111 on the main branch (its latest analysis is of 2222222)')
+    expect((await run(old.url, { branch: 'feat/x', previous: { pending: 5, since: iso(1700_000) } })).answer.summary).toBe(
+      'No analysis of 1111111 on the main branch after 30 minutes (Community edition analyses only the main branch, and this folder is on feat/x)'
+    )
+  })
+
+  // Review Focus 3
+  it('keeps a context path in the dashboard link', async () => {
+    const f = await sonar({}, '/sonar')
+    expect(f.url).toMatch(/\/sonar$/)
+    const { answer } = await run(f.url)
+    expect(answer).toMatchObject({ status: 'passed', externalUrl: `${f.url}/dashboard?id=astera-fixture` })
+    expect(f.requests.every((r) => r.path.startsWith('/sonar/api/'))).toBe(true)
+  })
+
+  it('trims the token it was given', async () => {
+    const f = await sonar()
+    await run(f.url, { settings: { token: '  sq_trim \n' } })
+    expect(new Set(f.requests.map((r) => r.authorization))).toEqual(new Set([`Basic ${Buffer.from('sq_trim:').toString('base64')}`]))
   })
 
   it('answers error for 401, 403, a missing project, a bad URL, a bad answer and an unreachable server', async () => {
@@ -294,6 +334,20 @@ describe('the SonarQube check', () => {
     }
     const g = await sonar({ '/api/project_analyses/search': json({ analyses: [analysis('A', OTHER)] }) })
     answers.push((await run(g.url)).answer, (await run(g.url, { previous: { pending: 5, since: iso(1700_000) } })).answer)
+    // A server that echoes the token in what it answers with 2xx: the version, the gate and a revision
+    const echoing = await sonar({
+      '/api/server/version': () => ({ text: `10.7 ${TOKEN}` }),
+      '/api/qualitygates/project_status': gateOf('ERROR', [
+        { status: 'ERROR', metricKey: `m ${TOKEN}`, comparator: 'GT', errorThreshold: encoded, actualValue: TOKEN },
+        { status: 'ERROR', metricKey: 'forged\nnew_line', comparator: 'GT', errorThreshold: '0', actualValue: '1' }
+      ])
+    })
+    const failed = (await run(echoing.url)).answer
+    answers.push(failed)
+    const oddStatus = await sonar({ '/api/qualitygates/project_status': gateOf(`X ${TOKEN}`) })
+    answers.push((await run(oddStatus.url)).answer)
+    const tokenRevision = await sonar({ '/api/project_analyses/search': json({ analyses: [analysis('A', TOKEN)] }) })
+    answers.push((await run(tokenRevision.url)).answer)
     for (const a of answers) {
       const text = JSON.stringify(a)
       expect(text).not.toContain(TOKEN)
@@ -301,6 +355,8 @@ describe('the SonarQube check', () => {
       expect(text).not.toContain('sq_check')
     }
     expect(answers.some((a) => JSON.stringify(a).includes('••••'))).toBe(true)
+    // A line break in the server's words cannot forge another line in the repair request
+    expect(failed.diagnostics?.[1].message).toBe('forged new_line is 1; the gate needs it at most 0')
   })
 
   it('is read-only: it only ever sends GET', async () => {
