@@ -1198,7 +1198,10 @@ describe('auto-update', () => {
     }
     const { m, tick } = watching({ copy })
     await m.startAll()
-    await vi.waitFor(async () => expect((body(await m.progress()).changes as Record<string, unknown>[])[0]).toMatchObject({ id: ID, stage: 'copying' }))
+    // The copy is entered, and held at the gate, before the cancel: the 'copying' stage starts while the downloaded
+    // package is still being unpacked, and a cancel then stops it before any copy (seen once on a slow Windows runner)
+    await vi.waitFor(() => expect(copies).toBe(1))
+    expect((body(await m.progress()).changes as Record<string, unknown>[])[0]).toMatchObject({ id: ID, stage: 'copying' })
     expect(body(await m.cancel(ID))).toEqual({ id: ID, cancelled: true })
     release()
     await vi.waitFor(async () => expect((await recordOf())?.autoUpdateCancelled).toBe('0.2.0'))
