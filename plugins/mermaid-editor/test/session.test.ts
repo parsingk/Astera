@@ -96,6 +96,17 @@ describe('the editing session', () => {
     expect(session.textToSave(s)).toEqual({ ok: false, reason: 'closes-fence' })
   })
 
+  // PE-F final review: an answer (a draft offered, a save or undo finished) applies only to the file, revision and block
+  // it was asked about
+  it('knows whether two states are the same diagram of the same revision of the same file', () => {
+    const s = session.openFile(file('docs.md'), { text: DOCS, revision: 'r1' })
+    expect(session.sameTarget(s, session.editSource(s, 'Q'))).toBe(true)
+    expect(session.sameTarget(s, session.selectDiagram(s, 1))).toBe(false)
+    expect(session.sameTarget(s, session.afterReload(s, { text: DOCS, revision: 'r2' }))).toBe(false)
+    expect(session.sameTarget(s, session.openFile({ handle: 'h2', name: 'docs.md' }, { text: DOCS, revision: 'r1' }))).toBe(false)
+    expect(session.sameTarget(s, null)).toBe(false)
+  })
+
   it('names the export after the file and block', () => {
     expect(session.exportName(session.openFile(file('flow.mmd'), { text: 'A', revision: 'r' }))).toBe('flow.svg')
     expect(session.exportName(session.openFile(file('a.b.mermaid'), { text: 'A', revision: 'r' }))).toBe('a.b.svg')

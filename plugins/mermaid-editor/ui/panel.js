@@ -20,8 +20,7 @@
   const latest = preview.createLatest()
   /** The file Export named, kept when its write needs one more click (the dialog outlasted the 5-second window). */
   let exportHandle = null
-  /** The drafts' index as last read or written (lib/draft.js), and the key of a draft restored from an older revision. */
-  let draftIndex = []
+  /** The key of a draft restored from an older revision, removed once the edit is kept under its own key or saved. */
   let restoredKey = null
   /** Storage calls for drafts, one after another, so a late write cannot bring back a draft a save just removed. */
   let draftWork = Promise.resolve()
@@ -67,21 +66,29 @@
   }
 
   /** Asks in the bar above the editor (a panel opens no dialog): true for `yes`, false for `no`, and null when a newer
-   *  question took its place, which decides nothing (a draft offered is kept, a diagram is not left). */
+   *  question or a change of file or block took its place, which decides nothing (a draft offered is kept, a diagram is
+   *  not left). The bar takes the focus, so a keyboard or a screen reader meets it, and gives it back after. */
   let answerPending = null
   function ask(message, yes, no) {
-    if (answerPending !== null) answerPending(null)
+    cancelAsk()
+    const before = document.activeElement
     $('ask-text').textContent = message
     $('ask-yes').textContent = yes
     $('ask-no').textContent = no
     $('ask').hidden = false
+    $('ask-yes').focus()
     return new Promise((resolve) => {
       answerPending = (answer) => {
         answerPending = null
         $('ask').hidden = true
+        if (answer !== null && before instanceof HTMLElement && document.contains(before)) before.focus()
         resolve(answer)
       }
     })
+  }
+
+  function cancelAsk() {
+    if (answerPending !== null) answerPending(null)
   }
 
   /** What Astera refused, said in the person's words; `action` names the button to click again for NO_GESTURE. */
@@ -89,7 +96,15 @@
     const code = text.codeOf(e)
     const message = e !== null && typeof e === 'object' && typeof e.message === 'string' ? e.message : String(e)
     const reason = message.replace(/^[A-Z][A-Z0-9_]+:\s*/, '')
-    const plain = { NOT_UTF8: 'notUtf8', NO_PROJECT: 'noProject', WRONG_TYPE: 'wrongType', OUTSIDE_PROJECT: 'outsideProject', NOT_FOUND: 'notFound', STORAGE_FULL: 'storageFull' }
+    const plain = {
+      NOT_UTF8: 'notUtf8',
+      NO_PROJECT: 'noProject',
+      WRONG_TYPE: 'wrongType',
+      OUTSIDE_PROJECT: 'outsideProject',
+      NOT_FOUND: 'notFound',
+      STORAGE_FULL: 'storageFull',
+      EXISTS: 'exists'
+    }
     if (code === 'CONFLICT') showAlert(t('conflict'), { text: t('reload'), run: reload })
     else if (code === 'UNSAVED_IN_EDITOR') showAlert(t('unsavedInEditor'), { text: t('reload'), run: reload })
     else if (code === 'NO_GESTURE') showAlert(t('clickAgain', { action: t(action ?? 'save') }))
@@ -133,7 +148,8 @@
   function buttons() {
     $('save').disabled = !(state !== null && state.index >= 0 && session.isDirty(state))
     $('undo').hidden = !(state !== null && state.undo !== null)
-    $('export').disabled = $('diagram').querySelector('svg') === null
+    // Export writes what is drawn, and a dimmed drawing is not the source any more
+    $('export').disabled = $('diagram').querySelector('svg') === null || $('diagram').classList.contains('stale')
   }
 
   function note(message) {
@@ -154,6 +170,14 @@
     $('diagram').classList.remove('stale')
   }
 
+  /** Another diagram is on screen: what an earlier render would still draw is dropped, and so is the old drawing. */
+  function clearPreview() {
+    latest.next()
+    $('diagram').replaceChildren()
+    clearError()
+    note('')
+  }
+
   // ---- Rendering
 
   function scheduleRender(delay = preview.RENDER_DELAY_MS) {
@@ -169,7 +193,9 @@
       buttons()
       return
     }
-    const check = preview.checkSource(state.source)
+    const source = state.source
+    const diagram = state.diagrams[state.index]
+    const check = preview.checkSource(source)
     if (!check.ok) {
       latest.next()
       $('diagram').replaceChildren()
@@ -180,9 +206,8 @@
     }
     const token = latest.next()
     const id = `mermaid-${token}`
-    const diagram = state.diagrams[state.index]
     try {
-      const out = await mermaid.render(id, state.source)
+      const out = await mermaid.render(id, source)
       if (!latest.isLatest(token)) return
       const parsed = new DOMParser().parseFromString(out.svg, 'image/svg+xml')
       const root = parsed.documentElement
@@ -197,7 +222,8 @@
       const err = preview.errorOf(e)
       note('')
       if (err.reason === 'edges') showError(t('tooManyEdges'))
-      else showError(err.line === null ? t('parseError') : t('parseErrorAt', { line: diagram.line + err.line - 1 }), err.message)
+      else if (err.line === null) showError(t('parseError'), err.message)
+      else showError(t('parseErrorAt', { line: diagram.line + preview.fileLineOf(source, err.line) - 1 }), err.message)
     } finally {
       // What Mermaid left in the page for this render (its scratch element), never the drawing just put in the preview
       for (const el of [$(`d${id}`), $(id)]) if (el !== null && !$('diagram').contains(el)) el.remove()
@@ -232,76 +258,95 @@
 
   // ---- Drafts
 
+  /** The drafts' index as storage holds it now: read each time, since the sidebar view and a tab of this panel each
+   *  write it. */
+  async function loadIndex() {
+    try {
+      return draft.readIndex(await bridge.storage.get(draft.INDEX_KEY))
+    } catch {
+      return []
+    }
+  }
+
   function scheduleDraft() {
     clearTimeout(draftTimer)
     draftTimer = setTimeout(() => void queue(writeDraft), 1000)
   }
 
-  /** Writes the pending draft now: before a Reload, so the edit is there to be offered back. */
+  /** Writes the pending draft now, before a Reload; answers whether the edit is kept. */
   function flushDraft() {
     clearTimeout(draftTimer)
     return queue(writeDraft)
   }
 
+  /** Keeps the current edit as a draft; answers whether it is kept (or there is nothing to keep). */
   async function writeDraft() {
-    if (state === null || state.index < 0) return
+    if (state === null || state.index < 0) return true
     const key = draft.draftKey(state.revision, state.index)
     if (!session.isDirty(state)) {
       await forgetDraft(key)
-      return
+      return true
     }
     const d = draft.makeDraft({ name: state.name, revision: state.revision, index: state.index, line: state.diagrams[state.index].line, source: state.source, now: Date.now() })
     if (!d.ok) {
+      // An older, smaller draft of this diagram would later be offered as the unsaved change: it goes
+      await forgetDraft(key)
+      await forgetRestored()
       showStatus(t('draftTooLarge'))
-      return
+      return false
     }
     try {
       await bridge.storage.set(d.key, d.value)
-      const next = draft.indexAfterWrite(draftIndex, d.entry)
+      const next = draft.indexAfterWrite(await loadIndex(), d.entry)
       await bridge.storage.set(draft.INDEX_KEY, next.index)
-      draftIndex = next.index
       for (const k of next.drop) await bridge.storage.delete(k).catch(() => {})
       // A draft restored from an older revision now lives under this revision's key
-      if (restoredKey !== null && restoredKey !== d.key) {
-        const old = restoredKey
-        restoredKey = null
-        await forgetDraft(old)
-      }
+      if (restoredKey !== d.key) await forgetRestored()
+      return true
     } catch (e) {
       if (text.codeOf(e) === 'STORAGE_FULL') showStatus(t('storageFull'))
       else refusal(e)
+      return false
     }
   }
 
   async function forgetDraft(key) {
-    if (!draftIndex.some((e) => e.key === key)) return
-    draftIndex = draft.indexAfterRemove(draftIndex, key)
     try {
+      const index = await loadIndex()
+      if (!index.some((e) => e.key === key)) return
       await bridge.storage.delete(key)
-      await bridge.storage.set(draft.INDEX_KEY, draftIndex)
+      await bridge.storage.set(draft.INDEX_KEY, draft.indexAfterRemove(index, key))
     } catch {
       // A draft that could not be removed is offered again, and can be discarded then
     }
   }
 
-  /** The edit being dropped (Discard, or a save): its draft goes, and a restored older one with it. */
-  function dropDrafts() {
-    clearTimeout(draftTimer)
-    if (state === null || state.index < 0) return Promise.resolve()
-    const key = draft.draftKey(state.revision, state.index)
+  async function forgetRestored() {
+    if (restoredKey === null) return
     const old = restoredKey
     restoredKey = null
+    await forgetDraft(old)
+  }
+
+  /** The edit being dropped (Discard, or a save): its draft goes, and a restored older one with it. */
+  function dropDrafts(of) {
+    clearTimeout(draftTimer)
+    if (of === null || of.index < 0) return Promise.resolve()
+    const key = draft.draftKey(of.revision, of.index)
     return queue(async () => {
       await forgetDraft(key)
-      if (old !== null) await forgetDraft(old)
+      await forgetRestored()
     })
   }
 
   /** Offers a kept draft for the file just opened (or, with `index`, for that block only): one of this revision first,
-   *  else one of an earlier version of a file of the same name. */
+   *  else one of an earlier version of a file of the same name. An offer applies only to the file, revision and block
+   *  it was made for: one left from another block or file does nothing. */
   async function offerDraft(index) {
     if (state === null || state.index < 0) return
-    const found = draft.draftsFor(draftIndex, { name: state.name, revision: state.revision })
+    let asked = state
+    const found = draft.draftsFor(await loadIndex(), { name: asked.name, revision: asked.revision })
+    if (!session.sameTarget(asked, state)) return
     const entry = index === undefined ? (found.exact[0] ?? found.older[0]) : found.exact.find((e) => e.index === index)
     if (entry === undefined) return
     let value
@@ -310,6 +355,7 @@
     } catch {
       return
     }
+    if (!session.sameTarget(asked, state)) return
     if (value === null || typeof value !== 'object' || typeof value.source !== 'string') {
       await queue(() => forgetDraft(entry.key))
       return
@@ -317,11 +363,14 @@
     const exact = entry.revision === state.revision
     if (entry.index !== state.index && entry.index < state.diagrams.length) {
       state = session.selectDiagram(state, entry.index)
+      clearPreview()
       show()
       scheduleRender(0)
     }
+    asked = state
     const when = formatTime(entry.savedAt)
     const restore = await ask(exact ? t('draftFound', { time: when }) : t('draftOlder', { name: state.name, time: when }), t('restore'), t('discard'))
+    if (!session.sameTarget(asked, state)) return
     if (restore === true) {
       state = session.editSource(state, value.source)
       if (!exact) restoredKey = entry.key
@@ -333,16 +382,17 @@
 
   // ---- Files
 
-  /** Whether the open diagram may be left: true when it has no unsaved change, or the person discards it. */
+  /** Whether the open diagram may be left: true when it has no unsaved change, or the person discards it. Asked only
+   *  once the file or block to go to is known and readable. */
   async function leaveOk() {
     if (state === null || state.index < 0 || !session.isDirty(state)) return true
+    const leaving = state
     const discard = (await ask(t('askDiscard'), t('discard'), t('cancel'))) === true
-    if (discard) await dropDrafts()
+    if (discard) await dropDrafts(leaving)
     return discard
   }
 
-  async function openHandle(file, asked) {
-    if (!asked && !(await leaveOk())) return
+  async function openHandle(file) {
     let read
     try {
       read = await bridge.files.read(file.handle)
@@ -355,20 +405,20 @@
       showAlert(t('unsupported'))
       return
     }
+    if (!(await leaveOk())) return
+    cancelAsk()
     state = opened
     exportHandle = null
     restoredKey = null
     clearAlert()
     showStatus('')
-    $('diagram').replaceChildren()
-    note('')
+    clearPreview()
     show()
     scheduleRender(0)
     await offerDraft()
   }
 
   async function pick() {
-    if (!(await leaveOk())) return
     let file
     try {
       file = await bridge.files.pick({ extensions: EXTENSIONS })
@@ -376,7 +426,7 @@
       refusal(e, 'open')
       return
     }
-    if (file !== null) await openHandle(file, true)
+    if (file !== null) await openHandle(file)
   }
 
   async function chooseBlock() {
@@ -386,45 +436,48 @@
       $('block').value = String(state.index)
       return
     }
+    cancelAsk()
     state = session.selectDiagram(state, index)
+    clearPreview()
     show()
     scheduleRender(0)
     await offerDraft(index)
+  }
+
+  /** The state after an answer about `before` came back: the answer's state, with what was typed meanwhile on top as an
+   *  unsaved edit; untouched when another file or block is open by then. */
+  function landed(before, answered) {
+    if (state === null || state.handle !== before.handle || state.index !== before.index) return state
+    return state.source === before.source ? answered : session.editSource(answered, state.source)
   }
 
   async function save() {
     if (state === null || state.index < 0 || !session.isDirty(state)) return
     const out = session.textToSave(state)
     if (!out.ok) {
-      showAlert(t('closesFence'))
+      showAlert(t(out.reason === 'outdented' ? 'outdented' : 'closesFence'))
       return
     }
     const before = state
     try {
-      const { revision } = await bridge.files.save(state.handle, out.text, { revision: state.revision })
-      state = session.afterSave(state, out.text, revision)
+      const { revision } = await bridge.files.save(before.handle, out.text, { revision: before.revision })
+      state = landed(before, session.afterSave(before, out.text, revision))
     } catch (e) {
       refusal(e, 'save')
       return
     }
     clearAlert()
-    const key = draft.draftKey(before.revision, before.index)
-    const old = restoredKey
-    restoredKey = null
-    clearTimeout(draftTimer)
-    void queue(async () => {
-      await forgetDraft(key)
-      if (old !== null) await forgetDraft(old)
-    })
+    void dropDrafts(before)
     showStatus(t('saved'))
     show()
   }
 
   async function undoSave() {
     if (state === null || state.undo === null) return
+    const before = state
     try {
-      const { revision } = await bridge.files.save(state.handle, state.undo.text, { revision: state.revision })
-      state = session.afterUndo(state, revision)
+      const { revision } = await bridge.files.save(before.handle, before.undo.text, { revision: before.revision })
+      state = landed(before, session.afterUndo(before, revision))
     } catch (e) {
       refusal(e, 'undoSave')
       return
@@ -435,26 +488,48 @@
     scheduleRender(0)
   }
 
+  /** Reads the file again after a refused save. The edit is kept as a draft first and offered back; when it could not
+   *  be kept (too large, or storage refused it), it is offered back from here, so Reload never drops it unasked. */
   async function reload() {
     if (state === null) return
-    await flushDraft()
+    const memo = state.index >= 0 && session.isDirty(state) ? { source: state.source, index: state.index } : null
+    const kept = await flushDraft()
+    let read
     try {
-      const read = await bridge.files.read(state.handle)
-      state = session.afterReload(state, read)
+      read = await bridge.files.read(state.handle)
     } catch (e) {
       refusal(e)
       return
     }
+    cancelAsk()
+    state = session.afterReload(state, read)
     restoredKey = null
     clearAlert()
+    clearPreview()
     show()
     scheduleRender(0)
-    await offerDraft()
+    if (memo === null || kept) {
+      await offerDraft()
+      return
+    }
+    if (memo.index !== state.index && memo.index < state.diagrams.length) {
+      state = session.selectDiagram(state, memo.index)
+      show()
+      scheduleRender(0)
+    }
+    const asked = state
+    const back = await ask(t('notKept'), t('restore'), t('discard'))
+    if (back === true && session.sameTarget(asked, state)) {
+      state = session.editSource(state, memo.source)
+      show()
+      scheduleRender(0)
+      scheduleDraft()
+    }
   }
 
   async function exportSvg() {
     const node = $('diagram').querySelector('svg')
-    if (state === null || node === null) return
+    if (state === null || node === null || $('diagram').classList.contains('stale')) return
     try {
       if (exportHandle === null) {
         const chosen = await bridge.files.create({ suggestedName: session.exportName(state), extensions: ['svg'] })
@@ -485,21 +560,11 @@
 
   // ---- Start
 
+  /** Everything works in English at once; the app's language relabels the page when context() answers, so a slow or
+   *  missing answer leaves a working panel, not an empty one. */
   async function start() {
-    try {
-      const ctx = await window.astera.context()
-      lang = text.langOf(ctx.lang)
-    } catch {
-      lang = 'en'
-    }
-    t = text.translator(lang)
     label()
     mermaid.initialize({ ...preview.MERMAID_CONFIG })
-    try {
-      draftIndex = draft.readIndex(await bridge.storage.get(draft.INDEX_KEY))
-    } catch {
-      draftIndex = []
-    }
     $('open').addEventListener('click', () => void pick())
     $('block').addEventListener('change', () => void chooseBlock())
     $('save').addEventListener('click', () => void save())
@@ -518,6 +583,7 @@
     $('ask-no').addEventListener('click', () => answerPending !== null && answerPending(false))
     $('source').addEventListener('input', () => {
       if (state === null || state.index < 0) return
+      showStatus('')
       state = session.editSource(state, $('source').value)
       buttons()
       scheduleRender()
@@ -525,7 +591,17 @@
     })
     show()
     applyZoom()
-    window.astera.files.onOpen((file) => void openHandle(file, false))
+    window.astera.files.onOpen((file) => void openHandle(file))
+    try {
+      const ctx = await window.astera.context()
+      lang = text.langOf(ctx.lang)
+    } catch {
+      lang = 'en'
+    }
+    t = text.translator(lang)
+    label()
+    show()
+    applyZoom()
   }
 
   void start()

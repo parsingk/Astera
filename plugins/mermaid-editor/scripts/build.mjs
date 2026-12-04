@@ -4,9 +4,9 @@
 // Mermaid's MIT license and the licenses of the code it bundles, which the minified file no longer states.
 //
 //   npm ci --ignore-scripts && npm run build
-import { promises as fs } from 'node:fs'
+import { promises as fs, realpathSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const EXACT = /^\d+\.\d+\.\d+$/
 const LICENSE_FILE = /^licen[cs]e(?:\..*)?$/i
@@ -89,7 +89,22 @@ export async function build(pluginDir) {
   return { mermaid: pin, packages: notices.packages }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+/** Whether the script Node was started with is this module. Both sides are resolved through links: started through a
+ *  junction or a symlink, a plain comparison said no, and the build copied nothing and exited 0 (as the app's
+ *  scripts/build-packages.mjs once did), which would pack the plugin without Mermaid. */
+export function isMain(argv1, metaUrl) {
+  if (!argv1) return false
+  const real = (p) => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return path.resolve(p)
+    }
+  }
+  return real(argv1) === real(fileURLToPath(metaUrl))
+}
+
+if (isMain(process.argv[1], import.meta.url)) {
   const pluginDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
   build(pluginDir).then(
     (r) => console.log(`ui/vendor: Mermaid ${r.mermaid}, notices of ${r.packages.length} packages`),

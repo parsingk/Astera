@@ -15,20 +15,20 @@
   </head>
   <body>
     <header class="bar">
-      <button id="open" type="button" data-text="open" data-title="openTitle"></button>
-      <label id="block-label" for="block" data-text="block" hidden></label>
+      <button id="open" type="button" data-text="open" data-title="openTitle">Open</button>
+      <label id="block-label" for="block" data-text="block" hidden>Diagram</label>
       <select id="block" hidden></select>
-      <button id="save" type="button" data-text="save" disabled></button>
-      <button id="undo" type="button" data-text="undoSave" hidden></button>
-      <button id="export" type="button" data-text="export" disabled></button>
+      <button id="save" type="button" data-text="save" disabled>Save</button>
+      <button id="undo" type="button" data-text="undoSave" hidden>Undo save</button>
+      <button id="export" type="button" data-text="export" disabled>Export SVG</button>
       <span class="spacer"></span>
       <button id="zoom-out" type="button" class="icon" data-title="zoomOut">&#x2212;</button>
       <span id="zoom-level" class="zoom">100%</span>
       <button id="zoom-in" type="button" class="icon" data-title="zoomIn">+</button>
-      <button id="fit" type="button" data-text="fit"></button>
+      <button id="fit" type="button" data-text="fit">Fit</button>
     </header>
     <p id="file" class="file" hidden><span id="file-name"></span><span id="revision" class="revision"></span></p>
-    <div id="ask" class="ask" role="group" hidden>
+    <div id="ask" class="ask" role="group" aria-labelledby="ask-text" hidden>
       <span id="ask-text"></span>
       <button id="ask-yes" type="button"></button>
       <button id="ask-no" type="button"></button>

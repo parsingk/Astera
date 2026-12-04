@@ -39,6 +39,21 @@ describe('the preview’s rules', () => {
     expect(preview.errorOf(new Error('Expecting token at LINE 7, column 2')).line).toBe(7)
   })
 
+  // PE-F final review: Mermaid numbers its lines after taking out front matter, directives, %% comment lines and the
+  // blank lines they leave at the top, so its line is mapped back to the source's
+  it('maps the line Mermaid names back to the source line', () => {
+    expect(preview.fileLineOf('a\nb\nc\n', 2)).toBe(2)
+    expect(preview.fileLineOf('graph TD\n%% one\n%% two\nA --> B\nB -->> C\n', 3)).toBe(5)
+    expect(preview.fileLineOf('\n\ngraph TD\nA --> B\nB -->> C\n', 3)).toBe(5)
+    expect(preview.fileLineOf('---\ntitle: x\n---\ngraph TD\nA --> B\nB -->> C\n', 3)).toBe(6)
+    expect(preview.fileLineOf('%%{init: {"theme": "dark"}}%%\ngraph TD\nA -->> B\n', 2)).toBe(3)
+    expect(preview.fileLineOf('%%{init: {\n"theme": "dark"\n}}%%\ngraph TD\nA -->> B\n', 2)).toBe(5)
+    // A %% line with nothing after it, and an indented comment, as Mermaid's own pattern reads them
+    expect(preview.fileLineOf('graph TD\n%%\n  %% c\nA -->> B\n', 3)).toBe(4)
+    // One past the end (Mermaid's report for a last line left open) is the last line
+    expect(preview.fileLineOf('graph TD\nA -->\n', 3)).toBe(2)
+  })
+
   it('errorOf names the edge limit', () => {
     expect(preview.errorOf(new Error('Edge limit exceeded. 501 edges found, but the limit is 500.\nInitialize mermaid with maxEdges'))).toEqual({
       reason: 'edges'

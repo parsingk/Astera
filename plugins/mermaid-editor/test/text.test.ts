@@ -17,6 +17,13 @@ describe('the panel’s text', () => {
     }
   })
 
+  // PE-F final review: an export onto a name that is taken, an edit Reload could not keep as a draft, and a line indented
+  // less than its list's code block each have a sentence
+  it('says what the final review found unsaid', () => {
+    for (const key of ['exists', 'notKept', 'outdented']) expect(Object.keys(text.STRINGS.en), key).toContain(key)
+    expect(text.STRINGS.en.draftOlder).toMatch(/named \{name\}/)
+  })
+
   it('has no dash as sentence punctuation', () => {
     for (const lang of text.LANGS) for (const [k, v] of Object.entries(text.STRINGS[lang])) expect(v as string, `${lang}:${k}`).not.toMatch(/[—–]/)
   })

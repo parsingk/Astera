@@ -10,19 +10,31 @@ interface Fake {
   attrs: Array<{ name: string; value: string }>
   kids: Fake[]
   parent: Fake | null
+  text: string
+  textContent: string
   readonly attributes: Array<{ name: string; value: string }>
   readonly children: Fake[]
   removeAttribute(name: string): void
+  setAttribute(name: string, value: string): void
   remove(): void
 }
 
-/** An element with a DOM Element's members the cleaner uses: live lists, as the DOM's are. */
-function el(localName: string, attrs: Record<string, string> = {}, kids: Fake[] = []): Fake {
+/** An element with a DOM Element's members the cleaner uses: live lists, as the DOM's are. `text` is a leaf's own text
+ *  (a <style>'s CSS). */
+function el(localName: string, attrs: Record<string, string> = {}, kids: Fake[] = [], text = ''): Fake {
   const node: Fake = {
     localName,
     attrs: Object.entries(attrs).map(([name, value]) => ({ name, value })),
     kids,
     parent: null,
+    text,
+    get textContent() {
+      return this.text + this.kids.map((k) => k.textContent).join('')
+    },
+    set textContent(v: string) {
+      this.text = v
+      this.kids = []
+    },
     get attributes() {
       return this.attrs
     },
@@ -31,6 +43,11 @@ function el(localName: string, attrs: Record<string, string> = {}, kids: Fake[] 
     },
     removeAttribute(name: string) {
       this.attrs = this.attrs.filter((a) => a.name !== name)
+    },
+    setAttribute(name: string, value: string) {
+      const a = this.attrs.find((x) => x.name === name)
+      if (a) a.value = value
+      else this.attrs.push({ name, value })
     },
     remove() {
       if (this.parent) this.parent.kids = this.parent.kids.filter((k) => k !== this)
@@ -86,6 +103,23 @@ describe('the SVG cleaner', () => {
     const before = outline(root)
     expect(svg.cleanSvg(root)).toBe(0)
     expect(outline(root)).toBe(before)
+  })
+
+  // PE-F final review: Mermaid's strict mode keeps url() in themeCSS, and an exported file opened in a browser would
+  // fetch it. Every url() but a fragment, in a <style>, a style attribute or any other attribute, becomes none
+  it('neutralizes every url() that is not a fragment, and drops @import', () => {
+    const css = '#m .node rect{fill:url(https://x.example/a.png);mask-image:url( "//x.example/b" )}#m .e{marker-end:url(#arrow)}@import url(https://x.example/c.css);.q{cursor:URL(data:image/png;base64,AAAA),auto}'
+    const root = el('svg', { style: "background:url('https://x.example/bg')" }, [
+      el('style', {}, [], css),
+      el('rect', { fill: 'url(#grad)', filter: 'url(https://x.example/f#a)', style: 'mask:url(#m);stroke:red' })
+    ])
+    expect(svg.cleanSvg(root)).toBe(6)
+    const style = root.kids[0].textContent
+    expect(style).not.toMatch(/https?:|\/\/x\.example|data:|@import/i)
+    expect(style).toContain('fill:none')
+    expect(style).toContain('marker-end:url(#arrow)')
+    expect(outline(root.kids[1])).toBe('rect fill="url(#grad)" filter="none" style="mask:url(#m);stroke:red"')
+    expect(root.attrs).toEqual([{ name: 'style', value: 'background:none' }])
   })
 
   it('answers how much it removed', () => {

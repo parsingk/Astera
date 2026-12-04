@@ -14,8 +14,10 @@ Markdown files, with the drawing beside the source as you type, and export a dia
   in Astera's editor; otherwise it says why and offers **Reload**. Saving a Markdown block changes that block and no
   other byte of the file, in the file's own line ends. **Undo save** writes back the text the save replaced, with the
   same check.
-- Keeps unsaved changes as a draft, so they survive the panel closing (turning the plugin off, updating or removing it
-  closes its panels). Opening the file again offers the draft back.
+- Keeps unsaved changes as a draft about a second after you stop typing, so they survive the panel closing (turning the
+  plugin off, updating or removing it closes its panels). Opening the file again offers the draft back. Astera gives a
+  plugin a file's name, not its path, so a draft made on another version of a file of the same name is offered too,
+  and says so. When a save is refused and you reload, your edit is offered back even if it could not be kept as a draft.
 - Zooms from 50% to 400%, or fits the drawing to the panel.
 - Copying the source is the source box's own: select and press Ctrl+C. There is no Copy button, since Astera does not
   let a plugin's page write the clipboard.
@@ -52,7 +54,10 @@ or load anything from outside itself.
 - A draft is kept only up to 60,000 characters (as stored): save a longer diagram to keep it. The 20 newest drafts are
   kept.
 - Files must be UTF-8 text, up to the 5 MiB Astera reads for a panel.
-- A source line that would end its Markdown code block (```` ``` ````) is not saved, since it would cut the block.
+- A source line that would end its Markdown code block (```` ``` ````) is not saved, since it would cut the block. In a
+  code block indented inside a list item, a line indented less than the block is not saved either, since it would end
+  the list item.
+- **Export SVG** always makes a new file and never overwrites one: give a name that is not taken.
 
 ## Data it keeps
 

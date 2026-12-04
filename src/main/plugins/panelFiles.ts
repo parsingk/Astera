@@ -30,6 +30,8 @@ const refused = (code: string, sentence: string): Error => new Error(`${code}: $
 const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const extOf = (file: string): string => path.extname(file).slice(1).toLowerCase()
+/** A UTF-8 byte order mark, as text. */
+const BOM = String.fromCharCode(0xfeff)
 
 /** The extensions a call names, lower case and without a dot; none means any. */
 function extensionsOf(o: unknown): string[] {
@@ -102,6 +104,23 @@ export function createPanelFiles(d: {
     const e = typeof handle === 'string' ? handles.get(handle) : undefined
     if (!e || e.guestId !== g.id) throw refused('BAD_HANDLE', 'that is not a file this panel was given')
     return e
+  }
+
+  /** Whether the file starts with a UTF-8 byte order mark. */
+  async function hasBom(file: string): Promise<boolean> {
+    let handle: fs.FileHandle
+    try {
+      handle = await fs.open(file, 'r')
+    } catch {
+      return false
+    }
+    try {
+      const head = Buffer.alloc(3)
+      const { bytesRead } = await handle.read(head, 0, 3, 0)
+      return bytesRead === 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf
+    } finally {
+      await handle.close()
+    }
   }
 
   /** The file's bytes, at most `max`, or null when it is not there. */
@@ -207,7 +226,8 @@ export function createPanelFiles(d: {
       const editor = 'editor' in a ? a.editor : 'absent'
       if (editor === 'dirty') throw refused('UNSAVED_IN_EDITOR', 'the file has unsaved changes in the editor')
       if (editor === 'failed') throw refused('SAVE_FAILED', 'the editor could not save the file')
-      if (editor === 'absent') await write(e.root, file, text)
+      // read answers the text without a UTF-8 byte order mark, so a save puts back one the file had (PE-F final review)
+      if (editor === 'absent') await write(e.root, file, (await hasBom(file)) && !text.startsWith(BOM) ? BOM + text : text)
       return { revision: await revisionOf(file) }
     },
 

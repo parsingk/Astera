@@ -31,11 +31,11 @@
   /** The fence a line opens: at most 3 spaces, then 3 or more backticks or tildes, then an info string (one with a
    *  backtick does not open a backtick fence). Null when the line opens none. */
   function opening(body) {
-    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(body)
+    const m = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(body)
     if (m === null) return null
-    const char = m[1][0]
-    if (char === '`' && m[2].includes('`')) return null
-    return { char, length: m[1].length, info: m[2].trim() }
+    const char = m[2][0]
+    if (char === '`' && m[3].includes('`')) return null
+    return { char, length: m[2].length, indent: m[1].length, info: m[3].trim() }
   }
 
   /** Whether a line closes `fence`: at most 3 spaces, the same character at least as many times, then only blanks. */
@@ -77,15 +77,19 @@
   }
 
   /** The file text with `diagram`'s content replaced by `source`, in the file's line end. A Markdown block's content
-   *  ends with a line end before its closing fence; a source with a line that would close the block is refused, since
-   *  it would cut the block and turn the rest of the file inside out. */
+   *  ends with a line end before its closing fence. Refused: a source with a line that would close the block, since it
+   *  would cut the block and turn the rest of the file inside out; and, for a fence indented (as in a list item), a
+   *  line indented less than the fence, which would end the list item and the block with it. */
   function withDiagram(text, diagram, source, kind) {
     const eol = eolOf(text)
     const head = text.slice(0, diagram.start)
     const tail = text.slice(diagram.end)
     if (kind === 'diagram') return { ok: true, text: head + toEol(source, eol) + tail }
     const fence = fenceAt(text, diagram.start)
-    if (fence !== null && toLf(source).split('\n').some((line) => closes(line, fence))) return { ok: false, reason: 'closes-fence' }
+    const lines = toLf(source).split('\n')
+    if (fence !== null && lines.some((line) => closes(line, fence))) return { ok: false, reason: 'closes-fence' }
+    if (fence !== null && fence.indent > 0 && lines.some((line) => line.trim() !== '' && /^ */.exec(line)[0].length < fence.indent))
+      return { ok: false, reason: 'outdented' }
     let body = toEol(source, eol)
     // A closed block's end is its closing fence line, which needs a line end before it
     if (diagram.end < text.length && body !== '' && !body.endsWith(eol)) body += eol

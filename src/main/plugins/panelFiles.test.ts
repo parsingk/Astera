@@ -125,6 +125,25 @@ describe('a panel’s files, by handle', () => {
     expect(saved.revision).not.toBe(sha('graph LR\nA-->C\n'))
   })
 
+  // A UTF-8 file with a byte order mark keeps it (PE-F final review): read answers the text without it, and a save puts
+  // it back, so a panel that changes one line changes no other byte of the file
+  it('save keeps a UTF-8 byte order mark the file had, and adds none to a file without one', async () => {
+    const file = path.join(project, 'docs', 'bom.md')
+    await fs.writeFile(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('# T\n')]))
+    const { f } = files((a) => (a.kind === 'pick' ? { path: file } : { editor: 'absent' }))
+    const h = (await f.pick(guest(), {}))!.handle
+    const read = await f.read(guest(), h)
+    expect(read.text).toBe('# T\n')
+    const { revision } = await f.save(guest(), h, '# U\n', { revision: read.revision })
+    const bytes = await fs.readFile(file)
+    expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect(bytes.subarray(3).toString('utf8')).toBe('# U\n')
+    expect(revision).toBe(sha(bytes))
+    // A text that already starts with one is not given a second
+    await f.save(guest(), h, `${String.fromCharCode(0xfeff)}# V\n`, { revision })
+    expect([...(await fs.readFile(file)).subarray(0, 6)]).toEqual([0xef, 0xbb, 0xbf, 0x23, 0x20, 0x56])
+  })
+
   it('save writes through the root check when no tab has the file', async () => {
     const file = path.join(project, 'docs', 'flow.mmd')
     const { f } = files((a) => (a.kind === 'pick' ? { path: file } : { editor: 'absent' }))

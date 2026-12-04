@@ -5,7 +5,9 @@ import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { removeFixture } from '../../../src/core/testFixtures'
-import { build, noticesOf } from '../scripts/build.mjs'
+import { symlinkSync, unlinkSync, rmdirSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { build, isMain, noticesOf } from '../scripts/build.mjs'
 
 const made: string[] = []
 afterEach(async () => {
@@ -61,6 +63,31 @@ describe('the Mermaid editor’s build', () => {
     const dir = await fixture('^12.3.0', '12.3.0')
     await expect(build(dir)).rejects.toThrow('package.json pins Mermaid as a range (^12.3.0): pin the exact version')
     expect(existsSync(path.join(dir, 'ui', 'vendor'))).toBe(false)
+  })
+
+  // PE-F final review: started through a junction or a symlink, a plain path comparison said no, and the build copied
+  // nothing and exited 0, which packs a plugin without Mermaid (scripts/build-packages.mjs had the same bug)
+  it('knows it is the script it was started as, through a link too', async () => {
+    const scripts = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts')
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-mermaid-link '))
+    made.push(tmp)
+    const link = path.join(tmp, 'scripts')
+    symlinkSync(scripts, link, 'junction')
+    try {
+      const self = pathToFileURL(path.join(scripts, 'build.mjs')).href
+      expect(isMain(path.join(link, 'build.mjs'), self)).toBe(true)
+      expect(isMain(path.join(scripts, 'build.mjs'), self)).toBe(true)
+      expect(isMain(path.join(scripts, 'other.mjs'), self)).toBe(false)
+      expect(isMain(undefined, self)).toBe(false)
+    } finally {
+      // The link alone, never what it points at
+      try {
+        unlinkSync(link)
+      } catch {
+        rmdirSync(link)
+      }
+    }
+    expect(existsSync(path.join(scripts, 'build.mjs'))).toBe(true)
   })
 
   it('lists every package the file carries: production dependencies, nested first, no @types', async () => {

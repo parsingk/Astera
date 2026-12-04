@@ -41,7 +41,7 @@
       cancel: 'Cancel',
       restore: 'Restore',
       draftFound: 'Unsaved changes to this diagram from {time} were kept.',
-      draftOlder: 'Unsaved changes to {name} from {time} were kept, made on an earlier version of the file.',
+      draftOlder: 'Unsaved changes to a file named {name} from {time} were kept. They were made on another version of a file of that name.',
       draftTooLarge: 'This diagram is too long to keep as a draft. Save it to keep your changes.',
       exported: 'Exported {name}.',
       notUtf8: 'This file is not UTF-8 text, so it cannot be opened here.',
@@ -50,7 +50,10 @@
       outsideProject: 'That file is outside the project.',
       notFound: 'The file is no longer there.',
       storageFull: "The panel's storage is full, so the draft was not kept. Save to keep your changes.",
-      failed: 'That did not work ({code}): {reason}'
+      failed: 'That did not work ({code}): {reason}',
+      exists: 'A file of that name is already there. Export makes a new file, so choose another name.',
+      notKept: 'Your changes could not be kept as a draft. Put them back over the file as it is now?',
+      outdented: 'A line of this diagram is indented less than its code block, which would end the list the block is in, so it was not saved. Indent that line first.'
     },
     ko: {
       open: '열기',
@@ -87,7 +90,7 @@
       cancel: '취소',
       restore: '되살리기',
       draftFound: '{time}에 저장하지 않은 이 다이어그램의 변경이 남아 있습니다.',
-      draftOlder: '{time}에 저장하지 않은 {name}의 변경이 남아 있습니다. 파일의 이전 버전에서 편집한 내용입니다.',
+      draftOlder: '{time}에 저장하지 않은 {name} 파일의 변경이 남아 있습니다. 같은 이름의 파일을 다른 버전에서 편집한 내용입니다.',
       draftTooLarge: '이 다이어그램은 너무 길어서 초안으로 남길 수 없습니다. 변경을 지키려면 저장하세요.',
       exported: '{name} 파일로 내보냈습니다.',
       notUtf8: '이 파일은 UTF-8 텍스트가 아니어서 여기서 열 수 없습니다.',
@@ -96,7 +99,10 @@
       outsideProject: '그 파일은 프로젝트 밖에 있습니다.',
       notFound: '파일이 없어졌습니다.',
       storageFull: '패널 저장 공간이 가득 차서 초안을 남기지 못했습니다. 변경을 지키려면 저장하세요.',
-      failed: '하지 못했습니다 ({code}): {reason}'
+      failed: '하지 못했습니다 ({code}): {reason}',
+      exists: '같은 이름의 파일이 이미 있습니다. 내보내기는 새 파일을 만드니 다른 이름을 고르세요.',
+      notKept: '변경을 초안으로 남기지 못했습니다. 지금 파일 위에 다시 넣을까요?',
+      outdented: '다이어그램의 한 줄이 코드 블록보다 덜 들여쓰여 있습니다. 그대로 저장하면 블록이 들어 있는 목록이 끝나므로 저장하지 않았습니다. 그 줄을 먼저 들여써 주세요.'
     },
     ja: {
       open: '開く',
@@ -133,7 +139,7 @@
       cancel: 'キャンセル',
       restore: '復元',
       draftFound: '{time} に保存されなかったこの図の変更が残っています。',
-      draftOlder: '{time} に保存されなかった {name} の変更が残っています。ファイルの以前の版で編集した内容です。',
+      draftOlder: '{time} に保存されなかった {name} という名前のファイルの変更が残っています。同じ名前のファイルの別の版で編集した内容です。',
       draftTooLarge: 'この図は長すぎて下書きとして残せません。変更を残すには保存してください。',
       exported: '{name} に書き出しました。',
       notUtf8: 'このファイルは UTF-8 のテキストではないため、ここでは開けません。',
@@ -142,7 +148,10 @@
       outsideProject: 'そのファイルはプロジェクトの外にあります。',
       notFound: 'ファイルがもうありません。',
       storageFull: 'パネルの保存領域がいっぱいのため、下書きを残せませんでした。変更を残すには保存してください。',
-      failed: 'できませんでした ({code}): {reason}'
+      failed: 'できませんでした ({code}): {reason}',
+      exists: '同じ名前のファイルがすでにあります。書き出しは新しいファイルを作るので、別の名前を選んでください。',
+      notKept: '変更を下書きとして残せませんでした。今のファイルの上に戻しますか?',
+      outdented: '図の 1 行がコードブロックより浅くインデントされています。このまま保存するとブロックを含むリストが終わってしまうため、保存しませんでした。先にその行をインデントしてください。'
     },
     es: {
       open: 'Abrir',
@@ -179,7 +188,7 @@
       cancel: 'Cancelar',
       restore: 'Restaurar',
       draftFound: 'Se conservaron cambios sin guardar de este diagrama del {time}.',
-      draftOlder: 'Se conservaron cambios sin guardar de {name} del {time}, hechos sobre una versión anterior del archivo.',
+      draftOlder: 'Se conservaron cambios sin guardar de un archivo llamado {name} del {time}, hechos sobre otra versión de un archivo con ese nombre.',
       draftTooLarge: 'Este diagrama es demasiado largo para conservarlo como borrador. Guárdalo para no perder tus cambios.',
       exported: 'Exportado {name}.',
       notUtf8: 'Este archivo no es texto UTF-8, así que no se puede abrir aquí.',
@@ -188,7 +197,10 @@
       outsideProject: 'Ese archivo está fuera del proyecto.',
       notFound: 'El archivo ya no está.',
       storageFull: 'El almacenamiento del panel está lleno, así que no se conservó el borrador. Guarda para no perder tus cambios.',
-      failed: 'No se pudo ({code}): {reason}'
+      failed: 'No se pudo ({code}): {reason}',
+      exists: 'Ya hay un archivo con ese nombre. Exportar crea un archivo nuevo, así que elige otro nombre.',
+      notKept: 'No se pudieron conservar tus cambios como borrador. ¿Volver a ponerlos sobre el archivo tal como está ahora?',
+      outdented: 'Una línea de este diagrama tiene menos sangría que su bloque de código, lo que cerraría la lista en la que está el bloque, así que no se guardó. Añade sangría a esa línea primero.'
     }
   }
 

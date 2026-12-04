@@ -85,6 +85,16 @@ describe('the file’s diagrams', () => {
     expect(doc.withDiagram(text, d[0], 'A', 'markdown').text).toBe(`x\r\n${F}mermaid\r\nA`)
   })
 
+  // PE-F final review: a fence indented inside a list item; a line indented less than the fence would end the item, and
+  // the old closing fence would then open a block running to the end of the file
+  it('refuses a line indented less than an indented fence', () => {
+    const text = `- a step\n\n  ${F}mermaid\n  A --> B\n  ${F}\n\n- next\n`
+    const [d] = doc.diagramsOf('a.md', text)
+    expect(d.source).toBe('  A --> B\n')
+    expect(doc.withDiagram(text, d, '  A --> B\nB --> C', 'markdown')).toEqual({ ok: false, reason: 'outdented' })
+    expect(doc.withDiagram(text, d, '  A --> B\n\n  B --> C', 'markdown')).toEqual({ ok: true, text: `- a step\n\n  ${F}mermaid\n  A --> B\n\n  B --> C\n  ${F}\n\n- next\n` })
+  })
+
   // Review Focus 2
   it('refuses a source that would end its block', () => {
     const text = `${F}mermaid\nA\n${F}\n`

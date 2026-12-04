@@ -37,6 +37,36 @@
     return { reason: 'parse', line: line === null ? null : Number(line[1]), message: text.split('\n').slice(0, 6).join('\n').slice(0, 600) }
   }
 
+  /** The source line (1-based) of the line Mermaid names in an error. Mermaid numbers the text it is left with after
+   *  taking out front matter, `%%{…}%%` directives (each leaving one empty line), `%%` comment lines (with the blank
+   *  lines right before them, as its pattern `^\s*%%(?!{)[^\n]+\n?` reads them) and the blank lines then at the top. A
+   *  line past the last one (its report for a last line left open) is the last line that holds anything. */
+  function fileLineOf(source, line) {
+    const lines = source.replace(/\r\n?/g, '\n').split('\n')
+    let i = 0
+    if (/^-{3}\s*$/.test(lines[0])) {
+      const end = lines.findIndex((l, k) => k > 0 && /^-{3}\s*$/.test(l))
+      if (end > 0) i = end + 1
+    }
+    const kept = []
+    for (; i < lines.length; i++) {
+      if (/^\s*%%\{/.test(lines[i])) {
+        let j = i
+        while (j < lines.length - 1 && !lines[j].includes('}%%')) j++
+        kept.push({ n: i + 1, blank: lines[j].slice(lines[j].indexOf('}%%') + 3).trim() === '' })
+        i = j
+      } else if (/^\s*%%(?!\{).+/.test(lines[i])) {
+        while (kept.length > 0 && kept[kept.length - 1].blank) kept.pop()
+      } else kept.push({ n: i + 1, blank: lines[i].trim() === '' })
+    }
+    while (kept.length > 0 && kept[0].blank) kept.shift()
+    if (kept.length === 0) return 1
+    let last = kept.length - 1
+    while (last > 0 && kept[last].blank) last--
+    const at = Math.max(1, line) - 1
+    return kept[at > last ? last : at].n
+  }
+
   /** Numbers each render; only the last one numbered is the latest, so a slow render that ends after a newer one is
    *  dropped rather than drawn over it. */
   function createLatest() {
@@ -67,6 +97,7 @@
     ZOOM_STEPS,
     checkSource,
     errorOf,
+    fileLineOf,
     createLatest,
     zoomStep,
     fitScale

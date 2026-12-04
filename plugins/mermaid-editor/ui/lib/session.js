@@ -47,6 +47,10 @@
   const afterReload = (state, read) =>
     at({ ...state, text: read.text, revision: read.revision, undo: null }, doc().diagramsOf(state.name, read.text), state.index)
 
+  /** Whether `b` is the same diagram of the same revision of the same file as `a`: an answer (a draft offered, a save
+   *  or an undo finished) applies only to what it was asked about. */
+  const sameTarget = (a, b) => a !== null && b !== null && a.handle === b.handle && a.revision === b.revision && a.index === b.index
+
   /** The suggested name of an exported SVG: the file's name without its extension, and the block's number in Markdown. */
   function exportName(state) {
     const stem = state.name.replace(/\.[^.]+$/, '')
@@ -62,6 +66,7 @@
     afterSave,
     afterUndo,
     afterReload,
+    sameTarget,
     exportName
   }
 })()

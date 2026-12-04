@@ -194,6 +194,10 @@ trusted publishing lets that workflow, in this repository, publish the package.
    ```
 3. Check the `Publish packages` run under **Actions**, and the version on npmjs.com.
 
+Publish the plugin SDK **before** an app release whenever its version changed since the last one. `astera plugins
+init` pins the SDK version the app was built with (`packages/plugin-sdk/package.json`), so an app released before that
+version is on npm writes plugin folders whose `npm install` fails.
+
 Run the workflow by hand (**Actions**, **Publish packages**, **Run workflow**) to try every step for one package: it
 ends with `npm publish --dry-run` and publishes nothing. GitHub offers that for a workflow on the default branch,
 main, only, and runs it from the branch you pick there. npm refuses even a dry run of a version it already holds, so
