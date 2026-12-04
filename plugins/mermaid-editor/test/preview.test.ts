@@ -1,0 +1,76 @@
+// The preview's rules (PE-01): Mermaid's strict settings, the size limit checked before Mermaid ever sees a source, the
+// error a render throws read for its line, the order renders finish in, and the zoom.
+import { describe, it, expect } from 'vitest'
+import { loadUi } from './loadUi'
+
+const { preview } = loadUi(['lib/preview.js'])
+
+describe('the preview’s rules', () => {
+  it('renders with the strict settings the design pins', () => {
+    expect(preview.MERMAID_CONFIG).toEqual({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      htmlLabels: false,
+      maxTextSize: 50000,
+      maxEdges: 500,
+      theme: 'dark',
+      suppressErrorRendering: true
+    })
+    expect(preview.MAX_SOURCE).toBe(50000)
+    expect(preview.RENDER_DELAY_MS).toBe(300)
+  })
+
+  it('checks a source before Mermaid sees it', () => {
+    expect(preview.checkSource('')).toEqual({ ok: false, reason: 'empty' })
+    expect(preview.checkSource(' \n')).toEqual({ ok: false, reason: 'empty' })
+    expect(preview.checkSource('x'.repeat(50000))).toEqual({ ok: true })
+    expect(preview.checkSource('x'.repeat(50001))).toEqual({ ok: false, reason: 'too-long' })
+  })
+
+  it('errorOf reads the line of a parse error and keeps its first lines', () => {
+    const message = 'Parse error on line 3:\nA -->\n----^\nExpecting X'
+    expect(preview.errorOf(new Error(message))).toEqual({ reason: 'parse', line: 3, message })
+    const long = Array.from({ length: 10 }, (_, i) => `line ${i + 1} of it`).join('\n')
+    const kept = preview.errorOf(new Error(long))
+    expect(kept.message.split('\n')).toHaveLength(6)
+    expect(kept.line).toBe(1)
+    expect(preview.errorOf(new Error('x'.repeat(2000))).message).toHaveLength(600)
+    expect(preview.errorOf('bad')).toEqual({ reason: 'parse', line: null, message: 'bad' })
+    expect(preview.errorOf(new Error('Expecting token at LINE 7, column 2')).line).toBe(7)
+  })
+
+  it('errorOf names the edge limit', () => {
+    expect(preview.errorOf(new Error('Edge limit exceeded. 501 edges found, but the limit is 500.\nInitialize mermaid with maxEdges'))).toEqual({
+      reason: 'edges'
+    })
+  })
+
+  // Review Focus 1: a slow render that finishes after a newer one must not replace it
+  it('only the newest render is the latest', () => {
+    const l = preview.createLatest()
+    const a = l.next()
+    const b = l.next()
+    expect(l.isLatest(a)).toBe(false)
+    expect(l.isLatest(b)).toBe(true)
+    l.next()
+    expect(l.isLatest(b)).toBe(false)
+  })
+
+  it('zooms by steps from 50% to 400%', () => {
+    expect(preview.zoomStep(1, 1)).toBe(1.1)
+    expect(preview.zoomStep(4, 1)).toBe(4)
+    expect(preview.zoomStep(0.5, -1)).toBe(0.5)
+    expect(preview.zoomStep(1.3, 1)).toBe(1.5)
+    expect(preview.zoomStep(1.3, -1)).toBe(1.25)
+    expect(preview.ZOOM_STEPS[0]).toBe(0.5)
+    expect(preview.ZOOM_STEPS.at(-1)).toBe(4)
+  })
+
+  it('fits a diagram to its box within the zoom range', () => {
+    expect(preview.fitScale({ width: 1000, height: 500 }, { width: 500, height: 500 })).toBe(0.5)
+    expect(preview.fitScale({ width: 100, height: 100 }, { width: 1000, height: 800 })).toBe(4)
+    expect(preview.fitScale({ width: 10000, height: 100 }, { width: 500, height: 500 })).toBe(0.5)
+    expect(preview.fitScale({ width: 0, height: 0 }, { width: 500, height: 500 })).toBe(1)
+    expect(preview.fitScale({ width: 400, height: 200 }, { width: 600, height: 600 })).toBe(1.5)
+  })
+})
