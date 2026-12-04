@@ -71,6 +71,9 @@ export function createPluginsRoute(d: { call: Call }): PluginsHostApi {
     grants: (id) => send('plugins-grants', { id }),
     revoke: (id, what) => send('plugins-revoke', { id, ...what }, true),
     // PE-D part 2b: an install from the catalog updating by itself, or no longer: a change
-    autoUpdate: (id, on) => send('plugins-auto-update', { id, on: on === true }, true)
+    autoUpdate: (id, on) => send('plugins-auto-update', { id, on: on === true }, true),
+    // PE-E part 1: what is being installed (a read), and a person's cancel of it (a change)
+    progress: () => send('plugins-progress', {}),
+    cancel: (id) => send('plugins-cancel', { id }, true)
   }
 }

@@ -5397,6 +5397,9 @@ export function registerIpc(
   ipcMain.handle('plugins.catalogConfigure', (_e, a: unknown) => plugins.catalogConfigure(a as Parameters<typeof plugins.catalogConfigure>[0]))
   // PE-D part 2b: auto-update on or off; the list watch reads the row after
   ipcMain.handle('plugins.autoUpdate', (_e, id: unknown, on: unknown) => afterChange(plugins.autoUpdate(id as string, on === true)))
+  // PE-E part 1: what is being installed, and a person's cancel of it
+  ipcMain.handle('plugins.progress', () => plugins.progress())
+  ipcMain.handle('plugins.cancel', (_e, id: unknown) => plugins.cancel(id as string))
   ipcMain.handle('plugins.catalogInstall', (_e, a: unknown) => {
     const id = (a as { id?: unknown } | null)?.id
     if (typeof id === 'string') panelGuests.forget(id)

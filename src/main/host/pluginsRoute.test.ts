@@ -51,6 +51,7 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     expect(Object.keys(host().route).sort()).toEqual([
       'audit',
       'autoUpdate',
+      'cancel',
       'catalog',
       'catalogConfigure',
       'catalogInspect',
@@ -63,6 +64,7 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
       'install',
       'list',
       'logs',
+      'progress',
       'remove',
       'revoke',
       'safeMode',
@@ -88,6 +90,17 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     ])
     expect(sent[0].args).toEqual({ refresh: true })
     expect(sent[4].args).toEqual({ on: true })
+  })
+
+  // PE-E part 1: what is being installed, and a cancel of it
+  it('progress and cancel reach the Host', async () => {
+    const { route, sent } = host()
+    await route.progress()
+    await route.cancel('a')
+    expect(sent.map((m) => [m.cmd, m.args])).toEqual([
+      ['plugins-progress', {}],
+      ['plugins-cancel', { id: 'a' }]
+    ])
   })
 
   // PE-D part 3: a removal that deletes the data too says so

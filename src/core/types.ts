@@ -2268,6 +2268,10 @@ export interface PluginsApi {
   catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
   /** PE-D part 2b: lets an install from the catalog that is set update by itself, or no longer. */
   autoUpdate(id: string, on: boolean): Promise<PluginsCallAnswer>
+  /** PE-E part 1: what each install and catalog download is doing (`{ changes }`). */
+  progress(): Promise<PluginsCallAnswer>
+  /** PE-E part 1: cancels the install or catalog download of `id` before it is placed. */
+  cancel(id: string): Promise<PluginsCallAnswer>
   safeMode(on: boolean): Promise<PluginsCallAnswer>
   settings(id: string): Promise<PluginsCallAnswer>
   configure(id: string, set: Record<string, string | boolean>, unset: string[]): Promise<PluginsCallAnswer>
