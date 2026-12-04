@@ -9,7 +9,7 @@ import path from 'node:path'
 import { openSecretStore } from '../../core/secrets/secretStore'
 import { EVENT_ID } from '../../core/events/eventRing'
 import { moveRetrying } from './moves'
-import { pluginsRoot } from './registry'
+import { isSource, pluginsRoot, type PluginRecord } from './registry'
 
 export const settingsFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'settings', `${folder}.json`)
 export const secretsDir = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'secrets', folder)
@@ -327,17 +327,24 @@ export function pluginStorage(profileDir: string, folder: string): PluginStorage
  *  removed has no record left to carry it. */
 export const keptNoteFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'settings', `${folder}.kept.json`)
 
+/** The note beside what a removal kept (PE-D part 3): a dev removal's (PE-B part 3) or a person's, and the source the
+ *  removed install came from, so only an install from the same source takes the data over. `path` is a dev note's folder;
+ *  a note from before part 3 is `{ id, path, keptAt }` and reads as a dev note of that folder. */
 export interface KeptNote {
   id: string
-  /** The folder dev was developing, as its install recorded it. */
-  path: string
   keptAt: number
+  by: 'remove' | 'dev'
+  /** Absent when the note names none that reads: the data then goes to no install. */
+  source?: PluginRecord['source']
+  path?: string
 }
+
+export const writeKeptNote = (profileDir: string, folder: string, note: KeptNote): Promise<void> => writeWhole(keptNoteFile(profileDir, folder), note)
 
 /** What a dev removal does to a plugin's data (the person's decision 3): its settings, secrets and panel secret bindings
  *  stay for the next dev, with a note saying so; its event cursor and panel storage go, since they belong to the install,
  *  as its origin grants (in its record) do. */
-export async function keepPluginDataForDev(profileDir: string, folder: string, note: KeptNote): Promise<void> {
+export async function keepPluginDataForDev(profileDir: string, folder: string, note: { id: string; path: string; keptAt: number }): Promise<void> {
   const storage = storageFile(profileDir, folder)
   stores.delete(storage)
   await fs.rm(cursorFile(profileDir, folder), { force: true })
@@ -345,19 +352,36 @@ export async function keepPluginDataForDev(profileDir: string, folder: string, n
     await fs.rm(storage, { force: true })
     forgetCopies.get(storage)?.()
   })
-  await writeWhole(keptNoteFile(profileDir, folder), note)
+  await writeKeptNote(profileDir, folder, { id: note.id, keptAt: note.keptAt, by: 'dev', path: note.path, source: { kind: 'folder', path: note.path } })
 }
 
-/** The note a dev removal left for `folder`, or null when there is none (or it does not read as one). */
+/** The note a removal left for `folder`, or null when there is none (or it does not read as one). */
 export async function keptPluginData(profileDir: string, folder: string): Promise<KeptNote | null> {
   const text = await fs.readFile(keptNoteFile(profileDir, folder), 'utf8').catch(() => null)
   if (text === null) return null
   try {
     const v: unknown = JSON.parse(text)
-    return isObject(v) && typeof v.id === 'string' && typeof v.path === 'string' && typeof v.keptAt === 'number' ? { id: v.id, path: v.path, keptAt: v.keptAt } : null
+    if (!isObject(v) || typeof v.id !== 'string' || typeof v.keptAt !== 'number') return null
+    const by = v.by === 'remove' ? 'remove' : 'dev'
+    const notePath = typeof v.path === 'string' ? v.path : undefined
+    const source = isSource(v.source) ? v.source : by === 'dev' && notePath !== undefined && v.source === undefined ? { kind: 'folder' as const, path: notePath } : undefined
+    return { id: v.id, keptAt: v.keptAt, by, ...(notePath !== undefined ? { path: notePath } : {}), ...(source ? { source } : {}) }
   } catch {
     return null
   }
+}
+
+/** Deletes the plugin's secrets (PE-D part 3, a removal): the store it had open goes first. */
+export async function forgetSecrets(profileDir: string, folder: string, removeFolder?: (p: string) => Promise<void>): Promise<void> {
+  const dir = secretsDir(profileDir, folder)
+  opened.delete(dir)
+  await (removeFolder ?? ((p: string) => fs.rm(p, { recursive: true, force: true, maxRetries: 3 })))(dir)
+}
+
+/** Deletes which origins each panel secret may go to, in that file's order. */
+export const forgetPanelBindings = (profileDir: string, folder: string): Promise<void> => {
+  const file = panelBindingsFile(profileDir, folder)
+  return inOrder(file, () => fs.rm(file, { force: true }))
 }
 
 /** Forgets the note, leaving the data it spoke for where it is. */

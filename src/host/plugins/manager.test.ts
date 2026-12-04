@@ -1205,7 +1205,7 @@ describe('settings', () => {
       expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBe('tok-kept-41')
       expect(existsSync(storageFile(profile, FOLDER_NAME))).toBe(false)
       expect(existsSync(cursorAt())).toBe(false)
-      expect(JSON.parse(await fs.readFile(keptNote(), 'utf8'))).toEqual({ id: ID, path: src, keptAt: 5_000 })
+      expect(JSON.parse(await fs.readFile(keptNote(), 'utf8'))).toEqual({ id: ID, keptAt: 5_000, by: 'dev', path: src, source: { kind: 'folder', path: src } })
       expect(await readRegistry(pluginsRoot(profile))).toEqual([])
     })
 

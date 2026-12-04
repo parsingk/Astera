@@ -88,7 +88,7 @@ const isGrant = (g: unknown): g is OriginGrant =>
   typeof g.at === 'number' &&
   (g.by === 'install' || g.by === 'prompt')
 
-const isSource = (s: unknown): s is PluginRecord['source'] =>
+export const isSource = (s: unknown): s is PluginRecord['source'] =>
   isObject(s) &&
   ((s.kind === 'folder' && typeof s.path === 'string') ||
     (s.kind === 'npm' && typeof s.spec === 'string' && typeof s.version === 'string') ||
