@@ -792,7 +792,19 @@ export function humanFor(
         keptCounts(k)
       ])
       const keptBlock = keptRows.length > 0 ? ['kept data of removed plugins:', columns(keptRows)] : []
-      if (asList(data, 'plugins').length === 0) return ['no plugins installed', ...keptBlock].join('\n')
+      // PE-D part 3: Safe Mode first, and why when the Host turned it on (host/plugins/safeMode.ts: 3 within 10 minutes)
+      const safeLines =
+        data.safeMode === true
+          ? [
+              'Safe Mode is on: no plugin runs',
+              ...(data.safeModeBy === 'crash-loop'
+                ? [
+                    `the Host stopped 3 times within 10 minutes while starting plugins${typeof data.safeModeAt === 'number' ? ` (${localTime(new Date(data.safeModeAt).toISOString())})` : ''}; turn off or remove the plugin at fault, then astera plugins safe-mode --off`
+                  ]
+                : [])
+            ]
+          : []
+      if (asList(data, 'plugins').length === 0) return [...safeLines, 'no plugins installed', ...keptBlock].join('\n')
       const installedRows = columns(
         asList(data, 'plugins').map((p) => {
           const granted = Array.isArray(p.permissions) ? (p.permissions as unknown[]).map(str) : []
@@ -819,7 +831,7 @@ export function humanFor(
           return typeof p.reason === 'string' ? [...row, ...marks, p.reason] : [...row, ...marks]
         })
       )
-      return [installedRows, ...keptBlock].join('\n')
+      return [...safeLines, installedRows, ...keptBlock].join('\n')
     }
     // PE-D part 3: what a removal kept and deleted, and a change made with no Host
     case 'plugins-remove': {

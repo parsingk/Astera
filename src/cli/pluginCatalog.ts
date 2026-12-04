@@ -4,6 +4,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { AUDIT_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
+import { clearStarts } from '../host/plugins/safeMode'
 import { approvalOf, replacesShown, type PluginCall } from './plugins'
 
 /** `plugins catalog-configure`'s flags as the Host takes them: `--url` with `--key id=publicKey[,id=publicKey]`, or
@@ -103,7 +104,11 @@ export async function setSafeModeOffline(profileDir: string, on: boolean): Promi
   if (on) {
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(file, '')
-  } else await fs.rm(file, { force: true })
+  } else {
+    await fs.rm(file, { force: true })
+    // PE-D part 3: a crash loop's reason went with the file; the Host starts it counted go too
+    await clearStarts(path.dirname(file))
+  }
   // Recorded where the Host records Safe Mode, so the history has it whoever set it (final review m9)
   const audit = createPluginAudit({ file: path.join(profileDir, 'plugins', AUDIT_FILE) })
   audit.record({ plugin: '*', event: on ? 'disabled' : 'enabled', by: 'cli', detail: `Safe Mode ${on ? 'on' : 'off'}, set with no Host running` })

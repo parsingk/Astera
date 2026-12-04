@@ -131,6 +131,14 @@ describe('setSafeModeOffline', () => {
     expect(await setSafeModeOffline(dir, false)).toEqual({ safeMode: false, changed: true, offline: true })
     await expect(fs.stat(path.join(dir, 'plugins', 'safe-mode'))).rejects.toThrow()
   })
+  // PE-D part 3: off clears the crash loop's reason with the file, and the Host starts counted toward it
+  it('turning it off with no Host clears the Host starts too', async () => {
+    await fs.mkdir(path.join(dir, 'plugins'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'plugins', 'safe-mode'), JSON.stringify({ by: 'crash-loop', at: 1, starts: 3 }))
+    await fs.writeFile(path.join(dir, 'plugins', 'host-starts.json'), JSON.stringify({ version: 1, starts: [5] }))
+    expect(await setSafeModeOffline(dir, false)).toEqual({ safeMode: false, changed: true, offline: true })
+    await expect(fs.stat(path.join(dir, 'plugins', 'host-starts.json'))).rejects.toThrow()
+  })
 })
 
 describe('disableAll', () => {

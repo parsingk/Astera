@@ -23,6 +23,19 @@ import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readA
 import { deltaReasons, updateChange } from './updateChange'
 import { keptDataList, keptOf, removePluginData, settleKeptData } from './pluginRemoval'
 import { withPluginsEditLock } from './offline'
+import {
+  CRASH_LOOP_STARTS,
+  CRASH_LOOP_WINDOW_MS,
+  SAFE_MODE_FILE,
+  START_SETTLE_MS,
+  clearStarts,
+  crashLoopOf,
+  readStarts,
+  safeModeReason,
+  settleStart,
+  writeCrashLoopSafeMode,
+  writeStarts
+} from './safeMode'
 import { FileLockBusy } from '../../core/fileLock'
 import { listBackups, pruneBackups, readRestoreMarker, removeRestoreMarker, takeBackup, writeRestoreMarker, type PluginBackup } from './pluginBackups'
 import { moveRetrying, type Rename } from './moves'
@@ -64,8 +77,11 @@ export interface PluginManager {
   devClientGone(socket: number): Promise<string[]>
   /** The registry as it is, for the plugin runtime (2b). Throws `RegistryUnreadable`. */
   records(): Promise<PluginRecord[]>
-  /** Starts every enabled plugin this Astera runs: the Host calls it once it listens. */
+  /** Starts every enabled plugin this Astera runs: the Host calls it once it listens. Three earlier starts that never
+   *  settled, within 10 minutes, turn Safe Mode on instead (PE-D part 3). */
   startAll(): Promise<void>
+  /** The Host leaves on its own (PE-D part 3): its start settles, so it never counts toward a crash loop. Never rejects. */
+  leaving(): Promise<void>
   /** What the runtime said of a plugin (PE-D part 1): the health check of a copy under check is fed by it. */
   runtimeChanged(id: string, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string): void
   /** The last lines of a plugin's log (design P13). */
@@ -106,9 +122,9 @@ export interface PluginManager {
   revoke(a: { id: unknown; origin?: unknown; secret?: unknown; storage?: unknown }): Promise<PluginsAnswer>
 }
 
-/** The file whose presence is Safe Mode (Phase 4): `<profile>/plugins/safe-mode`. */
-export const SAFE_MODE_FILE = 'safe-mode'
 const SAFE_MODE_REASON = 'Safe Mode is on: no plugin runs'
+/** What the Host says and records when a crash loop turned Safe Mode on (PE-D part 3). */
+const CRASH_LOOP_DETAIL = `Safe Mode on: the Host stopped ${CRASH_LOOP_STARTS} times within ${CRASH_LOOP_WINDOW_MS / 60_000} minutes while starting plugins`
 const SAFE_MODE_STILL_RUNNING = 'Safe Mode is on, but this plugin was already running: turn Safe Mode off and on again, or restart the Host, to stop it'
 
 /** A plugin's settings as stored, read against its installed schema (manager's settingsState). */
@@ -251,6 +267,8 @@ export function createPluginManager(d: {
   onTurnedOff?: (id: string) => void
   /** How long a start waits for the CLI's edit lock before going on without it (PE-D part 3); 30 s unless a test says. */
   editLockWaitMs?: number
+  /** How long the plugins run before the Host's start settles (PE-D part 3); START_SETTLE_MS unless a test says. */
+  startSettleMs?: number
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
@@ -673,8 +691,42 @@ export function createPluginManager(d: {
     return launchOf(r, read.manifest, state)
   }
 
-  /** Starts the record's plugin when it is enabled and runs here. */
   const inSafeMode = (): Promise<boolean> => fs.stat(path.join(root, SAFE_MODE_FILE)).then(() => true, () => false)
+
+  /** This Host's start, until it settles (PE-D part 3): its time in the starts file and the timer that removes it. */
+  let unsettled: { at: number; timer: ReturnType<typeof setTimeout> } | null = null
+
+  /** Counts this Host's start toward a crash loop, before anything starts: three unsettled starts within the window turn
+   *  Safe Mode on, with its reason; otherwise this start is added and settles after `startSettleMs`. A start with Safe Mode
+   *  already on, or with no enabled plugin, counts nothing. */
+  async function countStart(): Promise<void> {
+    if (await inSafeMode()) return
+    if (!(await readRegistry(root).catch(() => [] as PluginRecord[])).some((r) => r.enabled)) return
+    const at = now()
+    const { recent, loop } = crashLoopOf(await readStarts(root), at)
+    if (loop) {
+      await writeCrashLoopSafeMode(root, at)
+      await clearStarts(root)
+      d.audit?.record({ plugin: '*', event: 'disabled', by: 'host', detail: CRASH_LOOP_DETAIL })
+      d.log?.(`plugins: ${CRASH_LOOP_DETAIL}; turn off or remove the plugin at fault, then turn Safe Mode off`)
+      return
+    }
+    await writeStarts(root, [...recent, at])
+    const timer = setTimeout(() => void settle(), d.startSettleMs ?? START_SETTLE_MS)
+    timer.unref?.()
+    unsettled = { at, timer }
+  }
+
+  /** This Host's start settles: its plugins ran long enough, or the Host leaves on its own. Never rejects. */
+  async function settle(): Promise<void> {
+    const u = unsettled
+    if (!u) return
+    unsettled = null
+    clearTimeout(u.timer)
+    await settleStart(root, u.at).catch((e: unknown) => d.log?.(`plugins: the Host's start could not be settled: ${e instanceof Error ? e.message : String(e)}`))
+  }
+
+  /** Starts the record's plugin when it is enabled and runs here. */
   const startIfRunnable = async (r: PluginRecord): Promise<void> => {
     if (await inSafeMode()) return
     if (!d.runtime) return
@@ -1469,6 +1521,18 @@ export function createPluginManager(d: {
             ? { name: 'settings', ok: false, detail: state.invalid.join('; ') }
             : { name: 'settings', ok: true, detail: m.settings.length === 0 ? 'none' : `${m.settings.length} settings, every required one set` }
     )
+    // PE-D part 3: Safe Mode holds every plugin, and says why when the Host turned it on
+    if (await inSafeMode()) {
+      const why = await safeModeReason(root)
+      checks.push({
+        name: 'safe-mode',
+        ok: true,
+        warn: true,
+        detail: why
+          ? `${CRASH_LOOP_DETAIL} (${new Date(why.at).toISOString()}); turn off or remove the plugin at fault, then turn Safe Mode off`
+          : 'Safe Mode is on: no plugin runs until it is turned off'
+      })
+    }
     const run = r.enabled && incompatible === null ? d.runtime?.status(r.id) : undefined
     checks.push(
       m.entry === undefined
@@ -2185,7 +2249,10 @@ export function createPluginManager(d: {
     const plugins = await Promise.all(records.map((r) => view(r, c ? factsOf(r, c) : {})))
     // PE-D part 3: the kept data of removed plugins, beside the installed ones
     const kept = await keptDataList(d.profileDir, new Set(records.map((r) => r.folder)))
-    return { plugins, kept, ...((await inSafeMode()) ? { safeMode: true } : {}) }
+    if (!(await inSafeMode())) return { plugins, kept }
+    // PE-D part 3: why, when the Host turned it on
+    const why = await safeModeReason(root)
+    return { plugins, kept, safeMode: true, ...(why ? { safeModeBy: why.by, safeModeAt: why.at } : {}) }
   }
 
   async function safeMode(a: { on?: unknown }): Promise<PluginsAnswer> {
@@ -2199,6 +2266,8 @@ export function createPluginManager(d: {
       for (const r of await readRegistry(root)) if (d.runtime?.status(r.id)?.status === 'running' || d.runtime?.status(r.id)?.status === 'starting') await d.runtime.stop(r.id)
     } else {
       await fs.rm(file, { force: true })
+      // PE-D part 3: the crash loop's reason went with the file; the starts it counted go too
+      await clearStarts(root)
       for (const r of await readRegistry(root)) await startIfRunnable(r)
     }
     return { status: 200, body: { safeMode: a.on, changed: true } }
@@ -2256,6 +2325,8 @@ export function createPluginManager(d: {
       serial(() =>
         // PE-D part 3: under the CLI's edit lock, so an edit made with no Host finishes before anything starts
         underEditLock(async () => {
+          // PE-D part 3: counted before anything starts, so a crash loop starts nothing
+          await countStart().catch((e: unknown) => d.log?.(`plugins: the Host's start could not be counted toward a crash loop: ${e instanceof Error ? e.message : String(e)}`))
           // PE-D part 2a: what the kept index revokes is turned off before anything starts, with no network and expired or
           // not (an expired index still knows what it revoked)
           const kept = await catalogStore.current()
@@ -2270,6 +2341,7 @@ export function createPluginManager(d: {
         // PE-D part 2a: then the catalog is checked, never before the plugins have started
         watchCatalog()
       }),
+    leaving: () => settle(),
     records: () => readRegistry(root)
   }
 }

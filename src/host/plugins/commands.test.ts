@@ -23,6 +23,7 @@ const fake = (): PluginManager & { calls: string[] } => {
     remove: vi.fn(ok('remove')),
     records: async () => [],
     startAll: async () => {},
+    leaving: async () => {},
     stopNpm: () => {},
     logs: vi.fn(ok('logs', { lines: [] })),
     doctor: vi.fn(ok('doctor', { ok: true, checks: [] })),
@@ -395,6 +396,9 @@ describe('index.ts gives the Host a plugin manager', () => {
     const started = leave.indexOf('const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS')
     expect(started).toBeGreaterThan(0)
     expect(started).toBeLessThan(leave.indexOf('workspaces.dispose()'))
+    // PE-D part 3: a Host that leaves on its own settles its start, so it never counts toward a crash loop
+    expect(leave.indexOf('const startSettled = plugins.leaving()')).toBeGreaterThan(started)
+    expect(leave).toContain('await startSettled')
     const awaited = leave.indexOf('await pluginsStopped')
     expect(awaited).toBeGreaterThan(leave.indexOf('spawner.closeAndSettle'))
     expect(awaited).toBeLessThan(leave.indexOf('await server\n        .close()'))

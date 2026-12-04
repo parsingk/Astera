@@ -55,7 +55,7 @@ export async function readSettings(profileDir: string, folder: string): Promise<
 }
 
 /** Writes `value` as the whole of `file`, through a temp file and a move, so a reader never sees half of it. */
-async function writeWhole(file: string, value: unknown): Promise<void> {
+export async function writeWhole(file: string, value: unknown): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true })
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
   await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')

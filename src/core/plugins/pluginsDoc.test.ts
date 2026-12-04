@@ -20,6 +20,7 @@ import { AUDIT_COALESCE_MS, AUDIT_EVENTS, AUDIT_SEGMENT_BYTES } from './pluginAu
 import { LOG_CHARS_PER_SECOND, LOG_LINES_PER_SECOND, PLUGIN_TIMINGS, REDACT_MIN, createPluginRuntime } from '../../host/plugins/runtime'
 import { SECRET_NAME_MAX, SECRET_VALUE_MAX } from '../../host/plugins/pluginData'
 import { PLUGIN_SERVED_CAPABILITIES } from '../../host/plugins/manager'
+import { CRASH_LOOP_STARTS, CRASH_LOOP_WINDOW_MS } from '../../host/plugins/safeMode'
 import { PLUGIN_FILE_HOSTS } from '../../host/plugins/fetchBytes'
 import { CATALOG_CHECK_EVERY_MS } from '../../host/plugins/catalogWatch'
 import { BACKUPS_KEPT } from '../../host/plugins/pluginBackups'
@@ -646,6 +647,12 @@ describe('docs/plugins.md', () => {
     const removing = prose(section(guide, '## Removing a plugin'))
     for (const s of ['plugins disable --id', 'plugins remove --id', 'no Host']) expect(removing).toContain(s)
     expect(read('docs/cli.md')).toContain('with no Host running')
+  })
+
+  it('says when Safe Mode turns on by itself', () => {
+    const safe = prose(section(guide, '## Safe Mode'))
+    expect(safe).toContain(`${CRASH_LOOP_STARTS} times within ${CRASH_LOOP_WINDOW_MS / 60_000} minutes`)
+    expect(safe).toContain('safe-mode --off')
   })
 
   it('says how going back works', () => {

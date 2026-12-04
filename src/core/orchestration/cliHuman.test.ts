@@ -1540,6 +1540,20 @@ describe('plugins list and the catalog', () => {
     expect(humanFor('plugins-list', { plugins: [], kept: [] })).toBe('no plugins installed')
   })
 
+  it('plugins list says Safe Mode is on and why', () => {
+    const at = new Date(2026, 11, 4, 9, 30, 5).getTime()
+    const row = { id: 'a', version: '1.0.0', status: 'stopped', trust: 'trusted', permissions: [] }
+    const lines = (humanFor('plugins-list', { plugins: [row], kept: [], safeMode: true, safeModeBy: 'crash-loop', safeModeAt: at }) as string).split('\n')
+    expect(lines.slice(0, 2)).toEqual([
+      'Safe Mode is on: no plugin runs',
+      'the Host stopped 3 times within 10 minutes while starting plugins (2026-12-04 09:30:05); turn off or remove the plugin at fault, then astera plugins safe-mode --off'
+    ])
+    // Turned on by a person: only that it is on
+    const person = (humanFor('plugins-list', { plugins: [row], kept: [], safeMode: true }) as string).split('\n')
+    expect(person[0]).toBe('Safe Mode is on: no plugin runs')
+    expect(person[1]).not.toContain('the Host stopped')
+  })
+
   // PE-D part 1: a new copy under its check, and the last rollback, as the app shows them
   it('plugins get and list say checking and the rollback', () => {
     const rolledBack = { from: '1.1.0', to: '1.0.0', reason: 'activate threw: boom', at: 1 }

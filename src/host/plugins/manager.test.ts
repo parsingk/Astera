@@ -2885,3 +2885,106 @@ describe('the edit lock', () => {
     await holding
   })
 })
+
+// PE-D part 3 (spec §5.3 "crash loop 감지와 명시적 recovery state"): three Host starts that never settled, within 10
+// minutes, turn Safe Mode on at the next start, and the list says why
+describe('the crash loop', () => {
+  const startsFile = (): string => path.join(pluginsRoot(profile), 'host-starts.json')
+  const starts = async (): Promise<number[]> => fs.readFile(startsFile(), 'utf8').then((t) => (JSON.parse(t) as { starts: number[] }).starts, () => [])
+  const writeStarts = (times: number[]): Promise<void> => fs.writeFile(startsFile(), JSON.stringify({ version: 1, starts: times }))
+  const MIN = 60_000
+  /** A Host starting: a fresh runtime, the test's clock, and what it logged and audited. */
+  const host = (o: { startSettleMs?: number } = {}) => {
+    const rt = fakeRuntime()
+    const lines: string[] = []
+    const records: Record<string, unknown>[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      runtime: rt.runtime,
+      now: () => clock,
+      log: (l) => lines.push(l),
+      audit: { record: (e) => void records.push(e as unknown as Record<string, unknown>) },
+      ...(o.startSettleMs !== undefined ? { startSettleMs: o.startSettleMs } : {})
+    })
+    return { m, rt, lines, records }
+  }
+  const installOne = async (): Promise<void> => {
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).install({ path: await plugin(FOLDER), grant: [] })
+  }
+
+  it('three unsettled starts within 10 minutes turn Safe Mode on at the next start', async () => {
+    await installOne()
+    clock = 60 * MIN
+    await writeStarts([clock - 9 * MIN, clock - 5 * MIN, clock - MIN])
+    const h = host()
+    await h.m.startAll()
+    expect(h.rt.calls).toEqual([])
+    expect(body(await h.m.list())).toMatchObject({ safeMode: true, safeModeBy: 'crash-loop', safeModeAt: clock })
+    expect(JSON.parse(await fs.readFile(path.join(pluginsRoot(profile), 'safe-mode'), 'utf8'))).toEqual({ by: 'crash-loop', at: clock, starts: 3 })
+    expect(h.records).toContainEqual({ plugin: '*', event: 'disabled', by: 'host', detail: 'Safe Mode on: the Host stopped 3 times within 10 minutes while starting plugins' })
+    expect(h.lines.some((l) => l.includes('Safe Mode on: the Host stopped 3 times within 10 minutes'))).toBe(true)
+    expect(existsSync(startsFile())).toBe(false)
+    // doctor names it too
+    const checks = body(await h.m.doctor('@acme/astera-jira')).checks as { name: string; ok: boolean; warn?: true; detail: string }[]
+    expect(checks.find((c) => c.name === 'safe-mode')).toMatchObject({ ok: true, warn: true, detail: expect.stringContaining('the Host stopped 3 times within 10 minutes') })
+  })
+
+  it('a start settles after it ran, or when the Host leaves', async () => {
+    await installOne()
+    const h = host({ startSettleMs: 50 })
+    await h.m.startAll()
+    expect(h.rt.calls).toEqual(['start @acme/astera-jira'])
+    expect(await starts()).toEqual([clock])
+    await vi.waitFor(async () => expect(await starts()).toEqual([]), { timeout: 3000 })
+    const leaving = host({ startSettleMs: 60_000 })
+    await leaving.m.startAll()
+    expect(await starts()).toEqual([clock])
+    await leaving.m.leaving()
+    expect(await starts()).toEqual([])
+  })
+
+  it('a start with no enabled plugin, and starts spread over more than 10 minutes, count nothing', async () => {
+    await host().m.startAll()
+    expect(existsSync(startsFile())).toBe(false)
+    await installOne()
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).setEnabled('@acme/astera-jira', false)
+    await host().m.startAll()
+    expect(existsSync(startsFile())).toBe(false)
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).setEnabled('@acme/astera-jira', true)
+    clock = 60 * MIN
+    await writeStarts([clock - 25 * MIN, clock - 15 * MIN, clock - 11 * MIN])
+    const spread = host()
+    await spread.m.startAll()
+    expect(spread.rt.calls).toEqual(['start @acme/astera-jira'])
+    expect(await starts()).toEqual([clock])
+    // Two within the window and this one: three, still starting
+    await writeStarts([clock - 12 * MIN, clock - 5 * MIN, clock - MIN])
+    const two = host()
+    await two.m.startAll()
+    expect(two.rt.calls).toEqual(['start @acme/astera-jira'])
+    expect(await starts()).toEqual([clock - 5 * MIN, clock - MIN, clock])
+    expect(body(await two.m.list()).safeMode).toBeUndefined()
+  })
+
+  it('Safe Mode turned on by a person has no reason, and turning it off clears the reason and the starts', async () => {
+    await installOne()
+    await fs.writeFile(path.join(pluginsRoot(profile), 'safe-mode'), '')
+    const person = body(await host().m.list())
+    expect(person.safeMode).toBe(true)
+    expect(person.safeModeBy).toBeUndefined()
+    await fs.rm(path.join(pluginsRoot(profile), 'safe-mode'))
+    clock = 60 * MIN
+    await writeStarts([clock - 3 * MIN, clock - 2 * MIN, clock - MIN])
+    const h = host()
+    await h.m.startAll()
+    expect(body(await h.m.list()).safeModeBy).toBe('crash-loop')
+    await writeStarts([clock])
+    expect(body(await h.m.safeMode({ on: false }))).toMatchObject({ safeMode: false, changed: true })
+    expect(existsSync(path.join(pluginsRoot(profile), 'safe-mode'))).toBe(false)
+    expect(existsSync(startsFile())).toBe(false)
+    const after = body(await h.m.list())
+    expect(after.safeMode).toBeUndefined()
+    expect(after.safeModeBy).toBeUndefined()
+  })
+})

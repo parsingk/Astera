@@ -405,6 +405,8 @@ async function main(): Promise<void> {
       const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS, () =>
         log.write(`the plugins were still stopping after ${PLUGIN_STOP_CAP_MS / 1000} s; leaving anyway`)
       )
+      // A Host that leaves on its own settles its start, so it never counts toward a crash loop (PE-D part 3). Never rejects.
+      const startSettled = plugins.leaving()
       // The workspaces first (spec, Lifecycle: "when the Host leaves"): each launched tree killed, each
       // desktop closed, each helper ended, and workspaces.json emptied. Never rejects. Capped (final
       // review Important 2): a hung helper must not hold the way out, and the server's listener with it,
@@ -422,6 +424,7 @@ async function main(): Promise<void> {
       if (spawner) await spawner.closeAndSettle(SPAWN_DEADLINE_MS).catch((err) => log.write(`the spawns in flight could not be waited for: ${String(err)}`))
       // The plugins, awaited before the server closes (started at the top of this tail).
       await pluginsStopped
+      await startSettled
       await lspStopped
       // A run report's comment already on its way finishes first, while the orch still answers its record. Capped. Never rejects.
       if (runReportPoster)

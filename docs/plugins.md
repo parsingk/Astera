@@ -1188,6 +1188,12 @@ view, status item or theme) until `astera plugins safe-mode --off`, which starts
 the profile, so a Host that starts with it on starts none, and it can be set with no Host running, for when the app
 does not open. Settings, Plugins has the same switch. `astera plugins disable --all` turns every plugin off instead.
 
+The Host turns Safe Mode on by itself when it stopped 3 times within 10 minutes while starting plugins. A start counts
+until its plugins have run for a minute with the Host up, or until the Host leaves on its own (`astera host stop`, the
+idle exit), so an ordinary stop never counts. It records why, and `astera plugins list` and `astera plugins doctor` say
+so. Turn off or remove the plugin at fault (with no Host if need be, above), then `astera plugins safe-mode --off`, which
+also forgets the starts it counted.
+
 ## Compatibility and support
 
 A plugin names the Plugin API it is written for (`apiVersion`, 1 or 2) and, for API 2, the Astera versions it runs on
