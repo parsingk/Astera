@@ -25,5 +25,7 @@ export const AUDIT_EVENTS = [
   // The install transaction (PE-D part 1): a new copy's health check, and the rollback of a failed update
   'activated',
   'activation-failed',
-  'rolled-back'
+  'rolled-back',
+  // PE-E part 1: an install or a catalog download a person cancelled
+  'cancelled'
 ] as const

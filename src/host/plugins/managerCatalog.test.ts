@@ -1184,6 +1184,48 @@ describe('auto-update', () => {
     expect((await recordOf())?.version).toBe('0.1.0')
   })
 
+  // PE-E part 1: a person who cancels an auto-update is not given the same version again by itself
+  it('a cancelled auto-update waits for a newer version', async () => {
+    await publishAs(1, [versionEntry('0.1.0', await packAs('0.1.0'))])
+    await installedAt('0.1.0')
+    await publishAs(2, [versionEntry('0.1.0', await packAs('0.1.0')), versionEntry('0.2.0', await packAs('0.2.0'))])
+    let release = (): void => {}
+    const gate = new Promise<void>((r) => (release = r))
+    let copies = 0
+    const copy = async (src: string, dest: string): Promise<void> => {
+      if (++copies === 1) await gate
+      await copyPluginFolder(src, dest)
+    }
+    const { m, tick } = watching({ copy })
+    await m.startAll()
+    await vi.waitFor(async () => expect((body(await m.progress()).changes as Record<string, unknown>[])[0]).toMatchObject({ id: ID, stage: 'copying' }))
+    expect(body(await m.cancel(ID))).toEqual({ id: ID, cancelled: true })
+    release()
+    await vi.waitFor(async () => expect((await recordOf())?.autoUpdateCancelled).toBe('0.2.0'))
+    expect((await recordOf())?.version).toBe('0.1.0')
+    expect((await rowOf(m))?.autoUpdateCancelled).toBe('0.2.0')
+    // The next check does not try 0.2.0 again
+    tick()
+    await checked(m, 2)
+    expect(copies).toBe(1)
+    // A newer version is tried
+    await publishAs(3, [versionEntry('0.1.0', await packAs('0.1.0')), versionEntry('0.2.0', await packAs('0.2.0')), versionEntry('0.3.0', await packAs('0.3.0'))])
+    tick()
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('0.3.0'))
+    expect((await recordOf())?.autoUpdateCancelled).toBeUndefined()
+  })
+
+  it('turning auto-update off and on clears a cancelled version', async () => {
+    await publishAs(1, [versionEntry('0.1.0', await packAs('0.1.0'))])
+    await installedAt('0.1.0')
+    const root = pluginsRoot(profile)
+    await writeRegistry(root, (await readRegistry(root)).map((r) => (r.id === ID ? { ...r, autoUpdateCancelled: '0.2.0' } : r)))
+    expect((await rowOf(manager))?.autoUpdateCancelled).toBe('0.2.0')
+    await manager.autoUpdate({ id: ID, on: false })
+    await manager.autoUpdate({ id: ID, on: true })
+    expect((await recordOf())?.autoUpdateCancelled).toBeUndefined()
+  })
+
   // Final review M5: another publisher keeps the switch and says why nothing installs
   it('another publisher in the index makes auto-update wait, saying so', async () => {
     const p1 = await packAs('0.1.0')
@@ -1269,5 +1311,82 @@ describe('the catalog and where a version runs', () => {
     await configure()
     const entry = (body(await manager.catalog({ refresh: true })).plugins as Row[])[0]
     expect(entry).toMatchObject({ publisherName: 'Example Org', revokedVersions: { '0.1.0': 'leaks a token' } })
+  })
+})
+
+// PE-E part 1 (spec §6.1): what an install and a catalog download are doing, and a cancel before the copy is placed
+describe('progress and cancel', () => {
+  type Row = Record<string, unknown>
+  const ID = 'astera-hello-panel'
+  const PERMS = ['commands.register', 'panels.register', 'workspace.read']
+
+  it('a catalog inspect’s download shows its bytes and can be cancelled', async () => {
+    const p = await pack('0.1.0')
+    await publish(1, [versionEntry('0.1.0', p)])
+    const fetchFake = (async (url: string) => {
+      const rel = url.replace('https://example.invalid/', '')
+      const bytes = await fs.readFile(path.join(registry, rel)).catch(() => null)
+      if (!bytes) return new Response('no', { status: 404 })
+      if (!rel.startsWith('artifacts/')) return new Response(new Uint8Array(bytes), { status: 200 })
+      let pulls = 0
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(c) {
+            pulls++
+            if (pulls === 1) return void c.enqueue(new Uint8Array(bytes.subarray(0, 100)))
+            return new Promise<void>(() => {})
+          }
+        }),
+        { status: 200 }
+      )
+    }) as unknown as typeof fetch
+    manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.5', now: () => clock, officialCatalog: OFFICIAL(), fetch: fetchFake })
+    expect((await manager.catalogConfigure({ url: 'https://example.invalid/index.json', keys: [{ id: 'main', publicKey: key.publicKey }] })).status).toBe(200)
+    await manager.catalog({ refresh: true })
+    const inspecting = manager.catalogInspect({ id: ID, version: '0.1.0' })
+    await vi.waitFor(async () =>
+      expect((body(await manager.progress()).changes as Row[])[0]).toMatchObject({ id: ID, stage: 'downloading', bytes: 100, total: p.sizeBytes, cancellable: true })
+    )
+    expect(body(await manager.cancel(ID))).toEqual({ id: ID, cancelled: true })
+    const r = await inspecting
+    expect(r.status).toBe(409)
+    expect(body(r)).toEqual({ error: `${ID}: cancelled`, cancelled: true })
+    expect(body(await manager.progress()).changes).toEqual([])
+    const none = await manager.cancel(ID)
+    expect(none.status).toBe(404)
+    expect(body(none).error).toBe(`nothing of ${ID} is being installed`)
+  })
+
+  it('a cancel after committing began is refused and the install finishes', async () => {
+    let reached = (): void => {}
+    const atMove = new Promise<void>((r) => (reached = r))
+    let go = (): void => {}
+    const final = path.join(pluginsRoot(profile), 'installed', ID)
+    manager = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.5',
+      now: () => clock,
+      officialCatalog: OFFICIAL(),
+      rename: async (from, to) => {
+        if (to === final && path.basename(from).startsWith('.staging-')) {
+          reached()
+          await new Promise<void>((r) => (go = r))
+        }
+        await fs.rename(from, to)
+      }
+    })
+    await publish(1, [versionEntry('0.1.0', await pack('0.1.0'))])
+    await configure()
+    await manager.catalog({ refresh: true })
+    const installing = manager.catalogInstall({ id: ID, version: '0.1.0', grant: PERMS, expect: await expectOf('0.1.0') })
+    await atMove
+    expect((body(await manager.progress()).changes as Row[])[0]).toMatchObject({ id: ID, stage: 'committing', cancellable: false })
+    const late = await manager.cancel(ID)
+    expect(late.status).toBe(409)
+    expect(body(late).error).toBe(`${ID} is being placed; it can no longer be cancelled`)
+    go()
+    expect((await installing).status).toBe(200)
+    expect((await readRegistry(pluginsRoot(profile))).map((r) => r.id)).toEqual([ID])
+    expect(body(await manager.progress()).changes).toEqual([])
   })
 })

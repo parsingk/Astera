@@ -625,6 +625,7 @@ export const ko = {
   'settings.plugins.inspector.event.activated': '확인 통과',
   'settings.plugins.inspector.event.activation-failed': '확인 실패',
   'settings.plugins.inspector.event.rolled-back': '이전 버전으로 되돌림',
+  'settings.plugins.inspector.event.cancelled': '설치를 취소함',
   'settings.plugins.inspector.access': '접근',
   'plugins.ask.origin.title': '{plugin} 플러그인이 이 주소에 연결하려고 합니다',
   'plugins.ask.origin.computer': '이 주소는 지금 쓰는 컴퓨터입니다.',

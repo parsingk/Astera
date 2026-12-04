@@ -24,6 +24,8 @@ const fake = (): PluginManager & { calls: string[] } => {
     records: async () => [],
     startAll: async () => {},
     leaving: async () => {},
+    progress: vi.fn(ok('progress', { changes: [] })),
+    cancel: vi.fn(ok('cancel', { id: 'a', cancelled: true })),
     stopNpm: () => {},
     logs: vi.fn(ok('logs', { lines: [] })),
     doctor: vi.fn(ok('doctor', { ok: true, checks: [] })),
@@ -52,7 +54,7 @@ const run = (o: Partial<Parameters<typeof pluginsCommand>[0]> & { cmd: string })
 }
 
 describe('pluginsCommand', () => {
-  it('names the twenty-three commands', () => {
+  it('names the twenty-five commands', () => {
     expect([...PLUGIN_COMMANDS]).toEqual([
       'plugins-inspect',
       'plugins-install',
@@ -76,7 +78,9 @@ describe('pluginsCommand', () => {
       'plugins-grant-origin',
       'plugins-panel',
       'plugins-dev-hold',
-      'plugins-auto-update'
+      'plugins-auto-update',
+      'plugins-progress',
+      'plugins-cancel'
     ])
   })
 
@@ -465,6 +469,19 @@ describe('pluginsCommand and the catalog', () => {
     expect(manager.autoUpdate).toHaveBeenCalledWith({ id: 'a', on: true })
     expect(marks.effects).toBe(1)
     expect(audit.recs).toEqual([{ plugin: 'a', event: 'configured', by: 'cli', detail: 'auto-update on' }])
+  })
+
+  // PE-E part 1: what is being installed is a read; a cancel is a change, refused to an agent and audited
+  it('plugins-cancel is a change refused to an agent, and is audited', async () => {
+    const audit = recorder()
+    const manager = fake()
+    expect((await pluginsCommand({ manager, cmd: 'plugins-cancel', args: { id: 'a' }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).status).toBe(403)
+    expect(await pluginsCommand({ manager, cmd: 'plugins-progress', args: {}, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).toMatchObject({ status: 200, body: { changes: [] } })
+    const marks = { effects: 0 }
+    expect((await pluginsCommand({ manager, cmd: 'plugins-cancel', args: { id: 'a' }, role: 'cli', marks, audit })).status).toBe(200)
+    expect(manager.cancel).toHaveBeenCalledWith('a')
+    expect(marks.effects).toBe(1)
+    expect(audit.recs).toEqual([{ plugin: 'a', event: 'cancelled', by: 'cli', detail: 'by a person' }])
   })
 
   it('refuses the catalog’s changes to an agent’s shell and lets it read the catalog', async () => {

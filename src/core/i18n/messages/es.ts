@@ -614,6 +614,7 @@ export const es: Catalog = {
   'settings.plugins.inspector.event.activated': 'Comprobación superada',
   'settings.plugins.inspector.event.activation-failed': 'Comprobación fallida',
   'settings.plugins.inspector.event.rolled-back': 'Revertido',
+  'settings.plugins.inspector.event.cancelled': 'Cancelado',
   'settings.plugins.inspector.access': 'Acceso',
   'plugins.ask.origin.title': '{plugin} quiere conectarse a esta dirección',
   'plugins.ask.origin.computer': 'Esta dirección es tu propio equipo.',

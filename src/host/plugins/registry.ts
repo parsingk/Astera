@@ -53,6 +53,9 @@ export interface PluginRecord {
   checkFailed?: { reason: string; at: number }
   /** PE-D part 2b: auto-update installs only a version newer than this one, the version a person went back from. */
   autoUpdateSkip?: string
+  /** PE-E part 1: auto-update does not install this version again: the person cancelled its auto-update. Gone with any
+   *  change of the switch and with any install. */
+  autoUpdateCancelled?: string
   /** PE-D part 2b: the person let this install from the catalog update by itself; kept by every install of the id. */
   autoUpdate?: true
   /** PE-D part 2b: the last update auto-update made, shown until the next install or a rollback. */
@@ -154,7 +157,7 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
   // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12). A dev
   // mark is only ever true; anything else there is no mark.
   return (parsed.plugins as PluginRecord[]).map((record) => {
-    const { dev, activation, previous, rolledBack, checkFailed, autoUpdateSkip, autoUpdate, autoUpdated, ...unmarked } = record
+    const { dev, activation, previous, rolledBack, checkFailed, autoUpdateSkip, autoUpdateCancelled, autoUpdate, autoUpdated, ...unmarked } = record
     const r: PluginRecord = {
       ...unmarked,
       ...(dev === true ? { dev } : {}),
@@ -164,6 +167,7 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
       ...(isRolledBack(rolledBack) ? { rolledBack } : {}),
       ...(isCheckFailed(checkFailed) ? { checkFailed } : {}),
       ...(isSemver(autoUpdateSkip) ? { autoUpdateSkip } : {}),
+      ...(isSemver(autoUpdateCancelled) ? { autoUpdateCancelled } : {}),
       ...(autoUpdate === true ? { autoUpdate } : {}),
       ...(isAutoUpdated(autoUpdated) ? { autoUpdated } : {})
     }

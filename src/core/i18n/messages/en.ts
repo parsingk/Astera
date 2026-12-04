@@ -620,6 +620,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.inspector.event.activated': 'Check passed',
   'settings.plugins.inspector.event.activation-failed': 'Check failed',
   'settings.plugins.inspector.event.rolled-back': 'Rolled back',
+  'settings.plugins.inspector.event.cancelled': 'Cancelled',
   'settings.plugins.inspector.access': 'Access',
   'plugins.ask.origin.title': '{plugin} wants to connect to this address',
   'plugins.ask.origin.computer': 'This address is your own computer.',

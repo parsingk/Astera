@@ -610,6 +610,7 @@ export const ja: Catalog = {
   'settings.plugins.inspector.event.activated': 'チェック通過',
   'settings.plugins.inspector.event.activation-failed': 'チェック失敗',
   'settings.plugins.inspector.event.rolled-back': '前のバージョンに戻した',
+  'settings.plugins.inspector.event.cancelled': 'インストールを取り消した',
   'settings.plugins.inspector.access': 'アクセス',
   'plugins.ask.origin.title': '{plugin} プラグインがこのアドレスに接続しようとしています',
   'plugins.ask.origin.computer': 'このアドレスはこのコンピューターです。',

@@ -14,6 +14,7 @@ import { NpmMissing, type NpmRun } from './npm'
 import { NpmUnavailable } from './ownNpm'
 import type { PluginCallCounts } from '../../core/plugins/pluginCalls'
 import { tgzOf } from './tarballFixture'
+import { copyPluginFolder } from './copyFolder'
 
 /** A Host from before plugin Phase 5, which serves every capability but completion-check: what an unserved one does. */
 const WITHOUT_CHECKS = ['event', 'notification', 'job-source'] as const
@@ -1450,6 +1451,35 @@ describe('installing from npm', () => {
       const rec = (await readRegistry(pluginsRoot(profile)))[0]
       expect(rec.previous?.version).toBe('1.0.0')
       expect(existsSync(path.join(installed(), '.previous-@acme+astera-jira'))).toBe(true)
+    })
+
+    // PE-E part 1 (spec §6.1): what an install is doing, each stage in turn, and nothing left once it fails
+    it('an install’s stages are tracked', async () => {
+      const npm = fakeNpm([{ json: JIRA }])
+      const seen: string[] = []
+      let m: PluginManager | null = null
+      const note = async (): Promise<void> => {
+        const stage = String(((body(await (m as PluginManager).progress()).changes as Record<string, unknown>[])[0] ?? {}).stage)
+        if (seen.at(-1) !== stage) seen.push(stage)
+      }
+      const run: NpmRun = async (args, o) => {
+        await note()
+        return npm.run(args, o)
+      }
+      const copy = async (src: string, dest: string): Promise<void> => {
+        await note()
+        await copyPluginFolder(src, dest)
+      }
+      m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: run, copy })
+      expect((await m.install(npmInstall)).status).toBe(200)
+      expect(seen).toEqual(['downloading', 'installing-dependencies', 'copying'])
+      expect(body(await m.progress()).changes).toEqual([])
+    })
+
+    it('a failed install leaves no progress record', async () => {
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: fakeNpm([{ json: JIRA }], { failInstall: true }).run })
+      expect((await m.install(npmInstall)).status).toBe(500)
+      expect(body(await m.progress()).changes).toEqual([])
     })
   })
 

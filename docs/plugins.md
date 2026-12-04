@@ -599,7 +599,8 @@ when there is one, who made the change (`app` or `cli`), the version and a detai
   panel secret, `network` for each request answered (its method, origin, status, size and time, never its path, query
   or body), `network-refused` for one refused, and `file-saved` for a file a panel saved;
 - its installs: `activated` when a new copy passed its health check, `activation-failed` when it did not, with the
-  reason, and `rolled-back` when a failed update was replaced by the previous version.
+  reason, `rolled-back` when a failed update was replaced by the previous version, and `cancelled` when a person
+  cancelled an install or a catalog download before it was placed.
 
 A record holds names only, never a setting value or what a call carried; a `failed` record's reason is the plugin's own
 words, with its secret settings hidden as in its log. The same refusal or exit again within 1 minute is not written
