@@ -22,6 +22,8 @@ import { describeSource, sourceChanged, sourceKey } from './installSource'
 import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
 import { deltaReasons, updateChange } from './updateChange'
 import { keptDataList, keptOf, removePluginData, settleKeptData } from './pluginRemoval'
+import { withPluginsEditLock } from './offline'
+import { FileLockBusy } from '../../core/fileLock'
 import { listBackups, pruneBackups, readRestoreMarker, removeRestoreMarker, takeBackup, writeRestoreMarker, type PluginBackup } from './pluginBackups'
 import { moveRetrying, type Rename } from './moves'
 import { PLUGIN_TIMINGS, REDACT_MIN, pluginLogFile, type PluginLaunch, type PluginRuntime } from './runtime'
@@ -247,6 +249,8 @@ export function createPluginManager(d: {
   /** Told of each plugin the catalog turned off (PE-D part 2a, final review minor 9): the Host ends its panels' requests
    *  in flight, as a person's disable does. */
   onTurnedOff?: (id: string) => void
+  /** How long a start waits for the CLI's edit lock before going on without it (PE-D part 3); 30 s unless a test says. */
+  editLockWaitMs?: number
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
@@ -378,7 +382,15 @@ export function createPluginManager(d: {
   }
   /** Clears what a Host that stopped half way left behind, once, before anything stages: the sweep deletes staging
    *  folders, so no staging may begin before it has run. */
-  const ready = (): Promise<void> => (swept ??= exclusive(sweep))
+  /** `fn` under the plugins folder's edit lock, which the CLI holds while it edits with no Host (PE-D part 3): a starting
+   *  Host waits for the edit. A lock held past the wait (a CLI stopped while holding it) is logged and the step goes on. */
+  const underEditLock = <T>(fn: () => Promise<T>): Promise<T> =>
+    withPluginsEditLock(root, fn, { waitMs: d.editLockWaitMs ?? 30_000 }).catch((e: unknown) => {
+      if (!(e instanceof FileLockBusy)) throw e
+      d.log?.('plugins: the plugins folder stayed locked by the CLI; going on')
+      return fn()
+    })
+  const ready = (): Promise<void> => (swept ??= exclusive(() => underEditLock(sweep)))
   /** Runs a command and answers its refusal, the registry's own complaint, or a busy plugin as an answer. */
   const answerOf = async (fn: () => Promise<PluginsAnswer>): Promise<PluginsAnswer> => {
     try {
@@ -2241,15 +2253,18 @@ export function createPluginManager(d: {
     stopNpm: () => npm.stopAll?.(),
     runtimeChanged,
     startAll: () =>
-      serial(async () => {
-        // PE-D part 2a: what the kept index revokes is turned off before anything starts, with no network and expired or
-        // not (an expired index still knows what it revoked)
-        const kept = await catalogStore.current()
-        await turnOffRevoked(kept).catch((e: unknown) => d.log?.(`plugins: a version the kept catalog revokes could not be turned off at start: ${e instanceof Error ? e.message : String(e)}`))
-        // One that could not be turned off is still not started (final review minor 4)
-        for (const r of await readRegistry(root)) if (catalogFacts(r, kept, host.version).revoked === undefined) await startOrFail(r)
-        return { status: 200, body: {} }
-      }).then((a) => {
+      serial(() =>
+        // PE-D part 3: under the CLI's edit lock, so an edit made with no Host finishes before anything starts
+        underEditLock(async () => {
+          // PE-D part 2a: what the kept index revokes is turned off before anything starts, with no network and expired or
+          // not (an expired index still knows what it revoked)
+          const kept = await catalogStore.current()
+          await turnOffRevoked(kept).catch((e: unknown) => d.log?.(`plugins: a version the kept catalog revokes could not be turned off at start: ${e instanceof Error ? e.message : String(e)}`))
+          // One that could not be turned off is still not started (final review minor 4)
+          for (const r of await readRegistry(root)) if (catalogFacts(r, kept, host.version).revoked === undefined) await startOrFail(r)
+          return { status: 200, body: {} }
+        })
+      ).then((a) => {
         // Nobody asked, so nobody would hear the refusal: the Host's log says why nothing runs (2b final review M5).
         if (a.status !== 200) d.log?.(`plugins: no plugin was started: ${(a.body as { error?: string }).error ?? a.status}`)
         // PE-D part 2a: then the catalog is checked, never before the plugins have started

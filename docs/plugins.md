@@ -1177,6 +1177,10 @@ it may still work at its service: revoke it there. The removal says what was kep
 - A plugin `astera plugins dev` installed keeps its settings and secrets for the next dev of the same folder when dev
   ends; an ordinary install from that folder takes the settings but not those secrets.
 
+When a plugin keeps the Host from starting, or the app does not open, recover with no Host: `astera plugins disable
+--id <id>` (or `--all`) turns it off and `astera plugins remove --id <id>` removes it, both edited in the profile and
+read by the Host when it starts. `astera plugins safe-mode --on` works the same way.
+
 ## Safe Mode
 
 `astera plugins safe-mode --on` stops every plugin, and none starts or draws anything in the app (no panel, sidebar

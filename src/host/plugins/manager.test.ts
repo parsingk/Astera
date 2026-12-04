@@ -8,6 +8,7 @@ import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import type { PluginLaunch, PluginRunStatus, PluginRuntime } from './runtime'
 import { pluginsRoot, readRegistry, writeRegistry, type PluginRecord } from './registry'
 import { sourceKey } from './installSource'
+import { withPluginsEditLock } from './offline'
 import { panelBindingsFile, pluginSecrets, pluginStorage, storageFile, writePanelBindings } from './pluginData'
 import { NpmMissing, type NpmRun } from './npm'
 import { NpmUnavailable } from './ownNpm'
@@ -2850,5 +2851,37 @@ describe('removing a plugin keeps its data', () => {
     expect(r.status).toBe(200)
     expect(body(r).warning).toContain(secretsAt())
     expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but its settings or secrets could not be deleted`))).toBe(true)
+  })
+})
+
+// PE-D part 3: the CLI's edits with no Host and a starting Host take turns under one lock
+describe('the edit lock', () => {
+  it('a starting Host waits for a CLI edit, and goes on once a held lock outlasts its wait', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    await m.install({ path: await plugin(FOLDER), grant: [] })
+    rt.calls.length = 0
+    let release = (): void => {}
+    const held = withPluginsEditLock(pluginsRoot(profile), () => new Promise<void>((r) => (release = r)))
+    await new Promise((r) => setTimeout(r, 50))
+    const fresh = fakeRuntime()
+    const starting = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fresh.runtime }).startAll()
+    await new Promise((r) => setTimeout(r, 150))
+    expect(fresh.calls).toEqual([])
+    release()
+    await held
+    await starting
+    expect(fresh.calls).toContain('start @acme/astera-jira')
+    // A lock held past the manager's wait is logged and the start goes on
+    const lines: string[] = []
+    let stuck = (): void => {}
+    const holding = withPluginsEditLock(pluginsRoot(profile), () => new Promise<void>((r) => (stuck = r)))
+    await new Promise((r) => setTimeout(r, 50))
+    const late = fakeRuntime()
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: late.runtime, log: (l) => lines.push(l), editLockWaitMs: 100 }).startAll()
+    expect(late.calls).toContain('start @acme/astera-jira')
+    expect(lines).toContain('plugins: the plugins folder stayed locked by the CLI; going on')
+    stuck()
+    await holding
   })
 })

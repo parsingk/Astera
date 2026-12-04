@@ -155,7 +155,8 @@ Everything else needs a Host and exits 3 without one. That includes every comman
 something (`jobs create`, `jobs run`, `tasks add`, `runs stop`, `runs resume`, `questions answer`,
 `sessions send`)
 and both waiting commands (`jobs wait`, `runs wait`), which a static file cannot answer however long
-they wait.
+they wait. Three plugin commands are the exception, for when the Host is what does not start: `plugins safe-mode`,
+`plugins disable` and `plugins remove` change the profile with no Host running (see Plugins below).
 
 **`astera status` is on that list, so its exit code does not say whether a Host is running.** With
 no Host it answers 0 with `"running": false`, read from the file, and 3 only when the profile has no
@@ -615,7 +616,7 @@ astera plugins install --npm @acme/astera-jira --yes            the same, for a 
 astera plugins install --file ./my-plugin-0.1.0.tgz --yes        the same, for a package plugins pack made
 astera plugins list                                  what is installed, its status, what it was granted and what it offers
 astera plugins disable --id <pluginId>               keep it installed but do not run it
-astera plugins remove --id <pluginId>                uninstall it and delete its copy
+astera plugins remove --id <pluginId>                uninstall it, keeping its settings and data for the next install
 astera plugins logs --id <pluginId>                  the last lines of its log
 astera plugins audit [--id <pluginId>]               what happened to plugins, a removed one too
 astera plugins doctor --id <pluginId>                what could keep it from running; exit 1 if anything does
@@ -732,6 +733,17 @@ does and exits 2. `plugins rollback --id <id>` goes back to the newest older ver
 from that catalog update by itself after the Host's checks when an update asks for nothing new; `plugins list` and
 `plugins get` then say `auto-update on`, `auto-update waits for <version>: <reason>`, `<version> skipped` after going
 back, and `auto-updated from <version> to <version>`.
+
+`plugins remove` keeps the plugin's settings, panel data and backups for an install from the same place, deletes its
+secrets and what its panels were given, and says both: `kept its settings and panel data (...)` and `deleted its secrets:
+...; a token you gave it may still work at its service: revoke it there`. `--delete-data` deletes everything. An install
+of the same id from another place deletes what was kept, and its approval says so. `plugins list` lists the kept data
+under `kept data of removed plugins:`, and `plugins remove --id <id>` for an id that is not installed deletes it.
+
+`plugins disable` and `plugins remove` also work with no Host running, for when the Host is what does not start: they
+change the profile under a lock a starting Host waits for, answer with `(with no Host running; the Host reads it when it
+starts)`, and are recorded in `plugins audit`. A Host that starts between the command's first try and its lock makes the
+command ask to be run again, and the Host answers it then.
 
 A link inside
 the folder that leads outside it stops the install; bundle the plugin or replace the link with a copy. A copy holds
@@ -858,7 +870,7 @@ astera plugins get     --id <pluginId>
 astera plugins install [--path <folder>] [--npm <package>] [--file <package.tgz>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
 astera plugins enable  --id <pluginId>
 astera plugins disable [--id <pluginId>] [--all]
-astera plugins remove  --id <pluginId>
+astera plugins remove  --id <pluginId> [--delete-data]
 astera plugins logs    --id <pluginId> [--lines <n>]
 astera plugins audit   [--id <pluginId>] [--lines <n>]
 astera plugins doctor  --id <pluginId>

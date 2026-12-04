@@ -5,6 +5,8 @@
 // terminate the process.
 import { approvalMessage, configureArgs, configureStdinError, doctorEnd, installPlugin, type PluginCall } from './plugins'
 import { autoUpdateArgs, catalogConfigureArgs, catalogInstall, disableAll, rollbackPlugin, safeModeArgs, setSafeModeOffline } from './pluginCatalog'
+import { OfflineRefused, disableOffline, removeOffline, withPluginsEditLock } from '../host/plugins/offline'
+import { FileLockBusy } from '../core/fileLock'
 import { pluginRegistryCommand } from './pluginRegistry'
 import { randomBytes, randomUUID } from 'node:crypto'
 import fsSync, { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -1681,6 +1683,29 @@ export async function main(): Promise<void> {
       if (sessionId !== '')
         fail({ code: 'PERMISSION_DENIED', message: 'plugins safe-mode is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)' })
       return { status: 200, body: await setSafeModeOffline(profileDir, args.on === true) }
+    }
+    // PE-D part 3 (spec §5.3): turning plugins off and removing one with no Host, edited in the profile under the lock a
+    // starting Host waits for. A Host that came up meanwhile answers the command instead, when it is run again.
+    if (parsed.cmd === 'plugins-disable' || parsed.cmd === 'plugins-remove') {
+      if (sessionId !== '')
+        fail({ code: 'PERMISSION_DENIED', message: `${spelledCommand(parsed.cmd)} is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)` })
+      try {
+        return await withPluginsEditLock(path.join(profileDir, 'plugins'), async (): Promise<HostAnswer> => {
+          const again = await connectHost({ address, profileDir, app: CLI_VERSION, log: () => {} })
+          if (!('error' in again)) {
+            again.close()
+            fail({ code: 'CONFLICT', message: 'a Host started meanwhile; run the command again and the Host will answer it' })
+          }
+          if (parsed.cmd === 'plugins-disable')
+            return { status: 200, body: await disableOffline(profileDir, { ...(typeof args.id === 'string' ? { id: args.id } : {}), ...(args.all === true ? { all: true } : {}) }) }
+          if (typeof args.id !== 'string' || args.id === '') return { status: 400, body: { error: 'plugins-remove needs --id' } }
+          return { status: 200, body: await removeOffline(profileDir, { id: args.id, deleteData: args.deleteData === true }) }
+        })
+      } catch (e) {
+        if (e instanceof OfflineRefused) return { status: e.status, body: { error: e.message } }
+        if (e instanceof FileLockBusy) fail({ code: 'CONFLICT', message: 'the plugins folder is locked (a Host may be starting); try again' })
+        throw e
+      }
     }
     if (!fileAnswerable(parsed.cmd)) unreachable(reason, lost)
     const stateFile = path.join(profileDir, 'orchestration.json')

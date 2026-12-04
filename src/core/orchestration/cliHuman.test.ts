@@ -337,7 +337,8 @@ describe('humanFor', () => {
 
   it('one plugin reads as its fields, like one project', () => {
     const one = { id: 'astera-hello', version: '0.1.0', status: 'disabled', enabled: false }
-    for (const cmd of ['plugins-get', 'plugins-install', 'plugins-enable', 'plugins-disable', 'plugins-remove'])
+    // plugins-remove answers what it kept and deleted, not a plugin (PE-D part 3)
+    for (const cmd of ['plugins-get', 'plugins-install', 'plugins-enable', 'plugins-disable'])
       expect(humanFor(cmd, one), cmd).toBe(humanFor('projects-get', one))
   })
 
@@ -1505,6 +1506,38 @@ describe('plugins list and the catalog', () => {
     expect(humanFor('plugins-auto-update', { id: 'a', autoUpdate: true, trust: 'trusted' })).toBe(
       'auto-update on for a\nupdates from the same publisher at the same trust level that ask for nothing new now install without asking'
     )
+  })
+
+  // PE-D part 3: what a removal kept and deleted, with no Host too, and the kept data of removed plugins in the list
+  it('plugins remove says what was kept and deleted, and that a token may still work', () => {
+    const out = humanFor('plugins-remove', {
+      id: 'a',
+      version: '1.0.0',
+      removed: true,
+      kept: { settings: 2, storageBytes: 10, backups: 1, dir: '/p' },
+      deletedSecrets: ['api', 'token']
+    }) as string
+    expect(out.split('\n')).toEqual([
+      'removed a 1.0.0',
+      'kept its settings and panel data (2 settings, 10 bytes, 1 backup) for an install from the same place',
+      'deleted its secrets: api, token; a token you gave it may still work at its service: revoke it there'
+    ])
+    expect(humanFor('plugins-remove', { id: 'a', version: '1.0.0', removed: true, deletedSecrets: [], offline: true })).toBe(
+      'removed a 1.0.0 (with no Host running; the Host reads it when it starts)'
+    )
+    expect(humanFor('plugins-remove', { id: 'a', removed: false, keptDataDeleted: true })).toBe('deleted the kept data of a')
+    expect(humanFor('plugins-disable', { disabled: ['a', 'b'], offline: true })).toBe('turned off: a, b (with no Host running; the Host reads it when it starts)')
+  })
+
+  it('plugins list shows kept data of removed plugins', () => {
+    const at = new Date(2026, 11, 4, 9, 30).getTime()
+    const kept = [{ id: 'gone', keptAt: at, from: { kind: 'npm' }, settings: 3, storageBytes: 20, backups: 2 }]
+    const out = humanFor('plugins-list', { plugins: [{ id: 'a', version: '1.0.0', status: 'running', trust: 'trusted', permissions: [] }], kept }) as string
+    const lines = out.split('\n')
+    expect(lines).toContain('kept data of removed plugins:')
+    expect(lines.at(-1)).toMatch(/^ {2}gone\s+kept 2026-12-04\s+3 settings, 20 bytes, 2 backups$/)
+    expect(humanFor('plugins-list', { plugins: [], kept })).toContain('kept data of removed plugins:')
+    expect(humanFor('plugins-list', { plugins: [], kept: [] })).toBe('no plugins installed')
   })
 
   // PE-D part 1: a new copy under its check, and the last rollback, as the app shows them

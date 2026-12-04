@@ -303,6 +303,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-enable': { summary: 'let an installed plugin run', flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')] },
   'plugins-disable': {
     summary: 'stop a plugin from running, keeping it installed; --all for every plugin',
+    detail:
+      'With no Host running it turns them off in the profile, for when the Host is what does not start; a Host that starts meanwhile waits for it and reads it.',
     flags: [
       { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins list`)' },
       { name: 'all', about: 'turn off every enabled plugin, one by one' }
@@ -444,8 +446,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-remove': {
     summary: 'uninstall a plugin and delete its copy in this profile',
     detail:
-      'Its settings and secrets go with it. For an id no longer installed whose settings and secrets plugins dev kept when it stopped, it deletes those and says so (removed false, keptDataDeleted true).',
-    flags: [ID('<pluginId>', 'the plugin (from `plugins list`)')]
+      'Its settings, panel data and backups are kept for an install from the same place; its secrets and what its panels were given are deleted, and a token you gave it may still work at its service. The answer says what was kept (kept) and which secrets were deleted (deletedSecrets). For an id no longer installed whose data was kept, it deletes that and says so (removed false, keptDataDeleted true). With no Host running it removes it from the profile, for when the Host is what does not start.',
+    flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'delete-data', about: 'delete its settings, data and backups too' }]
   },
   'plugins-logs': {
     summary: "the last lines of a plugin's log: what it printed, and when it started, stopped or crashed",

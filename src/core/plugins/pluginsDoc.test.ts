@@ -642,6 +642,12 @@ describe('docs/plugins.md', () => {
     for (const s of ['secrets', '--delete-data', 'revoke it there', 'same place']) expect(removing).toContain(s)
   })
 
+  it('says how to recover with no Host', () => {
+    const removing = prose(section(guide, '## Removing a plugin'))
+    for (const s of ['plugins disable --id', 'plugins remove --id', 'no Host']) expect(removing).toContain(s)
+    expect(read('docs/cli.md')).toContain('with no Host running')
+  })
+
   it('says how going back works', () => {
     const updates = prose(section(guide, '## Updates and going back'))
     for (const s of ['--restore-data', '--keep-data', 'secrets stay', 'trust level']) expect(updates).toContain(s)

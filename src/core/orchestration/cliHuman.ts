@@ -142,6 +142,12 @@ function fields(o: Record<string, unknown>): string {
   )
 }
 
+/** What a removal kept of a plugin (PE-D part 3): its settings, its panel data in bytes, its backups. */
+function keptCounts(k: Record<string, unknown>): string {
+  const n = (v: unknown, one: string, many: string): string => `${str(v)} ${v === 1 ? one : many}`
+  return `${n(k.settings, 'setting', 'settings')}, ${n(k.storageBytes, 'byte', 'bytes')}, ${n(k.backups, 'backup', 'backups')}`
+}
+
 /** What the catalog says about an installed plugin (PE-D part 2a): revoked and what to install instead, an update, or a
  *  revocation of a version installed from elsewhere. */
 function catalogMarks(p: Record<string, unknown>): string[] {
@@ -778,9 +784,16 @@ export function humanFor(
           ]
         })
       )
-    case 'plugins-list':
-      if (asList(data, 'plugins').length === 0) return 'no plugins installed'
-      return columns(
+    case 'plugins-list': {
+      // PE-D part 3: the kept data of removed plugins, under the installed ones
+      const keptRows = asList(data, 'kept').map((k) => [
+        `  ${str(k.id)}`,
+        `kept ${typeof k.keptAt === 'number' ? localDay(k.keptAt) : '?'}`,
+        keptCounts(k)
+      ])
+      const keptBlock = keptRows.length > 0 ? ['kept data of removed plugins:', columns(keptRows)] : []
+      if (asList(data, 'plugins').length === 0) return ['no plugins installed', ...keptBlock].join('\n')
+      const installedRows = columns(
         asList(data, 'plugins').map((p) => {
           const granted = Array.isArray(p.permissions) ? (p.permissions as unknown[]).map(str) : []
           // What it offers, so a person finds the plugin:<id> a Task's checks can name (plugin Phase 5 C6)
@@ -806,6 +819,21 @@ export function humanFor(
           return typeof p.reason === 'string' ? [...row, ...marks, p.reason] : [...row, ...marks]
         })
       )
+      return [installedRows, ...keptBlock].join('\n')
+    }
+    // PE-D part 3: what a removal kept and deleted, and a change made with no Host
+    case 'plugins-remove': {
+      const noHost = data.offline === true ? ' (with no Host running; the Host reads it when it starts)' : ''
+      if (data.keptDataDeleted === true) return `deleted the kept data of ${str(data.id)}${noHost}`
+      const kept = data.kept !== null && typeof data.kept === 'object' ? (data.kept as Record<string, unknown>) : null
+      const secrets = Array.isArray(data.deletedSecrets) ? (data.deletedSecrets as unknown[]).map(str) : []
+      return [
+        `removed ${str(data.id)}${typeof data.version === 'string' ? ` ${data.version}` : ''}${noHost}`,
+        ...(kept !== null ? [`kept its settings and panel data (${keptCounts(kept)}) for an install from the same place`] : []),
+        ...(secrets.length > 0 ? [`deleted its secrets: ${secrets.join(', ')}; a token you gave it may still work at its service: revoke it there`] : []),
+        ...(typeof data.warning === 'string' ? [`warning: ${data.warning}`] : [])
+      ].join('\n')
+    }
     // Plugin Phase 4 J21. Four cells on every row, the reason empty when there is none, so the names line up.
     case 'sources-list':
       return columns(
@@ -1028,7 +1056,12 @@ export function humanFor(
     case 'agent-profiles-delete':
     case 'plugins-enable':
     case 'plugins-disable':
-    case 'plugins-remove':
+      // PE-D part 3: turned off with no Host
+      if (data.offline === true) {
+        const off = Array.isArray(data.disabled) ? (data.disabled as unknown[]).map(str) : []
+        return `${off.length > 0 ? `turned off: ${off.join(', ')}` : 'nothing was on'} (with no Host running; the Host reads it when it starts)`
+      }
+      return fields(data)
     case 'projects-find':
     case 'runs-get':
     case 'questions-get':
