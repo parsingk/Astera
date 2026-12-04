@@ -1055,7 +1055,8 @@ describe('plugins (plugin runtime design P5)', () => {
   const withPlugins = () => orchOver({ plugins: createPluginManager({ profileDir: dir, hostVersion: '9.9.9' }) })
 
   it('answers the CLI from the plugin manager', async () => {
-    expect(await withPlugins().call({ cmd: 'plugins-list', args: {}, sessionId: '', from: cli })).toEqual({ status: 200, body: { plugins: [] } })
+    // PE-D part 3: the list carries the kept data of removed plugins too
+    expect(await withPlugins().call({ cmd: 'plugins-list', args: {}, sessionId: '', from: cli })).toEqual({ status: 200, body: { plugins: [], kept: [] } })
   })
 
   it('is refused to MCP and to a controller by their gates', async () => {
