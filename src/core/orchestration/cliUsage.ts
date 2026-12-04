@@ -359,6 +359,17 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       "After each of the Host's own catalog checks, a plugin with auto-update on is updated to the newest compatible version that is not revoked, when it keeps its publisher and trust level and asks for no new permission or network address; otherwise it waits and plugins list says why. Only for a plugin installed from the catalog that is set. Refused with 5 inside an agent session (ASTERA_SESSION is set).",
     flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'on', about: 'let it update by itself' }, { name: 'off', about: 'no longer' }]
   },
+  'plugins-progress': {
+    summary: 'what is being installed now: each install and catalog download, its stage, and whether it can still be cancelled',
+    detail:
+      'A download shows its bytes and, from the catalog, its size. An install can be cancelled until it starts placing the copy (placing); from then it finishes or fails whole.'
+  },
+  'plugins-cancel': {
+    summary: 'cancel the install or catalog download of a plugin before it is placed',
+    detail:
+      'Nothing is installed and the plugin stays as it was. Refused once it is placing the copy. A cancelled auto-update does not install that version again by itself. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+    flags: [ID('<pluginId>', 'the plugin being installed (from `plugins progress`)')]
+  },
   'plugins-safe-mode': {
     summary: 'Safe Mode: stop every plugin and start none, or let them run again',
     detail:

@@ -1542,6 +1542,30 @@ describe('plugins list and the catalog', () => {
     expect(humanFor('plugins-list', { plugins: [], kept: [] })).toBe('no plugins installed')
   })
 
+  // PE-E part 1: what is being installed, a cancel, and a cancelled auto-update in the list
+  it('plugins progress and cancel read as a person reads them', () => {
+    const changes = [
+      { id: 'astera-hello-panel', stage: 'downloading', bytes: 1258291, total: 5242880, startedAt: 1, cancellable: true },
+      { id: 'b', stage: 'installing-dependencies', startedAt: 1, cancellable: true },
+      { id: 'c', stage: 'copying', startedAt: 1, cancellable: true },
+      { id: 'd', stage: 'committing', startedAt: 1, cancellable: false },
+      { id: 'e', stage: 'downloading', bytes: 2048, startedAt: 1, cancellable: true }
+    ]
+    expect((humanFor('plugins-progress', { changes }) as string).split('\n')).toEqual([
+      'downloading astera-hello-panel: 1.2 MB of 5.0 MB',
+      'installing dependencies of b',
+      'copying c',
+      'placing d (can no longer be cancelled)',
+      'downloading e: 2.0 KB'
+    ])
+    expect(humanFor('plugins-progress', { changes: [] })).toBe('nothing is being installed')
+    expect(humanFor('plugins-cancel', { id: 'a', cancelled: true })).toBe('cancelled the install of a')
+    const row = { id: 'a', version: '1.0.0', status: 'running', trust: 'trusted', permissions: [], autoUpdate: true, autoUpdateCancelled: '1.1.0' }
+    expect(humanFor('plugins-list', { plugins: [row], kept: [] })).toContain('auto-update skips 1.1.0: you cancelled it')
+    expect(humanFor('plugins-get', row)).toContain('auto-update skips 1.1.0: you cancelled it')
+    expect(humanFor('plugins-get', row)).not.toContain('autoUpdateCancelled')
+  })
+
   // Final review m8: an install with --yes says what it did with kept data
   it('plugins install says it used or deleted kept data', () => {
     const plain = { id: 'a', version: '1.0.0', status: 'ready', enabled: true }

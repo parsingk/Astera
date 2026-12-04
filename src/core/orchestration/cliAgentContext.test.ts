@@ -154,6 +154,8 @@ const NOT_SWITCHED = [
   'plugins-catalog-install',
   'plugins-rollback',
   'plugins-auto-update',
+  'plugins-progress',
+  'plugins-cancel',
   'plugins-safe-mode',
   'plugins-publish',
   'plugins-registry-validate',

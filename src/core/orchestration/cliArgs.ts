@@ -211,6 +211,9 @@ export const NOUNS = {
     // PE-D part 2b: going back to an older catalog version, and updating by itself
     'rollback',
     'auto-update',
+    // PE-E part 1: what is being installed, and a person's cancel of it
+    'progress',
+    'cancel',
     'safe-mode',
     'publish',
     'registry-validate',

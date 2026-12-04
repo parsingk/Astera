@@ -142,6 +142,29 @@ function fields(o: Record<string, unknown>): string {
   )
 }
 
+/** A size in bytes, KB or MB, one decimal (PE-E part 1, a download's progress). */
+function sizeOf(n: number): string {
+  if (n < 1024) return `${n} bytes`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/** One change in flight (PE-E part 1), as `plugins progress` lists it. */
+function progressLine(c: Record<string, unknown>): string {
+  const id = str(c.id)
+  const line =
+    c.stage === 'downloading'
+      ? `downloading ${id}${typeof c.bytes === 'number' ? `: ${sizeOf(c.bytes)}${typeof c.total === 'number' ? ` of ${sizeOf(c.total)}` : ''}` : ''}`
+      : c.stage === 'installing-dependencies'
+        ? `installing dependencies of ${id}`
+        : c.stage === 'copying'
+          ? `copying ${id}`
+          : c.stage === 'committing'
+            ? `placing ${id}`
+            : `${str(c.stage)} ${id}`
+  return c.cancellable === false ? `${line} (can no longer be cancelled)` : line
+}
+
 /** What a removal kept of a plugin (PE-D part 3): its settings, its panel data in bytes, its backups. */
 function keptCounts(k: Record<string, unknown>): string {
   const n = (v: unknown, one: string, many: string): string => `${str(v)} ${v === 1 ? one : many}`
@@ -181,6 +204,8 @@ function autoUpdateMarks(p: Record<string, unknown>): string[] {
     ...(p.autoUpdate === true ? ['auto-update on'] : []),
     ...(wait !== null && typeof wait.why === 'string' ? [`auto-update waits${typeof wait.version === 'string' ? ` for ${wait.version}` : ''}: ${why(wait)}`] : []),
     ...(typeof p.autoUpdateSkip === 'string' ? [`${p.autoUpdateSkip} skipped`] : []),
+    // PE-E part 1: the version a person cancelled the auto-update of
+    ...(typeof p.autoUpdateCancelled === 'string' ? [`auto-update skips ${p.autoUpdateCancelled}: you cancelled it`] : []),
     ...(done !== null && typeof done.from === 'string' && typeof done.to === 'string' ? [`auto-updated from ${done.from} to ${done.to}`] : [])
   ]
 }
@@ -833,6 +858,13 @@ export function humanFor(
       )
       return [...safeLines, installedRows, ...keptBlock].join('\n')
     }
+    // PE-E part 1: what is being installed, and a person's cancel of it
+    case 'plugins-progress': {
+      const changes = asList(data, 'changes')
+      return changes.length === 0 ? 'nothing is being installed' : changes.map(progressLine).join('\n')
+    }
+    case 'plugins-cancel':
+      return `cancelled the install of ${str(data.id)}`
     // PE-D part 3: what a removal kept and deleted, and a change made with no Host
     case 'plugins-remove': {
       const noHost = data.offline === true ? ' (with no Host running; the Host reads it when it starts)' : ''
@@ -1057,7 +1089,7 @@ export function humanFor(
     case 'plugins-catalog-install': {
       // PE-D part 1: a copy under its check and the last rollback, above the fields; the install's own word for the
       // check is that line, so it is not a field too
-      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, autoUpdate: _au, autoUpdateWaits: _aw, autoUpdateSkip: _as, autoUpdated: _ad, backups: _b, keptDataUsed: _ku, keptDataDeleted: _kd, ...rest } = data
+      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, autoUpdate: _au, autoUpdateWaits: _aw, autoUpdateSkip: _as, autoUpdateCancelled: _ac, autoUpdated: _ad, backups: _b, keptDataUsed: _ku, keptDataDeleted: _kd, ...rest } = data
       const waiting = activation === 'checking' && data.checking !== true ? ['checked once it starts'] : []
       // PE-D part 3 final review m8: what an install did with a removed plugin's kept data, first
       const kept =

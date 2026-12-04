@@ -732,7 +732,13 @@ does and exits 2. `plugins rollback --id <id>` goes back to the newest older ver
 (`--version` names another) for a plugin installed from it. `plugins auto-update --id <id> --on` lets a plugin installed
 from that catalog update by itself after the Host's checks when an update asks for nothing new; `plugins list` and
 `plugins get` then say `auto-update on`, `auto-update waits for <version>: <reason>`, `<version> skipped` after going
-back, and `auto-updated from <version> to <version>`.
+back, `auto-update skips <version>: you cancelled it`, and `auto-updated from <version> to <version>`.
+
+`plugins progress` lists what is being installed: each install and catalog download with its stage (`downloading`, with
+its bytes and, from the catalog, its size; `installing dependencies of`; `copying`; `placing`). `plugins cancel --id <id>`
+cancels it before it is placed: nothing is installed, the plugin stays as it was, and the install answers that it was
+cancelled (exit 6). Once it is placing the copy it can no longer be cancelled. A cancelled auto-update does not install that
+version again by itself. A version that names platforms is never offered or installed on another platform.
 
 `plugins remove` keeps the plugin's settings, panel data and backups for an install from the same place, deletes its
 secrets and what its panels were given, and says both: `kept its settings and panel data (...) in <folder>`, how to delete
@@ -891,6 +897,8 @@ astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear
 astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
 astera plugins rollback --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
 astera plugins auto-update --id <pluginId> [--on] [--off]
+astera plugins progress
+astera plugins cancel --id <pluginId>
 astera plugins safe-mode [--on] [--off]
 astera plugins publish --path <folder> --artifact-url <url> --publisher <name> [--category <category>] [--out <file>] [--registry <folder>] [--out-dir <folder>] [--publisher-name <name>] [--dry-run]
 astera plugins registry-validate --path <index.json> [--official] [--previous <index.json>] [--key <id=publicKey>] [--same-stamp] [--fetch-artifacts] [--key-list <keys.json>]
