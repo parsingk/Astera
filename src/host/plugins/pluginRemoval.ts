@@ -42,8 +42,12 @@ async function countsOf(profileDir: string, folder: string): Promise<{ settings:
   const hasStorage = existsSync(storageFile(profileDir, folder))
   const storageBytes = hasStorage ? await pluginStorage(profileDir, folder).bytes() : 0
   const backups = (await listBackups(profileDir, folder)).length
-  return { settings, storageBytes, backups, any: hasSettings || hasStorage || backups > 0 }
+  // An empty settings file (a plugin given only secret settings) or empty storage is nothing stored (PE-D part 3 real run)
+  return { settings, storageBytes, backups, any: settings > 0 || storageBytes > EMPTY_STORE_BYTES || backups > 0 }
 }
+
+/** The size of an empty store's values (`{}`), as `pluginStorage().bytes()` counts it. */
+const EMPTY_STORE_BYTES = 2
 
 /** Handles a removed plugin's data: everything goes with `deleteData`; otherwise the secrets, panel bindings and cursor go
  *  and the rest is kept with a note. Answers what was kept, the secret names deleted, and what could not be deleted. */
@@ -81,6 +85,9 @@ export async function removePluginData(
     await writeKeptNote(profileDir, folder, { id: o.id, keptAt: o.at, by: 'remove', source: o.source }).catch((e: unknown) =>
       left.push(`${keptNoteFile(profileDir, folder)} (${messageOf(e)})`)
     )
+  // Nothing worth keeping: its empty files go rather than wait, unlisted, for the next install of the id
+  else
+    for (const f of [settingsFile(profileDir, folder), storageFile(profileDir, folder)]) await fs.rm(f, { force: true }).catch((e: unknown) => left.push(messageOf(e)))
   return {
     ...(c.any ? { kept: { settings: c.settings, storageBytes: c.storageBytes, backups: c.backups, dir: pluginsRoot(profileDir) } } : {}),
     deletedSecrets: secretsGone ? names : [],

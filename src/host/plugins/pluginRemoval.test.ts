@@ -22,6 +22,7 @@ import {
   readSettings,
   secretsDir,
   settingsFile,
+  storageFile,
   writePanelBindings,
   writeSettings
 } from './pluginData'
@@ -83,6 +84,20 @@ describe('removePluginData', () => {
     const r = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 5 })
     expect(r).toEqual({ deletedSecrets: [] })
     expect(existsSync(keptNoteFile(profile, F))).toBe(false)
+  })
+
+  // Found by the real run (Task 6): a plugin given only a secret setting has an empty settings file, which was kept and
+  // listed as "0 settings, 0 bytes, 0 backups"
+  it('empty settings and storage files are nothing stored: no note, and they go', async () => {
+    await writeSettings(profile, F, {})
+    await pluginStorage(profile, F).set('k', 'v')
+    await pluginStorage(profile, F).delete('k')
+    await pluginSecrets(profile, F).setting.set('token', 'tok')
+    const r = await removePluginData(profile, F, { id: '@acme/jira', source: CATALOG, deleteData: false, at: 5 })
+    expect(r).toEqual({ deletedSecrets: ['token'] })
+    expect(existsSync(keptNoteFile(profile, F))).toBe(false)
+    expect(existsSync(settingsFile(profile, F))).toBe(false)
+    expect(existsSync(storageFile(profile, F))).toBe(false)
   })
 
   it('a secrets folder that will not go is said, and the note is still written', async () => {
