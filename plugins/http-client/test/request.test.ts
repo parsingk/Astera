@@ -76,6 +76,46 @@ describe('composing a request', () => {
     expect(request.compose(draft({ url: 'https://a.example/', timeoutS: 121 }), {}, 'r1')).toMatchObject({ ok: false, reason: 'timeout' })
   })
 
+  // Final review M9: the bridge measures the whole request as JSON, where each quote and line end takes two characters
+  it('measures the body as the bridge does, escaped as JSON', () => {
+    const quotes = '"'.repeat(6 * 1024 * 1024)
+    expect(request.compose(draft({ method: 'POST', url: 'https://a.example/', bodyKind: 'text', body: quotes }), {}, 'r1')).toMatchObject({ ok: false, reason: 'body-size' })
+    expect(request.compose(draft({ method: 'POST', url: 'https://a.example/', bodyKind: 'text', body: 'x'.repeat(6 * 1024 * 1024) }), {}, 'r1')).toMatchObject({ ok: true })
+  })
+
+  // Final review I1: a request reopened from history or a collection holds •••• where a credential was; sent, it failed
+  // with "the server could not be reached" or a 401
+  it('refuses a value kept as •••• where it would be sent', () => {
+    const base = { url: 'https://a.example/x' }
+    expect(request.compose(draft({ ...base, headers: [row('Authorization', 'Bearer ••••')] }), {}, 'r1')).toEqual({ ok: false, reason: 'masked' })
+    expect(request.compose(draft({ url: 'https://a.example/x?api_key=••••' }), {}, 'r1')).toEqual({ ok: false, reason: 'masked' })
+    expect(request.compose(draft({ ...base, params: [row('key', '••••')] }), {}, 'r1')).toEqual({ ok: false, reason: 'masked' })
+    expect(request.compose(draft({ ...base, method: 'POST', bodyKind: 'json', body: '{"token": "••••"}' }), {}, 'r1')).toEqual({ ok: false, reason: 'masked' })
+    expect(request.compose(draft({ ...base, headers: [row('Authorization', 'Bearer ••••', false)] }), {}, 'r1')).toMatchObject({ ok: true })
+  })
+
+  // Final review M4: a fragment before the query rows sent x#top?q=1, whose query the broker dropped
+  it('leaves the fragment out, so the query rows are sent', () => {
+    const c = request.compose(draft({ url: 'https://a.example/x#top', params: [row('q', '1')] }), {}, 'r1')
+    expect(c.req.url).toBe('https://a.example/x?q=1')
+    expect(request.compose(draft({ url: 'https://a.example/x?a=1#top' }), {}, 'r1').req.url).toBe('https://a.example/x?a=1')
+  })
+
+  // Final review M4: {{ tenant }} or a malformed placeholder went out as written, with no word
+  it('takes a variable written with spaces and refuses a placeholder that is neither a variable nor a secret', () => {
+    expect(request.compose(draft({ url: 'https://{{ host }}/x' }), { host: 'a.example' }, 'r1').req.url).toBe('https://a.example/x')
+    expect(request.compose(draft({ url: 'https://a.example/{{ten ant}}' }), {}, 'r1')).toEqual({ ok: false, reason: 'placeholder', names: ['{{ten ant}}'] })
+    const spaced = draft({ url: 'https://a.example/', headers: [row('Authorization', 'Bearer {{ secret:tok }}')] })
+    expect(request.compose(spaced, {}, 'r1')).toEqual({ ok: false, reason: 'placeholder', names: ['{{ secret:tok }}'] })
+    expect(request.compose(draft({ url: 'https://a.example/', headers: [row('Authorization', 'Bearer {{secret:tok}}')] }), {}, 'r1')).toMatchObject({ ok: true })
+  })
+
+  // Final review M7: the "Set" button's secret came from parsing Astera's English sentence
+  it('names the secrets a request refers to', () => {
+    const c = request.compose(draft({ method: 'POST', url: 'https://a.example/x', params: [row('k', '{{secret:qk}}')], headers: [row('Authorization', 'Bearer {{secret:tok}}')], bodyKind: 'json', body: '{"a":"{{secret:tok}}","b":"{{secret:bk}}"}' }), {}, 'r1')
+    expect([...request.secretRefs(c.req)]).toEqual(['qk', 'tok', 'bk'])
+  })
+
   it('asks first for methods that change something', () => {
     for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(request.asksFirst(m), m).toBe(true)
     for (const m of ['GET', 'HEAD', 'OPTIONS']) expect(request.asksFirst(m), m).toBe(false)

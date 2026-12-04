@@ -25,6 +25,15 @@ describe('showing a response', () => {
     expect(response.viewOf(res({ bodyEncoding: 'base64', body: 'AAECAw' })).bytes).toBe(4)
   })
 
+  // Final review I2: parsing and writing JSON again turned 9007199254740993 into …992 and 1.10 into 1.1
+  it('pretty-prints JSON keeping every number, string and literal as written', () => {
+    const body = '{"id":9007199254740993,"v":1.10,"e":1E2,"a":[],"o":{ },"s":"x\\"y\\u00e9","n":[true,null,{"k":-0.5}]}'
+    expect(response.viewOf(res({ headers: { 'content-type': 'application/json' }, body })).text).toBe(
+      '{\n  "id": 9007199254740993,\n  "v": 1.10,\n  "e": 1E2,\n  "a": [],\n  "o": {},\n  "s": "x\\"y\\u00e9",\n  "n": [\n    true,\n    null,\n    {\n      "k": -0.5\n    }\n  ]\n}'
+    )
+    expect(response.viewOf(res({ headers: { 'content-type': 'application/json' }, body: ' 42 ' })).text).toBe('42')
+  })
+
   it('says when the body was cut and where a redirect stopped', () => {
     expect(response.viewOf(res({ body: 'x', truncated: true }))).toMatchObject({ truncated: true })
     expect(response.viewOf(res({ status: 302, redirectedTo: 'http://localhost:9' }))).toMatchObject({ redirectedTo: 'http://localhost:9' })

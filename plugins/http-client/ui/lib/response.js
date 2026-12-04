@@ -16,19 +16,61 @@
     return Math.max(0, Math.floor((s.length * 3) / 4) - pad)
   }
 
+  const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r'
+
+  /** JSON indented by two spaces as JSON.stringify would, but with every string, number and literal as written: parsing
+   *  would round a 64-bit ID (9007199254740993) or drop a trailing zero (1.10). null when the text is not JSON. */
+  function prettyJson(text) {
+    try {
+      JSON.parse(text)
+    } catch {
+      return null
+    }
+    const out = []
+    let depth = 0
+    const line = () => `\n${'  '.repeat(depth)}`
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i]
+      if (isSpace(c)) continue
+      if (c === '"') {
+        let j = i + 1
+        while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1
+        out.push(text.slice(i, j + 1))
+        i = j
+      } else if (c === '{' || c === '[') {
+        let j = i + 1
+        while (isSpace(text[j])) j++
+        if (text[j] === (c === '{' ? '}' : ']')) {
+          out.push(c + text[j])
+          i = j
+        } else {
+          depth++
+          out.push(c + line())
+        }
+      } else if (c === '}' || c === ']') {
+        depth--
+        out.push(line() + c)
+      } else if (c === ',') out.push(`,${line()}`)
+      else if (c === ':') out.push(': ')
+      else {
+        let j = i
+        while (j < text.length && !isSpace(text[j]) && !',:]}'.includes(text[j])) j++
+        out.push(text.slice(i, j))
+        i = j - 1
+      }
+    }
+    return out.join('')
+  }
+
   /** How a response is shown. */
   function viewOf(res) {
     const truncated = res.truncated === true
     const redirectedTo = typeof res.redirectedTo === 'string' ? res.redirectedTo : null
     if (res.bodyEncoding === 'base64') return { kind: 'binary', text: null, bytes: base64Bytes(res.body), truncated, redirectedTo }
     const bytes = new TextEncoder().encode(res.body).length
-    if (namesJson(contentType(res.headers))) {
-      try {
-        return { kind: 'json', text: JSON.stringify(JSON.parse(res.body), null, 2), bytes, truncated, redirectedTo }
-      } catch {
-        // A body that says it is JSON and is not: shown as the text it is
-      }
-    }
+    // A body that says it is JSON and is not is shown as the text it is
+    const pretty = namesJson(contentType(res.headers)) ? prettyJson(res.body) : null
+    if (pretty !== null) return { kind: 'json', text: pretty, bytes, truncated, redirectedTo }
     return { kind: 'text', text: res.body, bytes, truncated, redirectedTo }
   }
 

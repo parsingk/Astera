@@ -32,6 +32,27 @@ describe('the snapshot', () => {
     expect(md).not.toMatch(/[—–]/)
   })
 
+  // Final review C1 (b): a token answer served as text/plain, with no type, or form-encoded was written as it came
+  it('masks a token answer whatever its content type says', () => {
+    const answers: Array<[Record<string, string>, string, string]> = [
+      [{ 'content-type': 'text/plain' }, '{"access_token":"gho_a1","ok":true}', 'gho_a1'],
+      [{}, '{"refresh_token": "gho_b2"}', 'gho_b2'],
+      [{ 'content-type': 'application/x-www-form-urlencoded' }, 'access_token=gho_c3&token_type=bearer&scope=repo', 'gho_c3']
+    ]
+    for (const [headers, body, token] of answers) {
+      const md = snapshot.snapshotMarkdown({ draft, response: { status: 200, headers, body, bodyEncoding: 'text', ms: 1 }, at })
+      expect(md, token).not.toContain(token)
+      expect(md, token).toContain('••••')
+    }
+  })
+
+  // Final review M10: a redirect's Location can carry a token in its query
+  it('masks a token in the Location of a redirect', () => {
+    const md = snapshot.snapshotMarkdown({ draft, response: { status: 302, headers: { location: 'https://b.example/cb?code=c&access_token=gho_d4' }, body: '', bodyEncoding: 'text', ms: 1, redirectedTo: 'https://b.example' }, at })
+    expect(md).not.toContain('gho_d4')
+    expect(md).toContain('code=c&access_token=••••')
+  })
+
   it('writes a binary body as its size, and a request that got no answer', () => {
     const md = snapshot.snapshotMarkdown({ draft, response: { status: 200, headers: {}, body: 'AAEC/w==', bodyEncoding: 'base64', ms: 1 }, at })
     expect(md).toContain('4 B')

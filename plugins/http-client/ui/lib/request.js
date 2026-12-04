@@ -6,9 +6,16 @@
 ;(() => {
   const METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
   const BODY_MAX = 10 * 1024 * 1024
-  /** {{name}}: a variable. {{secret:name}} has a colon, so it is never one. */
-  const VARIABLE = /\{\{([A-Za-z_][A-Za-z0-9_.-]*)\}\}/g
+  /** The bridge's limit on a net.request, measured as its JSON: a quote or a line end in the body takes two characters. */
+  const PAYLOAD_MAX = 10 * 1024 * 1024
+  /** {{name}}, spaces inside allowed: a variable. {{secret:name}} has a colon, so it is never one. */
+  const VARIABLE = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g
   const SECRET_REF = /(\{\{secret:[A-Za-z0-9_.-]{1,73}\}\})/
+  const SECRET_NAMES = /\{\{secret:([A-Za-z0-9_.-]{1,73})\}\}/g
+  const WHOLE_SECRET_REF = /^\{\{secret:[A-Za-z0-9_.-]{1,73}\}\}$/
+  const PLACEHOLDER = /\{\{[^{}]*\}\}/g
+  /** What lib/mask.js puts where a credential was: never the value. */
+  const MASK = '••••'
 
   const emptyDraft = () => ({ method: 'GET', url: '', params: [], headers: [], bodyKind: 'none', body: '', timeoutS: 30 })
   /** POST, PUT, PATCH and DELETE change something: the panel asks before it sends one. */
@@ -94,13 +101,22 @@
       return r.text
     }
     const base = sub(draft.url.trim())
-    const params = draft.params.filter((p) => p.on && p.name !== '').map((p) => `${encodeQueryValue(sub(p.name))}=${encodeQueryValue(sub(p.value))}`)
+    // A fragment never reaches the server, and query rows after it would not either
+    const hash = base.indexOf('#')
+    const page = hash >= 0 ? base.slice(0, hash) : base
+    const rows = draft.params.filter((p) => p.on && p.name !== '').map((p) => [sub(p.name), sub(p.value)])
+    const params = rows.map(([name, value]) => `${encodeQueryValue(name)}=${encodeQueryValue(value)}`)
     const headers = {}
     for (const h of draft.headers) if (h.on && h.name.trim() !== '') headers[sub(h.name.trim())] = sub(h.value)
     const sendsBody = takesBody(draft.method) && draft.bodyKind !== 'none'
     const body = sendsBody ? sub(draft.body) : undefined
     if (missing.length > 0) return { ok: false, reason: 'missing', names: missing }
-    const url = params.length === 0 ? base : `${base}${base.includes('?') ? '&' : '?'}${params.join('&')}`
+    const sent = [page, ...rows.flat(), ...Object.entries(headers).flat(), ...(sendsBody ? [body] : [])]
+    if (sent.some((text) => text.includes(MASK))) return { ok: false, reason: 'masked' }
+    const odd = []
+    for (const text of sent) for (const m of text.match(PLACEHOLDER) ?? []) if (!WHOLE_SECRET_REF.test(m) && !odd.includes(m)) odd.push(m)
+    if (odd.length > 0) return { ok: false, reason: 'placeholder', names: odd }
+    const url = params.length === 0 ? page : `${page}${page.includes('?') ? '&' : '?'}${params.join('&')}`
     let parsed
     try {
       parsed = new URL(url)
@@ -122,8 +138,16 @@
     }
     const req = { method: draft.method, url, headers, timeoutMs: Math.round(draft.timeoutS * 1000), id }
     if (sendsBody) req.body = body
+    if (sendsBody && JSON.stringify(req).length > PAYLOAD_MAX) return { ok: false, reason: 'body-size' }
     return { ok: true, req, origin: parsed.origin }
   }
 
-  ;(globalThis.httpClient ??= {}).request = { METHODS, BODY_MAX, emptyDraft, asksFirst, takesBody, splitUrl, substitute, compose, originOf }
+  /** The names of the secrets a composed request refers to, each once, in the order they appear. */
+  function secretRefs(req) {
+    const names = new Set()
+    for (const text of [req.url, ...Object.values(req.headers), req.body ?? '']) for (const m of text.matchAll(SECRET_NAMES)) names.add(m[1])
+    return names
+  }
+
+  ;(globalThis.httpClient ??= {}).request = { METHODS, BODY_MAX, emptyDraft, asksFirst, takesBody, splitUrl, substitute, compose, secretRefs, originOf }
 })()

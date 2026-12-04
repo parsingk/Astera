@@ -70,11 +70,11 @@
     const view = response().viewOf(res)
     lines.push(`Status ${res.status}, ${response().formatMs(res.ms)}, ${response().formatBytes(view.bytes)}.`, '')
     if (view.truncated) lines.push('Astera cut the body at 20 MiB.', '')
-    if (view.redirectedTo !== null) lines.push(`The request stopped at a redirect to ${view.redirectedTo}, which this plugin may not reach.`, '')
+    if (view.redirectedTo !== null) lines.push(`The request stopped at a redirect to ${mask().maskUrl(view.redirectedTo)}, which this plugin may not reach.`, '')
     lines.push(...table(['Header', 'Value'], Object.entries(mask().maskHeaderObject(res.headers))))
+    // Masked whatever the content type says: a token answer can come as text/plain, with no type, or form-encoded
     if (view.kind === 'binary') lines.push(`The body is binary, ${response().formatBytes(view.bytes)}, and is not written here.`, '')
-    else if (view.kind === 'json') lines.push(...body(mask().maskJson(res.body), 'json'))
-    else if (res.body !== '') lines.push(...body(res.body, ''))
+    else if (view.text !== '') lines.push(...body(mask().maskText(view.text), view.kind === 'json' ? 'json' : ''))
     return lines.join('\n')
   }
 

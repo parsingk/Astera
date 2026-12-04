@@ -48,14 +48,53 @@ describe('masking', () => {
     const all = JSON.stringify(masked)
     for (const leak of ['abc123', 'zzz', 'qqq', '"p"', '"t"', '42']) expect(all, leak).not.toContain(leak)
     expect(masked.url).toContain('page=2')
-    expect(masked.body).toContain('"user": "me"')
-    expect(masked.body).toContain('"client_secret": "{{secret:cs}}"')
+    expect(masked.body).toContain('"user":"me"')
+    expect(masked.body).toContain('"client_secret":"{{secret:cs}}"')
     expect(masked.headers[0].value).toBe('Bearer ••••')
     expect(d.headers[0].value).toBe('Bearer abc123')
   })
 
-  it('leaves text it cannot read alone', () => {
-    expect(mask.maskJson('not json')).toBe('not json')
-    expect(mask.maskDraft({ method: 'POST', url: 'https://a.example/', params: [], headers: [], bodyKind: 'text', body: 'password=p', timeoutS: 30 }).body).toBe('password=p')
+  it('leaves text with no field it can name alone', () => {
+    expect(mask.maskText('not json')).toBe('not json')
+    expect(mask.maskText('')).toBe('')
+    expect(mask.maskText('a "quoted" word: and more')).toBe('a "quoted" word: and more')
+  })
+
+  // Review Focus 1 (final review C1): a body that is JSON only once its variables are filled in was kept as written
+  it('masks a JSON body that reads as JSON only once its variables are filled in, keeping the rest as written', () => {
+    const body = '{"id": {{id}}, "password": "hunter2", "n": 9007199254740993, "v": 1.10}'
+    const d = { method: 'POST', url: 'https://a.example/', params: [], headers: [], bodyKind: 'json', body, timeoutS: 30 }
+    expect(mask.maskDraft(d).body).toBe('{"id": {{id}}, "password": "••••", "n": 9007199254740993, "v": 1.10}')
+  })
+
+  it('masks a field whose value is an object, a number, a variable or a secret reference as JSON masking did', () => {
+    expect(mask.maskText('{"auth": {"user": "u", "pass": "p"}, "ok": 1}')).toBe('{"auth": "••••", "ok": 1}')
+    expect(mask.maskText('{"pin_key": 1234, "token": null, "x": [{"secret": "s"}]}')).toBe('{"pin_key": "••••", "token": "••••", "x": [{"secret": "••••"}]}')
+    expect(mask.maskText('{"client_secret": "{{secret:cs}}", "token": {{secret:t}}, "api_key": {{k}}}')).toBe('{"client_secret": "{{secret:cs}}", "token": {{secret:t}}, "api_key": "••••"}')
+    expect(mask.maskText('{"authorization": "Bearer abc", "a\\"key": "x"}')).toBe('{"authorization": "Bearer ••••", "a\\"key": "••••"}')
+  })
+
+  // Final review C1: a form-encoded token answer (GitHub's OAuth default) and a text body
+  it('masks form fields and "name": value fields in a text body', () => {
+    expect(mask.maskText('access_token=gho_x&token_type=bearer&scope=repo')).toBe('access_token=••••&token_type=••••&scope=repo')
+    expect(mask.maskText('  password=p&user=me\n')).toBe('  password=••••&user=me\n')
+    expect(mask.maskText('login: {"token": "abc"} done')).toBe('login: {"token": "••••"} done')
+    const d = { method: 'POST', url: 'https://a.example/', params: [], headers: [], bodyKind: 'text', body: 'password=p&user=me', timeoutS: 30 }
+    expect(mask.maskDraft(d).body).toBe('password=••••&user=me')
+  })
+
+  // Final review M10: a redirect's Location can carry a token in its query
+  it('masks the query of a URL in a Location header', () => {
+    expect(mask.maskHeaderObject({ Location: 'https://a.example/cb?access_token=x&state=1', 'content-location': '/r?api_key=k' })).toEqual({ Location: 'https://a.example/cb?access_token=••••&state=1', 'content-location': '/r?api_key=••••' })
+  })
+
+  // Final review I1: a value kept as •••• is not the value; a reopened request that holds one says so
+  it('tells a draft that holds a masked value', () => {
+    const d = { method: 'GET', url: 'https://a.example/', params: [row('q', '1')], headers: [row('Accept', '*/*')], bodyKind: 'none', body: '', timeoutS: 30 }
+    expect(mask.holdsMask(d)).toBe(false)
+    expect(mask.holdsMask({ ...d, headers: [row('Authorization', 'Bearer ••••')] })).toBe(true)
+    expect(mask.holdsMask({ ...d, url: 'https://a.example/?api_key=••••' })).toBe(true)
+    expect(mask.holdsMask({ ...d, bodyKind: 'json', body: '{"token": "••••"}' })).toBe(true)
+    expect(mask.holdsMask({ ...d, params: [row('key', '••••', false)] })).toBe(false)
   })
 })

@@ -21,7 +21,7 @@ describe('the panel’s text', () => {
   it('says each refusal', () => {
     const codes = ['NOT_GRANTED', 'REFUSED', 'NOT_ANSWERED', 'BUSY', 'PRIVATE_ADDRESS', 'BLOCKED_ADDRESS', 'TIMEOUT', 'TLS', 'NETWORK', 'REDIRECT_LIMIT', 'TOO_MANY_REQUESTS', 'TOO_MANY_CALLS', 'CANCELLED', 'ENCODING', 'NO_GESTURE', 'BAD_REQUEST', 'STORAGE_FULL', 'SECRET_UNKNOWN', 'SECRET_NOT_BOUND']
     for (const code of codes) expect(Object.keys(text.STRINGS.en), code).toContain(`err.${code}`)
-    for (const reason of ['url', 'userinfo', 'scheme', 'missing', 'json', 'body-size', 'timeout']) expect(Object.keys(text.STRINGS.en), reason).toContain(`compose.${reason}`)
+    for (const reason of ['url', 'userinfo', 'scheme', 'missing', 'json', 'body-size', 'timeout', 'masked', 'placeholder']) expect(Object.keys(text.STRINGS.en), reason).toContain(`compose.${reason}`)
     for (const reason of ['not-json', 'not-a-collection', 'newer']) expect(Object.keys(text.STRINGS.en), reason).toContain(`import.${reason}`)
   })
 

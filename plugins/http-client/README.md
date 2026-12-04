@@ -14,16 +14,17 @@ snapshot of one request you can hand to an agent.
   shown as one.
 - Asks before a POST, PUT, PATCH or DELETE ("Send POST to https://api.example.com?"), unless you ticked "Don't ask
   again for this origin" for this panel's session.
-- Environments: named sets of `{{name}}` variables, filled in by the panel when you send. A name it does not know is
-  refused and named.
+- Environments: named sets of `{{name}}` variables (spaces inside the braces allowed), filled in by the panel when you
+  send. A name it does not know, or braces holding neither a variable nor a secret, is refused and named.
 - Secrets: `{{secret:name}}`, filled in by Astera, never by the panel (see How secrets work).
-- History: the last 50 requests of this project. Click one to open it again.
+- History: the last 50 requests of this project. Click one to open it again. A value that was masked when it was kept
+  comes back as `••••`: the panel says so and will not send it until you type it again.
 - Collections: named, ordered requests. Add the current request, open, rename, reorder, remove one, delete the
   collection; export it to a JSON file in the project and import one back.
 - **Save as snapshot** writes the last request and its answer, masked, as a Markdown file you name in the project.
   That is how an agent gets it: nothing is sent anywhere by itself.
 - Opens as a tab (the command "Open HTTP client") and in the sidebar. Both can be open on one project; each shows what
-  the other changed when you come back to it.
+  the other changed (history, collections, environments, secrets) when you come back to it.
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 
 ## What it does not do
@@ -67,10 +68,12 @@ address. Its page may not run inline script or load anything from outside itself
 
 ## How secrets work
 
-- Write `{{secret:name}}` in a header, a query parameter, the URL or the body. The panel sends the reference as written;
+- Write `{{secret:name}}` in a header, a query parameter or the body (Astera refuses one in the URL's path). The panel
+  sends the reference as written;
   Astera fills in the value, only for the addresses the secret is bound to, and the panel never sees it.
 - The first send to an address is what lets a secret be bound to it. A request naming a secret not yet set for its
-  address says so and offers to set it; Astera's own prompt takes the value, then you send again.
+  address says so and offers to set it; Astera's own prompt takes the value, then you send again. Setting a secret for
+  one more address keeps the addresses it was bound to.
 - An answer that echoes a secret back shows `[redacted]` in its place.
 - The panel lists its secrets with their addresses; **Delete** removes one, and a request naming it asks again.
 - A variable in an environment whose name looks like a secret's (`api_token`, `password` and the like) is refused, and
@@ -79,10 +82,13 @@ address. Its page may not run inline script or load anything from outside itself
 ## What is masked
 
 Before a request is kept in history or a collection, exported, or saved as a snapshot: `Authorization`, `Cookie`,
-`Set-Cookie`, `X-Api-Key`, and any header, query parameter or JSON body field whose name contains `token`, `secret`,
-`password`, `key` or `auth`, become `••••`. A `{{secret:…}}` reference stays as written, and so does a leading
-`Basic`, `Bearer`, `Digest` or `Token` word. A text body is kept as written: put a credential in a header or a secret,
-not in a text body. The panel's own view of the answer is not masked, apart from secrets Astera redacts.
+`Set-Cookie`, `X-Api-Key`, and any header, query parameter, form field (`name=value&…`) or `"name": value` field whose
+name contains `token`, `secret`, `password`, `key` or `auth`, become `••••`, in a body of any kind and an answer of any
+content type, as does such a value in the query of a redirect's `Location`. A `{{secret:…}}` reference stays as
+written, and so does a leading `Basic`, `Bearer`, `Digest` or `Token` word. Everything else in a body is kept as
+written, numbers included. Masking goes by name: a credential under another name (`sig`, a token in the URL's path)
+is not masked, so keep credentials as secrets. Environment values are kept as typed. The panel's own view of the
+answer is not masked, apart from secrets Astera redacts.
 
 ## Limits
 
@@ -92,7 +98,9 @@ not in a text body. The panel's own view of the answer is not masked, apart from
   request body, and says so; past that, only its method and URL.
 - A collection over 60,000 characters (as stored) cannot be kept in the panel: export it to a file instead.
 - A snapshot keeps up to 64 KiB of each body and says how many bytes it left out.
-- The panel's storage holds up to 5 MiB in all.
+- The panel's storage holds up to 5 MiB for every project together. When it is full, this project's oldest history
+  entries go, as many as a new one needs; when all of them together would not make room (other projects hold the
+  space), none go and the panel says the request was not kept.
 
 ## Data it keeps
 

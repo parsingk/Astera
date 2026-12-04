@@ -92,9 +92,10 @@ describe('storage, per project', () => {
     expect(back.ok).toBe(true)
     expect(back.collection.name).toBe('Mine')
     expect(back.collection.id).toBe('n1')
+    // The body comes back as written: re-serialising it would change a number such as 9007199254740993 (final review I2)
     expect(back.collection.requests.map((r: { name: string; draft: unknown }) => [r.name, r.draft])).toEqual([
       ['list', c.requests[0].draft],
-      ['add', { ...c.requests[1].draft, body: '{\n  "a": 1\n}' }]
+      ['add', c.requests[1].draft]
     ])
     expect(store.importCollection('{', () => 'x')).toEqual({ ok: false, reason: 'not-json' })
     expect(store.importCollection('{"format":"other"}', () => 'x')).toEqual({ ok: false, reason: 'not-a-collection' })

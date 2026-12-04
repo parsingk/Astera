@@ -5,7 +5,7 @@
 // hidden desktop. Text goes in with textContent.
 'use strict'
 ;(() => {
-  const { text, request, store, response, snapshot } = globalThis.httpClient
+  const { text, request, mask, store, response, snapshot } = globalThis.httpClient
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
@@ -111,20 +111,38 @@
     })
   }
 
-  /** What Astera refused, in the person's words. `ctx.origin` names the request's origin; `ctx.action` the button to
-   *  click again after a slow file dialog. */
-  function refusal(e, ctx = {}) {
+  /** The secret a SECRET_UNKNOWN or SECRET_NOT_BOUND is about: the first of the request's own references that is not
+   *  set (or not bound to this origin); Astera's sentence, whose wording may change, only when none fits. */
+  function secretOf(code, refs, origin, reason) {
+    const known = (name) => secrets.find((s) => s.name.toLowerCase() === name.toLowerCase())
+    for (const name of refs ?? []) {
+      const s = known(name)
+      if (code === 'SECRET_UNKNOWN' ? s === undefined : s !== undefined && !s.origins.includes(origin)) return name
+    }
+    return /secret ([A-Za-z0-9_.-]+)/.exec(reason)?.[1] ?? ''
+  }
+
+  /** What Astera refused, in the person's words, and the button that helps, if one does. `ctx.origin` names the
+   *  request's origin and `ctx.refs` its secret references; `ctx.action` the button to click again after a slow file
+   *  dialog. */
+  function alertOf(e, ctx = {}) {
     const code = text.codeOf(e)
     const message = e !== null && typeof e === 'object' && typeof e.message === 'string' ? e.message : String(e)
     const reason = message.replace(/^[A-Z][A-Z0-9_]+:\s*/, '')
     const origin = ctx.origin ?? ''
     if (code === 'SECRET_UNKNOWN' || code === 'SECRET_NOT_BOUND') {
-      const name = /secret ([A-Za-z0-9_.-]+)/.exec(reason)?.[1] ?? ''
+      const name = secretOf(code, ctx.refs, origin, reason)
       const action = name !== '' && origin !== '' ? { text: t('setSecret', { name, origin }), run: () => setSecret(name, origin) } : undefined
-      showAlert(t(`err.${code}`, { name, origin }), action)
-    } else if (code === 'NO_GESTURE' && ctx.action !== undefined) showAlert(t('clickAgain', { action: t(ctx.action) }))
-    else if (`err.${code}` in text.STRINGS.en) showAlert(t(`err.${code}`, { origin, reason }))
-    else showAlert(t('failed', { code, reason }))
+      return { message: t(`err.${code}`, { name, origin }), action }
+    }
+    if (code === 'NO_GESTURE' && ctx.action !== undefined) return { message: t('clickAgain', { action: t(ctx.action) }) }
+    if (`err.${code}` in text.STRINGS.en) return { message: t(`err.${code}`, { origin, reason }) }
+    return { message: t('failed', { code, reason }) }
+  }
+
+  function refusal(e, ctx = {}) {
+    const a = alertOf(e, ctx)
+    showAlert(a.message, a.action)
   }
 
   // ---- The request being composed
@@ -231,7 +249,7 @@
     const id = `r${++counter}`
     const c = request.compose(draft, varsOf(), id)
     if (!c.ok) {
-      showAlert(t(`compose.${c.reason}`, { names: (c.names ?? []).join(', ') }))
+      showAlert(t(`compose.${c.reason}`, { names: (c.names ?? []).join(', '), example: '{{base_url}}, {{secret:token}}' }))
       return
     }
     if (request.asksFirst(draft.method) && !trusted.has(c.origin)) {
@@ -252,7 +270,7 @@
       showResponse(res)
     } catch (e) {
       showStatus('')
-      refusal(e, { origin: c.origin })
+      refusal(e, { origin: c.origin, refs: request.secretRefs(c.req) })
     } finally {
       inflight = null
     }
@@ -267,8 +285,10 @@
   }
 
   async function setSecret(name, origin) {
+    // Astera replaces a secret's origins with the ones given: the ones it is bound to already stay
+    const bound = secrets.find((s) => s.name.toLowerCase() === name.toLowerCase())?.origins ?? []
     try {
-      const r = await bridge.secrets.request(name, t('secretLabel', { name, origin }).slice(0, 120), { origins: [origin] })
+      const r = await bridge.secrets.request(name, t('secretLabel', { name, origin }).slice(0, 120), { origins: [...new Set([...bound, origin])] })
       secrets = r.secrets
       renderSecrets()
       clearAlert()
@@ -282,20 +302,44 @@
 
   const isHistoryItem = (x) => x !== null && typeof x === 'object' && typeof x.id === 'string' && typeof x.method === 'string' && typeof x.url === 'string'
 
+  /** Writes a history entry. When the plugin's storage is full, this project's oldest entries go, as many as the new
+   *  one needs (the list shown with them); none go when all of them together would not make room, since other
+   *  projects then hold the space, and the refusal is thrown. */
+  async function writeEntry(id, value) {
+    try {
+      return await paced(() => bridge.storage.set(K.entry(id), value))
+    } catch (e) {
+      if (text.codeOf(e) !== 'STORAGE_FULL') throw e
+      const need = JSON.stringify(value).length
+      const list = await readNow(K.history, isHistoryItem)
+      const sizes = []
+      for (const h of list) sizes.push(JSON.stringify((await paced(() => bridge.storage.get(K.entry(h.id)))) ?? null).length)
+      if (sizes.reduce((a, b) => a + b, 0) < need) throw e
+      let n = list.length
+      for (let freed = 0; freed < need; ) freed += sizes[--n]
+      history = list.slice(0, n)
+      await paced(() => bridge.storage.set(K.history, history))
+      renderHistory()
+      for (const old of list.slice(n)) await paced(() => bridge.storage.delete(K.entry(old.id))).catch(() => undefined)
+      return await paced(() => bridge.storage.set(K.entry(id), value))
+    }
+  }
+
   async function keepHistory(d, res) {
     const id = newId()
     const e = store.historyEntry({ id, at: Date.now(), draft: d, response: res === null ? null : { status: res.status, ms: res.ms, size: response.viewOf(res).bytes, headers: res.headers } })
     try {
-      await bridge.storage.set(K.entry(id), e.value)
+      await writeEntry(id, e.value)
       // Read again first: the sidebar view and a tab of this panel both write the list
-      const next = store.historyAfterAdd(store.readList(await bridge.storage.get(K.history), isHistoryItem), e.item)
-      await bridge.storage.set(K.history, next.list)
-      for (const old of next.drop) await bridge.storage.delete(K.entry(old)).catch(() => undefined)
+      const next = store.historyAfterAdd(await readNow(K.history, isHistoryItem), e.item)
+      await paced(() => bridge.storage.set(K.history, next.list))
+      for (const old of next.drop) await paced(() => bridge.storage.delete(K.entry(old))).catch(() => undefined)
       history = next.list
       renderHistory()
       if (e.bodyDropped) showStatus(t('historyBodyDropped'))
     } catch (err) {
-      refusal(err)
+      // In the status line: the send's own answer or refusal (and its Set button) stays in front
+      showStatus(t('historyNotKept', { reason: alertOf(err).message }))
     }
   }
 
@@ -312,14 +356,19 @@
     )
   }
 
+  /** Puts a kept request in the editor, saying what of it was not kept. */
+  function openDraft(d, bodyDropped) {
+    draft = d
+    showDraft()
+    showStatus([bodyDropped ? t('bodyNotKept') : '', mask.holdsMask(d) ? t('compose.masked') : ''].filter((s) => s !== '').join(' '))
+  }
+
   async function openHistory(id) {
     try {
-      const v = await bridge.storage.get(K.entry(id))
+      const v = await paced(() => bridge.storage.get(K.entry(id)))
       const d = store.readDraft(v !== null && typeof v === 'object' ? v.draft : null)
       if (d === null) return
-      draft = d
-      showDraft()
-      showStatus(v.bodyDropped === true ? t('bodyNotKept') : '')
+      openDraft(d, v.bodyDropped === true)
     } catch (e) {
       refusal(e)
     }
@@ -354,26 +403,24 @@
     $('col-requests').replaceChildren(
       ...collection.requests.map((r, i) => {
         const open = el('button', { type: 'button', text: r.name, title: `${r.draft.method} ${r.draft.url}` })
-        open.addEventListener('click', () => {
-          draft = clone(r.draft)
-          showDraft()
-        })
+        open.addEventListener('click', () => openDraft(clone(r.draft), false))
         const up = el('button', { type: 'button', className: 'small', text: '↑', ariaLabel: t('moveUp'), title: t('moveUp'), disabled: i === 0 })
         const down = el('button', { type: 'button', className: 'small', text: '↓', ariaLabel: t('moveDown'), title: t('moveDown'), disabled: i === collection.requests.length - 1 })
         const del = el('button', { type: 'button', className: 'small', text: '×', ariaLabel: t('remove'), title: t('remove') })
-        up.addEventListener('click', () => void changeRequests((list) => store.movedRequest(list, r.id, -1)))
-        down.addEventListener('click', () => void changeRequests((list) => store.movedRequest(list, r.id, 1)))
-        del.addEventListener('click', () => void changeRequests((list) => list.filter((x) => x.id !== r.id)))
+        const id = collection.id
+        up.addEventListener('click', () => void changeRequests(id, (list) => store.movedRequest(list, r.id, -1)))
+        down.addEventListener('click', () => void changeRequests(id, (list) => store.movedRequest(list, r.id, 1)))
+        del.addEventListener('click', () => void changeRequests(id, (list) => list.filter((x) => x.id !== r.id)))
         return el('li', {}, [open, up, down, del])
       })
     )
   }
 
-  /** Keeps a collection; false (and says why) when it is too large for one storage write. */
-  async function keepCollection(c) {
+  /** Keeps a collection; false (and says why, with `tooLarge`'s sentence) when it is too large for one storage write. */
+  async function keepCollection(c, tooLarge = 'collectionTooLarge') {
     const v = store.collectionValue(c)
     if (!v.ok) {
-      showAlert(t('collectionTooLarge'))
+      showAlert(t(tooLarge))
       return false
     }
     try {
@@ -411,12 +458,12 @@
     }
   }
 
-  /** The open collection as stored now; null, and closed, when the other view deleted it meanwhile. */
-  async function openNow() {
+  /** A collection as stored now; null, and closed if it is the open one, when the other view deleted it meanwhile. */
+  async function readNowOrClose(id) {
     try {
-      const now = await readCollection(collection.id)
+      const now = await readCollection(id)
       if (now !== null) return now
-      collection = null
+      if (collection?.id === id) collection = null
       collections = await readCollections()
     } catch (e) {
       refusal(e)
@@ -425,13 +472,13 @@
     return null
   }
 
-  /** `change` takes the requests as stored now and answers the new list. */
-  async function changeRequests(change) {
-    if (collection === null) return
-    const now = await openNow()
+  /** `change` takes the collection's requests as stored now and answers the new list. The collection is named by id:
+   *  the person may open another while the ask bar waits. */
+  async function changeRequests(id, change) {
+    const now = await readNowOrClose(id)
     if (now === null) return
     const next = { ...now, requests: change(now.requests) }
-    if (await keepCollection(next)) collection = next
+    if ((await keepCollection(next)) && collection?.id === id) collection = next
     renderCollections()
   }
 
@@ -463,22 +510,24 @@
 
   async function addCurrent() {
     if (collection === null) return
-    const a = await ask(t('nameRequest', { collection: collection.name }), t('ok'), t('cancel'), { input: `${draft.method} ${draft.url}`.trim() })
+    const target = collection
+    const a = await ask(t('nameRequest', { collection: target.name }), t('ok'), t('cancel'), { input: `${draft.method} ${draft.url}`.trim() })
     const name = a.value.trim()
     if (a.answer !== true || name === '') return
-    await changeRequests((list) => [...list, { id: newId(), name, draft: clone(draft) }])
+    await changeRequests(target.id, (list) => [...list, { id: newId(), name, draft: clone(draft) }])
   }
 
   async function renameCollection() {
     if (collection === null) return
-    const a = await ask(t('renameCollection', { name: collection.name }), t('ok'), t('cancel'), { input: collection.name })
+    const target = collection
+    const a = await ask(t('renameCollection', { name: target.name }), t('ok'), t('cancel'), { input: target.name })
     const name = a.value.trim()
     if (a.answer !== true || name === '') return
-    const now = await openNow()
+    const now = await readNowOrClose(target.id)
     if (now === null) return
     const next = { ...now, name }
     if (!(await keepCollection(next))) return
-    collection = next
+    if (collection?.id === next.id) collection = next
     await keepIndex((list) => list.map((c) => (c.id === next.id ? { id: c.id, name } : c)))
     renderCollections()
   }
@@ -490,7 +539,7 @@
     if (a.answer !== true) return
     await paced(() => bridge.storage.delete(K.collection(gone.id))).catch(() => undefined)
     await keepIndex((list) => list.filter((c) => c.id !== gone.id))
-    collection = null
+    if (collection?.id === gone.id) collection = null
     renderCollections()
   }
 
@@ -498,11 +547,13 @@
 
   async function exportCollection() {
     if (collection === null) return
+    // A file named for another collection (kept after a slow dialog) is not this one's
+    if (exportHandle !== null && exportHandle.for !== collection.id) exportHandle = null
     try {
       if (exportHandle === null) {
         const chosen = await bridge.files.create({ suggestedName: `${fileName(collection.name)}.json`, extensions: ['json'] })
         if (chosen === null) return
-        exportHandle = chosen
+        exportHandle = { ...chosen, for: collection.id }
       }
       await bridge.files.save(exportHandle.handle, store.exportCollection(collection), { revision: null })
       clearAlert()
@@ -524,7 +575,7 @@
         showAlert(t(`import.${r.reason}`))
         return
       }
-      if (!(await keepCollection(r.collection))) return
+      if (!(await keepCollection(r.collection, 'importTooLarge'))) return
       await keepIndex((list) => [...list, { id: r.collection.id, name: r.collection.name }])
       collection = r.collection
       renderCollections()
@@ -567,9 +618,13 @@
 
   async function saveEnv() {
     if (editing === null) return
-    editing.name = $('env-name').value.trim() || t('newEnv')
-    editing.vars = editing.vars.filter((v) => v.name.trim() !== '').map((v) => ({ name: v.name.trim(), value: v.value }))
-    const check = store.checkEnvironment(editing)
+    // The rows being edited stay as they are until the save goes through: a refused save leaves each row its own
+    const saved = {
+      id: editing.id,
+      name: $('env-name').value.trim() || t('newEnv'),
+      vars: editing.vars.filter((v) => v.name.trim() !== '').map((v) => ({ name: v.name.trim(), value: v.value }))
+    }
+    const check = store.checkEnvironment(saved)
     if (!check.ok) {
       const names = check.names.join(', ')
       showAlert(check.reason === 'secret-name' ? t('envSecretName', { names, example: `{{secret:${check.names[0]}}}` }) : t('envBadName', { names }))
@@ -578,7 +633,7 @@
     try {
       // As stored now: the other view of this project may have saved an environment meanwhile
       const now = await readEnvs()
-      const list = now.some((e) => e.id === editing.id) ? now.map((e) => (e.id === editing.id ? editing : e)) : [...now, editing]
+      const list = now.some((e) => e.id === saved.id) ? now.map((e) => (e.id === saved.id ? saved : e)) : [...now, saved]
       const v = store.environmentsValue(list)
       if (!v.ok) {
         showAlert(t('envTooLarge'))
@@ -586,7 +641,7 @@
       }
       await paced(() => bridge.storage.set(K.environments, v.value))
       envs = clone(list)
-      envId = editing.id
+      envId = saved.id
       editing = null
       clearAlert()
       showStatus(t('envSaved'))
@@ -650,11 +705,13 @@
 
   async function saveSnapshot() {
     if (last === null) return
+    // A file named for an earlier answer (kept after a slow dialog) is not this one's
+    if (snapshotHandle !== null && snapshotHandle.for !== last) snapshotHandle = null
     try {
       if (snapshotHandle === null) {
         const chosen = await bridge.files.create({ suggestedName: snapshot.snapshotName(last.draft, Date.now()), extensions: ['md'] })
         if (chosen === null) return
-        snapshotHandle = chosen
+        snapshotHandle = { ...chosen, for: last }
       }
       await bridge.files.save(snapshotHandle.handle, snapshot.snapshotMarkdown({ draft: last.draft, response: last.res, at: Date.now() }), { revision: null })
       clearAlert()
@@ -679,12 +736,12 @@
       bodyNote()
     })
     $('url').addEventListener('input', () => (draft.url = $('url').value))
-    // A pasted URL's query becomes rows, so it can be read and switched off row by row
+    // A pasted URL's query becomes the rows, in place of the ones before, so it can be read and switched off row by row
     $('url').addEventListener('change', () => {
       if (!draft.url.includes('?')) return
       const split = request.splitUrl(draft.url)
       draft.url = split.base
-      draft.params.push(...split.params)
+      draft.params = split.params
       showDraft()
     })
     $('body-kind').addEventListener('change', () => {
@@ -740,6 +797,10 @@
       editing = { id: newId(), name: t('newEnv'), vars: [{ name: '', value: '' }] }
       renderEnvs()
     })
+    // Kept as typed, so adding or removing a row (which draws the editor again) does not put the old name back
+    $('env-name').addEventListener('input', () => {
+      if (editing !== null) editing.name = $('env-name').value
+    })
     $('env-add').addEventListener('click', () => {
       if (editing === null) return
       editing.vars.push({ name: '', value: '' })
@@ -763,35 +824,38 @@
     renderSecrets()
   }
 
-  /** The project's environments, history and collections: one storage read each. */
+  /** The project's environments, history and collections: one storage read each. A list whose read fails stays as it
+   *  was (empty at the start), so a Host hiccup on coming back does not empty the view. */
   async function loadProject() {
     const read = async (key, isItem) => {
       try {
         return await readNow(key, isItem)
       } catch {
-        return []
+        return null
       }
     }
-    envs = (await read(K.environments, isEnv)).map(envOf)
-    history = await read(K.history, isHistoryItem)
-    collections = (await read(K.collections, isNamed)).map((c) => ({ id: c.id, name: c.name }))
+    envs = (await read(K.environments, isEnv))?.map(envOf) ?? envs
+    history = (await read(K.history, isHistoryItem)) ?? history
+    collections = (await read(K.collections, isNamed))?.map((c) => ({ id: c.id, name: c.name })) ?? collections
   }
 
-  /** The project's lists read again when this view comes back, for what the other view of this project changed
-   *  meanwhile. Drawn again only when something did change, so the click that brought the person back still lands on
-   *  the button it was meant for; an environment being edited keeps what was typed. */
+  /** The project's lists and the panel's secrets read again when this view comes back, for what the other view
+   *  changed meanwhile. Drawn again only when something did change, so the click that brought the person back still
+   *  lands on the button it was meant for; an environment being edited keeps what was typed. */
   async function refresh() {
-    const before = JSON.stringify({ envs, history, collections, collection })
+    const before = JSON.stringify({ envs, history, collections, collection, secrets })
     await loadProject()
     if (collection !== null) {
       const id = collection.id
       collection = collections.some((c) => c.id === id) ? ((await readCollection(id).catch(() => null)) ?? collection) : null
     }
-    if (JSON.stringify({ envs, history, collections, collection }) === before) return
+    secrets = (await bridge.secrets.list().catch(() => null))?.secrets ?? secrets
+    if (JSON.stringify({ envs, history, collections, collection, secrets }) === before) return
     if (!envs.some((e) => e.id === envId)) envId = ''
     if (editing === null) renderEnvs()
     renderHistory()
     renderCollections()
+    renderSecrets()
   }
 
   /** Works in English at once; the app's language and the project arrive with context(), and the project's data then. */

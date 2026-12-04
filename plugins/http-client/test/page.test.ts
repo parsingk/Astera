@@ -57,6 +57,21 @@ describe('the HTTP client’s page', () => {
     expect(read('panel.js')).toMatch(/secrets\.request\(name, t\('secretLabel', \{ name, origin \}\)/)
   })
 
+  // Final review I4: Astera replaces a secret's origins with the ones given, so "Set" for a new origin unbound the old
+  it('sets a secret for one more origin keeping the ones it is bound to', () => {
+    expect(read('panel.js')).toMatch(/origins: \[\.\.\.new Set\(\[\.\.\.bound, origin\]\)\]/)
+  })
+
+  // Final review I3: a history that could not be kept (STORAGE_FULL) replaced the send's SECRET_UNKNOWN alert and its button
+  it('says a history entry it could not keep in the status line, not over the send’s alert', () => {
+    expect(read('panel.js')).toMatch(/showStatus\(t\('historyNotKept', \{ reason: alertOf\(err\)\.message \}\)\)/)
+  })
+
+  // The recheck after the final review showed a typed environment name put back to "New environment" by Add variable
+  it('keeps an environment name as typed while rows are added or removed', () => {
+    expect(read('panel.js')).toMatch(/\$\('env-name'\)\.addEventListener\('input', \(\) => \{\s*if \(editing !== null\) editing\.name = \$\('env-name'\)\.value/)
+  })
+
   // The real run showed a long request name pushing its row's buttons under the request column in a 730 px tab
   it('lets the side column’s lists shrink to the column', () => {
     expect(read('panel.css')).toMatch(/\.list \{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
