@@ -2251,7 +2251,8 @@ export interface PluginsApi {
   /** `data: 'restore'`: going back, the data backed up from that version is put back (PE-D part 2b). */
   install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
   setEnabled(id: string, enabled: boolean): Promise<PluginsCallAnswer>
-  remove(id: string): Promise<PluginsCallAnswer>
+  /** `deleteData`: its settings, panel data and backups go too; otherwise they are kept (PE-D part 3). */
+  remove(id: string, o?: { deleteData?: boolean }): Promise<PluginsCallAnswer>
   logs(id: string, lines: number): Promise<PluginsCallAnswer>
   /** The Plugin Inspector (Phase 2 remaining): one plugin with its call counts, its checks, its recent records. */
   get(id: string): Promise<PluginsCallAnswer>

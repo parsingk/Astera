@@ -1159,6 +1159,24 @@ Installing another version of an installed plugin, newer or older, from any sour
 - Plugins do not depend on each other: an update, or going back, changes one plugin (and the npm packages inside its own
   folder) and never changes another plugin.
 
+## Removing a plugin
+
+Removing a plugin (`astera plugins remove --id <id>`, or Remove in Settings, Plugins) stops it and deletes its copy.
+Its setting values, its panel storage and its backups are kept, so installing it again from the same place (the same
+folder, npm, a package file, or the same catalog and publisher) picks them up. What it was given is taken back: its
+secrets are deleted (setting secrets, the secrets it kept, the ones its panels were given), with which addresses each
+panel secret could go to, its network address grants and its place in the event log; its log goes too. A token you gave
+it may still work at its service: revoke it there. The removal says what was kept and which secrets were deleted.
+
+- `--delete-data` (or "Also delete its settings and data" in the dialog, off by default) deletes everything, backups
+  included; nothing comes back on the next install.
+- Installing the same id from another place deletes what was kept first, and its approval says so: another package
+  under the same name never finds a removed plugin's data.
+- `astera plugins list` and Settings, Plugins list the kept data of removed plugins; `astera plugins remove --id <id>`
+  for an id that is not installed, or Delete in Settings, deletes it.
+- A plugin `astera plugins dev` installed keeps its settings and secrets for the next dev of the same folder when dev
+  ends; an ordinary install from that folder takes the settings but not those secrets.
+
 ## Safe Mode
 
 `astera plugins safe-mode --on` stops every plugin, and none starts or draws anything in the app (no panel, sidebar

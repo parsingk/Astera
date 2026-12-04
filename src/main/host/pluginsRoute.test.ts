@@ -90,6 +90,17 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     expect(sent[4].args).toEqual({ on: true })
   })
 
+  // PE-D part 3: a removal that deletes the data too says so
+  it('remove sends deleteData', async () => {
+    const { route, sent } = host()
+    await route.remove('a', { deleteData: true })
+    await route.remove('b')
+    expect(sent.map((m) => [m.cmd, m.args])).toEqual([
+      ['plugins-remove', { id: 'a', deleteData: true }],
+      ['plugins-remove', { id: 'b' }]
+    ])
+  })
+
   // PE-D part 2b: auto-update on or off is a change, on the change deadline
   it('sends auto-update on the change deadline', async () => {
     const { route, sent } = host()

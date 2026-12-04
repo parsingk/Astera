@@ -423,7 +423,7 @@ describe('get, enable, disable, remove', () => {
     await fs.mkdir(path.dirname(log), { recursive: true })
     await fs.writeFile(log, 'x\n')
     await fs.writeFile(`${log}.1`, 'y\n')
-    expect(await manager.remove('@acme/astera-jira')).toEqual({ status: 200, body: { id: '@acme/astera-jira', version: '1.0.0', removed: true } })
+    expect(await manager.remove('@acme/astera-jira')).toEqual({ status: 200, body: { id: '@acme/astera-jira', version: '1.0.0', removed: true, deletedSecrets: [] } })
     expect(await fs.readdir(path.dirname(log))).toEqual([])
     expect(await listed()).toEqual([])
     expect(await fs.readdir(pluginsRoot(profile))).toEqual(['installed', 'logs', 'plugins.json'])
@@ -1070,12 +1070,16 @@ describe('settings', () => {
     expect((await m.doctor(ID)).body).toMatchObject({ checks: expect.arrayContaining([{ name: 'settings', ok: true, detail: '3 settings, every required one set' }]) })
   })
 
-  it('forgets the settings and the secrets of a plugin it removes', async () => {
+  // PE-D part 3: a removal keeps the settings and deletes the secrets; deleteData deletes both
+  it('keeps the settings and forgets the secrets of a plugin it removes, and forgets both when asked', async () => {
     const { m } = await install()
     await m.configure(ID, { baseUrl: 'https://a.example.com', token: 't' }, undefined)
     await m.remove(ID)
-    expect(existsSync(path.join(pluginsRoot(profile), 'settings', '@acme+astera-jira.json'))).toBe(false)
+    expect(existsSync(path.join(pluginsRoot(profile), 'settings', '@acme+astera-jira.json'))).toBe(true)
     expect(existsSync(path.join(pluginsRoot(profile), 'secrets', '@acme+astera-jira'))).toBe(false)
+    await m.install({ path: await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } }), grant: [] })
+    await m.remove(ID, { deleteData: true })
+    expect(existsSync(path.join(pluginsRoot(profile), 'settings', '@acme+astera-jira.json'))).toBe(false)
   })
 
   it('answers a plugin with no settings', async () => {
@@ -1148,7 +1152,7 @@ describe('settings', () => {
       await m.install({ path: await plugin(FOLDER), grant: [] })
       // A folder where the settings file goes: a removal cannot delete it as a file.
       await fs.mkdir(path.join(settingsFile(), 'inside'), { recursive: true })
-      const r = await m.remove(ID)
+      const r = await m.remove(ID, { deleteData: true })
       expect(r).toMatchObject({ status: 200, body: { removed: true, warning: expect.stringContaining('could not be deleted') } })
       expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but its settings or secrets could not be deleted`))).toBe(true)
     })
@@ -1225,12 +1229,13 @@ describe('settings', () => {
       expect(existsSync(keptNote())).toBe(false)
     })
 
-    it('an install that is not dev deletes kept data first, so it starts with none', async () => {
+    // PE-D part 3 (design, builder check question 2): an ordinary install from the folder dev used takes the settings over
+    // and never the dev's secrets, which were kept for the next dev only (the person's decision 1)
+    it('an install that is not dev from the same folder takes the settings but not the secrets dev kept', async () => {
       const m = manager()
       const src = await keptByDev(m)
       expect((await m.install({ path: src, grant: [] })).status).toBe(200)
-      expect((await m.settings(ID)).body).toMatchObject({ values: { pageSize: 50 }, secrets: { token: 'unset' } })
-      expect((await m.settings(ID)).body).not.toMatchObject({ values: { baseUrl: expect.anything() } })
+      expect((await m.settings(ID)).body).toMatchObject({ values: { baseUrl: expect.anything() }, secrets: { token: 'unset' } })
       expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBeUndefined()
       expect(existsSync(keptNote())).toBe(false)
     })
@@ -1981,8 +1986,11 @@ describe('network grants', () => {
     await pluginStorage(profile, folder).set('a', 1)
     await manager.remove(ID)
     expect(existsSync(panelBindingsFile(profile, folder))).toBe(false)
-    expect(existsSync(storageFile(profile, folder))).toBe(false)
+    // PE-D part 3: the panel storage is kept; deleteData takes it too
+    expect(existsSync(storageFile(profile, folder))).toBe(true)
     expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+    expect((await manager.remove(ID)).body).toEqual({ id: ID, removed: false, keptDataDeleted: true })
+    expect(existsSync(storageFile(profile, folder))).toBe(false)
   })
 })
 
@@ -2773,5 +2781,74 @@ describe('an update’s inspect', () => {
     const next = await plugin('next', { version: '1.1.0', permissions: ['jobs.read', 'jobs.create', 'tasks.read'] })
     const r = body(await manager.inspect({ path: next }))
     expect((r.installed as Record<string, unknown>).change).toMatchObject({ newPermissions: ['tasks.read'], removedPermissions: [], carried: ['jobs.read'] })
+  })
+})
+
+// PE-D part 3 (spec §5.3): a removal keeps the settings and panel data, deletes the secrets, and only an install from the
+// same place takes the kept data over
+describe('removing a plugin keeps its data', () => {
+  const ID = '@acme/astera-jira'
+  const FOLDER_NAME = '@acme+astera-jira'
+  const SCHEMA = { type: 'object', properties: { baseUrl: { type: 'string' }, token: { type: 'string', secret: true } } }
+  const settingsAt = (): string => path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.json`)
+  const secretsAt = (): string => path.join(pluginsRoot(profile), 'secrets', FOLDER_NAME)
+
+  it('keeps settings, deletes secrets, and the same folder takes them back', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    expect((await manager.install({ path: src, grant: [] })).status).toBe(200)
+    await manager.configure(ID, { baseUrl: 'https://a.example', token: 'tok' }, undefined)
+    const r = await manager.remove(ID)
+    expect(r.status).toBe(200)
+    expect(body(r)).toMatchObject({ id: ID, removed: true, kept: { settings: 1, backups: 0, dir: pluginsRoot(profile) }, deletedSecrets: ['token'] })
+    expect(existsSync(settingsAt())).toBe(true)
+    expect(existsSync(secretsAt())).toBe(false)
+    expect(body(await manager.list()).kept).toEqual([expect.objectContaining({ id: ID, from: { kind: 'folder', path: src }, settings: 1 })])
+    expect(((body(await manager.inspect({ path: src })) as Record<string, unknown>).kept as Record<string, unknown>).used).toBe(true)
+    expect((await manager.install({ path: src, grant: [] })).status).toBe(200)
+    expect(body(await manager.settings(ID)).values).toMatchObject({ baseUrl: 'https://a.example' })
+    expect(body(await manager.list()).kept).toEqual([])
+  })
+
+  it('another folder deletes what was kept, and says so before', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    const other = await plugin('other place', { astera: { settingsSchema: SCHEMA } })
+    expect(((body(await manager.inspect({ path: other })) as Record<string, unknown>).kept as Record<string, unknown>).used).toBe(false)
+    expect((await manager.install({ path: other, grant: [] })).status).toBe(200)
+    expect(body(await manager.settings(ID)).values).toEqual({})
+  })
+
+  it('deleteData deletes everything, and a removed id with kept data is deleted later by its id', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    expect(body(await manager.remove(ID, { deleteData: true }))).toEqual({ id: ID, version: '1.0.0', removed: true, deletedSecrets: [] })
+    expect(existsSync(settingsAt())).toBe(false)
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    expect(body(await manager.remove(ID))).toEqual({ id: ID, removed: false, keptDataDeleted: true })
+    expect(existsSync(settingsAt())).toBe(false)
+  })
+
+  it('a removal whose secrets cannot be deleted says so', async () => {
+    const lines: string[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      log: (l) => lines.push(l),
+      remove: async (p) => {
+        if (p.includes(`${path.sep}secrets${path.sep}`)) throw new Error('EBUSY: resource busy or locked')
+        await fs.rm(p, { recursive: true, force: true })
+      }
+    })
+    await m.install({ path: await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } }), grant: [] })
+    await m.configure(ID, { baseUrl: 'https://a.example', token: 'tok' }, undefined)
+    const r = await m.remove(ID)
+    expect(r.status).toBe(200)
+    expect(body(r).warning).toContain(secretsAt())
+    expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but its settings or secrets could not be deleted`))).toBe(true)
   })
 })

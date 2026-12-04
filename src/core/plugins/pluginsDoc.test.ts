@@ -636,6 +636,12 @@ describe('docs/plugins.md', () => {
     expect(cli).toContain('plugins auto-update')
   })
 
+  // PE-D part 3
+  it('says what a removal keeps', () => {
+    const removing = prose(section(guide, '## Removing a plugin'))
+    for (const s of ['secrets', '--delete-data', 'revoke it there', 'same place']) expect(removing).toContain(s)
+  })
+
   it('says how going back works', () => {
     const updates = prose(section(guide, '## Updates and going back'))
     for (const s of ['--restore-data', '--keep-data', 'secrets stay', 'trust level']) expect(updates).toContain(s)

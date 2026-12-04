@@ -133,11 +133,18 @@ describe('backups', () => {
     expect((await listBackups(profile, FOLDER_NAME)).map((b) => b.from)).toEqual(['1.3.0', '1.2.0', '1.1.0'])
   })
 
-  it('removing the plugin deletes its backups; a dev removal keeps them', async () => {
+  // PE-D part 3: a removal keeps the backups with the rest of the data it keeps; deleteData deletes them
+  it('removing the plugin keeps its backups unless asked to delete its data; a dev removal keeps them', async () => {
     const { m } = setup()
     await installAt(m, '1.0.0')
     await installAt(m, '1.1.0')
     expect((await m.remove(ID)).status).toBe(200)
+    expect(await listBackups(profile, FOLDER_NAME)).toHaveLength(1)
+    expect((await m.remove(ID)).status).toBe(200)
+    expect(existsSync(backupsDir(profile, FOLDER_NAME))).toBe(false)
+    await installAt(m, '1.0.0')
+    await installAt(m, '1.1.0')
+    expect((await m.remove(ID, { deleteData: true })).status).toBe(200)
     expect(existsSync(backupsDir(profile, FOLDER_NAME))).toBe(false)
     await installAt(m, '1.0.0')
     await installAt(m, '1.1.0')

@@ -54,7 +54,7 @@ export function createPluginsRoute(d: { call: Call }): PluginsHostApi {
     inspect: (source) => send('plugins-inspect', { ...source }, 'npm' in source),
     install: (a) => send('plugins-install', { ...a }, true),
     setEnabled: (id, enabled) => send(enabled ? 'plugins-enable' : 'plugins-disable', { id }, true),
-    remove: (id) => send('plugins-remove', { id }, true),
+    remove: (id, o) => send('plugins-remove', { id, ...(o?.deleteData === true ? { deleteData: true } : {}) }, true),
     logs: (id, lines) => send('plugins-logs', { id, lines }),
     get: (id) => send('plugins-get', { id }),
     doctor: (id) => send('plugins-doctor', { id }),

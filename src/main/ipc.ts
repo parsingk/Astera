@@ -5363,10 +5363,12 @@ export function registerIpc(
     if (enabled !== true) panelGuests.forget(id)
     return afterChange(panelGuests.hold(id, plugins.setEnabled(id as string, enabled === true)))
   })
-  ipcMain.handle('plugins.remove', async (_e, id: unknown) => {
-    if (typeof id !== 'string') return plugins.remove(id as string)
+  ipcMain.handle('plugins.remove', async (_e, id: unknown, o: unknown) => {
+    // PE-D part 3: deleteData asks for its settings and data to go too
+    const deleteData = typeof o === 'object' && o !== null && (o as { deleteData?: unknown }).deleteData === true ? { deleteData: true } : undefined
+    if (typeof id !== 'string') return plugins.remove(id as string, deleteData)
     panelGuests.forget(id)
-    const answer = await afterChange(panelGuests.hold(id, plugins.remove(id)))
+    const answer = await afterChange(panelGuests.hold(id, plugins.remove(id, deleteData)))
     // Removed: its panel storage goes too, so the plugin installed again starts with nothing (Phase 2 gate)
     if (answer.ok) panelGuests.forget(id, { wipe: true })
     return answer

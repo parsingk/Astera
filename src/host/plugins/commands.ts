@@ -108,7 +108,11 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
       // PE-B part 3: what a dev removal kept, and kept data deleted for an id no longer installed
       if (body.keptDataDeleted === true) return { ...at, event: 'removed', detail: 'deleted the settings and secrets a dev removal had kept' }
       if (body.keptData === true) return { ...at, event: 'removed', detail: 'by astera plugins dev; its settings and secrets kept for the next dev' }
-      return { ...at, event: 'removed', ...(str(body.warning) !== undefined ? { detail: str(body.warning) } : {}) }
+      // PE-D part 3: what it kept, and how many secrets went; names only, never a value
+      if (str(body.warning) !== undefined) return { ...at, event: 'removed', detail: str(body.warning) }
+      if (body.kept !== undefined) return { ...at, event: 'removed', detail: `kept its settings and panel data; deleted ${list(body.deletedSecrets).length} secrets` }
+      if (args.deleteData === true) return { ...at, event: 'removed', detail: 'deleted its settings and data' }
+      return { ...at, event: 'removed' }
     case 'plugins-configure': {
       const set = args.set !== null && typeof args.set === 'object' ? Object.keys(args.set) : []
       const unset = list(args.unset)
@@ -295,7 +299,11 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
       answer = await manager.setEnabled(args.id, false)
       break
     case 'plugins-remove':
-      answer = await manager.remove(args.id, args.keepData !== undefined ? { keepData: args.keepData } : {})
+      answer = await manager.remove(args.id, {
+        ...(args.keepData !== undefined ? { keepData: args.keepData } : {}),
+        // PE-D part 3: its settings and data go too only when asked
+        ...(args.deleteData !== undefined ? { deleteData: args.deleteData } : {})
+      })
       break
     case 'plugins-dev-hold':
       return manager.holdDev(args.id, a.socket)

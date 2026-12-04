@@ -243,6 +243,19 @@ describe('pluginsCommand records changes in the audit log', () => {
     expect(keys).toEqual(['/p/evil change-refused plugins-install', '/p/evil change-refused plugins-install'])
   })
 
+  // PE-D part 3: what a removal kept, and deleteData passed through
+  it('plugins-remove passes deleteData, and the audit line says what was kept', async () => {
+    const audit = recorder()
+    const manager = fake()
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, kept: { settings: 2, storageBytes: 9, backups: 1, dir: '/x' }, deletedSecrets: ['a', 'b'] }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p', deleteData: true }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(manager.remove).toHaveBeenCalledWith('p', { deleteData: true })
+    expect(audit.recs).toEqual([{ plugin: 'p', event: 'removed', by: 'cli', version: '2.0.0', detail: 'kept its settings and panel data; deleted 2 secrets' }])
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, deletedSecrets: [] }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p', deleteData: true }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.at(-1)).toEqual({ plugin: 'p', event: 'removed', by: 'cli', version: '2.0.0', detail: 'deleted its settings and data' })
+  })
+
   it('records a removal, with what could not be deleted', async () => {
     const audit = recorder()
     const manager = fake()
