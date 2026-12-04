@@ -101,3 +101,77 @@ describe('the app’s own workflows (spec §4.4)', () => {
     expect(runs(workflow('.github/workflows/release.yml'))).toContain('node scripts/check-trust-root.mjs')
   })
 })
+
+/** Whether GitHub fires a push filter of tag patterns on `tag`: `*` is any run without `/`, `**` any run, `+` one or
+ *  more of the character or class before it, `?` zero or one of it, and a pattern starting with `!` takes back what
+ *  the patterns before it matched. */
+function fires(patterns: string[], tag: string): boolean {
+  const regex = (glob: string): RegExp => {
+    let out = ''
+    for (let i = 0; i < glob.length; i++) {
+      const c = glob[i]
+      if (c === '*') {
+        if (glob[i + 1] === '*') {
+          out += '.*'
+          i++
+        } else out += '[^/]*'
+      } else if (c === '[') {
+        const end = glob.indexOf(']', i)
+        out += glob.slice(i, end + 1)
+        i = end
+      } else if (c === '+' || c === '?') out += c
+      else out += c.replace(/[.^$|(){}\\]/g, '\\$&')
+    }
+    return new RegExp(`^${out}$`)
+  }
+  let fired = false
+  for (const p of patterns) {
+    if (p.startsWith('!')) {
+      if (regex(p.slice(1)).test(tag)) fired = false
+    } else if (regex(p).test(tag)) fired = true
+  }
+  return fired
+}
+const tagsOf = (f: string): string[] => ((workflow(f).on as { push: { tags: string[] } }).push.tags)
+
+describe('the official plugin release (PE-F batch A)', () => {
+  it('releases an official plugin only from a plugin tag, never as latest, from tested source on develop', () => {
+    const w = workflow('.github/workflows/plugin-release.yml')
+    const on = w.on as { push: { tags: string[] }; workflow_dispatch?: { inputs?: Record<string, unknown> } }
+    expect(on.push.tags).toEqual(['plugin-*-v[0-9]+.[0-9]+.[0-9]+', '!plugin-sdk-v*'])
+    expect(Object.keys(on.workflow_dispatch?.inputs ?? {})).toEqual(['plugin'])
+    expect(w.permissions).toEqual({ contents: 'read' })
+    expect(Object.keys(w.jobs)).toEqual(['release'])
+    expect(w.jobs.release.permissions).toEqual({ contents: 'write' })
+    const r = runs(w)
+    expect(r).toMatch(/plugin-release-target\.mjs --tag "\$GITHUB_REF_NAME"/)
+    expect(r).toMatch(/plugin-release-target\.mjs --plugin/)
+    expect(r).toMatch(/merge-base --is-ancestor "\$GITHUB_SHA" origin\/develop/)
+    expect(r).toMatch(/npx vitest run "plugins\/\$\{?\w+/)
+    expect(r).toMatch(/plugins validate/)
+    expect(r).toMatch(/plugins pack/)
+    expect(r).toMatch(/sha256sum/)
+    expect(r).toMatch(/gh release create[^\n]*--verify-tag[^\n]*--latest=false/)
+    expect(r).toMatch(/releases\/latest/)
+    expect(r).toContain(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+    // The release and the check after it run only for a tag; a run by hand uploads the tarball and releases nothing
+    const release = steps(w).filter((s) => /gh release create|releases\/latest/.test(s.run ?? ''))
+    expect(release.map((s) => (s as { if?: string }).if)).toEqual(["github.event_name == 'push'", "github.event_name == 'push'"])
+    expect(steps(w).some((s) => s.uses?.startsWith('actions/upload-artifact@') && (s as { if?: string }).if === "github.event_name == 'workflow_dispatch'")).toBe(true)
+  })
+
+  it('the app’s release and the package publish never fire on a plugin tag, and a plugin release never fires on theirs', () => {
+    const plugin = tagsOf('.github/workflows/plugin-release.yml')
+    const app = tagsOf('.github/workflows/release.yml')
+    const packages = tagsOf('.github/workflows/publish-packages.yml')
+    for (const tag of ['plugin-sonarqube-check-v0.1.0', 'plugin-mermaid-editor-v0.1.0', 'plugin-http-client-v1.20.3']) {
+      expect(fires(plugin, tag), tag).toBe(true)
+      expect(fires(app, tag), tag).toBe(false)
+      expect(fires(packages, tag), tag).toBe(false)
+    }
+    for (const tag of ['plugin-sdk-v0.3.2', 'client-v0.1.1', 'v1.5.7', 'plugin-sonarqube-check-v0.1']) expect(fires(plugin, tag), tag).toBe(false)
+    // The matcher reads the patterns as GitHub does
+    expect(fires(app, 'v1.5.7')).toBe(true)
+    expect(fires(packages, 'plugin-sdk-v0.3.2')).toBe(true)
+  })
+})

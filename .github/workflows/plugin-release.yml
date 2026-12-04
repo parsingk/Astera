@@ -1,0 +1,127 @@
+name: Release an official plugin
+
+# Releases one of Astera's own plugins (plugins/<folder>) as a GitHub release of this repository, with the packed
+# tarball as its asset (docs/releasing.md, "Releasing an official plugin"). The tag names the folder and the version,
+# which must be the one its package.json holds:
+#
+#   plugin-sonarqube-check-v0.1.0   plugins/sonarqube-check at 0.1.0
+#
+# plugin-sdk-vX.Y.Z is the SDK's npm publish (publish-packages.yml), so it is left out here. The tagged commit must be
+# on develop, and the tarball is built from it after the plugin's own tests pass. The release is never marked latest:
+# installed apps read this repository's latest release for their updates (electron-updater, policy.json), and a plugin
+# release there would break every app's update check, so the run fails loudly if the latest release is not an app tag
+# afterwards. Run by hand (Actions, Run workflow, from the default branch), it builds, tests and packs the plugin it is
+# given at the version it holds and uploads the tarball as an artifact: nothing is released.
+on:
+  push:
+    tags: ['plugin-*-v[0-9]+.[0-9]+.[0-9]+', '!plugin-sdk-v*']
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: The plugin folder under plugins/ to build, test and pack (nothing is released)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the release and upload its asset
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # A tag on a commit no one merged would release code that was never reviewed or tested in CI.
+      - name: The tagged commit is on develop
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          git fetch --no-tags origin develop
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/develop; then
+            echo "::error::$GITHUB_REF_NAME names a commit that is not on develop: tag a commit develop holds"
+            exit 1
+          fi
+
+      # Before anything is installed: a tag that names no plugin, another version than its package.json's, or a version
+      # with no CHANGELOG section stops here.
+      - name: Which plugin, at which version
+        id: target
+        shell: bash
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            node scripts/plugin-release-target.mjs --plugin "$PLUGIN" --notes-out "$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/plugin-release-target.mjs --tag "$GITHUB_REF_NAME" --notes-out "$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The app's build gives the CLI that validates and packs, the same one CI uses ("Official plugins").
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: The plugin's own install and build
+        shell: bash
+        env:
+          DIR: ${{ steps.target.outputs.dir }}
+        run: (cd "plugins/$DIR" && npm ci --ignore-scripts && npm run --if-present build)
+
+      - name: The plugin's tests
+        shell: bash
+        env:
+          DIR: ${{ steps.target.outputs.dir }}
+        run: npx vitest run "plugins/$DIR"
+
+      - name: Validate and pack
+        shell: bash
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          DIR: ${{ steps.target.outputs.dir }}
+          ASSET: ${{ steps.target.outputs.asset }}
+        run: |
+          electron="$(node -p "require('electron')")"
+          "$electron" out/main/cli.js plugins validate --path "plugins/$DIR"
+          "$electron" out/main/cli.js plugins pack --path "plugins/$DIR" --out "$RUNNER_TEMP/$ASSET"
+          sum="$(cd "$RUNNER_TEMP" && sha256sum "$ASSET")"
+          echo "$sum"
+          printf '\nsha256:\n\n```\n%s\n```\n' "$sum" >> "$RUNNER_TEMP/notes.md"
+
+      - name: Upload the tarball (run by hand)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.target.outputs.asset }}
+          path: |
+            ${{ runner.temp }}/${{ steps.target.outputs.asset }}
+            ${{ runner.temp }}/notes.md
+
+      - name: Release, not as latest
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.target.outputs.name }}
+          VERSION: ${{ steps.target.outputs.version }}
+          ASSET: ${{ steps.target.outputs.asset }}
+        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/$ASSET" --verify-tag --latest=false --title "$NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: The app's release is still the latest
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if ! [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The latest release is $latest, not an app release: installed apps would read it for their updates. Mark the newest vX.Y.Z release latest again now (gh release edit vX.Y.Z --latest)."
+            exit 1
+          fi

@@ -175,6 +175,43 @@ Commit the same value to `policy.json` in the repo afterwards, or the next relea
   gh release delete v1.0.1
   ```
 
+## Releasing an official plugin
+
+Astera's own plugins (under `plugins/`, see [plugins/README.md](../plugins/README.md)) are released one version at a
+time as GitHub releases of this repository, each with the plugin's packed tarball as its asset, by pushing a tag:
+`plugin-<folder>-vX.Y.Z`. [plugin-release.yml](../.github/workflows/plugin-release.yml) checks that the tagged commit
+is on develop and that the version is the one the plugin's `package.json` holds, runs the plugin's own tests, validates
+and packs it with the CLI of the same build, and creates the release with the tarball and its sha256. The tag
+`plugin-sdk-vX.Y.Z` is the SDK's npm publish (below), never a plugin release.
+
+A plugin release is **never marked latest**. Installed apps read this repository's latest release for their updates
+(electron-updater's feeds and `policy.json`), so a plugin release marked latest would break every app's update check.
+The workflow creates it with `--latest=false` and then fails loudly if the latest release is not a `vX.Y.Z` tag; if
+that ever happens, mark the newest app release latest again at once: `gh release edit vX.Y.Z --latest`.
+
+1. Bump `version` in `plugins/<folder>/package.json` (and its `package-lock.json`), and put the new version's entry at
+   the top of `plugins/<folder>/CHANGELOG.md`, under a heading that is the version alone (`## X.Y.Z`): the section
+   becomes the release notes, and a version without one stops the run.
+2. Merge to develop, then tag that commit and push the tag:
+   ```bash
+   git tag plugin-sonarqube-check-v0.1.0
+   git push origin plugin-sonarqube-check-v0.1.0
+   ```
+3. Check the `Release an official plugin` run under **Actions**, and the release: its asset and the sha256 in its notes.
+4. List the version in the official catalog with a pull request on `parsingk/astera-plugins`, from the tagged commit:
+   ```bash
+   astera plugins publish --path plugins/sonarqube-check --publisher astera \
+     --artifact-url https://github.com/parsingk/Astera/releases/download/plugin-sonarqube-check-v0.1.0/sonarqube-check-0.1.0.tgz \
+     --registry <clone of astera-plugins>
+   ```
+   It packs the folder again (pack is deterministic) and writes the patch and the pull request's text; check that the
+   sha256 in its entry is the one in the release notes before opening the pull request. A different one means the
+   bytes differ, and the catalog would refuse the release's tarball on install: find out why before going on.
+
+Run the workflow by hand (**Actions**, **Release an official plugin**, **Run workflow**) to try every step for one
+plugin at the version it holds: it uploads the tarball and the notes as an artifact and releases nothing. GitHub offers
+that for a workflow on the default branch, main, only, so it becomes available once the workflow reaches main.
+
 ## Publishing the SDK packages
 
 `@astera-app/client` and `@astera-app/plugin-sdk` (under `packages/`) are published to npm apart from the app, each
