@@ -3,8 +3,52 @@
   <head>
     <meta charset="utf-8" />
     <title>Mermaid</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="vendor/mermaid.min.js" defer></script>
+    <script src="lib/text.js" defer></script>
+    <script src="lib/doc.js" defer></script>
+    <script src="lib/preview.js" defer></script>
+    <script src="lib/svg.js" defer></script>
+    <script src="lib/session.js" defer></script>
+    <script src="lib/draft.js" defer></script>
+    <script src="panel.js" defer></script>
   </head>
   <body>
-    <main></main>
+    <header class="bar">
+      <button id="open" type="button" data-text="open" data-title="openTitle"></button>
+      <label id="block-label" for="block" data-text="block" hidden></label>
+      <select id="block" hidden></select>
+      <button id="save" type="button" data-text="save" disabled></button>
+      <button id="undo" type="button" data-text="undoSave" hidden></button>
+      <button id="export" type="button" data-text="export" disabled></button>
+      <span class="spacer"></span>
+      <button id="zoom-out" type="button" class="icon" data-title="zoomOut">&#x2212;</button>
+      <span id="zoom-level" class="zoom">100%</span>
+      <button id="zoom-in" type="button" class="icon" data-title="zoomIn">+</button>
+      <button id="fit" type="button" data-text="fit"></button>
+    </header>
+    <p id="file" class="file" hidden><span id="file-name"></span><span id="revision" class="revision"></span></p>
+    <div id="ask" class="ask" role="group" hidden>
+      <span id="ask-text"></span>
+      <button id="ask-yes" type="button"></button>
+      <button id="ask-no" type="button"></button>
+    </div>
+    <div id="alert" class="alert" role="alert" hidden>
+      <span id="alert-text"></span>
+      <button id="alert-action" type="button" hidden></button>
+    </div>
+    <p id="status" class="status" aria-live="polite"></p>
+    <main class="work">
+      <textarea id="source" data-label="source" spellcheck="false" disabled></textarea>
+      <section id="preview" class="preview" data-label="preview">
+        <p id="start" class="note" data-text="start"></p>
+        <p id="note" class="note" hidden></p>
+        <div id="error" class="error" hidden>
+          <p id="error-text"></p>
+          <pre id="error-detail"></pre>
+        </div>
+        <div id="diagram" class="diagram"></div>
+      </section>
+    </main>
   </body>
 </html>

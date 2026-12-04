@@ -1,0 +1,137 @@
+/* Every Astera theme is dark: a page that follows the system's light mode stands white beside the app */
+:root {
+  color-scheme: dark;
+  font: 13px/1.5 system-ui, sans-serif;
+  --line: color-mix(in srgb, CanvasText 18%, transparent);
+  --muted: GrayText;
+  --paper: #1e1e24;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: Canvas;
+  color: CanvasText;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+select {
+  font: inherit;
+  padding: 3px 10px;
+}
+button.icon {
+  min-width: 28px;
+  padding: 3px 6px;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.spacer {
+  flex: 1;
+}
+.zoom {
+  min-width: 44px;
+  text-align: center;
+  color: var(--muted);
+}
+.file {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+.revision {
+  margin-left: 10px;
+  font-family: ui-monospace, monospace;
+}
+.ask,
+.alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.alert {
+  border-color: color-mix(in srgb, #e5534b 60%, transparent);
+}
+.status {
+  margin: 4px 12px 0;
+  min-height: 1.5em;
+  color: var(--muted);
+}
+.work {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: minmax(140px, 2fr) 3fr;
+  gap: 8px;
+  padding: 8px 12px 12px;
+}
+/* Side by side in a tab; stacked in the narrow sidebar view */
+@media (min-width: 640px) {
+  .work {
+    grid-template-columns: minmax(240px, 2fr) 3fr;
+    grid-template-rows: 1fr;
+  }
+}
+textarea {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  padding: 8px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  tab-size: 4;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.preview {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+}
+.note {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.error {
+  margin: 0 0 8px;
+}
+.error p {
+  margin: 0 0 4px;
+  color: #f47067;
+}
+.error pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font: 12px/1.4 ui-monospace, monospace;
+  color: var(--muted);
+}
+/* A drawing the latest edit could not replace stays, dimmed, beside the error */
+.diagram.stale {
+  opacity: 0.45;
+}
+.diagram svg {
+  display: block;
+}
