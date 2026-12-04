@@ -95,6 +95,18 @@ export async function removePluginData(
   }
 }
 
+/** What the audit line of a removal says (PE-D part 3), from its answer: what it could not delete, what it kept, how many
+ *  secrets went (names never), or kept data deleted for an id no longer installed. Nothing for a removal that had none. */
+export function removalDetail(answer: Record<string, unknown>, deleteData: boolean): string | undefined {
+  if (answer.keptDataDeleted === true) return 'deleted the kept data of a removed plugin'
+  if (typeof answer.warning === 'string') return answer.warning
+  const n = Array.isArray(answer.deletedSecrets) ? answer.deletedSecrets.length : 0
+  const secrets = n > 0 ? `deleted ${n} secret${n === 1 ? '' : 's'}` : null
+  if (answer.kept !== undefined && answer.kept !== null) return secrets ? `kept its settings and panel data; ${secrets}` : 'kept its settings and panel data'
+  if (deleteData) return 'deleted its settings and data'
+  return secrets ?? undefined
+}
+
 /** Settles kept data before an install of an id with no record: an install from the note's source takes it over (a
  *  non-dev install over a dev note without the dev's secrets and bindings, which were kept only for the next dev); any
  *  other install, or a note naming no source that reads, deletes it. */

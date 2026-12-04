@@ -255,6 +255,17 @@ describe('pluginsCommand records changes in the audit log', () => {
     manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, deletedSecrets: [] }))
     await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p', deleteData: true }, role: 'cli', marks: { effects: 0 }, audit })
     expect(audit.recs.at(-1)).toEqual({ plugin: 'p', event: 'removed', by: 'cli', version: '2.0.0', detail: 'deleted its settings and data' })
+    // Found by the real run: secrets deleted with nothing kept were not said, and one secret read "1 secrets"
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, deletedSecrets: ['a'] }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p' }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.at(-1)).toMatchObject({ event: 'removed', detail: 'deleted 1 secret' })
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, kept: { settings: 1, storageBytes: 2, backups: 0, dir: '/x' }, deletedSecrets: [] }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p' }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.at(-1)).toMatchObject({ event: 'removed', detail: 'kept its settings and panel data' })
+    // Kept data is no longer only a dev removal's
+    manager.remove = vi.fn(answering({ id: 'p', removed: false, keptDataDeleted: true }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p' }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.at(-1)).toMatchObject({ event: 'removed', detail: 'deleted the kept data of a removed plugin' })
   })
 
   it('records a removal, with what could not be deleted', async () => {

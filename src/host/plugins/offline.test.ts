@@ -67,9 +67,19 @@ describe('the CLI with no Host', () => {
     expect(existsSync(path.join(root, 'installed', previousFolder('a')))).toBe(false)
     expect(await readSettings(profile, 'a')).toEqual({ x: 1 })
     expect(existsSync(path.join(root, 'secrets', 'a'))).toBe(false)
-    expect((await audit()).find((e) => e.event === 'removed')).toMatchObject({ plugin: 'a', by: 'cli', detail: expect.stringContaining('with no Host running') })
-    // The kept data of an id no longer installed is deleted by its id
+    expect((await audit()).find((e) => e.event === 'removed')).toMatchObject({
+      plugin: 'a',
+      by: 'cli',
+      version: '1.0.0',
+      detail: 'with no Host running; kept its settings and panel data; deleted 1 secret'
+    })
+    // The kept data of an id no longer installed is deleted by its id, and that is recorded too
     expect(await removeOffline(profile, { id: 'a', deleteData: false })).toEqual({ id: 'a', removed: false, keptDataDeleted: true, offline: true })
+    expect((await audit()).filter((e) => e.event === 'removed').at(-1)).toMatchObject({
+      plugin: 'a',
+      by: 'cli',
+      detail: 'with no Host running; deleted the kept data of a removed plugin'
+    })
     await expect(removeOffline(profile, { id: 'a', deleteData: false })).rejects.toMatchObject({ status: 404 })
   })
 

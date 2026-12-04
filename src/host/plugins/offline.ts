@@ -8,7 +8,7 @@ import path from 'node:path'
 import { withFileLock } from '../../core/fileLock'
 import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import { forgetPluginData, keptPluginData } from './pluginData'
-import { removePluginData } from './pluginRemoval'
+import { removalDetail, removePluginData } from './pluginRemoval'
 import { moveRetrying, type Rename } from './moves'
 import { pluginsRoot, previousFolder, readRegistry, writeRegistry } from './registry'
 import { pluginLogFile } from './runtime'
@@ -66,7 +66,9 @@ export async function removeOffline(
     const folder = pluginFolderName(a.id)
     if ((await keptPluginData(profileDir, folder)) === null) throw new OfflineRefused(404, `no plugin ${a.id} is installed`)
     await forgetPluginData(profileDir, folder)
-    return { id: a.id, removed: false, keptDataDeleted: true, offline: true }
+    const deleted = { id: a.id, removed: false, keptDataDeleted: true }
+    await record(profileDir, { plugin: a.id, event: 'removed', detail: `with no Host running; ${removalDetail(deleted, false)}` })
+    return { ...deleted, offline: true }
   }
   const installed = path.join(root, 'installed')
   const final = path.join(installed, r.folder)
@@ -91,19 +93,15 @@ export async function removeOffline(
   const log = pluginLogFile(profileDir, r.folder)
   await Promise.all([fs.rm(log, { force: true }), fs.rm(`${log}.1`, { force: true })]).catch(() => {})
   const done = await removePluginData(profileDir, r.folder, { id: r.id, source: r.source, deleteData: a.deleteData, at: (o.now ?? Date.now)() })
-  await record(profileDir, {
-    plugin: r.id,
-    event: 'removed',
-    version: r.version,
-    detail: `with no Host running; ${done.kept ? `kept its settings and panel data; deleted ${done.deletedSecrets.length} secrets` : a.deleteData ? 'deleted its settings and data' : 'nothing kept'}`
-  })
-  return {
+  const answer = {
     id: r.id,
     version: r.version,
     removed: true,
     ...(done.kept ? { kept: done.kept } : {}),
     deletedSecrets: done.deletedSecrets,
-    ...(done.left !== undefined ? { warning: `its settings or secrets could not be deleted (${done.left}); a plugin installed again as ${r.id} would find them` } : {}),
-    offline: true
+    ...(done.left !== undefined ? { warning: `its settings or secrets could not be deleted (${done.left}); a plugin installed again as ${r.id} would find them` } : {})
   }
+  const detail = removalDetail(answer, a.deleteData)
+  await record(profileDir, { plugin: r.id, event: 'removed', version: r.version, detail: `with no Host running${detail !== undefined ? `; ${detail}` : ''}` })
+  return { ...answer, offline: true }
 }

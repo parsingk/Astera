@@ -5,6 +5,7 @@
 import type { OrchCaller } from '../../core/host/orchProtocol'
 import type { PluginManager, PluginsAnswer } from './manager'
 import type { PluginAudit, PluginAuditRecord } from '../../core/plugins/pluginAudit'
+import { removalDetail } from './pluginRemoval'
 
 export const PLUGIN_COMMANDS: ReadonlySet<string> = new Set([
   'plugins-inspect',
@@ -104,15 +105,14 @@ function changeRecord(cmd: string, args: Record<string, unknown>, by: string, an
       return { ...at, event: 'enabled', ...(body.restarted === true ? { detail: 'started again' } : {}) }
     case 'plugins-disable':
       return { ...at, event: 'disabled' }
-    case 'plugins-remove':
-      // PE-B part 3: what a dev removal kept, and kept data deleted for an id no longer installed
-      if (body.keptDataDeleted === true) return { ...at, event: 'removed', detail: 'deleted the settings and secrets a dev removal had kept' }
+    case 'plugins-remove': {
+      // PE-B part 3: what a dev removal kept
       if (body.keptData === true) return { ...at, event: 'removed', detail: 'by astera plugins dev; its settings and secrets kept for the next dev' }
-      // PE-D part 3: what it kept, and how many secrets went; names only, never a value
-      if (str(body.warning) !== undefined) return { ...at, event: 'removed', detail: str(body.warning) }
-      if (body.kept !== undefined) return { ...at, event: 'removed', detail: `kept its settings and panel data; deleted ${list(body.deletedSecrets).length} secrets` }
-      if (args.deleteData === true) return { ...at, event: 'removed', detail: 'deleted its settings and data' }
-      return { ...at, event: 'removed' }
+      // PE-D part 3: what it kept, how many secrets went (names only, never a value), or kept data deleted for an id no
+      // longer installed; as the CLI with no Host records it
+      const detail = removalDetail(body, args.deleteData === true)
+      return { ...at, event: 'removed', ...(detail !== undefined ? { detail } : {}) }
+    }
     case 'plugins-configure': {
       const set = args.set !== null && typeof args.set === 'object' ? Object.keys(args.set) : []
       const unset = list(args.unset)
