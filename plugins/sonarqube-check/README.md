@@ -17,7 +17,8 @@ done.
   condition it failed (the metric, its value and what the gate needs), which Astera hands the Task's worker in its
   repair request.
 - On Developer edition and above, looks for analyses of the Task's branch (the branch Astera names, else the one git
-  has checked out). On Community edition, which analyses the main branch only, it looks there.
+  has checked out). On Community edition, which analyses the main branch only, it looks there, and while it waits it
+  says so when the Task's folder is on another branch, naming the main branch as SonarQube keeps it.
 
 ## What it does not do
 
@@ -29,10 +30,17 @@ done.
 
 ## Who analyses
 
+Astera does not push the Task's commit and does not run the scanner. Something else must do both: the Task's commit is
+pushed (by you, or by Astera's GitHub flow where the Job uses it), and your CI, or you, run the scanner on it. Until an
+analysis of that commit reaches SonarQube, the check waits; after 30 minutes it answers unknown, and Astera asks you.
+
 The scanner must run in the git checkout of the commit the Task ends on, so SonarQube records that commit as the
 analysis's revision (the scanner does so on its own when it finds the `.git` folder). On Community edition this means
 a Task that works on the main branch, as only main branch analyses exist there. Run the scanner outside the Task's own
 folder (in CI, or a separate checkout): its `.scannerwork/` folder would otherwise leave the Task's folder unclean.
+
+A Task whose work changes `sonar-project.properties` changes what is judged: the check reads the project key from the
+folder it runs in, and the scanner reads the same file from the commit it analyses.
 
 ## Settings
 
@@ -47,7 +55,7 @@ folder (in CI, or a separate checkout): its `.scannerwork/` folder would otherwi
 
 Trusted code: it runs on this computer, as you, in Astera's plugin host, and asks Astera for no permission. It reaches
 only the server URL you set, sends the token there alone (as Basic authentication), and follows no redirect, so the
-token never goes anywhere else. It runs `git rev-parse --abbrev-ref HEAD` in the Task's folder to learn the branch.
+token never goes anywhere else. It runs `git symbolic-ref -q HEAD` in the Task's folder to learn the branch.
 
 ## The answers it gives
 
@@ -61,7 +69,9 @@ token never goes anywhere else. It runs `git rev-parse --abbrev-ref HEAD` in the
 
 Every passed and failed answer names the commit it judged, so Astera's own rule applies: a result for other code
 never lets a Task pass. Each sentence is written by the plugin; the server's own words (from an error answer) are kept
-only as text, cut at 300 characters, with the token replaced by `••••` if the server echoed it.
+only as text, cut at 300 characters, and every value a successful answer brings (the version, a gate's status and
+conditions, a revision) only as one line of at most 100 characters; the token is replaced by `••••` wherever the server
+echoed it.
 
 ## Limits
 
@@ -69,21 +79,27 @@ only as text, cut at 300 characters, with the token replaced by `••••` i
 - It looks at the project's 20 newest analyses (of the branch, where branches are analysed).
 - A round of asks lasts 30 minutes, as Astera allows any check; after that, a commit still not analysed is unknown.
 - It needs Astera 1.5.7 or newer.
+- It was tried with SonarQube Server (Community Build 26.12) only, not with SonarQube Cloud.
 
 ## What was verified, and against what
 
 - Its logic (the server URL rules, the project key, the waits, the SonarQube client and every way a call can fail, the
   answers, and that no answer ever holds the token) is tested in Node with the app's own test suite (`test/`), against
-  a test SonarQube on this computer; and once through Astera's real plugin runtime (`astera plugins test`'s contract).
-- On 2026-12-05 it was run against a real SonarQube Community Build 26.12.0.136340 in a container on this computer,
-  judging a small Python project in a temporary git repository analysed by the SonarQube scanner container. Checked:
-  the analysed commit passed, with its revision and dashboard link; a newer commit not yet analysed was pending; once
+  a local test SonarQube; and once through Astera's real plugin runtime (`astera plugins test`'s contract).
+- On 2026-12-05 it was run against a real SonarQube Community Build 26.12.0.136340 in a local container, judging a
+  small Python project in a temporary git repository analysed by the SonarQube scanner container. Checked: the
+  analysed commit passed, with its revision and dashboard link; a newer commit not yet analysed was pending; once
   analysed, the default gate (Sonar way) failed it on its new issues, named as a finding; the older commit still
   passed while the newer analysis existed; a wrong token and no token were errors, the token in no answer; an unknown
-  project key was an error; the stopped server was an error. `astera plugins test` passed all its checks against it,
-  and the plugin was installed, configured and removed with its secret on a development build of Astera (1.5.6, from
-  its development branch, with a copy whose minimum version was lowered to it).
-- Branch analyses, WARN, NONE, a server behind a context path, 429 and 503 were checked against the test server only.
+  project key was an error; the stopped server was an error; the server named its main branch on Community.
+  `astera plugins test` passed all its checks against it.
+- The same day, on a development build of Astera (1.5.6, from its development branch, with a copy whose minimum
+  version was lowered to it): installed, configured, updated from 0.1.0 to 0.1.1 with its settings and token kept, and
+  removed with its token. A Task checked by it, finished by a stand-in worker, passed against an analysed commit and
+  failed against a gate that allows no code smell; on screen, the Run showed the check passed, and the failed Task
+  showed the plugin's sentence and its finding. Settings showed the plugin's form with the token only as saved.
+- Checked against the test server only: branch analyses, WARN, NONE, a server behind a context path, 429 and 503, a
+  call that times out, a redirect, a 500, an answer the plugin cannot read, and a server that echoes the token.
 
 ## License
 
