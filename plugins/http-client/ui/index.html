@@ -3,8 +3,126 @@
   <head>
     <meta charset="utf-8" />
     <title>HTTP</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="lib/text.js" defer></script>
+    <script src="lib/request.js" defer></script>
+    <script src="lib/mask.js" defer></script>
+    <script src="lib/store.js" defer></script>
+    <script src="lib/response.js" defer></script>
+    <script src="lib/snapshot.js" defer></script>
+    <script src="panel.js" defer></script>
   </head>
   <body>
-    <main></main>
+    <div class="layout">
+      <aside class="side">
+        <section>
+          <h2 data-text="envTitle">Environment</h2>
+          <div class="line">
+            <select id="env" data-label="envTitle"></select>
+            <button id="env-edit" type="button" data-text="edit">Edit</button>
+            <button id="env-new" type="button" data-text="newEnv">New environment</button>
+          </div>
+          <div id="env-editor" class="box" hidden>
+            <input id="env-name" type="text" data-label="envName" />
+            <div id="env-rows"></div>
+            <div class="line">
+              <button id="env-add" type="button" data-text="addVariable">Add variable</button>
+              <button id="env-save" type="button" data-text="save">Save</button>
+              <button id="env-delete" type="button" data-text="delete">Delete</button>
+              <button id="env-close" type="button" data-text="close">Close</button>
+            </div>
+          </div>
+        </section>
+        <section>
+          <div class="line">
+            <h2 data-text="historyTitle">History</h2>
+            <button id="history-clear" type="button" class="small" data-text="clear">Clear</button>
+          </div>
+          <p id="history-empty" class="muted" data-text="historyEmpty">Requests you send show here.</p>
+          <ul id="history" class="list"></ul>
+        </section>
+        <section>
+          <div class="line">
+            <h2 data-text="collectionsTitle">Collections</h2>
+            <button id="col-new" type="button" class="small" data-text="newCollection">New</button>
+            <button id="col-import" type="button" class="small" data-text="import">Import</button>
+          </div>
+          <select id="col" data-label="collectionsTitle"></select>
+          <div id="col-box" hidden>
+            <p id="col-empty" class="muted" data-text="collectionEmpty">This collection has no request yet.</p>
+            <ul id="col-requests" class="list"></ul>
+            <div class="line">
+              <button id="col-add" type="button" class="small" data-text="addCurrent">Add this request</button>
+              <button id="col-rename" type="button" class="small" data-text="rename">Rename</button>
+              <button id="col-export" type="button" class="small" data-text="export">Export</button>
+              <button id="col-delete" type="button" class="small" data-text="delete">Delete</button>
+            </div>
+          </div>
+        </section>
+        <section>
+          <h2 data-text="secretsTitle">Secrets</h2>
+          <p id="secrets-empty" class="muted" data-text="secretsEmpty"></p>
+          <ul id="secrets" class="list"></ul>
+        </section>
+        <p id="no-project" class="muted" data-text="noProjectNote" hidden></p>
+      </aside>
+      <main class="main">
+        <div class="line request-line">
+          <select id="method" data-label="method"></select>
+          <input id="url" type="text" spellcheck="false" data-label="url" data-placeholder="urlPlaceholder" />
+          <button id="send" type="button" class="primary" data-text="send">Send</button>
+          <button id="cancel" type="button" data-text="cancel" hidden>Cancel</button>
+        </div>
+        <div class="tabs" role="tablist">
+          <button id="tab-params" type="button" role="tab" aria-selected="true" data-tab="params" data-text="tabParams">Params</button>
+          <button id="tab-headers" type="button" role="tab" aria-selected="false" data-tab="headers" data-text="tabHeaders">Headers</button>
+          <button id="tab-body" type="button" role="tab" aria-selected="false" data-tab="body" data-text="tabBody">Body</button>
+          <button id="tab-settings" type="button" role="tab" aria-selected="false" data-tab="settings" data-text="tabSettings">Settings</button>
+        </div>
+        <div id="pane-params" class="pane" role="tabpanel">
+          <div id="params"></div>
+          <button id="params-add" type="button" class="small" data-text="addParam">Add parameter</button>
+        </div>
+        <div id="pane-headers" class="pane" role="tabpanel" hidden>
+          <div id="headers"></div>
+          <button id="headers-add" type="button" class="small" data-text="addHeader">Add header</button>
+        </div>
+        <div id="pane-body" class="pane" role="tabpanel" hidden>
+          <select id="body-kind" data-label="bodyKind"></select>
+          <p id="body-note" class="muted" hidden></p>
+          <textarea id="body" spellcheck="false" data-label="tabBody"></textarea>
+        </div>
+        <div id="pane-settings" class="pane" role="tabpanel" hidden>
+          <label for="timeout" data-text="timeout">Timeout in seconds (1 to 120)</label>
+          <input id="timeout" type="number" min="1" max="120" step="1" value="30" />
+        </div>
+        <div id="ask" class="ask" role="group" aria-labelledby="ask-text" hidden>
+          <span id="ask-text"></span>
+          <input id="ask-input" type="text" hidden />
+          <label id="ask-remember-label" hidden><input id="ask-remember" type="checkbox" /> <span data-text="remember">Don't ask again for this origin</span></label>
+          <button id="ask-yes" type="button"></button>
+          <button id="ask-no" type="button"></button>
+        </div>
+        <div id="alert" class="alert" role="alert" hidden>
+          <span id="alert-text"></span>
+          <button id="alert-action" type="button" hidden></button>
+        </div>
+        <p id="status" class="status" aria-live="polite"></p>
+        <section class="response">
+          <div class="line">
+            <h2 data-text="responseTitle">Response</h2>
+            <span id="res-line" class="muted"></span>
+            <button id="snapshot" type="button" class="small" data-text="snapshot" disabled>Save as snapshot</button>
+          </div>
+          <p id="res-empty" class="muted" data-text="noResponse">Send a request to see its answer here.</p>
+          <p id="res-note" class="note" hidden></p>
+          <details id="res-headers-box" hidden>
+            <summary data-text="headersTitle">Headers</summary>
+            <table id="res-headers"></table>
+          </details>
+          <pre id="res-body" hidden></pre>
+        </section>
+      </main>
+    </div>
   </body>
 </html>

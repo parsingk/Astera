@@ -106,6 +106,12 @@ describe('storage, per project', () => {
     expect(store.importCollection(loose, () => 'x').collection.requests[0].draft).toEqual(draft({ url: 'https://a.example/' }))
   })
 
+  it('reads a kept draft back field by field, refusing a method the panel does not send', () => {
+    expect(store.readDraft({ method: 'get', url: 'https://a.example/', junk: 1 })).toEqual(draft({ url: 'https://a.example/' }))
+    expect(store.readDraft({ method: 'TRACE', url: 'x' })).toBeNull()
+    expect(store.readDraft(null)).toBeNull()
+  })
+
   it('reads a missing or malformed list as empty', () => {
     const isItem = (x: unknown) => typeof x === 'object' && x !== null && typeof (x as { id?: unknown }).id === 'string'
     expect(store.readList(undefined, isItem)).toEqual([])

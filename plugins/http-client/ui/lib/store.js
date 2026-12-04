@@ -143,6 +143,7 @@
     collectionValue,
     exportCollection,
     importCollection,
+    readDraft,
     readList
   }
 })()

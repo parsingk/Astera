@@ -1,0 +1,192 @@
+/* Every Astera theme is dark: a page that follows the system's light mode stands white beside the app */
+:root {
+  color-scheme: dark;
+  font: 13px/1.5 system-ui, sans-serif;
+  --line: color-mix(in srgb, CanvasText 18%, transparent);
+  --muted: GrayText;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+select,
+input,
+textarea {
+  font: inherit;
+}
+button {
+  padding: 3px 10px;
+}
+button.small {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+button.primary {
+  font-weight: 600;
+}
+h2 {
+  margin: 0;
+  font-size: 13px;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  padding: 12px;
+  min-height: 100%;
+}
+/* A side column beside the request in a tab; one column in the narrow sidebar view */
+@media (min-width: 720px) {
+  .layout {
+    grid-template-columns: minmax(220px, 1fr) 3fr;
+  }
+}
+.side section {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.request-line input {
+  flex: 1;
+  min-width: 160px;
+}
+.box {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+.list li {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.list li > button:first-child {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  color: inherit;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.list li > button:first-child:hover,
+.list li > button:first-child:focus-visible {
+  background: color-mix(in srgb, CanvasText 10%, transparent);
+}
+.muted {
+  margin: 0;
+  color: var(--muted);
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  margin-top: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding: 4px 10px;
+}
+.tabs button[aria-selected='true'] {
+  color: CanvasText;
+  border-bottom: 2px solid CanvasText;
+}
+.pane {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+}
+.row {
+  display: grid;
+  grid-template-columns: auto 1fr 2fr auto;
+  gap: 4px;
+  align-items: center;
+}
+textarea {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.ask,
+.alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.alert {
+  border-color: color-mix(in srgb, #e5534b 60%, transparent);
+}
+.status {
+  margin: 4px 0 0;
+  min-height: 1.5em;
+  color: var(--muted);
+}
+.response {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.note {
+  margin: 0;
+  color: #d4a72c;
+}
+table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+td {
+  padding: 1px 8px 1px 0;
+  vertical-align: top;
+  word-break: break-all;
+}
+pre {
+  margin: 0;
+  padding: 8px;
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
