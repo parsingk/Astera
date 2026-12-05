@@ -202,6 +202,19 @@ computer checked unchanged:
 - closing the sidebar view stopping a running statement and rolling back an open transaction within 30 seconds;
 - updating the plugin with profiles and passwords kept, and removing it with its data, every password deleted.
 
+On 2026-12-06, the panel redrawn in Astera's theme, in the same way (containers made for the run and removed after it,
+the computer's other containers, networks and images checked unchanged):
+
+- the panel in Umbra, Quasar and Sirius, the theme switched while it was open; the connection list picked by keyboard
+  (Space opens it and picks, Ctrl with a letter picks nothing) and by mouse, in the sidebar and in a tab;
+- a binary column shown by its size; rows picked with a click, Shift and Ctrl+A, with no cell text selected by
+  Shift+click, and copied with Copy and Ctrl+C: two rows as tab-separated text (57 characters) and as INSERT statements
+  (115), exactly as worked out beforehand; 100 rows of a `BINARY(16)` column at once (3,796 characters, no call a row);
+  46 rows each holding a cut value (69,187 characters), and the same rows as JSON from the format menu by keyboard;
+- a row holding a value over 1 MiB refused, naming its row; a copy stopped, and said so, when the page changed while it
+  loaded; a 6,000-character cell opened whole from its … button;
+- the narrow sidebar view stacked from the top, the mode switch moved with the arrow keys.
+
 Before that, the plugin's driver modules alone, against the same containers: a second statement refused, a write
 refused by the read-only transaction, the read-only account refusing a write outside it, parameters bound, and a wrong
 password said without it.
