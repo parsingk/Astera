@@ -179,6 +179,23 @@ describe('the message server', () => {
     expect(slow.posted.find((m) => m.type === 'job.end' && m.jobId === t.jobId)).toMatchObject({ failure: 'timeout' })
   })
 
+  // The real run: MySQL's own limit stops SLEEP at the limit and SLEEP answers 1, before the plugin's own stop a second
+  // later; it showed as a result of 1 row in 2004 ms
+  it('says a statement that answered only at its time limit timed out', async () => {
+    let answer: (v: object) => void = () => {}
+    const rig = sqlRig({ script: (() => new Promise((resolve) => (answer = resolve))) as never })
+    const t = await rig.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT SLEEP(5)', timeoutS: 2 })
+    await rig.settle()
+    await rig.advance(2000)
+    answer({ columns: ['s'], rows: [['1']] })
+    await rig.settle()
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === t.jobId)).toMatchObject({ failure: 'timeout' })
+    const quick = sqlRig({ script: () => ({ columns: ['s'], rows: [['1']] }) })
+    const u = await quick.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT 1', timeoutS: 2 })
+    await quick.settle()
+    expect(quick.posted.find((m) => m.type === 'job.end' && m.jobId === u.jobId)).toMatchObject({ rowCount: 1 })
+  })
+
   it('explains a plan, and analyzes in read mode only', async () => {
     const { ask, settle, driver } = sqlRig({ script: () => ({ columns: ['EXPLAIN'], rows: [['-> Table scan']] }) })
     await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT * FROM items', explain: 'analyze' })

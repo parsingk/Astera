@@ -109,6 +109,20 @@ describe('writes', () => {
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === act.jobId)).toMatchObject({ failure: 'timeout' })
   })
 
+  it('rolls back a write that answered only at its time limit', async () => {
+    let answer: (v: object) => void = () => {}
+    const rig = serverRig({ script: ((sql: string) => (sql.startsWith('UPDATE') ? new Promise((resolve) => (answer = resolve)) : {})) as never })
+    const plan = await rig.ask({ v: 1, type: 'write.plan', profile: PROFILE, sql: 'UPDATE items SET n = SLEEP(2)', timeoutS: 2 })
+    const act = await rig.ask({ v: 1, type: 'write.act', view: VIEW, planId: plan.plan.id })
+    await rig.settle()
+    await rig.advance(2000)
+    answer({ affectedRows: 1 })
+    await rig.settle()
+    expect(rig.posted.find((m) => m.type === 'tx.open')).toBeUndefined()
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback', 'close'])
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === act.jobId)).toMatchObject({ failure: 'timeout' })
+  })
+
   it('says a MySQL schema change commits at once and offers no rollback', async () => {
     const rig = serverRig()
     const { plan, txId } = await opened(rig, PROFILE, 'CREATE TABLE t (id int)')

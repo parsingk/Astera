@@ -107,10 +107,15 @@ export function createWrites(deps) {
             return
           }
           await conn.begin()
+          const ran = deps.now()
           const r = await conn.run(plan.sql, { readOnly: false, timeoutMs: plan.timeoutMs, maxRows: MAX_ROWS })
           if (stopped(id)) return
-          // Stopped at its limit, it may still answer (MySQL's SLEEP answers 1 when killed): rolled back, not offered
-          if (timedOut) throw Object.assign(new Error('the statement ran past its time limit and was stopped'), { timeout: true })
+          // Stopped at its limit, it may still answer (MySQL's SLEEP answers 1 when killed): an answer at or past the
+          // limit is rolled back, not offered
+          if (timedOut || deps.now() - ran >= plan.timeoutMs) {
+            timedOut = true
+            throw new Error('the statement ran to its time limit and was stopped')
+          }
           tx.state = 'open'
           const resultId = r.columns.length > 0 ? deps.results.keep(o.view, r).id : undefined
           await deps.post({ v: 1, type: 'tx.open', txId: id, ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {}), ...(resultId !== undefined ? { resultId } : {}) }).catch(() => {})
