@@ -1,8 +1,10 @@
 // The bridge a plugin panel guest gets (ADR-008), the only preload main lets one attach with. It runs sandboxed, exposes
-// one object, calls out on one channel and hears main on one other, and carries no identity of its own: main reads which
+// one object, calls out on one channel and hears main on one other (and asks once, at start, for the theme it writes into
+// the page: plugin panel theme design), and carries no identity of its own: main reads which
 // plugin a call is from by the guest that sent it. The methods are core/plugins/panelGuest.ts BRIDGE_METHODS: `context`
 // from Phase 2 and the panel broker's (PE-B part 1), each checked in main (permission, the person's input, size, rate).
 import { contextBridge, ipcRenderer } from 'electron'
+import { applyThemeStyle, whenRoot, type ThemeDoc } from '../core/plugins/panelThemeStyle'
 
 type Listener = (value: unknown) => void
 
@@ -13,9 +15,38 @@ const call = (method: string, payload: unknown = null): Promise<unknown> =>
     throw new Error(String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''))
   })
 
-/** What main pushes: a file the person opened in this panel, and a message from the plugin's Host code. */
+/** The theme the page draws from (plugin panel theme design): asked of main once, before the page's own scripts, and
+ *  written as one <style> as soon as the document has a root, so the first paint is already in the app's theme. */
+const themeDoc: ThemeDoc = {
+  get documentElement() {
+    return document.documentElement as never
+  },
+  getElementById: (id) => document.getElementById(id),
+  createElement: (tag) => document.createElement(tag),
+  onRoot: (fn) => {
+    const watch = new MutationObserver(() => {
+      if (document.documentElement === null) return
+      watch.disconnect()
+      fn()
+    })
+    watch.observe(document, { childList: true })
+  }
+}
+const startTheme: unknown = ipcRenderer.sendSync('plugin-ui.theme')
+if (typeof startTheme === 'string') whenRoot(themeDoc, () => applyThemeStyle(themeDoc, startTheme))
+
+/** What main pushes: a file the person opened in this panel, a message from the plugin's Host code, and a new theme
+ *  (the preload's own: written, then announced to the page as `astera:themechange`, never a listener the page adds). */
 const listeners: Record<string, Set<Listener>> = { 'files.open': new Set(), 'host.message': new Set() }
 ipcRenderer.on('plugin-ui.event', (_e, kind: unknown, value: unknown) => {
+  if (kind === 'theme') {
+    if (typeof value !== 'string') return
+    whenRoot(themeDoc, () => {
+      applyThemeStyle(themeDoc, value)
+      window.dispatchEvent(new Event('astera:themechange'))
+    })
+    return
+  }
   if (typeof kind !== 'string' || !Object.hasOwn(listeners, kind)) return
   for (const fn of listeners[kind]) fn(value)
 })

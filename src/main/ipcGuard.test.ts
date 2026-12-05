@@ -211,6 +211,41 @@ describe('the guest channel', () => {
   })
 })
 
+describe('the guest sync channel', () => {
+  const guestEvent = (id: number, url: string, parent: unknown = null): { sender: { id: number }; senderFrame: unknown; returnValue?: unknown } => ({ sender: { id }, senderFrame: { url, parent } })
+
+  it('onGuest answers a trusted guest’s top frame, handing the listener the guest it trusted', () => {
+    const target = fakeIpc()
+    const guard = createIpcGuard(target, () => {})
+    const seen: unknown[] = []
+    guard.ipcMain.onGuest('plugin-ui.theme', ((e: { returnValue?: unknown }, guest: unknown) => {
+      seen.push(guest)
+      e.returnValue = 'css'
+    }) as never)
+    guard.trustGuest(webContents(9), { pluginId: 'hello-panel', host: 'hello-panel' })
+    const e = guestEvent(9, 'astera-plugin://hello-panel/dist/ui/index.html?panel=main')
+    target.listeners.get('plugin-ui.theme')!(e)
+    expect(e.returnValue).toBe('css')
+    expect(seen).toEqual([{ pluginId: 'hello-panel', host: 'hello-panel' }])
+  })
+
+  it('onGuest refuses the app window and a subframe, answering null', () => {
+    const target = fakeIpc()
+    const guard = createIpcGuard(target, () => {})
+    const listener = vi.fn()
+    guard.ipcMain.onGuest('plugin-ui.theme', listener as never)
+    guard.trust(webContents(1), isOwn)
+    guard.trustGuest(webContents(9), { pluginId: 'hello-panel', host: 'hello-panel' })
+    const fromApp = guestEvent(1, OWN)
+    target.listeners.get('plugin-ui.theme')!(fromApp)
+    const fromSubframe = guestEvent(9, 'astera-plugin://hello-panel/x.html', { url: 'x' })
+    target.listeners.get('plugin-ui.theme')!(fromSubframe)
+    expect(listener).not.toHaveBeenCalled()
+    expect(fromApp.returnValue).toBeNull()
+    expect(fromSubframe.returnValue).toBeNull()
+  })
+})
+
 describe('untrusting a guest', () => {
   it('refuses a guest main forgot, while it still lives', async () => {
     const target = fakeIpc()

@@ -1,6 +1,6 @@
 // The plugin panel guests' wiring (ADR-008), read from the source like the other *Wiring tests: the parts are tested on
 // their own (core/plugins/panelGuest.test.ts, plugins/panelGuests.test.ts, ipcGuard.test.ts).
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, it, expect } from 'vitest'
 
@@ -17,6 +17,24 @@ describe('plugin panel guests wiring', () => {
     expect(guest).toMatch(/win\.webContents\.on\('did-attach-webview', \(_e, guest\) => \{\s*(?:\/\/[^\n]*\n\s*)*if \(plugins\?\.attached\(guest\)\) return/)
   })
 
+  // Plugin panel theme design: the renderer sends the table, main keeps and pushes it, the bridge preload asks at start
+  it('carries the theme from the renderer to every panel', () => {
+    const theme = read('../renderer/src/lib/theme.tsx')
+    const applied = theme.indexOf('    applyTheme(theme)\n')
+    expect(applied).toBeGreaterThan(0)
+    expect(theme.indexOf('    void window.api.plugins.setPanelTheme(panelThemeVars(theme))\n')).toBe(applied + '    applyTheme(theme)\n'.length)
+    const ipc = read('ipc.ts')
+    expect(ipc).toContain("ipcMain.handle('plugins.setPanelTheme', (_e, vars: unknown) => panelGuests.setPanelTheme(vars))")
+    expect(ipc).toContain("ipcMain.onGuest('plugin-ui.theme', (e) => {\n    e.returnValue = panelGuests.themeCss()\n  })")
+    expect(read('../preload/index.ts')).toContain("setPanelTheme: invoke('plugins.setPanelTheme'),")
+    const bridge = read('../preload/pluginBridge.ts')
+    expect(bridge).toContain("ipcRenderer.sendSync('plugin-ui.theme')")
+    expect(bridge).toMatch(/kind === 'theme'/)
+    expect(bridge).toContain("new Event('astera:themechange')")
+    // The page cannot listen for 'theme' itself: it is the preload's, not one of the page's listener kinds
+    expect(bridge).toContain("const listeners: Record<string, Set<Listener>> = { 'files.open': new Set(), 'host.message': new Set() }")
+  })
+
   it('answers the bridge through the guard’s guest channel, and preparePanel through the guarded ipcMain', () => {
     const ipc = read('ipc.ts')
     expect(ipc).toMatch(/ipcMain\.handleGuest\('plugin-ui\.call', \(e, _guest, method: unknown, payload: unknown\) => panelGuests\.call\(e\.sender\.id, method, payload\)\)/)
@@ -29,14 +47,18 @@ describe('plugin panel guests wiring', () => {
     expect(ipc).toContain("{ ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }")
   })
 
-  it('builds the bridge preload as its own entry, exposing astera on two channels only: calls out, events in', () => {
+  it('builds the bridge preload as its own entry, exposing astera on three channels only: calls out, events in, the theme at start', () => {
     const config = readFileSync(path.resolve(__dirname, '../../electron.vite.config.ts'), 'utf8')
     expect(config).toMatch(/input: \{ index: 'src\/preload\/index\.ts', pluginBridge: 'src\/preload\/pluginBridge\.ts' \}/)
     const bridge = read('../preload/pluginBridge.ts')
     expect(bridge).toContain("import { contextBridge, ipcRenderer } from 'electron'")
     expect(bridge).toContain("contextBridge.exposeInMainWorld('astera', {")
-    // One invoke channel and one event channel, nothing else of ipcRenderer
-    expect([...bridge.matchAll(/ipcRenderer\.(\w+)\('([^']+)'/g)].map((m) => `${m[1]} ${m[2]}`).sort()).toEqual(['invoke plugin-ui.call', 'on plugin-ui.event'])
+    // One invoke channel, one event channel and the theme asked once at start (plugin panel theme design), nothing else
+    expect([...bridge.matchAll(/ipcRenderer\.(\w+)\('([^']+)'/g)].map((m) => `${m[1]} ${m[2]}`).sort()).toEqual([
+      'invoke plugin-ui.call',
+      'on plugin-ui.event',
+      'sendSync plugin-ui.theme'
+    ])
     expect([...bridge.matchAll(/exposeInMainWorld/g)]).toHaveLength(1)
   })
 
@@ -121,10 +143,24 @@ describe('plugin panels: final review wiring', () => {
     }
   })
 
-  // M7: the bridge imports nothing but electron, so the two preloads can never share a chunk a sandbox cannot load
-  it('keeps the bridge preload to electron alone', () => {
+  // M7: the two preloads can never share a chunk a sandbox cannot load. The bridge imports electron and one module of its
+  // own (the theme style, plugin panel theme design) that imports nothing and that no other source imports, so the
+  // bundler has nothing to share between the two entries
+  it('keeps the bridge preload to electron and a module only it uses', () => {
     const imports = [...read('../preload/pluginBridge.ts').matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1])
-    expect(imports).toEqual(['electron'])
+    expect(imports).toEqual(['electron', '../core/plugins/panelThemeStyle'])
+    expect(read('../core/plugins/panelThemeStyle.ts')).not.toMatch(/^\s*(import|export .* from)\b/m)
+    const src = path.resolve(__dirname, '..')
+    const users: string[] = []
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const p = path.join(dir, name)
+        if (statSync(p).isDirectory()) walk(p)
+        else if (/\.tsx?$/.test(p) && !/\.test\.tsx?$/.test(p) && /panelThemeStyle'/.test(readFileSync(p, 'utf8'))) users.push(path.relative(src, p).split(path.sep).join('/'))
+      }
+    }
+    walk(src)
+    expect(users).toEqual(['preload/pluginBridge.ts'])
   })
 })
 

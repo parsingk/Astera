@@ -5333,6 +5333,11 @@ export function registerIpc(
       : { ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }
   )
   ipcMain.handleGuest('plugin-ui.call', (e, _guest, method: unknown, payload: unknown) => panelGuests.call(e.sender.id, method, payload))
+  // Plugin panel theme design: the renderer sends the theme it applied; a panel's preload asks for it before its page runs
+  ipcMain.handle('plugins.setPanelTheme', (_e, vars: unknown) => panelGuests.setPanelTheme(vars))
+  ipcMain.onGuest('plugin-ui.theme', (e) => {
+    e.returnValue = panelGuests.themeCss()
+  })
   // The panel broker (PE-B part 1): what main asks the person, on channels of its own (main never waits for a person
   // inside a Host call), and where the broker's calls go once main's own checks pass
   const panelAsker = createPanelAsker({

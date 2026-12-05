@@ -266,6 +266,42 @@ describe('attaching and the bridge', () => {
     await expect(guests.call(7, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
   })
 
+  // Plugin panel theme design: the theme a panel draws from, kept by main and pushed to every open panel
+  it('themeCss starts as the default theme', () => {
+    const { guests } = make([row()])
+    expect(guests.themeCss()).toContain('--astera-bg: #0a0a0a;')
+    expect(guests.themeCss()).toContain(':root {')
+  })
+
+  it('setPanelTheme keeps public names only and pushes to live guests', async () => {
+    const { guests } = make([row()])
+    const p = await guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const sent: unknown[][] = []
+    guests.attached(Object.assign(guest(51, p.partition), { send: (...a: unknown[]) => void sent.push(a) }) as never)
+    guests.setPanelTheme({ '--astera-bg': '#17171a', '--astera-text': '#d0d0d6', '--x': 'red', '--astera-accent': 'red} body{color:red', '--astera-panel': 5 })
+    const css = guests.themeCss()
+    expect(css).toContain('--astera-bg: #17171a;')
+    expect(css).toContain('--astera-text: #d0d0d6;')
+    expect(css).not.toContain('--x')
+    expect(css).not.toContain('body{')
+    expect(css).not.toContain('--astera-panel')
+    expect(sent).toEqual([['plugin-ui.event', 'theme', css]])
+    guests.setPanelTheme('not a table')
+    expect(guests.themeCss()).toBe(css)
+  })
+
+  it('a guest that attaches later asks and gets the last table', async () => {
+    const { guests } = make([row()])
+    guests.setPanelTheme({ '--astera-bg': '#1e1f22' })
+    const p = await guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    guests.attached(guest(52, p.partition) as never)
+    expect(guests.themeCss()).toContain('--astera-bg: #1e1f22;')
+  })
+
   // PE-F: a panel shows its own text in the app's language, which the person can change while the app runs
   it('answers the app language in context, read at each call', async () => {
     const { guests } = make([row()])

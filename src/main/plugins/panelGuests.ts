@@ -26,6 +26,8 @@ import type { PanelFileGuest, PanelFiles } from './panelFiles'
 import { shownName, unusablePlugin, type PanelRefusalCode, type PluginRow } from '../../core/plugins/pluginRows'
 import type { PluginAudit } from '../../core/plugins/pluginAudit'
 import type { KeyGuest, KeyInput } from '../pageKeys'
+import { PANEL_THEME_VARIABLES, panelThemeCss, panelThemeVars } from '../../core/theme/panelTheme'
+import { DEFAULT_THEME_ID, themeById } from '../../core/theme/themes'
 
 type SessionLike = {
   protocol: { handle: (scheme: string, handler: (req: { url: string }) => Promise<Response>) => void }
@@ -172,6 +174,9 @@ export function createPanelGuests(d: {
   let listPlugins = d.listPlugins ?? (async () => [])
   /** The app's language, once ipc.ts says where it comes from; until then a panel's context names none. */
   let langOf: (() => string) | null = null
+  /** The theme panels draw from (plugin panel theme design): the default theme's table until the renderer sends the one
+   *  it applied. A panel's preload asks for it at start and is sent each new one. */
+  let themeCssText = panelThemeCss(panelThemeVars(themeById(DEFAULT_THEME_ID)))
   /** Prepared pages by their exact URL: each admits one guest, once (review I3). */
   const prepared = new Map<string, Prepared>()
   /** The folder each plugin host serves, while its plugin is usable; forgetting it takes it away. */
@@ -554,6 +559,24 @@ export function createPanelGuests(d: {
     /** Where the Host's plugin list comes from (ipc.ts, once its plugins route exists). */
     listFrom(fn: () => Promise<PanelPluginList>): void {
       listPlugins = fn
+    },
+
+    /** The theme table the renderer applied: its public names only, each a string of at most 300 characters without
+     *  ; { } < or > (it is written into a <style>), sent to every open panel. Anything that is not a table is ignored. */
+    setPanelTheme(vars: unknown): void {
+      if (!isObject(vars)) return
+      const kept: Record<string, string> = {}
+      for (const name of PANEL_THEME_VARIABLES) {
+        const v = vars[name]
+        if (typeof v === 'string' && v.length <= 300 && !/[;{}<>]/.test(v)) kept[name] = v
+      }
+      themeCssText = panelThemeCss(kept)
+      for (const g of guests.values()) g.send('plugin-ui.event', 'theme', themeCssText)
+    },
+
+    /** The <style> text a panel's preload writes at start (the guest sync channel 'plugin-ui.theme'). */
+    themeCss(): string {
+      return themeCssText
     },
 
     /** Where the app's language comes from (ipc.ts), read at each `context` call: the person can change it meanwhile. */

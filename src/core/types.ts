@@ -2240,6 +2240,8 @@ export interface PluginPanelsApi {
     panelId: string,
     projectRoot: string | null
   ): Promise<{ ok: true; url: string; partition: string } | { ok: false; code: PanelRefusalCode; reason: string }>
+  /** The theme table the renderer applied (core/theme/panelTheme.ts panelThemeVars), for every open and later panel. */
+  setPanelTheme(vars: Record<string, string>): Promise<void>
 }
 
 export interface PluginsApi {
