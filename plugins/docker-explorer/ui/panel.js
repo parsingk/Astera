@@ -33,6 +33,8 @@
   let logs = { lines: [], partial: '' }
   let droppedSaid = false
   let statsTimer = null
+  /** A container was just picked: bring its details into view once they are filled. */
+  let reveal = false
   /** The action waiting for the person's approval: its plan, what it names, and which approval it is at. */
   let pending = null
   /** This view's runs, by id: what to do with their output and their end. */
@@ -236,7 +238,21 @@
     $('detail-empty').hidden = true
     $('detail-body').hidden = false
     $('detail-title').textContent = c.name
+    reveal = true
+    revealDetail()
     showDetail(detailTab)
+  }
+
+  /** In the one-column layout (the narrow sidebar view; panel.css's 720 px) the details sit below the list: their top
+   *  goes to the top on picking, and again once they are filled, since the page is only that long then. */
+  function revealDetail() {
+    if (reveal && window.matchMedia('(max-width: 719px)').matches) $('detail-body').scrollIntoView({ block: 'start' })
+  }
+
+  /** After the details' first content since a pick. */
+  function revealed() {
+    revealDetail()
+    reveal = false
   }
 
   /** Ends what the detail area runs: a log run and the stats refresh. */
@@ -273,6 +289,7 @@
     if (selected === null || selected.id !== id) return
     if (!a.ok) {
       $('inspect-text').textContent = problem(a)
+      revealed()
       return
     }
     $('inspect-text').textContent = a.text
@@ -280,6 +297,7 @@
       $('inspect-note').textContent = t('inspectCut')
       $('inspect-note').hidden = false
     }
+    revealed()
   }
 
   function renderLogs() {
@@ -319,6 +337,7 @@
           $('logs-note').hidden = false
         }
         renderLogs()
+        revealed()
       },
       end(m) {
         if (logRun === m.runId) logRun = null
@@ -339,7 +358,7 @@
   function startStats() {
     stopStats()
     const tick = async () => {
-      if (detailTab !== 'stats' || selected === null || document.visibilityState !== 'visible') return
+      if (tab !== 'containers' || detailTab !== 'stats' || selected === null || document.visibilityState !== 'visible') return
       const id = selected.id
       const a = await call({ type: 'stats', id })
       if (selected === null || selected.id !== id) return
@@ -349,6 +368,7 @@
         const s = a.items[0]
         $('stats-text').textContent = t('statsLine', { cpu: s.cpu, mem: s.memUsage, memPerc: s.memPerc, net: s.netIO, block: s.blockIO, pids: s.pids })
       }
+      revealed()
     }
     $('stats-text').textContent = t('loading')
     void tick()
@@ -455,8 +475,9 @@
         out.scrollTop = out.scrollHeight
       },
       end(m) {
-        showStatus(view.runEndSentence(t, m, command))
-        void refresh()
+        // After the refresh, which says it is reading and then clears the line
+        const sentence = view.runEndSentence(t, m, command)
+        void refresh().then(() => showStatus(sentence))
       }
     })
   }

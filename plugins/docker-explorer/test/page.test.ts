@@ -61,4 +61,25 @@ describe('Docker Explorer’s page', () => {
   it('asks Astera for the language and the project', () => {
     expect(read('panel.js')).toContain('window.astera.context()')
   })
+
+  // The real run showed "Done" wiped at once: the refresh after an action cleared the status line it had just written
+  it('says how an action ended after the refresh that follows it', () => {
+    expect(read('panel.js')).toMatch(/const sentence = view\.runEndSentence\(t, m, command\)\s*void refresh\(\)\.then\(\(\) => showStatus\(sentence\)\)/)
+  })
+
+  // The real run showed stats asked for every 5 s while the Compose tab was shown
+  it('asks for stats only while the containers tab shows them', () => {
+    expect(read('panel.js')).toMatch(/if \(tab !== 'containers' \|\| detailTab !== 'stats'/)
+  })
+
+  // The real run showed a picked container's details below a long list in the narrow sidebar view, out of sight; and
+  // with 'nearest' they came only half into view, since they grow once inspect has answered
+  it('brings a picked container’s details into view in the one-column layout, once they are filled', () => {
+    expect(read('panel.js')).toMatch(/if \(reveal && window\.matchMedia\('\(max-width: 719px\)'\)\.matches\) \$\('detail-body'\)\.scrollIntoView\(\{ block: 'start' \}\)/)
+    expect(read('panel.css')).toMatch(/@media \(min-width: 720px\) \{\s*\.split/)
+    // On picking, and again once inspect (its text or its refusal), logs or stats have filled the details: the page is
+    // only that long then. Four calls and the function itself.
+    expect(read('panel.js')).toMatch(/reveal = true\s*revealDetail\(\)/)
+    expect(read('panel.js').match(/\brevealed\(\)/g)?.length).toBe(5)
+  })
 })
