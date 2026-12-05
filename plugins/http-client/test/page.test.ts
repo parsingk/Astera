@@ -112,6 +112,13 @@ describe('HTTP Client’s page in the app’s theme', () => {
     expect(read('panel.js')).toContain('response.jsonTokens(v.text)')
   })
 
+  // The real run showed a secret's name squeezed to nothing by its origins in the sidebar
+  it('keeps a secret’s name and lets its origins shrink with an ellipsis', () => {
+    const css = read('panel.css')
+    expect(css).toMatch(/\.row > \.label \{[^}]*flex: 0 1 auto;[^}]*max-width: 60%;/)
+    expect(css).toMatch(/\.row > \.sub \{[^}]*flex: 1;[^}]*min-width: 0;/)
+  })
+
   it('draws on the theme’s background', () => {
     expect(read('panel.css')).toMatch(/body \{[^}]*background: var\(--astera-bg, #0a0a0a\);/)
   })

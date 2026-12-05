@@ -488,6 +488,15 @@ input.mono {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A secret's row: the name keeps its width (up to most of the row) and the origins after it take what is left */
+.row > .label {
+  flex: 0 1 auto;
+  max-width: 60%;
+}
+.row > .sub {
+  flex: 1;
+  min-width: 0;
+}
 .method {
   flex: none;
   width: 48px;
