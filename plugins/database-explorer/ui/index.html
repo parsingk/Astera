@@ -4,8 +4,185 @@
     <meta charset="utf-8" />
     <title>Database</title>
     <link rel="stylesheet" href="panel.css" />
+    <script src="lib/text.js" defer></script>
+    <script src="lib/profiles.js" defer></script>
+    <script src="lib/grid.js" defer></script>
+    <script src="lib/context.js" defer></script>
+    <script src="panel.js" defer></script>
   </head>
   <body>
-    <main id="app"></main>
+    <div class="layout">
+      <aside class="side">
+        <section>
+          <div class="line">
+            <h2 data-text="profilesTitle">Connections</h2>
+            <button id="new-profile" type="button" class="small" data-text="newProfile">New</button>
+          </div>
+          <p id="no-profiles" class="muted" data-text="noProfiles" hidden>No connection yet.</p>
+          <ul id="profiles" class="list"></ul>
+        </section>
+        <div id="confirm" class="ask" role="group" aria-labelledby="confirm-text" hidden>
+          <span id="confirm-text"></span>
+          <div class="line">
+            <button id="confirm-yes" type="button" data-text="delete">Delete</button>
+            <button id="confirm-no" type="button" data-text="cancel">Cancel</button>
+          </div>
+        </div>
+        <div id="form" class="box" hidden>
+          <h2 data-text="formTitle">Connection</h2>
+          <label><span data-text="kind">Kind</span>
+            <select id="f-kind">
+              <option value="mysql" data-text="kind.mysql">MySQL</option>
+              <option value="postgres" data-text="kind.postgres">PostgreSQL</option>
+              <option value="redis" data-text="kind.redis">Redis</option>
+            </select>
+          </label>
+          <label><span data-text="name">Name</span><input id="f-name" maxlength="80" /></label>
+          <label><span data-text="host">Host</span><input id="f-host" maxlength="253" autocomplete="off" /></label>
+          <label><span data-text="port">Port</span><input id="f-port" type="number" min="1" max="65535" /></label>
+          <label><span id="f-database-label" data-text="database">Database</span><input id="f-database" maxlength="128" autocomplete="off" /></label>
+          <label><span data-text="user">User</span><input id="f-user" maxlength="128" autocomplete="off" /></label>
+          <label><span data-text="tls">TLS</span>
+            <select id="f-tls">
+              <option value="verify" data-text="tls.verify">Verify the certificate</option>
+              <option value="off" data-text="tls.off">No TLS</option>
+            </select>
+          </label>
+          <p id="f-tls-note" class="note" hidden></p>
+          <div class="line">
+            <button id="f-pick-ca" type="button" class="small" data-text="pickCa">Pick a CA file</button>
+            <button id="f-clear-ca" type="button" class="small" data-text="clearCa" hidden>Clear</button>
+            <span id="f-ca-state" class="muted small"></span>
+          </div>
+          <label class="check"><input id="f-production" type="checkbox" /> <span data-text="productionLabel">Production</span></label>
+          <p id="f-error" class="error" hidden></p>
+          <div class="line">
+            <button id="f-save" type="button" class="primary" data-text="saveProfile">Save</button>
+            <button id="f-cancel" type="button" data-text="cancel">Cancel</button>
+          </div>
+          <div id="password-row">
+            <label><span data-text="password">Password</span><input id="password" type="password" autocomplete="off" maxlength="1024" /></label>
+            <div class="line">
+              <button id="save-password" type="button" class="small" data-text="savePassword">Save password</button>
+              <button id="forget-password" type="button" class="small" data-text="forgetPassword">Forget password</button>
+            </div>
+            <p id="password-state" class="muted small"></p>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <p class="muted small" data-text="trustedNote">Database Explorer connects from its own program on this computer.</p>
+        <div class="line conn">
+          <strong id="conn-name"></strong>
+          <span id="conn-state" class="muted"></span>
+          <button id="connect" type="button" data-text="connect" hidden>Connect</button>
+          <button id="disconnect" type="button" data-text="disconnect" hidden>Disconnect</button>
+        </div>
+        <p id="production-banner" class="banner" data-text="productionBanner" hidden>Production connection: write mode is off.</p>
+        <div id="alert" class="alert" role="alert" hidden><span id="alert-text"></span></div>
+
+        <section id="sql" hidden>
+          <div class="split">
+            <div class="schema">
+              <div class="line">
+                <h2 data-text="schemaTitle">Schema</h2>
+                <button id="schema-load" type="button" class="small" data-text="loadSchema">Load</button>
+              </div>
+              <ul id="schema-dbs" class="list"></ul>
+              <ul id="schema-tables" class="list"></ul>
+              <div id="schema-table" hidden>
+                <h3 id="schema-table-name"></h3>
+                <pre id="schema-cols"></pre>
+              </div>
+            </div>
+            <div class="work">
+              <div class="line">
+                <span data-text="modeLabel">Mode</span>
+                <label class="check"><input type="radio" name="mode" id="mode-read" value="read" checked /> <span data-text="modeRead">Read</span></label>
+                <label class="check" id="mode-write-wrap"><input type="radio" name="mode" id="mode-write" value="write" /> <span data-text="modeWrite">Write</span></label>
+              </div>
+              <p id="mode-note" class="muted small"></p>
+              <textarea id="sql-text" spellcheck="false" data-label="statement"></textarea>
+              <div class="line">
+                <button id="run" type="button" class="primary" data-text="run">Run</button>
+                <button id="explain" type="button" data-text="explain">Explain</button>
+                <button id="explain-analyze" type="button" data-text="explainAnalyze">Explain analyze</button>
+                <button id="cancel-run" type="button" data-text="cancelRun" hidden>Cancel</button>
+                <label class="inline"><span data-text="timeLimit">Time limit</span><input id="timeout" type="number" min="1" max="300" value="30" /></label>
+              </div>
+              <p class="muted small" data-text="analyzeNote">Explain analyze runs the statement.</p>
+              <details>
+                <summary data-text="history">History</summary>
+                <ul id="history" class="list"></ul>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <section id="redis" hidden>
+          <div class="line">
+            <label class="inline"><span data-text="pattern">Pattern</span><input id="r-pattern" value="*" maxlength="256" /></label>
+            <label class="inline"><span data-text="count">Count</span><input id="r-count" type="number" min="10" max="1000" value="100" /></label>
+            <button id="r-scan" type="button" class="primary" data-text="scan">Scan</button>
+            <button id="r-next" type="button" data-text="nextKeys" hidden>Next</button>
+          </div>
+          <p id="r-none" class="muted" data-text="noKeys" hidden>No key matches.</p>
+          <ul id="r-keys" class="list"></ul>
+        </section>
+
+        <div id="ask" class="ask" role="group" aria-labelledby="ask-title" hidden>
+          <strong id="ask-title" data-text="approveTitle">Run this write?</strong>
+          <span id="ask-conn" class="muted"></span>
+          <code id="ask-statement"></code>
+          <span id="ask-note" class="note" data-text="autoCommitNote" hidden>MySQL commits this statement at once.</span>
+          <div class="line">
+            <button id="ask-run" type="button" class="primary" data-text="approveRun">Run</button>
+            <button id="ask-cancel" type="button" data-text="cancel">Cancel</button>
+          </div>
+        </div>
+        <div id="tx" class="ask" role="group" aria-labelledby="tx-title" hidden>
+          <strong id="tx-title" data-text="txOpen">The transaction is open.</strong>
+          <span id="tx-affected"></span>
+          <span id="tx-left" class="muted"></span>
+          <div class="line">
+            <button id="tx-commit" type="button" class="primary" data-text="commit">Commit</button>
+            <button id="tx-rollback" type="button" data-text="rollback">Roll back</button>
+          </div>
+        </div>
+
+        <section id="result" hidden>
+          <div class="line">
+            <span id="result-line" class="muted"></span>
+            <span id="result-note" class="note"></span>
+            <button id="prev" type="button" class="small" data-text="prevPage">Previous</button>
+            <button id="next" type="button" class="small" data-text="nextPage">Next</button>
+            <button id="copy" type="button" class="small" data-text="copyPage">Copy page</button>
+          </div>
+          <div class="grid-wrap">
+            <table id="grid"><thead id="grid-head"></thead><tbody id="grid-body"></tbody></table>
+          </div>
+          <div id="cell" class="box" hidden>
+            <div class="line"><strong data-text="cellTitle">Whole value</strong><button id="cell-close" type="button" class="small" data-text="closeCell">Close</button></div>
+            <pre id="cell-text"></pre>
+          </div>
+        </section>
+
+        <section id="agent" class="box" hidden>
+          <h2 data-text="saveForAgent">Save for agent</h2>
+          <label class="check"><input id="inc-schema" type="checkbox" checked /> <span data-text="includeSchema">Schema</span></label>
+          <label class="check"><input id="inc-plan" type="checkbox" checked /> <span data-text="includePlan">Plan</span></label>
+          <label class="check"><input id="inc-rows" type="checkbox" /> <span data-text="includeRows">Rows</span></label>
+          <div class="line">
+            <button id="agent-preview" type="button" data-text="preview">Preview</button>
+            <button id="agent-save" type="button" class="primary" data-text="save">Save</button>
+          </div>
+          <h3 data-text="previewTitle">What the file will hold</h3>
+          <pre id="agent-text"></pre>
+        </section>
+
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </main>
+    </div>
   </body>
 </html>
