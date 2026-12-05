@@ -18,6 +18,71 @@
     suppressErrorRendering: true
   }
 
+  /** Umbra's values, for a page drawn where Astera hands it no theme (a browser, a test). */
+  const FALLBACK = {
+    '--astera-bg': '#0a0a0a',
+    '--astera-elevated': '#262626',
+    '--astera-text': '#fafafa',
+    '--astera-text-dim': '#a1a1a1',
+    '--astera-text-faint': '#7c7c7c',
+    '--astera-font-sans': 'system-ui, sans-serif'
+  }
+
+  const hex2 = (n) => Math.round(Math.max(0, Math.min(255, n))).toString(16).padStart(2, '0')
+
+  /**
+   * A colour as #rrggbb, which Mermaid's colour handling reads in every theme: a hex passes (short hex made long), an
+   * rgba() is blended over `background` (Umbra's and Sirius's lines are rgba), and anything else reads as the background.
+   * @param {string} value
+   * @param {string} background #rrggbb
+   */
+  function solidColor(value, background) {
+    const v = String(value).trim().toLowerCase()
+    if (/^#[0-9a-f]{6}$/.test(v)) return v
+    if (/^#[0-9a-f]{3}$/.test(v)) return '#' + v.slice(1).split('').map((c) => c + c).join('')
+    const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/.exec(v)
+    if (m === null) return background
+    const a = m[4] === undefined ? 1 : Math.max(0, Math.min(1, Number(m[4])))
+    const bg = [1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16))
+    return '#' + [m[1], m[2], m[3]].map((c, i) => hex2(a * Number(c) + (1 - a) * bg[i])).join('')
+  }
+
+  /**
+   * MERMAID_CONFIG with Mermaid's `base` theme coloured from the panel's theme variables (plugin panel theme design):
+   * nodes on the raised surface with a faint border, text in the theme's text colour, lines in its dim text, the theme's
+   * face. `read(name)` answers a variable's value ('' when it has none).
+   * @param {(name: string) => string} read
+   */
+  function themeConfig(read) {
+    const get = (name) => {
+      const v = String(read(name) ?? '').trim()
+      return v === '' ? FALLBACK[name] : v
+    }
+    const bg = solidColor(get('--astera-bg'), FALLBACK['--astera-bg'])
+    const solid = (name) => solidColor(get(name), bg)
+    const surface = solid('--astera-elevated')
+    const text = solid('--astera-text')
+    return {
+      ...MERMAID_CONFIG,
+      theme: 'base',
+      themeVariables: {
+        background: bg,
+        primaryColor: surface,
+        secondaryColor: surface,
+        tertiaryColor: surface,
+        primaryBorderColor: solid('--astera-text-faint'),
+        secondaryBorderColor: solid('--astera-text-faint'),
+        tertiaryBorderColor: solid('--astera-text-faint'),
+        primaryTextColor: text,
+        secondaryTextColor: text,
+        tertiaryTextColor: text,
+        textColor: text,
+        lineColor: solid('--astera-text-dim'),
+        fontFamily: get('--astera-font-sans')
+      }
+    }
+  }
+
   const ZOOM_STEPS = Object.freeze([0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 2, 3, 4])
 
   /** Whether a source may be drawn: not blank, and at most MAX_SOURCE characters. */
@@ -92,6 +157,8 @@
 
   ;(globalThis.mermaidEditor ??= {}).preview = {
     MERMAID_CONFIG,
+    solidColor,
+    themeConfig,
     MAX_SOURCE,
     RENDER_DELAY_MS: 300,
     ZOOM_STEPS,

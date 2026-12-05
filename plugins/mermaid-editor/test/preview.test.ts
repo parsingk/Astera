@@ -89,3 +89,50 @@ describe('the preview’s rules', () => {
     expect(preview.fitScale({ width: 400, height: 200 }, { width: 600, height: 600 })).toBe(1.5)
   })
 })
+
+// Plugin panel theme design: the diagram draws in the panel's theme, from the variables Astera hands the page
+describe('the diagram in the theme', () => {
+  const UMBRA: Record<string, string> = {
+    '--astera-bg': '#0a0a0a',
+    '--astera-elevated': '#262626',
+    '--astera-text': '#fafafa',
+    '--astera-text-dim': '#a1a1a1',
+    '--astera-text-faint': '#7c7c7c',
+    '--astera-line-soft': 'rgba(255,255,255,.07)',
+    '--astera-font-sans': "'Geist', 'Malgun Gothic', sans-serif"
+  }
+  it('solidColor blends rgba over the background', () => {
+    expect(preview.solidColor('rgba(255,255,255,.07)', '#0a0a0a')).toBe('#1b1b1b')
+    expect(preview.solidColor('rgba(255, 0, 0, 0.5)', '#000000')).toBe('#800000')
+  })
+  it('solidColor passes hex', () => {
+    expect(preview.solidColor('#4C7EF3', '#000000')).toBe('#4c7ef3')
+    expect(preview.solidColor('#abc', '#000000')).toBe('#aabbcc')
+  })
+  it('solidColor falls back to the background for what it cannot read', () => {
+    expect(preview.solidColor('', '#0a0a0a')).toBe('#0a0a0a')
+    expect(preview.solidColor('red', '#0a0a0a')).toBe('#0a0a0a')
+  })
+  it('themeConfig is base with the panel’s colours', () => {
+    const c = preview.themeConfig((name: string) => UMBRA[name] ?? '')
+    expect(c.theme).toBe('base')
+    expect(c.themeVariables).toMatchObject({
+      background: '#0a0a0a',
+      primaryColor: '#262626',
+      secondaryColor: '#262626',
+      tertiaryColor: '#262626',
+      primaryBorderColor: '#7c7c7c',
+      primaryTextColor: '#fafafa',
+      textColor: '#fafafa',
+      lineColor: '#a1a1a1',
+      fontFamily: "'Geist', 'Malgun Gothic', sans-serif"
+    })
+  })
+  it('the strict security settings are kept', () => {
+    const c = preview.themeConfig(() => '')
+    for (const [k, v] of Object.entries(preview.MERMAID_CONFIG)) if (k !== 'theme') expect(c[k], k).toEqual(v)
+    // A page without the variables (a browser, a test) draws on Umbra's colours
+    expect(c.themeVariables.background).toBe('#0a0a0a')
+    expect(c.themeVariables.primaryTextColor).toBe('#fafafa')
+  })
+})
