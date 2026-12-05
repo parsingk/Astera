@@ -95,10 +95,12 @@ export async function value(conn, key) {
       return result(['member'], r.rows, r.cut)
     }
     case 'zset': {
-      const flat = /** @type {unknown[]} */ ((await conn.call('ZRANGE', [key, '0', String(MEMBERS), 'WITHSCORES'])) ?? [])
+      const reply = /** @type {unknown[]} */ ((await conn.call('ZRANGE', [key, '0', String(MEMBERS), 'WITHSCORES'])) ?? [])
       /** @type {string[][]} */
       const rows = []
-      for (let i = 0; i + 1 < flat.length; i += 2) rows.push([String(flat[i]), String(flat[i + 1])])
+      // RESP3 (the client's own default) answers [member, score] pairs; RESP2 a flat list
+      if (reply.length > 0 && Array.isArray(reply[0])) for (const pair of reply) rows.push([String(/** @type {unknown[]} */ (pair)[0]), String(/** @type {unknown[]} */ (pair)[1])])
+      else for (let i = 0; i + 1 < reply.length; i += 2) rows.push([String(reply[i]), String(reply[i + 1])])
       return result(['member', 'score'], rows.slice(0, MEMBERS), rows.length > MEMBERS)
     }
     case 'list': {

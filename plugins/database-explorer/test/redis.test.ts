@@ -83,6 +83,16 @@ describe('Redis', () => {
     expect([x.columns, x.rows.length, x.rows[0], x.cut]).toEqual([['id', 'fields'], 100, ['0-0', 'k: v0'], true])
   })
 
+  // The real run: @redis/client 6 answers ZRANGE … WITHSCORES as [member, score] pairs (RESP3), not a flat list
+  it('reads a sorted set answered as pairs too', async () => {
+    const c = fakeConn({ z: { type: 'zset', v: [] } })
+    const pairs = Array.from({ length: 501 }, (_, i) => [`z${i}`, String(i)])
+    const call = c.call
+    c.call = async (name: string, args: string[]) => (name === 'ZRANGE' ? pairs : call(name, args))
+    const z = await value(c, 'z')
+    expect([z.rows.length, z.rows[0], z.rows[499], z.cut]).toEqual([500, ['z0', '0'], ['z499', '499'], true])
+  })
+
   it('says a key that is gone, and a type it does not show', async () => {
     const c = fakeConn({ j: { type: 'ReJSON-RL', v: null } })
     await expect(value(c, 'nope')).rejects.toThrow(/no longer exists/)
