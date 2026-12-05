@@ -56,11 +56,28 @@ export function createConnections(deps) {
     }
     const conn = (async () => {
       const password = await deps.secrets.get(secretName(profile.id))
+      /** @param {unknown} e */
+      const clean = (e) => new Error(scrub(e instanceof Error ? e.message : String(e), password))
+      /** @type {Conn} */
+      let opened
       try {
-        return await deps.drivers[profile.kind].open(profile, password, { timeoutMs: OPEN_TIMEOUT_MS })
+        opened = await deps.drivers[profile.kind].open(profile, password, { timeoutMs: OPEN_TIMEOUT_MS })
       } catch (e) {
-        throw new Error(scrub(e instanceof Error ? e.message : String(e), password))
+        throw clean(e)
       }
+      // Every call's error without the password too, whatever the driver let through
+      /** @type {Conn} */
+      const wrapped = { ...opened }
+      for (const [k, v] of Object.entries(opened))
+        if (typeof v === 'function')
+          wrapped[k] = async (/** @type {unknown[]} */ ...args) => {
+            try {
+              return await v.apply(opened, args)
+            } catch (e) {
+              throw clean(e)
+            }
+          }
+      return wrapped
     })()
     /** @type {Entry} */
     const entry = { fp, conn, lastUsed: deps.now(), held: 0 }

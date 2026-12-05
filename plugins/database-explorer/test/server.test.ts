@@ -1,6 +1,7 @@
 // Database Explorer's message server (PE-05): what the panel sends through `window.astera.host.send` and what the Host
 // code answers. It never throws: a message it cannot read is an answer saying so.
 import { describe, it, expect } from 'vitest'
+import { fakeDriver, type Script } from './fakeDrivers'
 
 const { createServer } = await import('../lib/server.mjs')
 
@@ -19,6 +20,52 @@ function withSecrets() {
   const s = createServer({ ...deps(), secrets, log })
   const ask = (m: unknown) => s.handle(m, { panel: 'explorer' }) as Promise<Record<string, unknown>>
   return { kept, lines, ask }
+}
+
+const VIEW = 'view0123456789ab'
+const PROFILE = { id: 'abcd1234', name: 'Local', kind: 'mysql', host: '127.0.0.1', port: 3306, database: 'shop', user: 'reader', tls: 'off', production: false }
+
+/** A server with fake drivers, fake time and the secret `hunter2` for PROFILE. */
+function sqlRig(o: { script?: Script } = {}) {
+  let clock = 0
+  let ids = 0
+  const ticks: Array<() => void> = []
+  const posted: Array<Record<string, unknown>> = []
+  const driver = fakeDriver('mysql', { script: o.script })
+  const s = createServer({
+    ...deps(),
+    now: () => clock,
+    post: async (m: Record<string, unknown>) => void posted.push(m),
+    secrets: { get: async (n: string) => (n === 'pw.abcd1234' ? 'hunter2' : undefined), set: async () => {}, delete: async () => {} },
+    drivers: { mysql: driver, postgres: fakeDriver('postgres', { script: o.script }), redis: fakeDriver('redis') },
+    newId: () => `id-${++ids}`,
+    setInterval: ((fn: () => void) => {
+      ticks.push(fn)
+      return ticks.length
+    }) as unknown as typeof setInterval,
+    clearInterval: (() => {}) as unknown as typeof clearInterval,
+    setTimeout: ((fn: () => void, ms: number) => {
+      const at = clock + ms
+      const id = ticks.length + 1000
+      ticks.push(() => {
+        if (clock >= at) fn()
+      })
+      return id
+    }) as unknown as typeof setTimeout,
+    clearTimeout: (() => {}) as unknown as typeof clearTimeout
+  })
+  const ask = (m: unknown) => s.handle(m, { panel: 'explorer' }) as Promise<Record<string, any>>
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+  }
+  const advance = async (ms: number) => {
+    for (let t = 0; t < ms; t += 1000) {
+      clock += 1000
+      for (const fn of [...ticks]) fn()
+      await settle()
+    }
+  }
+  return { s, ask, posted, settle, advance, driver }
 }
 
 describe('the message server', () => {
@@ -53,6 +100,72 @@ describe('the message server', () => {
     expect(await ask({ v: 1, type: 'secret.delete', profileId: 'abcd1234' })).toEqual({ v: 1, ok: true })
     expect(kept.has('pw.abcd1234')).toBe(false)
     expect(await ask({ v: 1, type: 'secret.has', profileId: 'abcd1234' })).toEqual({ v: 1, ok: true, has: false })
+  })
+
+  it('runs a statement as a job and posts its end with its first result', async () => {
+    const { ask, posted, settle } = sqlRig({ script: (sql) => (sql === 'SELECT * FROM items' ? { columns: ['id'], rows: [[1], [2]] } : {}) })
+    expect(await ask({ v: 1, type: 'connect', profile: PROFILE })).toEqual({ v: 1, ok: true, server: 'MySQL 8.4.3', tls: 'off' })
+    const q = await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT * FROM items', timeoutS: 30 })
+    expect(q).toMatchObject({ v: 1, ok: true })
+    await settle()
+    const end = posted.find((m) => m.type === 'job.end' && m.jobId === q.jobId) as Record<string, any>
+    expect(end).toMatchObject({ columns: ['id'], rowCount: 2, cut: false, truncatedBytes: false })
+    expect(await ask({ v: 1, type: 'rows', resultId: end.resultId, offset: 0 })).toEqual({ v: 1, ok: true, rows: [[{ text: '1' }], [{ text: '2' }]], next: null })
+    expect(await ask({ v: 1, type: 'rows', resultId: 'gone', offset: 0 })).toMatchObject({ ok: false, problem: 'no-result' })
+  })
+
+  it('reads the schema within the call, and refuses a Redis profile for it', async () => {
+    const { ask, driver } = sqlRig({ script: () => ({ columns: ['TABLE_NAME', 'TABLE_TYPE'], rows: [['items', 'BASE TABLE']] }) })
+    const r = await ask({ v: 1, type: 'schema', view: VIEW, profile: PROFILE, level: 'tables', database: 'shop' })
+    expect(r).toMatchObject({ v: 1, ok: true, result: { columns: ['TABLE_NAME', 'TABLE_TYPE'], rowCount: 1 }, page: { rows: [[{ text: 'items' }, { text: 'BASE TABLE' }]], next: null } })
+    expect(driver.opened[0].calls.find((c) => c.what === 'run')?.o).toMatchObject({ values: ['shop'] })
+    expect(await ask({ v: 1, type: 'schema', view: VIEW, profile: { ...PROFILE, kind: 'redis', database: 0 }, level: 'tables', database: 'x' })).toMatchObject({ ok: false, problem: 'bad-input' })
+  })
+
+  it('cancels a running statement', async () => {
+    const { ask, posted, settle, driver } = sqlRig({ script: () => 'hang' })
+    const q = await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT SLEEP(30)', timeoutS: 60 })
+    await settle()
+    expect(await ask({ v: 1, type: 'cancel', jobId: q.jobId })).toEqual({ v: 1, ok: true, cancelled: true })
+    await settle()
+    expect(driver.opened[0].calls.some((c) => c.what === 'cancel')).toBe(true)
+    expect(posted.find((m) => m.type === 'job.end' && m.jobId === q.jobId)).toMatchObject({ failure: 'cancelled' })
+  })
+
+  it('cancels a statement whose view stopped renewing, and ends one past its time limit as timed out', async () => {
+    const lease = sqlRig({ script: () => 'hang' })
+    const q = await lease.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT SLEEP(300)', timeoutS: 300 })
+    await lease.settle()
+    await lease.advance(31_000)
+    expect(lease.driver.opened[0].calls.some((c) => c.what === 'cancel')).toBe(true)
+    expect(lease.posted.find((m) => m.type === 'job.end' && m.jobId === q.jobId)).toMatchObject({ failure: 'cancelled', detail: 'lease' })
+    const slow = sqlRig({ script: () => 'hang' })
+    const t = await slow.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT SLEEP(10)', timeoutS: 2 })
+    await slow.settle()
+    for (let i = 0; i < 4; i++) {
+      await slow.advance(1000)
+      slow.ask({ v: 1, type: 'renew', view: VIEW, jobIds: [t.jobId], hidden: false })
+    }
+    await slow.settle()
+    expect(slow.posted.find((m) => m.type === 'job.end' && m.jobId === t.jobId)).toMatchObject({ failure: 'timeout' })
+  })
+
+  it('explains a plan, and analyzes in read mode only', async () => {
+    const { ask, settle, driver } = sqlRig({ script: () => ({ columns: ['EXPLAIN'], rows: [['-> Table scan']] }) })
+    await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT * FROM items', explain: 'analyze' })
+    await settle()
+    expect(driver.opened[0].calls.find((c) => c.what === 'run')).toMatchObject({ sql: 'EXPLAIN ANALYZE SELECT * FROM items', o: { readOnly: true } })
+    expect(await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT 1', explain: 'everything' })).toMatchObject({ ok: false, problem: 'bad-input' })
+  })
+
+  it('says a failed statement in the driver’s words, without the password', async () => {
+    const { ask, posted, settle } = sqlRig({ script: () => Promise.reject(new Error("Table 'shop.nope' doesn't exist (hunter2)")) })
+    const q = await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT * FROM nope' })
+    await settle()
+    const end = posted.find((m) => m.type === 'job.end' && m.jobId === q.jobId) as Record<string, any>
+    expect(end).toMatchObject({ failure: 'failed' })
+    expect(end.detail).toMatch(/doesn't exist/)
+    expect(end.detail).not.toContain('hunter2')
   })
 
   it('refuses a profile id that is not one', async () => {

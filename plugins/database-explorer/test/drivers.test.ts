@@ -14,7 +14,7 @@ const RO = { readOnly: true, timeoutMs: 30_000, maxRows: 5001 }
 const rows = (n: number) => Array.from({ length: n }, (_, i) => [i])
 
 function fakeMysql(script: (sql: string) => unknown = () => undefined) {
-  const conns: Array<{ opts: Record<string, unknown>; threadId: number; sqls: string[]; ended: boolean }> = []
+  const conns: Array<{ opts: Record<string, unknown>; threadId: number; sqls: string[]; values: unknown[]; ended: boolean }> = []
   const lib = {
     createConnection: async (opts: Record<string, unknown>) => {
       if (opts.password === 'bad') throw new Error(`Access denied for user 'reader'@'host' (password ${String(opts.password)})`)
@@ -23,9 +23,11 @@ function fakeMysql(script: (sql: string) => unknown = () => undefined) {
         threadId: 42 + conns.length,
         sqls: [] as string[],
         ended: false,
-        async query(q: string | { sql: string }) {
+        values: [] as unknown[],
+        async query(q: string | { sql: string; values?: unknown[] }) {
           const sql = typeof q === 'string' ? q : q.sql
           c.sqls.push(sql)
+          if (typeof q !== 'string' && q.values !== undefined) c.values.push(q.values)
           if (sql === 'SELECT VERSION()') return [[['8.4.3']], [{ name: 'VERSION()' }]]
           const r = await script(sql)
           if (r instanceof Error) throw r
@@ -122,6 +124,13 @@ describe('the MySQL driver', () => {
     expect(await conn.run('UPDATE items SET name = 1', { readOnly: false, timeoutMs: 30_000, maxRows: 5001 })).toEqual({ columns: [], rows: [], affectedRows: 3, cut: false })
   })
 
+  it('passes parameters with the statement', async () => {
+    const f = fakeMysql()
+    const conn = await mysql.open(my, 'pw', { timeoutMs: 10_000, load: f.load })
+    await conn.run('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?', { ...RO, values: ["x'; DROP"] })
+    expect(f.conns[0].values).toEqual([["x'; DROP"]])
+  })
+
   it('cancels from a second connection', async () => {
     const f = fakeMysql()
     const conn = await mysql.open(my, 'pw', { timeoutMs: 10_000, load: f.load })
@@ -167,6 +176,15 @@ describe('the PostgreSQL driver', () => {
     expect(user[0].cfg).toMatchObject({ queryMode: 'extended', rowMode: 'array' })
     await conn.run('select 1', RO)
     expect(f.clients[0].queries.find((q) => q.text.startsWith('DECLARE'))?.cfg).toMatchObject({ queryMode: 'extended' })
+  })
+
+  it('runs a statement with parameters as it is, the parameters bound', async () => {
+    const f = fakePg()
+    const conn = await postgres.open(pgp, 'pw', { timeoutMs: 10_000, load: f.load })
+    await conn.run('SELECT table_name FROM information_schema.tables WHERE table_schema = $1', { ...RO, values: ['public'] })
+    const q = f.clients[0].queries.find((x) => x.text.startsWith('SELECT table_name'))
+    expect(q?.cfg).toMatchObject({ values: ['public'], queryMode: 'extended', rowMode: 'array' })
+    expect(f.clients[0].queries.some((x) => x.text.startsWith('DECLARE'))).toBe(false)
   })
 
   it('cancels from a second connection', async () => {

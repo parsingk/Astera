@@ -1,0 +1,88 @@
+// Results (PE-05 limits): at most 5,000 rows and 32 MiB of cells kept, pages within one message with each cell cut at
+// 1,000 characters, a whole cell (up to 1 MiB) in pieces, binary shown as its size, and only the last results kept.
+import { describe, it, expect } from 'vitest'
+
+const { cellOf, createResults, PAGE_BYTES, CELL_SHOWN, CELL_MAX, PIECE, RESULT_BYTES } = await import('../lib/results.mjs')
+
+let n = 0
+const results = () => createResults({ newId: () => `res-${++n}` })
+const sql = (rows: unknown[][], o: { cut?: boolean } = {}) => ({ columns: rows[0]?.map((_, i) => `c${i}`) ?? ['c0'], rows, affectedRows: null, cut: o.cut ?? false })
+
+describe('results', () => {
+  it('reads each value as a cell', () => {
+    expect(cellOf(null)).toEqual({ text: null })
+    expect(cellOf(undefined)).toEqual({ text: null })
+    expect(cellOf(Buffer.from([1, 2, 3]))).toEqual({ text: null, binary: 3 })
+    expect(cellOf(new Uint8Array(7))).toEqual({ text: null, binary: 7 })
+    expect(cellOf(new Date('2026-12-05T01:02:03Z'))).toEqual({ text: '2026-12-05T01:02:03.000Z' })
+    expect(cellOf({ a: [1] })).toEqual({ text: '{"a":[1]}' })
+    expect(cellOf(12n)).toEqual({ text: '12' })
+    expect(cellOf(1.5)).toEqual({ text: '1.5' })
+  })
+
+  it('keeps at most 32 MiB of cells and 1 MiB a cell, and says what it cut', () => {
+    const r = results()
+    const kept = r.keep('viewAAAA1', sql([[1]], { cut: true }))
+    expect(kept).toMatchObject({ columns: ['c0'], rowCount: 1, cut: true, truncatedBytes: false })
+    const mib = 'x'.repeat(1024 * 1024)
+    const big = r.keep('viewAAAA1', sql(Array.from({ length: 40 }, () => [mib])))
+    expect(RESULT_BYTES).toBe(32 * 1024 * 1024)
+    expect(big.truncatedBytes).toBe(true)
+    expect(big.rowCount).toBeLessThanOrEqual(32)
+    const huge = r.keep('viewAAAA1', sql([['y'.repeat(CELL_MAX + 10)]]))
+    expect(r.cell(huge.id, 0, 0, 0)?.total).toBe(CELL_MAX)
+  })
+
+  it('pages within 60,000 bytes and cuts a cell at 1,000 characters', () => {
+    const r = results()
+    const kept = r.keep('viewAAAA1', sql(Array.from({ length: 2000 }, (_, i) => [i, 'z'.repeat(1500), null])))
+    let offset: number | null = 0
+    let seen = 0
+    while (offset !== null) {
+      const page = r.page(kept.id, offset)
+      expect(page).not.toBeNull()
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(PAGE_BYTES + 2000)
+      expect(page!.rows.length).toBeLessThanOrEqual(500)
+      expect(page!.rows[0][1]).toEqual({ text: 'z'.repeat(CELL_SHOWN), cut: true })
+      expect(page!.rows[0][2]).toEqual({ text: null })
+      seen += page!.rows.length
+      offset = page!.next
+    }
+    expect(seen).toBe(2000)
+    expect(PAGE_BYTES).toBe(48_000)
+    expect(r.page('nope', 0)).toBeNull()
+  })
+
+  it('hands a whole cell back in pieces', () => {
+    const r = results()
+    const text = Array.from({ length: 100_000 }, (_, i) => String(i % 10)).join('')
+    const kept = r.keep('viewAAAA1', sql([[text]]))
+    let got = ''
+    for (let offset = 0; offset < text.length; ) {
+      const piece = r.cell(kept.id, 0, 0, offset)!
+      expect(piece.text.length).toBeLessThanOrEqual(PIECE)
+      expect(piece.total).toBe(100_000)
+      got += piece.text
+      offset += piece.text.length
+    }
+    expect(got).toBe(text)
+    expect(r.cell(kept.id, 5, 0, 0)).toBeNull()
+  })
+
+  it('shows binary as its size', () => {
+    const r = results()
+    const kept = r.keep('viewAAAA1', sql([[Buffer.alloc(5000)]]))
+    expect(r.page(kept.id, 0)!.rows[0][0]).toEqual({ text: null, binary: 5000 })
+    expect(r.cell(kept.id, 0, 0, 0)).toBeNull()
+  })
+
+  it('keeps the last 5 results of a view, and 10 in all', () => {
+    const r = results()
+    const a = Array.from({ length: 6 }, () => r.keep('viewAAAA1', sql([[1]])).id)
+    expect(r.page(a[0], 0)).toBeNull()
+    expect(r.page(a[5], 0)).not.toBeNull()
+    const b = Array.from({ length: 10 }, (_, i) => r.keep(`view${i}xxxxx`, sql([[1]])).id)
+    expect(r.page(a[5], 0)).toBeNull()
+    expect(r.page(b[9], 0)).not.toBeNull()
+  })
+})

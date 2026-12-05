@@ -38,7 +38,7 @@ export async function open(profile, password, o) {
   } catch (e) {
     throw failure(e, password)
   }
-  /** @param {string | { sql: string, rowsAsArray?: boolean }} q */
+  /** @param {string | { sql: string, rowsAsArray?: boolean, values?: unknown[] }} q */
   const query = async (q) => {
     try {
       return await conn.query(q)
@@ -69,17 +69,17 @@ export async function open(profile, password, o) {
     tls: /** @type {'verified' | 'off'} */ (tls !== null ? 'verified' : 'off'),
     /**
      * @param {string} sql
-     * @param {{ readOnly: boolean, timeoutMs: number, maxRows: number }} ro
+     * @param {{ readOnly: boolean, timeoutMs: number, maxRows: number, values?: unknown[] }} ro
      */
     async run(sql, ro) {
       if (!ro.readOnly) {
-        const [res, fields] = await query({ sql, rowsAsArray: true })
+        const [res, fields] = await query({ sql, rowsAsArray: true, ...(ro.values !== undefined ? { values: ro.values } : {}) })
         return shape(res, fields, ro.maxRows)
       }
       await query('START TRANSACTION READ ONLY')
       try {
         await query(`SET SESSION max_execution_time = ${Math.max(1, Math.floor(ro.timeoutMs))}`)
-        const [res, fields] = await query({ sql, rowsAsArray: true })
+        const [res, fields] = await query({ sql, rowsAsArray: true, ...(ro.values !== undefined ? { values: ro.values } : {}) })
         return shape(res, fields, ro.maxRows)
       } finally {
         await query('ROLLBACK').catch(() => {})

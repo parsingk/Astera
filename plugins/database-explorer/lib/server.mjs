@@ -2,8 +2,13 @@
 // The Host code's answers to the panel (PE-05). The panel sends `{ v: 1, type, ... }` through
 // `window.astera.host.send`; Astera hands it to `onPanelMessage`, which must settle within 15 seconds and answer at most
 // 64 KiB of JSON. Every answer is `{ v: 1, ok: true, ... }` or `{ v: 1, ok: false, problem, detail }`: a message this
-// server cannot read is an answer saying so, never a throw.
-import { isProfileId, secretName } from './profile.mjs'
+// server cannot read is an answer saying so, never a throw. A statement runs as a job (jobs.mjs): the answer names it,
+// and its end is posted with the id of its result (results.mjs), which the panel pages through.
+import { createConnections } from './connections.mjs'
+import { createJobs } from './jobs.mjs'
+import { checkProfile, isProfileId, secretName } from './profile.mjs'
+import { createResults } from './results.mjs'
+import { checkStatement, explainText, schema } from './sql.mjs'
 
 /**
  * @typedef {object} ServerDeps
@@ -14,10 +19,25 @@ import { isProfileId, secretName } from './profile.mjs'
  * @property {() => number} now
  * @property {{ warn(message: string): void }} [log]
  * @property {{ get(name: string): Promise<string | undefined>, set(name: string, value: string): Promise<void>, delete(name: string): Promise<void> }} [secrets] `ctx.secrets`
+ * @property {Record<string, import('./connections.mjs').Driver>} [drivers] lib/drivers/*.mjs by kind
+ * @property {() => string} [newId]
+ * @property {typeof setInterval} [setInterval]
+ * @property {typeof clearInterval} [clearInterval]
+ * @property {typeof setTimeout} [setTimeout]
+ * @property {typeof clearTimeout} [clearTimeout]
  */
 
 /** The longest password kept. */
 const PASSWORD_MAX = 1024
+/** A call made inside a panel call has this much: Astera gives onPanelMessage 15 seconds. */
+const CALL_MS = 12_000
+/** The plugin's own limit past a statement's: the server's own (statement_timeout, max_execution_time) comes first. */
+const GRACE_MS = 1000
+const MAX_ROWS = 5001
+const VIEW = /^[A-Za-z0-9_-]{8,64}$/
+const RENEW_MAX = 50
+const TIMEOUT_WORDS = /statement timeout|max_execution_time|maximum statement execution time/i
+const SQL_KINDS = new Set(['mysql', 'postgres'])
 
 /**
  * @param {string} problem
@@ -36,6 +56,56 @@ export function createServer(deps) {
   }
   /** @param {unknown} id */
   const badId = (id) => (isProfileId(/** @type {string} */ (id)) ? null : refuse('bad-input', 'the profile id is 8 to 32 lowercase letters and digits'))
+  /** @param {unknown} view */
+  const badView = (view) => (typeof view !== 'string' || !VIEW.test(view) ? refuse('bad-message', 'a view id is 8 to 64 letters, digits, - or _') : null)
+
+  const timers = {
+    setInterval: deps.setInterval ?? setInterval,
+    clearInterval: deps.clearInterval ?? clearInterval,
+    setTimeout: deps.setTimeout ?? setTimeout,
+    clearTimeout: deps.clearTimeout ?? clearTimeout
+  }
+  const newId = deps.newId ?? (() => Math.random().toString(36).slice(2))
+  const connections = createConnections({ drivers: deps.drivers ?? {}, secrets: { get: (n) => secrets().get(n) }, now: deps.now, setInterval: timers.setInterval, clearInterval: timers.clearInterval })
+  const jobs = createJobs({ post: deps.post, now: deps.now, newId, setInterval: timers.setInterval, clearInterval: timers.clearInterval })
+  const results = createResults({ newId })
+
+  /**
+   * The profile in a message, checked; for SQL only when `sql` says so.
+   * @param {unknown} p
+   * @param {boolean} sql
+   * @returns {{ ok: true, profile: import('./profile.mjs').Profile } | { ok: false, answer: object }}
+   */
+  const profileOf = (p, sql) => {
+    const r = checkProfile(p)
+    if (!r.ok) return { ok: false, answer: refuse('bad-input', r.detail) }
+    if (sql && !SQL_KINDS.has(r.profile.kind)) return { ok: false, answer: refuse('bad-input', 'this is for MySQL and PostgreSQL') }
+    return r
+  }
+
+  /**
+   * `work`, or a timeout once CALL_MS have passed: an answer must come within the panel call.
+   * @template T
+   * @param {Promise<T>} work
+   * @returns {Promise<T>}
+   */
+  const withinCall = (work) =>
+    new Promise((resolve, reject) => {
+      const t = timers.setTimeout(() => reject(Object.assign(new Error('the database did not answer in time'), { timeout: true })), CALL_MS)
+      work.then(
+        (v) => {
+          timers.clearTimeout(t)
+          resolve(v)
+        },
+        (e) => {
+          timers.clearTimeout(t)
+          reject(e)
+        }
+      )
+    })
+
+  /** @param {unknown} e */
+  const failed = (e) => refuse(/** @type {any} */ (e)?.timeout === true ? 'timeout' : 'failed', e instanceof Error ? e.message : String(e))
 
   /** @type {Record<string, (m: Record<string, unknown>, from: { panel: string }) => Promise<object> | object>} */
   const handlers = {
@@ -59,6 +129,126 @@ export function createServer(deps) {
       if (bad) return bad
       await secrets().delete(secretName(/** @type {string} */ (m.profileId)))
       return { v: 1, ok: true }
+    },
+
+    async connect(m) {
+      const p = profileOf(m.profile, false)
+      if (!p.ok) return p.answer
+      try {
+        const conn = await withinCall(connections.get(p.profile))
+        return { v: 1, ok: true, server: conn.server, tls: conn.tls }
+      } catch (e) {
+        return failed(e)
+      }
+    },
+
+    async disconnect(m) {
+      const bad = badId(m.profileId)
+      if (bad) return bad
+      await connections.drop(/** @type {string} */ (m.profileId))
+      return { v: 1, ok: true }
+    },
+
+    async schema(m) {
+      const bv = badView(m.view)
+      if (bv) return bv
+      const p = profileOf(m.profile, true)
+      if (!p.ok) return p.answer
+      try {
+        const r = await withinCall(
+          (async () => {
+            const held = await connections.acquire(p.profile)
+            try {
+              return await schema(/** @type {any} */ (held.conn), { level: m.level, database: m.database, table: m.table })
+            } finally {
+              held.release()
+            }
+          })()
+        )
+        const result = results.keep(/** @type {string} */ (m.view), r)
+        return { v: 1, ok: true, result, page: results.page(result.id, 0) }
+      } catch (e) {
+        return failed(e)
+      }
+    },
+
+    // A statement, in read mode: one, in the server's read-only transaction, rolled back after (lib/drivers)
+    query(m) {
+      const bv = badView(m.view)
+      if (bv) return bv
+      const p = profileOf(m.profile, true)
+      if (!p.ok) return p.answer
+      const st = checkStatement(m.sql, m.timeoutS)
+      if (!st.ok) return refuse('bad-input', st.detail)
+      if (m.explain !== undefined && m.explain !== 'plan' && m.explain !== 'analyze') return refuse('bad-input', 'explain is plan or analyze')
+      const profile = p.profile
+      const kind = /** @type {'mysql' | 'postgres'} */ (profile.kind)
+      const text = m.explain === undefined ? st.sql : explainText(kind, /** @type {'plan' | 'analyze'} */ (m.explain), st.sql)
+      const view = /** @type {string} */ (m.view)
+      /** @type {{ conn: any, release(): void } | null} */
+      let held = null
+      let timedOut = false
+      const jobId = jobs.start({
+        view,
+        kind: 'statement',
+        stop: async () => {
+          if (held !== null) await held.conn.cancel()
+        }
+      })
+      void (async () => {
+        const started = deps.now()
+        /** @type {ReturnType<typeof setTimeout> | null} */
+        let timer = null
+        try {
+          held = await connections.acquire(profile)
+          const h = held
+          timer = timers.setTimeout(() => {
+            timedOut = true
+            void h.conn.cancel().catch(() => {})
+          }, st.timeoutMs + GRACE_MS)
+          const r = await h.conn.run(text, { readOnly: true, timeoutMs: st.timeoutMs, maxRows: MAX_ROWS })
+          const k = results.keep(view, r)
+          jobs.finish(jobId, {
+            resultId: k.id,
+            columns: k.columns,
+            rowCount: k.rowCount,
+            cut: k.cut,
+            truncatedBytes: k.truncatedBytes,
+            ms: deps.now() - started,
+            ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {})
+          })
+        } catch (e) {
+          const detail = e instanceof Error ? e.message : String(e)
+          jobs.finish(jobId, timedOut || TIMEOUT_WORDS.test(detail) ? { failure: 'timeout', detail } : { failure: 'failed', detail })
+        } finally {
+          if (timer !== null) timers.clearTimeout(timer)
+          held?.release()
+        }
+      })()
+      return { v: 1, ok: true, jobId }
+    },
+
+    rows(m) {
+      const page = typeof m.resultId === 'string' ? results.page(m.resultId, /** @type {number} */ (m.offset)) : null
+      return page === null ? refuse('no-result', 'that result is no longer kept: run the statement again') : { v: 1, ok: true, ...page }
+    },
+
+    cell(m) {
+      const piece =
+        typeof m.resultId === 'string' ? results.cell(m.resultId, /** @type {number} */ (m.row), /** @type {number} */ (m.col), /** @type {number} */ (m.offset)) : null
+      return piece === null ? refuse('no-result', 'that cell is no longer kept, or holds no text') : { v: 1, ok: true, ...piece }
+    },
+
+    cancel(m) {
+      return { v: 1, ok: true, cancelled: typeof m.jobId === 'string' && jobs.cancel(m.jobId) }
+    },
+
+    renew(m) {
+      const bv = badView(m.view)
+      if (bv) return bv
+      if (!Array.isArray(m.jobIds) || m.jobIds.length > RENEW_MAX || !m.jobIds.every((x) => typeof x === 'string'))
+        return refuse('bad-message', `renew names at most ${RENEW_MAX} job ids`)
+      return { v: 1, ok: true, alive: jobs.renew(/** @type {string} */ (m.view), /** @type {string[]} */ (m.jobIds), m.hidden === true) }
     }
   }
 
@@ -80,6 +270,10 @@ export function createServer(deps) {
         return refuse('failed', e instanceof Error ? e.message : String(e))
       }
     },
-    stop() {}
+    /** Every job stopped (a statement cancelled, a transaction rolled back) and every connection closed. */
+    stop() {
+      jobs.stopAll()
+      void connections.dropAll()
+    }
   }
 }

@@ -8,7 +8,11 @@
 // when a connection is first opened (lib/drivers/), so the plugin starts, and its tests run, without them. The types are
 // the plugin SDK's, for your editor and tsc only: Astera never loads @astera-app/plugin-sdk.
 
+import { randomUUID } from 'node:crypto'
 import os from 'node:os'
+import * as mysql from './lib/drivers/mysql.mjs'
+import * as postgres from './lib/drivers/postgres.mjs'
+import * as redis from './lib/drivers/redis.mjs'
 import { createServer } from './lib/server.mjs'
 
 /** @typedef {import('@astera-app/plugin-sdk').PluginDefinition} PluginDefinition */
@@ -26,7 +30,13 @@ export default {
       post: (message) => ctx.panels.post(message),
       now: Date.now,
       log: ctx.log,
-      secrets: ctx.secrets
+      secrets: ctx.secrets,
+      drivers: { mysql, postgres, redis },
+      newId: randomUUID,
+      setInterval,
+      clearInterval,
+      setTimeout,
+      clearTimeout
     })
     server = s
     ctx.signal.addEventListener('abort', () => s.stop(), { once: true })

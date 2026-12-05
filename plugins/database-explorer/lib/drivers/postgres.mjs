@@ -48,8 +48,8 @@ export async function open(profile, password, o) {
       throw failure(e, password)
     }
   }
-  /** One statement of the person's, by the extended protocol, rows as arrays. @param {string} text */
-  const statement = (text) => query({ text, rowMode: 'array', queryMode: 'extended' })
+  /** One statement, by the extended protocol, rows as arrays, its parameters bound. @param {string} text @param {unknown[]} [values] */
+  const statement = (text, values) => query({ text, rowMode: 'array', queryMode: 'extended', ...(values !== undefined ? { values } : {}) })
   let server = 'PostgreSQL'
   try {
     const r = await query({ text: 'SHOW server_version', rowMode: 'array' })
@@ -73,19 +73,20 @@ export async function open(profile, password, o) {
     tls: /** @type {'verified' | 'off'} */ (tls !== null ? 'verified' : 'off'),
     /**
      * @param {string} sql
-     * @param {{ readOnly: boolean, timeoutMs: number, maxRows: number }} ro
+     * @param {{ readOnly: boolean, timeoutMs: number, maxRows: number, values?: unknown[] }} ro
      */
     async run(sql, ro) {
       const limit = `SET LOCAL statement_timeout = ${Math.max(1, Math.floor(ro.timeoutMs))}`
       if (!ro.readOnly) {
         // Inside the write flow's transaction
         await query(limit)
-        return shape(await statement(sql), ro.maxRows)
+        return shape(await statement(sql, ro.values), ro.maxRows)
       }
       await query('BEGIN READ ONLY')
       try {
         await query(limit)
-        if (!CURSORABLE.test(sql)) return shape(await statement(sql), ro.maxRows)
+        // A statement with parameters (the schema's) runs as it is: its results are small
+        if (!CURSORABLE.test(sql) || ro.values !== undefined) return shape(await statement(sql, ro.values), ro.maxRows)
         await statement(`DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${withoutTrailingSemicolons(sql)}`)
         return shape(await statement(`FETCH FORWARD ${ro.maxRows} FROM ${CURSOR}`), ro.maxRows)
       } finally {
