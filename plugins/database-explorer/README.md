@@ -1,0 +1,181 @@
+# Database Explorer
+
+An official Astera plugin: browse MySQL, PostgreSQL and Redis from your own connection profiles, run a statement in a
+read-only transaction, run the writes you approve in a transaction you commit or roll back, and save a masked summary
+of a table, a plan and some rows for an agent.
+
+## What it does
+
+- **Connections**: profiles of your own (name, kind, host, port, database, user, TLS, and "production"), kept per
+  project, so one project's connections never show in another's. The password is typed once and kept by Astera's secret
+  store for the plugin (see Profiles and passwords).
+- **Schema**: for MySQL the databases, for PostgreSQL the connected database's schemas; under the one you pick, its
+  tables and views; under a table, its columns (type, null) and indexes.
+- **Statements**: one statement a run, in read mode by default (see Read mode). Run, Explain, Explain analyze, a time
+  limit of 1 to 300 seconds (30 by default), Cancel while it runs, and the last 50 statements of each connection.
+- **Results**: up to 5,000 rows, in pages; a cell longer than 1,000 characters is cut in the grid, and clicking it shows
+  the whole value (up to 1 MiB).
+- **Write mode** (see Write mode): each statement approved, run in a transaction you commit or roll back.
+- **Redis**: keys by `SCAN` with a pattern and a count, each with its type and its time to live; a key's value by its type.
+- **Save for agent**: a Markdown file in the project with the table you picked, the last plan and up to 50 rows of the
+  result, secret-looking values masked; you see the whole file before it is written.
+- Opens as a tab (the command "Open Database Explorer") and in the sidebar.
+- Speaks English, Korean, Japanese and Spanish, following Astera's language.
+
+## What it does not do
+
+- No SSH tunnel, no proxy, and no database but MySQL, PostgreSQL and Redis.
+- No Redis write of any kind, no `FLUSHALL` or `FLUSHDB`, no `KEYS`: it sends only `SCAN`, `TYPE`, `PTTL`, `STRLEN`,
+  `GETRANGE`, `HSCAN`, `SSCAN`, `ZRANGE`, `LRANGE` and `XRANGE`.
+- No editing in the grid, and no import or export of data.
+- No copy button: Astera does not let a plugin's page write the clipboard. Save for agent writes rows, masked, to a file.
+- It never claims a statement is safe from its text. In MySQL's read mode it refuses statements by their first word
+  (see Read mode), which only ever keeps a statement from being sent.
+
+## Trust level
+
+Database Explorer is **trusted code**: it has a host program, which connects to your databases from this computer with
+the passwords you give it. Astera says so when you install it, and the panel says so at the top. The permissions below
+are what the plugin asks Astera for, not a limit on what its host program could do.
+
+It carries its database drivers in its own folder, and their licenses in `THIRD_PARTY_NOTICES.txt`: `mysql2` 3.24.6,
+`pg` 8.23.1 and `@redis/client` 6.3.1 (MIT), with the 22 packages they need (MIT, ISC and Apache-2.0). Each driver is
+loaded the first time a connection of its kind opens.
+
+## What it asks for, and why
+
+| Permission | Why |
+|---|---|
+| `panels.register` | its panel |
+| `commands.register` | the command "Open Database Explorer" |
+| `workspace.read` | the open project, to keep each project's connections apart |
+| `files.read` | to read the CA certificate file you pick |
+| `files.write` | to write the file Save for agent makes, where you choose |
+
+It asks for no network permission: its host program makes the connections.
+
+## Profiles and passwords
+
+- A profile is kept in the panel's storage for the open project. It never holds the password.
+- The password goes from the panel to the host program once, which keeps it in the plugin's secret store (Astera's,
+  files only you can read) under the profile's id. It is never sent back to the panel, logged, or written to a file, and
+  the field is emptied after it is saved. A driver's error that repeats it has it replaced with `••••` before you see it.
+- Deleting a profile deletes its password. Removing the plugin deletes every password it kept.
+
+## TLS
+
+- For a host that is not this computer, TLS is on and verified by default: the certificate's chain and the host name.
+  For this computer (`localhost`, `127.x.x.x`, `::1`) it is off by default. You can pick a CA certificate (a `.pem`,
+  `.crt` or `.cer` file inside the open project; Astera's file picker shows the project's files).
+- Verification is never turned off: the choice is "Verify the certificate" or "No TLS". A server that does not offer
+  TLS is refused, never reached without it.
+- The MySQL driver checks a certificate against the server's name only, so a MySQL profile with TLS verified needs the server's
+  name rather than an IP address; the form says so. MySQL's own auto-generated certificate names no host, so a server
+  using it is refused with TLS verified: give the server a certificate that names it, or use No TLS on a network you
+  trust.
+
+## Read mode
+
+Each run is one statement (a second one is refused by the driver: `multipleStatements` off for MySQL, the extended
+protocol for PostgreSQL), run inside a read-only transaction (`START TRANSACTION READ ONLY`, `BEGIN READ ONLY`) that is
+rolled back after.
+
+- What it stops: the server refuses a write to a table inside a read-only transaction.
+- What it does not stop: functions with side effects, `SELECT … FOR UPDATE` taking locks, `pg_terminate_backend` and
+  MySQL's `GET_LOCK` still run. Use an account that may only read (`GRANT SELECT`, or PostgreSQL's
+  `pg_read_all_data`).
+- MySQL commits by itself before a schema change, a grant, a lock and the like, so its read-only transaction holds none
+  of those. In read mode MySQL is sent only a statement that reads: one starting with `SELECT`, `WITH`, `SHOW`,
+  `DESCRIBE`, `DESC`, `EXPLAIN`, `TABLE`, `VALUES` or a parenthesis, read past comments (never past a `/*! … */`
+  comment, which MySQL runs). Anything else is refused before it is sent and the panel says to use write mode.
+- **Explain** shows the plan without running the statement. **Explain analyze** runs it, in read mode's read-only
+  transaction, and the panel says so.
+
+## Write mode
+
+- Never on a production profile: the panel offers no write mode there and the host program refuses one.
+- You switch to it, and each run asks first, naming the connection, the database and the statement (Cancel has the
+  focus). Approved, it runs once in a transaction left open: the panel shows the rows changed and the rows it returned
+  (`RETURNING`), and you **Commit** or **Roll back**.
+- An open transaction is rolled back by itself after 2 minutes, when its panel closes (within 30 seconds; 2.5 minutes for
+  a panel in a hidden window, whose timers Chromium then wakes once a minute) and when the plugin stops.
+- On MySQL only a statement that changes rows (`INSERT`, `UPDATE`, `DELETE`, `REPLACE`, read past comments) runs in a
+  transaction that can be rolled back. Any other statement, a `CREATE`, `DROP`, `GRANT` or `CALL` for one, is said before
+  approval to commit at once, and no Roll back is offered after it. On PostgreSQL a statement that cannot run in a
+  transaction fails and says so.
+- A write uses a connection of its own, closed after it, so a setting it changes (`SET`, `USE`) never reaches a later
+  statement.
+
+## Redis
+
+Keys by `SCAN` (a pattern of up to 256 characters, a count of 10 to 1,000), never `KEYS`, each with its type and its
+time to live. A key's value by its type: a string up to 1 MiB, the first 500 fields, members or items of a hash, set,
+sorted set or list, the first 100 entries of a stream; a key of another type (a module's) is named and not shown. Keys
+and values are treated as sensitive: shown when you open a key, kept only for the result you page through.
+
+## Save for agent
+
+The file holds the connection's name and kind and its database (never the host, the user or the password), the table you
+picked in the schema with its columns and indexes, the last plan with its column names, and up to 50 rows of the page
+shown with how many rows the whole result had. Values in a column whose name holds `pass`, `pwd`, `secret`, `token`,
+`key`, `hash`, `salt`, `email` or `phone` (any case) are `••••`; a cell is cut at 200 characters. Preview shows the whole
+file; Save asks where in the project to write it (a second click writes it when the dialog took longer than Astera keeps
+the first click).
+
+## Limits
+
+- A statement runs for its time limit (1 to 300 seconds, 30 by default) and is stopped there by the server
+  (`statement_timeout`, MySQL's `max_execution_time` for a `SELECT`) and, a second later, by the plugin. An answer that
+  comes only at the limit is said to have timed out (MySQL's `SLEEP` answers 1 when stopped), and a write's is rolled
+  back. **Cancel** stops it on the server (`KILL QUERY`, `pg_cancel_backend`, from a second connection).
+- At most 5,000 rows a result (MySQL's `sql_select_limit`, a PostgreSQL cursor) and 32 MiB in all, each cell kept up to
+  1 MiB. Pages hold up to 500 rows and 48,000 bytes; the line above says which rows a page shows. The last 5 results of
+  a panel, and 10 in all, are kept to page through.
+- A whole value is read in pieces of 40,000 characters, at most 12 a second (Astera lets a panel make 20 calls a
+  second), with how far it got.
+- Each statement, schema read and transaction has a connection of its own, at most four a connection profile; a fifth
+  waits for one. A free connection is closed after 5 minutes unused, and all of them when the plugin stops. Opening one
+  has 10 seconds; a schema read or a Redis read has 12.
+- A statement the panel started is stopped when its panel closes (it renews its statements every 10 seconds; one not
+  renewed for 30 seconds is stopped, 2.5 minutes for a hidden panel).
+
+## Which computer
+
+The plugin connects from the computer its Astera Host runs on, to the profile's host and port only. A profile for this
+computer reaches this computer's databases.
+
+## What was verified, and against what
+
+On 2026-12-05, on Windows, from a development build of Astera on a scratch profile, against MySQL 8.4.13, PostgreSQL
+17.12 and Redis 7.4.12 in containers made for the run (each on a loopback port, with random passwords, seeded with a
+20-row table holding a token and an address, a 6,000-row table, a read-only and a writer account, and Redis keys of
+seven types with and without a time to live), removed after it with every other container, network and image on the
+computer checked unchanged:
+
+- the panel from the sidebar and from the command (a tab), in Korean; passwords only in the secret store (no copy in
+  the panel's storage or the plugin's log);
+- the schema of each, `SELECT * FROM items`, the 6,000-row table cut at 5,000 with paging, a 6,000-character cell whole;
+- read mode refusing an `UPDATE`, two statements, PostgreSQL's `CREATE TABLE`, and MySQL's `CREATE TABLE` and a
+  commented `DROP TABLE` (also on a production profile) before sending them;
+- time limits and Cancel on both, the statement gone from the server's process list;
+- Explain and Explain analyze on both;
+- write mode: an `UPDATE` rolled back and committed (the row checked each time), an `UPDATE … RETURNING` showing its
+  rows, MySQL's `CREATE TABLE` said to commit at once, a transaction rolled back by itself after 2 minutes, a read during
+  an open transaction leaving it open and its Commit kept; no write mode on a production profile;
+- TLS verified: MySQL's self-signed certificate refused, its own CA picked and its certificate then refused for naming
+  no host; PostgreSQL without TLS refused rather than reached without it; a MySQL IP address with TLS verified refused in
+  the form;
+- a wrong password refused with the server's words and without the password;
+- Redis: scan, types and times to live, each type's value within its limit, a 2 MiB string cut at 1 MiB and read whole
+  with its progress;
+- Save for agent: the preview and the file in the project, the token and the address masked, the plan's column names;
+- closing the sidebar view stopping a running statement and rolling back an open transaction within 30 seconds;
+- updating the plugin with profiles and passwords kept, and removing it with its data, every password deleted.
+
+Before that, the plugin's driver modules alone, against the same containers: a second statement refused, a write
+refused by the read-only transaction, the read-only account refusing a write outside it, parameters bound, and a wrong
+password said without it.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE). The drivers it carries keep their own licenses, in `THIRD_PARTY_NOTICES.txt`.
