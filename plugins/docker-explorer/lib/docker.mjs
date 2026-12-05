@@ -6,7 +6,7 @@ import { isLocalEndpoint } from './endpoint.mjs'
 import { maskCommandLine, maskInspect } from './mask.mjs'
 
 export const READ_TIMEOUT_MS = 12_000
-/** How much of inspect's text the panel is sent. */
+/** How much of inspect's text the panel is sent, measured as JSON writes it into the answer. */
 export const INSPECT_TEXT_MAX = 50_000
 const DETAIL_MAX = 500
 
@@ -240,8 +240,23 @@ export async function inspect(runner, id) {
   })
   if (!r.ok) return r
   const text = JSON.stringify(maskInspect(r.value), null, 2)
-  return text.length > INSPECT_TEXT_MAX ? { ok: true, text: text.slice(0, INSPECT_TEXT_MAX), truncated: true } : { ok: true, text, truncated: false }
+  if (jsonBytes(text) <= INSPECT_TEXT_MAX) return { ok: true, text, truncated: false }
+  // The longest start of the text whose JSON fits, never ending inside a surrogate pair
+  let lo = 0
+  let hi = Math.min(text.length, INSPECT_TEXT_MAX)
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (jsonBytes(text.slice(0, mid)) <= INSPECT_TEXT_MAX) lo = mid
+    else hi = mid - 1
+  }
+  const last = text.charCodeAt(lo - 1)
+  if (last >= 0xd800 && last <= 0xdbff) lo--
+  return { ok: true, text: text.slice(0, lo), truncated: true }
 }
+
+/** The bytes a text takes inside a JSON answer, its quotes included. */
+/** @param {string} s */
+const jsonBytes = (s) => Buffer.byteLength(JSON.stringify(s))
 
 /**
  * One snapshot of resource use, of one container or of all running ones.

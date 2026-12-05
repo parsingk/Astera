@@ -93,6 +93,12 @@ describe('reading Docker', () => {
     const big = await inspect(fakeRunner([[/^inspect /, { stdout: JSON.stringify([{ Id: 'a', Config: { Labels: { note: 'n'.repeat(200_000) } } }]) }]]), 'a')
     expect(big.ok && big.truncated).toBe(true)
     expect(big.text.length).toBeLessThanOrEqual(50_000)
+    // Measured as JSON writes it into the answer: quotes and line ends take two bytes there
+    const labels = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`l${i}`, 'a "quoted" value\nwith a line']))
+    const quoted = await inspect(fakeRunner([[/^inspect /, { stdout: JSON.stringify([{ Id: 'a', Config: { Labels: labels } }]) }]]), 'a')
+    expect(quoted.ok && quoted.truncated).toBe(true)
+    expect(Buffer.byteLength(JSON.stringify(quoted.text))).toBeLessThanOrEqual(50_000)
+    expect(quoted.text.length).toBeGreaterThan(30_000)
   })
 
   it('answers failed for output that is not JSON', async () => {

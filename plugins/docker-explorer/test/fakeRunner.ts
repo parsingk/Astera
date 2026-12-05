@@ -3,10 +3,21 @@
 export type FakeResult = { code?: number | null; stdout?: string; stderr?: string; failure?: string; detail?: string }
 export type FakeAnswer = FakeResult | ((args: string[]) => FakeResult)
 
+/** A stream the test drives: `say` hands it output, `finish` ends it, `stopped` says whether the code under test stopped it. */
+export type FakeStream = {
+  args: string[]
+  timeoutMs: number
+  say(text: string): void
+  finish(r: FakeResult): void
+  stopped: boolean
+}
+
 export function fakeRunner(answers: Array<[RegExp, FakeAnswer]>) {
   const calls: Array<{ args: string[]; timeoutMs: number }> = []
+  const streams: FakeStream[] = []
   return {
     calls,
+    streams,
     async run(args: string[], o: { timeoutMs: number }) {
       calls.push({ args, timeoutMs: o.timeoutMs })
       const hit = answers.find(([re]) => re.test(args.join(' ')))
@@ -14,8 +25,31 @@ export function fakeRunner(answers: Array<[RegExp, FakeAnswer]>) {
       const a = typeof hit[1] === 'function' ? hit[1](args) : hit[1]
       return { code: 0, stdout: '', stderr: '', ...a }
     },
-    stream(): never {
-      throw new Error('stream is not faked here')
+    stream(args: string[], o: { timeoutMs: number; onOutput(text: string, from: 'out' | 'err'): void }) {
+      let settle: (r: FakeResult) => void = () => {}
+      const done = new Promise<FakeResult & { stdout: string; stderr: string }>((resolve) => {
+        settle = (r) => resolve({ code: 0, stdout: '', stderr: '', ...r })
+      })
+      let ended = false
+      const s: FakeStream = {
+        args,
+        timeoutMs: o.timeoutMs,
+        say: (text) => o.onOutput(text, 'out'),
+        finish(r) {
+          if (ended) return
+          ended = true
+          settle(r)
+        },
+        stopped: false
+      }
+      streams.push(s)
+      return {
+        done,
+        stop() {
+          s.stopped = true
+          s.finish({ code: null, failure: 'cancelled' })
+        }
+      }
     }
   }
 }

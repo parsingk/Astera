@@ -8,7 +8,10 @@
 // and tsc only: Astera never loads @astera-app/plugin-sdk, and a plain object is the plugin `definePlugin` would have
 // returned.
 
+import { randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
 import os from 'node:os'
+import { createRunner } from './lib/process.mjs'
 import { createServer } from './lib/server.mjs'
 
 /** @typedef {import('@astera-app/plugin-sdk').PluginDefinition} PluginDefinition */
@@ -25,7 +28,13 @@ export default {
       platform: process.platform,
       post: (message) => ctx.panels.post(message),
       now: Date.now,
-      log: ctx.log
+      log: ctx.log,
+      runner: createRunner(),
+      fs,
+      env: process.env,
+      newId: randomUUID,
+      setInterval,
+      clearInterval
     })
     server = s
     ctx.signal.addEventListener('abort', () => s.stop(), { once: true })
