@@ -26,6 +26,7 @@
   let containers = []
   let images = []
   let projects = []
+  const TABS = ['containers', 'images', 'compose']
   let tab = 'containers'
   /** The state filter's value (view.js STATES), and the listbox that picks it. */
   const STATES = ['running', 'exited', 'paused', 'all']
@@ -199,8 +200,11 @@
     if (typeof st.hostname === 'string') host = st.hostname
     renderHead()
     showStatus('')
-    if (st.ok && st.server !== null) await loadTab()
-    else renderCompose()
+    // Every tab's count from the start, the shown tab first
+    if (st.ok && st.server !== null) {
+      await loadTab(tab)
+      for (const other of TABS) if (other !== tab) await loadTab(other)
+    } else renderCompose()
   }
 
   /** Every page of a list, each cut from the list the first page came from (its snapshot); when that list is gone the
@@ -226,14 +230,14 @@
     }
   }
 
-  async function loadTab() {
-    if (tab === 'containers') {
+  async function loadTab(which) {
+    if (which === 'containers') {
       containers = (await loadList('containers')) ?? containers
       $('count-containers').textContent = String(containers.length)
       if (selected !== null) selected = containers.find((c) => c.id === selected.id) ?? null
       renderContainers()
       if (selected === null) showDetailEmpty()
-    } else if (tab === 'images') {
+    } else if (which === 'images') {
       images = (await loadList('images')) ?? images
       $('count-images').textContent = String(images.length)
       renderImages()
@@ -248,11 +252,13 @@
 
   function showTab(which) {
     tab = which
-    for (const name of ['containers', 'images', 'compose']) {
+    for (const name of TABS) {
       $(`tab-${name}`).setAttribute('aria-selected', String(name === which))
+      // One Tab stop, on the tab picked; the arrows reach the others
+      $(`tab-${name}`).tabIndex = name === which ? 0 : -1
       $(`pane-${name}`).hidden = name !== which
     }
-    if (st !== null && st.ok && st.server !== null) void loadTab()
+    if (st !== null && st.ok && st.server !== null) void loadTab(which)
     else if (which === 'compose') renderCompose()
   }
 
@@ -334,6 +340,7 @@
     $('log-tools').hidden = which !== 'logs'
     for (const name of ['inspect', 'logs', 'stats']) {
       $(`d-tab-${name}`).setAttribute('aria-selected', String(name === which))
+      $(`d-tab-${name}`).tabIndex = name === which ? 0 : -1
       $(`d-${name}`).hidden = name !== which
     }
     stopStats()
@@ -582,8 +589,10 @@
     })
     label()
     $('refresh').addEventListener('click', () => void refresh())
-    for (const name of ['containers', 'images', 'compose']) $(`tab-${name}`).addEventListener('click', () => showTab(name))
+    for (const name of TABS) $(`tab-${name}`).addEventListener('click', () => showTab(name))
+    listbox.rove($('main-tabs'), '[role=tab]', { vertical: false, onMove: (b) => showTab(b.id.slice('tab-'.length)) })
     for (const name of ['inspect', 'logs', 'stats']) $(`d-tab-${name}`).addEventListener('click', () => showDetail(name))
+    listbox.rove($('detail-tabs'), '[role=tab]', { vertical: false, onMove: (b) => showDetail(b.id.slice('d-tab-'.length)) })
     $('search').addEventListener('input', renderContainers)
     $('follow').addEventListener('change', () => {
       if (selected === null) return

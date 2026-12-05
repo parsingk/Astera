@@ -3,9 +3,9 @@
 ## Unreleased
 
 The panel draws from Astera's theme, in every theme (Astera 1.5.7's theme variables): the context, address and versions on one bar
-with Refresh as an icon, underline tabs with counts, the state filter as the app's own list, containers grouped by Compose
-project with a state dot and start, stop and restart as named icons, Follow and Clear in the logs' tab row, and a spinner
-while an approved command runs.
+with Refresh as an icon, underline tabs with counts (all three filled on each refresh), the state filter as the app's own
+list, containers grouped by Compose project with a state dot and start, stop and restart as named icons, Follow and Clear
+beside the logs' tabs, and a spinner while an approved command runs. Tabs move with the arrow keys, Home and End.
 
 ## 0.1.0
 

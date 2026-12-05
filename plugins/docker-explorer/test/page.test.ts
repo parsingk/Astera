@@ -150,6 +150,24 @@ describe('Docker Explorer’s page in the app’s theme', () => {
     expect(read('panel.js')).toContain("$('count-containers').textContent = String(containers.length)")
   })
 
+  // The final review: Images and Compose showed no count until each tab was opened
+  it('a refresh fills every tab’s count, the shown tab first', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/if \(st\.ok && st\.server !== null\) \{\s*await loadTab\(tab\)\s*for \(const other of TABS\) if \(other !== tab\) await loadTab\(other\)\s*\}/)
+    expect(js).toContain('async function loadTab(which) {')
+  })
+
+  it('moves between tabs with the arrows, one Tab stop on the tab picked', () => {
+    const page = read('index.html')
+    expect(page).toContain('<nav id="main-tabs" class="tabs" role="tablist">')
+    expect(page).toContain('<nav id="detail-tabs" class="tabs" role="tablist">')
+    const js = read('panel.js')
+    expect(js).toContain("listbox.rove($('main-tabs'), '[role=tab]', { vertical: false, onMove: (b) => showTab(b.id.slice('tab-'.length)) })")
+    expect(js).toContain("listbox.rove($('detail-tabs'), '[role=tab]', { vertical: false, onMove: (b) => showDetail(b.id.slice('d-tab-'.length)) })")
+    expect(js).toContain("$(`tab-${name}`).tabIndex = name === which ? 0 : -1")
+    expect(js).toContain("$(`d-tab-${name}`).tabIndex = name === which ? 0 : -1")
+  })
+
   it('Follow and Clear sit in the detail tab row’s tool group', () => {
     const page = read('index.html')
     const start = page.indexOf('class="tab-tools"')
@@ -158,6 +176,10 @@ describe('Docker Explorer’s page in the app’s theme', () => {
     expect(tools).toContain('id="follow"')
     expect(tools).toContain('id="logs-clear"')
     expect(read('panel.css')).toMatch(/\.tab-tools \{[^}]*align-self: center;/)
+    // Beside the tablist, not in it: a tablist holds tabs only
+    const nav = page.slice(page.indexOf('<nav id="detail-tabs"'), page.indexOf('</nav>', page.indexOf('<nav id="detail-tabs"')))
+    expect(nav).not.toContain('tab-tools')
+    expect(page).toMatch(/<div class="tab-row">\s*<nav id="detail-tabs"/)
   })
 
   it('container actions are icon buttons with names', () => {

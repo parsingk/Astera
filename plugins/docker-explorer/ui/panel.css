@@ -321,6 +321,16 @@ button.select[aria-expanded='true'] {
 .detail .tabs {
   padding: 0;
 }
+/* The detail tabs and, beside them (not inside the tablist), the logs' tools: one row on one line */
+.tab-row {
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.tab-row .tabs {
+  flex: 1;
+  border-bottom: 0;
+}
 .tabs button[role='tab'] {
   padding: 7px 10px;
   color: var(--astera-text-dim, #a1a1a1);

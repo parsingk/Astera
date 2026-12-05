@@ -49,10 +49,10 @@
         </div>
       </div>
 
-      <nav class="tabs" role="tablist">
+      <nav id="main-tabs" class="tabs" role="tablist">
         <button id="tab-containers" type="button" role="tab" aria-selected="true"><span data-text="tabContainers">Containers</span><span id="count-containers" class="count"></span></button>
-        <button id="tab-images" type="button" role="tab" aria-selected="false"><span data-text="tabImages">Images</span><span id="count-images" class="count"></span></button>
-        <button id="tab-compose" type="button" role="tab" aria-selected="false"><span data-text="tabCompose">Compose</span><span id="count-compose" class="count"></span></button>
+        <button id="tab-images" type="button" role="tab" aria-selected="false" tabindex="-1"><span data-text="tabImages">Images</span><span id="count-images" class="count"></span></button>
+        <button id="tab-compose" type="button" role="tab" aria-selected="false" tabindex="-1"><span data-text="tabCompose">Compose</span><span id="count-compose" class="count"></span></button>
       </nav>
 
       <section id="pane-containers" class="pane">
@@ -69,15 +69,17 @@
             <p id="detail-empty" class="note" data-text="pickContainer">Pick a container to see its details.</p>
             <div id="detail-body" hidden>
               <h2 id="detail-title"></h2>
-              <nav class="tabs" role="tablist">
-                <button id="d-tab-inspect" type="button" role="tab" aria-selected="true" data-text="detailInspect">Inspect</button>
-                <button id="d-tab-logs" type="button" role="tab" aria-selected="false" data-text="detailLogs">Logs</button>
-                <button id="d-tab-stats" type="button" role="tab" aria-selected="false" data-text="detailStats">Stats</button>
+              <div class="tab-row">
+                <nav id="detail-tabs" class="tabs" role="tablist">
+                  <button id="d-tab-inspect" type="button" role="tab" aria-selected="true" data-text="detailInspect">Inspect</button>
+                  <button id="d-tab-logs" type="button" role="tab" aria-selected="false" tabindex="-1" data-text="detailLogs">Logs</button>
+                  <button id="d-tab-stats" type="button" role="tab" aria-selected="false" tabindex="-1" data-text="detailStats">Stats</button>
+                </nav>
                 <span class="tab-tools" id="log-tools" hidden>
                   <label class="check"><input id="follow" type="checkbox" /> <span data-text="follow">Follow</span></label>
                   <button id="logs-clear" type="button" class="ghost" data-text="clearLogs">Clear</button>
                 </span>
-              </nav>
+              </div>
               <div id="d-inspect" class="pane">
                 <p class="note faint small" data-text="inspectMasked">Environment values are shown as ••••.</p>
                 <p id="inspect-note" class="note warn" hidden></p>
