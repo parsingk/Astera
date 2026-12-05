@@ -1,6 +1,7 @@
 // Database Explorer's page (PE-05 under ADR-008's CSP): classic scripts of its own, loaded in order, no inline script or
 // handler, no address in its own code, no HTML from text, no network or secret call of the broker's (its Host code
-// connects; files only for a CA and Save for agent), and the password sent once and never kept in the page.
+// connects; files only for a CA and Save for agent, the clipboard only for a copy), and the password sent once and never
+// kept in the page. Since the plugin panel theme design it draws from the theme Astera hands it, with no native select.
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import path from 'node:path'
@@ -9,7 +10,7 @@ import { loadUi } from './loadUi'
 
 const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 const read = (file: string): string => readFileSync(path.join(ui, file), 'utf8')
-const LIBS = ['lib/text.js', 'lib/profiles.js', 'lib/grid.js', 'lib/context.js']
+const LIBS = ['lib/text.js', 'lib/profiles.js', 'lib/grid.js', 'lib/context.js', 'lib/listbox.js', 'lib/copy.js']
 const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('Database Explorer’s page', () => {
@@ -24,18 +25,19 @@ describe('Database Explorer’s page', () => {
   })
 
   it('names only files it carries', () => {
-    const named = [...read('index.html').matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1])
+    // An icon's <use href="#…"> names a symbol of the page itself
+    const named = [...read('index.html').matchAll(/(?:src|href)="([^"#][^"]*)"/g)].map((m) => m[1])
     expect(named).toContain('panel.css')
     for (const file of named) expect(existsSync(path.join(ui, file)), file).toBe(true)
   })
 
   it('keeps to what a plugin page may do', () => {
     expect(read('index.html')).not.toMatch(/\son[a-z]+=/i)
-    for (const file of ['index.html', 'panel.css', ...scripts()]) expect(read(file), file).not.toMatch(/https?:\/\//)
+    for (const file of ['index.html', 'panel.css', ...scripts()]) expect(read(file).replace(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"|'http:\/\/www\.w3\.org\/2000\/svg'/g, ''), file).not.toMatch(/https?:\/\//)
     for (const file of scripts()) expect(read(file), file).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/)
   })
 
-  it('talks to its Host code, and to the broker only for files', () => {
+  it('talks to its Host code, and to the broker only for files and the clipboard', () => {
     expect(read('panel.js')).toContain('window.astera.host.send(')
     expect(read('panel.js')).toContain('bridge.host.onMessage(')
     for (const file of scripts()) {
@@ -70,12 +72,7 @@ describe('Database Explorer’s page', () => {
   })
 
   it('offers no write mode on a production profile', () => {
-    expect(read('panel.js')).toMatch(/\$\('mode-write-wrap'\)\.hidden = current\.production/)
-  })
-
-  it('draws dark, on a background of its own', () => {
-    expect(read('panel.css')).toMatch(/color-scheme: dark;/)
-    expect(read('panel.css')).toMatch(/body \{[^}]*background: Canvas;/)
+    expect(read('panel.js')).toMatch(/\$\('mode-write'\)\.hidden = current\.production/)
   })
 
   // The real run: a wide result widened the whole page (a grid's implicit column grows to its content), so the page
@@ -83,17 +80,6 @@ describe('Database Explorer’s page', () => {
   it('keeps a wide result scrolling inside its box', () => {
     expect(read('panel.css')).toMatch(/\.side,\s*\.main\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
     expect(read('panel.css')).toMatch(/\.work\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
-  })
-
-  // The real run: the databases and the tables read as one list, the picked database not marked
-  it('marks the picked database and table, and names whose tables are listed', () => {
-    expect(read('index.html')).toMatch(/<h3 id="schema-dbs-title"[^>]*hidden><\/h3>\s*<ul id="schema-dbs"/)
-    // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
-    expect(read('panel.js')).toMatch(/\$\('schema-dbs-title'\)\.textContent = t\(current\.kind === 'postgres' \? 'schemas' : 'databases'\)/)
-    expect(read('index.html')).toMatch(/<h3 id="schema-tables-title"[^>]*hidden><\/h3>\s*<ul id="schema-tables"/)
-    expect(read('panel.js')).toMatch(/\$\('schema-tables-title'\)\.textContent = t\('tablesIn', \{ database \}\)/)
-    expect(read('panel.js')).toMatch(/markPicked\(\$\('schema-dbs'\), database\)/)
-    expect(read('panel.js')).toMatch(/markPicked\(\$\('schema-tables'\), table\)/)
   })
 
   // Final review I3: a second write while a transaction was open took over its Commit and Roll back, and a failing one
@@ -117,17 +103,86 @@ describe('Database Explorer’s page', () => {
     expect(read('panel.js')).toContain("t('rolledBackPartial')")
   })
 
-  // The real run: Copy page could never work, Astera refusing every permission a panel asks; Mermaid has no Copy either
-  it('offers no copy of its own', () => {
-    expect(read('index.html')).not.toMatch(/id="copy"/)
-    for (const file of scripts()) expect(read(file), file).not.toMatch(/navigator\.clipboard/)
-  })
-
   it('its modules load together and each names itself', () => {
-    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'grid', 'profiles', 'text'])
+    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'copy', 'grid', 'listbox', 'profiles', 'text'])
   })
 
   it('asks Astera for the language and the project', () => {
     expect(read('panel.js')).toContain('window.astera.context()')
+  })
+})
+
+// The plugin panel theme design: the panel draws from the theme, its choices are the app's own lists, the connection sits
+// atop the schema sidebar, and picked rows copy
+describe('Database Explorer’s page in the app’s theme', () => {
+  it('has no native select', () => {
+    expect(read('index.html')).not.toMatch(/<select\b/)
+    for (const file of scripts()) expect(read(file), file).not.toMatch(/createElement\('select'\)/)
+  })
+
+  it('the left sidebar holds the connection picker, its state line, then the schema', () => {
+    const page = read('index.html')
+    const side = page.slice(page.indexOf('<aside class="side">'), page.indexOf('</aside>'))
+    const at = (id: string): number => side.indexOf(`id="${id}"`)
+    const order = ['conn-title', 'conn-picker', 'conn-state', 'schema-title', 'schema-tree'].map(at)
+    for (const i of order) expect(i).toBeGreaterThan(-1)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    // New, edit and delete sit on the title row; the picker's list offers New too
+    for (const id of ['new-profile', 'edit-profile', 'delete-profile']) expect(side.indexOf(`id="${id}"`)).toBeLessThan(at('conn-picker'))
+    expect(read('panel.js')).toMatch(/listbox\.attach\(\$\('conn-picker'\), \$\('conn-list'\)/)
+  })
+
+  it('the schema is one tree: a database’s tables open under it, the picked ones marked', () => {
+    expect(read('index.html')).toMatch(/<ul id="schema-tree" class="tree" role="tree"><\/ul>/)
+    const js = read('panel.js')
+    // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
+    expect(js).toMatch(/\$\('schema-tree'\)\.setAttribute\('aria-label', t\(current\.kind === 'postgres' \? 'schemas' : 'databases'\)\)/)
+    expect(js).toMatch(/el\('ul', \{ role: 'group' \}/)
+    expect(js).toMatch(/markPicked\(tree, database\)/)
+    expect(js).toMatch(/markPicked\(tables, table\)/)
+  })
+
+  it('the form’s kind and TLS are listboxes', () => {
+    expect(read('panel.js')).toMatch(/listbox\.attach\(\$\('f-kind'\), \$\('f-kind-list'\)/)
+    expect(read('panel.js')).toMatch(/listbox\.attach\(\$\('f-tls'\), \$\('f-tls-list'\)/)
+  })
+
+  it('the grid has a pick column and a header checkbox', () => {
+    const js = read('panel.js')
+    expect(js).toContain("el('input', { type: 'checkbox', id: 'pick-all'")
+    expect(js).toContain("el('td', { className: 'pick' }, [box])")
+    expect(js).toContain('copy.pick(picked, r, { shift: e.shiftKey, ctrl: onBox || e.ctrlKey || e.metaKey }, lastPick)')
+  })
+
+  it('the result line has the selection count, Copy and its format menu', () => {
+    const page = read('index.html')
+    const bar = page.slice(page.indexOf('<div class="result-bar">'), page.indexOf('id="grid-wrap"'))
+    for (const id of ['sel-count', 'row-copy', 'row-copy-more', 'copy-menu', 'prev', 'next']) expect(bar, id).toContain(`id="${id}"`)
+  })
+
+  it('copies through clipboard.writeText only after a click or Ctrl+C, never navigator.clipboard', () => {
+    const js = read('panel.js')
+    for (const file of scripts()) expect(read(file), file).not.toMatch(/navigator\.clipboard/)
+    expect(js.split('bridge.clipboard.writeText(').length - 1).toBe(1)
+    expect(js).toContain("$('row-copy').addEventListener('click', () => void copyRows())")
+    expect(js).toMatch(/key === 'c' && String\(window\.getSelection\(\) \?\? ''\) === '' && picked\.length > 0\) \{\s*e\.preventDefault\(\)\s*void copyRows\(\)/)
+    // A value kept cut is never copied in part, and the call is measured as the bridge measures it
+    expect(js).toContain("showAlert(t('copyClipped', { rows: clipped.join(', ') }))")
+    expect(js).toContain('copy.callSize(body) > copy.CLIPBOARD_MAX')
+    expect(js).toContain('copy.pressAgain(startedAt, Date.now())')
+  })
+
+  it('draws dark, on the theme’s background', () => {
+    expect(read('panel.css')).toMatch(/color-scheme: dark;/)
+    expect(read('panel.css')).toMatch(/body \{[^}]*background: var\(--astera-bg, #0a0a0a\);/)
+  })
+
+  it('draws only from --astera variables', () => {
+    // Take each variable out with its fallback; what is left names no colour of its own but white on a solid button
+    const css = read('panel.css').replace(/var\(--astera-[a-z-]+(?:,(?:[^()]|\([^()]*\))*)?\)/g, 'VAR')
+    expect(css).not.toMatch(/\b(?:Canvas|CanvasText|GrayText|ButtonFace|ButtonText|Field|FieldText|Highlight)\b/)
+    expect(css).not.toMatch(/rgba?\(/)
+    expect([...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]).filter((c) => c !== '#fff')).toEqual([])
+    expect(css).not.toMatch(/var\(--(?!astera-)/)
   })
 })

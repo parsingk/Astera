@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+The panel draws from Astera's theme, in every theme (Astera 1.5.7's theme variables): the connection is a list atop the
+left sidebar with new, edit and delete on its title row, the schema one tree under it, and the statement and the result
+beside them; the form's kind and TLS and every other choice are the app's own lists, not the system's. Picked rows copy
+as tab-separated text, CSV, JSON or INSERT statements; a result now keeps binary values as hex for that, and marks a
+value it could not keep whole so a copy never takes part of one.
+
 ## 0.1.0
 
 The first version. MySQL, PostgreSQL and Redis from your own connection profiles, kept per project, the password kept

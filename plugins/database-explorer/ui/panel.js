@@ -1,13 +1,15 @@
 // Database Explorer's panel (PE-05). It runs in the panel's sandboxed guest: no Node and no network. Connections are
 // made by the plugin's own Host code, reached through window.astera.host.send (answers) and host.onMessage (a job's end,
-// an open transaction); the broker is used only to pick a CA file and to write the file Save for agent makes. Profiles
-// and the statement history are kept in the panel's storage, per project; a password goes once to the Host code, which
-// keeps it in the plugin's secret store, and the field is emptied. The rules live in the DOM-free modules beside it
-// (lib/, tested in Node); this file wires them to the page and is checked in the app on the hidden desktop. Text goes
-// in with textContent.
+// an open transaction); the broker is used only to pick a CA file, to write the file Save for agent makes, and to put
+// copied rows on the clipboard. Profiles and the statement history are kept in the panel's storage, per project; a
+// password goes once to the Host code, which keeps it in the plugin's secret store, and the field is emptied. The page
+// draws from the theme Astera hands it (plugin panel theme design): the connection picker atop the left sidebar, the
+// schema tree under it, the statement and the result beside them. The rules live in the DOM-free modules beside it (lib/,
+// tested in Node); this file wires them to the page and is checked in the app on the hidden desktop. Text goes in with
+// textContent.
 'use strict'
 ;(() => {
-  const { text, profiles, grid, context } = globalThis.databaseExplorer
+  const { text, profiles, grid, context, listbox, copy } = globalThis.databaseExplorer
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
@@ -15,6 +17,9 @@
   const TX_MAX_S = 120
   const CELL_MAX = 1024 * 1024
   const EARLY_KEPT = 50
+  const KINDS = ['mysql', 'postgres', 'redis']
+  const TLS = ['verify', 'off']
+  const SVG = 'http://www.w3.org/2000/svg'
 
   let lang = 'en'
   let t = text.translator(lang)
@@ -22,9 +27,12 @@
   const viewId = profiles.newId(random) + profiles.newId(random)
   let K = profiles.keys('none')
   let list = []
-  /** The profile picked, and the one in the form (a copy, saved on Save). */
+  /** The profile picked, whether it is connected, and the one in the form (a copy, saved on Save). */
   let current = null
+  let connected = false
   let editing = null
+  let formKind = 'mysql'
+  let formTls = 'verify'
   let tlsTouched = false
   let mode = 'read'
   /** This view's jobs (a statement, a transaction), by id: what to do when they end. */
@@ -42,16 +50,36 @@
   let redisCursor = '0'
   let redisSkip = 0
   let history = []
+  /** The rows of this page picked for a copy, the row clicked last, the format, and a copy loaded and waiting for one
+   *  more press (its loading outlasted the click it came from). */
+  let picked = []
+  let lastPick = null
+  let copyFormat = copy.FORMATS[0]
+  let pendingCopy = null
+  let copyBusy = false
+  let copyFlash = null
+  let pickerBox = null
+  let kindBox = null
+  let tlsBox = null
 
   const el = (tag, props = {}, children = []) => {
     const e = document.createElement(tag)
     for (const [k, v] of Object.entries(props)) {
       if (k === 'text') e.textContent = v
-      else if (k.startsWith('aria') || k === 'title') e.setAttribute(k === 'ariaLabel' ? 'aria-label' : k, v)
+      else if (k.startsWith('aria') || k === 'title' || k === 'role') e.setAttribute(k === 'ariaLabel' ? 'aria-label' : k.replace(/^aria([A-Z])/, (_, c) => `aria-${c.toLowerCase()}`), v)
       else e[k] = v
     }
     e.append(...children)
     return e
+  }
+  /** One of the page's icons (the sprite in index.html). */
+  const icon = (name, className = '') => {
+    const svg = document.createElementNS(SVG, 'svg')
+    svg.setAttribute('class', `i ${className}`.trim())
+    const use = document.createElementNS(SVG, 'use')
+    use.setAttribute('href', `#i-${name}`)
+    svg.append(use)
+    return svg
   }
 
   /** One message to the Host code; a refusal by Astera itself (the plugin not running, too many calls) reads as a failure. */
@@ -70,6 +98,12 @@
     document.documentElement.lang = lang
     for (const e of document.querySelectorAll('[data-text]')) e.textContent = t(e.dataset.text)
     for (const e of document.querySelectorAll('[data-label]')) e.setAttribute('aria-label', t(e.dataset.label))
+    for (const e of document.querySelectorAll('[data-title]')) {
+      e.setAttribute('title', t(e.dataset.title))
+      e.setAttribute('aria-label', t(e.dataset.title))
+    }
+    renderPicker()
+    renderFormChoices()
   }
   const showStatus = (message) => {
     $('status').textContent = message
@@ -92,6 +126,32 @@
     const code = text.codeOf(err)
     const key = `err.${code}`
     return t(key) === key ? t('failedCode', { code, reason: String(err && err.message ? err.message : err) }) : t(key)
+  }
+
+  /** A button that opens a menu of its own (history, the copy format): Escape or a click outside closes it. */
+  function popover(button, menu, build) {
+    const close = () => {
+      menu.hidden = true
+      button.setAttribute('aria-expanded', 'false')
+    }
+    button.addEventListener('click', (e) => {
+      e.stopPropagation()
+      if (!menu.hidden) return close()
+      build(close)
+      menu.hidden = false
+      button.setAttribute('aria-expanded', 'true')
+      menu.querySelector('button')?.focus()
+    })
+    menu.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        close()
+        button.focus()
+      }
+    })
+    document.addEventListener('mousedown', (e) => {
+      if (!menu.hidden && !menu.contains(e.target) && !button.contains(e.target)) close()
+    })
+    return close
   }
 
   // ---- Jobs: a statement or a transaction, renewed while this view lives
@@ -139,50 +199,57 @@
     })
   }
 
-  // ---- Profiles
+  // ---- Profiles: the picker atop the sidebar, new, edit and delete on its title row
 
   async function loadProfiles() {
     list = profiles.readProfiles(await bridge.storage.get(K.profiles))
-    renderProfiles()
+    if (current !== null) current = list.find((p) => p.id === current.id) ?? null
+    renderPicker()
   }
   async function saveProfiles() {
     await bridge.storage.set(K.profiles, list)
   }
-  function renderProfiles() {
-    const ul = $('profiles')
-    ul.replaceChildren()
+  /** The picker's face (the picked connection, its kind and whether it is production and connected) and its list. */
+  function renderPicker() {
+    const p = current
+    $('conn-picked').textContent = p === null ? t('noProfilePicked') : p.name
+    $('conn-badge').hidden = p === null || !p.production
+    $('conn-kind').hidden = p === null
+    $('conn-kind').textContent = p === null ? '' : t(`kind.${p.kind}`)
+    $('conn-dot').className = `dot${p !== null && connected ? '' : ' off'}`
+    $('edit-profile').disabled = p === null
+    $('delete-profile').disabled = p === null
     $('no-profiles').hidden = list.length > 0
-    for (const p of list) {
-      const li = el('li', { className: current !== null && current.id === p.id ? 'selected' : '' })
-      li.append(el('button', { type: 'button', className: 'name', text: p.name, title: `${t(`kind.${p.kind}`)} · ${p.host}:${p.port}`, onclick: () => void pick(p) }))
-      li.append(el('span', { className: 'badge', text: t(`kind.${p.kind}`) }))
-      if (p.production) li.append(el('span', { className: 'badge production', text: t('productionBadge') }))
-      li.append(el('button', { type: 'button', className: 'small', text: t('edit'), onclick: () => openForm(p) }))
-      li.append(el('button', { type: 'button', className: 'small', text: t('delete'), onclick: () => askDelete(p) }))
-      ul.append(li)
-    }
+    pickerBox?.refresh()
   }
 
   function openForm(p) {
     editing = JSON.parse(JSON.stringify(p))
     tlsTouched = false
-    $('f-kind').value = editing.kind
+    formKind = editing.kind
+    formTls = editing.tls
     $('f-name').value = editing.name
     $('f-host').value = editing.host
     $('f-port').value = String(editing.port)
     $('f-database').value = String(editing.database)
     $('f-user').value = editing.user
-    $('f-tls').value = editing.tls
     $('f-production').checked = editing.production
     $('f-error').hidden = true
     $('password').value = ''
+    renderFormChoices()
     renderFormNotes()
     $('form').hidden = false
     void refreshPasswordState()
     $('f-name').focus()
   }
+  function renderFormChoices() {
+    $('f-kind-value').textContent = t(`kind.${formKind}`)
+    $('f-tls-value').textContent = t(`tls.${formTls}`)
+    kindBox?.refresh()
+    tlsBox?.refresh()
+  }
   function readForm() {
-    const kind = $('f-kind').value
+    const kind = formKind
     const port = Number($('f-port').value)
     const db = $('f-database').value
     return {
@@ -193,7 +260,7 @@
       port: Number.isInteger(port) ? port : NaN,
       database: kind === 'redis' ? (db.trim() === '' ? 0 : Number(db)) : db,
       user: $('f-user').value,
-      tls: $('f-tls').value,
+      tls: formTls,
       production: $('f-production').checked
     }
   }
@@ -226,7 +293,7 @@
       return
     }
     editing = JSON.parse(JSON.stringify(draft))
-    renderProfiles()
+    renderPicker()
     if (current !== null && current.id === draft.id) await pick(draft)
   }
   async function refreshPasswordState() {
@@ -278,10 +345,11 @@
       await bridge.storage.delete(K.history(p.id))
       if (current !== null && current.id === p.id) {
         current = null
+        connected = false
         renderCurrent()
       }
       if (editing !== null && editing.id === p.id) $('form').hidden = true
-      renderProfiles()
+      renderPicker()
     }
     $('confirm-text').textContent = t('askDelete', { name: p.name })
     $('confirm').hidden = false
@@ -292,35 +360,36 @@
 
   async function pick(p) {
     current = p
+    connected = false
     clearAlert()
-    renderProfiles()
+    renderPicker()
     renderCurrent()
     history = (await bridge.storage.get(K.history(p.id))) ?? []
     if (!Array.isArray(history)) history = []
-    renderHistory()
     await connect()
   }
   function renderCurrent() {
     const p = current
-    $('conn-name').textContent = p === null ? '' : p.name
-    $('conn-state').textContent = p === null ? '' : t('notConnected')
+    $('conn-state').hidden = p === null
+    $('conn-server').textContent = p === null ? '' : t('notConnected')
     $('connect').hidden = p === null
     $('disconnect').hidden = true
     $('production-banner').hidden = p === null || !p.production
     $('sql').hidden = p === null || p.kind === 'redis'
+    $('schema').hidden = p === null || p.kind === 'redis'
     $('redis').hidden = p === null || p.kind !== 'redis'
-    $('agent').hidden = p === null || p.kind === 'redis'
+    $('agent').hidden = true
+    $('agent-toggle').setAttribute('aria-expanded', 'false')
     $('result').hidden = true
+    result = null
     if (p !== null) {
-      $('mode-write-wrap').hidden = current.production
+      $('mode-write').hidden = current.production
       if (current.production) setMode('read')
       else setMode(mode)
     }
     schemaState = { database: null, table: null, columns: null, indexes: null }
-    $('schema-dbs').replaceChildren()
-    $('schema-tables').replaceChildren()
-    $('schema-dbs-title').hidden = true
-    $('schema-tables-title').hidden = true
+    $('schema-tree').replaceChildren()
+    $('schema-cut').hidden = true
     $('schema-table').hidden = true
     $('r-keys').replaceChildren()
     $('r-next').hidden = true
@@ -334,27 +403,32 @@
       showAlert(problem(a))
       return
     }
-    $('conn-state').textContent = t('connected', { server: a.server, tls: a.tls === 'verified' ? t('tlsVerified') : t('tlsOff') })
+    connected = true
+    $('conn-server').textContent = t('connected', { server: a.server, tls: a.tls === 'verified' ? t('tlsVerified') : t('tlsOff') })
     $('connect').hidden = true
     $('disconnect').hidden = false
+    renderPicker()
   }
   async function disconnect() {
     if (current === null) return
     await call({ type: 'disconnect', profileId: current.id })
-    $('conn-state').textContent = t('notConnected')
+    connected = false
+    $('conn-server').textContent = t('notConnected')
     $('connect').hidden = false
     $('disconnect').hidden = true
+    renderPicker()
   }
   function setMode(m) {
     mode = current !== null && current.production ? 'read' : m
-    $('mode-read').checked = mode === 'read'
-    $('mode-write').checked = mode === 'write'
-    $('mode-note').textContent = t(mode === 'read' ? 'readNote' : 'writeNote')
+    $('mode-read').setAttribute('aria-checked', String(mode === 'read'))
+    $('mode-write').setAttribute('aria-checked', String(mode === 'write'))
+    $('mode-note-text').textContent = t(mode === 'read' ? 'readNote' : 'writeNote')
+    $('mode-note').classList.toggle('warn', mode === 'write')
     $('explain').disabled = mode === 'write'
     $('explain-analyze').disabled = mode === 'write'
   }
 
-  // ---- Schema
+  // ---- Schema: one tree, the open database's tables under it, the picked table's columns below
 
   async function schemaLevel(level, database, table) {
     const a = await call({ type: 'schema', view: viewId, profile: current, level, ...(database ? { database } : {}), ...(table ? { table } : {}) })
@@ -365,46 +439,63 @@
     // As many rows as one answer holds; `cut` when there were more
     return { rows: a.rows, cut: a.cut === true }
   }
-  const cutNote = () => el('li', { className: 'muted small', text: t('schemaCut') })
+  /** A row of the tree: a database (its tables open under it) or a table. */
+  function treeRow(kind, name, onclick, title) {
+    const b = el('button', { type: 'button', title: title ?? name, onclick })
+    if (kind === 'db') b.append(icon('down', 'chev'))
+    b.append(icon(kind, 'ico'), el('span', { className: 'label', text: name }))
+    if (kind === 'db') b.setAttribute('aria-expanded', 'false')
+    return el('li', { role: 'treeitem' }, [b])
+  }
   async function loadSchema() {
     clearAlert()
     const r = await schemaLevel('databases')
     if (r === null) return
-    $('schema-dbs-title').textContent = t(current.kind === 'postgres' ? 'schemas' : 'databases')
-    $('schema-dbs-title').hidden = false
-    const ul = $('schema-dbs')
-    ul.replaceChildren()
-    for (const [name] of r.rows) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: name, onclick: () => void loadTables(name) })]))
-    if (r.cut) ul.append(cutNote())
+    // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
+    $('schema-tree').setAttribute('aria-label', t(current.kind === 'postgres' ? 'schemas' : 'databases'))
+    $('schema-tree').replaceChildren(...r.rows.map(([name]) => treeRow('db', name, () => void loadTables(name))))
+    $('schema-cut').hidden = !r.cut
+    $('schema-table').hidden = true
   }
-  /** Marks the item of `list` named `name` as the one picked (and only it). */
+  /** Marks the row of `list` named `name` as the one picked (and only it). */
   function markPicked(list, name) {
     for (const li of list.children) {
       const button = li.querySelector('button')
-      const picked = button !== null && button.textContent === name
-      li.classList.toggle('selected', picked)
-      if (picked) button.setAttribute('aria-current', 'true')
+      const isIt = button !== null && button.querySelector('.label')?.textContent === name
+      if (isIt) button.setAttribute('aria-current', 'true')
       else button?.removeAttribute('aria-current')
     }
   }
   async function loadTables(database) {
+    const tree = $('schema-tree')
+    const row = [...tree.children].find((li) => li.querySelector('.label')?.textContent === database)
+    // A click on the open database closes it
+    if (row && row.querySelector('ul') !== null) {
+      row.querySelector('ul').remove()
+      row.querySelector('button').setAttribute('aria-expanded', 'false')
+      return
+    }
     schemaState = { database, table: null, columns: null, indexes: null }
     const r = await schemaLevel('tables', database)
     if (r === null) return
-    markPicked($('schema-dbs'), database)
-    $('schema-tables-title').textContent = t('tablesIn', { database })
-    $('schema-tables-title').hidden = false
-    const ul = $('schema-tables')
-    ul.replaceChildren()
-    for (const [name, type] of r.rows) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: name, title: type, onclick: () => void loadTable(database, name) })]))
-    if (r.cut) ul.append(cutNote())
+    for (const li of tree.children) {
+      li.querySelector('ul')?.remove()
+      li.querySelector('button')?.setAttribute('aria-expanded', 'false')
+    }
+    markPicked(tree, database)
+    if (!row) return
+    row.querySelector('button').setAttribute('aria-expanded', 'true')
+    const tables = el('ul', { role: 'group' }, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type)))
+    if (r.cut) tables.append(el('li', { className: 'note small', text: t('schemaCut') }))
+    row.append(tables)
     $('schema-table').hidden = true
   }
   async function loadTable(database, table) {
     const cols = await schemaLevel('columns', database, table)
     const idx = await schemaLevel('indexes', database, table)
     if (cols === null || idx === null) return
-    markPicked($('schema-tables'), table)
+    const tables = [...$('schema-tree').children].find((li) => li.querySelector('.label')?.textContent === database)?.querySelector('ul')
+    if (tables) markPicked(tables, table)
     schemaState = { database, table, columns: cols.rows, indexes: idx.rows }
     $('schema-table-name').textContent = `${database}.${table}`
     const lines = [...cols.rows.map((c) => c.slice(0, 3).join('  ')), '', ...idx.rows.map((i) => i.join('  '))]
@@ -415,14 +506,31 @@
 
   // ---- Statements
 
-  function renderHistory() {
-    const ul = $('history')
-    ul.replaceChildren()
-    for (const s of history) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: s, title: s, onclick: () => ($('sql-text').value = s) })]))
+  function buildHistory(close) {
+    const menu = $('history')
+    menu.replaceChildren(
+      ...(history.length === 0
+        ? [el('li', { className: 'note small', text: t('historyEmpty') })]
+        : history.map((s) =>
+            el('li', { role: 'none' }, [
+              el('button', {
+                type: 'button',
+                role: 'menuitem',
+                className: 'mono',
+                title: s,
+                text: s,
+                onclick: () => {
+                  $('sql-text').value = s
+                  close()
+                  $('sql-text').focus()
+                }
+              })
+            ])
+          ))
+    )
   }
   async function remember(sql) {
     history = profiles.historyAfterAdd(history, sql)
-    renderHistory()
     await bridge.storage.set(K.history(current.id), history).catch(() => {})
   }
   async function run(explain) {
@@ -468,7 +576,9 @@
     if (typeof m.affectedRows === 'number') notes.push(t('affected', { n: m.affectedRows }))
     if (m.rowCount === 0 && m.columns.length > 0) notes.push(t('noRows'))
     $('result-note').textContent = notes.join(' ')
+    $('result-note').className = m.cut || m.truncatedBytes ? 'warn' : ''
     $('result').hidden = false
+    $('copy-pick').hidden = current === null || current.kind === 'redis'
     await loadPage(0)
     if (isPlan) lastPlan = context.planText(result.columns, result.rows.map((r) => r.map((c) => c.text)))
   }
@@ -482,50 +592,206 @@
     result.rows = a.rows
     result.offset = offset
     result.next = a.next
+    // A new page, or a new result, starts with nothing picked
+    picked = []
+    lastPick = null
+    pendingCopy = null
     renderGrid()
   }
+  const pickable = () => current !== null && current.kind !== 'redis'
   function renderGrid() {
     const head = $('grid-head')
     const body = $('grid-body')
-    head.replaceChildren(el('tr', {}, result.columns.map((c) => el('th', { text: c }))))
+    const rowsPickable = pickable()
+    const headCells = result.columns.map((c) => el('th', { text: c }))
+    if (rowsPickable) {
+      const all = el('input', { type: 'checkbox', id: 'pick-all', ariaLabel: t('pickAll') })
+      all.addEventListener('change', () => {
+        picked = all.checked ? result.rows.map((_, i) => i) : []
+        drawPicks()
+      })
+      headCells.unshift(el('th', { className: 'pick' }, [all]))
+    }
+    head.replaceChildren(el('tr', {}, headCells))
     body.replaceChildren()
     result.rows.forEach((row, r) => {
-      body.append(
-        el(
-          'tr',
-          {},
-          row.map((c, col) => {
-            const f = grid.formatCell(c)
-            const td = el('td', { className: f.kind, text: f.text, title: f.kind === 'cut' ? t('cellTitle') : '' })
-            if (f.kind === 'cut') td.onclick = () => void openCell(result.offset + r, col)
-            return td
+      const cells = row.map((c, col) => {
+        const f = grid.formatCell(c)
+        const td = el('td', { className: f.kind, text: f.kind === 'cut' ? c.text : f.text })
+        if (f.kind === 'cut') {
+          const more = el('button', { type: 'button', className: 'more', title: t('cellTitle'), ariaLabel: t('cellTitle') }, [icon('more')])
+          more.addEventListener('click', (e) => {
+            e.stopPropagation()
+            void openCell(result.offset + r, col)
           })
-        )
-      )
+          td.append(more)
+        }
+        return td
+      })
+      const tr = el('tr', {}, cells)
+      if (rowsPickable) {
+        const box = el('input', { type: 'checkbox', ariaLabel: t('pickRow', { n: result.offset + r + 1 }) })
+        tr.prepend(el('td', { className: 'pick' }, [box]))
+        tr.addEventListener('click', (e) => {
+          const onBox = e.target === box
+          const next = copy.pick(picked, r, { shift: e.shiftKey, ctrl: onBox || e.ctrlKey || e.metaKey }, lastPick)
+          picked = next.picked
+          lastPick = next.last
+          drawPicks()
+        })
+      }
+      body.append(tr)
     })
     $('prev').disabled = result.offset === 0
     $('next').disabled = result.next === null
     $('result-line').textContent = grid.resultLine(t, { rowCount: result.rowCount, offset: result.offset, shown: result.rows.length, ms: result.ms })
     $('cell').hidden = true
+    drawPicks()
   }
-  /** A whole cell, read in pieces paced under Astera's call limit, with how far it got. */
-  async function openCell(row, col) {
+  function drawPicks() {
+    const rows = $('grid-body').children
+    for (let i = 0; i < rows.length; i++) {
+      const on = picked.includes(i)
+      rows[i].classList.toggle('picked', on)
+      const box = rows[i].querySelector('td.pick input')
+      if (box) box.checked = on
+    }
+    const all = $('pick-all')
+    if (all) {
+      all.checked = result !== null && result.rows.length > 0 && picked.length === result.rows.length
+      all.indeterminate = picked.length > 0 && !all.checked
+    }
+    $('sel-count').hidden = picked.length === 0
+    $('sel-count').textContent = t('rowsPicked', { n: picked.length })
+    $('row-copy').disabled = picked.length === 0
+    $('row-copy-more').disabled = picked.length === 0
+  }
+  /** A whole cell (its hex for bytes), read in pieces paced under Astera's call limit; `progress` hears how far it got. */
+  async function loadCell(row, col, progress) {
     const piece = async (offset) => {
       const a = await call({ type: 'cell', resultId: result.id, row, col, offset })
       if (!a.ok) throw Object.assign(new Error(String(a.problem)), { answer: a })
       return a
     }
+    return grid.loadWhole(piece, { max: CELL_MAX, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), progress })
+  }
+  async function openCell(row, col) {
     const progress = (done, total) => {
       if (done < total) showStatus(t('loadingCell', { percent: Math.floor((done / total) * 100) }))
     }
     try {
-      const whole = await grid.loadWhole(piece, { max: CELL_MAX, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), progress })
+      const whole = await loadCell(row, col, progress)
       showStatus('')
       $('cell-text').textContent = whole
       $('cell').hidden = false
     } catch (err) {
       showStatus('')
       showAlert(err && err.answer ? problem(err.answer) : String(err))
+    }
+  }
+
+  // ---- Copying picked rows: whole values loaded first, never a value kept cut, the clipboard right after a click
+
+  function setCopyButton(iconName, words) {
+    if (copyFlash !== null) clearTimeout(copyFlash)
+    copyFlash = null
+    $('row-copy-icon').setAttribute('href', `#i-${iconName}`)
+    $('row-copy-label').textContent = words
+  }
+  const resetCopyButton = () => setCopyButton('copy', t('copy'))
+  function flashCopyButton(iconName, words) {
+    setCopyButton(iconName, words)
+    copyFlash = setTimeout(resetCopyButton, 1600)
+  }
+  /** The INSERT's table: the one picked in the schema tree. */
+  const copyTable = () => schemaState.table
+  function buildCopyMenu(close) {
+    $('copy-menu').replaceChildren(
+      ...copy.FORMATS.map((f) =>
+        el('li', { role: 'none' }, [
+          el(
+            'button',
+            {
+              type: 'button',
+              role: 'menuitemradio',
+              ariaChecked: String(f === copyFormat),
+              onclick: () => {
+                copyFormat = f
+                close()
+                void copyRows()
+              }
+            },
+            [
+              f === copyFormat ? icon('check', 'pick') : el('span', { className: 'sp' }),
+              el('span', { className: 'name', text: t(`format.${f}`, { table: copyTable() ?? 'table_name' }) }),
+              ...(f === copyFormat ? [el('kbd', { text: 'Ctrl+C' })] : [])
+            ]
+          )
+        ])
+      )
+    )
+  }
+  async function copyRows() {
+    if (result === null || picked.length === 0 || copyBusy || !pickable()) return
+    clearAlert()
+    const key = `${result.id}:${result.offset}:${picked.join(',')}:${copyFormat}`
+    if (pendingCopy !== null && pendingCopy.key === key) {
+      const ready = pendingCopy
+      pendingCopy = null
+      return writeCopy(ready.text, ready.rows, key)
+    }
+    pendingCopy = null
+    const rows = picked.map((i) => ({ index: i, cells: result.rows[i] }))
+    // A value longer than the Host code keeps would be copied in part: nothing is copied, and the rows are named
+    const clipped = rows.filter((r) => r.cells.some((c) => c.clipped)).map((r) => result.offset + r.index + 1)
+    if (clipped.length > 0) {
+      showAlert(t('copyClipped', { rows: clipped.join(', ') }))
+      return
+    }
+    const startedAt = Date.now()
+    copyBusy = true
+    try {
+      const values = rows.map((r) => r.cells.map((c) => (c.text === null && c.binary === undefined ? { kind: 'null' } : c.text !== null && !c.cut ? { kind: 'text', text: c.text } : null)))
+      const needs = []
+      rows.forEach((r, ri) => r.cells.forEach((c, col) => values[ri][col] === null && needs.push({ ri, row: r.index, col, hex: c.text === null })))
+      for (let n = 0; n < needs.length; n++) {
+        setCopyButton('copy', t('copyLoading', { percent: Math.floor((n / needs.length) * 100) }))
+        const need = needs[n]
+        const whole = await loadCell(result.offset + need.row, need.col)
+        values[need.ri][need.col] = need.hex ? { kind: 'hex', hex: whole } : { kind: 'text', text: whole }
+      }
+      const body = copy.rowsText(result.columns, values, copyFormat, { dialect: current.kind === 'postgres' ? 'postgres' : 'mysql', table: copyTable() })
+      if (copy.callSize(body) > copy.CLIPBOARD_MAX) {
+        resetCopyButton()
+        showAlert(t('copyTooLarge'))
+        return
+      }
+      // The click this copy came from is gone once loading outlasted it: one more press writes the text kept
+      if (copy.pressAgain(startedAt, Date.now())) {
+        pendingCopy = { key, text: body, rows: rows.length }
+        setCopyButton('copy', t('copyPressAgain'))
+        return
+      }
+      await writeCopy(body, rows.length, key)
+    } catch (err) {
+      resetCopyButton()
+      showAlert(err && err.answer ? problem(err.answer) : String(err))
+    } finally {
+      copyBusy = false
+    }
+  }
+  async function writeCopy(body, n, key) {
+    try {
+      await bridge.clipboard.writeText(body)
+      flashCopyButton('check', t('copied', { n }))
+    } catch (err) {
+      if (text.codeOf(err) === 'NO_GESTURE') {
+        pendingCopy = { key, text: body, rows: n }
+        setCopyButton('copy', t('copyPressAgain'))
+      } else {
+        resetCopyButton()
+        showAlert(t('copyFailed', { detail: bridgeError(err) }))
+      }
     }
   }
 
@@ -617,7 +883,7 @@
     if (cursor === '0' && skip === 0) ul.replaceChildren()
     for (const k of a.keys) {
       const ttl = grid.ttlText(t, k.ttlMs)
-      ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: k.key, title: k.key, onclick: () => void openKey(k.key) }), el('span', { className: 'badge', text: k.type }), el('span', { className: 'muted small', text: ttl })]))
+      ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: k.key, title: k.key, onclick: () => void openKey(k.key) }), el('span', { className: 'kind', text: k.type }), el('span', { className: 'faint small', text: ttl })]))
     }
     redisCursor = a.cursor
     redisSkip = typeof a.skip === 'number' ? a.skip : 0
@@ -684,20 +950,48 @@
   // ---- Start
 
   function start() {
+    pickerBox = listbox.attach($('conn-picker'), $('conn-list'), {
+      options: () => [
+        ...list.map((p) => ({
+          label: p.name,
+          extra: [...(p.production ? [{ text: t('productionBadge'), className: 'badge-prod' }] : []), { text: t(`kind.${p.kind}`), className: 'kind' }]
+        })),
+        { label: t('newProfile') }
+      ],
+      selected: () => (current === null ? -1 : list.findIndex((p) => p.id === current.id)),
+      onPick: (i) => {
+        if (i < list.length) void pick(list[i])
+        else openForm(profiles.newProfile('mysql', () => profiles.newId(random)))
+      }
+    })
+    kindBox = listbox.attach($('f-kind'), $('f-kind-list'), {
+      options: () => KINDS.map((k) => ({ label: t(`kind.${k}`) })),
+      selected: () => KINDS.indexOf(formKind),
+      onPick: (i) => {
+        formKind = KINDS[i]
+        $('f-port').value = String(profiles.defaultPort(formKind))
+        $('f-database').value = formKind === 'redis' ? '0' : ''
+        renderFormChoices()
+        renderFormNotes()
+      }
+    })
+    tlsBox = listbox.attach($('f-tls'), $('f-tls-list'), {
+      options: () => TLS.map((x) => ({ label: t(`tls.${x}`) })),
+      selected: () => TLS.indexOf(formTls),
+      onPick: (i) => {
+        tlsTouched = true
+        formTls = TLS[i]
+        renderFormChoices()
+        renderFormNotes()
+      }
+    })
     label()
     $('new-profile').addEventListener('click', () => openForm(profiles.newProfile('mysql', () => profiles.newId(random))))
-    $('f-kind').addEventListener('change', () => {
-      const kind = $('f-kind').value
-      $('f-port').value = String(profiles.defaultPort(kind))
-      $('f-database').value = kind === 'redis' ? '0' : ''
-      renderFormNotes()
-    })
+    $('edit-profile').addEventListener('click', () => current !== null && openForm(current))
+    $('delete-profile').addEventListener('click', () => current !== null && askDelete(current))
     $('f-host').addEventListener('input', () => {
-      if (!tlsTouched) $('f-tls').value = profiles.defaultTls($('f-host').value.trim())
-      renderFormNotes()
-    })
-    $('f-tls').addEventListener('change', () => {
-      tlsTouched = true
+      if (!tlsTouched) formTls = profiles.defaultTls($('f-host').value.trim())
+      renderFormChoices()
       renderFormNotes()
     })
     $('f-save').addEventListener('click', () => void saveForm())
@@ -721,9 +1015,20 @@
     })
     $('connect').addEventListener('click', () => void connect())
     $('disconnect').addEventListener('click', () => void disconnect())
-    $('mode-read').addEventListener('change', () => setMode('read'))
-    $('mode-write').addEventListener('change', () => setMode('write'))
+    $('mode-read').addEventListener('click', () => setMode('read'))
+    $('mode-write').addEventListener('click', () => setMode('write'))
     $('schema-load').addEventListener('click', () => void loadSchema())
+    $('schema-fold').addEventListener('click', () => {
+      const open = $('schema-body').hidden
+      $('schema-body').hidden = !open
+      $('schema-fold').setAttribute('aria-expanded', String(open))
+    })
+    // The narrow sidebar view has one column: the schema starts folded so the statement is in view
+    if (window.matchMedia('(max-width: 719px)').matches) {
+      $('schema-body').hidden = true
+      $('schema-fold').setAttribute('aria-expanded', 'false')
+    }
+    popover($('history-btn'), $('history'), buildHistory)
     $('run').addEventListener('click', () => void run(undefined))
     $('explain').addEventListener('click', () => void run('plan'))
     $('explain-analyze').addEventListener('click', () => void run('analyze'))
@@ -735,6 +1040,11 @@
     })
     $('cancel-run').addEventListener('click', () => {
       if (statementJob !== null) void call({ type: 'cancel', jobId: statementJob })
+    })
+    $('agent-toggle').addEventListener('click', () => {
+      const open = $('agent').hidden
+      $('agent').hidden = !open
+      $('agent-toggle').setAttribute('aria-expanded', String(open))
     })
     $('ask-run').addEventListener('click', () => void approve())
     $('ask-cancel').addEventListener('click', () => {
@@ -758,6 +1068,21 @@
       if (result === null || result.next === null) return
       result.starts.push(result.next)
       void loadPage(result.next)
+    })
+    $('row-copy').addEventListener('click', () => void copyRows())
+    popover($('row-copy-more'), $('copy-menu'), buildCopyMenu)
+    // In the grid, Ctrl+A picks this page's rows and Ctrl+C copies the picked ones; text the person selected copies as text
+    $('grid-wrap').addEventListener('keydown', (e) => {
+      if (!(e.ctrlKey || e.metaKey) || result === null || !pickable()) return
+      const key = e.key.toLowerCase()
+      if (key === 'a') {
+        e.preventDefault()
+        picked = result.rows.map((_, i) => i)
+        drawPicks()
+      } else if (key === 'c' && String(window.getSelection() ?? '') === '' && picked.length > 0) {
+        e.preventDefault()
+        void copyRows()
+      }
     })
     $('cell-close').addEventListener('click', () => ($('cell').hidden = true))
     $('r-scan').addEventListener('click', () => void scanKeys('0'))

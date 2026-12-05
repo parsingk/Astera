@@ -30,6 +30,14 @@ describe('the panel’s text', () => {
 
   // A particle after a placeholder depends on the word put there ("md를", not "md을"; "3으로", not "3로"): the Korean
   // text is written so none follows one
+  // Plugin panel theme design: the connection picker, the row picks, the copy and its formats
+  it('has the words of the picker, the row picks and the copy', () => {
+    const keys = ['noProfilePicked', 'historyEmpty', 'resultTitle', 'pickAll', 'pickRow', 'rowsPicked', 'copy', 'copyFormat', 'copied', 'copyFailed', 'copyPressAgain', 'copyLoading', 'copyClipped', 'copyTooLarge', 'format.tsv', 'format.csv', 'format.json', 'format.insert']
+    for (const k of keys) expect(Object.keys(text.STRINGS.en), k).toContain(k)
+    expect(text.STRINGS.en['format.insert']).toContain('{table}')
+    expect(Object.keys(text.STRINGS.en)).not.toContain('tablesIn')
+  })
+
   it('puts no Korean particle that depends on the word before right after a placeholder', () => {
     for (const [k, v] of Object.entries(text.STRINGS.ko)) expect(v as string, k).not.toMatch(/\}(?:을|를|이|가|은|는|과|와|으로|로)(?![가-힣])/)
   })
