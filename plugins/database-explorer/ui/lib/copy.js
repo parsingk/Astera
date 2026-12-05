@@ -74,7 +74,10 @@
    * @param {{ dialect: 'mysql' | 'postgres', table: string | null }} o
    */
   function rowsText(columns, rows, format, o) {
-    if (format === 'json') return JSON.stringify(rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, plain(r[i] ?? { kind: 'null' })]))), null, 2)
+    if (format === 'json') {
+      const keys = jsonKeys(columns)
+      return JSON.stringify(rows.map((r) => Object.fromEntries(keys.map((k, i) => [k, plain(r[i] ?? { kind: 'null' })]))), null, 2)
+    }
     if (format === 'insert') {
       const head = `INSERT INTO ${quoteIdent(o.dialect, o.table ?? 'table_name')} (${columns.map((c) => quoteIdent(o.dialect, c)).join(', ')}) VALUES`
       return [head, rows.map((r) => '  (' + columns.map((_, i) => literal(r[i] ?? { kind: 'null' }, o.dialect)).join(', ') + ')').join(',' + NL) + ';'].join(NL)
@@ -82,6 +85,47 @@
     const d = format === 'tsv' ? TAB : ','
     const line = (cells) => cells.map((c) => delimited(c ?? '', d)).join(d)
     return [line(columns), ...rows.map((r) => line(columns.map((_, i) => plain(r[i] ?? { kind: 'null' }))))].join(NL)
+  }
+
+  /**
+   * The JSON keys for `columns`: an object keeps one value a key, so a name already used (SELECT a.id, b.id …) gets the
+   * first free `_2`, `_3` … that no column has.
+   * @param {string[]} columns
+   */
+  function jsonKeys(columns) {
+    const taken = new Set(columns)
+    const seen = new Set()
+    return columns.map((c) => {
+      if (!seen.has(c)) {
+        seen.add(c)
+        return c
+      }
+      let n = 2
+      while (taken.has(`${c}_${n}`)) n++
+      taken.add(`${c}_${n}`)
+      return `${c}_${n}`
+    })
+  }
+
+  /**
+   * The whole values a copy needs, loaded one after another with `gap` milliseconds between them (each costs a call, and
+   * Astera takes 20 a second), `progress` told before each. Stops with `{ ok: false }` once `still()` says the result
+   * copied from is no longer the one shown (another page, another run).
+   * @template N
+   * @param {N[]} needs
+   * @param {{ load: (need: N) => Promise<string>, sleep: (ms: number) => Promise<void>, gap: number, still: () => boolean, progress: (done: number, total: number) => void }} o
+   * @returns {Promise<{ ok: true, values: string[] } | { ok: false }>}
+   */
+  async function loadValues(needs, o) {
+    const values = []
+    for (let n = 0; n < needs.length; n++) {
+      o.progress(n, needs.length)
+      if (n > 0) await o.sleep(o.gap)
+      if (!o.still()) return { ok: false }
+      values.push(await o.load(needs[n]))
+      if (!o.still()) return { ok: false }
+    }
+    return { ok: true, values }
   }
 
   /** Whether a copy whose loading started at `startedAt` must ask for one more press at `now` (the gesture is gone). */
@@ -94,5 +138,5 @@
     return JSON.stringify({ text }).length
   }
 
-  ;(globalThis.databaseExplorer ??= {}).copy = { FORMATS, CLIPBOARD_MAX, pick, quoteIdent, rowsText, pressAgain, callSize }
+  ;(globalThis.databaseExplorer ??= {}).copy = { FORMATS, CLIPBOARD_MAX, pick, quoteIdent, rowsText, loadValues, pressAgain, callSize }
 })()

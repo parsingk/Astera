@@ -60,6 +60,13 @@ describe('the copy formats', () => {
     ])
   })
 
+  // SELECT a.id, b.id … : an object keeps one value a key, so a repeated name gets the first free _2, _3 …
+  it('JSON keeps every column of a result whose columns share a name', () => {
+    const parsed = JSON.parse(copy.rowsText(['id', 'id', 'id_2', 'id'], [[T('a'), T('b'), T('c'), T('d')]], 'json', { dialect: 'mysql', table: null }))
+    expect(parsed).toEqual([{ id: 'a', id_3: 'b', id_2: 'c', id_4: 'd' }])
+    expect(Object.keys(parsed[0])).toEqual(['id', 'id_3', 'id_2', 'id_4'])
+  })
+
   it('INSERT for MySQL: backticks, quoted strings, NULL and X-quoted hex', () => {
     expect(copy.rowsText(cols, rows.slice(0, 2), 'insert', { dialect: 'mysql', table: 'items' })).toBe(
       ['INSERT INTO `items` (`id`, `note`, `blob`) VALUES', "  ('1', 'plain', X'00ff'),", "  ('2', NULL, NULL);"].join(NL)
@@ -102,5 +109,57 @@ describe('around the clipboard call', () => {
     expect(copy.callSize('ab')).toBe(JSON.stringify({ text: 'ab' }).length)
     expect(copy.callSize(`a${TAB}b${NL}"`)).toBe(JSON.stringify({ text: `a${TAB}b${NL}"` }).length)
     expect(copy.CLIPBOARD_MAX).toBe(10 * 1024 * 1024)
+  })
+})
+
+describe('loading the whole values a copy needs', () => {
+  // A fake clock: sleep moves it on, each load is stamped with it
+  const rig = (still = () => true) => {
+    let now = 0
+    const at: number[] = []
+    const progress: Array<[number, number]> = []
+    const o = {
+      load: async (need: { col: number }) => {
+        at.push(now)
+        return `v${need.col}`
+      },
+      sleep: async (ms: number) => {
+        now += ms
+      },
+      gap: 80,
+      still,
+      progress: (done: number, total: number) => progress.push([done, total])
+    }
+    return { o, at, progress }
+  }
+
+  it('loads one value after another, a gap apart, under Astera’s call limit', async () => {
+    const { o, at, progress } = rig()
+    const r = await copy.loadValues([{ col: 0 }, { col: 1 }, { col: 2 }], o)
+    expect(r).toEqual({ ok: true, values: ['v0', 'v1', 'v2'] })
+    expect(at).toEqual([0, 80, 160])
+    expect(progress).toEqual([
+      [0, 3],
+      [1, 3],
+      [2, 3]
+    ])
+  })
+
+  it('stops as soon as the result it copies from is no longer the one shown', async () => {
+    let shown = true
+    const { o, at } = rig(() => shown)
+    o.load = async (need: { col: number }) => {
+      at.push(need.col)
+      shown = false
+      return 'x'
+    }
+    expect(await copy.loadValues([{ col: 0 }, { col: 1 }], o)).toEqual({ ok: false })
+    expect(at).toEqual([0])
+  })
+
+  it('loads nothing when nothing is needed', async () => {
+    const { o, at } = rig()
+    expect(await copy.loadValues([], o)).toEqual({ ok: true, values: [] })
+    expect(at).toEqual([])
   })
 })

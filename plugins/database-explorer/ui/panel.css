@@ -292,6 +292,8 @@ button.select[aria-expanded='true'] {
   left: auto;
   right: 0;
   width: 300px;
+  /* Never past a narrow sidebar's left edge */
+  max-width: calc(100vw - 24px);
 }
 .menu .opt,
 .menu button {
@@ -777,8 +779,16 @@ button.fold[aria-expanded='false'] .chev {
 #grid td.binary {
   color: var(--astera-text-faint, #7c7c7c);
 }
+/* A cut cell keeps room at its right edge for its … button, which stays in view however long the text before it */
+#grid td.cut {
+  position: relative;
+  padding-right: 28px;
+}
 #grid td .more {
-  margin-left: 4px;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   padding: 0 4px;
   height: 16px;
   color: var(--astera-accent, #4c7ef3);

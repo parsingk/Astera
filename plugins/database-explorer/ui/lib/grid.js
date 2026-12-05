@@ -49,5 +49,5 @@
     return whole
   }
 
-  ;(globalThis.databaseExplorer ??= {}).grid = { formatBytes, formatCell, resultLine, ttlText, loadWhole }
+  ;(globalThis.databaseExplorer ??= {}).grid = { PIECE_GAP_MS, formatBytes, formatCell, resultLine, ttlText, loadWhole }
 })()

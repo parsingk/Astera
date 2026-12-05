@@ -135,10 +135,20 @@ describe('results', () => {
     expect(big.rowCount).toBeLessThanOrEqual(32)
   })
 
-  it('a page says clipped and binary but sends no hex', () => {
+  it('a page says clipped and binary but sends no hex for a long value', () => {
     const r = results()
     const kept = r.keep('viewAAAA1', sql([[Buffer.alloc(CELL_MAX / 2 + 1)]]))
     expect(r.page(kept.id, 0)!.rows[0][0]).toEqual({ text: null, binary: CELL_MAX / 2 + 1, clipped: true })
+  })
+
+  // A copy of many rows with a short binary column (an id, a hash) then asks the Host code for nothing more
+  it('a page carries the hex of bytes that fit what a cell shows', () => {
+    const r = results()
+    const kept = r.keep('viewAAAA1', sql([[Buffer.from([1, 2, 3]), Buffer.alloc(CELL_SHOWN / 2), Buffer.alloc(CELL_SHOWN / 2 + 1)]]))
+    const row = r.page(kept.id, 0)!.rows[0]
+    expect(row[0]).toEqual({ text: null, binary: 3, hex: '010203' })
+    expect(row[1]).toEqual({ text: null, binary: CELL_SHOWN / 2, hex: '00'.repeat(CELL_SHOWN / 2) })
+    expect(row[2]).toEqual({ text: null, binary: CELL_SHOWN / 2 + 1 })
   })
 
   it('cell answers hex in pieces, and null only for NULL', () => {

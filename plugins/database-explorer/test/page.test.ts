@@ -132,14 +132,51 @@ describe('Database Explorer’s page in the app’s theme', () => {
     expect(read('panel.js')).toMatch(/listbox\.attach\(\$\('conn-picker'\), \$\('conn-list'\)/)
   })
 
-  it('the schema is one tree: a database’s tables open under it, the picked ones marked', () => {
-    expect(read('index.html')).toMatch(/<ul id="schema-tree" class="tree" role="tree"><\/ul>/)
+  it('the schema is one list: a database’s tables open under it, the picked ones marked', () => {
+    // A disclosure list (buttons that say whether they are open), not a role="tree" without a tree's keyboard
+    expect(read('index.html')).toMatch(/<ul id="schema-tree" class="tree"><\/ul>/)
     const js = read('panel.js')
     // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
     expect(js).toMatch(/\$\('schema-tree'\)\.setAttribute\('aria-label', t\(current\.kind === 'postgres' \? 'schemas' : 'databases'\)\)/)
-    expect(js).toMatch(/el\('ul', \{ role: 'group' \}/)
+    expect(js).not.toMatch(/role: 'tree(?:item)?'|role: 'group'/)
+    expect(js).toContain("if (kind === 'db') b.setAttribute('aria-expanded', 'false')")
     expect(js).toMatch(/markPicked\(tree, database\)/)
     expect(js).toMatch(/markPicked\(tables, table\)/)
+  })
+
+  it('the mode switch is one Tab stop, and the arrows check the other mode', () => {
+    expect(read('index.html')).toContain('<div id="mode-seg" class="seg" role="radiogroup" data-label="modeLabel">')
+    const js = read('panel.js')
+    expect(js).toContain("listbox.rove($('mode-seg'), '[role=radio]', { vertical: false, onMove: (b) => setMode(b.id === 'mode-write' ? 'write' : 'read') })")
+    expect(js).toContain("$('mode-read').tabIndex = mode === 'read' ? 0 : -1")
+    expect(js).toContain("$('mode-write').tabIndex = mode === 'write' ? 0 : -1")
+  })
+
+  it('a menu moves with the arrows and gives the focus back to its button', () => {
+    const js = read('panel.js')
+    expect(js).toContain("listbox.rove(menu, 'button', { vertical: true })")
+    expect(js).toMatch(/const close = \(\) => \{\s*const inside = menu\.contains\(document\.activeElement\)\s*menu\.hidden = true\s*button\.setAttribute\('aria-expanded', 'false'\)\s*if \(inside\) button\.focus\(\)/)
+    // A right-hand menu never runs past a narrow sidebar's edge
+    expect(read('panel.css')).toMatch(/\.menu\.right \{[^}]*max-width: calc\(100vw - 24px\);/)
+  })
+
+  it('picking the connection already picked changes nothing', () => {
+    expect(read('panel.js')).toContain('if (current === null || list[i].id !== current.id) void pick(list[i])')
+  })
+
+  // The real run's review: a cut cell's … button sat past the cell's hidden overflow, out of reach
+  it('keeps a cut cell’s … button inside the cell, at its right edge', () => {
+    const css = read('panel.css')
+    expect(css).toMatch(/#grid td\.cut \{[^}]*position: relative;[^}]*padding-right: 28px;/)
+    expect(css).toMatch(/#grid td \.more \{[^}]*position: absolute;[^}]*right: 4px;/)
+  })
+
+  it('says when the whole value it shows was kept cut', () => {
+    expect(read('index.html')).toMatch(/<p id="cell-note" class="note warn small" hidden><\/p>/)
+    const js = read('panel.js')
+    expect(js).toContain('void openCell(result.offset + r, col, c.clipped === true)')
+    expect(js).toContain("$('cell-note').textContent = clipped ? t('cellClipped') : ''")
+    expect(js).toContain("$('cell-note').hidden = !clipped")
   })
 
   it('the form’s kind and TLS are listboxes', () => {
@@ -155,8 +192,8 @@ describe('Database Explorer’s page in the app’s theme', () => {
   })
 
   // The real run showed a Shift+click selecting the cells' text too, so Ctrl+C copied that text and not the picked rows
-  it('picks rows with Shift+click without selecting their text', () => {
-    expect(read('panel.js')).toMatch(/tr\.addEventListener\('mousedown', \(e\) => \{\s*if \(e\.shiftKey\) e\.preventDefault\(\)\s*\}\)/)
+  it('picks rows with Shift+click without selecting their text, the focus still going to the grid', () => {
+    expect(read('panel.js')).toMatch(/tr\.addEventListener\('mousedown', \(e\) => \{\s*if \(!e\.shiftKey\) return\s*e\.preventDefault\(\)\s*\$\('grid-wrap'\)\.focus\(\{ preventScroll: true \}\)\s*\}\)/)
   })
 
   // The real run showed the narrow view's leftover height spread between the sidebar and the work
@@ -182,6 +219,28 @@ describe('Database Explorer’s page in the app’s theme', () => {
     expect(js).toContain("showAlert(t('copyClipped', { rows: clipped.join(', ') }))")
     expect(js).toContain('copy.callSize(body) > copy.CLIPBOARD_MAX')
     expect(js).toContain('copy.pressAgain(startedAt, Date.now())')
+  })
+
+  it('Ctrl+A and Ctrl+C work anywhere in the result but its whole-value card', () => {
+    const js = read('panel.js')
+    expect(js).toContain("$('result').addEventListener('keydown', (e) => {")
+    expect(js).toContain("if (e.target instanceof Element && e.target.closest('#cell') !== null) return")
+    expect(js).not.toContain("$('grid-wrap').addEventListener('keydown'")
+  })
+
+  it('copies from the page it started on: short bytes from the page, the rest paced, stopped if the result changes', () => {
+    const js = read('panel.js')
+    expect(js).toContain("c.hex !== undefined ? { kind: 'hex', hex: c.hex }")
+    expect(js).toContain('const { id, offset, columns } = result')
+    expect(js).toContain('still: () => result !== null && result.id === id && result.offset === offset')
+    expect(js).toContain('gap: grid.PIECE_GAP_MS')
+    expect(js).toContain("showAlert(t('copyChanged'))")
+    // The cell call names the result the copy started from, not the one shown when the call goes out
+    expect(js).toContain("call({ type: 'cell', resultId, row, col, offset })")
+    // A copy waiting for one more press is for these rows, this format and this table only
+    expect(js).toContain("const key = `${id}:${offset}:${picked.join(',')}:${copyFormat}:${copyTable() ?? ''}`")
+    // The menu names the shortcut of the computer it runs on
+    expect(js).toContain("const copyKeys = navigator.userAgent.includes('Mac') ? '⌘C' : 'Ctrl+C'")
   })
 
   it('draws dark, on the theme’s background', () => {

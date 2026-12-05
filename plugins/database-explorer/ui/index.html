@@ -110,7 +110,7 @@
             <button id="schema-load" type="button" class="icon-btn" data-title="loadSchema"><svg class="i"><use href="#i-refresh" /></svg></button>
           </div>
           <div id="schema-body">
-            <ul id="schema-tree" class="tree" role="tree"></ul>
+            <ul id="schema-tree" class="tree"></ul>
             <p id="schema-cut" class="note small" data-text="schemaCut" hidden>The list is long: only its first part is shown.</p>
             <div id="schema-table" class="cols" hidden>
               <div id="schema-table-name" class="cols-title"></div>
@@ -130,9 +130,9 @@
 
         <section id="sql" class="work" hidden>
           <div class="toolbar">
-            <div class="seg" role="radiogroup" data-label="modeLabel">
+            <div id="mode-seg" class="seg" role="radiogroup" data-label="modeLabel">
               <button id="mode-read" type="button" role="radio" aria-checked="true" data-text="modeRead">Read</button>
-              <button id="mode-write" type="button" role="radio" aria-checked="false" data-text="modeWrite">Write</button>
+              <button id="mode-write" type="button" role="radio" aria-checked="false" tabindex="-1" data-text="modeWrite">Write</button>
             </div>
             <span class="grow"></span>
             <label class="inline"><span data-text="timeLimit">Time limit</span><input id="timeout" class="num" type="number" min="1" max="300" value="30" /></label>
@@ -207,6 +207,7 @@
           </div>
           <div id="cell" class="card plain" hidden>
             <div class="card-title"><span data-text="cellTitle">Whole value</span><span class="grow"></span><button id="cell-close" type="button" class="ghost small" data-text="closeCell">Close</button></div>
+            <p id="cell-note" class="note warn small" hidden></p>
             <pre id="cell-text"></pre>
           </div>
         </section>

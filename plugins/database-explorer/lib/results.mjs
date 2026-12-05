@@ -1,6 +1,6 @@
 // @ts-check
 // Results (PE-05 limits). A statement's rows are kept here, by result id, so the panel can page through them: each
-// value as a cell (text, null, or binary by its size), a cell kept up to CELL_MAX characters and a result up to
+// value as a cell (text, null, or binary by its size and hex), a cell kept up to CELL_MAX characters and a result up to
 // RESULT_BYTES of cells (rows past that dropped, and said). A page carries at most PAGE_ROWS rows and PAGE_BYTES of JSON,
 // each cell cut at CELL_SHOWN characters (further for a row that alone would not fit); the whole of one cell comes back
 // in pieces of PIECE characters at most, each cut to fit one answer in bytes. Only the last
@@ -66,15 +66,20 @@ export function cellOf(v) {
 }
 
 /**
- * A cell as a page carries it: text cut at `shown` characters (said with `cut`), bytes by their size alone (their hex
- * comes through `cell`), and `clipped` kept.
+ * A cell as a page carries it: text cut at `shown` characters (said with `cut`), bytes by their size and, when their hex
+ * fits `shown` characters, that hex (a longer one comes through `cell`), and `clipped` kept.
  * @param {Cell} c
  * @param {number} shown
  * @returns {Cell & { cut?: true }}
  */
 function pageCell(c, shown) {
   const clipped = c.clipped ? { clipped: /** @type {const} */ (true) } : {}
-  if (c.text === null) return c.binary === undefined ? { text: null } : { text: null, binary: c.binary, ...clipped }
+  if (c.text === null) {
+    if (c.binary === undefined) return { text: null }
+    // A copy of rows with a short binary column (an id, a hash) then needs no call a value
+    const hex = c.hex !== undefined && !c.clipped && c.hex.length <= shown ? { hex: c.hex } : {}
+    return { text: null, binary: c.binary, ...hex, ...clipped }
+  }
   if (c.text.length > shown) return { text: sliceText(c.text, shown), cut: /** @type {const} */ (true), ...clipped }
   return { text: c.text, ...clipped }
 }

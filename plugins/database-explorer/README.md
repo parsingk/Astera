@@ -10,19 +10,21 @@ of a table, a plan and some rows for an agent.
   project, so one project's connections never show in another's. You pick one from the list atop the left sidebar;
   new, edit and delete sit on that section's title row. The password is typed once and kept by Astera's secret
   store for the plugin (see Profiles and passwords).
-- **Schema**: one tree in the left sidebar: for MySQL the databases, for PostgreSQL the connected database's schemas;
-  under the one you open, its tables and views; under the tree, the picked table's columns (type, null) and indexes. In
-  the narrow sidebar view the tree starts folded.
+- **Schema**: one list in the left sidebar: for MySQL the databases, for PostgreSQL the connected database's schemas;
+  under the one you open, its tables and views; under the list, the picked table's columns (type, null) and indexes. In
+  the narrow sidebar view the list starts folded.
 - **Statements**: one statement a run, in read mode by default (see Read mode). Run, Explain, Explain analyze, a time
   limit of 1 to 300 seconds (30 by default), Cancel while it runs, and the last 50 statements of each connection.
 - **Results**: up to 5,000 rows, in pages; a cell longer than 1,000 characters is cut in the grid, and its … button shows
-  the whole value (up to 1 MiB).
+  the whole value (up to 1 MiB; a longer value shows its first 1 MiB and says so).
 - **Copy rows**: pick rows with their checkboxes or a click (Shift for a range, Ctrl for one more, Ctrl+A for the page)
   and copy them with Copy or Ctrl+C, as tab-separated text that pastes into a spreadsheet, CSV, JSON or INSERT
   statements for the table picked in the schema (paste those into another connection's statement box and run them in
   write mode). A value cut in the grid is copied whole; a value longer than the 1 MiB the plugin keeps is never copied
-  in part (the copy says which rows hold one), and binary values copy as hex. When loading whole values takes longer
-  than Astera's 5 seconds after your click, Copy asks for one more press.
+  in part (the copy says which rows hold one), and binary values copy as hex. Columns of the same name each keep a key
+  in JSON (`id`, `id_2`). Whole values load paced under Astera's call limit; moving to another page or running again
+  meanwhile stops the copy, and it says so. When loading whole values takes longer than Astera's 5 seconds after your
+  click, Copy asks for one more press.
 - **Write mode** (see Write mode): each statement approved, run in a transaction you commit or roll back.
 - **Redis**: keys by `SCAN` with a pattern and a count, each with its type and its time to live; a key's value by its type.
 - **Save for agent**: a Markdown file in the project with the table you picked, the last plan and up to 50 rows of the

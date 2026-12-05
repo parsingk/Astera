@@ -3,10 +3,13 @@
 ## Unreleased
 
 The panel draws from Astera's theme, in every theme (Astera 1.5.7's theme variables): the connection is a list atop the
-left sidebar with new, edit and delete on its title row, the schema one tree under it, and the statement and the result
+left sidebar with new, edit and delete on its title row, the schema one list under it, and the statement and the result
 beside them; the form's kind and TLS and every other choice are the app's own lists, not the system's. Picked rows copy
-as tab-separated text, CSV, JSON or INSERT statements; a result now keeps binary values as hex for that, and marks a
-value it could not keep whole so a copy never takes part of one.
+as tab-separated text, CSV, JSON or INSERT statements; a result now keeps binary values as hex for that (a page carries
+the hex of short ones), and marks a value it could not keep whole so a copy never takes part of one. A copy loads the
+rest of its values paced under Astera's call limit, and stops if you move to another page or run again meanwhile;
+columns of the same name keep a key each in JSON (`id`, `id_2`). A cut cell opens whole from its … button, and a value
+kept cut says that only its start is shown.
 
 ## 0.1.0
 

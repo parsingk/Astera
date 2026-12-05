@@ -32,7 +32,7 @@ describe('the panel’s text', () => {
   // text is written so none follows one
   // Plugin panel theme design: the connection picker, the row picks, the copy and its formats
   it('has the words of the picker, the row picks and the copy', () => {
-    const keys = ['noProfilePicked', 'historyEmpty', 'resultTitle', 'pickAll', 'pickRow', 'rowsPicked', 'copy', 'copyFormat', 'copied', 'copyFailed', 'copyPressAgain', 'copyLoading', 'copyClipped', 'copyTooLarge', 'format.tsv', 'format.csv', 'format.json', 'format.insert']
+    const keys = ['noProfilePicked', 'historyEmpty', 'resultTitle', 'pickAll', 'pickRow', 'rowsPicked', 'copy', 'copyFormat', 'copied', 'copyFailed', 'copyPressAgain', 'copyLoading', 'copyClipped', 'copyTooLarge', 'copyChanged', 'cellClipped', 'format.tsv', 'format.csv', 'format.json', 'format.insert']
     for (const k of keys) expect(Object.keys(text.STRINGS.en), k).toContain(k)
     expect(text.STRINGS.en['format.insert']).toContain('{table}')
     expect(Object.keys(text.STRINGS.en)).not.toContain('tablesIn')

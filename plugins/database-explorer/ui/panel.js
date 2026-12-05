@@ -4,7 +4,7 @@
 // copied rows on the clipboard. Profiles and the statement history are kept in the panel's storage, per project; a
 // password goes once to the Host code, which keeps it in the plugin's secret store, and the field is emptied. The page
 // draws from the theme Astera hands it (plugin panel theme design): the connection picker atop the left sidebar, the
-// schema tree under it, the statement and the result beside them. The rules live in the DOM-free modules beside it (lib/,
+// schema list under it, the statement and the result beside them. The rules live in the DOM-free modules beside it (lib/,
 // tested in Node); this file wires them to the page and is checked in the app on the hidden desktop. Text goes in with
 // textContent.
 'use strict'
@@ -128,12 +128,16 @@
     return t(key) === key ? t('failedCode', { code, reason: String(err && err.message ? err.message : err) }) : t(key)
   }
 
-  /** A button that opens a menu of its own (history, the copy format): Escape or a click outside closes it. */
+  /** A button that opens a menu of its own (history, the copy format): the arrows move through it, Escape or a click
+   *  outside closes it, and a focus that was in it goes back to the button. */
   function popover(button, menu, build) {
     const close = () => {
+      const inside = menu.contains(document.activeElement)
       menu.hidden = true
       button.setAttribute('aria-expanded', 'false')
+      if (inside) button.focus()
     }
+    listbox.rove(menu, 'button', { vertical: true })
     button.addEventListener('click', (e) => {
       e.stopPropagation()
       if (!menu.hidden) return close()
@@ -143,10 +147,7 @@
       menu.querySelector('button')?.focus()
     })
     menu.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        close()
-        button.focus()
-      }
+      if (e.key === 'Escape') close()
     })
     document.addEventListener('mousedown', (e) => {
       if (!menu.hidden && !menu.contains(e.target) && !button.contains(e.target)) close()
@@ -422,13 +423,16 @@
     mode = current !== null && current.production ? 'read' : m
     $('mode-read').setAttribute('aria-checked', String(mode === 'read'))
     $('mode-write').setAttribute('aria-checked', String(mode === 'write'))
+    // One Tab stop, on the mode checked; the arrows reach the other
+    $('mode-read').tabIndex = mode === 'read' ? 0 : -1
+    $('mode-write').tabIndex = mode === 'write' ? 0 : -1
     $('mode-note-text').textContent = t(mode === 'read' ? 'readNote' : 'writeNote')
     $('mode-note').classList.toggle('warn', mode === 'write')
     $('explain').disabled = mode === 'write'
     $('explain-analyze').disabled = mode === 'write'
   }
 
-  // ---- Schema: one tree, the open database's tables under it, the picked table's columns below
+  // ---- Schema: one list, the open database's tables under it, the picked table's columns below
 
   async function schemaLevel(level, database, table) {
     const a = await call({ type: 'schema', view: viewId, profile: current, level, ...(database ? { database } : {}), ...(table ? { table } : {}) })
@@ -439,13 +443,13 @@
     // As many rows as one answer holds; `cut` when there were more
     return { rows: a.rows, cut: a.cut === true }
   }
-  /** A row of the tree: a database (its tables open under it) or a table. */
+  /** A row of the list: a database (a button that says whether its tables are open under it) or a table. */
   function treeRow(kind, name, onclick, title) {
     const b = el('button', { type: 'button', title: title ?? name, onclick })
     if (kind === 'db') b.append(icon('down', 'chev'))
     b.append(icon(kind, 'ico'), el('span', { className: 'label', text: name }))
     if (kind === 'db') b.setAttribute('aria-expanded', 'false')
-    return el('li', { role: 'treeitem' }, [b])
+    return el('li', {}, [b])
   }
   async function loadSchema() {
     clearAlert()
@@ -485,7 +489,7 @@
     markPicked(tree, database)
     if (!row) return
     row.querySelector('button').setAttribute('aria-expanded', 'true')
-    const tables = el('ul', { role: 'group' }, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type)))
+    const tables = el('ul', {}, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type)))
     if (r.cut) tables.append(el('li', { className: 'note small', text: t('schemaCut') }))
     row.append(tables)
     $('schema-table').hidden = true
@@ -622,7 +626,7 @@
           const more = el('button', { type: 'button', className: 'more', title: t('cellTitle'), ariaLabel: t('cellTitle') }, [icon('more')])
           more.addEventListener('click', (e) => {
             e.stopPropagation()
-            void openCell(result.offset + r, col)
+            void openCell(result.offset + r, col, c.clipped === true)
           })
           td.append(more)
         }
@@ -632,9 +636,12 @@
       if (rowsPickable) {
         const box = el('input', { type: 'checkbox', ariaLabel: t('pickRow', { n: result.offset + r + 1 }) })
         tr.prepend(el('td', { className: 'pick' }, [box]))
-        // Shift+click picks a run of rows: it must not also select the cells' text, or Ctrl+C would copy that text
+        // Shift+click picks a run of rows: it must not also select the cells' text, or Ctrl+C would copy that text.
+        // Preventing the selection also keeps the focus where it was, so the grid takes it and Ctrl+C copies the rows
         tr.addEventListener('mousedown', (e) => {
-          if (e.shiftKey) e.preventDefault()
+          if (!e.shiftKey) return
+          e.preventDefault()
+          $('grid-wrap').focus({ preventScroll: true })
         })
         tr.addEventListener('click', (e) => {
           const onBox = e.target === box
@@ -670,23 +677,28 @@
     $('row-copy').disabled = picked.length === 0
     $('row-copy-more').disabled = picked.length === 0
   }
-  /** A whole cell (its hex for bytes), read in pieces paced under Astera's call limit; `progress` hears how far it got. */
-  async function loadCell(row, col, progress) {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  /** A whole cell of result `resultId` (its hex for bytes), read in pieces paced under Astera's call limit; `progress`
+   *  hears how far it got. */
+  async function loadCell(resultId, row, col, progress) {
     const piece = async (offset) => {
-      const a = await call({ type: 'cell', resultId: result.id, row, col, offset })
+      const a = await call({ type: 'cell', resultId, row, col, offset })
       if (!a.ok) throw Object.assign(new Error(String(a.problem)), { answer: a })
       return a
     }
-    return grid.loadWhole(piece, { max: CELL_MAX, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), progress })
+    return grid.loadWhole(piece, { max: CELL_MAX, sleep, progress })
   }
-  async function openCell(row, col) {
+  /** Shows a cell's whole value; one the Host code kept cut (`clipped`) says that it shows only its start. */
+  async function openCell(row, col, clipped) {
     const progress = (done, total) => {
       if (done < total) showStatus(t('loadingCell', { percent: Math.floor((done / total) * 100) }))
     }
     try {
-      const whole = await loadCell(row, col, progress)
+      const whole = await loadCell(result.id, row, col, progress)
       showStatus('')
       $('cell-text').textContent = whole
+      $('cell-note').textContent = clipped ? t('cellClipped') : ''
+      $('cell-note').hidden = !clipped
       $('cell').hidden = false
     } catch (err) {
       showStatus('')
@@ -707,8 +719,10 @@
     setCopyButton(iconName, words)
     copyFlash = setTimeout(resetCopyButton, 1600)
   }
-  /** The INSERT's table: the one picked in the schema tree. */
+  /** The INSERT's table: the one picked in the schema list. */
   const copyTable = () => schemaState.table
+  /** The copy shortcut as this computer names it. */
+  const copyKeys = navigator.userAgent.includes('Mac') ? '⌘C' : 'Ctrl+C'
   function buildCopyMenu(close) {
     $('copy-menu').replaceChildren(
       ...copy.FORMATS.map((f) =>
@@ -728,7 +742,7 @@
             [
               f === copyFormat ? icon('check', 'pick') : el('span', { className: 'sp' }),
               el('span', { className: 'name', text: t(`format.${f}`, { table: copyTable() ?? 'table_name' }) }),
-              ...(f === copyFormat ? [el('kbd', { text: 'Ctrl+C' })] : [])
+              ...(f === copyFormat ? [el('kbd', { text: copyKeys })] : [])
             ]
           )
         ])
@@ -738,7 +752,9 @@
   async function copyRows() {
     if (result === null || picked.length === 0 || copyBusy || !pickable()) return
     clearAlert()
-    const key = `${result.id}:${result.offset}:${picked.join(',')}:${copyFormat}`
+    // The result and page this copy is of: another page or run while values load stops it
+    const { id, offset, columns } = result
+    const key = `${id}:${offset}:${picked.join(',')}:${copyFormat}:${copyTable() ?? ''}`
     if (pendingCopy !== null && pendingCopy.key === key) {
       const ready = pendingCopy
       pendingCopy = null
@@ -747,7 +763,7 @@
     pendingCopy = null
     const rows = picked.map((i) => ({ index: i, cells: result.rows[i] }))
     // A value longer than the Host code keeps would be copied in part: nothing is copied, and the rows are named
-    const clipped = rows.filter((r) => r.cells.some((c) => c.clipped)).map((r) => result.offset + r.index + 1)
+    const clipped = rows.filter((r) => r.cells.some((c) => c.clipped)).map((r) => offset + r.index + 1)
     if (clipped.length > 0) {
       showAlert(t('copyClipped', { rows: clipped.join(', ') }))
       return
@@ -755,16 +771,25 @@
     const startedAt = Date.now()
     copyBusy = true
     try {
-      const values = rows.map((r) => r.cells.map((c) => (c.text === null && c.binary === undefined ? { kind: 'null' } : c.text !== null && !c.cut ? { kind: 'text', text: c.text } : null)))
+      // Short bytes come with the page; a cut text and longer bytes are loaded whole
+      const known = (c) => (c.text === null && c.binary === undefined ? { kind: 'null' } : c.text !== null && !c.cut ? { kind: 'text', text: c.text } : c.hex !== undefined ? { kind: 'hex', hex: c.hex } : null)
+      const values = rows.map((r) => r.cells.map(known))
       const needs = []
       rows.forEach((r, ri) => r.cells.forEach((c, col) => values[ri][col] === null && needs.push({ ri, row: r.index, col, hex: c.text === null })))
-      for (let n = 0; n < needs.length; n++) {
-        setCopyButton('copy', t('copyLoading', { percent: Math.floor((n / needs.length) * 100) }))
-        const need = needs[n]
-        const whole = await loadCell(result.offset + need.row, need.col)
-        values[need.ri][need.col] = need.hex ? { kind: 'hex', hex: whole } : { kind: 'text', text: whole }
+      const loaded = await copy.loadValues(needs, {
+        load: (need) => loadCell(id, offset + need.row, need.col),
+        sleep,
+        gap: grid.PIECE_GAP_MS,
+        still: () => result !== null && result.id === id && result.offset === offset,
+        progress: (done, total) => setCopyButton('copy', t('copyLoading', { percent: Math.floor((done / total) * 100) }))
+      })
+      if (!loaded.ok) {
+        resetCopyButton()
+        showAlert(t('copyChanged'))
+        return
       }
-      const body = copy.rowsText(result.columns, values, copyFormat, { dialect: current.kind === 'postgres' ? 'postgres' : 'mysql', table: copyTable() })
+      needs.forEach((need, n) => (values[need.ri][need.col] = need.hex ? { kind: 'hex', hex: loaded.values[n] } : { kind: 'text', text: loaded.values[n] }))
+      const body = copy.rowsText(columns, values, copyFormat, { dialect: current.kind === 'postgres' ? 'postgres' : 'mysql', table: copyTable() })
       if (copy.callSize(body) > copy.CLIPBOARD_MAX) {
         resetCopyButton()
         showAlert(t('copyTooLarge'))
@@ -964,7 +989,10 @@
       ],
       selected: () => (current === null ? -1 : list.findIndex((p) => p.id === current.id)),
       onPick: (i) => {
-        if (i < list.length) void pick(list[i])
+        // As a native select, picking the connection already picked changes nothing
+        if (i < list.length) {
+          if (current === null || list[i].id !== current.id) void pick(list[i])
+        }
         else openForm(profiles.newProfile('mysql', () => profiles.newId(random)))
       }
     })
@@ -1021,6 +1049,7 @@
     $('disconnect').addEventListener('click', () => void disconnect())
     $('mode-read').addEventListener('click', () => setMode('read'))
     $('mode-write').addEventListener('click', () => setMode('write'))
+    listbox.rove($('mode-seg'), '[role=radio]', { vertical: false, onMove: (b) => setMode(b.id === 'mode-write' ? 'write' : 'read') })
     $('schema-load').addEventListener('click', () => void loadSchema())
     $('schema-fold').addEventListener('click', () => {
       const open = $('schema-body').hidden
@@ -1075,8 +1104,10 @@
     })
     $('row-copy').addEventListener('click', () => void copyRows())
     popover($('row-copy-more'), $('copy-menu'), buildCopyMenu)
-    // In the grid, Ctrl+A picks this page's rows and Ctrl+C copies the picked ones; text the person selected copies as text
-    $('grid-wrap').addEventListener('keydown', (e) => {
+    // In the result (its bar and its grid), Ctrl+A picks this page's rows and Ctrl+C copies the picked ones; text the
+    // person selected copies as text, and the whole-value card keeps the browser's own keys
+    $('result').addEventListener('keydown', (e) => {
+      if (e.target instanceof Element && e.target.closest('#cell') !== null) return
       if (!(e.ctrlKey || e.metaKey) || result === null || !pickable()) return
       const key = e.key.toLowerCase()
       if (key === 'a') {

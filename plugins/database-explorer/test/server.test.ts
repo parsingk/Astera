@@ -109,7 +109,8 @@ describe('the message server', () => {
     const q = await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT b FROM blobs', timeoutS: 30 })
     await settle()
     const end = posted.find((m) => m.type === 'job.end' && m.jobId === q.jobId) as Record<string, any>
-    expect(await ask({ v: 1, type: 'rows', resultId: end.resultId, offset: 0 })).toEqual({ v: 1, ok: true, rows: [[{ text: null, binary: 2 }]], next: null })
+    // Bytes this short come with the page; their whole hex is also there to read as a cell
+    expect(await ask({ v: 1, type: 'rows', resultId: end.resultId, offset: 0 })).toEqual({ v: 1, ok: true, rows: [[{ text: null, binary: 2, hex: 'dead' }]], next: null })
     expect(await ask({ v: 1, type: 'cell', resultId: end.resultId, row: 0, col: 0, offset: 0 })).toEqual({ v: 1, ok: true, text: 'dead', total: 4, hex: true })
   })
 
