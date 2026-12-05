@@ -192,7 +192,7 @@
       copied: '복사했습니다',
       copyFailed: '복사하지 못했습니다: {detail}',
       copyBinary: '바이너리 본문은 텍스트로 복사하지 않습니다. 스냅샷으로 저장하세요.',
-      copyTruncated: 'Astera가 이 본문을 20 MiB에서 잘라서 일부만 복사하지 않습니다. 스냅샷으로 저장하세요.',
+      copyTruncated: 'Astera가 이 본문을 20 MiB에서 잘랐습니다. 일부만 복사하지는 않으니 스냅샷으로 저장하세요.',
       copyTooLarge: '이 본문은 클립보드에 한 번에 넣을 수 있는 양(10 MiB)보다 큽니다. 스냅샷으로 저장하세요.',
       remember: '이 출처는 다시 묻지 않기',
       askSend: '{method} 요청을 보낼까요? 대상: {origin}',
