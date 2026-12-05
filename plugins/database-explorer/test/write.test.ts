@@ -78,6 +78,20 @@ describe('writes', () => {
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ failure: 'failed', detail: "Duplicate entry '1' for key 'PRIMARY'" })
   })
 
+  it('rolls back a write stopped at its time limit, even when the database answered after the stop', async () => {
+    const rig = serverRig({ script: () => 'hang-ok' })
+    const plan = await rig.ask({ v: 1, type: 'write.plan', profile: PROFILE, sql: 'UPDATE items SET n = SLEEP(10)', timeoutS: 2 })
+    const act = await rig.ask({ v: 1, type: 'write.act', view: VIEW, planId: plan.plan.id })
+    await rig.settle()
+    for (let i = 0; i < 4; i++) {
+      await rig.advance(1000)
+      await rig.ask({ v: 1, type: 'renew', view: VIEW, jobIds: [act.jobId], hidden: false })
+    }
+    expect(rig.posted.find((m) => m.type === 'tx.open')).toBeUndefined()
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'cancel', 'rollback'])
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === act.jobId)).toMatchObject({ failure: 'timeout' })
+  })
+
   it('says a MySQL schema change commits at once and offers no rollback', async () => {
     const rig = serverRig()
     const { plan, txId } = await opened(rig, PROFILE, 'CREATE TABLE t (id int)')

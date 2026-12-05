@@ -91,10 +91,14 @@ export function createWrites(deps) {
       void (async () => {
         /** @type {ReturnType<typeof setTimeout> | null} */
         let guard = null
+        let timedOut = false
         try {
           tx.held = await deps.connections.acquire(plan.profile)
           const conn = tx.held.conn
-          guard = deps.setTimeout(() => void conn.cancel().catch(() => {}), plan.timeoutMs + GRACE_MS)
+          guard = deps.setTimeout(() => {
+            timedOut = true
+            void conn.cancel().catch(() => {})
+          }, plan.timeoutMs + GRACE_MS)
           if (plan.autoCommits) {
             const r = await conn.run(plan.sql, { readOnly: false, timeoutMs: plan.timeoutMs, maxRows: MAX_ROWS })
             done(id, tx)
@@ -104,6 +108,8 @@ export function createWrites(deps) {
           await conn.begin()
           const r = await conn.run(plan.sql, { readOnly: false, timeoutMs: plan.timeoutMs, maxRows: MAX_ROWS })
           if (stopped(id)) return
+          // Stopped at its limit, it may still answer (MySQL's SLEEP answers 1 when killed): rolled back, not offered
+          if (timedOut) throw Object.assign(new Error('the statement ran past its time limit and was stopped'), { timeout: true })
           tx.state = 'open'
           const resultId = r.columns.length > 0 ? deps.results.keep(o.view, r).id : undefined
           await deps.post({ v: 1, type: 'tx.open', txId: id, ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {}), ...(resultId !== undefined ? { resultId } : {}) }).catch(() => {})
@@ -121,7 +127,7 @@ export function createWrites(deps) {
           if (stopped(id)) return
           if (!plan.autoCommits) await tx.held?.conn.rollback().catch(() => {})
           done(id, tx)
-          deps.jobs.finish(id, { failure: 'failed', detail: e instanceof Error ? e.message : String(e) })
+          deps.jobs.finish(id, { failure: timedOut ? 'timeout' : 'failed', detail: e instanceof Error ? e.message : String(e) })
         } finally {
           if (guard !== null) deps.clearTimeout(guard)
         }
