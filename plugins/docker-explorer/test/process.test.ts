@@ -1,0 +1,88 @@
+// Running the docker CLI (PE-04): an argument list and no shell, a time limit and an output cap, and everything it
+// started ended when it is stopped. A Node script stands in for docker (fixtures/fake-cli.mjs).
+import { describe, it, expect } from 'vitest'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const { createRunner } = await import('../lib/process.mjs')
+
+const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-cli.mjs')
+const runner = () => createRunner({ program: process.execPath, prefix: [FAKE] })
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+/** Waits until none of `pids` is alive, for at most `ms`; answers the ones still alive. */
+async function gone(pids: number[], ms = 5000): Promise<number[]> {
+  const until = Date.now() + ms
+  for (;;) {
+    const left = pids.filter(alive)
+    if (left.length === 0 || Date.now() > until) return left
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
+describe('running the docker CLI', () => {
+  it('runs with the arguments as given, through no shell', async () => {
+    const args = ['a b', '$HOME', '&&', 'x', '%PATH%', '"q"']
+    const r = await runner().run(['echo', ...args], { timeoutMs: 10_000 })
+    expect(r.failure).toBeUndefined()
+    expect(r.code).toBe(0)
+    expect(JSON.parse(r.stdout)).toEqual(args)
+  })
+
+  it('says when the program is not there', async () => {
+    const r = await createRunner({ program: 'astera-no-such-docker' }).run(['version'], { timeoutMs: 10_000 })
+    expect(r).toMatchObject({ code: null, failure: 'not-found' })
+  })
+
+  it('ends a call that runs too long, with what it started', async () => {
+    const r = await runner().run(['tree'], { timeoutMs: 1500 })
+    expect(r.failure).toBe('timeout')
+    const pids = JSON.parse(r.stdout.split('\n')[0]) as { child: number; grand: number }
+    expect(await gone([pids.child, pids.grand])).toEqual([])
+  }, 20_000)
+
+  it('ends a call whose output passes its cap', async () => {
+    const r = await runner().run(['flood', String(2 * 1024 * 1024)], { timeoutMs: 10_000, maxBytes: 100_000 })
+    expect(r.failure).toBe('too-large')
+    expect(r.stdout.length).toBeLessThanOrEqual(100_000)
+    expect(r.stdout.length).toBeGreaterThan(0)
+  }, 20_000)
+
+  it('cancels on its signal', async () => {
+    const ac = new AbortController()
+    const p = runner().run(['sleep', '30000'], { timeoutMs: 60_000, signal: ac.signal })
+    setTimeout(() => ac.abort(), 300)
+    expect((await p).failure).toBe('cancelled')
+    // Aborted before it starts: nothing runs
+    expect((await runner().run(['sleep', '30000'], { timeoutMs: 60_000, signal: AbortSignal.abort() })).failure).toBe('cancelled')
+  }, 20_000)
+
+  it('streams text as it comes and stops on request', async () => {
+    const seen: string[] = []
+    const s = runner().stream(['split'], { timeoutMs: 60_000, onOutput: (text: string, from: string) => void seen.push(`${from}:${text}`) })
+    const until = Date.now() + 5000
+    while (!seen.join('').includes('\n') && Date.now() < until) await new Promise((r) => setTimeout(r, 50))
+    expect(seen.join('')).not.toContain('�')
+    expect(seen.map((x) => x.replace(/^out:/, '')).join('')).toBe('é\n')
+    s.stop()
+    expect((await s.done).failure).toBe('cancelled')
+  }, 20_000)
+
+  it('ends the tree of a stream it stops', async () => {
+    let first = ''
+    const s = runner().stream(['tree'], { timeoutMs: 60_000, onOutput: (text: string) => void (first += text) })
+    const until = Date.now() + 5000
+    while (!first.includes('\n') && Date.now() < until) await new Promise((r) => setTimeout(r, 50))
+    const pids = JSON.parse(first.split('\n')[0]) as { child: number; grand: number }
+    s.stop()
+    await s.done
+    expect(await gone([pids.child, pids.grand])).toEqual([])
+  }, 20_000)
+})
