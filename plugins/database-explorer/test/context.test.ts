@@ -45,6 +45,18 @@ describe('the context file for an agent', () => {
     expect(md).toMatch(/50 of 80/)
   })
 
+  // The real run: the rows were those of the page shown, and "of" counted the page, not the result
+  it('says how many rows the whole result had', () => {
+    const md = context.contextMarkdown({ profile, rows: { columns: ['n'], rows: [['1'], ['2']], total: 5000 } })
+    expect(md).toContain('## Rows (2 of 5000)')
+  })
+
+  // The real run: a MySQL plan was saved as its values alone, its column names gone
+  it('keeps a plan’s column names when it has more than one column', () => {
+    expect(context.planText(['QUERY PLAN'], [['Seq Scan on items'], ['  Filter: (id = 3)']])).toBe('Seq Scan on items\n  Filter: (id = 3)')
+    expect(context.planText(['id', 'select_type', 'table'], [['1', 'SIMPLE', 'items'], ['2', null, 'x']])).toBe('id\tselect_type\ttable\n1\tSIMPLE\titems\n2\t\tx')
+  })
+
   it('fences text holding backticks with a longer fence', () => {
     const md = context.contextMarkdown({ profile, plan: 'a ```` b' })
     expect(md).toContain('`````\na ```` b\n`````')

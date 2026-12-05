@@ -54,9 +54,12 @@ h3 {
     grid-template-columns: minmax(220px, 1fr) minmax(0, 3fr);
   }
 }
+/* One column no wider than the panel: an implicit grid column grows to its widest content, and a wide result would
+   widen the whole page rather than scroll inside its box */
 .side,
 .main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   align-content: start;
   min-width: 0;
@@ -166,8 +169,19 @@ label.inline input {
 }
 .work {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
+}
+/* A database's tables under it, named, set in from the databases */
+#schema-dbs-title,
+#schema-tables-title {
+  margin-top: 6px;
+  font-weight: normal;
+  color: var(--muted);
+}
+#schema-tables {
+  padding-left: 12px;
 }
 textarea {
   width: 100%;

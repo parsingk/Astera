@@ -37,6 +37,13 @@ describe('writes', () => {
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ committed: true })
   })
 
+  // The real run: an UPDATE … RETURNING's rows showed with no column names under "0 rows"
+  it('says what a write answered with its open transaction: the columns and how many rows', async () => {
+    const rig = serverRig({ script: (sql) => (sql.includes('RETURNING') ? { columns: ['id', 'name'], rows: [['1', 'a'], ['2', 'b']] } : {}) })
+    const { txId } = await opened(rig, { ...PROFILE, kind: 'postgres', port: 5432 }, "UPDATE items SET name = name WHERE id <= 2 RETURNING id, name")
+    expect(rig.posted.find((m) => m.type === 'tx.open')).toMatchObject({ txId, resultId: expect.any(String), columns: ['id', 'name'], rowCount: 2, cut: false, truncatedBytes: false })
+  })
+
   // The real run: a read during an open transaction ran inside it on the profile's one shared connection, and its ROLLBACK
   // took the person's change back while the panel still offered Commit
   it('runs a read during an open transaction on a connection of its own, leaving the transaction alone', async () => {

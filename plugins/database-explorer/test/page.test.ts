@@ -78,6 +78,30 @@ describe('Database Explorer’s page', () => {
     expect(read('panel.css')).toMatch(/body \{[^}]*background: Canvas;/)
   })
 
+  // The real run: a wide result widened the whole page (a grid's implicit column grows to its content), so the page
+  // scrolled sideways, text was cut and a click at the left missed
+  it('keeps a wide result scrolling inside its box', () => {
+    expect(read('panel.css')).toMatch(/\.side,\s*\.main\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
+    expect(read('panel.css')).toMatch(/\.work\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
+  })
+
+  // The real run: the databases and the tables read as one list, the picked database not marked
+  it('marks the picked database and table, and names whose tables are listed', () => {
+    expect(read('index.html')).toMatch(/<h3 id="schema-dbs-title"[^>]*hidden><\/h3>\s*<ul id="schema-dbs"/)
+    // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
+    expect(read('panel.js')).toMatch(/\$\('schema-dbs-title'\)\.textContent = t\(current\.kind === 'postgres' \? 'schemas' : 'databases'\)/)
+    expect(read('index.html')).toMatch(/<h3 id="schema-tables-title"[^>]*hidden><\/h3>\s*<ul id="schema-tables"/)
+    expect(read('panel.js')).toMatch(/\$\('schema-tables-title'\)\.textContent = t\('tablesIn', \{ database \}\)/)
+    expect(read('panel.js')).toMatch(/markPicked\(\$\('schema-dbs'\), database\)/)
+    expect(read('panel.js')).toMatch(/markPicked\(\$\('schema-tables'\), table\)/)
+  })
+
+  // The real run: Copy page could never work, Astera refusing every permission a panel asks; Mermaid has no Copy either
+  it('offers no copy of its own', () => {
+    expect(read('index.html')).not.toMatch(/id="copy"/)
+    for (const file of scripts()) expect(read(file), file).not.toMatch(/navigator\.clipboard/)
+  })
+
   it('its modules load together and each names itself', () => {
     expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'grid', 'profiles', 'text'])
   })

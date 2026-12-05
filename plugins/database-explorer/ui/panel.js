@@ -308,6 +308,8 @@
     schemaState = { database: null, table: null, columns: null, indexes: null }
     $('schema-dbs').replaceChildren()
     $('schema-tables').replaceChildren()
+    $('schema-dbs-title').hidden = true
+    $('schema-tables-title').hidden = true
     $('schema-table').hidden = true
     $('r-keys').replaceChildren()
     $('r-next').hidden = true
@@ -355,14 +357,28 @@
     clearAlert()
     const rows = await schemaLevel('databases')
     if (rows === null) return
+    $('schema-dbs-title').textContent = t(current.kind === 'postgres' ? 'schemas' : 'databases')
+    $('schema-dbs-title').hidden = false
     const ul = $('schema-dbs')
     ul.replaceChildren()
     for (const [name] of rows) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: name, onclick: () => void loadTables(name) })]))
+  }
+  /** Marks the item of `list` named `name` as the one picked (and only it). */
+  function markPicked(list, name) {
+    for (const li of list.children) {
+      const picked = li.firstChild !== null && li.firstChild.textContent === name
+      li.classList.toggle('selected', picked)
+      if (picked) li.firstChild.setAttribute('aria-current', 'true')
+      else li.firstChild?.removeAttribute('aria-current')
+    }
   }
   async function loadTables(database) {
     schemaState = { database, table: null, columns: null, indexes: null }
     const rows = await schemaLevel('tables', database)
     if (rows === null) return
+    markPicked($('schema-dbs'), database)
+    $('schema-tables-title').textContent = t('tablesIn', { database })
+    $('schema-tables-title').hidden = false
     const ul = $('schema-tables')
     ul.replaceChildren()
     for (const [name, type] of rows) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: name, title: type, onclick: () => void loadTable(database, name) })]))
@@ -372,6 +388,7 @@
     const cols = await schemaLevel('columns', database, table)
     const idx = await schemaLevel('indexes', database, table)
     if (cols === null || idx === null) return
+    markPicked($('schema-tables'), table)
     schemaState = { database, table, columns: cols, indexes: idx }
     $('schema-table-name').textContent = `${database}.${table}`
     $('schema-cols').textContent = [...cols.map((c) => c.slice(0, 3).join('  ')), '', ...idx.map((i) => i.join('  '))].join('\n')
@@ -421,8 +438,7 @@
   }
 
   async function showResult(m, isPlan) {
-    result = { id: m.resultId, columns: m.columns, rows: [], starts: [0], next: null, cut: m.cut, truncatedBytes: m.truncatedBytes }
-    $('result-line').textContent = t('resultLine', { rows: m.rowCount, ms: m.ms ?? 0 })
+    result = { id: m.resultId, columns: m.columns, rows: [], rowCount: m.rowCount, ms: m.ms, offset: 0, starts: [0], next: null, cut: m.cut, truncatedBytes: m.truncatedBytes }
     const notes = []
     if (m.cut) notes.push(t('resultCut'))
     if (m.truncatedBytes) notes.push(t('resultBytes'))
@@ -431,7 +447,7 @@
     $('result-note').textContent = notes.join(' ')
     $('result').hidden = false
     await loadPage(0)
-    if (isPlan) lastPlan = result.rows.map((r) => r.map((c) => (c.text === null ? '' : c.text)).join('\t')).join('\n')
+    if (isPlan) lastPlan = context.planText(result.columns, result.rows.map((r) => r.map((c) => c.text)))
   }
   async function loadPage(offset) {
     if (result === null) return
@@ -466,29 +482,27 @@
     })
     $('prev').disabled = result.offset === 0
     $('next').disabled = result.next === null
+    $('result-line').textContent = grid.resultLine(t, { rowCount: result.rowCount, offset: result.offset, shown: result.rows.length, ms: result.ms })
     $('cell').hidden = true
   }
+  /** A whole cell, read in pieces paced under Astera's call limit, with how far it got. */
   async function openCell(row, col) {
-    let whole = ''
-    for (let offset = 0; offset < CELL_MAX; ) {
+    const piece = async (offset) => {
       const a = await call({ type: 'cell', resultId: result.id, row, col, offset })
-      if (!a.ok) {
-        showAlert(problem(a))
-        return
-      }
-      whole += a.text
-      offset += a.text.length
-      if (a.text.length === 0 || offset >= a.total) break
+      if (!a.ok) throw Object.assign(new Error(String(a.problem)), { answer: a })
+      return a
     }
-    $('cell-text').textContent = whole
-    $('cell').hidden = false
-  }
-  async function copyPage() {
+    const progress = (done, total) => {
+      if (done < total) showStatus(t('loadingCell', { percent: Math.floor((done / total) * 100) }))
+    }
     try {
-      await navigator.clipboard.writeText(grid.toTsv(result.columns, result.rows))
-      showStatus(t('copied'))
-    } catch {
-      showStatus(t('copyRefused'))
+      const whole = await grid.loadWhole(piece, { max: CELL_MAX, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), progress })
+      showStatus('')
+      $('cell-text').textContent = whole
+      $('cell').hidden = false
+    } catch (err) {
+      showStatus('')
+      showAlert(err && err.answer ? problem(err.answer) : String(err))
     }
   }
 
@@ -535,7 +549,8 @@
         tick()
         tx.timer = setInterval(tick, 1000)
         $('tx').hidden = false
-        if (typeof m.resultId === 'string') void showResult({ resultId: m.resultId, columns: [], rowCount: 0, cut: false, truncatedBytes: false }, false)
+        if (typeof m.resultId === 'string')
+          void showResult({ resultId: m.resultId, columns: Array.isArray(m.columns) ? m.columns : [], rowCount: typeof m.rowCount === 'number' ? m.rowCount : 0, cut: m.cut === true, truncatedBytes: m.truncatedBytes === true }, false)
         $('tx-rollback').focus()
       },
       end(m) {
@@ -572,7 +587,7 @@
     const ul = $('r-keys')
     if (cursor === '0') ul.replaceChildren()
     for (const k of a.keys) {
-      const ttl = k.ttlMs >= 0 ? t('ttlLeft', { s: Math.ceil(k.ttlMs / 1000) }) : t('ttlNone')
+      const ttl = grid.ttlText(t, k.ttlMs)
       ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: k.key, title: k.key, onclick: () => void openKey(k.key) }), el('span', { className: 'badge', text: k.type }), el('span', { className: 'muted small', text: ttl })]))
     }
     redisCursor = a.cursor
@@ -604,7 +619,7 @@
         ]
       }
     if ($('inc-plan').checked && lastPlan !== '') o.plan = lastPlan
-    if ($('inc-rows').checked && result !== null && result.columns.length > 0) o.rows = { columns: result.columns, rows: result.rows.map((r) => r.map((c) => c.text)) }
+    if ($('inc-rows').checked && result !== null && result.columns.length > 0) o.rows = { columns: result.columns, rows: result.rows.map((r) => r.map((c) => c.text)), total: result.rowCount }
     return o.schema || o.plan || o.rows ? context.contextMarkdown(o) : null
   }
   function previewAgent() {
@@ -714,7 +729,6 @@
       result.starts.push(result.next)
       void loadPage(result.next)
     })
-    $('copy').addEventListener('click', () => void copyPage())
     $('cell-close').addEventListener('click', () => ($('cell').hidden = true))
     $('r-scan').addEventListener('click', () => void scanKeys('0'))
     $('r-next').addEventListener('click', () => void scanKeys(redisCursor))

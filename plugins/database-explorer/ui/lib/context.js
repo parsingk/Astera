@@ -36,7 +36,8 @@
       }
     if (typeof o.plan === 'string' && o.plan !== '') out.push('', '## Plan', '', fenced(o.plan))
     if (o.rows && Array.isArray(o.rows.columns)) {
-      const total = o.rows.rows.length
+      // The rows given are the page shown; `total` is the whole result's
+      const total = typeof o.rows.total === 'number' ? o.rows.total : o.rows.rows.length
       const rows = o.rows.rows.slice(0, ROWS_MAX)
       const masked = o.rows.columns.map((c) => MASKED.test(c))
       out.push('', `## Rows (${rows.length} of ${total})`)
@@ -47,5 +48,12 @@
     return `${out.join('\n')}\n`
   }
 
-  ;(globalThis.databaseExplorer ??= {}).context = { MASK, MASKED, contextMarkdown }
+  /** A plan's rows as text: PostgreSQL's one column as its lines; a table of them (MySQL's) with its column names first,
+   *  tab-separated, NULL as nothing. */
+  function planText(columns, rows) {
+    const line = (r) => r.map((c) => (c === null ? '' : c)).join('\t')
+    return [...(columns.length > 1 ? [columns.join('\t')] : []), ...rows.map(line)].join('\n')
+  }
+
+  ;(globalThis.databaseExplorer ??= {}).context = { MASK, MASKED, contextMarkdown, planText }
 })()

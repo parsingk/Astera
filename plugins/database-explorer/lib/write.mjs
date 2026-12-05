@@ -117,8 +117,10 @@ export function createWrites(deps) {
             throw new Error('the statement ran to its time limit and was stopped')
           }
           tx.state = 'open'
-          const resultId = r.columns.length > 0 ? deps.results.keep(o.view, r).id : undefined
-          await deps.post({ v: 1, type: 'tx.open', txId: id, ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {}), ...(resultId !== undefined ? { resultId } : {}) }).catch(() => {})
+          // Rows it answered (RETURNING) go with the notice as a statement's do: the panel shows them under their columns
+          const kept = r.columns.length > 0 ? deps.results.keep(o.view, r) : null
+          const shown = kept !== null ? { resultId: kept.id, columns: kept.columns, rowCount: kept.rowCount, cut: kept.cut, truncatedBytes: kept.truncatedBytes } : {}
+          await deps.post({ v: 1, type: 'tx.open', txId: id, ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {}), ...shown }).catch(() => {})
           tx.timer = deps.setTimeout(() => {
             if (tx.state !== 'open') return
             void conn
