@@ -1,7 +1,7 @@
 // The theme table a plugin panel draws from (plugin panel theme design): the public `--astera-*` names, each built-in
 // theme's values under them, the state colours every theme shares, and the font faces a panel gets for its theme.
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_MONO, THEMES, themeById } from './themes'
 import { PANEL_THEME_VARIABLES, STATE_COLOURS, FONT_FILES, panelThemeVars, fontFacesFor, panelThemeCss } from './panelTheme'
@@ -65,5 +65,12 @@ describe('the panel theme table', () => {
     expect(css.match(/:root \{/g)?.length).toBe(1)
     for (const name of PANEL_THEME_VARIABLES) expect(css.split(`${name}:`).length - 1, name).toBe(1)
     expect(css).toContain('--astera-bg: #0a0a0a;')
+  })
+})
+
+describe('the font files', () => {
+  it('names only font files the app carries', () => {
+    for (const [family, files] of Object.entries(FONT_FILES))
+      for (const f of files) expect(existsSync(path.join(root, 'src/renderer/public/fonts', f.file)), `${family} ${f.file}`).toBe(true)
   })
 })

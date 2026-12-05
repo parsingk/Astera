@@ -72,6 +72,9 @@ const TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8'
 }
 
+/** Where a panel loads the app's typefaces (core/theme/panelTheme.ts writes the @font-face rules that name it). */
+const FONT_PATH = '/__astera__/fonts/'
+
 export type PanelGuests = ReturnType<typeof createPanelGuests>
 
 /** How long a prepared page waits for its guest before it no longer admits one. */
@@ -152,6 +155,8 @@ export function createPanelGuests(d: {
   listPlugins?: () => Promise<PanelPluginList>
   fromPartition: (partition: string) => SessionLike
   bridgePreload: string
+  /** The app's own typefaces (out/renderer/fonts), served to every panel at FONT_PATH (plugin panel theme design). */
+  fontsDir: string
   trustGuest: (contents: { id: number; once: (event: 'destroyed', fn: () => void) => unknown }, guest: GuestIdentity) => void
   untrustGuest: (id: number) => void
   now: () => number
@@ -201,9 +206,37 @@ export function createPanelGuests(d: {
   const refusedHere = (status: number): Response => new Response(null, { status })
 
   /** Serves one plugin host's files: inside its folder, links resolved and checked again, with the CSP header. */
+  /** One of the app's own typefaces under FONT_PATH: a .woff2 inside fontsDir, or 404. Never a file of the plugin's. */
+  const serveFont = async (rest: string): Promise<Response> => {
+    let name: string
+    try {
+      name = decodeURIComponent(rest)
+    } catch {
+      return refusedHere(404)
+    }
+    if (!name.endsWith('.woff2') || name.includes(String.fromCharCode(92)) || name.split('/').some((p) => p === '' || p === '.' || p === '..')) return refusedHere(404)
+    const [realDir, realFile] = await Promise.all([fs.realpath(d.fontsDir).catch(() => null), fs.realpath(path.join(d.fontsDir, name)).catch(() => null)])
+    if (realDir === null || realFile === null) return refusedHere(404)
+    const rel = path.relative(realDir, realFile)
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return refusedHere(404)
+    const stat = await fs.stat(realFile).catch(() => null)
+    if (!stat?.isFile()) return refusedHere(404)
+    return new Response(await fs.readFile(realFile), {
+      status: 200,
+      headers: { 'content-type': 'font/woff2', 'content-security-policy': PLUGIN_UI_CSP, 'x-content-type-options': 'nosniff' }
+    })
+  }
+
   const serve = (host: string) => async (req: { url: string }): Promise<Response> => {
     const root = roots.get(host)
     if (root === undefined) return refusedHere(403)
+    let pathname = ''
+    try {
+      pathname = new URL(req.url).pathname
+    } catch {
+      return refusedHere(403)
+    }
+    if (pathname.startsWith(FONT_PATH)) return serveFont(pathname.slice(FONT_PATH.length))
     const named = pluginFilePath(root, req.url, host)
     if (!named.ok) return refusedHere(named.status)
     const [realRoot, realFile] = await Promise.all([fs.realpath(root).catch(() => null), fs.realpath(named.file).catch(() => null)])

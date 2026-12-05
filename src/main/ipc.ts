@@ -5284,6 +5284,7 @@ export function registerIpc(
     createPanelGuests({
       fromPartition: (partition) => session.fromPartition(partition) as never,
       bridgePreload: path.join(__dirname, '../preload/pluginBridge.js'),
+      fontsDir: path.join(__dirname, '../renderer/fonts'),
       trustGuest: trustPluginGuest,
       untrustGuest: untrustPluginGuest,
       now: Date.now,

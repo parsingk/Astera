@@ -20,6 +20,10 @@ beforeEach(async () => {
   await fs.writeFile(path.join(pkg, 'dist', 'ui', 'app.js'), 'void 0')
   await fs.mkdir(path.join(dir, 'outside'), { recursive: true })
   await fs.writeFile(path.join(dir, 'outside', 'secret.txt'), 'secret')
+  // The app's own typefaces, which panels load from the reserved path
+  await fs.mkdir(path.join(dir, 'fonts', 'Geist'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'fonts', 'Geist', 'Geist-Regular.woff2'), 'wOF2')
+  await fs.writeFile(path.join(dir, 'fonts', 'Geist', 'notes.ttf'), 'ttf')
 })
 afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true })
@@ -92,6 +96,7 @@ const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: stri
     listPlugins: async () => rows,
     fromPartition: sessions.fromPartition as never,
     bridgePreload: '/out/preload/pluginBridge.js',
+    fontsDir: path.join(dir, 'fonts'),
     trustGuest: (contents, guest) => void trusted.push({ id: contents.id, guest }),
     untrustGuest: (id) => void untrusted.push(id),
     now: o.now ?? (() => 1000),
@@ -154,6 +159,25 @@ describe('the plugin’s files', () => {
   it('refuses a file reached through a link inside the package that points outside it', async () => {
     await fs.symlink(path.join(dir, 'outside'), path.join(pkg, 'dist', 'linked'), 'junction')
     expect((await served([row()], 'astera-plugin://hello-panel/dist/linked/secret.txt')).status).toBe(403)
+  })
+
+  it('serves the app’s font at the reserved path', async () => {
+    const r = await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/Geist/Geist-Regular.woff2')
+    expect(r.status).toBe(200)
+    expect(r.headers.get('content-type')).toBe('font/woff2')
+    expect(r.headers.get('content-security-policy')).toBe(PLUGIN_UI_CSP)
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(await r.text()).toBe('wOF2')
+  })
+
+  it('serves nothing else at the reserved path, and never the plugin’s own file there', async () => {
+    expect((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/Geist/notes.ttf')).status).toBe(404)
+    expect((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/missing.woff2')).status).toBe(404)
+    expect([403, 404]).toContain((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/%2e%2e%2fsecret.woff2')).status)
+    expect([403, 404]).toContain((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/..%2f..%2foutside%2fsecret.txt')).status)
+    await fs.mkdir(path.join(pkg, '__astera__', 'fonts'), { recursive: true })
+    await fs.writeFile(path.join(pkg, '__astera__', 'fonts', 'mine.woff2'), 'plugin font')
+    expect((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/mine.woff2')).status).toBe(404)
   })
 
   // Review Focus 5: a plugin disabled after its panel was prepared serves nothing new
