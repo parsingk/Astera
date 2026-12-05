@@ -1,0 +1,49 @@
+// Docker Explorer's own text (PE-G design): English, Korean, Japanese and Spanish, chosen by the app's language from the
+// panel's context, English when it names none or one the panel has no text for. No dash as sentence punctuation.
+import { describe, it, expect } from 'vitest'
+import { loadUi } from './loadUi'
+
+const { text } = loadUi(['lib/text.js'])
+const placeholders = (s: string): string[] => [...s.matchAll(/\{([a-zA-Z]+)\}/g)].map((m) => m[1]).sort()
+
+describe('the panel’s text', () => {
+  it('has every key in all four languages and nothing else', () => {
+    expect([...text.LANGS]).toEqual(['en', 'ko', 'ja', 'es'])
+    const keys = Object.keys(text.STRINGS.en).sort()
+    expect(keys.length).toBeGreaterThan(40)
+    for (const lang of text.LANGS) {
+      expect(Object.keys(text.STRINGS[lang]).sort(), lang).toEqual(keys)
+      for (const k of keys) expect(String(text.STRINGS[lang][k]).trim(), `${lang}:${k}`).not.toBe('')
+    }
+  })
+
+  it('says each problem and effect', () => {
+    const problems = ['bad-message', 'unknown-type', 'bad-input', 'elsewhere', 'no-plan', 'context-changed', 'not-found', 'daemon', 'permission', 'timeout', 'failed', 'cancelled', 'lease']
+    for (const p of problems) expect(Object.keys(text.STRINGS.en), p).toContain(`problem.${p}`)
+    for (const e of ['start', 'stop', 'restart', 'up', 'down']) expect(Object.keys(text.STRINGS.en), e).toContain(`effect.${e}`)
+    for (const s of ['running', 'exited', 'paused', 'all']) expect(Object.keys(text.STRINGS.en), s).toContain(`state.${s}`)
+    // What the approval says of each action that removes or downloads anything
+    expect(text.STRINGS.en['effect.down']).toMatch(/Volumes are kept/)
+    expect(text.STRINGS.en['effect.up']).toMatch(/download missing images and build/)
+  })
+
+  it('has no dash as sentence punctuation', () => {
+    for (const lang of text.LANGS) for (const [k, v] of Object.entries(text.STRINGS[lang])) expect(v as string, `${lang}:${k}`).not.toMatch(/[—–]/)
+  })
+
+  it('uses the same placeholders in every language', () => {
+    for (const k of Object.keys(text.STRINGS.en)) {
+      const want = placeholders(text.STRINGS.en[k])
+      for (const lang of text.LANGS) expect(placeholders(text.STRINGS[lang][k]), `${lang}:${k}`).toEqual(want)
+    }
+  })
+
+  it('translates by the app language and falls back to English', () => {
+    expect(text.translator('ko')('refresh')).toBe(text.STRINGS.ko.refresh)
+    expect(text.translator('ko-KR')('refresh')).toBe(text.STRINGS.ko.refresh)
+    expect(text.translator('fr')('refresh')).toBe(text.STRINGS.en.refresh)
+    expect(text.translator(undefined)('refresh')).toBe(text.STRINGS.en.refresh)
+    expect(text.translator('ja')('effect.stop', { target: 'web-1' })).toContain('web-1')
+    expect(text.translator('en')('nope.key')).toBe('nope.key')
+  })
+})

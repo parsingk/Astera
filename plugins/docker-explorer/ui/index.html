@@ -4,12 +4,113 @@
     <meta charset="utf-8" />
     <title>Docker</title>
     <link rel="stylesheet" href="panel.css" />
+    <script src="lib/text.js" defer></script>
+    <script src="lib/view.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
-    <main id="app">
-      <button id="hello" type="button">Hello</button>
-      <pre id="out"></pre>
-    </main>
+    <div class="app">
+      <header class="head">
+        <div class="ctx">
+          <strong id="ctx-name"></strong>
+          <code id="ctx-endpoint"></code>
+          <span id="ctx-where" class="where"></span>
+          <span id="ctx-versions" class="muted"></span>
+        </div>
+        <button id="refresh" type="button" data-text="refresh">Refresh</button>
+      </header>
+      <p id="ctx-override" class="note" hidden></p>
+      <p class="muted small" data-text="trustedNote">Docker Explorer runs the docker command as you.</p>
+
+      <div id="alert" class="alert" role="alert" hidden><span id="alert-text"></span></div>
+      <div id="ask" class="ask" role="group" aria-labelledby="ask-title" hidden>
+        <strong id="ask-title"></strong>
+        <code id="ask-command"></code>
+        <span id="ask-context" class="muted"></span>
+        <span id="ask-effect"></span>
+        <div class="line">
+          <button id="ask-run" type="button" class="primary">Run</button>
+          <button id="ask-cancel" type="button" data-text="approveCancel">Cancel</button>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button id="tab-containers" type="button" role="tab" aria-selected="true" data-text="tabContainers">Containers</button>
+        <button id="tab-images" type="button" role="tab" aria-selected="false" data-text="tabImages">Images</button>
+        <button id="tab-compose" type="button" role="tab" aria-selected="false" data-text="tabCompose">Compose</button>
+      </nav>
+
+      <section id="pane-containers" class="pane">
+        <div class="line">
+          <label>
+            <span data-text="stateLabel">Show</span>
+            <select id="state">
+              <option value="running" data-text="state.running">Running</option>
+              <option value="exited" data-text="state.exited">Stopped</option>
+              <option value="paused" data-text="state.paused">Paused</option>
+              <option value="all" data-text="state.all" selected>All</option>
+            </select>
+          </label>
+          <input id="search" type="search" data-placeholder="search" data-label="search" />
+        </div>
+        <div class="split">
+          <div id="containers" class="groups"></div>
+          <div class="detail">
+            <p id="detail-empty" class="muted" data-text="pickContainer">Pick a container to see its details.</p>
+            <div id="detail-body" hidden>
+              <h2 id="detail-title"></h2>
+              <nav class="tabs" role="tablist">
+                <button id="d-tab-inspect" type="button" role="tab" aria-selected="true" data-text="detailInspect">Inspect</button>
+                <button id="d-tab-logs" type="button" role="tab" aria-selected="false" data-text="detailLogs">Logs</button>
+                <button id="d-tab-stats" type="button" role="tab" aria-selected="false" data-text="detailStats">Stats</button>
+              </nav>
+              <div id="d-inspect" class="pane">
+                <p class="muted small" data-text="inspectMasked">Environment values are shown as ••••.</p>
+                <p id="inspect-note" class="note" hidden></p>
+                <pre id="inspect-text"></pre>
+              </div>
+              <div id="d-logs" class="pane" hidden>
+                <div class="line">
+                  <label><input id="follow" type="checkbox" /> <span data-text="follow">Follow</span></label>
+                  <button id="logs-clear" type="button" class="small" data-text="clearLogs">Clear</button>
+                </div>
+                <p id="logs-note" class="note" hidden></p>
+                <pre id="logs-text"></pre>
+              </div>
+              <div id="d-stats" class="pane" hidden>
+                <p id="stats-text"></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pane-images" class="pane" hidden>
+        <table>
+          <thead>
+            <tr>
+              <th data-text="colImage">Image</th>
+              <th data-text="colId">ID</th>
+              <th data-text="colSize">Size</th>
+              <th data-text="colCreated">Created</th>
+            </tr>
+          </thead>
+          <tbody id="images"></tbody>
+        </table>
+        <p id="images-empty" class="muted" data-text="noImages" hidden>No image.</p>
+      </section>
+
+      <section id="pane-compose" class="pane" hidden>
+        <h2 data-text="composeInProject">Compose files in this project</h2>
+        <p id="compose-note" class="muted" hidden></p>
+        <ul id="compose-files" class="list"></ul>
+        <h2 data-text="composeProjects">Compose projects</h2>
+        <p id="compose-projects-empty" class="muted" data-text="composeNoProjects" hidden>No Compose project.</p>
+        <ul id="compose-projects" class="list"></ul>
+      </section>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <pre id="run-output" class="run" hidden></pre>
+    </div>
   </body>
 </html>

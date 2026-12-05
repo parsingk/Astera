@@ -1,16 +1,518 @@
+// Docker Explorer's panel (PE-04). It runs in the panel's sandboxed guest: no Node, no network, no file. Everything it
+// shows comes from the plugin's own Host code through window.astera.host.send (answers) and host.onMessage (a run's
+// output and end); nothing changes a container or a Compose project until the person approves the exact command the
+// Host code planned. The rules live in the DOM-free modules beside it (lib/, tested in Node); this file wires them to
+// the page and is checked in the app on the hidden desktop. Text goes in with textContent.
 'use strict'
-// A stub (PE-G Task 2): proves a panel reaches its plugin's Host code and back before anything is built on it. Task 7
-// replaces this file with the panel.
 ;(() => {
-  const out = document.getElementById('out')
-  const say = (label, value) => {
-    out.textContent += `${label} ${JSON.stringify(value)}\n`
+  const { text, view } = globalThis.dockerExplorer
+  const $ = (id) => document.getElementById(id)
+  const bridge = window.astera
+
+  /** How often this view renews the runs it started (the Host code stops one not renewed for 30 s). */
+  const RENEW_MS = 10_000
+  const STATS_MS = 5_000
+  /** Posts that arrive for a run before its start answered, kept a moment. */
+  const EARLY_KEPT = 50
+
+  let lang = 'en'
+  let t = text.translator(lang)
+  const viewId = view.newViewId((n) => crypto.getRandomValues(new Uint8Array(n)))
+  /** The open project's folder, and this computer's name as the Host code gives it. */
+  let root = null
+  let host = ''
+  /** The last status answer. */
+  let st = null
+  let containers = []
+  let images = []
+  let projects = []
+  let tab = 'containers'
+  let selected = null
+  let detailTab = 'inspect'
+  let logRun = null
+  let logs = { lines: [], partial: '' }
+  let droppedSaid = false
+  let statsTimer = null
+  /** The action waiting for the person's approval: its plan, what it names, and which approval it is at. */
+  let pending = null
+  /** This view's runs, by id: what to do with their output and their end. */
+  const runs = new Map()
+  const early = new Map()
+
+  const el = (tag, props = {}, children = []) => {
+    const e = document.createElement(tag)
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'text') e.textContent = v
+      else if (k.startsWith('aria') || k === 'title') e.setAttribute(k === 'ariaLabel' ? 'aria-label' : k, v)
+      else e[k] = v
+    }
+    e.append(...children)
+    return e
   }
-  window.astera.host.onMessage((message) => say('posted', message))
-  document.getElementById('hello').addEventListener('click', () => {
-    window.astera.host.send({ v: 1, type: 'hello' }).then(
-      (answer) => say('answer', answer),
-      (err) => say('refused', String(err && err.message))
+
+  /** One message to the Host code; a refusal by Astera itself (the plugin not running, too many calls) reads as a failure. */
+  async function call(message) {
+    try {
+      const answer = await window.astera.host.send({ v: 1, ...message })
+      return answer !== null && typeof answer === 'object' ? answer : { ok: false, problem: 'failed', detail: 'no answer' }
+    } catch (err) {
+      return { ok: false, problem: 'failed', detail: String(err && err.message ? err.message : err) }
+    }
+  }
+
+  // ---- Text and messages
+
+  function label() {
+    document.documentElement.lang = lang
+    for (const e of document.querySelectorAll('[data-text]')) e.textContent = t(e.dataset.text)
+    for (const e of document.querySelectorAll('[data-label]')) e.setAttribute('aria-label', t(e.dataset.label))
+    for (const e of document.querySelectorAll('[data-placeholder]')) e.setAttribute('placeholder', t(e.dataset.placeholder))
+  }
+
+  const showStatus = (message) => {
+    $('status').textContent = message
+  }
+  const showAlert = (message) => {
+    $('alert-text').textContent = message
+    $('alert').hidden = false
+  }
+  const clearAlert = () => {
+    $('alert').hidden = true
+  }
+  const problem = (answer) => view.problemSentence(t, answer, host)
+  const formatBytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`)
+
+  // ---- Runs
+
+  function onMessage(m) {
+    if (m === null || typeof m !== 'object' || m.v !== 1 || typeof m.runId !== 'string') return
+    const run = runs.get(m.runId)
+    if (run === undefined) {
+      // Its start's answer may still be on its way
+      const list = early.get(m.runId) ?? []
+      if (list.length < EARLY_KEPT) list.push(m)
+      early.set(m.runId, list)
+      setTimeout(() => early.delete(m.runId), 5000)
+      return
+    }
+    deliver(run, m)
+  }
+
+  function deliver(run, m) {
+    if (m.type === 'run.output') run.output(typeof m.text === 'string' ? m.text : '', typeof m.dropped === 'number' ? m.dropped : 0)
+    else if (m.type === 'run.end') {
+      runs.delete(m.runId)
+      run.end(m)
+    }
+  }
+
+  function track(runId, handlers) {
+    runs.set(runId, handlers)
+    const waiting = early.get(runId)
+    early.delete(runId)
+    for (const m of waiting ?? []) if (runs.has(runId)) deliver(handlers, m)
+  }
+
+  function cancelRun(runId) {
+    runs.delete(runId)
+    void call({ type: 'cancel', runId })
+  }
+
+  // ---- The header
+
+  function renderHead() {
+    const s = st
+    if (s === null) return
+    $('ctx-override').hidden = true
+    if (s.ok) {
+      $('ctx-name').textContent = s.context.name
+      $('ctx-endpoint').textContent = s.context.endpoint
+      $('ctx-where').textContent = s.context.local ? t('thisComputer', { host }) : t('otherComputer', { endpoint: s.context.endpoint })
+      $('ctx-where').classList.toggle('remote', !s.context.local)
+      $('ctx-versions').textContent = t('clientServer', { client: s.client, server: s.server ?? '?' })
+      if (s.overriddenBy.length > 0) {
+        $('ctx-override').textContent = t('overridden', { names: s.overriddenBy.join(', ') })
+        $('ctx-override').hidden = false
+      }
+      if (s.problem !== undefined) showAlert(problem(s.problem))
+    } else {
+      $('ctx-name').textContent = ''
+      $('ctx-endpoint').textContent = ''
+      $('ctx-where').textContent = t('thisComputer', { host })
+      $('ctx-where').classList.remove('remote')
+      $('ctx-versions').textContent = ''
+      showAlert(problem(s))
+    }
+  }
+
+  async function refresh() {
+    clearAlert()
+    showStatus(t('loading'))
+    st = await call({ type: 'status', ...(root !== null ? { root } : {}) })
+    if (typeof st.hostname === 'string') host = st.hostname
+    renderHead()
+    showStatus('')
+    if (st.ok && st.server !== null) await loadTab()
+    else renderCompose()
+  }
+
+  /** Every page of a list, or null when one is refused (said in the alert). */
+  async function loadList(what) {
+    const items = []
+    let offset = 0
+    for (;;) {
+      const a = await call({ type: 'list', what, offset, ...(root !== null ? { root } : {}) })
+      if (!a.ok) {
+        showAlert(problem(a))
+        return null
+      }
+      items.push(...a.items)
+      if (typeof a.next !== 'number') return items
+      offset = a.next
+    }
+  }
+
+  async function loadTab() {
+    if (tab === 'containers') {
+      containers = (await loadList('containers')) ?? containers
+      if (selected !== null) selected = containers.find((c) => c.id === selected.id) ?? null
+      renderContainers()
+      if (selected === null) showDetailEmpty()
+    } else if (tab === 'images') {
+      images = (await loadList('images')) ?? images
+      renderImages()
+    } else {
+      projects = (await loadList('projects')) ?? projects
+      renderCompose()
+    }
+  }
+
+  // ---- Tabs
+
+  function showTab(which) {
+    tab = which
+    for (const name of ['containers', 'images', 'compose']) {
+      $(`tab-${name}`).setAttribute('aria-selected', String(name === which))
+      $(`pane-${name}`).hidden = name !== which
+    }
+    if (st !== null && st.ok && st.server !== null) void loadTab()
+    else if (which === 'compose') renderCompose()
+  }
+
+  // ---- Containers
+
+  const RUNNING = new Set(['running', 'restarting', 'paused'])
+
+  function renderContainers() {
+    const list = $('containers')
+    list.replaceChildren()
+    const shown = view.filterContainers(containers, { state: $('state').value, query: $('search').value })
+    if (shown.length === 0) list.append(el('p', { className: 'muted', text: t('noContainers') }))
+    for (const g of view.groupByProject(shown)) {
+      list.append(el('h3', { text: g.project ?? t('ungrouped') }))
+      const ul = el('ul', { className: 'list' })
+      for (const c of g.items) {
+        const li = el('li', { className: selected !== null && c.id === selected.id ? 'selected' : '' })
+        li.append(el('button', { type: 'button', className: 'name', text: c.name, title: `${c.image} · ${c.status}`, onclick: () => select(c) }))
+        li.append(el('span', { className: `state ${c.state}`, text: c.status }))
+        for (const action of RUNNING.has(c.state) ? ['stop', 'restart'] : ['start'])
+          li.append(el('button', { type: 'button', className: 'small', text: t(action), onclick: () => void askAction(action, { kind: 'container', id: c.id, name: c.name }, c.name) }))
+        ul.append(li)
+      }
+      list.append(ul)
+    }
+  }
+
+  function showDetailEmpty() {
+    stopDetail()
+    $('detail-empty').hidden = false
+    $('detail-body').hidden = true
+  }
+
+  function select(c) {
+    if (selected === null || selected.id !== c.id) stopDetail()
+    selected = c
+    renderContainers()
+    $('detail-empty').hidden = true
+    $('detail-body').hidden = false
+    $('detail-title').textContent = c.name
+    showDetail(detailTab)
+  }
+
+  /** Ends what the detail area runs: a log run and the stats refresh. */
+  function stopDetail() {
+    if (logRun !== null) cancelRun(logRun)
+    logRun = null
+    $('follow').checked = false
+    stopStats()
+  }
+
+  function showDetail(which) {
+    if (which !== 'logs' && logRun !== null) {
+      cancelRun(logRun)
+      logRun = null
+      $('follow').checked = false
+    }
+    detailTab = which
+    for (const name of ['inspect', 'logs', 'stats']) {
+      $(`d-tab-${name}`).setAttribute('aria-selected', String(name === which))
+      $(`d-${name}`).hidden = name !== which
+    }
+    stopStats()
+    if (selected === null) return
+    if (which === 'inspect') void loadInspect()
+    else if (which === 'logs') void startLogs($('follow').checked)
+    else startStats()
+  }
+
+  async function loadInspect() {
+    const id = selected.id
+    $('inspect-note').hidden = true
+    $('inspect-text').textContent = t('loading')
+    const a = await call({ type: 'inspect', id })
+    if (selected === null || selected.id !== id) return
+    if (!a.ok) {
+      $('inspect-text').textContent = problem(a)
+      return
+    }
+    $('inspect-text').textContent = a.text
+    if (a.truncated) {
+      $('inspect-note').textContent = t('inspectCut')
+      $('inspect-note').hidden = false
+    }
+  }
+
+  function renderLogs() {
+    const pre = $('logs-text')
+    const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 24
+    const body = logs.lines.join('\n') + (logs.partial !== '' ? `${logs.lines.length > 0 ? '\n' : ''}${logs.partial}` : '')
+    pre.textContent = body === '' ? t('logsEmpty') : body
+    if (atEnd) pre.scrollTop = pre.scrollHeight
+  }
+
+  async function startLogs(follow) {
+    if (logRun !== null) cancelRun(logRun)
+    logRun = null
+    logs = { lines: [], partial: '' }
+    droppedSaid = false
+    $('logs-note').hidden = true
+    renderLogs()
+    const id = selected.id
+    const a = await call({ type: 'logs', view: viewId, id, follow })
+    if (!a.ok) {
+      $('logs-note').textContent = problem(a)
+      $('logs-note').hidden = false
+      $('follow').checked = false
+      return
+    }
+    if (selected === null || selected.id !== id || detailTab !== 'logs') {
+      cancelRun(a.runId)
+      return
+    }
+    logRun = a.runId
+    track(a.runId, {
+      output(chunk, dropped) {
+        logs = view.appendLog(logs, chunk)
+        if (dropped > 0 && !droppedSaid) {
+          droppedSaid = true
+          $('logs-note').textContent = t('logsDropped', { size: formatBytes(dropped) })
+          $('logs-note').hidden = false
+        }
+        renderLogs()
+      },
+      end(m) {
+        if (logRun === m.runId) logRun = null
+        if (follow) $('follow').checked = false
+        if (m.failure !== undefined && m.failure !== 'cancelled') {
+          $('logs-note').textContent = view.runEndSentence(t, m, 'docker logs')
+          $('logs-note').hidden = false
+        }
+      }
+    })
+  }
+
+  function stopStats() {
+    if (statsTimer !== null) clearInterval(statsTimer)
+    statsTimer = null
+  }
+
+  function startStats() {
+    stopStats()
+    const tick = async () => {
+      if (detailTab !== 'stats' || selected === null || document.visibilityState !== 'visible') return
+      const id = selected.id
+      const a = await call({ type: 'stats', id })
+      if (selected === null || selected.id !== id) return
+      if (!a.ok) $('stats-text').textContent = problem(a)
+      else if (a.items.length === 0 || !RUNNING.has(selected.state)) $('stats-text').textContent = t('statsNone')
+      else {
+        const s = a.items[0]
+        $('stats-text').textContent = t('statsLine', { cpu: s.cpu, mem: s.memUsage, memPerc: s.memPerc, net: s.netIO, block: s.blockIO, pids: s.pids })
+      }
+    }
+    $('stats-text').textContent = t('loading')
+    void tick()
+    statsTimer = setInterval(() => void tick(), STATS_MS)
+  }
+
+  // ---- Images
+
+  function renderImages() {
+    const body = $('images')
+    body.replaceChildren()
+    for (const i of images)
+      body.append(el('tr', {}, [el('td', { text: `${i.repository}:${i.tag}` }), el('td', { text: i.id }), el('td', { text: i.size }), el('td', { text: i.created })]))
+    $('images-empty').hidden = images.length > 0
+  }
+
+  // ---- Compose
+
+  function renderCompose() {
+    const files = $('compose-files')
+    files.replaceChildren()
+    const note = $('compose-note')
+    const found = st !== null && Array.isArray(st.composeFiles) ? st.composeFiles : []
+    if (root === null) note.textContent = t('noProject')
+    else if (st !== null && st.projectHere === false) note.textContent = t('projectElsewhere', { host })
+    else if (found.length === 0) note.textContent = t('composeNone')
+    else note.textContent = ''
+    note.hidden = note.textContent === ''
+    for (const file of found) {
+      const li = el('li', {}, [el('span', { className: 'file', text: file, title: file })])
+      for (const action of ['up', 'down'])
+        li.append(el('button', { type: 'button', className: 'small', text: t(action), onclick: () => void askAction(action, { kind: 'file', file }, file) }))
+      files.append(li)
+    }
+    const list = $('compose-projects')
+    list.replaceChildren()
+    for (const p of projects) {
+      const li = el('li', {}, [el('span', { className: 'file', text: p.name, title: p.configFiles.join('\n') }), el('span', { className: 'state', text: p.status })])
+      if (p.inProject) li.append(el('span', { className: 'badge', text: t('thisProject') }))
+      const target = { kind: 'project', name: p.name, configFiles: p.configFiles }
+      if (p.configFiles.length > 0) li.append(el('button', { type: 'button', className: 'small', text: t('up'), onclick: () => void askAction('up', target, p.name) }))
+      li.append(el('button', { type: 'button', className: 'small', text: t('down'), onclick: () => void askAction('down', target, p.name) }))
+      list.append(li)
+    }
+    $('compose-projects-empty').hidden = projects.length > 0 || tab !== 'compose'
+  }
+
+  // ---- Actions: plan, approve (twice for another computer), run
+
+  async function askAction(action, target, name) {
+    clearAlert()
+    const a = await call({ type: 'plan', action, target, root })
+    if (!a.ok) {
+      showAlert(problem(a))
+      return
+    }
+    pending = { plan: a.plan, name, stage: 1 }
+    renderAsk()
+  }
+
+  function renderAsk() {
+    const p = pending
+    if (p === null) {
+      $('ask').hidden = true
+      return
+    }
+    const second = p.stage === 2
+    const endpoint = p.plan.context.endpoint
+    $('ask-title').textContent = second ? t('remoteTitle', { endpoint }) : t('approveTitle')
+    $('ask-command').textContent = p.plan.command
+    $('ask-context').textContent = t('approveContext', { name: p.plan.context.name, endpoint })
+    $('ask-effect').textContent = view.effectSentence(t, p.plan.effect, p.name)
+    $('ask-run').textContent = second ? t('remoteRun', { endpoint }) : t('approveRun')
+    $('ask').hidden = false
+    $('ask-run').focus()
+  }
+
+  async function approve() {
+    const p = pending
+    if (p === null) return
+    if (p.plan.remote && p.stage === 1) {
+      p.stage = 2
+      renderAsk()
+      return
+    }
+    pending = null
+    renderAsk()
+    const a = await call({ type: 'act', view: viewId, planId: p.plan.id })
+    if (!a.ok) {
+      showAlert(problem(a))
+      if (a.problem === 'context-changed') void refresh()
+      return
+    }
+    const command = p.plan.command
+    const out = $('run-output')
+    let output = { lines: [], partial: '' }
+    out.textContent = ''
+    out.hidden = false
+    showStatus(t('running', { command }))
+    track(a.runId, {
+      output(chunk) {
+        output = view.appendLog(output, chunk)
+        out.textContent = [...output.lines.slice(-200), output.partial].join('\n')
+        out.scrollTop = out.scrollHeight
+      },
+      end(m) {
+        showStatus(view.runEndSentence(t, m, command))
+        void refresh()
+      }
+    })
+  }
+
+  function decline() {
+    pending = null
+    renderAsk()
+  }
+
+  // ---- Start
+
+  function start() {
+    label()
+    $('refresh').addEventListener('click', () => void refresh())
+    for (const name of ['containers', 'images', 'compose']) $(`tab-${name}`).addEventListener('click', () => showTab(name))
+    for (const name of ['inspect', 'logs', 'stats']) $(`d-tab-${name}`).addEventListener('click', () => showDetail(name))
+    $('state').addEventListener('change', renderContainers)
+    $('search').addEventListener('input', renderContainers)
+    $('follow').addEventListener('change', () => {
+      if (selected === null) return
+      if ($('follow').checked) void startLogs(true)
+      else if (logRun !== null) {
+        cancelRun(logRun)
+        logRun = null
+      }
+    })
+    $('logs-clear').addEventListener('click', () => {
+      logs = { lines: [], partial: '' }
+      renderLogs()
+    })
+    $('ask-run').addEventListener('click', () => void approve())
+    $('ask-cancel').addEventListener('click', decline)
+    $('ask').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') decline()
+    })
+    bridge.host.onMessage(onMessage)
+    setInterval(() => {
+      if (runs.size > 0) void call({ type: 'renew', view: viewId, runIds: [...runs.keys()].slice(0, 50) })
+    }, RENEW_MS)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && detailTab === 'stats' && statsTimer !== null) startStats()
+    })
+    window.addEventListener('pagehide', () => {
+      for (const runId of [...runs.keys()]) cancelRun(runId)
+    })
+    window.astera.context().then(
+      (ctx) => {
+        lang = text.langOf(ctx && ctx.lang)
+        t = text.translator(lang)
+        root = ctx && ctx.project && typeof ctx.project.root === 'string' ? ctx.project.root : null
+        label()
+        void refresh()
+      },
+      () => void refresh()
     )
-  })
+  }
+
+  start()
 })()
