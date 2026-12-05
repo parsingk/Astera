@@ -82,5 +82,71 @@
 
   const formatMs = (n) => (n < 1000 ? `${Math.round(n)} ms` : `${(n / 1000).toFixed(1)} s`)
 
-  ;(globalThis.httpClient ??= {}).response = { viewOf, formatBytes, formatMs }
+  /**
+   * What Copy puts on the clipboard (plugin panel theme design): the body as it came, never the pretty-printed text; or
+   * why not: a binary body, a body Astera cut at 20 MiB, no body (a history entry kept without it), or a body whose
+   * clipboard call ({ text } as JSON, as the bridge measures it) would pass `maxChars`.
+   * @param {{ body?: unknown, bodyEncoding?: string, truncated?: boolean } | null} res
+   * @param {number} maxChars
+   */
+  function copyTextOf(res, maxChars) {
+    if (res === null || typeof res !== 'object' || typeof res.body !== 'string') return { ok: false, why: 'none' }
+    if (res.bodyEncoding === 'base64') return { ok: false, why: 'binary' }
+    if (res.truncated === true) return { ok: false, why: 'truncated' }
+    if (JSON.stringify({ text: res.body }).length > maxChars) return { ok: false, why: 'tooLarge' }
+    return { ok: true, text: res.body }
+  }
+
+  const BACKSLASH = String.fromCharCode(92)
+  const NUMBER = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/
+  const LITERAL = /^(?:true|false|null)/
+
+  /**
+   * Pretty JSON split for colouring (plugin panel theme design): a key, a string, a number, a literal (true, false, null),
+   * or anything else (punctuation, spaces), in order, so their texts joined are the text. The page puts each in a text
+   * node of its own; no HTML is made from the body.
+   * @param {string} text
+   * @returns {Array<{ kind: 'key' | 'string' | 'number' | 'literal' | 'other', text: string }>}
+   */
+  function jsonTokens(text) {
+    /** @type {Array<{ kind: 'key' | 'string' | 'number' | 'literal' | 'other', text: string }>} */
+    const out = []
+    const other = (ch) => {
+      const prev = out[out.length - 1]
+      if (prev !== undefined && prev.kind === 'other') prev.text += ch
+      else out.push({ kind: 'other', text: ch })
+    }
+    let i = 0
+    while (i < text.length) {
+      const ch = text[i]
+      if (ch === '"') {
+        let j = i + 1
+        while (j < text.length && text[j] !== '"') j += text[j] === BACKSLASH ? 2 : 1
+        const str = text.slice(i, j + 1)
+        let k = j + 1
+        while (k < text.length && (text[k] === ' ' || text[k] === '\n' || text[k] === '\r' || text[k] === '\t')) k++
+        out.push({ kind: text[k] === ':' ? 'key' : 'string', text: str })
+        i = j + 1
+        continue
+      }
+      const rest = text.slice(i, i + 64)
+      const num = ch === '-' || (ch >= '0' && ch <= '9') ? NUMBER.exec(rest) : null
+      if (num !== null) {
+        out.push({ kind: 'number', text: num[0] })
+        i += num[0].length
+        continue
+      }
+      const lit = ch === 't' || ch === 'f' || ch === 'n' ? LITERAL.exec(rest) : null
+      if (lit !== null) {
+        out.push({ kind: 'literal', text: lit[0] })
+        i += lit[0].length
+        continue
+      }
+      other(ch)
+      i++
+    }
+    return out
+  }
+
+  ;(globalThis.httpClient ??= {}).response = { viewOf, formatBytes, formatMs, copyTextOf, jsonTokens }
 })()
