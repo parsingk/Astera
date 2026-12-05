@@ -102,6 +102,17 @@ describe('the message server', () => {
     expect(await ask({ v: 1, type: 'secret.has', profileId: 'abcd1234' })).toEqual({ v: 1, ok: true, has: false })
   })
 
+  // Plugin panel theme design: a copy reads binary as hex and learns of a value kept cut
+  it('the server passes hex and clipped', async () => {
+    const { ask, posted, settle } = sqlRig({ script: (sql) => (sql === 'SELECT b FROM blobs' ? { columns: ['b'], rows: [[Buffer.from([0xde, 0xad])]] } : {}) })
+    await ask({ v: 1, type: 'connect', profile: PROFILE })
+    const q = await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT b FROM blobs', timeoutS: 30 })
+    await settle()
+    const end = posted.find((m) => m.type === 'job.end' && m.jobId === q.jobId) as Record<string, any>
+    expect(await ask({ v: 1, type: 'rows', resultId: end.resultId, offset: 0 })).toEqual({ v: 1, ok: true, rows: [[{ text: null, binary: 2 }]], next: null })
+    expect(await ask({ v: 1, type: 'cell', resultId: end.resultId, row: 0, col: 0, offset: 0 })).toEqual({ v: 1, ok: true, text: 'dead', total: 4, hex: true })
+  })
+
   it('runs a statement as a job and posts its end with its first result', async () => {
     const { ask, posted, settle } = sqlRig({ script: (sql) => (sql === 'SELECT * FROM items' ? { columns: ['id'], rows: [[1], [2]] } : {}) })
     expect(await ask({ v: 1, type: 'connect', profile: PROFILE })).toEqual({ v: 1, ok: true, server: 'MySQL 8.4.3', tls: 'off' })

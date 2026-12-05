@@ -12,8 +12,9 @@ describe('results', () => {
   it('reads each value as a cell', () => {
     expect(cellOf(null)).toEqual({ text: null })
     expect(cellOf(undefined)).toEqual({ text: null })
-    expect(cellOf(Buffer.from([1, 2, 3]))).toEqual({ text: null, binary: 3 })
-    expect(cellOf(new Uint8Array(7))).toEqual({ text: null, binary: 7 })
+    // Plugin panel theme design: bytes are kept as hex for a copy, and their size shown
+    expect(cellOf(Buffer.from([1, 2, 3]))).toEqual({ text: null, binary: 3, hex: '010203' })
+    expect(cellOf(new Uint8Array(7))).toEqual({ text: null, binary: 7, hex: '00000000000000' })
     expect(cellOf(new Date('2026-12-05T01:02:03Z'))).toEqual({ text: '2026-12-05T01:02:03.000Z' })
     expect(cellOf({ a: [1] })).toEqual({ text: '{"a":[1]}' })
     expect(cellOf(12n)).toEqual({ text: '12' })
@@ -103,7 +104,52 @@ describe('results', () => {
     const r = results()
     const kept = r.keep('viewAAAA1', sql([[Buffer.alloc(5000)]]))
     expect(r.page(kept.id, 0)!.rows[0][0]).toEqual({ text: null, binary: 5000 })
-    expect(r.cell(kept.id, 0, 0, 0)).toBeNull()
+    expect(r.cell(kept.id, 0, 0, 0)).toEqual({ text: '00'.repeat(5000), total: 10000, hex: true })
+  })
+
+  // Plugin panel theme design: what a copy needs, kept whole or marked as not
+  it('binary past half of CELL_MAX is clipped', () => {
+    const c = cellOf(Buffer.alloc(CELL_MAX / 2 + 1, 0xab))
+    expect(c.binary).toBe(CELL_MAX / 2 + 1)
+    expect(c.hex).toHaveLength(CELL_MAX)
+    expect(c.hex!.slice(0, 4)).toBe('abab')
+    expect(c.clipped).toBe(true)
+    expect(cellOf(Buffer.alloc(CELL_MAX / 2)).clipped).toBeUndefined()
+  })
+
+  it('text past CELL_MAX is marked clipped', () => {
+    const r = results()
+    const kept = r.keep('viewAAAA1', sql([['y'.repeat(CELL_MAX + 10), 'short']]))
+    const row = r.page(kept.id, 0)!.rows[0]
+    expect(row[0]).toMatchObject({ clipped: true, cut: true })
+    expect(row[1]).toEqual({ text: 'short' })
+    expect(r.cell(kept.id, 0, 0, 0)).toMatchObject({ total: CELL_MAX, clipped: true })
+    expect(r.cell(kept.id, 0, 1, 0)).toEqual({ text: 'short', total: 5 })
+  })
+
+  it('hex counts toward RESULT_BYTES', () => {
+    const r = results()
+    const half = Buffer.alloc(CELL_MAX / 2)
+    const big = r.keep('viewAAAA1', sql(Array.from({ length: 40 }, () => [half])))
+    expect(big.truncatedBytes).toBe(true)
+    expect(big.rowCount).toBeLessThanOrEqual(32)
+  })
+
+  it('a page says clipped and binary but sends no hex', () => {
+    const r = results()
+    const kept = r.keep('viewAAAA1', sql([[Buffer.alloc(CELL_MAX / 2 + 1)]]))
+    expect(r.page(kept.id, 0)!.rows[0][0]).toEqual({ text: null, binary: CELL_MAX / 2 + 1, clipped: true })
+  })
+
+  it('cell answers hex in pieces, and null only for NULL', () => {
+    const r = results()
+    const kept = r.keep('viewAAAA1', sql([[Buffer.alloc(30000, 0xcd), null]]))
+    const first = r.cell(kept.id, 0, 0, 0)!
+    expect(first).toMatchObject({ total: 60000, hex: true })
+    expect(first.text.length).toBeLessThanOrEqual(PIECE)
+    const rest = r.cell(kept.id, 0, 0, first.text.length)!
+    expect(first.text + rest.text).toBe('cd'.repeat(30000))
+    expect(r.cell(kept.id, 0, 1, 0)).toBeNull()
   })
 
   it('keeps the last 5 results of a view, and 10 in all', () => {

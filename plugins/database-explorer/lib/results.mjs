@@ -36,18 +36,24 @@ function fitPiece(text) {
   }
 }
 
-/** @typedef {{ text: string | null, binary?: number }} Cell */
+/** A value: its text, or for bytes their size and their hex (at most CELL_MAX characters of it); `clipped` when the
+ *  value was longer than what is kept (plugin panel theme design: a copy then refuses rather than copy part of it).
+ *  @typedef {{ text: string | null, binary?: number, hex?: string, clipped?: true }} Cell */
 /** @typedef {{ columns: string[], rows: unknown[][], affectedRows: number | null, cut: boolean }} SqlResult */
 /** @typedef {{ id: string, view: string, columns: string[], rows: Cell[][], cut: boolean, truncatedBytes: boolean }} Kept */
 
 /**
- * A value as a cell: null as null, bytes by their size, a date as ISO, an object as JSON, anything else as text.
+ * A value as a cell: null as null, bytes by their size and hex, a date as ISO, an object as JSON, anything else as text.
  * @param {unknown} v
  * @returns {Cell}
  */
 export function cellOf(v) {
   if (v === null || v === undefined) return { text: null }
-  if (v instanceof Uint8Array) return { text: null, binary: v.byteLength }
+  if (v instanceof Uint8Array) {
+    const keep = Math.min(v.byteLength, CELL_MAX / 2)
+    const hex = Buffer.from(v.buffer, v.byteOffset, keep).toString('hex')
+    return keep < v.byteLength ? { text: null, binary: v.byteLength, hex, clipped: true } : { text: null, binary: v.byteLength, hex }
+  }
   if (v instanceof Date) return { text: Number.isNaN(v.getTime()) ? String(v) : v.toISOString() }
   if (typeof v === 'object') {
     try {
@@ -57,6 +63,20 @@ export function cellOf(v) {
     }
   }
   return { text: String(v) }
+}
+
+/**
+ * A cell as a page carries it: text cut at `shown` characters (said with `cut`), bytes by their size alone (their hex
+ * comes through `cell`), and `clipped` kept.
+ * @param {Cell} c
+ * @param {number} shown
+ * @returns {Cell & { cut?: true }}
+ */
+function pageCell(c, shown) {
+  const clipped = c.clipped ? { clipped: /** @type {const} */ (true) } : {}
+  if (c.text === null) return c.binary === undefined ? { text: null } : { text: null, binary: c.binary, ...clipped }
+  if (c.text.length > shown) return { text: sliceText(c.text, shown), cut: /** @type {const} */ (true), ...clipped }
+  return { text: c.text, ...clipped }
 }
 
 /** @param {{ newId(): string }} deps */
@@ -78,9 +98,9 @@ export function createResults(deps) {
       for (const raw of r.rows) {
         const row = raw.map((v) => {
           const c = cellOf(v)
-          return c.text !== null && c.text.length > CELL_MAX ? { text: c.text.slice(0, CELL_MAX) } : c
+          return c.text !== null && c.text.length > CELL_MAX ? { text: c.text.slice(0, CELL_MAX), clipped: /** @type {const} */ (true) } : c
         })
-        const n = row.reduce((m, c) => m + (c.text?.length ?? 0), 0)
+        const n = row.reduce((m, c) => m + (c.text?.length ?? c.hex?.length ?? 0), 0)
         if (bytes + n > RESULT_BYTES) {
           truncatedBytes = true
           break
@@ -112,7 +132,7 @@ export function createResults(deps) {
       let bytes = 2
       for (let i = start; i < r.rows.length && rows.length < PAGE_ROWS; i++) {
         /** @param {number} shown */
-        const cutAt = (shown) => r.rows[i].map((c) => (c.text !== null && c.text.length > shown ? { text: sliceText(c.text, shown), cut: /** @type {const} */ (true) } : c))
+        const cutAt = (shown) => r.rows[i].map((c) => pageCell(c, shown))
         let row = cutAt(CELL_SHOWN)
         let n = Buffer.byteLength(JSON.stringify(row)) + 1
         if (rows.length > 0 && bytes + n > PAGE_BYTES) break
@@ -130,18 +150,25 @@ export function createResults(deps) {
     },
 
     /**
-     * A piece of one cell's whole text from `offset`, with its length; null for no such cell, or one with no text.
+     * A piece of one cell's whole text (its hex for bytes, said with `hex`) from `offset`, with its length and whether
+     * the value was kept cut; null for no such cell, or a NULL.
      * @param {string} id
      * @param {number} row
      * @param {number} col
      * @param {number} offset
-     * @returns {{ text: string, total: number } | null}
+     * @returns {{ text: string, total: number, hex?: true, clipped?: true } | null}
      */
     cell(id, row, col, offset) {
       const c = kept.get(id)?.rows[row]?.[col]
-      if (c === undefined || c.text === null) return null
+      const whole = c === undefined ? null : c.text ?? c.hex ?? null
+      if (c === undefined || whole === null) return null
       const at = Number.isInteger(offset) && offset >= 0 ? offset : 0
-      return { text: fitPiece(sliceText(c.text.slice(at), PIECE)), total: c.text.length }
+      return {
+        text: fitPiece(sliceText(whole.slice(at), PIECE)),
+        total: whole.length,
+        ...(c.text === null ? { hex: /** @type {const} */ (true) } : {}),
+        ...(c.clipped ? { clipped: /** @type {const} */ (true) } : {})
+      }
     },
 
     /** @param {string} view */
