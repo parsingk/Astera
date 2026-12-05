@@ -19,11 +19,12 @@ Markdown files, with the drawing beside the source as you type, and export a dia
   plugin a file's name, not its path, so a draft made on another version of a file of the same name is offered too,
   and says so. When a save is refused and you reload, your edit is offered back even if it could not be kept as a draft.
 - Zooms from 50% to 400%, or fits the drawing to the panel.
-- Copying the source is the source box's own: select and press Ctrl+C. There is no Copy button, since Astera does not
-  let a plugin's page write the clipboard.
+- Copying the source is the source box's own: select and press Ctrl+C.
 - **Export SVG** writes the drawing to a new `.svg` file you name in the project, as drawn (in the colours of
   Astera's theme at the time, on the panel's background), with no script, event handler or link out of the drawing.
-- Follows Astera's theme: the panel and the diagram take its colours, and draw again when you pick another theme.
+- Follows Astera's theme: the panel and the diagram take its colours, and draw again when you pick another theme. Every
+  kind of diagram is coloured for the theme's ground, light or dark: pie slices, timeline and mindmap sections and git
+  branches from the accent and the state colours, readable ER rows, notes, Gantt tasks and bands.
 - Shows the file's revision (the first characters of its SHA-256), the one a save checks against.
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 

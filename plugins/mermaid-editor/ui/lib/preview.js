@@ -18,13 +18,21 @@
     suppressErrorRendering: true
   }
 
-  /** Umbra's values, for a page drawn where Astera hands it no theme (a browser, a test). */
+  /** Umbra's values, for a page drawn where Astera hands it no theme (a browser, a test); the state colours are the same
+   *  in every theme. */
   const FALLBACK = {
     '--astera-bg': '#0a0a0a',
+    '--astera-panel': '#171717',
     '--astera-elevated': '#262626',
     '--astera-text': '#fafafa',
     '--astera-text-dim': '#a1a1a1',
     '--astera-text-faint': '#7c7c7c',
+    '--astera-accent': '#4c7ef3',
+    '--astera-info': '#5ac8e8',
+    '--astera-ok': '#79c98f',
+    '--astera-warn': '#d9a441',
+    '--astera-danger': '#e5534b',
+    '--astera-confirm': '#2f9e6e',
     '--astera-font-sans': 'system-ui, sans-serif'
   }
 
@@ -47,10 +55,29 @@
     return '#' + [m[1], m[2], m[3]].map((c, i) => hex2(a * Number(c) + (1 - a) * bg[i])).join('')
   }
 
+  /** `color` laid over `under` at `alpha` (both #rrggbb), as #rrggbb. */
+  function mix(color, alpha, under) {
+    const [a, b] = [color, under].map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)))
+    return '#' + a.map((c, i) => hex2(alpha * c + (1 - alpha) * b[i])).join('')
+  }
+
+  /** Whether `color` (#rrggbb) is a dark ground: its relative luminance under a half. */
+  function isDark(color) {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const s = parseInt(color.slice(i, i + 2), 16) / 255
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5
+  }
+
   /**
    * MERMAID_CONFIG with Mermaid's `base` theme coloured from the panel's theme variables (plugin panel theme design):
    * nodes on the raised surface with a faint border, text in the theme's text colour, lines in its dim text, the theme's
-   * face. `read(name)` answers a variable's value ('' when it has none).
+   * face. Mermaid derives the rest of a diagram's colours from a few, and on a dark ground that made ER rows, notes, pie
+   * slices, git branches and timeline sections unreadable or invisible, so each is given: rows and labels on the panel and
+   * the surface, notes in the warning colour laid low, and twelve series colours from the accent and the state colours
+   * laid over the ground, strong enough to tell apart and light enough for the text on them. `read(name)` answers a
+   * variable's value ('' when it has none).
    * @param {(name: string) => string} read
    */
   function themeConfig(read) {
@@ -60,25 +87,107 @@
     }
     const bg = solidColor(get('--astera-bg'), FALLBACK['--astera-bg'])
     const solid = (name) => solidColor(get(name), bg)
+    const dark = isDark(bg)
     const surface = solid('--astera-elevated')
+    const panel = solid('--astera-panel')
     const text = solid('--astera-text')
+    const faint = solid('--astera-text-faint')
+    // Six colours of their own (a theme whose accent is a state colour has that one once), each laid over the ground at
+    // two strengths: twelve series colours
+    const bases = [...new Set(['--astera-accent', '--astera-info', '--astera-ok', '--astera-warn', '--astera-danger', '--astera-confirm', '--astera-text-dim'].map(solid))].slice(0, 6)
+    const [strong, soft] = dark ? [0.55, 0.35] : [0.75, 0.5]
+    const series = [strong, soft].flatMap((alpha) => bases.map((c) => mix(c, alpha, bg)))
+    const each = (name, from, list) => Object.fromEntries(list.map((c, i) => [`${name}${i + from}`, c]))
+    /** A theme colour laid low over the ground: a fill text stays readable on. */
+    const tone = (name, alpha = soft) => mix(solid(name), alpha, bg)
+    const dim = solid('--astera-text-dim')
     return {
       ...MERMAID_CONFIG,
       theme: 'base',
       themeVariables: {
+        darkMode: dark,
         background: bg,
         primaryColor: surface,
-        secondaryColor: surface,
-        tertiaryColor: surface,
-        primaryBorderColor: solid('--astera-text-faint'),
-        secondaryBorderColor: solid('--astera-text-faint'),
-        tertiaryBorderColor: solid('--astera-text-faint'),
+        secondaryColor: panel,
+        tertiaryColor: panel,
+        primaryBorderColor: faint,
+        secondaryBorderColor: faint,
+        tertiaryBorderColor: faint,
         primaryTextColor: text,
         secondaryTextColor: text,
         tertiaryTextColor: text,
         textColor: text,
         lineColor: solid('--astera-text-dim'),
-        fontFamily: get('--astera-font-sans')
+        fontFamily: get('--astera-font-sans'),
+        // Labels on a line, and ER rows, on the panel and the surface
+        labelBackground: panel,
+        edgeLabelBackground: panel,
+        relationLabelBackground: panel,
+        rowOdd: panel,
+        rowEven: surface,
+        attributeBackgroundColorOdd: panel,
+        attributeBackgroundColorEven: surface,
+        noteBkgColor: mix(solid('--astera-warn'), 0.22, bg),
+        noteBorderColor: mix(solid('--astera-warn'), 0.5, bg),
+        noteTextColor: text,
+        ...each('pie', 1, series),
+        pieSectionTextColor: text,
+        pieTitleTextColor: text,
+        pieLegendTextColor: text,
+        pieStrokeColor: bg,
+        pieOuterStrokeColor: faint,
+        pieOpacity: '1',
+        ...each('cScale', 0, series),
+        ...each('cScaleLabel', 0, series.map(() => text)),
+        ...each('git', 0, series.slice(0, 8)),
+        ...each('gitBranchLabel', 0, series.slice(0, 8).map(() => text)),
+        xyChart: { plotColorPalette: series.join(',') },
+        // Gantt: tasks on the surface, active, done and critical ones in the accent, the faint text and the danger
+        // colour laid low; bands in the ground's own tones (Mermaid's own are white and light grey)
+        taskBkgColor: surface,
+        taskBorderColor: faint,
+        taskTextColor: text,
+        taskTextLightColor: text,
+        taskTextDarkColor: text,
+        taskTextOutsideColor: text,
+        taskTextClickableColor: solid('--astera-accent'),
+        activeTaskBkgColor: tone('--astera-accent'),
+        activeTaskBorderColor: solid('--astera-accent'),
+        doneTaskBkgColor: tone('--astera-text-faint'),
+        doneTaskBorderColor: faint,
+        critBkgColor: tone('--astera-danger'),
+        critBorderColor: solid('--astera-danger'),
+        sectionBkgColor: panel,
+        altSectionBkgColor: bg,
+        sectionBkgColor2: surface,
+        excludeBkgColor: tone('--astera-text-faint', 0.15),
+        gridColor: tone('--astera-text-faint', 0.5),
+        todayLineColor: solid('--astera-danger'),
+        vertLineColor: solid('--astera-info'),
+        // Event modelling: each kind of frame its own colour laid low, its stroke at full strength
+        emUiFill: surface,
+        emUiStroke: faint,
+        emProcessorFill: tone('--astera-accent'),
+        emProcessorStroke: solid('--astera-accent'),
+        emReadModelFill: tone('--astera-ok'),
+        emReadModelStroke: solid('--astera-ok'),
+        emCommandFill: tone('--astera-info'),
+        emCommandStroke: solid('--astera-info'),
+        emEventFill: tone('--astera-warn'),
+        emEventStroke: solid('--astera-warn'),
+        cynefin: {
+          complexBg: tone('--astera-ok'),
+          complicatedBg: tone('--astera-info'),
+          chaoticBg: tone('--astera-danger'),
+          clearBg: tone('--astera-warn'),
+          confusionBg: tone('--astera-text-dim'),
+          cliffColor: solid('--astera-danger')
+        },
+        archEdgeColor: dim,
+        archEdgeArrowColor: dim,
+        archGroupBorderColor: faint,
+        radar: { graticuleColor: faint },
+        wardley: { gridColor: tone('--astera-text-faint', 0.5), evolutionStroke: solid('--astera-danger') }
       }
     }
   }

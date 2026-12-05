@@ -1,6 +1,9 @@
 // The preview's rules (PE-01): Mermaid's strict settings, the size limit checked before Mermaid ever sees a source, the
 // error a render throws read for its line, the order renders finish in, and the zoom.
 import { describe, it, expect } from 'vitest'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { loadUi } from './loadUi'
 
 const { preview } = loadUi(['lib/preview.js'])
@@ -117,10 +120,11 @@ describe('the diagram in the theme', () => {
     const c = preview.themeConfig((name: string) => UMBRA[name] ?? '')
     expect(c.theme).toBe('base')
     expect(c.themeVariables).toMatchObject({
+      darkMode: true,
       background: '#0a0a0a',
       primaryColor: '#262626',
-      secondaryColor: '#262626',
-      tertiaryColor: '#262626',
+      secondaryColor: '#171717',
+      tertiaryColor: '#171717',
       primaryBorderColor: '#7c7c7c',
       primaryTextColor: '#fafafa',
       textColor: '#fafafa',
@@ -134,5 +138,104 @@ describe('the diagram in the theme', () => {
     // A page without the variables (a browser, a test) draws on Umbra's colours
     expect(c.themeVariables.background).toBe('#0a0a0a')
     expect(c.themeVariables.primaryTextColor).toBe('#fafafa')
+  })
+})
+
+// The final review: from a few node colours, Mermaid's base theme derived ER rows, notes, pie slices, git branches and
+// timeline sections that were unreadable or invisible on a dark ground. Every one is now given, and read here.
+const hexRgb = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+const luminance = (hex: string): number => {
+  const [r, g, b] = hexRgb(hex).map((c) => {
+    const s = c / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrast = (a: string, b: string): number => {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p)
+  return (x + 0.05) / (y + 0.05)
+}
+const THEMES: Record<string, Record<string, string>> = {
+  umbra: { '--astera-bg': '#0a0a0a', '--astera-panel': '#171717', '--astera-elevated': '#262626', '--astera-text': '#fafafa', '--astera-text-dim': '#a1a1a1', '--astera-text-faint': '#7c7c7c', '--astera-accent': '#4c7ef3' },
+  // Sirius's accent is nearly white, and its lines are rgba
+  sirius: { '--astera-bg': '#0f0f0e', '--astera-panel': '#1a1918', '--astera-elevated': '#282826', '--astera-text': '#fafaf9', '--astera-text-dim': '#a1a19e', '--astera-text-faint': '#737371', '--astera-accent': '#e5e5e4' },
+  quasar: { '--astera-bg': '#0b0b0d', '--astera-panel': '#121216', '--astera-elevated': '#1e1e24', '--astera-text': '#e8e8ee', '--astera-text-dim': '#9b9baa', '--astera-text-faint': '#7d7d8c', '--astera-accent': '#79c98f' },
+  // A plugin theme may set light colours over a base
+  light: { '--astera-bg': '#ffffff', '--astera-panel': '#f7f7f7', '--astera-elevated': '#efefef', '--astera-text': '#1a1a1a', '--astera-text-dim': '#555555', '--astera-text-faint': '#777777', '--astera-accent': '#2f6fde' }
+}
+const varsOf = (theme: string) => preview.themeConfig((n: string) => THEMES[theme][n] ?? '').themeVariables
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+
+describe('every colour a diagram kind uses, given from the theme', () => {
+  for (const theme of Object.keys(THEMES)) {
+    it(`${theme}: dark mode as the ground is, readable text on rows, notes and edge labels`, () => {
+      const v = varsOf(theme)
+      expect(v.darkMode).toBe(theme !== 'light')
+      for (const k of ['rowOdd', 'rowEven', 'attributeBackgroundColorOdd', 'attributeBackgroundColorEven', 'edgeLabelBackground', 'relationLabelBackground']) expect(contrast(v.textColor, v[k]), k).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(v.noteTextColor, v.noteBkgColor)).toBeGreaterThanOrEqual(4.5)
+    })
+
+    it(`${theme}: twelve pie slices and timeline sections, each its own colour, their labels readable`, () => {
+      const v = varsOf(theme)
+      const pies = range(1, 12).map((i) => v[`pie${i}`])
+      expect(new Set(pies).size).toBe(12)
+      for (const p of pies) expect(contrast(v.pieSectionTextColor, p), p).toBeGreaterThanOrEqual(3)
+      expect(v.pieOpacity).toBe('1')
+      const scales = range(0, 11).map((i) => v[`cScale${i}`])
+      expect(new Set(scales).size).toBe(12)
+      for (const i of range(0, 11)) expect(contrast(v[`cScaleLabel${i}`], v[`cScale${i}`]), `cScale${i}`).toBeGreaterThanOrEqual(3)
+      expect(v.xyChart.plotColorPalette.split(',')).toEqual(pies)
+    })
+
+    // Mermaid's base theme writes light-ground colours of its own for these (white bands, lightgrey done tasks, a navy
+    // line, black group borders, pastel fills); its dark theme, which 0.1.0 drew with, did not
+    it(`${theme}: Gantt tasks readable in every state, its bands quiet on the ground`, () => {
+      const v = varsOf(theme)
+      for (const k of ['taskBkgColor', 'activeTaskBkgColor', 'doneTaskBkgColor', 'critBkgColor']) expect(contrast(v.taskTextColor, v[k]), k).toBeGreaterThanOrEqual(4.5)
+      for (const k of ['taskTextDarkColor', 'taskTextLightColor', 'taskTextOutsideColor']) expect(v[k], k).toBe(v.taskTextColor)
+      expect(contrast(v.taskTextColor, v.background)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(v.taskTextClickableColor, v.taskBkgColor)).toBeGreaterThanOrEqual(3)
+      for (const k of ['sectionBkgColor', 'altSectionBkgColor', 'sectionBkgColor2', 'excludeBkgColor']) expect(contrast(v[k], v.background), k).toBeLessThanOrEqual(1.6)
+      for (const k of ['gridColor', 'todayLineColor', 'vertLineColor']) expect(contrast(v[k], v.background), k).toBeGreaterThanOrEqual(1.5)
+    })
+
+    it(`${theme}: event modelling, Cynefin, architecture, radar and Wardley drawn for the ground`, () => {
+      const v = varsOf(theme)
+      for (const k of ['emUiFill', 'emProcessorFill', 'emReadModelFill', 'emCommandFill', 'emEventFill']) expect(contrast(v.textColor, v[k]), k).toBeGreaterThanOrEqual(4.5)
+      for (const k of ['complexBg', 'complicatedBg', 'chaoticBg', 'clearBg', 'confusionBg']) expect(contrast(v.textColor, v.cynefin[k]), k).toBeGreaterThanOrEqual(4.5)
+      for (const k of ['archGroupBorderColor', 'archEdgeColor']) expect(contrast(v[k], v.background), k).toBeGreaterThanOrEqual(2)
+      expect(contrast(v.radar.graticuleColor, v.background)).toBeGreaterThanOrEqual(2)
+      expect(contrast(v.wardley.gridColor, v.background)).toBeGreaterThanOrEqual(1.5)
+      expect(contrast(v.wardley.gridColor, v.background)).toBeLessThanOrEqual(4)
+    })
+
+    it(`${theme}: eight git branches seen on the ground, their labels readable`, () => {
+      const v = varsOf(theme)
+      const gits = range(0, 7).map((i) => v[`git${i}`])
+      expect(new Set(gits).size).toBe(8)
+      for (const i of range(0, 7)) {
+        expect(contrast(v[`git${i}`], v.background), `git${i}`).toBeGreaterThanOrEqual(1.3)
+        expect(contrast(v[`gitBranchLabel${i}`], v[`git${i}`]), `gitBranchLabel${i}`).toBeGreaterThanOrEqual(3)
+      }
+    })
+  }
+})
+
+// Mermaid's own base theme, from the copy this plugin builds its vendor file from: what it is given it keeps, over what it
+// would derive. CI runs these tests before it installs the plugins' own dependencies, so there this check is skipped.
+const mermaidDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'mermaid', 'dist', 'chunks', 'mermaid.core')
+describe.skipIf(!existsSync(mermaidDir))('Mermaid 12.3 keeps the colours it is given', () => {
+  it('reads each given colour back from its base theme', async () => {
+    const file = readdirSync(mermaidDir).find((f) => f.endsWith('.mjs') && readFileSync(path.join(mermaidDir, f), 'utf8').includes('themes_default,'))
+    const { themes_default } = await import(pathToFileURL(path.join(mermaidDir, String(file))).href)
+    for (const theme of Object.keys(THEMES)) {
+      const given = varsOf(theme)
+      const v = themes_default.base.getThemeVariables(given)
+      for (const k of ['darkMode', 'rowOdd', 'noteBkgColor', 'pie1', 'pie12', 'git0', 'git7', 'gitBranchLabel0', 'cScale0', 'cScale11', 'edgeLabelBackground', 'altSectionBkgColor', 'doneTaskBkgColor', 'emUiFill', 'archGroupBorderColor']) expect(v[k], `${theme} ${k}`).toBe(given[k])
+      expect(v.xyChart.plotColorPalette, theme).toBe(given.xyChart.plotColorPalette)
+      expect(v.cynefin.complexBg, theme).toBe(given.cynefin.complexBg)
+      expect(v.radar.graticuleColor, theme).toBe(given.radar.graticuleColor)
+      expect(v.wardley.gridColor, theme).toBe(given.wardley.gridColor)
+    }
   })
 })
