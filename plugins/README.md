@@ -20,3 +20,4 @@ and installed the way any plugin is. Each one takes the path an outside author's
 | [Mermaid Editor](mermaid-editor) | `@astera-app/mermaid-editor` |
 | [HTTP API Client](http-client) | `@astera-app/http-client` |
 | [SonarQube Quality Gate](sonarqube-check) | `@astera-app/sonarqube-check` |
+| [Docker Explorer](docker-explorer) | `@astera-app/docker-explorer` |

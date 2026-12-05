@@ -1,0 +1,32 @@
+{
+  "name": "@astera-app/docker-explorer",
+  "version": "0.1.0",
+  "private": true,
+  "displayName": "Docker Explorer",
+  "description": "See this computer's Docker containers, images, Compose projects, logs and stats, and start, stop or restart them, or run Compose up and down, after you approve the exact command.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/parsingk/Astera",
+    "directory": "plugins/docker-explorer"
+  },
+  "files": [
+    "index.mjs",
+    "lib",
+    "ui",
+    "CHANGELOG.md"
+  ],
+  "astera": {
+    "apiVersion": "2",
+    "entry": "index.mjs",
+    "ui": "ui/index.html",
+    "minAsteraVersion": "1.5.7",
+    "permissions": ["commands.register", "panels.register", "workspace.read"],
+    "contributes": {
+      "panels": [{ "id": "explorer", "title": "Docker" }],
+      "commands": [{ "id": "open", "title": "Open Docker Explorer", "panel": "explorer" }],
+      "sidebar": [{ "id": "side", "title": "Docker", "panel": "explorer" }]
+    }
+  }
+}
