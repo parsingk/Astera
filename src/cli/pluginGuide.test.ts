@@ -75,3 +75,13 @@ describe('astera plugins guide', () => {
     expect(guide).toBeLessThan(lookup)
   })
 })
+
+// Final review I2 of the panel theme work: an agent that writes a panel inside Astera reads these two, so they carry the
+// theme variables and the clipboard method a page has
+describe('what the authoring notes tell a panel author', () => {
+  for (const file of ['resources/skills/plugin-authoring-guide.md', 'docs/plugin-authoring-agent.md'])
+    it(`${file} names the theme variables, their event and the clipboard method`, () => {
+      const text = readFileSync(path.join(root, file), 'utf8')
+      for (const name of ['--astera-', 'PANEL_THEME_VARIABLES', 'astera:themechange', 'window.astera.clipboard.writeText']) expect(text, name).toContain(name)
+    })
+})

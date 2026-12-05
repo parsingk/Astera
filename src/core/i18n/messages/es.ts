@@ -643,6 +643,7 @@ export const es: Catalog = {
   'settings.plugins.inspector.event.network': 'Solicitud de red',
   'settings.plugins.inspector.event.network-refused': 'Solicitud de red rechazada',
   'settings.plugins.inspector.event.file-saved': 'Archivo guardado',
+  'settings.plugins.inspector.event.clipboard-written': 'Copiado al portapapeles',
   'settings.plugins.inspector.event.activated': 'Comprobación superada',
   'settings.plugins.inspector.event.activation-failed': 'Comprobación fallida',
   'settings.plugins.inspector.event.rolled-back': 'Revertido',

@@ -516,6 +516,15 @@ describe('docs/plugins.md', () => {
       'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
       'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText'
     ])
+    // Final review m8 of the panel theme work: the path and the id Astera keeps in every panel page
+    expect(panels).toContain('`/__astera__/`')
+    expect(panels).toContain('`<style id="astera-theme">`')
+    // Final review m4: measured in the app, a page's own copy (execCommand('copy') in a click, its copy event) works and is
+    // not recorded, so the guide says which route Astera checks rather than claiming the only one
+    expect(panels).toContain('the route Astera checks and audits')
+    expect(panels).toContain("`document.execCommand('copy')`")
+    // Final review m2 of the panel theme work: the clipboard's limit is the call's JSON, as the bridge measures it
+    expect(panels).toContain('`clipboard.writeText` takes a call of at most 10 MiB as JSON')
     expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project, lang }`')
     expect(panels).toContain(`at most ${BRIDGE_MAX_CALLS_PER_SECOND} times a second`)
     // PE-B part 1: every broker method, the three permissions and the manifest fields are in the guide

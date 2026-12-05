@@ -26,7 +26,7 @@ Inside a session Astera started, the `astera-plugin-authoring` skill is the sour
 - A theme sets `#rrggbb` colours over a built-in base and must keep the contrast floors; surfaces stay dark.
 - A page draws only from the `--astera-*` variables Astera sets from the person's theme (`PANEL_THEME_VARIABLES` in the
   API reference), each with a fallback, never the browser's own colours; it redraws scripted colours on
-  `astera:themechange`.
+  `astera:themechange`. It copies with `window.astera.clipboard.writeText(text)` inside a click handler.
 
 ## The loop
 

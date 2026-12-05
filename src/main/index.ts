@@ -39,6 +39,7 @@ import { mediaAllowlist } from './media/allowlist'
 import { MEDIA_SCHEME } from '../core/files/media'
 import { PLUGIN_SCHEME } from '../core/plugins/panelGuest'
 import { createPanelGuests } from './plugins/panelGuests'
+import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { AUDIT_APP_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
 import { pluginsRoot } from '../host/plugins/registry'
@@ -273,7 +274,7 @@ const pluginAudit = createPluginAudit({
 const panelGuests = createPanelGuests({
   fromPartition: (partition) => session.fromPartition(partition) as never,
   bridgePreload: path.join(__dirname, '../preload/pluginBridge.js'),
-  fontsDir: path.join(__dirname, '../renderer/fonts'),
+  fontsDir: panelFontsDir(process.env['ELECTRON_RENDERER_URL'], __dirname),
   clipboard,
   trustGuest: trustPluginGuest,
   untrustGuest: untrustPluginGuest,

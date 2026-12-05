@@ -70,8 +70,12 @@ describe('the Hello panel sample', () => {
     expect(page).toMatch(/<button[^>]*id="copy"/)
   })
 
-  it('copies the context through clipboard.writeText inside the click handler', () => {
+  it('copies the context through clipboard.writeText inside the click handler, once the context has come', () => {
     const script = read('ui/panel.js')
+    expect(read('ui/index.html')).toMatch(/<button[^>]*id="copy"[^>]*disabled/)
+    expect(script).toContain("document.getElementById('copy').disabled = false")
+    const readme = read('README.md')
+    for (const word of ['--astera-', 'astera:themechange', 'window.astera.clipboard.writeText']) expect(readme, word).toContain(word)
     const handler = script.indexOf("getElementById('copy').addEventListener('click'")
     expect(handler).toBeGreaterThan(-1)
     expect(script.indexOf('window.astera.clipboard.writeText(', handler)).toBeGreaterThan(handler)

@@ -99,7 +99,7 @@ export function ThemeProvider({ children }: { children: ReactNode }): ReactNode 
 
   useEffect(() => {
     applyTheme(theme)
-    void window.api.plugins.setPanelTheme(panelThemeVars(theme))
+    window.api.plugins.setPanelTheme(panelThemeVars(theme)).catch(() => {})
     // The palette of a plugin theme the list holds, for the next start's first frame; gone once no plugin offers it
     const change = mirrorChange(id, pluginThemes)
     if (change === 'clear') remove(PALETTE_KEY)

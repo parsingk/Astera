@@ -90,7 +90,14 @@ needs a method the reference does not list, it does not exist: say so, and do no
   plugin always needs in `astera.network.origins`. A page asks the person for a secret with
   `window.astera.secrets.request`, names it in a request as `{{secret:<name>}}`, and never reads its value. Files come
   as handles the person picked or opened. `window.astera.storage` keeps lasting state.
+  `window.astera.clipboard.writeText(text)` puts text on the clipboard, called inside the click handler of the person's
+  click; nothing reads the clipboard.
 - **A page's code.** Its own script files only: no inline `<script>`, no `onclick`, nothing loaded from an address.
+- **A page's look.** Astera sets `--astera-*` CSS variables from the person's theme on the page's `:root` before its
+  first paint (`PANEL_THEME_VARIABLES` in the API reference) and again when the theme changes, then fires
+  `astera:themechange` on `window`. Draw only from them, each with a fallback (`var(--astera-bg, #0a0a0a)`), never the
+  browser's own colours or controls, so the page looks like the app in every theme; redraw scripted colours on the
+  event.
 
 ## Never
 

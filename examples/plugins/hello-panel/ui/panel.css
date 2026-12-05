@@ -71,6 +71,10 @@ button:focus-visible {
   border-color: var(--astera-accent, #4c7ef3);
   box-shadow: 0 0 0 2px var(--astera-ring, rgba(76, 126, 243, 0.35));
 }
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 button.primary {
   font-weight: 600;
   color: var(--astera-accent-ink, #06122b);

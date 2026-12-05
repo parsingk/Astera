@@ -110,6 +110,12 @@ describe('PluginInspectorView', () => {
 
   it('has words for every audit event in every language', () => {
     for (const lang of ['ko', 'en', 'ja', 'es'] as const)
-      for (const e of AUDIT_EVENTS) expect(translate(lang, `settings.plugins.inspector.event.${e}` as MessageKey), `${lang} ${e}`).not.toBe(`settings.plugins.inspector.event.${e}`)
+      for (const e of AUDIT_EVENTS) {
+        // A key no catalog has answers undefined, which is not the key either (final review I1 of the panel theme work)
+        const words: unknown = translate(lang, `settings.plugins.inspector.event.${e}` as MessageKey)
+        expect(typeof words, `${lang} ${e}`).toBe('string')
+        expect(words, `${lang} ${e}`).not.toBe(`settings.plugins.inspector.event.${e}`)
+        expect(String(words).trim(), `${lang} ${e}`).not.toBe('')
+      }
   })
 })

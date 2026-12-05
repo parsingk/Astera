@@ -956,7 +956,9 @@ nothing after the app quits:
   (Geist, IBM Plex and the rest) load in the page as in the app. Draw only from the variables, each with a fallback
   (`var(--astera-bg, #0a0a0a)`), and the page looks like the app in every theme, plugin themes too. Every Astera theme
   is dark: declare `color-scheme: dark`, as the sample does, so scrollbars and controls the page leaves to the browser
-  stay dark.
+  stay dark. Astera keeps two names in every panel page: the path `/__astera__/` on the page's own address, where it
+  serves its faces (a file the plugin ships under that folder is never served), and the
+  `<style id="astera-theme">` that holds the variables.
 
 Turning the plugin off, removing it or installing it again closes its open panels, from the app at once and from the CLI
 within a few seconds; each tab then asks again by itself, so a plugin installed again shows its new page and one turned
@@ -966,8 +968,9 @@ it. [Hello panel](../examples/plugins/hello-panel) is a plugin with one panel to
 
 #### The panel broker
 
-A panel reaches the network, files, secrets, a lasting store, its plugin's own Host code and the clipboard only through
-`window.astera`, which Astera answers. Astera decides which plugin a call is from by the panel that sent it, never by
+A panel reaches the network, files, secrets, a lasting store and its plugin's own Host code only through
+`window.astera`, which Astera answers; its clipboard write (below) is there too. Astera decides which plugin a call is
+from by the panel that sent it, never by
 what the call says, and checks each call: the permission the person granted, and, for a method marked below, a key press
 or click in that panel within the last 5 seconds. A refused call rejects with an error whose message starts with a
 code, such as `NO_GESTURE: ...` or `NOT_GRANTED: ...`, and is recorded in the audit.
@@ -1007,9 +1010,12 @@ those, and new files the person names). The manifest may add:
 | `host.onMessage(listener)` | Host code | no |
 | `clipboard.writeText(text)` answers null | nothing | yes |
 
-- **Clipboard.** `clipboard.writeText` puts text of at most 10 MiB on the clipboard, only right after the person's click
-  or key press in the panel. Nothing reads the clipboard: a panel takes pasted text through the page's own `paste`
-  event. The audit records the size of each write, never its text.
+- **Clipboard.** `clipboard.writeText` takes a call of at most 10 MiB as JSON (its `{ text }`, where a tab, a newline or
+  a quote counts twice) and puts the text on the clipboard, only right after the person's click or key press in the
+  panel. It is the route Astera checks and audits: the audit records the size of each write, never its text. The
+  browser's own copy also works in a panel as in any page, unrecorded: the person's Ctrl+C on selected text, and a
+  page's `copy` event during it or during `document.execCommand('copy')` in a click. Nothing reads the clipboard: a
+  panel takes pasted text through the page's own `paste` event.
 - **Network.** The first request to an origin the plugin may not reach yet asks the person: allow reading (GET and
   HEAD), allow sending too, or refuse. Nothing about that origin is looked up before the person allows it. An allowed
   answer is kept for the plugin; a click on Refuse holds until Astera starts again, and a prompt closed without an

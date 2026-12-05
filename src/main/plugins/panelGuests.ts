@@ -212,7 +212,6 @@ export function createPanelGuests(d: {
 
   const refusedHere = (status: number): Response => new Response(null, { status })
 
-  /** Serves one plugin host's files: inside its folder, links resolved and checked again, with the CSP header. */
   /** One of the app's own typefaces under FONT_PATH: a .woff2 inside fontsDir, or 404. Never a file of the plugin's. */
   const serveFont = async (rest: string): Promise<Response> => {
     let name: string
@@ -234,6 +233,8 @@ export function createPanelGuests(d: {
     })
   }
 
+  /** Serves one plugin host's files: inside its folder, links resolved and checked again, with the CSP header; and the
+   *  app's typefaces at FONT_PATH. */
   const serve = (host: string) => async (req: { url: string }): Promise<Response> => {
     const root = roots.get(host)
     if (root === undefined) return refusedHere(403)
@@ -570,7 +571,8 @@ export function createPanelGuests(d: {
     },
 
     /** The theme table the renderer applied: its public names only, each a string of at most 300 characters without
-     *  ; { } < or > (it is written into a <style>), sent to every open panel. Anything that is not a table is ignored. */
+     *  ; { } < or > (it is written into a <style>), sent to every open panel when it changed. Anything that is not a table
+     *  is ignored. */
     setPanelTheme(vars: unknown): void {
       if (!isObject(vars)) return
       const kept: Record<string, string> = {}
@@ -578,7 +580,10 @@ export function createPanelGuests(d: {
         const v = vars[name]
         if (typeof v === 'string' && v.length <= 300 && !/[;{}<>]/.test(v)) kept[name] = v
       }
-      themeCssText = panelThemeCss(kept)
+      const css = panelThemeCss(kept)
+      // The renderer applies the same theme again (its plugin list arriving at start): no panel redraws for nothing
+      if (css === themeCssText) return
+      themeCssText = css
       for (const g of guests.values()) g.send('plugin-ui.event', 'theme', themeCssText)
     },
 

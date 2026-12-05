@@ -639,6 +639,7 @@ export const ja: Catalog = {
   'settings.plugins.inspector.event.network': 'ネットワーク要求',
   'settings.plugins.inspector.event.network-refused': 'ネットワーク要求を拒否',
   'settings.plugins.inspector.event.file-saved': 'ファイルを保存',
+  'settings.plugins.inspector.event.clipboard-written': 'クリップボードにコピー',
   'settings.plugins.inspector.event.activated': 'チェック通過',
   'settings.plugins.inspector.event.activation-failed': 'チェック失敗',
   'settings.plugins.inspector.event.rolled-back': '前のバージョンに戻した',

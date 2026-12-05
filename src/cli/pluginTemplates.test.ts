@@ -108,5 +108,8 @@ describe('plugin templates', () => {
     for (const v of ['--astera-bg', '--astera-text', '--astera-accent', '--astera-accent-ink', '--astera-font-sans', '--astera-radius'])
       expect(files['ui/panel.css'], v).toContain(`var(${v},`)
     expect(files['ui/panel.css']).not.toMatch(/Canvas|GrayText/)
+    expect(files['ui/panel.css']).toContain('var(--astera-tracking,')
+    expect(files['ui/panel.css']).toContain('button:focus-visible')
+    expect(files['ui/panel.css']).toContain('var(--astera-ring,')
   })
 })

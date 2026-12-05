@@ -654,6 +654,7 @@ export const ko = {
   'settings.plugins.inspector.event.network': '네트워크 요청',
   'settings.plugins.inspector.event.network-refused': '네트워크 요청 거절',
   'settings.plugins.inspector.event.file-saved': '파일 저장',
+  'settings.plugins.inspector.event.clipboard-written': '클립보드에 복사',
   'settings.plugins.inspector.event.activated': '확인 통과',
   'settings.plugins.inspector.event.activation-failed': '확인 실패',
   'settings.plugins.inspector.event.rolled-back': '이전 버전으로 되돌림',

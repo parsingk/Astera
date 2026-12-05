@@ -3,6 +3,7 @@ import { dialog, app, shell, session, webContents, clipboard, type BrowserWindow
 import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
 import { randomBytes } from 'node:crypto'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
+import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
 import { createRevokedWatch } from './plugins/revokedWatch'
@@ -5284,7 +5285,7 @@ export function registerIpc(
     createPanelGuests({
       fromPartition: (partition) => session.fromPartition(partition) as never,
       bridgePreload: path.join(__dirname, '../preload/pluginBridge.js'),
-      fontsDir: path.join(__dirname, '../renderer/fonts'),
+      fontsDir: panelFontsDir(process.env['ELECTRON_RENDERER_URL'], __dirname),
       clipboard,
       trustGuest: trustPluginGuest,
       untrustGuest: untrustPluginGuest,

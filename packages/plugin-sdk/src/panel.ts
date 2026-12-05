@@ -237,7 +237,8 @@ export interface AsteraPanelBridge {
     onMessage(listener: (message: unknown) => void): () => void
   }
   clipboard: {
-    /** Key press or click; no permission. Writes `text` (at most 10 MiB) to the clipboard. Nothing reads it. */
+    /** Key press or click; no permission. Writes `text` to the clipboard; the call (`{ text }` as JSON) is at most 10 MiB.
+     *  Nothing reads the clipboard. */
     writeText(text: string): Promise<null>
   }
 }

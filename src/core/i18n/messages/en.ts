@@ -649,6 +649,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.inspector.event.network': 'Network request',
   'settings.plugins.inspector.event.network-refused': 'Network request refused',
   'settings.plugins.inspector.event.file-saved': 'File saved',
+  'settings.plugins.inspector.event.clipboard-written': 'Copied to the clipboard',
   'settings.plugins.inspector.event.activated': 'Check passed',
   'settings.plugins.inspector.event.activation-failed': 'Check failed',
   'settings.plugins.inspector.event.rolled-back': 'Rolled back',

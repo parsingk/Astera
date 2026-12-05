@@ -30,4 +30,9 @@ an inline `<script>` or `onclick`, a remote script and any request to the networ
 answers `{ plugin, panel, project }`, with `project` (`{ root, name }`) only while the plugin has `workspace.read` and a
 project was open.
 
+`ui/panel.css` draws only from the `--astera-*` variables Astera sets from the person's theme, each with a fallback, so
+the page looks like the app in every theme and follows a change at once; a page that draws with script listens for
+`astera:themechange`. **Copy context** puts the context on the clipboard with `window.astera.clipboard.writeText`, from
+inside the button's click handler.
+
 Reinstall the folder after a change, then close the panel's tab and run the command again to see the new page.

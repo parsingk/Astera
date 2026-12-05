@@ -10,6 +10,8 @@ const read = () =>
   window.astera.context().then(
     (ctx) => {
       context = ctx
+      // Copy waits for the context: before it comes there is nothing to copy
+      document.getElementById('copy').disabled = false
       show('plugin', ctx.plugin)
       show('panel', ctx.panel)
       show('project', ctx.project ? ctx.project.name : 'No project was open when this panel opened')

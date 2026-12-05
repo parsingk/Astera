@@ -18,11 +18,16 @@ describe('plugin panel guests wiring', () => {
   })
 
   // Plugin panel theme design: the renderer sends the table, main keeps and pushes it, the bridge preload asks at start
+  it('serves panels the fonts from panelFontsDir in both places the panel guests are made', () => {
+    for (const file of ['index.ts', 'ipc.ts']) expect(read(file), file).toContain("fontsDir: panelFontsDir(process.env['ELECTRON_RENDERER_URL'], __dirname),")
+  })
+
   it('carries the theme from the renderer to every panel', () => {
     const theme = read('../renderer/src/lib/theme.tsx')
     const applied = theme.indexOf('    applyTheme(theme)\n')
     expect(applied).toBeGreaterThan(0)
-    expect(theme.indexOf('    void window.api.plugins.setPanelTheme(panelThemeVars(theme))\n')).toBe(applied + '    applyTheme(theme)\n'.length)
+    // Caught, as the file's other calls are (final review m10)
+    expect(theme.indexOf('    window.api.plugins.setPanelTheme(panelThemeVars(theme)).catch(() => {})\n')).toBe(applied + '    applyTheme(theme)\n'.length)
     const ipc = read('ipc.ts')
     expect(ipc).toContain("ipcMain.handle('plugins.setPanelTheme', (_e, vars: unknown) => panelGuests.setPanelTheme(vars))")
     expect(ipc).toContain("ipcMain.onGuest('plugin-ui.theme', (e) => {\n    e.returnValue = panelGuests.themeCss()\n  })")

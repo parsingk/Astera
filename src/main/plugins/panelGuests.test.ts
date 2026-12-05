@@ -7,6 +7,8 @@ import { createPanelGuests } from './panelGuests'
 import type { PluginRow } from '../../core/plugins/pluginRows'
 import { PLUGIN_UI_CSP } from '../../core/plugins/panelGuest'
 import type { PluginAudit, PluginAuditRecord } from '../../core/plugins/pluginAudit'
+import { panelThemeVars } from '../../core/theme/panelTheme'
+import { THEMES, themeById } from '../../core/theme/themes'
 
 // ADR-008 in main: a prepared panel, the plugin's session and files, how its guest attaches, and its bridge
 type Handler = (req: { url: string }) => Promise<Response>
@@ -295,14 +297,41 @@ describe('attaching and the bridge', () => {
     expect(guests.themeCss()).toBe(css)
   })
 
-  it('a guest that attaches later asks and gets the last table', async () => {
+  it('a guest that attaches later is sent nothing at attach, reads the last table, and gets the next one', async () => {
     const { guests } = make([row()])
     guests.setPanelTheme({ '--astera-bg': '#1e1f22' })
     const p = await guests.prepare('hello-panel', 'main', null)
     if (!p.ok) throw new Error(p.reason)
     guests.decideAttach({ partition: p.partition, src: p.url }, {})
-    guests.attached(guest(52, p.partition) as never)
+    const sent: unknown[][] = []
+    guests.attached(Object.assign(guest(52, p.partition), { send: (...a: unknown[]) => void sent.push(a) }) as never)
+    expect(sent).toEqual([])
     expect(guests.themeCss()).toContain('--astera-bg: #1e1f22;')
+    guests.setPanelTheme({ '--astera-bg': '#17171a' })
+    expect(sent).toEqual([['plugin-ui.event', 'theme', guests.themeCss()]])
+    expect(guests.themeCss()).toContain('--astera-bg: #17171a;')
+  })
+
+  // Final review m1: the renderer applies the same theme again (the plugin list arriving at start); no panel hears it
+  it('pushes nothing when the table did not change', async () => {
+    const { guests } = make([row()])
+    const p = await guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const sent: unknown[][] = []
+    guests.attached(Object.assign(guest(53, p.partition), { send: (...a: unknown[]) => void sent.push(a) }) as never)
+    guests.setPanelTheme(panelThemeVars(themeById('orion')))
+    guests.setPanelTheme(panelThemeVars(themeById('orion')))
+    expect(sent).toHaveLength(1)
+  })
+
+  // Final review m5: what the filter drops would vanish silently, so every built-in theme must pass it whole
+  it('keeps every name of every built-in theme', () => {
+    const { guests } = make([row()])
+    for (const t of THEMES) {
+      guests.setPanelTheme(panelThemeVars(t))
+      for (const [name, value] of Object.entries(panelThemeVars(t))) expect(guests.themeCss(), `${t.id} ${name}`).toContain(`${name}: ${value};`)
+    }
   })
 
   // PE-F: a panel shows its own text in the app's language, which the person can change while the app runs
