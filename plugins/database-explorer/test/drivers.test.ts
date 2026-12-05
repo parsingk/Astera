@@ -15,7 +15,7 @@ const RO = { readOnly: true, timeoutMs: 30_000, maxRows: 5001 }
 const rows = (n: number) => Array.from({ length: n }, (_, i) => [i])
 
 function fakeMysql(script: (sql: string) => unknown = () => undefined) {
-  const conns: Array<{ opts: Record<string, unknown>; threadId: number; sqls: string[]; values: unknown[]; ended: boolean }> = []
+  const conns: Array<{ opts: Record<string, unknown>; threadId: number; sqls: string[]; values: unknown[]; ended: boolean; pinged: number; connection: { _fatalError: unknown; _closing: boolean } }> = []
   const lib = {
     createConnection: async (opts: Record<string, unknown>) => {
       if (opts.password === 'bad') throw new Error(`Access denied for user 'reader'@'host' (password ${String(opts.password)})`)
@@ -25,6 +25,11 @@ function fakeMysql(script: (sql: string) => unknown = () => undefined) {
         sqls: [] as string[],
         ended: false,
         values: [] as unknown[],
+        pinged: 0,
+        connection: { _fatalError: null as unknown, _closing: false },
+        async ping() {
+          c.pinged++
+        },
         async query(q: string | { sql: string; values?: unknown[] }) {
           const sql = typeof q === 'string' ? q : q.sql
           c.sqls.push(sql)
@@ -55,6 +60,8 @@ function fakePg(script: (text: string) => unknown = () => undefined) {
     processID: number
     queries: Array<{ text: string; cfg: Record<string, unknown> }> = []
     ended = false
+    _queryable = true
+    _ending = false
     constructor(opts: Record<string, unknown>) {
       this.opts = opts
       this.processID = 4242 + clients.length
@@ -74,22 +81,26 @@ function fakePg(script: (text: string) => unknown = () => undefined) {
     }
     on() {}
   }
-  return { clients, load: async () => ({ default: { Client } }) }
+  const types = { getTypeParser: (oid: number) => (v: string) => `default:${oid}:${v}` }
+  return { clients, load: async () => ({ default: { Client, types } }) }
 }
 
 function fakeRedis(reply: (args: string[]) => unknown = () => null) {
-  const clients: Array<{ opts: Record<string, unknown>; sent: string[][] }> = []
+  const clients: Array<{ opts: Record<string, unknown>; sent: string[][]; options: unknown[]; isReady: boolean }> = []
   const lib = {
     createClient(opts: Record<string, unknown>) {
       const c = {
         opts,
         sent: [] as string[][],
+        options: [] as unknown[],
+        isReady: true,
         on() {
           return c
         },
         async connect() {},
-        async sendCommand(args: string[]) {
+        async sendCommand(args: string[], options?: unknown) {
           c.sent.push(args)
+          c.options.push(options)
           if (args[0] === 'INFO') return '# Server\r\nredis_version:7.4.1\r\n'
           return reply(args)
         },
@@ -100,7 +111,7 @@ function fakeRedis(reply: (args: string[]) => unknown = () => null) {
       return c
     }
   }
-  return { clients, load: async () => lib }
+  return { clients, load: async () => ({ ...lib, RESP_TYPES: { BLOB_STRING: 36 } }) }
 }
 
 // The real run: a commented DROP read as no DROP, and MySQL runs what is inside /*! … */
@@ -114,6 +125,10 @@ describe('a statement’s first word', () => {
       ['mysql', '/* a */ /* b */\n-- c\nGRANT ALL ON *.* TO x', 'grant'],
       ['mysql', '/*!50000 DROP TABLE t */', '/'],
       ['mysql', '/*+ BKA(t) */ SELECT 1', '/'],
+      // Final review M5: MariaDB runs what is inside /*M! … */, and a word is read whole
+      ['mysql', '/*M!100100 CREATE TABLE x */ SELECT 1', '/'],
+      ['mysql', 'table2 x', 'table2'],
+      ['mysql', 'SELECT$x', 'select$x'],
       ['mysql', '/* never closed DROP TABLE t', ''],
       ['mysql', '--x\nSELECT 1', '-'],
       ['mysql', '(SELECT 1)', '('],
@@ -257,5 +272,95 @@ describe('the Redis driver', () => {
     expect(f.clients[0].opts.socket).toMatchObject({ tls: true, rejectUnauthorized: true, servername: 'cache.example.com' })
     await redis.open(rp, 'pw', { timeoutMs: 10_000, load: f.load })
     expect((f.clients[1].opts.socket as Record<string, unknown>).tls).toBeUndefined()
+  })
+})
+
+// The final review's fixes to the drivers
+describe('the drivers after the final review', () => {
+  // I4: a connection the server dropped was handed out again, and Connect called it connected
+  it('say whether a connection is alive, and ping it', async () => {
+    const m = fakeMysql()
+    const mc = await mysql.open(my, 'pw', { timeoutMs: 10_000, load: m.load })
+    expect(mc.alive()).toBe(true)
+    m.conns[0].connection._fatalError = new Error('Connection lost')
+    expect(mc.alive()).toBe(false)
+    await mc.ping()
+    expect(m.conns[0].pinged).toBe(1)
+    const p = fakePg()
+    const pc = await postgres.open(pgp, 'pw', { timeoutMs: 10_000, load: p.load })
+    expect(pc.alive()).toBe(true)
+    ;(p.clients[0] as unknown as { _queryable: boolean })._queryable = false
+    expect(pc.alive()).toBe(false)
+    await pc.ping()
+    expect(p.clients[0].queries.at(-1)?.text).toBe('SELECT 1')
+    const r = fakeRedis()
+    const rc = await redis.open(rp, 'pw', { timeoutMs: 10_000, load: r.load })
+    expect(rc.alive()).toBe(true)
+    r.clients[0].isReady = false
+    expect(rc.alive()).toBe(false)
+    await rc.ping()
+    expect(r.clients[0].sent.at(-1)).toEqual(['PING'])
+  })
+
+  // I2: pg read a date as local midnight and the grid printed it in UTC: the day before, east of UTC
+  it('keep PostgreSQL dates, times and intervals as the server wrote them', async () => {
+    const f = fakePg()
+    await postgres.open(pgp, 'pw', { timeoutMs: 10_000, load: f.load })
+    const types = f.clients[0].opts.types as { getTypeParser(oid: number, format?: string): (v: string) => unknown }
+    for (const oid of [1082, 1083, 1114, 1184, 1186, 1266, 1182, 1183, 1115, 1185, 1187, 1270]) expect(types.getTypeParser(oid, 'text')('2026-12-05'), String(oid)).toBe('2026-12-05')
+    expect(types.getTypeParser(23, 'text')('7')).toBe('default:23:7')
+  })
+
+  // I6: write mode read every row of a query into the plugin's memory
+  it('reads a PostgreSQL query in write mode through a cursor too, inside the open transaction', async () => {
+    const f = fakePg((text) => (text.startsWith('FETCH') ? { rows: rows(5001), fields: [{ name: 'i' }], rowCount: 5001 } : undefined))
+    const conn = await postgres.open(pgp, 'pw', { timeoutMs: 10_000, load: f.load })
+    const r = await conn.run('SELECT i FROM big', { readOnly: false, timeoutMs: 30_000, maxRows: 5001 })
+    expect([r.rows.length, r.cut]).toEqual([5000, true])
+    expect(f.clients[0].queries.map((q) => q.text).slice(1)).toEqual([
+      'SET LOCAL statement_timeout = 30000',
+      'DECLARE astera_cursor NO SCROLL CURSOR FOR SELECT i FROM big',
+      'FETCH FORWARD 5001 FROM astera_cursor',
+      'CLOSE astera_cursor'
+    ])
+  })
+
+  // I7: MySQL answers a rollback of a non-transactional table's change with warning 1196 only
+  it('says a MySQL rollback that a non-transactional table survived', async () => {
+    const warn = fakeMysql((sql) =>
+      sql === 'ROLLBACK' ? [{ warningStatus: 1 }, undefined] : sql === 'SHOW WARNINGS' ? [[['Warning', 1196, "Some non-transactional changed tables couldn't be rolled back"]], [{ name: 'Level' }, { name: 'Code' }, { name: 'Message' }]] : undefined
+    )
+    expect(await (await mysql.open(my, 'pw', { timeoutMs: 10_000, load: warn.load })).rollback()).toEqual({ partial: true })
+    const clean = fakeMysql((sql) => (sql === 'ROLLBACK' ? [{ warningStatus: 0 }, undefined] : undefined))
+    expect(await (await mysql.open(my, 'pw', { timeoutMs: 10_000, load: clean.load })).rollback()).toEqual({})
+  })
+
+  // M12: a write could take a connection a read left with its own max_execution_time
+  it('limits a MySQL statement in write mode too, whatever its connection ran before', async () => {
+    const f = fakeMysql()
+    const conn = await mysql.open(my, 'pw', { timeoutMs: 10_000, load: f.load })
+    await conn.run('SELECT 1', { readOnly: false, timeoutMs: 5000, maxRows: 5001 })
+    expect(f.conns[0].sqls.slice(-2)).toEqual(['SET SESSION max_execution_time = 5000', 'SELECT 1'])
+  })
+
+  // The real run's SLEEP, timed by the driver around the statement alone (M4: the server's clock counted round trips)
+  it('says a MySQL statement that answered only at its time limit timed out', async () => {
+    const f = fakeMysql(async (sql) => {
+      if (!sql.startsWith('SELECT SLEEP')) return undefined
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      return [[['1']], [{ name: 's' }]]
+    })
+    const conn = await mysql.open(my, 'pw', { timeoutMs: 10_000, load: f.load })
+    await expect(conn.run('SELECT SLEEP(5)', { ...RO, timeoutMs: 50 })).rejects.toThrow(/ran to its time limit/)
+    await expect(conn.run('SELECT SLEEP(5)', { readOnly: false, timeoutMs: 50, maxRows: 5001 })).rejects.toThrow(/ran to its time limit/)
+    expect((await conn.run('SELECT 1', { ...RO, timeoutMs: 50 })).columns).toEqual([])
+  })
+
+  // M10: a binary value was read as text
+  it('asks Redis for values as bytes', async () => {
+    const f = fakeRedis()
+    const conn = await redis.open(rp, 'pw', { timeoutMs: 10_000, load: f.load })
+    await conn.call('GETRANGE', ['k', '0', '9'])
+    expect(f.clients[0].options.at(-1)).toEqual({ typeMapping: { 36: Buffer } })
   })
 })

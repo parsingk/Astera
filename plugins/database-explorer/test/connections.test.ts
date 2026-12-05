@@ -68,6 +68,18 @@ describe('connections', () => {
     expect(driver.opened.length).toBe(PER_PROFILE)
   })
 
+  // Final review I4: a connection the server dropped went back to the pool, and every later statement failed on it
+  it('closes a kept connection that is no longer alive rather than handing it out', async () => {
+    const { c, driver } = rig()
+    const h = await c.acquire(profile)
+    h.release()
+    driver.opened[0].dead = true
+    const next = await c.acquire(profile)
+    expect(next.conn).not.toBe(h.conn)
+    expect(driver.opened[0].closed).toBe(true)
+    expect(driver.opened.length).toBe(2)
+  })
+
   it('closes a discarded connection rather than reusing it', async () => {
     const { c, driver } = rig()
     const h = await c.acquire(profile)

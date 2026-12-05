@@ -116,18 +116,71 @@ describe('writes', () => {
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === act.jobId)).toMatchObject({ failure: 'timeout' })
   })
 
-  it('rolls back a write that answered only at its time limit', async () => {
-    let answer: (v: object) => void = () => {}
-    const rig = serverRig({ script: ((sql: string) => (sql.startsWith('UPDATE') ? new Promise((resolve) => (answer = resolve)) : {})) as never })
-    const plan = await rig.ask({ v: 1, type: 'write.plan', profile: PROFILE, sql: 'UPDATE items SET n = SLEEP(2)', timeoutS: 2 })
-    const act = await rig.ask({ v: 1, type: 'write.act', view: VIEW, planId: plan.plan.id })
-    await rig.settle()
-    await rig.advance(2000)
-    answer({ affectedRows: 1 })
-    await rig.settle()
+  // The driver times its own statement (final review M4: the server's clock counted BEGIN and SET round trips too)
+  it('rolls back a write its driver says ran to its time limit', async () => {
+    const rig = serverRig({ script: (sql) => (sql.startsWith('UPDATE') ? Promise.reject(new Error('the statement ran to its time limit and was stopped')) : {}) })
+    const { txId } = await opened(rig, PROFILE, 'UPDATE items SET n = SLEEP(2)')
     expect(rig.posted.find((m) => m.type === 'tx.open')).toBeUndefined()
     expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback', 'close'])
-    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === act.jobId)).toMatchObject({ failure: 'timeout' })
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ failure: 'timeout' })
+  })
+
+  // Final review I1: a write stopped while it waited for a connection ran anyway once it got one, and was never rolled
+  // back or released
+  it('runs nothing of a write stopped before it held a connection', async () => {
+    const rig = serverRig({ script: (sql) => (sql.startsWith('SELECT') ? 'hang' : { affectedRows: 1 }) })
+    const reads: string[] = []
+    for (const sql of [UPDATE, 'DROP TABLE t']) {
+      // Every connection the profile may have is held by a running read, so the write waits for one
+      while (reads.length < 4) reads.push((await rig.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: `SELECT ${reads.length}`, timeoutS: 300 })).jobId)
+      await rig.settle()
+      const plan = await rig.ask({ v: 1, type: 'write.plan', profile: PROFILE, sql })
+      const act = await rig.ask({ v: 1, type: 'write.act', view: VIEW, planId: plan.plan.id })
+      await rig.settle()
+      expect(await rig.ask({ v: 1, type: 'cancel', jobId: act.jobId })).toMatchObject({ cancelled: true })
+      await rig.ask({ v: 1, type: 'cancel', jobId: reads.shift() })
+      await rig.settle()
+      expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === act.jobId)).toMatchObject({ failure: 'cancelled' })
+    }
+    expect(rig.calls().filter((c) => c.what === 'begin' || (c.what === 'run' && !String(c.sql).startsWith('SELECT')))).toEqual([])
+    // Only the reads still running hold a connection: the ones the writes got are closed, not left held
+    expect(rig.driver.opened.filter((c) => !c.closed).length).toBe(reads.length)
+  })
+
+  // Final review I7: MySQL rolls back a MyISAM or MEMORY table's change with a warning only
+  it('says a rollback that could not undo every change', async () => {
+    const rig = serverRig({ script: updated, rollbackPartial: true })
+    const { txId } = await opened(rig)
+    expect(await rig.ask({ v: 1, type: 'tx.rollback', txId })).toEqual({ v: 1, ok: true, partial: true })
+    await rig.settle()
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ rolledBack: true, partial: true })
+  })
+
+  // Final review M2: a commit arriving while the 2-minute rollback was on its way answered ok
+  it('takes no commit once the 2-minute rollback has started', async () => {
+    let letRollback = () => {}
+    const rig = serverRig({ script: updated, wait: { rollback: () => new Promise<void>((resolve) => (letRollback = resolve)) } })
+    const { txId } = await opened(rig)
+    for (let t = 0; t < 120; t += 10) {
+      await rig.advance(10_000)
+      await rig.ask({ v: 1, type: 'renew', view: VIEW, jobIds: [txId], hidden: false })
+    }
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(await rig.ask({ v: 1, type: 'tx.commit', txId })).toMatchObject({ ok: false, problem: 'no-transaction' })
+    letRollback()
+    await rig.settle()
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback', 'close'])
+  })
+
+  // Final review M3: a COMMIT that never answered held its connection, and the panel call, forever
+  it('gives a commit 12 seconds, then closes its connection and says its outcome is unknown', async () => {
+    const rig = serverRig({ script: updated, wait: { commit: () => new Promise<void>(() => {}) } })
+    const { txId } = await opened(rig)
+    const answer = rig.ask({ v: 1, type: 'tx.commit', txId })
+    await rig.advance(13_000)
+    expect(await answer).toMatchObject({ ok: false, problem: 'failed', detail: expect.stringMatching(/unknown/) })
+    expect(rig.driver.opened[0].closed).toBe(true)
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ failure: 'failed' })
   })
 
   it('says a MySQL schema change commits at once and offers no rollback', async () => {

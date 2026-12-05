@@ -69,6 +69,36 @@ describe('results', () => {
     expect(r.cell(kept.id, 5, 0, 0)).toBeNull()
   })
 
+  // Final review I5: a piece counted characters, and 40,000 Korean ones are 120,000 bytes, past Astera's 64 KiB answer
+  it('cuts each piece of a whole value to fit one answer, whatever its characters', () => {
+    const r = results()
+    const text = '가'.repeat(30_000) + '😀'.repeat(20_000) + 'a\u0001'.repeat(10_000)
+    const kept = r.keep('viewAAAA1', sql([[text]]))
+    let got = ''
+    for (let i = 0; i < 100 && got.length < text.length; i++) {
+      const piece = r.cell(kept.id, 0, 0, got.length)!
+      expect(Buffer.byteLength(JSON.stringify(piece))).toBeLessThanOrEqual(PAGE_BYTES)
+      expect(piece.text.length).toBeGreaterThan(0)
+      // Never half of a surrogate pair at a piece's end
+      expect(/[\uD800-\uDBFF]$/.test(piece.text)).toBe(false)
+      got += piece.text
+    }
+    expect(got).toBe(text)
+  })
+
+  // Final review I5: a page always carried its first row, and 22 long Korean cells made it 66,546 bytes
+  it('cuts the cells of a row that alone would not fit a page', () => {
+    const r = results()
+    const wide = Array.from({ length: 22 }, () => '가'.repeat(1000))
+    const kept = r.keep('viewAAAA1', sql([wide, wide]))
+    const page = r.page(kept.id, 0)!
+    expect(page.rows.length).toBe(1)
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(PAGE_BYTES)
+    expect(page.rows[0][0].cut).toBe(true)
+    expect(page.next).toBe(1)
+    expect(r.cell(kept.id, 0, 0, 0)!.total).toBe(1000)
+  })
+
   it('shows binary as its size', () => {
     const r = results()
     const kept = r.keep('viewAAAA1', sql([[Buffer.alloc(5000)]]))

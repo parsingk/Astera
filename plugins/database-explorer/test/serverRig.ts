@@ -1,21 +1,21 @@
 // A message server with fake drivers, fake time and the secret `hunter2` for PROFILE, for the server's and the writes'
 // tests: `advance` moves the clock a second at a time, running every interval and every timer that is due.
-import { fakeDriver, type Script } from './fakeDrivers'
+import { fakeDriver, type FakeOptions } from './fakeDrivers'
 
 const { createServer } = await import('../lib/server.mjs')
 
 export const VIEW = 'view0123456789ab'
 export const PROFILE = { id: 'abcd1234', name: 'Local', kind: 'mysql', host: '127.0.0.1', port: 3306, database: 'shop', user: 'writer', tls: 'off', production: false }
 
-export function serverRig(o: { script?: Script } = {}) {
+export function serverRig(o: Omit<FakeOptions, 'openError' | 'redis'> = {}) {
   let clock = 0
   let ids = 0
   const intervals: Array<() => void> = []
   const timeouts = new Map<number, { at: number; fn: () => void }>()
   let timeoutIds = 0
   const posted: Array<Record<string, any>> = []
-  const driver = fakeDriver('mysql', { script: o.script })
-  const pgDriver = fakeDriver('postgres', { script: o.script })
+  const driver = fakeDriver('mysql', o)
+  const pgDriver = fakeDriver('postgres', o)
   const s = createServer({
     version: '0.1.0',
     hostname: 'pc',

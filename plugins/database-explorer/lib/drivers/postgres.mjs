@@ -9,6 +9,9 @@ import { cursorable, cutRows, failure, withoutTrailingSemicolons } from './commo
 /** @param {string} name */
 const defaultLoad = (name) => import(name)
 const CURSOR = 'astera_cursor'
+/** date, time, timestamp, timestamptz, interval, timetz and their arrays: kept as the server wrote them (pg would make a
+ *  date a local-time Date, printed in UTC the day before east of UTC, and an interval an object). */
+const AS_WRITTEN = new Set([1082, 1083, 1114, 1184, 1186, 1266, 1182, 1183, 1115, 1185, 1187, 1270])
 
 /**
  * @param {import('../profile.mjs').Profile} profile
@@ -26,7 +29,11 @@ export async function open(profile, password, o) {
     ...(password !== undefined ? { password } : {}),
     ...(profile.database !== '' ? { database: String(profile.database) } : {}),
     ssl: tls ?? false,
-    connectionTimeoutMillis: o.timeoutMs
+    connectionTimeoutMillis: o.timeoutMs,
+    types: {
+      /** @param {number} oid @param {string} [format] */
+      getTypeParser: (oid, format) => (AS_WRITTEN.has(oid) ? (/** @type {string} */ v) => v : pg.types.getTypeParser(oid, format))
+    }
   }
   /** @param {any} client */
   const connect = async (client) => {
@@ -78,9 +85,13 @@ export async function open(profile, password, o) {
     async run(sql, ro) {
       const limit = `SET LOCAL statement_timeout = ${Math.max(1, Math.floor(ro.timeoutMs))}`
       if (!ro.readOnly) {
-        // Inside the write flow's transaction
+        // Inside the write flow's transaction; a query through a cursor here too, so no huge result reaches this process
         await query(limit)
-        return shape(await statement(sql, ro.values), ro.maxRows)
+        if (!cursorable(sql) || ro.values !== undefined) return shape(await statement(sql, ro.values), ro.maxRows)
+        await statement(`DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${withoutTrailingSemicolons(sql)}`)
+        const r = shape(await statement(`FETCH FORWARD ${ro.maxRows} FROM ${CURSOR}`), ro.maxRows)
+        await query(`CLOSE ${CURSOR}`)
+        return r
       }
       await query('BEGIN READ ONLY')
       try {
@@ -101,6 +112,14 @@ export async function open(profile, password, o) {
     },
     async rollback() {
       await query('ROLLBACK')
+      return {}
+    },
+    /** Whether pg can still send on this connection: false once its socket failed or it is ending. */
+    alive() {
+      return client._queryable !== false && !client._ending
+    },
+    async ping() {
+      await query('SELECT 1')
     },
     async cancel() {
       const side = new pg.Client(config)

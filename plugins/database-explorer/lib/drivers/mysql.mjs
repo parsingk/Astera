@@ -73,15 +73,23 @@ export async function open(profile, password, o) {
      * @param {{ readOnly: boolean, timeoutMs: number, maxRows: number, values?: unknown[] }} ro
      */
     async run(sql, ro) {
-      if (!ro.readOnly) {
+      // The limit is set before each statement, in both modes: a connection may come from another statement's run
+      const limit = `SET SESSION max_execution_time = ${Math.max(1, Math.floor(ro.timeoutMs))}`
+      /** The statement alone, timed: MySQL's own limit stops SLEEP and SLEEP then answers 1, as if it had finished. */
+      const timed = async () => {
+        const started = Date.now()
         const [res, fields] = await query({ sql, rowsAsArray: true, ...(ro.values !== undefined ? { values: ro.values } : {}) })
+        if (Date.now() - started >= ro.timeoutMs) throw new Error('the statement ran to its time limit and was stopped')
         return shape(res, fields, ro.maxRows)
+      }
+      if (!ro.readOnly) {
+        await query(limit)
+        return timed()
       }
       await query('START TRANSACTION READ ONLY')
       try {
-        await query(`SET SESSION max_execution_time = ${Math.max(1, Math.floor(ro.timeoutMs))}`)
-        const [res, fields] = await query({ sql, rowsAsArray: true, ...(ro.values !== undefined ? { values: ro.values } : {}) })
-        return shape(res, fields, ro.maxRows)
+        await query(limit)
+        return await timed()
       } finally {
         await query('ROLLBACK').catch(() => {})
       }
@@ -92,8 +100,25 @@ export async function open(profile, password, o) {
     async commit() {
       await query('COMMIT')
     },
+    /** A rollback, and whether a non-transactional table (MyISAM, MEMORY) kept its change: MySQL warns 1196 only. */
     async rollback() {
-      await query('ROLLBACK')
+      const [res] = await query('ROLLBACK')
+      if (res && typeof res === 'object' && Number(/** @type {any} */ (res).warningStatus) > 0) {
+        const [warnings] = await query('SHOW WARNINGS').catch(() => [[]])
+        if (Array.isArray(warnings) && warnings.some((w) => Number(Array.isArray(w) ? w[1] : w?.Code) === 1196)) return { partial: true }
+      }
+      return {}
+    },
+    /** Whether mysql2 still holds this connection open: false once the server dropped it or it is closing. */
+    alive() {
+      return !conn.connection?._fatalError && !conn.connection?._closing
+    },
+    async ping() {
+      try {
+        await conn.ping()
+      } catch (e) {
+        throw failure(e, password)
+      }
     },
     async cancel() {
       /** @type {any} */

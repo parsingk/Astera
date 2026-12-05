@@ -5,7 +5,7 @@
 /**
  * A statement's first word, lowercased, past white space and comments: `--` to the line's end (for MySQL only when a
  * space or a control character follows, as MySQL reads it), `#` to the line's end for MySQL, and block comments
- * (nested for PostgreSQL). A MySQL comment that runs (`/*!`) or a hint (`/*+`) is not skipped: it reads as "/", never
+ * (nested for PostgreSQL). A comment MySQL or MariaDB runs (`/*!`, `/*M!`) or a hint (`/*+`) is not skipped: it reads as "/", never
  * as a word it could hide. "" for nothing, or a block comment left open; the character itself when no word starts there.
  * Words are matched only to refuse or to say more, never to let a statement past what the server itself holds.
  * @param {'mysql' | 'postgres'} kind
@@ -24,7 +24,8 @@ export function firstWord(kind, sql) {
       i = nl + 1
       continue
     }
-    if (rest.startsWith('/*') && !(kind === 'mysql' && /^\/\*[!+]/.test(rest))) {
+    // MySQL runs /*! … */ and MariaDB /*M! … */; /*+ … */ is a hint: none is skipped
+    if (rest.startsWith('/*') && !(kind === 'mysql' && /^\/\*(?:[!+]|M!)/.test(rest))) {
       let depth = 0
       let j = i
       while (j < sql.length) {
@@ -41,10 +42,16 @@ export function firstWord(kind, sql) {
       i = j
       continue
     }
-    const word = /^[A-Za-z_]+/.exec(rest)
+    // A word read whole (`table2` is not `table`)
+    const word = /^[A-Za-z_][A-Za-z0-9_$]*/.exec(rest)
     return word !== null ? word[0].toLowerCase() : rest.slice(0, 1)
   }
 }
+
+/** A failure that is a statement's time limit: the server's own words, or a driver's that timed its own statement. */
+const TIMEOUT_WORDS = /statement timeout|max_execution_time|maximum statement execution time|ran to its time limit/i
+/** @param {string} message */
+export const isTimeout = (message) => TIMEOUT_WORDS.test(message)
 
 /** A statement PostgreSQL's DECLARE CURSOR takes: a query (SELECT, WITH, VALUES, TABLE, or one in parentheses). */
 const CURSOR_WORDS = new Set(['select', 'with', 'values', 'table', '('])

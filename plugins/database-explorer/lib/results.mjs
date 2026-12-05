@@ -2,7 +2,8 @@
 // Results (PE-05 limits). A statement's rows are kept here, by result id, so the panel can page through them: each
 // value as a cell (text, null, or binary by its size), a cell kept up to CELL_MAX characters and a result up to
 // RESULT_BYTES of cells (rows past that dropped, and said). A page carries at most PAGE_ROWS rows and PAGE_BYTES of JSON,
-// each cell cut at CELL_SHOWN characters; the whole of one cell comes back in pieces of PIECE characters. Only the last
+// each cell cut at CELL_SHOWN characters (further for a row that alone would not fit); the whole of one cell comes back
+// in pieces of PIECE characters at most, each cut to fit one answer in bytes. Only the last
 // results are kept: VIEW_KEPT a panel view and KEPT in all.
 
 export const CELL_MAX = 1024 * 1024
@@ -13,6 +14,27 @@ export const PAGE_BYTES = 48_000
 export const RESULT_BYTES = 32 * 1024 * 1024
 const VIEW_KEPT = 5
 const KEPT = 10
+/** How much of PAGE_BYTES a piece's text may take as JSON: the rest of its answer is a few dozen bytes. */
+const PIECE_BYTES = PAGE_BYTES - 200
+/** How far a row's cells are cut when that row alone would not fit a page. */
+const SHOWN_STEPS = [CELL_SHOWN, 200, 50, 10, 0]
+
+/** `text` cut to `n` characters, never ending on the first half of a surrogate pair. @param {string} text @param {number} n */
+const sliceText = (text, n) => {
+  const s = text.slice(0, n)
+  return s.length > 0 && /[\uD800-\uDBFF]$/.test(s) ? s.slice(0, -1) : s
+}
+
+/** As much of `text` as fits PIECE_BYTES as JSON (Korean is 3 bytes a character, a control character 6), one character
+ *  at least. @param {string} text */
+function fitPiece(text) {
+  let s = text
+  for (;;) {
+    const bytes = Buffer.byteLength(JSON.stringify(s))
+    if (bytes <= PIECE_BYTES || s.length <= 1) return s
+    s = sliceText(s, Math.max(1, Math.floor((s.length * PIECE_BYTES) / bytes) - 1))
+  }
+}
 
 /** @typedef {{ text: string | null, binary?: number }} Cell */
 /** @typedef {{ columns: string[], rows: unknown[][], affectedRows: number | null, cut: boolean }} SqlResult */
@@ -89,9 +111,17 @@ export function createResults(deps) {
       const rows = []
       let bytes = 2
       for (let i = start; i < r.rows.length && rows.length < PAGE_ROWS; i++) {
-        const row = r.rows[i].map((c) => (c.text !== null && c.text.length > CELL_SHOWN ? { text: c.text.slice(0, CELL_SHOWN), cut: /** @type {const} */ (true) } : c))
-        const n = Buffer.byteLength(JSON.stringify(row)) + 1
+        /** @param {number} shown */
+        const cutAt = (shown) => r.rows[i].map((c) => (c.text !== null && c.text.length > shown ? { text: sliceText(c.text, shown), cut: /** @type {const} */ (true) } : c))
+        let row = cutAt(CELL_SHOWN)
+        let n = Buffer.byteLength(JSON.stringify(row)) + 1
         if (rows.length > 0 && bytes + n > PAGE_BYTES) break
+        // A row that alone does not fit a page has its cells cut further: the whole value is still there to open
+        for (const shown of SHOWN_STEPS.slice(1)) {
+          if (bytes + n <= PAGE_BYTES) break
+          row = cutAt(shown)
+          n = Buffer.byteLength(JSON.stringify(row)) + 1
+        }
         rows.push(row)
         bytes += n
       }
@@ -111,7 +141,7 @@ export function createResults(deps) {
       const c = kept.get(id)?.rows[row]?.[col]
       if (c === undefined || c.text === null) return null
       const at = Number.isInteger(offset) && offset >= 0 ? offset : 0
-      return { text: c.text.slice(at, at + PIECE), total: c.text.length }
+      return { text: fitPiece(sliceText(c.text.slice(at), PIECE)), total: c.text.length }
     },
 
     /** @param {string} view */

@@ -5,10 +5,10 @@
 // server cannot read is an answer saying so, never a throw. A statement runs as a job (jobs.mjs): the answer names it,
 // and its end is posted with the id of its result (results.mjs), which the panel pages through.
 import { createConnections } from './connections.mjs'
-import { MYSQL_READS, firstWord } from './drivers/common.mjs'
+import { MYSQL_READS, firstWord, isTimeout } from './drivers/common.mjs'
 import { createJobs } from './jobs.mjs'
 import { checkProfile, isProfileId, secretName } from './profile.mjs'
-import { createResults } from './results.mjs'
+import { cellOf, createResults, PAGE_BYTES } from './results.mjs'
 import { checkScan, scan, value } from './redisRead.mjs'
 import { checkStatement, explainText, schema } from './sql.mjs'
 import { createWrites } from './write.mjs'
@@ -39,7 +39,6 @@ const GRACE_MS = 1000
 const MAX_ROWS = 5001
 const VIEW = /^[A-Za-z0-9_-]{8,64}$/
 const RENEW_MAX = 50
-const TIMEOUT_WORDS = /statement timeout|max_execution_time|maximum statement execution time/i
 const SQL_KINDS = new Set(['mysql', 'postgres'])
 /** The longest Redis key the panel may name. */
 const KEY_MAX = 65_536
@@ -141,7 +140,23 @@ export function createServer(deps) {
       const p = profileOf(m.profile, false)
       if (!p.ok) return p.answer
       try {
-        const conn = await withinCall(connections.get(p.profile))
+        const conn = await withinCall(
+          (async () => {
+            // The server is asked, so a connection it dropped is not called connected; a kept one dropped without its
+            // driver knowing fails its ping, and gets one fresh try
+            for (let attempt = 0; ; attempt++) {
+              const held = await connections.acquire(p.profile)
+              try {
+                await held.conn.ping?.()
+                held.release()
+                return held.conn
+              } catch (e) {
+                held.discard()
+                if (attempt > 0) throw e
+              }
+            }
+          })()
+        )
         return { v: 1, ok: true, server: conn.server, tls: conn.tls }
       } catch (e) {
         return failed(e)
@@ -165,14 +180,28 @@ export function createServer(deps) {
           (async () => {
             const held = await connections.acquire(p.profile)
             try {
-              return await schema(/** @type {any} */ (held.conn), { level: m.level, database: m.database, table: m.table })
-            } finally {
+              const r = await schema(/** @type {any} */ (held.conn), { level: m.level, database: m.database, table: m.table })
               held.release()
+              return r
+            } catch (e) {
+              held.discard()
+              throw e
             }
           })()
         )
-        const result = results.keep(/** @type {string} */ (m.view), r)
-        return { v: 1, ok: true, result, page: results.page(result.id, 0) }
+        // Answered, not kept as a result (so a statement's result is not pushed out of the view's last five): as many
+        // rows as one answer holds, and whether that was all of them
+        /** @type {string[][]} */
+        const rows = []
+        let bytes = 64
+        for (const raw of r.rows) {
+          const row = raw.map((v) => cellOf(v).text ?? '')
+          const n = Buffer.byteLength(JSON.stringify(row)) + 1
+          if (bytes + n > PAGE_BYTES) break
+          rows.push(row)
+          bytes += n
+        }
+        return { v: 1, ok: true, rows, cut: r.cut || rows.length < r.rows.length }
       } catch (e) {
         return failed(e)
       }
@@ -194,35 +223,40 @@ export function createServer(deps) {
       if (kind === 'mysql' && !MYSQL_READS.has(firstWord('mysql', text)))
         return refuse('read-mode', 'MySQL read mode runs a statement that reads (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN, TABLE, VALUES): use write mode to change anything')
       const view = /** @type {string} */ (m.view)
-      /** @type {{ conn: any, release(): void } | null} */
+      /** @type {{ conn: any, release(): void, discard(): void } | null} */
       let held = null
       let timedOut = false
+      // A cancel sent on its connection may land on whatever runs there next: such a connection is closed, not reused
+      let cancelSent = false
       const jobId = jobs.start({
         view,
         kind: 'statement',
         stop: async () => {
-          if (held !== null) await held.conn.cancel()
+          if (held === null) return
+          cancelSent = true
+          await held.conn.cancel()
         }
       })
       void (async () => {
         const started = deps.now()
         /** @type {ReturnType<typeof setTimeout> | null} */
         let timer = null
+        let failedRun = false
         try {
           held = await connections.acquire(profile)
+          // Cancelled while it waited for a connection (its stop found nothing to cancel): nothing runs
+          const job = jobs.get(jobId)
+          if (job === undefined || job.stoppedFor !== null) return
           const h = held
           timer = timers.setTimeout(() => {
             timedOut = true
+            cancelSent = true
             void h.conn.cancel().catch(() => {})
           }, st.timeoutMs + GRACE_MS)
-          const ran = deps.now()
           const r = await h.conn.run(text, { readOnly: true, timeoutMs: st.timeoutMs, maxRows: MAX_ROWS })
-          // Stopped at its limit, it may still answer (MySQL's SLEEP answers 1 when its limit or a kill stops it): an
-          // answer at or past the limit is not its result
-          if (timedOut || deps.now() - ran >= st.timeoutMs) {
-            timedOut = true
-            throw new Error('the statement ran to its time limit and was stopped')
-          }
+          // Stopped by the plugin's timer, it may still answer (MySQL's SLEEP answers 1 when killed): not its result. An
+          // answer at the server's own limit the driver says itself, timing its own statement.
+          if (timedOut) throw new Error('the statement ran to its time limit and was stopped')
           const k = results.keep(view, r)
           jobs.finish(jobId, {
             resultId: k.id,
@@ -234,11 +268,16 @@ export function createServer(deps) {
             ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {})
           })
         } catch (e) {
+          failedRun = true
           const detail = e instanceof Error ? e.message : String(e)
-          jobs.finish(jobId, timedOut || TIMEOUT_WORDS.test(detail) ? { failure: 'timeout', detail } : { failure: 'failed', detail })
+          jobs.finish(jobId, timedOut || isTimeout(detail) ? { failure: 'timeout', detail } : { failure: 'failed', detail })
         } finally {
           if (timer !== null) timers.clearTimeout(timer)
-          held?.release()
+          // A failure may be the connection itself (the server dropped it): closed, so the next statement opens another
+          if (held !== null) {
+            if (failedRun || cancelSent) held.discard()
+            else held.release()
+          }
         }
       })()
       return { v: 1, ok: true, jobId }
@@ -249,16 +288,19 @@ export function createServer(deps) {
       const p = profileOf(m.profile, false)
       if (!p.ok) return p.answer
       if (p.profile.kind !== 'redis') return refuse('bad-input', 'this is for Redis')
-      const o = checkScan({ cursor: m.cursor, pattern: m.pattern, count: m.count })
+      const o = checkScan({ cursor: m.cursor, pattern: m.pattern, count: m.count, skip: m.skip })
       if (!o.ok) return refuse('bad-input', o.detail)
       try {
         const r = await withinCall(
           (async () => {
             const held = await connections.acquire(p.profile)
             try {
-              return await scan(/** @type {any} */ (held.conn), o)
-            } finally {
+              const r = await scan(/** @type {any} */ (held.conn), o)
               held.release()
+              return r
+            } catch (e) {
+              held.discard()
+              throw e
             }
           })()
         )
@@ -279,9 +321,12 @@ export function createServer(deps) {
           (async () => {
             const held = await connections.acquire(p.profile)
             try {
-              return await value(/** @type {any} */ (held.conn), /** @type {string} */ (m.key))
-            } finally {
+              const r = await value(/** @type {any} */ (held.conn), /** @type {string} */ (m.key))
               held.release()
+              return r
+            } catch (e) {
+              held.discard()
+              throw e
             }
           })()
         )
@@ -311,7 +356,7 @@ export function createServer(deps) {
     },
     async 'tx.rollback'(m) {
       const r = await writes.end(m.txId, 'rollback')
-      return r.ok ? { v: 1, ok: true } : refuse(r.problem, r.detail)
+      return r.ok ? { v: 1, ok: true, ...(r.partial ? { partial: true } : {}) } : refuse(r.problem, r.detail)
     },
 
     rows(m) {

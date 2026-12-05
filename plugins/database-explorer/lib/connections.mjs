@@ -2,8 +2,9 @@
 // Connections (PE-05). Each statement, schema read, Redis read and transaction holds a connection of its own until it
 // releases it: two never share one, so a read during an open transaction never runs inside it, and two reads never
 // interleave their read-only transactions. A profile has at most PER_PROFILE; one more holder waits for a release. A
-// released connection is reused while the profile is the same (its fingerprint); a write's is discarded (closed), so
-// nothing it changed in its session reaches a later statement. Opened with the password the plugin's secret store keeps
+// released connection is reused while the profile is the same (its fingerprint) and its driver says it is alive; a
+// write's is discarded (closed), so nothing it changed in its session reaches a later statement, and so is one whose
+// statement failed or was cancelled (the server may have dropped it, or a cancel on its way may land on the next one). Opened with the password the plugin's secret store keeps
 // for the profile, to the profile's host and port only; closed after IDLE_MS unused (never while held), when the
 // profile changed (once free), and all of them when the plugin stops. A failed open is not kept.
 import { fingerprint, secretName } from './profile.mjs'
@@ -105,7 +106,8 @@ export function createConnections(deps) {
     /** @type {Conn} */
     const wrapped = { ...opened }
     for (const [k, v] of Object.entries(opened))
-      if (typeof v === 'function')
+      if (k === 'alive' && typeof v === 'function') wrapped[k] = v.bind(opened)
+      else if (typeof v === 'function')
         wrapped[k] = async (/** @type {unknown[]} */ ...args) => {
           try {
             return await v.apply(opened, args)
@@ -127,6 +129,12 @@ export function createConnections(deps) {
       /** @type {Conn} */
       let conn
       const ready = entry.idle.pop()
+      // One its driver knows the server dropped (a restart, a sleep, an idle timeout) is closed, never handed out
+      if (ready !== undefined && typeof ready.conn.alive === 'function' && !ready.conn.alive()) {
+        entry.live--
+        close(ready.conn)
+        continue
+      }
       if (ready !== undefined) conn = ready.conn
       else if (entry.live < PER_PROFILE) {
         entry.live++

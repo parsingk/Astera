@@ -5,12 +5,15 @@
 // view that started it, which renews it every 10 seconds; one not renewed for LEASE_MS (or LEASE_HIDDEN_MS after a
 // renewal that said the view is hidden: Chromium then wakes its timers once a minute) is stopped: a statement
 // cancelled, a transaction rolled back. A job's end is posted once; one Astera refused is tried again on the next sweep,
-// at most POSTS_PER_SECOND a second.
+// at most POSTS_PER_SECOND a second, as a short failure after SHORT_AFTER refusals (an end too large to send), and given
+// up after GIVE_UP. Until its end is delivered a job is still going for its view's renewals.
 
 export const LEASE_MS = 30_000
 export const LEASE_HIDDEN_MS = 150_000
 export const SWEEP_MS = 1000
 const POSTS_PER_SECOND = 10
+const SHORT_AFTER = 5
+const GIVE_UP = 10
 
 /**
  * @typedef {object} Job
@@ -23,6 +26,7 @@ const POSTS_PER_SECOND = 10
  * @property {'lease' | 'cancel' | null} stoppedFor
  * @property {object | null} ended what its end says, once it has one
  * @property {boolean} inflight its end's post is on its way
+ * @property {number} tries how many times Astera refused its end
  */
 
 /**
@@ -56,6 +60,12 @@ export function createJobs(deps) {
       },
       () => {
         job.inflight = false
+        job.tries++
+        if (job.tries === SHORT_AFTER) job.ended = { failure: 'failed', detail: 'its end could not be sent to the panel' }
+        if (job.tries >= GIVE_UP) {
+          jobs.delete(job.id)
+          if (jobs.size === 0) idle()
+        }
       }
     )
   }
@@ -92,7 +102,7 @@ export function createJobs(deps) {
      */
     start(o) {
       const id = deps.newId()
-      jobs.set(id, { id, view: o.view, kind: o.kind, stop: o.stop, renewedAt: deps.now(), leaseMs: LEASE_MS, stoppedFor: null, ended: null, inflight: false })
+      jobs.set(id, { id, view: o.view, kind: o.kind, stop: o.stop, renewedAt: deps.now(), leaseMs: LEASE_MS, stoppedFor: null, ended: null, inflight: false, tries: 0 })
       if (timer === null) timer = deps.setInterval(sweep, SWEEP_MS)
       return id
     },
@@ -111,7 +121,8 @@ export function createJobs(deps) {
     },
 
     /**
-     * Renews the jobs `view` started, for LEASE_HIDDEN_MS when it says it is hidden; answers the ones still going.
+     * Renews the jobs `view` started, for LEASE_HIDDEN_MS when it says it is hidden; answers the ones still going (an end
+     * not yet delivered included).
      * @param {string} view
      * @param {string[]} ids
      * @param {boolean} hidden
@@ -123,9 +134,12 @@ export function createJobs(deps) {
       const alive = []
       for (const id of ids) {
         const job = jobs.get(id)
-        if (job === undefined || job.view !== view || job.ended !== null || job.stoppedFor !== null) continue
-        job.renewedAt = t
-        job.leaseMs = hidden ? LEASE_HIDDEN_MS : LEASE_MS
+        if (job === undefined || job.view !== view) continue
+        // One whose end is decided and not yet delivered is still going: the panel waits for its end
+        if (job.ended === null && job.stoppedFor === null) {
+          job.renewedAt = t
+          job.leaseMs = hidden ? LEASE_HIDDEN_MS : LEASE_MS
+        }
         alive.push(id)
       }
       return alive

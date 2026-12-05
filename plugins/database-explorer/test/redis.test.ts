@@ -52,7 +52,7 @@ describe('Redis', () => {
   it('scans with a pattern and a count, never KEYS, and reads each key’s type and TTL', async () => {
     const c = fakeConn({ a: { type: 'string', v: 'x' }, b: { type: 'hash', ttl: 5000, v: { f: 'v' } }, c: { type: 'set', v: ['m'] } })
     const first = await scan(c, { cursor: '0', pattern: 'user:*', count: 100 })
-    expect(first).toEqual({ cursor: '17', keys: [{ key: 'a', type: 'string', ttlMs: -1 }, { key: 'b', type: 'hash', ttlMs: 5000 }] })
+    expect(first).toEqual({ cursor: '17', skip: 0, keys: [{ key: 'a', type: 'string', ttlMs: -1 }, { key: 'b', type: 'hash', ttlMs: 5000 }] })
     expect(c.sent[0]).toEqual(['SCAN', '0', 'MATCH', 'user:*', 'COUNT', '100'])
     expect((await scan(c, { cursor: '17', pattern: '*', count: 100 })).cursor).toBe('0')
     expect(c.sent.some((s) => s[0] === 'KEYS')).toBe(false)
@@ -99,10 +99,54 @@ describe('Redis', () => {
     await expect(value(c, 'j')).rejects.toThrow(/ReJSON-RL/)
   })
 
-  it('refuses a pattern or count out of range', () => {
-    expect(checkScan({})).toEqual({ ok: true, cursor: '0', pattern: '*', count: 100 })
-    for (const o of [{ cursor: 'x' }, { cursor: '1'.repeat(21) }, { pattern: 'p'.repeat(257) }, { pattern: 7 }, { count: 9 }, { count: 1001 }, { count: 1.5 }])
+  it('refuses a pattern, count or skip out of range', () => {
+    expect(checkScan({})).toEqual({ ok: true, cursor: '0', pattern: '*', count: 100, skip: 0 })
+    for (const o of [{ cursor: 'x' }, { cursor: '1'.repeat(21) }, { pattern: 'p'.repeat(257) }, { pattern: 7 }, { count: 9 }, { count: 1001 }, { count: 1.5 }, { skip: -1 }, { skip: 1.5 }, { skip: '3' }])
       expect(checkScan(o).ok, JSON.stringify(o)).toBe(false)
+  })
+
+  // Final review I5 and M10: 1,000 keys of 30 characters made a 68,043-byte answer, past Astera's 64 KiB, and the keys
+  // of a step past 1,000 were dropped though SCAN's cursor had moved past them
+  it('answers a scan step within one message, resuming inside the step, and drops no key', async () => {
+    const names = Array.from({ length: 1500 }, (_, i) => `user:session:${String(i).padStart(18, '0')}`)
+    const conn = {
+      call: async (name: string, args: string[]) => {
+        if (name === 'SCAN') return args[0] === '0' ? ['99', names.map((n) => Buffer.from(n))] : ['0', []]
+        if (name === 'TYPE') return 'string'
+        if (name === 'PTTL') return -1
+        throw new Error(name)
+      }
+    }
+    const seen: string[] = []
+    let at = { cursor: '0', skip: 0 }
+    for (let i = 0; i < 20; i++) {
+      const r = await scan(conn, { cursor: at.cursor, skip: at.skip, pattern: '*', count: 1000 })
+      expect(Buffer.byteLength(JSON.stringify({ v: 1, ok: true, ...r }))).toBeLessThanOrEqual(48_000)
+      seen.push(...r.keys.map((k: { key: string }) => k.key))
+      at = { cursor: r.cursor, skip: r.skip }
+      if (r.cursor === '0' && r.skip === 0) break
+    }
+    expect(seen).toEqual(names)
+  })
+
+  // Final review M10: a value that is not UTF-8 text was decoded as text, garbled
+  it('shows a value that is not UTF-8 text by its bytes, and a long text cut inside a character as text', async () => {
+    const bin = Buffer.from([0xff, 0xfe, 0x00, 0x81])
+    const long = Buffer.from('가'.repeat(400_000))
+    const conn = {
+      call: async (name: string, args: string[]) => {
+        if (name === 'TYPE') return args[0] === 'h' ? 'hash' : 'string'
+        if (name === 'STRLEN') return args[0] === 'long' ? long.length : 4
+        if (name === 'GETRANGE') return args[0] === 'long' ? long.subarray(0, Number(args[2]) + 1) : bin
+        if (name === 'HSCAN') return ['0', [Buffer.from('f'), bin, Buffer.from('g'), Buffer.from('텍스트')]]
+        throw new Error(name)
+      }
+    }
+    expect((await value(conn, 'b')).rows).toEqual([[bin]])
+    expect((await value(conn, 'h')).rows).toEqual([['f', bin], ['g', '텍스트']])
+    const l = await value(conn, 'long')
+    expect([typeof l.rows[0][0], l.cut]).toEqual(['string', true])
+    expect((l.rows[0][0] as string).endsWith('가')).toBe(true)
   })
 
   it('answers a scan and a value through the server, and refuses a SQL profile for it', async () => {

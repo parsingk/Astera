@@ -1,7 +1,8 @@
 // @ts-check
 // Redis through node-redis's client (@redis/client, MIT), loaded on first use. Only the read commands Database Explorer
-// browses with can be sent: anything else is refused before it reaches the server. No reconnecting by itself and no
-// offline queue: a connection that drops says so, and the panel connects again when asked.
+// browses with can be sent (and PING, to check the connection): anything else is refused before it reaches the server.
+// No reconnecting by itself and no offline queue: a connection that drops says so (alive() false), is closed, and the
+// next request opens another.
 import { tlsOptions } from '../profile.mjs'
 import { failure } from './common.mjs'
 
@@ -19,6 +20,9 @@ export const COMMANDS = new Set(['SCAN', 'TYPE', 'PTTL', 'STRLEN', 'GETRANGE', '
 export async function open(profile, password, o) {
   const lib = await (o.load ?? defaultLoad)('@redis/client')
   const createClient = lib.createClient ?? lib.default?.createClient
+  // Values come as bytes, so one that is not UTF-8 text is shown by its size rather than garbled (redisRead decides)
+  const RESP_TYPES = lib.RESP_TYPES ?? lib.default?.RESP_TYPES
+  const asBytes = RESP_TYPES?.BLOB_STRING !== undefined ? { typeMapping: { [RESP_TYPES.BLOB_STRING]: Buffer } } : undefined
   const tls = tlsOptions(profile)
   const client = createClient({
     socket: {
@@ -60,7 +64,19 @@ export async function open(profile, password, o) {
     async call(name, args) {
       if (!COMMANDS.has(name)) throw new Error(`${name} is not a command Database Explorer sends`)
       try {
-        return await client.sendCommand([name, ...args])
+        return await client.sendCommand([name, ...args], asBytes)
+      } catch (e) {
+        throw failure(e, password)
+      }
+    },
+    /** Whether node-redis can still send on this connection: false once its socket closed. */
+    alive() {
+      return client.isReady !== false
+    },
+    /** PING, the one command sent besides the reads, to ask whether the server still answers. */
+    async ping() {
+      try {
+        await client.sendCommand(['PING'])
       } catch (e) {
         throw failure(e, password)
       }

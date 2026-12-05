@@ -110,6 +110,43 @@ describe('jobs', () => {
     expect(jobs.get(id)).toBeUndefined()
   })
 
+  // Final review M8: a job whose end was decided but not yet delivered was answered as gone, and the panel said
+  // "Stopped." for a finished statement
+  it('answers a job as still going until its end has been delivered', async () => {
+    let refuse = 2
+    const { jobs, advance, settle, stopper } = rig({
+      post: async () => {
+        if (refuse-- > 0) throw new Error('at most 20 panel messages a second')
+      }
+    })
+    const id = jobs.start({ view: 'viewAAAA1', kind: 'statement', stop: stopper().stop })
+    jobs.finish(id, { resultId: 'r1', rowCount: 3 })
+    await settle()
+    expect(jobs.renew('viewAAAA1', [id], false)).toEqual([id])
+    await advance(SWEEP_MS * 2)
+    expect(jobs.renew('viewAAAA1', [id], false)).toEqual([])
+  })
+
+  // Final review M8: an end Astera kept refusing (too large) was tried again every second, forever
+  it('sends a short end after an end is refused five times, and gives up after ten', async () => {
+    const tried: Msg[] = []
+    const { jobs, posted, advance, settle, stopper } = rig({
+      post: async (m) => {
+        tried.push(m)
+        throw new Error('REPLY_TOO_LARGE')
+      }
+    })
+    const id = jobs.start({ view: 'viewAAAA1', kind: 'statement', stop: stopper().stop })
+    jobs.finish(id, { resultId: 'r1', columns: ['x'.repeat(70_000)] })
+    await settle()
+    await advance(SWEEP_MS * 20)
+    expect(tried.length).toBe(10)
+    expect(tried[4]).toMatchObject({ resultId: 'r1' })
+    expect(tried[5]).toEqual({ v: 1, type: 'job.end', jobId: id, failure: 'failed', detail: 'its end could not be sent to the panel' })
+    expect(posted).toEqual([])
+    expect(jobs.get(id)).toBeUndefined()
+  })
+
   it('cancels a job once, and its own end after that is not posted', async () => {
     const { jobs, posted, settle, stopper } = rig()
     const s = stopper()

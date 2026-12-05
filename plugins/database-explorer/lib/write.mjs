@@ -5,11 +5,14 @@
 // renewing it, and when the plugin stops. On MySQL only a statement that changes rows (MYSQL_ROW_CHANGES, its first word
 // read past comments) runs in a transaction: MySQL commits before a schema change, a grant, a lock and the like, so any
 // other statement is said to commit at once before approval and runs without one, no rollback offered after it.
-import { MYSQL_ROW_CHANGES, firstWord } from './drivers/common.mjs'
+import { MYSQL_ROW_CHANGES, firstWord, isTimeout } from './drivers/common.mjs'
 import { checkStatement } from './sql.mjs'
 
 export const TX_MAX_MS = 120_000
 export const PLAN_LIFETIME_MS = 120_000
+/** How long a commit or a rollback the person asked for has, within Astera's 15 seconds for a panel call. */
+export const END_MS = 12_000
+const LATE = Symbol('late')
 const GRACE_MS = 1000
 const MAX_ROWS = 5001
 
@@ -95,6 +98,11 @@ export function createWrites(deps) {
         let timedOut = false
         try {
           tx.held = await deps.connections.acquire(plan.profile)
+          // Stopped while it waited for a connection (its stop found nothing held): nothing runs, the connection goes
+          if (stopped(id)) {
+            done(id, tx)
+            return
+          }
           const conn = tx.held.conn
           guard = deps.setTimeout(() => {
             timedOut = true
@@ -107,15 +115,11 @@ export function createWrites(deps) {
             return
           }
           await conn.begin()
-          const ran = deps.now()
           const r = await conn.run(plan.sql, { readOnly: false, timeoutMs: plan.timeoutMs, maxRows: MAX_ROWS })
           if (stopped(id)) return
-          // Stopped at its limit, it may still answer (MySQL's SLEEP answers 1 when killed): an answer at or past the
-          // limit is rolled back, not offered
-          if (timedOut || deps.now() - ran >= plan.timeoutMs) {
-            timedOut = true
-            throw new Error('the statement ran to its time limit and was stopped')
-          }
+          // Stopped at its limit by the plugin's timer, it may still answer (MySQL's SLEEP answers 1 when killed): rolled
+          // back, not offered. An answer at the limit the driver says so itself, timing its own statement.
+          if (timedOut) throw new Error('the statement ran to its time limit and was stopped')
           tx.state = 'open'
           // Rows it answered (RETURNING) go with the notice as a statement's do: the panel shows them under their columns
           const kept = r.columns.length > 0 ? deps.results.keep(o.view, r) : null
@@ -123,19 +127,22 @@ export function createWrites(deps) {
           await deps.post({ v: 1, type: 'tx.open', txId: id, ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {}), ...shown }).catch(() => {})
           tx.timer = deps.setTimeout(() => {
             if (tx.state !== 'open') return
+            // Done before the rollback is on its way: a commit arriving meanwhile is told it came too late
+            tx.state = 'done'
             void conn
               .rollback()
-              .catch(() => {})
-              .then(() => {
+              .catch(() => ({}))
+              .then((/** @type {{ partial?: boolean } | undefined} */ rb) => {
                 done(id, tx)
-                deps.jobs.finish(id, { rolledBack: true, detail: 'time' })
+                deps.jobs.finish(id, { rolledBack: true, detail: 'time', ...(rb?.partial ? { partial: true } : {}) })
               })
           }, TX_MAX_MS)
         } catch (e) {
           if (stopped(id)) return
           if (!plan.autoCommits) await tx.held?.conn.rollback().catch(() => {})
           done(id, tx)
-          deps.jobs.finish(id, { failure: timedOut ? 'timeout' : 'failed', detail: e instanceof Error ? e.message : String(e) })
+          const detail = e instanceof Error ? e.message : String(e)
+          deps.jobs.finish(id, { failure: timedOut || isTimeout(detail) ? 'timeout' : 'failed', detail })
         } finally {
           if (guard !== null) deps.clearTimeout(guard)
         }
@@ -147,7 +154,7 @@ export function createWrites(deps) {
      * Ends an open transaction by the person's word.
      * @param {unknown} txId
      * @param {'commit' | 'rollback'} how
-     * @returns {Promise<{ ok: true } | { ok: false, problem: 'no-transaction' | 'busy' | 'failed', detail: string }>}
+     * @returns {Promise<{ ok: true, partial?: true } | { ok: false, problem: 'no-transaction' | 'busy' | 'failed', detail: string }>}
      */
     async end(txId, how) {
       const tx = typeof txId === 'string' ? txs.get(txId) : undefined
@@ -157,18 +164,39 @@ export function createWrites(deps) {
       const conn = tx.held.conn
       tx.state = 'done'
       clearTimer(tx)
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let wait = null
+      // A commit or a rollback the database never answers (a synchronous standby down) would hold its connection and the
+      // panel's call: after END_MS the connection is closed, which rolls back whatever was not committed
+      const late = new Promise((resolve) => {
+        wait = deps.setTimeout(() => resolve(LATE), END_MS)
+      })
+      /** @type {unknown} */
+      let answer
       try {
-        await (how === 'commit' ? conn.commit() : conn.rollback())
+        answer = await Promise.race([how === 'commit' ? conn.commit() : conn.rollback(), late])
       } catch (e) {
         await conn.rollback().catch(() => {})
         done(id, tx)
         const detail = e instanceof Error ? e.message : String(e)
         deps.jobs.finish(id, { failure: 'failed', detail })
         return { ok: false, problem: 'failed', detail }
+      } finally {
+        if (wait !== null) deps.clearTimeout(wait)
       }
       done(id, tx)
-      deps.jobs.finish(id, how === 'commit' ? { committed: true } : { rolledBack: true })
-      return { ok: true }
+      if (answer === LATE) {
+        const detail =
+          how === 'commit'
+            ? `the database did not answer the commit within ${END_MS / 1000} seconds: its connection was closed, so whether it committed is unknown`
+            : `the database did not answer the rollback within ${END_MS / 1000} seconds: its connection was closed, which rolls it back`
+        deps.jobs.finish(id, { failure: 'failed', detail })
+        return { ok: false, problem: 'failed', detail }
+      }
+      // MySQL rolls back a non-transactional table's change (MyISAM, MEMORY) with a warning only: said, never claimed undone
+      const partial = how === 'rollback' && /** @type {{ partial?: boolean } | undefined} */ (answer)?.partial === true
+      deps.jobs.finish(id, how === 'commit' ? { committed: true } : { rolledBack: true, ...(partial ? { partial: true } : {}) })
+      return partial ? { ok: true, partial: true } : { ok: true }
     }
   }
 }

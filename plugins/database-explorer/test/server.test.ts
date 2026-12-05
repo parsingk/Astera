@@ -114,6 +114,52 @@ describe('the message server', () => {
     expect(await ask({ v: 1, type: 'rows', resultId: 'gone', offset: 0 })).toMatchObject({ ok: false, problem: 'no-result' })
   })
 
+  // Final review I4: Connect said "connected" on a connection the server had dropped
+  it('connects by asking the server, with one fresh try when the kept connection is gone', async () => {
+    const { ask, driver } = sqlRig()
+    const connect = () => ask({ v: 1, type: 'connect', profile: PROFILE })
+    expect(await connect()).toEqual({ v: 1, ok: true, server: 'MySQL 8.4.3', tls: 'off' })
+    expect(driver.opened[0].calls.map((c) => c.what)).toEqual(['ping'])
+    driver.opened[0].dead = true
+    expect(await connect()).toMatchObject({ ok: true })
+    expect([driver.opened.length, driver.opened[0].closed]).toEqual([2, true])
+    // Dropped without its driver knowing: the ping fails, and a fresh connection answers
+    driver.opened[1].silent = true
+    expect(await connect()).toMatchObject({ ok: true })
+    expect([driver.opened.length, driver.opened[1].closed]).toEqual([3, true])
+  })
+
+  // Final review I4 and M1: a failed statement's connection may be dead, and a cancel sent on one may still land on
+  // the next statement it runs: both closed, never reused
+  it('closes the connection of a statement that failed or was cancelled', async () => {
+    const failing = sqlRig({ script: (sql) => (sql === 'SELECT bad' ? Promise.reject(new Error("Can't add new command when connection is in closed state")) : { columns: ['a'], rows: [['1']] }) })
+    await failing.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT bad' })
+    await failing.settle()
+    await failing.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT 1' })
+    await failing.settle()
+    expect([failing.driver.opened.length, failing.driver.opened[0].closed]).toEqual([2, true])
+    const cancelled = sqlRig({ script: (sql) => (sql === 'SELECT SLEEP(30)' ? 'hang-ok' : {}) })
+    const q = await cancelled.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT SLEEP(30)', timeoutS: 60 })
+    await cancelled.settle()
+    await cancelled.ask({ v: 1, type: 'cancel', jobId: q.jobId })
+    await cancelled.settle()
+    expect(cancelled.driver.opened[0].closed).toBe(true)
+  })
+
+  // Final review M6: a Cancel sent while the statement waited for a connection stopped nothing
+  it('runs nothing of a statement cancelled before it held a connection', async () => {
+    const rig = sqlRig({ script: (sql) => (sql.startsWith('SELECT SLEEP') ? 'hang' : {}) })
+    const held: string[] = []
+    for (let i = 0; i < 4; i++) held.push((await rig.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT SLEEP(300)', timeoutS: 300 })).jobId)
+    await rig.settle()
+    const late = await rig.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT 42' })
+    await rig.settle()
+    expect(await rig.ask({ v: 1, type: 'cancel', jobId: late.jobId })).toMatchObject({ cancelled: true })
+    await rig.ask({ v: 1, type: 'cancel', jobId: held[0] })
+    await rig.settle()
+    expect(rig.driver.opened.flatMap((c) => c.calls).some((c) => c.what === 'run' && c.sql === 'SELECT 42')).toBe(false)
+  })
+
   // The real run: CREATE TABLE ran from read mode, on a production profile too; MySQL commits before a schema change,
   // a grant or a lock, so its read-only transaction does not hold them
   it('runs in MySQL read mode only a statement that reads, a commented one too', async () => {
@@ -132,9 +178,26 @@ describe('the message server', () => {
   it('reads the schema within the call, and refuses a Redis profile for it', async () => {
     const { ask, driver } = sqlRig({ script: () => ({ columns: ['TABLE_NAME', 'TABLE_TYPE'], rows: [['items', 'BASE TABLE']] }) })
     const r = await ask({ v: 1, type: 'schema', view: VIEW, profile: PROFILE, level: 'tables', database: 'shop' })
-    expect(r).toMatchObject({ v: 1, ok: true, result: { columns: ['TABLE_NAME', 'TABLE_TYPE'], rowCount: 1 }, page: { rows: [[{ text: 'items' }, { text: 'BASE TABLE' }]], next: null } })
+    expect(r).toEqual({ v: 1, ok: true, rows: [['items', 'BASE TABLE']], cut: false })
     expect(driver.opened[0].calls.find((c) => c.what === 'run')?.o).toMatchObject({ values: ['shop'] })
     expect(await ask({ v: 1, type: 'schema', view: VIEW, profile: { ...PROFILE, kind: 'redis', database: 0 }, level: 'tables', database: 'x' })).toMatchObject({ ok: false, problem: 'bad-input' })
+  })
+
+  // Final review I8: each schema level was kept as a result, pushing the statement's result out of the view's five, and
+  // a list past 500 was cut without a word
+  it('answers a schema list keeping no result, as much as one answer holds, saying when it was cut', async () => {
+    const names = Array.from({ length: 3000 }, (_, i) => [`table_number_${i}`, 'BASE TABLE'])
+    const { ask, settle, posted } = sqlRig({ script: (sql) => (sql.includes('information_schema') ? { columns: ['TABLE_NAME', 'TABLE_TYPE'], rows: names } : { columns: ['id'], rows: [['1']] }) })
+    const q = await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT id FROM items' })
+    await settle()
+    const end = posted.find((m) => m.type === 'job.end' && m.jobId === q.jobId) as Record<string, any>
+    for (let i = 0; i < 6; i++) {
+      const r = await ask({ v: 1, type: 'schema', view: VIEW, profile: PROFILE, level: 'tables', database: 'shop' })
+      expect(r).toMatchObject({ ok: true, cut: true })
+      expect(Buffer.byteLength(JSON.stringify(r))).toBeLessThanOrEqual(48_000)
+      expect(r.rows.length).toBeGreaterThan(500)
+    }
+    expect(await ask({ v: 1, type: 'rows', resultId: end.resultId, offset: 0 })).toMatchObject({ ok: true })
   })
 
   it('cancels a running statement', async () => {
@@ -180,20 +243,13 @@ describe('the message server', () => {
   })
 
   // The real run: MySQL's own limit stops SLEEP at the limit and SLEEP answers 1, before the plugin's own stop a second
-  // later; it showed as a result of 1 row in 2004 ms
-  it('says a statement that answered only at its time limit timed out', async () => {
-    let answer: (v: object) => void = () => {}
-    const rig = sqlRig({ script: (() => new Promise((resolve) => (answer = resolve))) as never })
+  // later; it showed as a result of 1 row in 2004 ms. The driver times its own statement and says so (the final
+  // review's M4: the server's clock counted BEGIN, SET and ROLLBACK round trips too)
+  it('says a statement its driver stopped at its time limit timed out', async () => {
+    const rig = sqlRig({ script: () => Promise.reject(new Error('the statement ran to its time limit and was stopped')) })
     const t = await rig.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT SLEEP(5)', timeoutS: 2 })
     await rig.settle()
-    await rig.advance(2000)
-    answer({ columns: ['s'], rows: [['1']] })
-    await rig.settle()
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === t.jobId)).toMatchObject({ failure: 'timeout' })
-    const quick = sqlRig({ script: () => ({ columns: ['s'], rows: [['1']] }) })
-    const u = await quick.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT 1', timeoutS: 2 })
-    await quick.settle()
-    expect(quick.posted.find((m) => m.type === 'job.end' && m.jobId === u.jobId)).toMatchObject({ rowCount: 1 })
   })
 
   it('explains a plan, and analyzes in read mode only', async () => {
