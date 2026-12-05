@@ -1,0 +1,60 @@
+// Stand-ins for lib/drivers/*.mjs: a driver whose `open` answers a connection that records every call and answers what
+// the test scripted. No real driver is loaded in the suite (the root suite runs before the plugin's own npm ci).
+export type Call = { what: string; sql?: string; o?: Record<string, unknown>; name?: string; args?: string[] }
+export type Script = (sql: string, o: Record<string, unknown>) => { columns?: string[]; rows?: unknown[][]; affectedRows?: number | null; cut?: boolean } | Promise<never> | 'hang'
+
+export function fakeDriver(kind: 'mysql' | 'postgres' | 'redis', o: { script?: Script; openError?: string; redis?: (name: string, args: string[]) => unknown } = {}) {
+  const opened: Array<{ profile: Record<string, unknown>; password: string | undefined; calls: Call[]; closed: boolean }> = []
+  return {
+    opened,
+    async open(profile: Record<string, unknown>, password: string | undefined) {
+      if (o.openError !== undefined) throw new Error(o.openError)
+      const rec = { profile, password, calls: [] as Call[], closed: false }
+      opened.push(rec)
+      let release: (() => void) | null = null
+      const base = { kind, server: kind === 'redis' ? 'Redis 7.4.1' : kind === 'mysql' ? 'MySQL 8.4.3' : 'PostgreSQL 17.2', tls: profile.tls === 'verify' ? 'verified' : 'off' }
+      const close = async () => {
+        rec.calls.push({ what: 'close' })
+        rec.closed = true
+      }
+      if (kind === 'redis')
+        return {
+          ...base,
+          close,
+          async call(name: string, args: string[]) {
+            rec.calls.push({ what: 'call', name, args })
+            return o.redis ? o.redis(name, args) : null
+          }
+        }
+      return {
+        ...base,
+        close,
+        async run(sql: string, ro: Record<string, unknown>) {
+          rec.calls.push({ what: 'run', sql, o: ro })
+          const r = o.script ? o.script(sql, ro) : {}
+          if (r === 'hang')
+            return new Promise((_, reject) => {
+              release = () => reject(new Error('Query execution was interrupted'))
+            })
+          const done = await r
+          return { columns: [], rows: [], affectedRows: null, cut: false, ...done }
+        },
+        async begin() {
+          rec.calls.push({ what: 'begin' })
+        },
+        async commit() {
+          rec.calls.push({ what: 'commit' })
+        },
+        async rollback() {
+          rec.calls.push({ what: 'rollback' })
+        },
+        async cancel() {
+          rec.calls.push({ what: 'cancel' })
+          const r = release as (() => void) | null
+          release = null
+          r?.()
+        }
+      }
+    }
+  }
+}
