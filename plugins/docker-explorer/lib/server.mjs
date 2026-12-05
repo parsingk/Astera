@@ -13,8 +13,9 @@ import { createRuns } from './runs.mjs'
 export const ANSWER_MAX = 60_000
 /** The items of a list a page carries, as JSON. */
 const PAGE_MAX = 48_000
-/** How long a listed page stays the one later pages are cut from. */
+/** How long a listed page stays the one later pages are cut from, and how many such lists are kept at once. */
 const LIST_KEPT_MS = 30_000
+const LISTS_KEPT = 8
 const LOG_TAIL = '500'
 const LOGS_TIMEOUT_MS = 60_000
 const FOLLOW_TIMEOUT_MS = 24 * 60 * 60 * 1000
@@ -34,6 +35,7 @@ const RENEW_MAX = 50
  * @property {{ realpath(p: string): Promise<string>, stat(p: string): Promise<{ isFile(): boolean, isDirectory(): boolean }> }} fs
  * @property {NodeJS.ProcessEnv} env
  * @property {() => string} newId
+ * @property {() => Promise<string>} emptyDir an empty folder of the plugin's own, for a Compose command with no file
  * @property {typeof setInterval} setInterval
  * @property {typeof clearInterval} clearInterval
  */
@@ -51,9 +53,9 @@ const sizeOf = (answer) => Buffer.byteLength(JSON.stringify(answer))
 
 /** @param {ServerDeps} deps */
 export function createServer(deps) {
-  const runs = createRuns({ post: deps.post, now: deps.now, setInterval: deps.setInterval, clearInterval: deps.clearInterval })
-  const planner = createPlanner({ runner: deps.runner, env: deps.env, fs: deps.fs, platform: deps.platform, now: deps.now, newId: deps.newId })
-  /** @type {Map<string, { at: number, items: object[] }>} the last full list of each kind, for its later pages */
+  const runs = createRuns({ post: deps.post, now: deps.now, newId: deps.newId, setInterval: deps.setInterval, clearInterval: deps.clearInterval })
+  const planner = createPlanner({ runner: deps.runner, env: deps.env, fs: deps.fs, platform: deps.platform, now: deps.now, newId: deps.newId, emptyDir: deps.emptyDir })
+  /** @type {Map<string, { at: number, items: object[] }>} full lists by the snapshot id their first page was sent with */
   const lists = new Map()
 
   /** @param {unknown} root */
@@ -72,15 +74,20 @@ export function createServer(deps) {
   }
 
   /**
-   * A full list of one kind, read again for a first page and when the kept one is old.
+   * The full list a page is cut from: the one its first page was sent with (`snapshot`), so two views of the panel never
+   * cut one view's pages from the other's read (final review M4); a first page, or one whose list is gone, reads it
+   * again under a new snapshot and starts at 0.
    * @param {string} what
    * @param {number} offset
+   * @param {unknown} snapshot
    * @param {string | null} root
-   * @returns {Promise<{ ok: true, items: object[] } | { ok: false, problem: string, detail: string }>}
+   * @returns {Promise<{ ok: true, items: object[], snapshot: string, offset: number } | { ok: false, problem: string, detail: string }>}
    */
-  const listOf = async (what, offset, root) => {
-    const kept = lists.get(what)
-    if (offset > 0 && kept !== undefined && deps.now() - kept.at < LIST_KEPT_MS) return { ok: true, items: kept.items }
+  const listOf = async (what, offset, snapshot, root) => {
+    const t = deps.now()
+    for (const [id, l] of lists) if (t - l.at >= LIST_KEPT_MS) lists.delete(id)
+    const kept = typeof snapshot === 'string' ? lists.get(`${what}:${snapshot}`) : undefined
+    if (offset > 0 && kept !== undefined) return { ok: true, items: kept.items, snapshot: /** @type {string} */ (snapshot), offset }
     /** @type {{ ok: true, items: object[] } | { ok: false, problem: string, detail: string }} */
     let r
     if (what === 'containers') r = await containers(deps.runner)
@@ -89,8 +96,11 @@ export function createServer(deps) {
       const p = await composeProjects(deps.runner)
       r = p.ok ? { ok: true, items: await markProjects(p.items, root, deps.fs, deps.platform) } : p
     }
-    if (r.ok) lists.set(what, { at: deps.now(), items: r.items })
-    return r
+    if (!r.ok) return r
+    const id = deps.newId()
+    lists.set(`${what}:${id}`, { at: t, items: r.items })
+    while (lists.size > LISTS_KEPT) lists.delete(/** @type {string} */ (lists.keys().next().value))
+    return { ok: true, items: r.items, snapshot: id, offset: 0 }
   }
 
   /** @param {unknown} view */
@@ -114,9 +124,10 @@ export function createServer(deps) {
     async list(m) {
       const what = m.what
       if (what !== 'containers' && what !== 'images' && what !== 'projects') return refuse('bad-message', 'a list is of containers, images or projects')
-      const offset = typeof m.offset === 'number' && Number.isInteger(m.offset) && m.offset >= 0 ? m.offset : 0
-      const r = await listOf(what, offset, rootOf(m.root))
+      const asked = typeof m.offset === 'number' && Number.isInteger(m.offset) && m.offset >= 0 ? m.offset : 0
+      const r = await listOf(what, asked, m.snapshot, rootOf(m.root))
       if (!r.ok) return { v: 1, ...r }
+      const offset = r.offset
       /** @type {object[]} */
       const items = []
       let bytes = 2
@@ -127,7 +138,7 @@ export function createServer(deps) {
         bytes += n
       }
       const end = offset + items.length
-      return { v: 1, ok: true, items, total: r.items.length, next: end < r.items.length ? end : null }
+      return { v: 1, ok: true, items, total: r.items.length, offset, snapshot: r.snapshot, next: end < r.items.length ? end : null }
     },
 
     async inspect(m) {
@@ -166,11 +177,11 @@ export function createServer(deps) {
       if (bad) return bad
       const r = await planner.take(m.planId)
       if (!r.ok) return { v: 1, ...r }
-      const { args, action } = r.plan
+      const { args, action, cwd } = r.plan
       const runId = runs.start({
         view: /** @type {string} */ (m.view),
         kind: 'action',
-        begin: (onOutput) => deps.runner.stream(args, { timeoutMs: ACTION_TIMEOUT_MS[action], onOutput: (text) => onOutput(text) })
+        begin: (onOutput) => deps.runner.stream(args, { timeoutMs: ACTION_TIMEOUT_MS[action], ...(cwd !== undefined ? { cwd } : {}), onOutput: (text) => onOutput(text) })
       })
       return { v: 1, ok: true, runId }
     },
@@ -184,7 +195,7 @@ export function createServer(deps) {
       if (bad) return bad
       if (!Array.isArray(m.runIds) || m.runIds.length > RENEW_MAX || !m.runIds.every((x) => typeof x === 'string'))
         return refuse('bad-message', `renew names at most ${RENEW_MAX} run ids`)
-      return { v: 1, ok: true, alive: runs.renew(/** @type {string} */ (m.view), /** @type {string[]} */ (m.runIds)) }
+      return { v: 1, ok: true, alive: runs.renew(/** @type {string} */ (m.view), /** @type {string[]} */ (m.runIds), m.hidden === true) }
     }
   }
 

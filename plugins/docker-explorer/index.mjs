@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import { createRunner } from './lib/process.mjs'
 import { createServer } from './lib/server.mjs'
 
@@ -18,6 +19,14 @@ import { createServer } from './lib/server.mjs'
 
 /** @type {ReturnType<typeof createServer> | null} */
 let server = null
+/** @type {Promise<string> | null} an empty folder of this process, for a Compose command with no file */
+let empty = null
+
+const removeEmpty = () => {
+  const made = empty
+  empty = null
+  void made?.then((dir) => fs.rm(dir, { recursive: true, force: true })).catch(() => {})
+}
 
 /** @type {PluginDefinition} */
 export default {
@@ -33,15 +42,24 @@ export default {
       fs,
       env: process.env,
       newId: randomUUID,
+      emptyDir: () => (empty ??= fs.mkdtemp(path.join(os.tmpdir(), 'astera-docker-explorer-'))),
       setInterval,
       clearInterval
     })
     server = s
-    ctx.signal.addEventListener('abort', () => s.stop(), { once: true })
+    ctx.signal.addEventListener(
+      'abort',
+      () => {
+        s.stop()
+        removeEmpty()
+      },
+      { once: true }
+    )
   },
   deactivate() {
     server?.stop()
     server = null
+    removeEmpty()
   },
   async onPanelMessage(message, from) {
     if (server === null) return { v: 1, ok: false, problem: 'failed', detail: 'the plugin is not running' }

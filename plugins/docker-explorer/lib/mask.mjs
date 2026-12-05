@@ -1,6 +1,7 @@
 // @ts-check
-// What Docker Explorer never shows (PE-04): every environment value in inspect, label values named like a secret, and a
-// command argument that is one (`--requirepass x`, `--api-token=x`), in inspect and in a listed container's command.
+// What Docker Explorer never shows (PE-04): every environment value in inspect, label and log driver option values
+// named like a secret, and a command argument that is one (`--requirepass x`, `--api-token=x`, also inside a shell-form
+// command line), in inspect and in a listed container's command.
 // Masking too much is the safe side: names are matched by part, so `monkey` counts as a key.
 
 export const MASK = '••••'
@@ -14,7 +15,8 @@ export const isSecretName = (name) => SECRET.test(name)
 
 /**
  * A command's arguments with secret values masked: `--x-token=v` keeps its name, and the argument after a bare secret
- * flag goes, unless it is itself a flag.
+ * flag goes, unless it is itself a flag. An argument holding spaces is a command line of its own (shell form:
+ * `sh -c "redis-server --requirepass x"`, a health check's `CMD-SHELL`), masked word by word.
  * @param {string[]} args
  * @returns {string[]}
  */
@@ -26,6 +28,10 @@ export function maskArgs(args) {
     const v = typeof a === 'string' ? WITH_VALUE.exec(a) : null
     if (v && isSecretName(v[2])) {
       out.push(`${v[1]}${v[2]}=${MASK}`)
+      continue
+    }
+    if (typeof a === 'string' && /\s/.test(a)) {
+      out.push(maskCommandLine(a))
       continue
     }
     out.push(a)
@@ -78,6 +84,9 @@ export function maskInspect(value) {
     if (!isObject(item)) continue
     if (typeof item.Path === 'string') item.Path = maskArgs([item.Path])[0]
     if (isStrings(item.Args)) item.Args = maskArgs(item.Args)
+    // A log driver's options (splunk-token, awslogs credentials, gelf auth)
+    const log = isObject(item.HostConfig) && isObject(item.HostConfig.LogConfig) ? item.HostConfig.LogConfig.Config : undefined
+    if (isObject(log)) for (const k of Object.keys(log)) if (isSecretName(k)) log[k] = MASK
     const config = item.Config
     if (!isObject(config)) continue
     if (isStrings(config.Env)) config.Env = config.Env.map((e) => (e.includes('=') ? `${e.slice(0, e.indexOf('=') + 1)}${MASK}` : e))

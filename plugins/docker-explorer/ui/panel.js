@@ -30,8 +30,11 @@
   let selected = null
   let detailTab = 'inspect'
   let logRun = null
+  /** Bumped by each logs start and by leaving the logs: an answer to an older start is cancelled when it arrives. */
+  let logGeneration = 0
   let logs = { lines: [], partial: '' }
-  let droppedSaid = false
+  /** What the Host code dropped of this log so far, said in the note. */
+  let droppedTotal = 0
   let statsTimer = null
   /** A container was just picked: bring its details into view once they are filled. */
   let reveal = false
@@ -122,6 +125,23 @@
     void call({ type: 'cancel', runId })
   }
 
+  /** Renews this view's runs, saying whether it is hidden; a run the Host code no longer has (the plugin restarted, or it
+   *  ended and its end was lost) ends here too. */
+  function renew() {
+    if (runs.size === 0) return
+    const sent = [...runs.keys()].slice(0, 50)
+    void call({ type: 'renew', view: viewId, runIds: sent, hidden: document.visibilityState === 'hidden' }).then((a) => {
+      if (!a.ok || !Array.isArray(a.alive)) return
+      const alive = a.alive
+      for (const runId of sent) if (!alive.includes(runId)) {
+        const run = runs.get(runId)
+        if (run === undefined) continue
+        runs.delete(runId)
+        run.end({ v: 1, type: 'run.end', runId, code: null, failure: 'cancelled' })
+      }
+    })
+  }
+
   // ---- The header
 
   function renderHead() {
@@ -160,17 +180,24 @@
     else renderCompose()
   }
 
-  /** Every page of a list, or null when one is refused (said in the alert). */
+  /** Every page of a list, each cut from the list the first page came from (its snapshot); when that list is gone the
+   *  Host code starts over at 0, and so does this. Null when a page is refused (said in the alert). */
   async function loadList(what) {
-    const items = []
+    let items = []
     let offset = 0
-    for (;;) {
-      const a = await call({ type: 'list', what, offset, ...(root !== null ? { root } : {}) })
+    let snapshot = null
+    for (let restarts = 0; ; ) {
+      const a = await call({ type: 'list', what, offset, ...(snapshot !== null ? { snapshot } : {}), ...(root !== null ? { root } : {}) })
       if (!a.ok) {
         showAlert(problem(a))
         return null
       }
+      if (offset !== 0 && a.offset === 0) {
+        if (++restarts > 3) return items
+        items = []
+      }
       items.push(...a.items)
+      snapshot = typeof a.snapshot === 'string' ? a.snapshot : null
       if (typeof a.next !== 'number') return items
       offset = a.next
     }
@@ -257,8 +284,9 @@
     reveal = false
   }
 
-  /** Ends what the detail area runs: a log run and the stats refresh. */
+  /** Ends what the detail area runs: a log run (one still starting too) and the stats refresh. */
   function stopDetail() {
+    logGeneration++
     if (logRun !== null) cancelRun(logRun)
     logRun = null
     $('follow').checked = false
@@ -266,8 +294,9 @@
   }
 
   function showDetail(which) {
-    if (which !== 'logs' && logRun !== null) {
-      cancelRun(logRun)
+    if (which !== 'logs') {
+      logGeneration++
+      if (logRun !== null) cancelRun(logRun)
       logRun = null
       $('follow').checked = false
     }
@@ -311,33 +340,39 @@
   }
 
   async function startLogs(follow) {
+    const generation = ++logGeneration
     if (logRun !== null) cancelRun(logRun)
     logRun = null
     logs = { lines: [], partial: '' }
-    droppedSaid = false
+    droppedTotal = 0
     $('logs-note').hidden = true
     renderLogs()
     const id = selected.id
     const a = await call({ type: 'logs', view: viewId, id, follow })
     if (!a.ok) {
+      if (generation !== logGeneration) return
       $('logs-note').textContent = problem(a)
       $('logs-note').hidden = false
       $('follow').checked = false
       return
     }
-    if (selected === null || selected.id !== id || detailTab !== 'logs') {
+    // A newer start, another container or another tab since: this one is not wanted
+    if (generation !== logGeneration || selected === null || selected.id !== id || detailTab !== 'logs') {
       cancelRun(a.runId)
       return
     }
     logRun = a.runId
     track(a.runId, {
+      kind: 'logs',
       output(chunk, dropped) {
-        logs = view.appendLog(logs, chunk)
-        if (dropped > 0 && !droppedSaid) {
-          droppedSaid = true
-          $('logs-note').textContent = t('logsDropped', { size: formatBytes(dropped) })
+        if (dropped > 0) {
+          droppedTotal += dropped
+          // What came after the gap starts a line of its own
+          if (logs.partial !== '') logs = view.appendLog(logs, '\n')
+          $('logs-note').textContent = t('logsDropped', { size: formatBytes(droppedTotal) })
           $('logs-note').hidden = false
         }
+        logs = view.appendLog(logs, chunk)
         renderLogs()
         revealed()
       },
@@ -445,7 +480,8 @@
     $('ask-effect').textContent = view.effectSentence(t, p.plan.effect, p.name)
     $('ask-run').textContent = second ? t('remoteRun', { endpoint }) : t('approveRun')
     $('ask').hidden = false
-    $('ask-run').focus()
+    // On Cancel: a held or doubled Enter must not run a Down the moment its plan arrives
+    $('ask-cancel').focus()
   }
 
   async function approve() {
@@ -476,6 +512,7 @@
     $('run-cancel').hidden = false
     $('run-cancel').disabled = false
     track(a.runId, {
+      kind: 'action',
       output(chunk) {
         output = view.appendLog(output, chunk)
         out.textContent = [...output.lines.slice(-200), output.partial].join('\n')
@@ -530,14 +567,15 @@
       if (e.key === 'Escape') decline()
     })
     bridge.host.onMessage(onMessage)
-    setInterval(() => {
-      if (runs.size > 0) void call({ type: 'renew', view: viewId, runIds: [...runs.keys()].slice(0, 50) })
-    }, RENEW_MS)
+    setInterval(renew, RENEW_MS)
     document.addEventListener('visibilitychange', () => {
+      // Hidden, this view's timers may soon wake once a minute: the Host code keeps its log runs longer for that
+      renew()
       if (document.visibilityState === 'visible' && detailTab === 'stats' && statsTimer !== null) startStats()
     })
+    // A log follow ends with the page; an approved action runs to its end (the Host code does not lease actions)
     window.addEventListener('pagehide', () => {
-      for (const runId of [...runs.keys()]) cancelRun(runId)
+      for (const [runId, run] of [...runs]) if (run.kind === 'logs') cancelRun(runId)
     })
     window.astera.context().then(
       (ctx) => {

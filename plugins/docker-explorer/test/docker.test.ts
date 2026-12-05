@@ -48,6 +48,10 @@ describe('reading Docker', () => {
     expect(problemOf({ code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' })).toMatchObject({ problem: 'daemon' })
     expect(problemOf({ code: 1, stdout: '', stderr: 'line one\nError: No such container: abc\n' })).toEqual({ problem: 'failed', detail: 'Error: No such container: abc' })
     expect(problemOf({ code: 0, stdout: '', stderr: '' })).toBeNull()
+    // Final review I2: a Windows user outside docker-users is refused the pipe, which is no daemon being down
+    expect(
+      problemOf({ code: 1, stdout: '', stderr: 'error during connect: Get "http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.47/containers/json": open //./pipe/dockerDesktopLinuxEngine: Access is denied.' })
+    ).toMatchObject({ problem: 'permission' })
     expect(problemOf({ code: 1, stdout: '', stderr: 'x'.repeat(2000) })?.detail.length).toBeLessThanOrEqual(500)
   })
 
@@ -72,6 +76,11 @@ describe('reading Docker', () => {
       workingDir: 'C:\\Work\\Shop'
     })
     expect(r.items[1]).toMatchObject({ name: 'lonely', project: null, workingDir: null })
+    // Final review M5: an inline script as a command (or a huge port list) must not make one item larger than a page
+    const huge = await containers(fakeRunner([[/^ps /, { stdout: lines([{ ...PS[1], Command: `"sh -c '${'echo x; '.repeat(20_000)}'"`, Ports: '0.0.0.0:1->1/tcp, '.repeat(5000) }]) }]]))
+    expect(huge.ok && huge.items[0].command.length).toBeLessThanOrEqual(2000)
+    expect(huge.ok && huge.items[0].ports.length).toBeLessThanOrEqual(2000)
+    expect(huge.ok && huge.items[0].command.endsWith('…')).toBe(true)
     expect(parseLabels('a=1,note=x,y,b=2')).toEqual({ a: '1', note: 'x,y', b: '2' })
     expect(parseLabels('')).toEqual({})
   })

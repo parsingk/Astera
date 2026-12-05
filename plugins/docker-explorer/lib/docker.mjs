@@ -29,6 +29,10 @@ const DETAIL_MAX = 500
 
 /** @param {string} s */
 const cut = (s) => (s.length > DETAIL_MAX ? `${s.slice(0, DETAIL_MAX - 1)}…` : s)
+/** A listed field cut so one item always fits a page (an inline script as a command, a long port list). */
+const FIELD_MAX = 2000
+/** @param {string} s */
+const clip = (s) => (s.length > FIELD_MAX ? `${s.slice(0, FIELD_MAX - 1)}…` : s)
 /** @param {string} text */
 const lastLine = (text) =>
   text
@@ -48,9 +52,10 @@ export function problemOf(r) {
   if (r.failure !== undefined) return { problem: 'failed', detail: cut(r.detail ?? r.failure) }
   if (r.code === 0) return null
   const text = r.stderr ?? ''
+  // Before the daemon's words: a Windows user outside docker-users is refused the pipe inside "error during connect"
+  if (/permission denied|access is denied/i.test(text)) return { problem: 'permission', detail: cut(lastLine(text)) }
   if (/Cannot connect to the Docker daemon|error during connect|Is the docker daemon running|The system cannot find the file specified/i.test(text))
     return { problem: 'daemon', detail: cut(lastLine(text)) }
-  if (/permission denied/i.test(text)) return { problem: 'permission', detail: cut(lastLine(text)) }
   return { problem: 'failed', detail: cut(lastLine(text) || `docker exited with ${r.code}`) }
 }
 
@@ -175,10 +180,10 @@ export async function containers(runner) {
         id: str(c.ID),
         name: str(c.Names).split(',')[0],
         image: str(c.Image),
-        command: maskCommandLine(str(c.Command)),
+        command: clip(maskCommandLine(str(c.Command))),
         state: str(c.State),
         status: str(c.Status),
-        ports: str(c.Ports),
+        ports: clip(str(c.Ports)),
         created: str(c.CreatedAt),
         project: labels['com.docker.compose.project'] ?? null,
         workingDir: labels['com.docker.compose.project.working_dir'] ?? null

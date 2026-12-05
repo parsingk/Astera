@@ -22,8 +22,8 @@ const KILL_GRACE_MS = 3000
 
 /**
  * @typedef {object} Runner
- * @property {(args: string[], o: { timeoutMs: number, maxBytes?: number, signal?: AbortSignal }) => Promise<RunResult>} run
- * @property {(args: string[], o: { timeoutMs: number, onOutput: (text: string, from: 'out' | 'err') => void }) => { done: Promise<RunResult>, stop(): void }} stream
+ * @property {(args: string[], o: { timeoutMs: number, maxBytes?: number, signal?: AbortSignal, cwd?: string }) => Promise<RunResult>} run
+ * @property {(args: string[], o: { timeoutMs: number, cwd?: string, onOutput: (text: string, from: 'out' | 'err') => void }) => { done: Promise<RunResult>, stop(): void }} stream
  */
 
 /**
@@ -72,9 +72,10 @@ export function createRunner(o = {}) {
    * @param {string[]} args
    * @param {number} timeoutMs
    * @param {{ out(text: string): void, err(text: string): void }} sink
+   * @param {string | undefined} cwd the folder it runs in; the plugin's own when not given
    * @returns {{ done: Promise<{ code: number | null, failure?: RunResult['failure'], detail?: string }>, stop(why?: 'cancelled' | 'too-large'): void }}
    */
-  function launch(args, timeoutMs, sink) {
+  function launch(args, timeoutMs, sink, cwd) {
     /** @type {RunResult['failure']} */
     let failure
     /** @type {import('node:child_process').ChildProcess} */
@@ -85,7 +86,8 @@ export function createRunner(o = {}) {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         env,
-        detached: platform !== 'win32'
+        detached: platform !== 'win32',
+        ...(cwd !== undefined ? { cwd } : {})
       })
     } catch (e) {
       return { done: Promise.resolve({ code: null, failure: 'spawn', detail: messageOf(e) }), stop() {} }
@@ -125,7 +127,7 @@ export function createRunner(o = {}) {
   }
 
   return {
-    async run(args, { timeoutMs, maxBytes = RUN_STDOUT_MAX, signal }) {
+    async run(args, { timeoutMs, maxBytes = RUN_STDOUT_MAX, signal, cwd }) {
       if (signal?.aborted) return { code: null, stdout: '', stderr: '', failure: 'cancelled' }
       let stdout = ''
       let bytes = 0
@@ -156,7 +158,7 @@ export function createRunner(o = {}) {
         err(text) {
           stderr = (stderr + text).slice(-STDERR_KEPT)
         }
-      })
+      }, cwd)
       const onAbort = () => call.stop('cancelled')
       signal?.addEventListener('abort', onAbort, { once: true })
       const r = await call.done
@@ -164,7 +166,7 @@ export function createRunner(o = {}) {
       return { ...r, stdout, stderr }
     },
 
-    stream(args, { timeoutMs, onOutput }) {
+    stream(args, { timeoutMs, onOutput, cwd }) {
       let stderr = ''
       const call = launch(args, timeoutMs, {
         out: (text) => onOutput(text, 'out'),
@@ -172,7 +174,7 @@ export function createRunner(o = {}) {
           stderr = (stderr + text).slice(-STDERR_KEPT)
           onOutput(text, 'err')
         }
-      })
+      }, cwd)
       return { done: call.done.then((r) => ({ ...r, stdout: '', stderr })), stop: () => call.stop('cancelled') }
     }
   }

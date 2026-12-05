@@ -7,6 +7,7 @@ export type FakeAnswer = FakeResult | ((args: string[]) => FakeResult)
 export type FakeStream = {
   args: string[]
   timeoutMs: number
+  cwd?: string
   say(text: string): void
   finish(r: FakeResult): void
   stopped: boolean
@@ -25,7 +26,7 @@ export function fakeRunner(answers: Array<[RegExp, FakeAnswer]>) {
       const a = typeof hit[1] === 'function' ? hit[1](args) : hit[1]
       return { code: 0, stdout: '', stderr: '', ...a }
     },
-    stream(args: string[], o: { timeoutMs: number; onOutput(text: string, from: 'out' | 'err'): void }) {
+    stream(args: string[], o: { timeoutMs: number; cwd?: string; onOutput(text: string, from: 'out' | 'err'): void }) {
       let settle: (r: FakeResult) => void = () => {}
       const done = new Promise<FakeResult & { stdout: string; stderr: string }>((resolve) => {
         settle = (r) => resolve({ code: 0, stdout: '', stderr: '', ...r })
@@ -34,6 +35,7 @@ export function fakeRunner(answers: Array<[RegExp, FakeAnswer]>) {
       const s: FakeStream = {
         args,
         timeoutMs: o.timeoutMs,
+        ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
         say: (text) => o.onOutput(text, 'out'),
         finish(r) {
           if (ended) return

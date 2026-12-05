@@ -25,7 +25,7 @@ const NAME_MAX = 200
  * @typedef {{ kind: 'container', id: string, name: string } | { kind: 'file', file: string } | { kind: 'project', name: string, configFiles: string[] }} Target
  */
 /**
- * @typedef {{ id: string, action: Action, target: Target, context: Ctx, remote: boolean, args: string[], command: string, expiresAt: number }} Plan
+ * @typedef {{ id: string, action: Action, target: Target, context: Ctx, remote: boolean, args: string[], command: string, expiresAt: number, cwd?: string }} Plan
  */
 
 /** @param {unknown} x @returns {x is Record<string, unknown>} */
@@ -42,19 +42,29 @@ export function commandLine(args) {
 }
 
 /**
- * @param {{ runner: Pick<import('./process.mjs').Runner, 'run'>, env: NodeJS.ProcessEnv, fs: FsLike, platform: string, now(): number, newId(): string }} deps
+ * @param {{ runner: Pick<import('./process.mjs').Runner, 'run'>, env: NodeJS.ProcessEnv, fs: FsLike, platform: string, now(): number, newId(): string, emptyDir(): Promise<string> }} deps
  */
 export function createPlanner(deps) {
   const P = deps.platform === 'win32' ? path.win32 : path.posix
   /** @type {Map<string, Plan>} */
   const plans = new Map()
 
+  /** @param {string} f */
+  const present = async (f) => {
+    try {
+      return (await deps.fs.stat(f)).isFile()
+    } catch {
+      return false
+    }
+  }
+
   /**
-   * The target checked against the action, with the arguments after `--context <name>`; or why not.
+   * The target checked against the action, with the arguments after `--context <name>` and the folder to run in when it
+   * is not the plugin's own; or why not.
    * @param {Action} action
    * @param {unknown} target
    * @param {unknown} root
-   * @returns {Promise<{ ok: true, target: Target, rest: string[] } | { ok: false, problem: 'bad-input' | 'elsewhere', detail: string }>}
+   * @returns {Promise<{ ok: true, target: Target, rest: string[], cwd?: string } | { ok: false, problem: 'bad-input' | 'elsewhere', detail: string }>}
    */
   async function check(action, target, root) {
     if (!isObject(target)) return badInput('a target is an object')
@@ -78,17 +88,17 @@ export function createPlanner(deps) {
       if (typeof target.name !== 'string' || !PROJECT_NAME.test(target.name)) return badInput('a Compose project name is lowercase letters, digits, - and _')
       const files = target.configFiles
       if (!Array.isArray(files) || !files.every((f) => typeof f === 'string')) return badInput('a Compose project names its files as a list')
-      if (action === 'down') return { ok: true, target: { kind: 'project', name: target.name, configFiles: files }, rest: ['compose', '-p', target.name, 'down'] }
-      if (files.length === 0 || !files.every((f) => P.isAbsolute(f))) return badInput('a Compose project is started from its files, each a full path')
-      for (const f of files) {
-        let present = false
-        try {
-          present = (await deps.fs.stat(f)).isFile()
-        } catch {
-          present = false
-        }
-        if (!present) return { ok: false, problem: 'elsewhere', detail: `its Compose files are not on this computer (${f})` }
+      if (action === 'down') {
+        const t = /** @type {Target} */ ({ kind: 'project', name: target.name, configFiles: files })
+        // With its files when every one is here; otherwise by its name alone, run in an empty folder: with no -f,
+        // Compose takes a file in the folder it runs in, or one above it, as the project's model (final review M7)
+        let all = files.length > 0
+        for (const f of files) if (!P.isAbsolute(f) || !(await present(f))) all = false
+        if (all) return { ok: true, target: t, rest: ['compose', '-p', target.name, ...files.flatMap((f) => ['-f', f]), 'down'] }
+        return { ok: true, target: t, rest: ['compose', '-p', target.name, 'down'], cwd: await deps.emptyDir() }
       }
+      if (files.length === 0 || !files.every((f) => P.isAbsolute(f))) return badInput('a Compose project is started from its files, each a full path')
+      for (const f of files) if (!(await present(f))) return { ok: false, problem: 'elsewhere', detail: `its Compose files are not on this computer (${f})` }
       return {
         ok: true,
         target: { kind: 'project', name: target.name, configFiles: files },
@@ -131,7 +141,8 @@ export function createPlanner(deps) {
         remote: !ctx.context.local,
         args,
         command: commandLine(args),
-        expiresAt: deps.now() + PLAN_LIFETIME_MS
+        expiresAt: deps.now() + PLAN_LIFETIME_MS,
+        ...(checked.cwd !== undefined ? { cwd: checked.cwd } : {})
       }
       const t = deps.now()
       for (const [id, p] of plans) if (p.expiresAt < t) plans.delete(id)

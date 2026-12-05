@@ -33,6 +33,25 @@ describe('masking', () => {
       expect(text, kept).toContain(kept)
   })
 
+  // Final review I1: shell form puts the whole command in one argument (a Dockerfile `CMD redis-server --requirepass x`,
+  // a Compose health check's CMD-SHELL), and a log driver's options can hold a token
+  it('masks a secret inside a shell-form command, a CMD-SHELL health check and log driver options', () => {
+    const v = [
+      {
+        Path: '/bin/sh',
+        Args: ['-c', 'redis-server --requirepass hunter2'],
+        Config: { Cmd: ['/bin/sh', '-c', 'redis-server --requirepass hunter2'], Healthcheck: { Test: ['CMD-SHELL', 'mysqladmin ping --password=hunter3'] } },
+        HostConfig: { LogConfig: { Type: 'splunk', Config: { 'splunk-token': 'tok-1', 'splunk-url': 'https://splunk.example' } } }
+      }
+    ]
+    const text = JSON.stringify(maskInspect(v))
+    for (const leak of ['hunter2', 'hunter3', 'tok-1']) expect(text, leak).not.toContain(leak)
+    expect(text).toContain(`"redis-server --requirepass ${MASK}"`)
+    expect(text).toContain(`"mysqladmin ping --password=${MASK}"`)
+    expect(text).toContain('"splunk-url":"https://splunk.example"')
+    expect(maskArgs(['-c', 'echo --token abc && run'])).toEqual(['-c', `echo --token ${MASK} && run`])
+  })
+
   it('masks a listed command', () => {
     const s = maskCommandLine('"redis-server --requirepass x2 --api-token=x3 --appendonly yes"')
     expect(s).not.toContain('x2')

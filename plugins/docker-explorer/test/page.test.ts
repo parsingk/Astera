@@ -75,6 +75,49 @@ describe('Docker Explorer’s page', () => {
     expect(read('panel.js')).toMatch(/m\.failure === 'cancelled' && effect === 'up' \? t\('upCancelled'\)/)
   })
 
+  // Final review M1: Logs, Inspect, Logs inside one round trip left the first follow running and writing into the log
+  it('cancels a logs start that a newer one replaced while it waited', () => {
+    expect(read('panel.js')).toMatch(/const generation = \+\+logGeneration/)
+    expect(read('panel.js')).toMatch(/generation !== logGeneration[\s\S]{0,120}cancelRun\(a\.runId\)/)
+  })
+
+  // Final review M3: the note named only the first drop, and text after a gap was glued onto the line before it
+  it('counts every drop, and breaks the line at one', () => {
+    expect(read('panel.js')).toMatch(/droppedTotal \+= dropped/)
+    expect(read('panel.js')).toMatch(/if \(logs\.partial !== ''\) logs = view\.appendLog\(logs, '\\n'\)/)
+  })
+
+  // Final review M6: after the plugin restarted, a view kept "Running", a live Cancel and a checked Follow for runs that
+  // were gone
+  it('ends the runs a renewal no longer names', () => {
+    expect(read('panel.js')).toMatch(/const sent = \[\.\.\.runs\.keys\(\)\]\.slice\(0, 50\)[\s\S]*for \(const runId of sent\) if \(!alive\.includes\(runId\)\)/)
+  })
+
+  // Final review M4: the panel sends each later page's request with the snapshot its first page came with
+  it('pages a list by the snapshot its first page came with', () => {
+    expect(read('panel.js')).toMatch(/\.\.\.\(snapshot !== null \? \{ snapshot \} : \{\}\)/)
+    expect(read('panel.js')).toMatch(/if \(offset !== 0 && a\.offset === 0\)/)
+  })
+
+  // Final review M8: a held or doubled Enter could land on Run of a Down as soon as the plan arrived
+  it('puts the approval’s focus on Cancel', () => {
+    expect(read('panel.js')).toMatch(/\$\('ask-cancel'\)\.focus\(\)/)
+    expect(read('panel.js')).not.toMatch(/\$\('ask-run'\)\.focus\(\)/)
+  })
+
+  // Final review I3, and the recheck: closing the sidebar view sent no cancel, so a follow lived on until its lease ran
+  // out. A shown view's runs are leased 30 s; a hidden one (its timers then wake once a minute) says so at once
+  it('renews its runs saying whether it is hidden, and at once when that changes', () => {
+    expect(read('panel.js')).toMatch(/type: 'renew', view: viewId, runIds: sent, hidden: document\.visibilityState === 'hidden'/)
+    expect(read('panel.js')).toMatch(/addEventListener\('visibilitychange', \(\) => \{(?:\s*\/\/[^\n]*)?\s*renew\(\)/)
+  })
+
+  // Final review I3: an approved action runs to its end when its view goes; only a log follow is stopped with it
+  it('cancels only its log runs when the page goes, and says an action runs on', () => {
+    expect(read('panel.js')).toMatch(/addEventListener\('pagehide', \(\) => \{\s*for \(const \[runId, run\] of \[\.\.\.runs\]\) if \(run\.kind === 'logs'\) cancelRun\(runId\)/)
+    expect(read('index.html')).toMatch(/id="ask-note"[^>]*data-text="approveNote"/)
+  })
+
   // The real run showed stats asked for every 5 s while the Compose tab was shown
   it('asks for stats only while the containers tab shows them', () => {
     expect(read('panel.js')).toMatch(/if \(tab !== 'containers' \|\| detailTab !== 'stats'/)

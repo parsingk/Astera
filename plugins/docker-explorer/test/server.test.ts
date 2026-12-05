@@ -36,6 +36,7 @@ function rig(extra: Array<[RegExp, object | ((args: string[]) => object)]> = [])
     fs,
     env: {},
     newId: () => `id-${++n}`,
+    emptyDir: async () => 'EMPTY-FOLDER',
     setInterval: (() => 1) as unknown as typeof setInterval,
     clearInterval: (() => {}) as unknown as typeof clearInterval
   })
@@ -90,18 +91,39 @@ describe('the message server', () => {
     const ids = new Set<string>()
     let offset: number | null = 0
     let pages = 0
+    let snapshot: string | undefined
     while (offset !== null) {
-      const page: Record<string, any> = await ask({ v: 1, type: 'list', what: 'containers', offset })
+      const page: Record<string, any> = await ask({ v: 1, type: 'list', what: 'containers', offset, snapshot })
       expect(page.ok).toBe(true)
       expect(page.total).toBe(1000)
+      expect(page.offset).toBe(offset)
       expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(60_000)
       for (const c of page.items) ids.add(c.id)
+      snapshot = page.snapshot
       offset = page.next
       pages++
     }
     expect(ids.size).toBe(1000)
     expect(pages).toBeGreaterThan(1)
     expect(await ask({ v: 1, type: 'list', what: 'volumes' })).toMatchObject({ ok: false, problem: 'bad-message' })
+  })
+
+  // Final review M4: two views of the panel read the list in turn; one view's later page must come from the list its own
+  // first page was cut from
+  it('cuts a later page from its own first page’s list, and starts over when that list is gone', async () => {
+    let version = 0
+    const listOf = (n: number) => Array.from({ length: 600 }, (_, i) => ({ ...PS[0], ID: (n * 10_000 + i).toString(16).padStart(64, '0'), Names: `v${n}-${i}` }))
+    const { ask } = rig([[/^ps /, () => ({ stdout: lines(listOf(++version)) })]])
+    const a0 = await ask({ v: 1, type: 'list', what: 'containers', offset: 0 })
+    const b0 = await ask({ v: 1, type: 'list', what: 'containers', offset: 0 })
+    expect(typeof a0.snapshot).toBe('string')
+    expect(b0.snapshot).not.toBe(a0.snapshot)
+    const a1 = await ask({ v: 1, type: 'list', what: 'containers', offset: a0.next, snapshot: a0.snapshot })
+    expect(a1).toMatchObject({ ok: true, offset: a0.next, snapshot: a0.snapshot })
+    expect(a1.items[0].name).toBe(`v1-${a0.items.length}`)
+    const gone = await ask({ v: 1, type: 'list', what: 'containers', offset: a0.next, snapshot: 'not-a-snapshot' })
+    expect(gone).toMatchObject({ ok: true, offset: 0 })
+    expect(gone.items[0].name).toBe('v3-0')
   })
 
   it('marks the Compose projects in the open project', async () => {
@@ -124,9 +146,17 @@ describe('the message server', () => {
     expect(run.streams[1].args).toEqual(['--context', 'desktop-linux', 'stop', ID])
     expect(run.streams[1].timeoutMs).toBe(120_000)
     expect(await ask({ v: 1, type: 'act', view: VIEW, planId: plan.plan.id })).toMatchObject({ ok: false, problem: 'no-plan' })
-    expect(await ask({ v: 1, type: 'renew', view: VIEW, runIds: [logs.runId, act.runId] })).toEqual({ v: 1, ok: true, alive: [logs.runId, act.runId] })
+    expect(await ask({ v: 1, type: 'renew', view: VIEW, runIds: [logs.runId, act.runId], hidden: true })).toEqual({ v: 1, ok: true, alive: [logs.runId, act.runId] })
     expect(await ask({ v: 1, type: 'cancel', runId: logs.runId })).toEqual({ v: 1, ok: true, cancelled: true })
     expect(run.streams[0].stopped).toBe(true)
+  })
+
+  it('runs an approved down of a project whose files are gone in an empty folder', async () => {
+    const { ask, run } = rig()
+    const plan = await ask({ v: 1, type: 'plan', action: 'down', target: { kind: 'project', name: 'shop', configFiles: [] }, root: null })
+    const act = await ask({ v: 1, type: 'act', view: VIEW, planId: plan.plan.id })
+    expect(act.ok).toBe(true)
+    expect(run.streams[0]).toMatchObject({ args: ['--context', 'desktop-linux', 'compose', '-p', 'shop', 'down'], cwd: 'EMPTY-FOLDER' })
   })
 
   it('refuses a view id or a container id that is not one, before running anything', async () => {

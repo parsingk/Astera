@@ -3,10 +3,14 @@
 // run: started by one message, reported by posts. Astera takes at most 64 KiB a post and 20 posts a second from a plugin;
 // runs keep to 10 a second in all and to POST_TEXT_MAX of text as JSON a post, and hold at most RUN_BUFFER_MAX of
 // waiting text a run (the oldest goes, and the next post says how much). Host code is not told when a panel closes, and
-// two views of one panel share its id, so each run belongs to the panel view that started it, which renews it; a run
-// not renewed for LEASE_MS is stopped.
+// two views of one panel share its id, so each run belongs to the panel view that started it, which renews it; a log
+// run not renewed for LEASE_MS is stopped, or LEASE_HIDDEN_MS when its view said with its last renewal that it is
+// hidden: Chromium wakes the timers of a page hidden for 5 minutes once a minute, so a hidden view's renewals can come a
+// minute apart while it is still open. An approved action is never stopped for its view (final review I3): a half-done
+// Compose up is worse than a finished one, and it has its own time limit and Cancel.
 
 export const LEASE_MS = 30_000
+export const LEASE_HIDDEN_MS = 150_000
 export const FLUSH_MS = 250
 export const POSTS_PER_SECOND = 10
 /** Text a post carries, measured as JSON writes it (a control character takes 6 bytes there). */
@@ -28,6 +32,7 @@ const PIECE_UNITS = 8192
  * @property {number} dropped bytes dropped since the last post that went
  * @property {boolean} inflight a post of this run's is on its way
  * @property {number} renewedAt
+ * @property {number} leaseMs LEASE_MS, or LEASE_HIDDEN_MS after a renewal from a hidden view
  * @property {'lease' | 'cancel' | null} stoppedFor
  * @property {{ code: number | null, failure?: string, detail?: string } | null} ended
  */
@@ -50,14 +55,13 @@ function piecesOf(text) {
 }
 
 /**
- * @param {{ post(message: object): Promise<void>, now(): number, setInterval: typeof setInterval, clearInterval: typeof clearInterval }} deps
+ * @param {{ post(message: object): Promise<void>, now(): number, newId(): string, setInterval: typeof setInterval, clearInterval: typeof clearInterval }} deps
  */
 export function createRuns(deps) {
   /** @type {Map<string, Run>} */
   const runs = new Map()
   /** @type {number[]} when the posts of the last second were sent */
   let sent = []
-  let counter = 0
   /** @type {ReturnType<typeof setInterval> | null} */
   let timer = null
   let turn = 0
@@ -138,7 +142,7 @@ export function createRuns(deps) {
     const t = deps.now()
     const list = [...runs.values()]
     for (const run of list)
-      if (run.ended === null && run.stoppedFor === null && t - run.renewedAt > LEASE_MS) {
+      if (run.kind === 'logs' && run.ended === null && run.stoppedFor === null && t - run.renewedAt > run.leaseMs) {
         run.stoppedFor = 'lease'
         run.handle?.stop()
       }
@@ -160,9 +164,10 @@ export function createRuns(deps) {
      * @returns {string}
      */
     start(o) {
-      const id = `r${++counter}`
+      // A new id each time: one that repeats after a plugin restart would let an old view's Cancel stop another run
+      const id = deps.newId()
       /** @type {Run} */
-      const run = { id, view: o.view, kind: o.kind, handle: null, pieces: [], bytes: 0, dropped: 0, inflight: false, renewedAt: deps.now(), stoppedFor: null, ended: null }
+      const run = { id, view: o.view, kind: o.kind, handle: null, pieces: [], bytes: 0, dropped: 0, inflight: false, renewedAt: deps.now(), leaseMs: LEASE_MS, stoppedFor: null, ended: null }
       runs.set(id, run)
       if (timer === null) timer = deps.setInterval(flush, FLUSH_MS)
       /** @param {string} text */
@@ -198,12 +203,13 @@ export function createRuns(deps) {
     },
 
     /**
-     * Renews the runs `view` started; answers the ones of them still running.
+     * Renews the runs `view` started, for LEASE_HIDDEN_MS when it says it is hidden; answers the ones still running.
      * @param {string} view
      * @param {string[]} runIds
+     * @param {boolean} hidden
      * @returns {string[]}
      */
-    renew(view, runIds) {
+    renew(view, runIds, hidden) {
       const t = deps.now()
       /** @type {string[]} */
       const alive = []
@@ -211,6 +217,7 @@ export function createRuns(deps) {
         const run = runs.get(id)
         if (run === undefined || run.view !== view || run.ended !== null || run.stoppedFor !== null) continue
         run.renewedAt = t
+        run.leaseMs = hidden ? LEASE_HIDDEN_MS : LEASE_MS
         alive.push(id)
       }
       return alive

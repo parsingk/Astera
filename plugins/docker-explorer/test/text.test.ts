@@ -24,6 +24,13 @@ describe('the panel’s text', () => {
     for (const s of ['running', 'exited', 'paused', 'all']) expect(Object.keys(text.STRINGS.en), s).toContain(`state.${s}`)
     expect(text.STRINGS.en.cancelRun).toBe('Cancel')
     expect(text.STRINGS.en.upCancelled).toMatch(/started so far/)
+    // Final review I2: on Windows the group to join is docker-users
+    for (const lang of text.LANGS) expect(text.STRINGS[lang]['problem.permission'], lang).toContain('docker-users')
+    // Final review M9: Up can recreate a container, and a stop timeout is the container's own
+    expect(text.STRINGS.en['effect.up']).toMatch(/recreates/)
+    expect(text.STRINGS.en['effect.stop']).toMatch(/stop timeout/)
+    // Final review I3: an approved action runs on when the panel closes
+    expect(text.STRINGS.en.approveNote).toMatch(/even if you close this panel/)
     // What the approval says of each action that removes or downloads anything
     expect(text.STRINGS.en['effect.down']).toMatch(/Volumes are kept/)
     expect(text.STRINGS.en['effect.up']).toMatch(/download missing images and build/)

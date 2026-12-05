@@ -3,7 +3,7 @@
 // started it stops renewing it, since Host code is not told when a panel closes.
 import { describe, it, expect } from 'vitest'
 
-const { createRuns, LEASE_MS, FLUSH_MS, POSTS_PER_SECOND, RUN_BUFFER_MAX } = await import('../lib/runs.mjs')
+const { createRuns, LEASE_MS, LEASE_HIDDEN_MS, FLUSH_MS, POSTS_PER_SECOND, RUN_BUFFER_MAX } = await import('../lib/runs.mjs')
 
 type Msg = { v: 1; type: string; runId: string; text?: string; dropped?: number; code?: number | null; failure?: string; detail?: string }
 
@@ -11,12 +11,14 @@ function rig(o: { post?: (m: Msg) => Promise<void> } = {}) {
   let clock = 0
   const ticks: Array<() => void> = []
   const posted: Array<{ at: number; m: Msg }> = []
+  let ids = 0
   const runs = createRuns({
     post: async (m: Msg) => {
       if (o.post) await o.post(m)
       posted.push({ at: clock, m })
     },
     now: () => clock,
+    newId: () => `run-${++ids}`,
     setInterval: ((fn: () => void) => {
       ticks.push(fn)
       return ticks.length
@@ -97,7 +99,7 @@ describe('runs', () => {
     expect(posted.filter((p) => p.m.type === 'run.output').map((p) => p.m.text).join('')).toBe('\u0001"\\\n'.repeat(60_000))
   })
 
-  it('stops a run whose view stopped renewing', async () => {
+  it('stops a log run whose view stopped renewing 30 s after its last renewal', async () => {
     const { runs, posted, advance, stream } = rig()
     const lapsed = stream()
     const kept = stream()
@@ -105,8 +107,8 @@ describe('runs', () => {
     const b = runs.start({ view: 'viewBBBB2', kind: 'logs', begin: kept.begin })
     for (let t = 10_000; t <= 120_000; t += 10_000) {
       await advance(10_000)
-      if (t <= 20_000) expect(runs.renew('viewAAAA1', [a])).toEqual([a])
-      expect(runs.renew('viewBBBB2', [b])).toEqual([b])
+      if (t <= 20_000) expect(runs.renew('viewAAAA1', [a], false)).toEqual([a])
+      expect(runs.renew('viewBBBB2', [b], false)).toEqual([b])
       if (t === 40_000) expect(lapsed.stopped).toBe(false)
     }
     expect(LEASE_MS).toBe(30_000)
@@ -114,7 +116,42 @@ describe('runs', () => {
     expect(posted.find((p) => p.m.type === 'run.end' && p.m.runId === a)?.m).toMatchObject({ failure: 'cancelled', detail: 'lease' })
     expect(kept.stopped).toBe(false)
     // Another view cannot renew a run it did not start
-    expect(runs.renew('viewAAAA1', [b])).toEqual([])
+    expect(runs.renew('viewAAAA1', [b], false)).toEqual([])
+  })
+
+  // Final review I3: Chromium wakes the timers of a page hidden for 5 minutes once a minute, so a hidden view's renewals
+  // can be a minute apart while it is still open: a view that said it is hidden keeps its log runs for 2.5 minutes, and
+  // one that is shown again is back to 30 s
+  it('keeps a hidden view’s log runs with renewals a minute apart', async () => {
+    const { runs, advance, stream } = rig()
+    const s = stream()
+    const id = runs.start({ view: 'viewAAAA1', kind: 'logs', begin: s.begin })
+    expect(runs.renew('viewAAAA1', [id], true)).toEqual([id])
+    for (let t = 60_000; t <= 600_000; t += 60_000) {
+      await advance(60_000)
+      expect(runs.renew('viewAAAA1', [id], true), String(t)).toEqual([id])
+    }
+    expect(LEASE_HIDDEN_MS).toBe(150_000)
+    expect(s.stopped).toBe(false)
+    runs.renew('viewAAAA1', [id], false)
+    await advance(40_000)
+    expect(s.stopped).toBe(true)
+  })
+
+  // Final review I3: an approved action is not stopped because its view went (the sidebar switched, the window hidden):
+  // a half-done Compose up is worse than a finished one, and the action has its own time limit and Cancel
+  it('lets an approved action outlive its view', async () => {
+    const { runs, advance, stream } = rig()
+    const s = stream()
+    runs.start({ view: 'viewAAAA1', kind: 'action', begin: s.begin })
+    await advance(10 * 60_000)
+    expect(s.stopped).toBe(false)
+  })
+
+  // Final review M6: ids that repeat after a plugin restart would let an old view's Cancel stop another run
+  it('names each run by a new id', () => {
+    const { runs, stream } = rig()
+    expect([runs.start({ view: 'viewAAAA1', kind: 'logs', begin: stream().begin }), runs.start({ view: 'viewAAAA1', kind: 'logs', begin: stream().begin })]).toEqual(['run-1', 'run-2'])
   })
 
   it('stops every run when the plugin stops', () => {

@@ -5,6 +5,8 @@
 ;(() => {
   const STATES = ['running', 'exited', 'paused', 'all']
   const LOG_LINES_KEPT = 5000
+  /** A line that never ends (a progress bar redrawn with \r) is cut into lines of this length. */
+  const PARTIAL_MAX = 16384
 
   /** Which filter a container's state falls under: restarting counts as running; created, exited and dead as stopped. */
   const stateGroup = (state) => (state === 'running' || state === 'restarting' ? 'running' : state === 'paused' ? 'paused' : 'exited')
@@ -33,11 +35,16 @@
     return groups
   }
 
-  /** The log with `text` added: whole lines kept (the last LOG_LINES_KEPT), a line not yet ended kept as `partial`. */
+  /** The log with `text` added: whole lines kept (the last LOG_LINES_KEPT), a line not yet ended kept as `partial`, cut
+   *  into lines of PARTIAL_MAX when it grows past it. */
   function appendLog(state, text) {
     const parts = (state.partial + text).split('\n')
-    const partial = parts.pop()
+    let partial = parts.pop()
     const lines = state.lines.concat(parts.map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l)))
+    while (partial.length > PARTIAL_MAX) {
+      lines.push(partial.slice(0, PARTIAL_MAX))
+      partial = partial.slice(PARTIAL_MAX)
+    }
     return { lines: lines.length > LOG_LINES_KEPT ? lines.slice(lines.length - LOG_LINES_KEPT) : lines, partial }
   }
 
@@ -69,5 +76,5 @@
     return t('problem.failed', { detail: end.detail ?? end.failure })
   }
 
-  ;(globalThis.dockerExplorer ??= {}).view = { STATES, LOG_LINES_KEPT, filterContainers, groupByProject, appendLog, newViewId, effectSentence, problemSentence, runEndSentence }
+  ;(globalThis.dockerExplorer ??= {}).view = { STATES, LOG_LINES_KEPT, PARTIAL_MAX, filterContainers, groupByProject, appendLog, newViewId, effectSentence, problemSentence, runEndSentence }
 })()

@@ -21,7 +21,8 @@ logs and stats, and start, stop or restart a container, or run Compose up and do
 - **Actions**: Start, Stop and Restart a container; Up and Down a Compose file or project. Each one is approved first:
   the panel shows the exact command (`docker --context desktop-linux stop 0b06a13e…`), the context and its endpoint, and
   what it does, and runs nothing until you click Run. Its output streams into the panel, **Cancel** stops it while it
-  runs, and the panel says how it ended.
+  runs, and the panel says how it ended. An approved action runs to its end even if you close the panel: only Cancel,
+  its time limit or turning the plugin off stops it.
 - Opens as a tab (the command "Open Docker Explorer") and in the sidebar.
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 
@@ -29,7 +30,10 @@ logs and stats, and start, stop or restart a container, or run Compose up and do
 
 - It removes no image, no volume and no container on its own: no `rm`, `rmi`, `volume rm` or `prune`. The one action
   that removes containers is Compose Down, which removes the project's containers and networks and keeps its volumes
-  (it is never given `-v`, `--volumes` or `--rmi`), and its approval says so.
+  (it is never given `-v`, `--volumes` or `--rmi`), and its approval says so. Compose Up, as Compose does, recreates a
+  running container whose configuration or image changed (its writable layer goes with it), and its approval says that.
+- A Compose Down of a listed project uses the project's Compose files when every one of them is on this computer;
+  otherwise it goes by the project's name alone, run in an empty folder, so no stray Compose file is taken for it.
 - It pulls and builds nothing on its own. Compose Up does what Compose does by default: it pulls images that are
   missing and builds services that have `build:` and no image yet. Its approval says so.
 - It has no shell into a container and runs no `exec`.
@@ -72,11 +76,12 @@ context's name or endpoint has changed since ("the Docker context changed"): not
 ## What is masked
 
 - Inspect shows every environment variable as `NAME=••••`, keeping its name.
-- Label values, in inspect, whose name looks like a secret (it holds `pass`, `pwd`, `secret`, `token`, `key`, `auth` or
-  `credential`, any case) are `••••`.
+- Label values and log driver options (a `splunk-token`, say), in inspect, whose name looks like a secret (it holds
+  `pass`, `pwd`, `secret`, `token`, `key`, `auth` or `credential`, any case) are `••••`.
 - Command arguments that look like one, in inspect (`Path`, `Args`, `Cmd`, `Entrypoint`, the health check) and in a
   listed container's command: `--api-token=x` becomes `--api-token=••••`, and the argument after a bare `--requirepass`
-  becomes `••••`.
+  becomes `••••`, also inside a shell-form command line (`sh -c "redis-server --requirepass x"`, a health check's
+  `CMD-SHELL`).
 - Names are matched by part, so `monkey` counts as a key: masking too much is the safe side.
 - Logs are shown as Docker gives them, and never kept by the plugin: a container that logs a secret shows it.
 
@@ -88,9 +93,12 @@ context's name or endpoint has changed since ("the Docker context changed"): not
   asked.
 - A long list is sent in pages that fit one message; inspect is cut, and says so, past 50 KB.
 - A container that logs faster than the panel can take keeps the newest lines, and the panel says how much it skipped.
-- Logs and actions run in the plugin's host program and report to the panel that started them. The panel renews them
-  every 10 seconds; one not renewed for 30 seconds (the panel closed, or crashed) is stopped, and turning the plugin off
-  stops all of them at once.
+- Logs and actions run in the plugin's host program and report to the panel that started them. A log follow ends with
+  its panel: the panel renews it every 10 seconds, and one not renewed for 30 seconds (the panel closed, or crashed) is
+  stopped. A panel in a hidden window (Astera minimized) says so, and its follows are kept 2.5 minutes, since Chromium
+  then wakes its timers only once a minute. An approved action is not stopped with its panel: it runs to its end within
+  its time limit, and the lists show its result the next time you look. Turning the plugin off stops every one at once.
+- A listed field (a container's command, its ports) is cut at 2,000 characters.
 
 ## What was verified, and against what
 
@@ -105,14 +113,17 @@ of Astera on a scratch profile, with a container and a two-service Compose proje
   was; Cancel while a 10-second Stop ran ending its command;
 - the project's Compose file, Up (its output streaming, the project marked "this project") and Down (containers and
   network removed);
-- a follow's process stopped about 25 seconds after its panel was made to crash (the 30-second renewal), and at once
-  when the plugin was turned off;
+- a follow's process stopped about 25 seconds after its panel was made to crash, about 22 seconds after its panel was
+  closed (the 30-second renewal), and at once when the plugin was turned off; an approved 10-second Stop ran to its end
+  after its panel was closed;
+- a password inside a shell-form command (`sh -c '… --requirepass …'`) masked in inspect;
 - updating the plugin with its panels open, and removing it with its data.
 
 Checked only against a stand-in for the `docker` command, not a real one: Docker not installed, its daemon not running
-(stopping it would have stopped other projects' containers), permission denied, `DOCKER_HOST` and `DOCKER_CONTEXT`
+(stopping it would have stopped other projects' containers), permission denied (on Linux, and on Windows for a user
+outside `docker-users`), `DOCKER_HOST` and `DOCKER_CONTEXT`
 set, a context on another computer and its second approval, a context changed between approval and run, refused
-input, output that is not JSON, and a flood of log lines.
+input, output that is not JSON, a flood of log lines, and a minimized window's longer renewal.
 
 ## License
 

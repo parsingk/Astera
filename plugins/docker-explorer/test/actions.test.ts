@@ -29,7 +29,8 @@ function rig(o: { contexts?: () => string; present?: string[] } = {}) {
     fs: fsWith(o.present ?? ['C:\\Work\\App\\compose.yaml', 'C:\\Work\\My App\\compose.yaml', 'C:\\Work\\Shop\\compose.yaml']),
     platform: 'win32',
     now: () => clock,
-    newId: () => `plan-${++n}`
+    newId: () => `plan-${++n}`,
+    emptyDir: async () => 'C:\\Temp\\astera-docker-explorer-empty'
   })
   return { run, planner, tick: (ms: number) => void (clock += ms) }
 }
@@ -138,6 +139,20 @@ describe('planning an action', () => {
     expect(await planner.take(undefined)).toMatchObject({ ok: false, problem: 'no-plan' })
   })
 
+  // Final review M7: with no -f, Compose looks for a file in the folder it runs in and the ones above it, and would take
+  // a stray one there as the project's model
+  it('runs a project’s down with its files, or in an empty folder when any of them is gone', async () => {
+    const { planner } = rig({ present: ['C:\\Work\\Shop\\compose.yaml', 'C:\\Work\\Shop\\compose.override.yaml'] })
+    const both = await planner.plan({ action: 'down', target: { kind: 'project', name: 'shop', configFiles: ['C:\\Work\\Shop\\compose.yaml', 'C:\\Work\\Shop\\compose.override.yaml'] }, root: null })
+    expect(both.ok && both.plan.args).toEqual(['--context', 'desktop-linux', 'compose', '-p', 'shop', '-f', 'C:\\Work\\Shop\\compose.yaml', '-f', 'C:\\Work\\Shop\\compose.override.yaml', 'down'])
+    expect(both.ok && both.plan.cwd).toBeUndefined()
+    const partly = await planner.plan({ action: 'down', target: { kind: 'project', name: 'shop', configFiles: ['C:\\Work\\Shop\\compose.yaml', 'D:\\Else\\gone.yaml'] }, root: null })
+    expect(partly.ok && partly.plan.args).toEqual(['--context', 'desktop-linux', 'compose', '-p', 'shop', 'down'])
+    expect(partly.ok && partly.plan.cwd).toBe('C:\\Temp\\astera-docker-explorer-empty')
+    const none = await planner.plan({ action: 'down', target: { kind: 'project', name: 'shop', configFiles: [] }, root: null })
+    expect(none.ok && none.plan.cwd).toBe('C:\\Temp\\astera-docker-explorer-empty')
+  })
+
   it('says a project’s files are elsewhere', async () => {
     const { planner } = rig({ present: [] })
     expect(await planner.plan({ action: 'up', target: { kind: 'project', name: 'shop', configFiles: ['C:\\Work\\Shop\\compose.yaml'] }, root: null })).toMatchObject({ ok: false, problem: 'elsewhere' })
@@ -148,7 +163,7 @@ describe('planning an action', () => {
       [/^version /, { code: 1, stdout: JSON.stringify({ Client: VERSION.Client, Server: null }), stderr: 'error during connect: open //./pipe/dockerDesktopLinuxEngine' }],
       [/^context ls /, { stdout: lines(CONTEXTS) }]
     ])
-    const planner = createPlanner({ runner: run, env: {}, fs: fsWith([]), platform: 'win32', now: () => 0, newId: () => 'p' })
+    const planner = createPlanner({ runner: run, env: {}, fs: fsWith([]), platform: 'win32', now: () => 0, newId: () => 'p', emptyDir: async () => 'C:\\Temp\\e' })
     expect(await planner.plan({ action: 'stop', target: container, root: null })).toMatchObject({ ok: false, problem: 'daemon' })
   })
 })

@@ -1,6 +1,8 @@
 // Running the docker CLI (PE-04): an argument list and no shell, a time limit and an output cap, and everything it
 // started ended when it is stopped. A Node script stands in for docker (fixtures/fake-cli.mjs).
 import { describe, it, expect } from 'vitest'
+import { realpathSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -34,6 +36,15 @@ describe('running the docker CLI', () => {
     expect(r.failure).toBeUndefined()
     expect(r.code).toBe(0)
     expect(JSON.parse(r.stdout)).toEqual(args)
+  })
+
+  it('runs in the folder it is given', async () => {
+    const dir = realpathSync(os.tmpdir())
+    expect((await runner().run(['cwd'], { timeoutMs: 10_000, cwd: dir })).stdout).toBe(dir)
+    let out = ''
+    const s = runner().stream(['cwd'], { timeoutMs: 10_000, cwd: dir, onOutput: (text: string) => void (out += text) })
+    await s.done
+    expect(out).toBe(dir)
   })
 
   it('says when the program is not there', async () => {

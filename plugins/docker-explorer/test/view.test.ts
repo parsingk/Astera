@@ -44,6 +44,16 @@ describe('the panel’s view', () => {
     expect(state.partial).toBe('half of the next')
   })
 
+  // Final review M2: a follow that never sends a line end (a progress bar redrawn with \r) must not grow without end
+  it('keeps a line that never ends within 16 KiB', () => {
+    let state = { lines: [] as string[], partial: '' }
+    for (let i = 0; i < 100; i++) state = view.appendLog(state, `\r${'#'.repeat(1000)}`)
+    expect(state.partial.length).toBeLessThanOrEqual(view.PARTIAL_MAX)
+    expect(view.PARTIAL_MAX).toBe(16_384)
+    expect(state.lines.length).toBeGreaterThan(0)
+    expect(state.lines.join('').length + state.partial.length).toBe(100 * 1001)
+  })
+
   it('makes a view id the server takes', () => {
     const id = view.newViewId((n: number) => Uint8Array.from({ length: n }, (_, i) => i * 17))
     expect(id).toMatch(/^[a-f0-9]{32}$/)
