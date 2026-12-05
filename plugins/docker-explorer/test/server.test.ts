@@ -8,8 +8,11 @@ const deps = () => ({ version: '0.1.0', hostname: 'pc', platform: 'win32', post:
 
 describe('the message server', () => {
   it('answers hello with the version and the computer', async () => {
-    const s = createServer(deps())
+    const posted: unknown[] = []
+    const s = createServer({ ...deps(), post: async (m: unknown) => void posted.push(m) })
     expect(await s.handle({ v: 1, type: 'hello' }, { panel: 'explorer' })).toEqual({ v: 1, ok: true, version: '0.1.0', hostname: 'pc', platform: 'win32' })
+    // The round trip's other half, for Task 2's check on the scratch Host (removed in Task 6)
+    expect(posted).toEqual([{ v: 1, type: 'hello.posted' }])
   })
 
   it('refuses what is not a message, and never throws', async () => {

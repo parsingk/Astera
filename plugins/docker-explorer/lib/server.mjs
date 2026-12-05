@@ -27,7 +27,11 @@ const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)
 export function createServer(deps) {
   /** @type {Record<string, (m: Record<string, unknown>, from: { panel: string }) => Promise<object> | object>} */
   const handlers = {
-    hello: () => ({ v: 1, ok: true, version: deps.version, hostname: deps.hostname, platform: deps.platform })
+    hello: () => {
+      // The round trip's other half (PE-G Task 2, removed in Task 6): one post back through ctx.panels.post
+      void deps.post({ v: 1, type: 'hello.posted' }).catch(() => {})
+      return { v: 1, ok: true, version: deps.version, hostname: deps.hostname, platform: deps.platform }
+    }
   }
 
   return {
