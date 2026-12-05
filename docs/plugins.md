@@ -597,7 +597,8 @@ when there is one, who made the change (`app` or `cli`), the version and a detai
   that was not the one Astera prepared;
 - what its panels were allowed and did through the broker: `access-granted` and `access-removed` for an origin or a
   panel secret, `network` for each request answered (its method, origin, status, size and time, never its path, query
-  or body), `network-refused` for one refused, and `file-saved` for a file a panel saved;
+  or body), `network-refused` for one refused, `file-saved` for a file a panel saved, and `clipboard-written` for
+  text a panel put on the clipboard (its size in characters, never the text);
 - its installs: `activated` when a new copy passed its health check, `activation-failed` when it did not, with the
   reason, `rolled-back` when a failed update was replaced by the previous version, and `cancelled` when a person
   cancelled an install or a catalog download before it was placed.
@@ -948,8 +949,14 @@ nothing after the app quits:
   plugin has `workspace.read` and a project was open when the panel opened, and `lang` the app's language (`en`, `ko`,
   `ja` or `es` today; fall back to English for any other, or when it is missing). The bridge's other methods are the
   panel broker's, below; it answers at most 20 times a second.
-- Every Astera theme is dark, and the page does not follow it on its own: a page that follows the system's light mode
-  stands white beside the app. Declaring `color-scheme: dark`, as the sample does, keeps it dark.
+- Astera hands the page the theme the person picked: before its first paint it sets CSS variables such as
+  `--astera-bg`, `--astera-text` and `--astera-accent` on the page's `:root` (the whole list is
+  [`PANEL_THEME_VARIABLES`](plugin-api.md#panel_theme_variables)), and sets them again when the person picks another
+  theme, then sends `window` an `astera:themechange` event for a page that draws with script. The theme's own faces
+  (Geist, IBM Plex and the rest) load in the page as in the app. Draw only from the variables, each with a fallback
+  (`var(--astera-bg, #0a0a0a)`), and the page looks like the app in every theme, plugin themes too. Every Astera theme
+  is dark: declare `color-scheme: dark`, as the sample does, so scrollbars and controls the page leaves to the browser
+  stay dark.
 
 Turning the plugin off, removing it or installing it again closes its open panels, from the app at once and from the CLI
 within a few seconds; each tab then asks again by itself, so a plugin installed again shows its new page and one turned
@@ -959,7 +966,7 @@ it. [Hello panel](../examples/plugins/hello-panel) is a plugin with one panel to
 
 #### The panel broker
 
-A panel reaches the network, files, secrets, a lasting store and its plugin's own Host code only through
+A panel reaches the network, files, secrets, a lasting store, its plugin's own Host code and the clipboard only through
 `window.astera`, which Astera answers. Astera decides which plugin a call is from by the panel that sent it, never by
 what the call says, and checks each call: the permission the person granted, and, for a method marked below, a key press
 or click in that panel within the last 5 seconds. A refused call rejects with an error whose message starts with a
@@ -967,8 +974,8 @@ code, such as `NO_GESTURE: ...` or `NOT_GRANTED: ...`, and is recorded in the au
 
 The plugin SDK types `window.astera` for a panel's page from `@astera-app/plugin-sdk/panel`: add
 `/// <reference types="@astera-app/plugin-sdk/panel" />` to the page's code (with `moduleResolution` `NodeNext` or
-`bundler`), and every method below has its arguments and answer typed. The same entry gives `PANEL_METHODS` and
-`PANEL_ERROR_CODES`, every code a call can be refused with, each explained in
+`bundler`), and every method below has its arguments and answer typed. The same entry gives `PANEL_METHODS`,
+`PANEL_THEME_VARIABLES` and `PANEL_ERROR_CODES`, every code a call can be refused with, each explained in
 [the API reference](plugin-api.md#panel_error_codes). `secrets.list()`, `secrets.request()` and
 `secrets.delete()` each answer `{ secrets }`.
 
@@ -998,7 +1005,11 @@ those, and new files the person names). The manifest may add:
 | `storage.get(key)`, `storage.set(key, value)`, `storage.delete(key)`, `storage.keys()` | nothing | no |
 | `host.send(message)` answers the plugin's reply | Host code | no |
 | `host.onMessage(listener)` | Host code | no |
+| `clipboard.writeText(text)` answers null | nothing | yes |
 
+- **Clipboard.** `clipboard.writeText` puts text of at most 10 MiB on the clipboard, only right after the person's click
+  or key press in the panel. Nothing reads the clipboard: a panel takes pasted text through the page's own `paste`
+  event. The audit records the size of each write, never its text.
 - **Network.** The first request to an origin the plugin may not reach yet asks the person: allow reading (GET and
   HEAD), allow sending too, or refuse. Nothing about that origin is looked up before the person allows it. An allowed
   answer is kept for the plugin; a click on Refuse holds until Astera starts again, and a prompt closed without an

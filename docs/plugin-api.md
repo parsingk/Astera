@@ -21,6 +21,7 @@ The package has two entry points:
 | 0.1 | 1.4.12 or later | 1 |
 | 0.2 | 1.4.14 or later | 1 |
 | 0.3 | newer than 1.5.6 (the release with the panel broker) | 1 and 2 |
+| 0.4 | 1.5.7 or later (the theme variables and the clipboard) | 1 and 2 |
 
 A plugin can name the oldest Astera it runs on with `astera.minAsteraVersion`, and with Plugin API 2 a range with
 `engines.astera`. [The migration guide](plugin-migration.md) says what changed at each step.
@@ -338,8 +339,8 @@ the permission the person granted and, for some methods, a key press or click in
 /// <reference types="@astera-app/plugin-sdk/panel" />
 ```
 
-At run time this entry holds only `PANEL_METHODS` and `PANEL_ERROR_CODES`; the bridge itself is Astera's. It answers at
-most 20 calls a second.
+At run time this entry holds only `PANEL_METHODS`, `PANEL_THEME_VARIABLES` and `PANEL_ERROR_CODES`; the bridge itself
+is Astera's. It answers at most 20 calls a second.
 
 ### `AsteraPanelBridge`
 
@@ -366,9 +367,11 @@ in the panel within the last 5 seconds.
 | `window.astera.storage.keys()` | nothing | no | the keys |
 | `window.astera.host.send(message)` | Host code | no | the plugin's `onPanelMessage` answer; JSON, at most 64 KiB |
 | `window.astera.host.onMessage(listener)` | Host code | no | a function that stops listening; the listener gets each `ctx.panels.post` message |
+| `window.astera.clipboard.writeText(text)` | nothing | yes | `null`; the text is on the clipboard. Nothing reads the clipboard |
 
-A call's arguments travel as JSON, at most 64 KiB, or 10 MiB for `window.astera.net.request` and
-`window.astera.files.save`; a larger call is refused with `PAYLOAD_TOO_LARGE` before Astera reads it.
+A call's arguments travel as JSON, at most 64 KiB, or 10 MiB for `window.astera.net.request`,
+`window.astera.files.save` and `window.astera.clipboard.writeText`; a larger call is refused with `PAYLOAD_TOO_LARGE`
+before Astera reads it.
 `context()` names the project only when the plugin has `workspace.read`. A network request waits 30 seconds, or its
 `timeoutMs` up to 120,000; at most 6 run at once for a plugin; Astera follows at most 5 redirects, each to an origin the
 plugin holds. A plugin has one prompt or picker open at a time.
@@ -388,7 +391,7 @@ button.addEventListener('click', async () => {
 ### `PANEL_METHODS`
 
 ```typescript
-const PANEL_METHODS = ['context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create', 'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage'] as const
+const PANEL_METHODS = ['context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create', 'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText'] as const
 ```
 
 The methods of `window.astera`, as Astera's bridge names them.
@@ -396,6 +399,33 @@ The methods of `window.astera`, as Astera's bridge names them.
 ### `PanelMethod`
 
 One of `PANEL_METHODS`.
+
+### `PANEL_THEME_VARIABLES`
+
+```typescript
+const PANEL_THEME_VARIABLES = ['--astera-bg', '--astera-rail', '--astera-panel', '--astera-elevated', '--astera-surface-hover', '--astera-term-bg', '--astera-line', '--astera-line-soft', '--astera-text', '--astera-text-dim', '--astera-text-faint', '--astera-accent', '--astera-accent-ink', '--astera-ring', '--astera-radius', '--astera-radius-lg', '--astera-radius-sm', '--astera-marker-w', '--astera-shadow-sm', '--astera-shadow-lg', '--astera-row-pad-y', '--astera-control-h', '--astera-font-sans', '--astera-font-mono', '--astera-tracking', '--astera-danger', '--astera-danger-bg', '--astera-danger-line', '--astera-warn', '--astera-warn-ink', '--astera-warn-bg', '--astera-warn-line', '--astera-ok', '--astera-ok-bg', '--astera-info', '--astera-info-bg', '--astera-info-line', '--astera-confirm', '--astera-confirm-hover'] as const
+```
+
+The CSS variables Astera sets on a panel page's `:root` from the theme the person picked (a plugin theme too), before
+the page's first paint, and sets again when they pick another; `window` then gets an `astera:themechange` event, after
+which `getComputedStyle(document.documentElement)` reads the new values. Write each with a fallback, such as
+`var(--astera-bg, #0a0a0a)`, so the page still draws where Astera is not (a browser, a test).
+
+| Variables | What they are |
+|---|---|
+| `--astera-bg`, `--astera-panel`, `--astera-elevated`, `--astera-surface-hover`, `--astera-rail`, `--astera-term-bg` | surfaces: the page, a sidebar, a raised or picked row, a row under the pointer, the activity rail, a terminal or code block |
+| `--astera-line`, `--astera-line-soft` | dividers: between regions, between rows |
+| `--astera-text`, `--astera-text-dim`, `--astera-text-faint` | text, from strongest to faintest |
+| `--astera-accent`, `--astera-accent-ink`, `--astera-ring` | the accent (a primary button, a picked tab), text on it, and the focus ring |
+| `--astera-radius`, `--astera-radius-lg`, `--astera-radius-sm`, `--astera-marker-w` | corners, and the width of a picked row's marker (0 when the theme marks with a fill) |
+| `--astera-shadow-sm`, `--astera-shadow-lg` | shadows, for a menu or a dialog |
+| `--astera-row-pad-y`, `--astera-control-h` | the theme's density: a row's vertical padding, a control's height |
+| `--astera-font-sans`, `--astera-font-mono`, `--astera-tracking` | the theme's faces and letter spacing; Astera serves its own faces to the page |
+| `--astera-danger`, `--astera-warn`, `--astera-ok`, `--astera-info`, `--astera-confirm` and their `-bg`, `-line`, `-ink`, `-hover` | state colours every theme shares |
+
+### `PanelThemeVariable`
+
+One of `PANEL_THEME_VARIABLES`.
 
 ### `PANEL_ERROR_CODES`
 
@@ -431,7 +461,7 @@ Every code a call can be refused with. The sentence after the code is for a pers
 | `NO_PROJECT` | the panel was opened with no project open, or its project is no longer open |
 | `OUTSIDE_PROJECT` | the file is not in the panel's project, or now points outside it |
 | `PAYLOAD_NOT_JSON` | the message cannot be sent as JSON |
-| `PAYLOAD_TOO_LARGE` | the call's arguments, as JSON, pass 64 KiB (10 MiB for `net.request` and `files.save`) |
+| `PAYLOAD_TOO_LARGE` | the call's arguments, as JSON, pass 64 KiB (10 MiB for `net.request`, `files.save` and `clipboard.writeText`) |
 | `PLUGIN_FAILED` | the plugin's `onPanelMessage` threw |
 | `PLUGIN_NOT_RUNNING` | the plugin's Host code is not running |
 | `PLUGIN_OFF` | the plugin is turned off |

@@ -104,5 +104,9 @@ describe('plugin templates', () => {
     for (const [rel, text] of Object.entries(files)) if (rel.startsWith('ui/')) expect(text).not.toMatch(/https?:\/\/(?!localhost)/)
     expect(files['ui/panel.js']).toContain('window.astera.context()')
     expect(files['ui/panel.css']).toMatch(/color-scheme: dark;/)
+    // Plugin panel theme design: the page draws from the theme Astera hands it, never the system's colours
+    for (const v of ['--astera-bg', '--astera-text', '--astera-accent', '--astera-accent-ink', '--astera-font-sans', '--astera-radius'])
+      expect(files['ui/panel.css'], v).toContain(`var(${v},`)
+    expect(files['ui/panel.css']).not.toMatch(/Canvas|GrayText/)
   })
 })

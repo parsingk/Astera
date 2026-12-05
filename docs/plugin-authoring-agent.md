@@ -24,6 +24,9 @@ Inside a session Astera started, the `astera-plugin-authoring` skill is the sour
   [the API reference](https://github.com/parsingk/Astera/blob/main/docs/plugin-api.md) or the SDK's `.d.ts` files; a
   method it does not list does not exist.
 - A theme sets `#rrggbb` colours over a built-in base and must keep the contrast floors; surfaces stay dark.
+- A page draws only from the `--astera-*` variables Astera sets from the person's theme (`PANEL_THEME_VARIABLES` in the
+  API reference), each with a fallback, never the browser's own colours; it redraws scripted colours on
+  `astera:themechange`.
 
 ## The loop
 

@@ -82,6 +82,15 @@ Additive only, and the same Astera as 0.3.0: no code change is needed.
   the panel has no text for, and when an Astera that does not send it leaves it out.
 - `NOT_UTF8` in `PANEL_ERROR_CODES`. `files.read` always refused a file that is not UTF-8 text with it; the list missed it.
 
+## SDK 0.3.2 to 0.4.0
+
+Additive only: nothing in an 0.3 plugin changes. What it adds needs Astera 1.5.7.
+
+- `PANEL_THEME_VARIABLES`, the CSS variables Astera sets on a panel page from the person's theme, and the
+  `astera:themechange` event when they change. Redraw a page from them, each with a fallback, so it looks like the app:
+  [the guide](plugins.md#panels) shows how, and the Hello panel sample does it.
+- `window.astera.clipboard.writeText(text)`, right after the person's click or key press.
+
 ## The plugin tools
 
 What changed in the commands for a plugin folder that already exists:

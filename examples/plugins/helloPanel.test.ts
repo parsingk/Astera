@@ -55,4 +55,25 @@ describe('the Hello panel sample', () => {
   it('draws dark, as every Astera theme is', () => {
     expect(read('ui/panel.css')).toMatch(/color-scheme: dark;/)
   })
+
+  // Plugin panel theme design: the example draws from the theme Astera hands a panel, and shows the clipboard write
+  it('draws from the theme variables, with a primary, a plain and a ghost button', () => {
+    const css = read('ui/panel.css')
+    for (const v of ['--astera-bg', '--astera-text', '--astera-text-dim', '--astera-elevated', '--astera-line-soft', '--astera-accent', '--astera-accent-ink', '--astera-font-sans', '--astera-radius'])
+      expect(css, v).toContain(`var(${v},`)
+    expect(css).not.toMatch(/Canvas|GrayText/)
+    expect(css).toContain('button.primary')
+    expect(css).toContain('button.ghost')
+    const page = read('ui/index.html')
+    expect(page).toMatch(/<button[^>]*class="primary"/)
+    expect(page).toMatch(/<button[^>]*class="ghost"/)
+    expect(page).toMatch(/<button[^>]*id="copy"/)
+  })
+
+  it('copies the context through clipboard.writeText inside the click handler', () => {
+    const script = read('ui/panel.js')
+    const handler = script.indexOf("getElementById('copy').addEventListener('click'")
+    expect(handler).toBeGreaterThan(-1)
+    expect(script.indexOf('window.astera.clipboard.writeText(', handler)).toBeGreaterThan(handler)
+  })
 })

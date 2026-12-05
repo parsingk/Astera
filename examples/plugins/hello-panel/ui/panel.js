@@ -5,11 +5,25 @@ const show = (id, text) => {
   document.getElementById(id).textContent = text
 }
 
-window.astera.context().then(
-  (ctx) => {
-    show('plugin', ctx.plugin)
-    show('panel', ctx.panel)
-    show('project', ctx.project ? ctx.project.name : 'No project was open when this panel opened')
-  },
-  (err) => show('note', `Astera did not answer: ${err.message}`)
-)
+let context = null
+const read = () =>
+  window.astera.context().then(
+    (ctx) => {
+      context = ctx
+      show('plugin', ctx.plugin)
+      show('panel', ctx.panel)
+      show('project', ctx.project ? ctx.project.name : 'No project was open when this panel opened')
+    },
+    (err) => show('note', `Astera did not answer: ${err.message}`)
+  )
+read()
+
+// The clipboard takes text right after the person's click, from inside the click handler; nothing reads it back
+document.getElementById('copy').addEventListener('click', () => {
+  window.astera.clipboard.writeText(JSON.stringify(context, null, 2)).then(
+    () => show('note', 'Copied.'),
+    (err) => show('note', `Not copied: ${err.message}`)
+  )
+})
+document.getElementById('reload').addEventListener('click', () => void read())
+document.getElementById('clear').addEventListener('click', () => show('note', ''))

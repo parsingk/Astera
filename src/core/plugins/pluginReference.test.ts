@@ -119,7 +119,7 @@ describe('the source readers', () => {
     expect(interfaceMembers(INDEX, 'PluginDefinition')).toEqual(['activate', 'deactivate', 'onEvent', 'onPanelMessage'])
     expect(interfaceMembers(PANEL, 'AsteraPanelBridge')).toEqual(expect.arrayContaining(['context', 'net', 'net.request', 'host.onMessage']))
     // The bridge's methods, read from its interface, are the list the SDK exports
-    const bridge = interfaceMembers(PANEL, 'AsteraPanelBridge').filter((m) => !['net', 'secrets', 'files', 'storage', 'host'].includes(m))
+    const bridge = interfaceMembers(PANEL, 'AsteraPanelBridge').filter((m) => !['net', 'secrets', 'files', 'storage', 'host', 'clipboard'].includes(m))
     expect([...bridge].sort()).toEqual([...PANEL_METHODS].sort())
   })
 
@@ -199,8 +199,9 @@ describe('docs/plugin-api.md', () => {
     const large = Object.entries(BRIDGE_RULES)
       .filter(([, r]) => r.maxPayload === BROKER_LIMITS.payloadLarge)
       .map(([m]) => `\`window.astera.${m}\``)
-    expect(large.length).toBe(2)
-    expect(bridge).toContain(`as JSON, at most ${BROKER_LIMITS.payloadDefault / 1024} KiB, or ${BROKER_LIMITS.payloadLarge / MiB} MiB for ${large.join(' and ')}`)
+    // net.request, files.save and (plugin panel theme design) clipboard.writeText
+    expect(large.length).toBe(3)
+    expect(bridge).toContain(`as JSON, at most ${BROKER_LIMITS.payloadDefault / 1024} KiB, or ${BROKER_LIMITS.payloadLarge / MiB} MiB for ${large.slice(0, -1).join(', ')} and ${large[large.length - 1]}`)
     const row = /^\| `PAYLOAD_TOO_LARGE` \| (.+) \|$/m.exec(section(doc, '### `PANEL_ERROR_CODES`'))?.[1] ?? ''
     expect(row).toContain(`${BROKER_LIMITS.payloadDefault / 1024} KiB`)
     expect(row).toContain(`${BROKER_LIMITS.payloadLarge / MiB} MiB`)
