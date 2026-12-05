@@ -104,11 +104,11 @@
           <button id="send" type="button" class="primary"><svg class="i"><use href="#i-send" /></svg><span data-text="send">Send</span></button>
           <button id="cancel" type="button" data-text="cancel" hidden>Cancel</button>
         </div>
-        <div class="tabs" role="tablist">
+        <div id="req-tabs" class="tabs" role="tablist">
           <button id="tab-params" type="button" role="tab" aria-selected="true" data-tab="params"><span data-text="tabParams">Params</span><span id="count-params" class="count"></span></button>
-          <button id="tab-headers" type="button" role="tab" aria-selected="false" data-tab="headers"><span data-text="tabHeaders">Headers</span><span id="count-headers" class="count"></span></button>
-          <button id="tab-body" type="button" role="tab" aria-selected="false" data-tab="body" data-text="tabBody">Body</button>
-          <button id="tab-settings" type="button" role="tab" aria-selected="false" data-tab="settings" data-text="tabSettings">Settings</button>
+          <button id="tab-headers" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="headers"><span data-text="tabHeaders">Headers</span><span id="count-headers" class="count"></span></button>
+          <button id="tab-body" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="body" data-text="tabBody">Body</button>
+          <button id="tab-settings" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="settings" data-text="tabSettings">Settings</button>
         </div>
         <div id="pane-params" class="pane" role="tabpanel">
           <div id="params" class="kv-rows"></div>

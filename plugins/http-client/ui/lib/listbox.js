@@ -29,11 +29,12 @@
     const same = { open: state.open, active: state.active, pick: false, close: false }
     const usable = state.active >= 0 && state.active < names.length && names[state.active] !== null
     if (!state.open) {
-      if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === ' ') return { open: true, active: usable ? state.active : first, pick: false, close: false }
+      // A letter typed (a space too, inside a name being typed) jumps first
       if (typeof typed === 'string' && typed !== '' && key.length === 1) {
         const hit = jump(names, state.active, typed)
         return hit < 0 ? same : { open: false, active: hit, pick: true, close: false }
       }
+      if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === ' ') return { open: true, active: usable ? state.active : first, pick: false, close: false }
       return same
     }
     switch (key) {
@@ -49,6 +50,13 @@
         return { ...same, active: first }
       case 'End':
         return { ...same, active: last }
+      case ' ':
+        // Inside a name being typed a space is one of its letters; otherwise it picks, as Enter does
+        if (typeof typed === 'string' && typed !== '') {
+          const hit = jump(names, state.active, typed)
+          return hit < 0 ? same : { ...same, active: hit }
+        }
+        return { open: false, active: state.active, pick: usable, close: true }
       case 'Enter':
         return { open: false, active: state.active, pick: usable, close: true }
       case 'Escape':
@@ -81,6 +89,42 @@
     return -1
   }
 
+  /**
+   * Where a key moves the focus in a row of tabs (`vertical` false: Left and Right) or a menu (`vertical` true: Up and
+   * Down): one item, around the ends; Home and End to the ends. -1 for any other key, or when no item has the focus.
+   * @param {number} at the item with the focus, -1 for none
+   * @param {number} count
+   * @param {string} key
+   * @param {boolean} vertical
+   */
+  function roveStep(at, count, key, vertical) {
+    if (at < 0 || count === 0) return -1
+    if (key === (vertical ? 'ArrowDown' : 'ArrowRight')) return (at + 1) % count
+    if (key === (vertical ? 'ArrowUp' : 'ArrowLeft')) return (at - 1 + count) % count
+    if (key === 'Home') return 0
+    if (key === 'End') return count - 1
+    return -1
+  }
+
+  /**
+   * Wires roveStep to `container`: the arrows move the focus among its shown, enabled items matching `selector`, and
+   * `onMove` hears the item reached (a tab is picked as it is reached, a radio checked).
+   * @param {HTMLElement} container
+   * @param {string} selector
+   * @param {{ vertical: boolean, onMove?: (item: HTMLElement) => void }} o
+   */
+  function rove(container, selector, o) {
+    container.addEventListener('keydown', (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return
+      const items = [...container.querySelectorAll(selector)].filter((x) => !x.hidden && !x.disabled)
+      const to = roveStep(items.indexOf(/** @type {HTMLElement} */ (document.activeElement)), items.length, ev.key, o.vertical)
+      if (to < 0) return
+      ev.preventDefault()
+      items[to].focus()
+      o.onMove?.(items[to])
+    })
+  }
+
   let lists = 0
 
   /**
@@ -92,6 +136,10 @@
    */
   function attach(trigger, list, o) {
     if (!list.id) list.id = `listbox-${++lists}`
+    // A select-only combobox: its name is its label, what it shows is its value, and it points at the option the
+    // keyboard is on; the list carries the same name
+    trigger.setAttribute('role', 'combobox')
+    if (trigger.id) list.setAttribute('aria-labelledby', trigger.id)
     trigger.setAttribute('aria-haspopup', 'listbox')
     trigger.setAttribute('aria-expanded', 'false')
     trigger.setAttribute('aria-controls', list.id)
@@ -150,12 +198,18 @@
     }
     trigger.addEventListener('click', () => (state.open ? close() : open()))
     trigger.addEventListener('keydown', (ev) => {
+      // Ctrl+C and the like are the page's shortcuts, not letters of a name
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return
       const now = Date.now()
-      if (ev.key.length === 1 && ev.key !== ' ') {
-        typed = now - typedAt < 700 ? typed + ev.key : ev.key
+      const recent = now - typedAt < 700
+      const letter = ev.key.length === 1 && (ev.key !== ' ' || (recent && typed !== ''))
+      if (letter) {
+        typed = recent ? typed + ev.key : ev.key
         typedAt = now
       }
-      const step = keyStep({ ...state, active: state.open ? state.active : o.selected(), count: o.options().length }, ev.key, labels(), ev.key.length === 1 && ev.key !== ' ' ? typed : undefined)
+      const step = keyStep({ ...state, active: state.open ? state.active : o.selected(), count: o.options().length }, ev.key, labels(), letter ? typed : undefined)
+      // The button's own click on Space would open or close the list again
+      if (ev.key === ' ') ev.preventDefault()
       if (step.open === state.open && step.active === state.active && !step.pick && !step.close && ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return
       if (ev.key !== 'Tab') ev.preventDefault()
       state = { open: step.open, active: step.active, count: o.options().length }
@@ -170,5 +224,5 @@
     return { refresh: draw, close }
   }
 
-  ;(globalThis.httpClient ??= {}).listbox = { keyStep, attach }
+  ;(globalThis.httpClient ??= {}).listbox = { keyStep, roveStep, rove, attach }
 })()

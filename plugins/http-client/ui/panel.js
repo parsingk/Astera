@@ -270,9 +270,13 @@
     $('res-headers-box').hidden = rows.length === 0
     $('res-headers-count').textContent = String(rows.length)
     const body = $('res-body')
-    // A JSON body coloured through text nodes, one a token; no HTML is made from what a server sent
-    if (v.kind === 'json') body.replaceChildren(...response.jsonTokens(v.text).map((tok) => el('span', { className: tok.kind, text: tok.text })))
-    else body.textContent = v.kind === 'binary' ? t('binaryBody', { size: response.formatBytes(v.bytes) }) : v.text === '' ? t('emptyBody') : v.text
+    // A JSON body coloured through text nodes, one a token, up to COLOUR_MAX characters (a longer one would be hundreds
+    // of thousands of spans); no HTML is made from what a server sent
+    if (v.kind === 'json' && v.text.length <= response.COLOUR_MAX) {
+      const fragment = document.createDocumentFragment()
+      for (const tok of response.jsonTokens(v.text)) fragment.append(el('span', { className: tok.kind, text: tok.text }))
+      body.replaceChildren(fragment)
+    } else body.textContent = v.kind === 'binary' ? t('binaryBody', { size: response.formatBytes(v.bytes) }) : v.text === '' ? t('emptyBody') : v.text
     body.hidden = false
   }
 
@@ -763,9 +767,9 @@
   // ---- Copying the response body: as it came, right after the click, never a body Astera cut
 
   /** Whether Copy is offered: a body there is to copy; one cut or too large is offered and says why on a click. */
+  /** Copy is offered for any answer with a body: one that is not copied (binary, cut, too large) says why on a click. */
   function copyable() {
-    const c = response.copyTextOf(last === null ? null : last.res, CLIPBOARD_MAX)
-    return c.ok || c.why === 'truncated' || c.why === 'tooLarge'
+    return response.copyTextOf(last === null ? null : last.res, CLIPBOARD_MAX).why !== 'none'
   }
   function setCopyButton(iconName, words) {
     if (copyFlash !== null) clearTimeout(copyFlash)
@@ -792,7 +796,11 @@
   // ---- Start
 
   function showTab(name) {
-    for (const tab of document.querySelectorAll('[data-tab]')) tab.setAttribute('aria-selected', String(tab.dataset.tab === name))
+    for (const tab of document.querySelectorAll('[data-tab]')) {
+      tab.setAttribute('aria-selected', String(tab.dataset.tab === name))
+      // One Tab stop, on the tab picked; the arrows reach the others
+      tab.tabIndex = tab.dataset.tab === name ? 0 : -1
+    }
     for (const pane of ['params', 'headers', 'body', 'settings']) $(`pane-${pane}`).hidden = pane !== name
   }
 
@@ -860,6 +868,7 @@
       renderRows($('headers'), draft.headers)
     })
     for (const tab of document.querySelectorAll('[data-tab]')) tab.addEventListener('click', () => showTab(tab.dataset.tab))
+    listbox.rove($('req-tabs'), '[role=tab]', { vertical: false, onMove: (b) => showTab(b.dataset.tab) })
     $('ask-yes').addEventListener('click', () => answerPending !== null && answerPending(true))
     $('ask-no').addEventListener('click', () => answerPending !== null && answerPending(false))
     $('ask-input').addEventListener('keydown', (e) => {

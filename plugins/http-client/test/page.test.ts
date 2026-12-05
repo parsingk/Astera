@@ -112,6 +112,27 @@ describe('HTTP Client’s page in the app’s theme', () => {
     expect(read('panel.js')).toContain('response.jsonTokens(v.text)')
   })
 
+  // The final review: a 617 KB JSON array is 156,001 tokens, past what a spread into replaceChildren takes, and the
+  // answer then read as a refused request
+  it('colours a JSON body only up to COLOUR_MAX characters, through a fragment, and shows a longer one as plain text', () => {
+    const js = read('panel.js')
+    expect(js).toContain("if (v.kind === 'json' && v.text.length <= response.COLOUR_MAX) {")
+    expect(js).toContain('const fragment = document.createDocumentFragment()')
+    expect(js).not.toMatch(/replaceChildren\(\.\.\.response\.jsonTokens/)
+  })
+
+  it('offers Copy for any answer with a body, and says on a click why one is not copied', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/function copyable\(\) \{\s*return response\.copyTextOf\(last === null \? null : last\.res, CLIPBOARD_MAX\)\.why !== 'none'\s*\}/)
+  })
+
+  it('moves between the request tabs with the arrows, one Tab stop on the tab picked', () => {
+    const js = read('panel.js')
+    expect(read('index.html')).toContain('<div id="req-tabs" class="tabs" role="tablist">')
+    expect(js).toContain("listbox.rove($('req-tabs'), '[role=tab]', { vertical: false, onMove: (b) => showTab(b.dataset.tab) })")
+    expect(js).toContain('tab.tabIndex = tab.dataset.tab === name ? 0 : -1')
+  })
+
   // The real run showed a secret's name squeezed to nothing by its origins in the sidebar
   it('keeps a secret’s name and lets its origins shrink with an ellipsis', () => {
     const css = read('panel.css')

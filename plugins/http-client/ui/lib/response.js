@@ -97,6 +97,8 @@
     return { ok: true, text: res.body }
   }
 
+  /** The longest JSON body shown coloured: past it, one span a token would be hundreds of thousands of elements. */
+  const COLOUR_MAX = 200_000
   const BACKSLASH = String.fromCharCode(92)
   const NUMBER = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/
   const LITERAL = /^(?:true|false|null)/
@@ -148,5 +150,5 @@
     return out
   }
 
-  ;(globalThis.httpClient ??= {}).response = { viewOf, formatBytes, formatMs, copyTextOf, jsonTokens }
+  ;(globalThis.httpClient ??= {}).response = { viewOf, formatBytes, formatMs, copyTextOf, jsonTokens, COLOUR_MAX }
 })()

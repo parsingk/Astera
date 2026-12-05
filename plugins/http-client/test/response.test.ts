@@ -84,4 +84,8 @@ describe('colouring a JSON body', () => {
     expect(kinds('number')).toEqual(['1', '-2.5e3'])
     expect(kinds('literal')).toEqual(['true', 'null'])
   })
+
+  it('colours at most 200,000 characters: a longer body shows as plain text', () => {
+    expect(response.COLOUR_MAX).toBe(200_000)
+  })
 })
