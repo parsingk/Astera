@@ -150,6 +150,15 @@ describe('Docker Explorer’s page in the app’s theme', () => {
     expect(read('panel.js')).toContain("$('count-containers').textContent = String(containers.length)")
   })
 
+  // The fix pass's screen check: a long name and its status widened the container list past its 300 px column, and the
+  // detail column then covered the status and the group's count
+  it('keeps the container list as wide as its column, a long name cut with an ellipsis', () => {
+    const css = read('panel.css')
+    expect(css).toMatch(/\.groups \{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
+    expect(css).toMatch(/\.rows \{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
+    expect(css).toMatch(/\.row button\.name \{[^}]*white-space: nowrap;/)
+  })
+
   // The final review: Images and Compose showed no count until each tab was opened
   it('a refresh fills every tab’s count, the shown tab first', () => {
     const js = read('panel.js')

@@ -408,8 +408,10 @@ button.select[aria-expanded='true'] {
 }
 
 /* ---- Container rows, grouped by Compose project */
+/* One column no wider than the list's own: an implicit grid column grows to its widest row */
 .groups {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   align-content: start;
   min-width: 0;
@@ -425,6 +427,7 @@ button.select[aria-expanded='true'] {
 }
 .rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin: 0;
   padding: 0;
@@ -452,6 +455,7 @@ button.select[aria-expanded='true'] {
   padding: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12.5px;
   text-align: left;
   color: var(--astera-text, #fafafa);
