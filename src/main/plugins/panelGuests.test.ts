@@ -87,6 +87,8 @@ function fakeSessions() {
 }
 
 let tokens = 0
+/** What panels wrote to the clipboard (the fake Electron clipboard every manager here gets). */
+let clipboardWrites: string[] = []
 const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: string) => void; watchKeys?: (guest: unknown) => void; now?: () => number } = {}) => {
   const sessions = fakeSessions()
   currentSessions = sessions
@@ -97,6 +99,7 @@ const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: stri
     fromPartition: sessions.fromPartition as never,
     bridgePreload: '/out/preload/pluginBridge.js',
     fontsDir: path.join(dir, 'fonts'),
+    clipboard: { writeText: (text: string) => void clipboardWrites.push(text) },
     trustGuest: (contents, guest) => void trusted.push({ id: contents.id, guest }),
     untrustGuest: (id) => void untrusted.push(id),
     now: o.now ?? (() => 1000),
@@ -861,6 +864,40 @@ describe('the panel broker in main', () => {
     })
     clock += 6_000
     await expect(m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^NO_GESTURE/)
+  })
+
+  // Plugin panel theme design: a panel writes the clipboard right after the person's click, and the audit keeps its size only
+  it('writes the clipboard after a click and audits its size only', async () => {
+    clipboardWrites = []
+    const recs: unknown[][] = []
+    const m = make([row()], { now: () => clock, audit: { record: (e, k) => void recs.push([e, k]), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(61, p.partition)
+    m.guests.attached(g as never)
+    press(g, 'mouseDown')
+    expect(await m.guests.call(61, 'clipboard.writeText', { text: 'hello' })).toBeNull()
+    expect(clipboardWrites).toEqual(['hello'])
+    const written = recs.filter(([e]) => (e as { event: string }).event === 'clipboard-written')
+    expect(written).toEqual([[{ plugin: 'hello-panel', event: 'clipboard-written', detail: '5 characters' }, undefined]])
+    expect(JSON.stringify(recs)).not.toContain('hello"')
+  })
+
+  it('refuses a clipboard write without a gesture and writes nothing', async () => {
+    clipboardWrites = []
+    const { m } = await open({})
+    await expect(m.guests.call(1, 'clipboard.writeText', { text: 'x' })).rejects.toThrow(/^NO_GESTURE/)
+    expect(clipboardWrites).toEqual([])
+  })
+
+  it('refuses a clipboard text that is not a string with BAD_VALUE', async () => {
+    clipboardWrites = []
+    const { m, g } = await open({})
+    press(g)
+    await expect(m.guests.call(1, 'clipboard.writeText', { text: 5 })).rejects.toThrow(/^BAD_VALUE/)
+    await expect(m.guests.call(1, 'clipboard.writeText', null)).rejects.toThrow(/^BAD_VALUE/)
+    expect(clipboardWrites).toEqual([])
   })
 
   it('asks before the first request to an origin and records the grant', async () => {

@@ -11,7 +11,8 @@ import {
   protocol,
   // Squirrel.Mac itself, not electron-updater's wrapper around it. Only listened to — see the
   // staging block below for why its verdict has to be read separately from electron-updater's.
-  autoUpdater as squirrel
+  autoUpdater as squirrel,
+  clipboard
 } from 'electron'
 import { clearUpdateHold, UPDATE_HOLD_MS, writeUpdateHold } from '../core/remote/updateHold'
 import path from 'node:path'
@@ -273,6 +274,7 @@ const panelGuests = createPanelGuests({
   fromPartition: (partition) => session.fromPartition(partition) as never,
   bridgePreload: path.join(__dirname, '../preload/pluginBridge.js'),
   fontsDir: path.join(__dirname, '../renderer/fonts'),
+  clipboard,
   trustGuest: trustPluginGuest,
   untrustGuest: untrustPluginGuest,
   now: Date.now,

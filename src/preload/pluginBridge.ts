@@ -92,5 +92,9 @@ contextBridge.exposeInMainWorld('astera', {
   host: {
     send: (message: unknown) => call('host.send', { message }),
     onMessage: (fn: unknown) => listen('host.message', 'host.onMessage', fn)
+  },
+  clipboard: {
+    /** Right after the person's click or key press in this panel; nothing reads the clipboard. */
+    writeText: (text: unknown) => call('clipboard.writeText', { text })
   }
 })

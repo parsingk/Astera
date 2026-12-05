@@ -159,6 +159,8 @@ export function createPanelGuests(d: {
   bridgePreload: string
   /** The app's own typefaces (out/renderer/fonts), served to every panel at FONT_PATH (plugin panel theme design). */
   fontsDir: string
+  /** Electron's clipboard, written for a panel's `clipboard.writeText` and never read (plugin panel theme design). */
+  clipboard: { writeText(text: string): void }
   trustGuest: (contents: { id: number; once: (event: 'destroyed', fn: () => void) => unknown }, guest: GuestIdentity) => void
   untrustGuest: (id: number) => void
   now: () => number
@@ -511,6 +513,12 @@ export function createPanelGuests(d: {
         if (!guests.has(guestId)) filesOf().forget(guestId)
         stillThere(guestId)
         return made
+      }
+      case 'clipboard.writeText': {
+        if (typeof p.text !== 'string') throw new Error('BAD_VALUE: clipboard.writeText takes a string')
+        d.clipboard.writeText(p.text)
+        d.audit?.record({ plugin, event: 'clipboard-written', detail: `${p.text.length} characters` })
+        return null
       }
       case 'files.save': {
         const saved = await filesOf().save(fileGuest(guestId, g), p.handle, p.text, { revision: p.revision })

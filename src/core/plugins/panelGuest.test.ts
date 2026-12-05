@@ -142,7 +142,7 @@ describe('the broker methods', () => {
   it('lists every broker method', () => {
     expect(BRIDGE_METHODS).toEqual([
       'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
-      'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage'
+      'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText'
     ])
     for (const m of BRIDGE_METHODS) expect(BRIDGE_RULES[m], m).toBeDefined()
   })
@@ -170,6 +170,15 @@ describe('the broker methods', () => {
       expect(bridgeAccessRefusal(m, g, 100_000), m).toBeNull()
     for (const m of ['files.pick', 'secrets.request', 'secrets.delete'] as const) expect(bridgeAccessRefusal(m, g, 100_000), m).toMatch(/^NO_GESTURE/)
     expect(bridgeAccessRefusal('files.save', g, 100_000)).toBe('NO_PERMISSION: files.save needs files.write')
+  })
+  // Plugin panel theme design: the clipboard needs no permission, only the person's click or key press, and takes 10 MiB
+  it('clipboard.writeText needs a gesture and nothing else', () => {
+    expect(bridgeAccessRefusal('clipboard.writeText', { granted: [], hasHost: false, lastInputAt: 4000 }, 10_000)).toMatch(/^NO_GESTURE/)
+    expect(bridgeAccessRefusal('clipboard.writeText', { granted: [], hasHost: false, lastInputAt: 9000 }, 10_000)).toBeNull()
+  })
+  it('clipboard.writeText takes up to 10 MiB', () => {
+    expect(bridgeRefusal([], 'clipboard.writeText', { text: 'x'.repeat(9 * 1024 * 1024) }, 1)).toBeNull()
+    expect(bridgeRefusal([], 'clipboard.writeText', { text: 'x'.repeat(11 * 1024 * 1024) }, 1)).toMatch(/^PAYLOAD_TOO_LARGE/)
   })
   it('host.send needs Host code', () => {
     expect(bridgeAccessRefusal('host.send', { granted: [], hasHost: false, lastInputAt: 0 }, 1)).toBe('NO_HOST_CODE: host.send is for a plugin with Host code')

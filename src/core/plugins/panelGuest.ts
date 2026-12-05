@@ -93,7 +93,8 @@ export function panelAttach(
   return match ? { kind: 'plugin', key: match.key } : { kind: 'refuse' }
 }
 
-/** The bridge's methods: `context` from Phase 2, and the panel broker's (PE-B part 1). */
+/** The bridge's methods: `context` from Phase 2, the panel broker's (PE-B part 1), and the clipboard write (plugin panel
+ *  theme design). */
 export const BRIDGE_METHODS = [
   'context',
   'net.request',
@@ -111,7 +112,8 @@ export const BRIDGE_METHODS = [
   'storage.delete',
   'storage.keys',
   'host.send',
-  'host.onMessage'
+  'host.onMessage',
+  'clipboard.writeText'
 ] as const
 export type BridgeMethod = (typeof BRIDGE_METHODS)[number]
 /** The payload a call may carry unless its method says more. */
@@ -137,7 +139,8 @@ export const BRIDGE_RULES: Record<BridgeMethod, { needs: 'network.request' | 'fi
   'storage.delete': { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
   'storage.keys': { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
   'host.send': { needs: 'host', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
-  'host.onMessage': { needs: 'host', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD }
+  'host.onMessage': { needs: 'host', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'clipboard.writeText': { needs: null, gesture: true, maxPayload: BROKER_LIMITS.payloadLarge }
 }
 
 export const isBridgeMethod = (m: unknown): m is BridgeMethod => typeof m === 'string' && (BRIDGE_METHODS as readonly string[]).includes(m)
