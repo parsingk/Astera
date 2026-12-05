@@ -8,6 +8,7 @@ import { createConnections } from './connections.mjs'
 import { createJobs } from './jobs.mjs'
 import { checkProfile, isProfileId, secretName } from './profile.mjs'
 import { createResults } from './results.mjs'
+import { checkScan, scan, value } from './redisRead.mjs'
 import { checkStatement, explainText, schema } from './sql.mjs'
 import { createWrites } from './write.mjs'
 
@@ -39,6 +40,8 @@ const VIEW = /^[A-Za-z0-9_-]{8,64}$/
 const RENEW_MAX = 50
 const TIMEOUT_WORDS = /statement timeout|max_execution_time|maximum statement execution time/i
 const SQL_KINDS = new Set(['mysql', 'postgres'])
+/** The longest Redis key the panel may name. */
+const KEY_MAX = 65_536
 
 /**
  * @param {string} problem
@@ -228,6 +231,54 @@ export function createServer(deps) {
         }
       })()
       return { v: 1, ok: true, jobId }
+    },
+
+    // Redis, read only: one SCAN step with each key's type and TTL, and a key's value by its type
+    async 'redis.scan'(m) {
+      const p = profileOf(m.profile, false)
+      if (!p.ok) return p.answer
+      if (p.profile.kind !== 'redis') return refuse('bad-input', 'this is for Redis')
+      const o = checkScan({ cursor: m.cursor, pattern: m.pattern, count: m.count })
+      if (!o.ok) return refuse('bad-input', o.detail)
+      try {
+        const r = await withinCall(
+          (async () => {
+            const held = await connections.acquire(p.profile)
+            try {
+              return await scan(/** @type {any} */ (held.conn), o)
+            } finally {
+              held.release()
+            }
+          })()
+        )
+        return { v: 1, ok: true, ...r }
+      } catch (e) {
+        return failed(e)
+      }
+    },
+    async 'redis.value'(m) {
+      const bv = badView(m.view)
+      if (bv) return bv
+      const p = profileOf(m.profile, false)
+      if (!p.ok) return p.answer
+      if (p.profile.kind !== 'redis') return refuse('bad-input', 'this is for Redis')
+      if (typeof m.key !== 'string' || m.key === '' || m.key.length > KEY_MAX) return refuse('bad-input', `a key is 1 to ${KEY_MAX} characters`)
+      try {
+        const r = await withinCall(
+          (async () => {
+            const held = await connections.acquire(p.profile)
+            try {
+              return await value(/** @type {any} */ (held.conn), /** @type {string} */ (m.key))
+            } finally {
+              held.release()
+            }
+          })()
+        )
+        const result = results.keep(/** @type {string} */ (m.view), r)
+        return { v: 1, ok: true, result, page: results.page(result.id, 0) }
+      } catch (e) {
+        return failed(e)
+      }
     },
 
     // Write mode: a plan the person approves (never on production), run once in a transaction they commit or roll back
