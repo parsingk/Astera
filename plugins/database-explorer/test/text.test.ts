@@ -18,8 +18,9 @@ describe('the panel’s text', () => {
   })
 
   it('says each problem, each way a job ends, and what read and write modes do', () => {
-    for (const p of ['bad-message', 'unknown-type', 'bad-input', 'failed', 'timeout', 'production', 'no-plan', 'no-transaction', 'busy', 'no-result', 'cancelled', 'lease'])
+    for (const p of ['bad-message', 'unknown-type', 'bad-input', 'failed', 'timeout', 'production', 'no-plan', 'no-transaction', 'busy', 'no-result', 'cancelled', 'lease', 'read-mode'])
       expect(Object.keys(text.STRINGS.en), p).toContain(`problem.${p}`)
+    expect(text.STRINGS.en['problem.read-mode']).toMatch(/commits before/)
     expect(text.STRINGS.en.readNote).toMatch(/read-only transaction/)
     expect(text.STRINGS.en.readNote).toMatch(/account that may only read/)
     expect(text.STRINGS.en.analyzeNote).toMatch(/runs the statement/)

@@ -5,6 +5,7 @@
 // server cannot read is an answer saying so, never a throw. A statement runs as a job (jobs.mjs): the answer names it,
 // and its end is posted with the id of its result (results.mjs), which the panel pages through.
 import { createConnections } from './connections.mjs'
+import { MYSQL_READS, firstWord } from './drivers/common.mjs'
 import { createJobs } from './jobs.mjs'
 import { checkProfile, isProfileId, secretName } from './profile.mjs'
 import { createResults } from './results.mjs'
@@ -189,6 +190,9 @@ export function createServer(deps) {
       const profile = p.profile
       const kind = /** @type {'mysql' | 'postgres'} */ (profile.kind)
       const text = m.explain === undefined ? st.sql : explainText(kind, /** @type {'plan' | 'analyze'} */ (m.explain), st.sql)
+      // MySQL commits before a schema change, a grant, a lock and the like: its read-only transaction holds none of them
+      if (kind === 'mysql' && !MYSQL_READS.has(firstWord('mysql', text)))
+        return refuse('read-mode', 'MySQL read mode runs a statement that reads (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN, TABLE, VALUES): use write mode to change anything')
       const view = /** @type {string} */ (m.view)
       /** @type {{ conn: any, release(): void } | null} */
       let held = null

@@ -4,7 +4,7 @@
 // (SELECT, WITH, VALUES, TABLE) is read through a cursor, 5,001 rows at most, so a huge result never reaches this
 // process (pg's `rows` option only sizes the batches it fetches). Cancel by pg_cancel_backend from a second connection.
 import { tlsOptions } from '../profile.mjs'
-import { CURSORABLE, cutRows, failure, withoutTrailingSemicolons } from './common.mjs'
+import { cursorable, cutRows, failure, withoutTrailingSemicolons } from './common.mjs'
 
 /** @param {string} name */
 const defaultLoad = (name) => import(name)
@@ -86,7 +86,7 @@ export async function open(profile, password, o) {
       try {
         await query(limit)
         // A statement with parameters (the schema's) runs as it is: its results are small
-        if (!CURSORABLE.test(sql) || ro.values !== undefined) return shape(await statement(sql, ro.values), ro.maxRows)
+        if (!cursorable(sql) || ro.values !== undefined) return shape(await statement(sql, ro.values), ro.maxRows)
         await statement(`DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${withoutTrailingSemicolons(sql)}`)
         return shape(await statement(`FETCH FORWARD ${ro.maxRows} FROM ${CURSOR}`), ro.maxRows)
       } finally {

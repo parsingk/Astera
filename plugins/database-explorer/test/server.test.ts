@@ -114,6 +114,21 @@ describe('the message server', () => {
     expect(await ask({ v: 1, type: 'rows', resultId: 'gone', offset: 0 })).toMatchObject({ ok: false, problem: 'no-result' })
   })
 
+  // The real run: CREATE TABLE ran from read mode, on a production profile too; MySQL commits before a schema change,
+  // a grant or a lock, so its read-only transaction does not hold them
+  it('runs in MySQL read mode only a statement that reads, a commented one too', async () => {
+    const { ask, driver } = sqlRig()
+    const q = (sql: string, profile: Record<string, unknown> = PROFILE) => ask({ v: 1, type: 'query', view: VIEW, profile, sql, timeoutS: 30 })
+    for (const sql of ['CREATE TABLE t (a int)', '/* tidy */ DROP TABLE items', "GRANT ALL ON *.* TO 'x'", '/*!50000 DROP TABLE items */', 'CALL p()', 'SET SESSION sql_select_limit = DEFAULT', 'USE other', 'LOCK TABLES items WRITE', 'TRUNCATE items'])
+      expect(await q(sql), sql).toMatchObject({ ok: false, problem: 'read-mode' })
+    expect(await q('DROP TABLE items', { ...PROFILE, production: true })).toMatchObject({ ok: false, problem: 'read-mode' })
+    expect(driver.opened).toEqual([])
+    for (const sql of ['SELECT 1', '-- note\nSELECT 1', 'WITH x AS (SELECT 1) SELECT * FROM x', 'SHOW TABLES', 'DESCRIBE items', 'desc items', 'EXPLAIN SELECT 1', 'TABLE items', 'VALUES ROW(1)', '(SELECT 1)'])
+      expect((await q(sql)).ok, sql).toBe(true)
+    // PostgreSQL's read-only transaction holds a schema change: refused by the server, not here
+    expect((await q('CREATE TABLE t (a int)', { ...PROFILE, kind: 'postgres', port: 5432 })).ok).toBe(true)
+  })
+
   it('reads the schema within the call, and refuses a Redis profile for it', async () => {
     const { ask, driver } = sqlRig({ script: () => ({ columns: ['TABLE_NAME', 'TABLE_TYPE'], rows: [['items', 'BASE TABLE']] }) })
     const r = await ask({ v: 1, type: 'schema', view: VIEW, profile: PROFILE, level: 'tables', database: 'shop' })

@@ -2,12 +2,12 @@
 // Writes (PE-05 stage 3). Never on a production profile. The panel asks for a plan and shows the person the connection,
 // the database and the statement; an approved plan runs once: BEGIN, the statement, and the transaction left open, as a
 // job, for the person to commit or roll back. It is rolled back by itself after TX_MAX_MS, when its panel view stops
-// renewing it, and when the plugin stops. A MySQL statement that commits by itself (CREATE, ALTER, DROP, TRUNCATE,
-// RENAME) is said to before approval and runs without a transaction: no rollback is offered after it. The words are
-// matched only to say more, never to allow anything.
+// renewing it, and when the plugin stops. On MySQL only a statement that changes rows (MYSQL_ROW_CHANGES, its first word
+// read past comments) runs in a transaction: MySQL commits before a schema change, a grant, a lock and the like, so any
+// other statement is said to commit at once before approval and runs without one, no rollback offered after it.
+import { MYSQL_ROW_CHANGES, firstWord } from './drivers/common.mjs'
 import { checkStatement } from './sql.mjs'
 
-export const AUTO_COMMIT = /^\s*(create|alter|drop|truncate|rename)\b/i
 export const TX_MAX_MS = 120_000
 export const PLAN_LIFETIME_MS = 120_000
 const GRACE_MS = 1000
@@ -59,7 +59,7 @@ export function createWrites(deps) {
       const t = deps.now()
       for (const [id, p] of plans) if (p.expiresAt < t) plans.delete(id)
       /** @type {Plan} */
-      const plan = { id: deps.newId(), profile: o.profile, sql: st.sql, timeoutMs: st.timeoutMs, autoCommits: o.profile.kind === 'mysql' && AUTO_COMMIT.test(st.sql), expiresAt: t + PLAN_LIFETIME_MS }
+      const plan = { id: deps.newId(), profile: o.profile, sql: st.sql, timeoutMs: st.timeoutMs, autoCommits: o.profile.kind === 'mysql' && !MYSQL_ROW_CHANGES.has(firstWord('mysql', st.sql)), expiresAt: t + PLAN_LIFETIME_MS }
       plans.set(plan.id, plan)
       return { ok: true, plan: { id: plan.id, profileName: o.profile.name, database: o.profile.database, statement: plan.sql, autoCommits: plan.autoCommits } }
     },

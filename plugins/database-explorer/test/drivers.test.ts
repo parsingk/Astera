@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest'
 const mysql = await import('../lib/drivers/mysql.mjs')
 const postgres = await import('../lib/drivers/postgres.mjs')
 const redis = await import('../lib/drivers/redis.mjs')
+const { firstWord } = await import('../lib/drivers/common.mjs')
 
 const base = { id: 'abcd1234', name: 'P', host: '127.0.0.1', database: 'shop', user: 'reader', tls: 'off', production: false }
 const my = { ...base, kind: 'mysql', port: 3306 }
@@ -102,6 +103,29 @@ function fakeRedis(reply: (args: string[]) => unknown = () => null) {
   return { clients, load: async () => lib }
 }
 
+// The real run: a commented DROP read as no DROP, and MySQL runs what is inside /*! … */
+describe('a statement’s first word', () => {
+  it('is read past white space and comments, never past a comment MySQL runs', () => {
+    const cases: Array<['mysql' | 'postgres', string, string]> = [
+      ['mysql', '  SELECT 1', 'select'],
+      ['mysql', '-- note\nselect 1', 'select'],
+      ['mysql', '# note\n  DROP TABLE t', 'drop'],
+      ['mysql', '/* tidy */ DROP TABLE t', 'drop'],
+      ['mysql', '/* a */ /* b */\n-- c\nGRANT ALL ON *.* TO x', 'grant'],
+      ['mysql', '/*!50000 DROP TABLE t */', '/'],
+      ['mysql', '/*+ BKA(t) */ SELECT 1', '/'],
+      ['mysql', '/* never closed DROP TABLE t', ''],
+      ['mysql', '--x\nSELECT 1', '-'],
+      ['mysql', '(SELECT 1)', '('],
+      ['mysql', '', ''],
+      ['postgres', '/* a /* nested */ still */ SELECT 1', 'select'],
+      ['postgres', '--x\nWITH y AS (SELECT 1) SELECT * FROM y', 'with'],
+      ['postgres', '# not a comment here', '#']
+    ]
+    for (const [kind, sql, word] of cases) expect(firstWord(kind, sql), `${kind}: ${sql}`).toBe(word)
+  })
+})
+
 describe('the MySQL driver', () => {
   it('sends a read-only statement inside a read-only transaction and rolls it back', async () => {
     const f = fakeMysql((sql) => (sql === 'SELECT * FROM items' ? [[[1, 'a']], [{ name: 'id' }, { name: 'name' }]] : undefined))
@@ -180,6 +204,14 @@ describe('the PostgreSQL driver', () => {
     expect(user[0].cfg).toMatchObject({ queryMode: 'extended', rowMode: 'array' })
     await conn.run('select 1', RO)
     expect(f.clients[0].queries.find((q) => q.text.startsWith('DECLARE'))?.cfg).toMatchObject({ queryMode: 'extended' })
+  })
+
+  // A query pasted with a comment above it must still stop at 5,000 rows, not load every row first
+  it('reads a query that starts with a comment through the cursor too', async () => {
+    const f = fakePg()
+    const conn = await postgres.open(pgp, 'pw', { timeoutMs: 10_000, load: f.load })
+    await conn.run('-- the big one\nSELECT i FROM big', RO)
+    expect(f.clients[0].queries.map((q) => q.text)).toContain('DECLARE astera_cursor NO SCROLL CURSOR FOR -- the big one\nSELECT i FROM big')
   })
 
   it('runs a statement with parameters as it is, the parameters bound', async () => {

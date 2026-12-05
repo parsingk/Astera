@@ -121,6 +121,16 @@ describe('writes', () => {
     expect(p.plan.autoCommits).toBe(false)
   })
 
+  // The real run: a commented DROP was offered a rollback, and the table was gone after Roll back
+  it('says any MySQL statement but a row change commits at once, a commented one too', async () => {
+    const rig = serverRig()
+    const plan = (sql: string) => rig.ask({ v: 1, type: 'write.plan', profile: PROFILE, sql })
+    for (const sql of ['/* tidy */ DROP TABLE t', "GRANT SELECT ON shop.* TO 'r'", 'CALL p()', 'LOCK TABLES items WRITE', '/*!50000 DROP TABLE t */', 'SET autocommit = 0', 'TRUNCATE items', 'ANALYZE TABLE items'])
+      expect((await plan(sql)).plan.autoCommits, sql).toBe(true)
+    for (const sql of ['UPDATE items SET a = 1', '-- why\nDELETE FROM items WHERE id = 1', 'INSERT INTO t VALUES (1)', 'REPLACE INTO t VALUES (1)', 'WITH x AS (SELECT 1) UPDATE items SET a = 1', 'SELECT * FROM items FOR UPDATE'])
+      expect((await plan(sql)).plan.autoCommits, sql).toBe(false)
+  })
+
   it('takes a plan once, and not after two minutes', async () => {
     const rig = serverRig({ script: updated })
     const plan = await rig.ask({ v: 1, type: 'write.plan', profile: PROFILE, sql: UPDATE })
