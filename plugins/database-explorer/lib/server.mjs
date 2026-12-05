@@ -9,6 +9,7 @@ import { createJobs } from './jobs.mjs'
 import { checkProfile, isProfileId, secretName } from './profile.mjs'
 import { createResults } from './results.mjs'
 import { checkStatement, explainText, schema } from './sql.mjs'
+import { createWrites } from './write.mjs'
 
 /**
  * @typedef {object} ServerDeps
@@ -69,6 +70,7 @@ export function createServer(deps) {
   const connections = createConnections({ drivers: deps.drivers ?? {}, secrets: { get: (n) => secrets().get(n) }, now: deps.now, setInterval: timers.setInterval, clearInterval: timers.clearInterval })
   const jobs = createJobs({ post: deps.post, now: deps.now, newId, setInterval: timers.setInterval, clearInterval: timers.clearInterval })
   const results = createResults({ newId })
+  const writes = createWrites({ connections, jobs, results, post: deps.post, now: deps.now, newId, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout })
 
   /**
    * The profile in a message, checked; for SQL only when `sql` says so.
@@ -226,6 +228,28 @@ export function createServer(deps) {
         }
       })()
       return { v: 1, ok: true, jobId }
+    },
+
+    // Write mode: a plan the person approves (never on production), run once in a transaction they commit or roll back
+    'write.plan'(m) {
+      const p = profileOf(m.profile, true)
+      if (!p.ok) return p.answer
+      const r = writes.plan({ profile: p.profile, sql: m.sql, timeoutS: m.timeoutS })
+      return r.ok ? { v: 1, ok: true, plan: r.plan } : refuse(r.problem, r.detail)
+    },
+    'write.act'(m) {
+      const bv = badView(m.view)
+      if (bv) return bv
+      const r = writes.act({ view: /** @type {string} */ (m.view), planId: m.planId })
+      return r.ok ? { v: 1, ok: true, jobId: r.jobId } : refuse(r.problem, r.detail)
+    },
+    async 'tx.commit'(m) {
+      const r = await writes.end(m.txId, 'commit')
+      return r.ok ? { v: 1, ok: true } : refuse(r.problem, r.detail)
+    },
+    async 'tx.rollback'(m) {
+      const r = await writes.end(m.txId, 'rollback')
+      return r.ok ? { v: 1, ok: true } : refuse(r.problem, r.detail)
     },
 
     rows(m) {

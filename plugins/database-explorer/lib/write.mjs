@@ -1,0 +1,160 @@
+// @ts-check
+// Writes (PE-05 stage 3). Never on a production profile. The panel asks for a plan and shows the person the connection,
+// the database and the statement; an approved plan runs once: BEGIN, the statement, and the transaction left open, as a
+// job, for the person to commit or roll back. It is rolled back by itself after TX_MAX_MS, when its panel view stops
+// renewing it, and when the plugin stops. A MySQL statement that commits by itself (CREATE, ALTER, DROP, TRUNCATE,
+// RENAME) is said to before approval and runs without a transaction: no rollback is offered after it. The words are
+// matched only to say more, never to allow anything.
+import { checkStatement } from './sql.mjs'
+
+export const AUTO_COMMIT = /^\s*(create|alter|drop|truncate|rename)\b/i
+export const TX_MAX_MS = 120_000
+export const PLAN_LIFETIME_MS = 120_000
+const GRACE_MS = 1000
+const MAX_ROWS = 5001
+
+/** @typedef {import('./profile.mjs').Profile} Profile */
+/** @typedef {{ id: string, profile: Profile, sql: string, timeoutMs: number, autoCommits: boolean, expiresAt: number }} Plan */
+/** @typedef {{ held: { conn: any, release(): void } | null, timer: ReturnType<typeof setTimeout> | null, state: 'running' | 'open' | 'done' }} Tx */
+
+/**
+ * @param {{ connections: ReturnType<typeof import('./connections.mjs').createConnections>, jobs: ReturnType<typeof import('./jobs.mjs').createJobs>,
+ *   results: ReturnType<typeof import('./results.mjs').createResults>, post(m: object): Promise<void>, now(): number, newId(): string,
+ *   setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout }} deps
+ */
+export function createWrites(deps) {
+  /** @type {Map<string, Plan>} */
+  const plans = new Map()
+  /** @type {Map<string, Tx>} */
+  const txs = new Map()
+
+  /** @param {Tx} tx */
+  const clearTimer = (tx) => {
+    if (tx.timer !== null) deps.clearTimeout(tx.timer)
+    tx.timer = null
+  }
+  /** @param {string} id @param {Tx} tx */
+  const done = (id, tx) => {
+    tx.state = 'done'
+    clearTimer(tx)
+    tx.held?.release()
+    txs.delete(id)
+  }
+  /** @param {string} id */
+  const stopped = (id) => {
+    const job = deps.jobs.get(id)
+    return job === undefined || job.stoppedFor !== null
+  }
+
+  return {
+    /**
+     * @param {{ profile: Profile, sql: unknown, timeoutS: unknown }} o
+     * @returns {{ ok: true, plan: { id: string, profileName: string, database: string | number, statement: string, autoCommits: boolean } } | { ok: false, problem: 'production' | 'bad-input', detail: string }}
+     */
+    plan(o) {
+      if (o.profile.production) return { ok: false, problem: 'production', detail: 'this connection is marked production: write mode is off for it' }
+      const st = checkStatement(o.sql, o.timeoutS)
+      if (!st.ok) return { ok: false, problem: 'bad-input', detail: st.detail }
+      const t = deps.now()
+      for (const [id, p] of plans) if (p.expiresAt < t) plans.delete(id)
+      /** @type {Plan} */
+      const plan = { id: deps.newId(), profile: o.profile, sql: st.sql, timeoutMs: st.timeoutMs, autoCommits: o.profile.kind === 'mysql' && AUTO_COMMIT.test(st.sql), expiresAt: t + PLAN_LIFETIME_MS }
+      plans.set(plan.id, plan)
+      return { ok: true, plan: { id: plan.id, profileName: o.profile.name, database: o.profile.database, statement: plan.sql, autoCommits: plan.autoCommits } }
+    },
+
+    /**
+     * Runs an approved plan, once: its job's id is the transaction's.
+     * @param {{ view: string, planId: unknown }} o
+     * @returns {{ ok: true, jobId: string } | { ok: false, problem: 'no-plan', detail: string }}
+     */
+    act(o) {
+      const plan = typeof o.planId === 'string' ? plans.get(o.planId) : undefined
+      if (plan === undefined) return { ok: false, problem: 'no-plan', detail: 'that approval is no longer open: ask again' }
+      plans.delete(plan.id)
+      if (deps.now() > plan.expiresAt) return { ok: false, problem: 'no-plan', detail: 'that approval waited too long: ask again' }
+      /** @type {Tx} */
+      const tx = { held: null, timer: null, state: 'running' }
+      const id = deps.jobs.start({
+        view: o.view,
+        kind: plan.autoCommits ? 'statement' : 'transaction',
+        // Its lease run out, a cancel, or the plugin stopping: the statement cancelled, the transaction rolled back
+        stop: async () => {
+          const h = tx.held
+          if (h === null || tx.state === 'done') return
+          if (tx.state === 'running') await h.conn.cancel().catch(() => {})
+          if (!plan.autoCommits) await h.conn.rollback().catch(() => {})
+          done(id, tx)
+        }
+      })
+      txs.set(id, tx)
+      void (async () => {
+        /** @type {ReturnType<typeof setTimeout> | null} */
+        let guard = null
+        try {
+          tx.held = await deps.connections.acquire(plan.profile)
+          const conn = tx.held.conn
+          guard = deps.setTimeout(() => void conn.cancel().catch(() => {}), plan.timeoutMs + GRACE_MS)
+          if (plan.autoCommits) {
+            const r = await conn.run(plan.sql, { readOnly: false, timeoutMs: plan.timeoutMs, maxRows: MAX_ROWS })
+            done(id, tx)
+            deps.jobs.finish(id, { committed: true, autoCommitted: true, ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {}) })
+            return
+          }
+          await conn.begin()
+          const r = await conn.run(plan.sql, { readOnly: false, timeoutMs: plan.timeoutMs, maxRows: MAX_ROWS })
+          if (stopped(id)) return
+          tx.state = 'open'
+          const resultId = r.columns.length > 0 ? deps.results.keep(o.view, r).id : undefined
+          await deps.post({ v: 1, type: 'tx.open', txId: id, ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {}), ...(resultId !== undefined ? { resultId } : {}) }).catch(() => {})
+          tx.timer = deps.setTimeout(() => {
+            if (tx.state !== 'open') return
+            void conn
+              .rollback()
+              .catch(() => {})
+              .then(() => {
+                done(id, tx)
+                deps.jobs.finish(id, { rolledBack: true, detail: 'time' })
+              })
+          }, TX_MAX_MS)
+        } catch (e) {
+          if (stopped(id)) return
+          if (!plan.autoCommits) await tx.held?.conn.rollback().catch(() => {})
+          done(id, tx)
+          deps.jobs.finish(id, { failure: 'failed', detail: e instanceof Error ? e.message : String(e) })
+        } finally {
+          if (guard !== null) deps.clearTimeout(guard)
+        }
+      })()
+      return { ok: true, jobId: id }
+    },
+
+    /**
+     * Ends an open transaction by the person's word.
+     * @param {unknown} txId
+     * @param {'commit' | 'rollback'} how
+     * @returns {Promise<{ ok: true } | { ok: false, problem: 'no-transaction' | 'busy' | 'failed', detail: string }>}
+     */
+    async end(txId, how) {
+      const tx = typeof txId === 'string' ? txs.get(txId) : undefined
+      if (tx === undefined || tx.state === 'done' || tx.held === null) return { ok: false, problem: 'no-transaction', detail: 'that transaction is no longer open: it was committed or rolled back' }
+      if (tx.state === 'running') return { ok: false, problem: 'busy', detail: 'its statement is still running' }
+      const id = /** @type {string} */ (txId)
+      const conn = tx.held.conn
+      tx.state = 'done'
+      clearTimer(tx)
+      try {
+        await (how === 'commit' ? conn.commit() : conn.rollback())
+      } catch (e) {
+        await conn.rollback().catch(() => {})
+        done(id, tx)
+        const detail = e instanceof Error ? e.message : String(e)
+        deps.jobs.finish(id, { failure: 'failed', detail })
+        return { ok: false, problem: 'failed', detail }
+      }
+      done(id, tx)
+      deps.jobs.finish(id, how === 'commit' ? { committed: true } : { rolledBack: true })
+      return { ok: true }
+    }
+  }
+}

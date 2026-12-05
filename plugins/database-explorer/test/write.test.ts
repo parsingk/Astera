@@ -1,0 +1,102 @@
+// Writes (PE-05 stage 3): never on a production profile; each statement approved; run in a transaction left open for the
+// person to commit or roll back, rolled back by itself after 2 minutes, when its view stops renewing it and when the
+// plugin stops; a MySQL schema change said to commit at once, with no rollback offered.
+import { describe, it, expect } from 'vitest'
+import { serverRig, VIEW, PROFILE } from './serverRig'
+
+const UPDATE = "UPDATE items SET name = 'x' WHERE id = 1"
+const updated = (sql: string) => (sql === UPDATE ? { affectedRows: 1 } : {})
+
+async function opened(rig: ReturnType<typeof serverRig>, profile: Record<string, unknown> = PROFILE, sql = UPDATE) {
+  const plan = await rig.ask({ v: 1, type: 'write.plan', profile, sql, timeoutS: 30 })
+  expect(plan.ok, JSON.stringify(plan)).toBe(true)
+  const act = await rig.ask({ v: 1, type: 'write.act', view: VIEW, planId: plan.plan.id })
+  expect(act.ok, JSON.stringify(act)).toBe(true)
+  await rig.settle()
+  return { plan: plan.plan, txId: act.jobId as string }
+}
+
+describe('writes', () => {
+  it('refuses a write on a production profile', async () => {
+    const rig = serverRig()
+    expect(await rig.ask({ v: 1, type: 'write.plan', profile: { ...PROFILE, production: true }, sql: UPDATE })).toMatchObject({ ok: false, problem: 'production' })
+    expect(await rig.ask({ v: 1, type: 'write.plan', profile: { ...PROFILE, kind: 'redis', database: 0 }, sql: UPDATE })).toMatchObject({ ok: false, problem: 'bad-input' })
+    expect(rig.driver.opened).toEqual([])
+  })
+
+  it('runs an approved write in a transaction left open for the person, until they commit', async () => {
+    const rig = serverRig({ script: updated })
+    const { plan, txId } = await opened(rig)
+    expect(plan).toMatchObject({ profileName: 'Local', database: 'shop', statement: UPDATE, autoCommits: false })
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run'])
+    expect(rig.calls()[1].o).toMatchObject({ readOnly: false })
+    expect(rig.posted.find((m) => m.type === 'tx.open')).toEqual({ v: 1, type: 'tx.open', txId, affectedRows: 1 })
+    expect(await rig.ask({ v: 1, type: 'tx.commit', txId })).toEqual({ v: 1, ok: true })
+    await rig.settle()
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'commit'])
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ committed: true })
+  })
+
+  it('rolls back when the person says so', async () => {
+    const rig = serverRig({ script: updated })
+    const { txId } = await opened(rig)
+    expect(await rig.ask({ v: 1, type: 'tx.rollback', txId })).toEqual({ v: 1, ok: true })
+    await rig.settle()
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ rolledBack: true })
+  })
+
+  it('rolls an open transaction back after 2 minutes, and says a commit came too late', async () => {
+    const rig = serverRig({ script: updated })
+    const { txId } = await opened(rig)
+    for (let t = 0; t < 130; t += 10) {
+      await rig.advance(10_000)
+      await rig.ask({ v: 1, type: 'renew', view: VIEW, jobIds: [txId], hidden: false })
+    }
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ rolledBack: true, detail: 'time' })
+    expect(await rig.ask({ v: 1, type: 'tx.commit', txId })).toMatchObject({ ok: false, problem: 'no-transaction' })
+  })
+
+  it('rolls an open transaction back when its view stops renewing it, and when the plugin stops', async () => {
+    const lease = serverRig({ script: updated })
+    const a = await opened(lease)
+    await lease.advance(31_000)
+    expect(lease.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(lease.posted.find((m) => m.type === 'job.end' && m.jobId === a.txId)).toMatchObject({ failure: 'cancelled', detail: 'lease' })
+    const stop = serverRig({ script: updated })
+    await opened(stop)
+    stop.s.stop()
+    await stop.settle()
+    expect(stop.calls().map((c) => c.what)).toContain('rollback')
+  })
+
+  it('rolls back a write that failed, and says why', async () => {
+    const rig = serverRig({ script: () => Promise.reject(new Error("Duplicate entry '1' for key 'PRIMARY'")) })
+    const { txId } = await opened(rig, PROFILE, 'INSERT INTO items (id) VALUES (1)')
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ failure: 'failed', detail: "Duplicate entry '1' for key 'PRIMARY'" })
+  })
+
+  it('says a MySQL schema change commits at once and offers no rollback', async () => {
+    const rig = serverRig()
+    const { plan, txId } = await opened(rig, PROFILE, 'CREATE TABLE t (id int)')
+    expect(plan.autoCommits).toBe(true)
+    expect(rig.calls().map((c) => c.what)).toEqual(['run'])
+    expect(rig.posted.find((m) => m.type === 'tx.open')).toBeUndefined()
+    expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ committed: true, autoCommitted: true })
+    const pg = serverRig()
+    const p = await pg.ask({ v: 1, type: 'write.plan', profile: { ...PROFILE, kind: 'postgres', port: 5432 }, sql: '  create table t (id int)' })
+    expect(p.plan.autoCommits).toBe(false)
+  })
+
+  it('takes a plan once, and not after two minutes', async () => {
+    const rig = serverRig({ script: updated })
+    const plan = await rig.ask({ v: 1, type: 'write.plan', profile: PROFILE, sql: UPDATE })
+    expect((await rig.ask({ v: 1, type: 'write.act', view: VIEW, planId: plan.plan.id })).ok).toBe(true)
+    expect(await rig.ask({ v: 1, type: 'write.act', view: VIEW, planId: plan.plan.id })).toMatchObject({ ok: false, problem: 'no-plan' })
+    const later = await rig.ask({ v: 1, type: 'write.plan', profile: PROFILE, sql: UPDATE })
+    await rig.advance(121_000)
+    expect(await rig.ask({ v: 1, type: 'write.act', view: VIEW, planId: later.plan.id })).toMatchObject({ ok: false, problem: 'no-plan' })
+  })
+})
