@@ -25,7 +25,8 @@ export default {
       platform: process.platform,
       post: (message) => ctx.panels.post(message),
       now: Date.now,
-      log: ctx.log
+      log: ctx.log,
+      secrets: ctx.secrets
     })
     server = s
     ctx.signal.addEventListener('abort', () => s.stop(), { once: true })
