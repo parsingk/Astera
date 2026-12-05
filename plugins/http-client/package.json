@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/http-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "displayName": "HTTP API Client",
   "description": "Compose and send HTTP requests from Astera through its network broker, with environments, history and collections kept per project and credentials masked.",

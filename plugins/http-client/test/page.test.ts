@@ -9,7 +9,7 @@ import { loadUi } from './loadUi'
 
 const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 const read = (file: string): string => readFileSync(path.join(ui, file), 'utf8')
-const LIBS = ['lib/text.js', 'lib/request.js', 'lib/mask.js', 'lib/store.js', 'lib/response.js', 'lib/snapshot.js']
+const LIBS = ['lib/text.js', 'lib/request.js', 'lib/mask.js', 'lib/store.js', 'lib/response.js', 'lib/snapshot.js', 'lib/listbox.js']
 const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('the HTTP client’s page', () => {
@@ -24,14 +24,16 @@ describe('the HTTP client’s page', () => {
   })
 
   it('names only files it carries', () => {
-    const named = [...read('index.html').matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1])
+    // An icon's <use href="#…"> names a symbol of the page itself
+    const named = [...read('index.html').matchAll(/(?:src|href)="([^"#][^"]*)"/g)].map((m) => m[1])
     expect(named).toContain('panel.css')
     for (const file of named) expect(existsSync(path.join(ui, file)), file).toBe(true)
   })
 
   it('keeps to what a plugin page may do', () => {
     expect(read('index.html')).not.toMatch(/\son[a-z]+=/i)
-    for (const file of ['index.html', 'panel.css', ...scripts()]) expect(read(file), file).not.toMatch(/https?:\/\//)
+    // The SVG namespace an icon is made in is a name, not an address the page loads
+    for (const file of ['index.html', 'panel.css', ...scripts()]) expect(read(file).split("'http://www.w3.org/2000/svg'").join(''), file).not.toMatch(/https?:\/\//)
     for (const file of scripts()) expect(read(file), file).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/)
   })
 
@@ -45,7 +47,7 @@ describe('the HTTP client’s page', () => {
   })
 
   it('its modules load together and each names itself', () => {
-    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['mask', 'request', 'response', 'snapshot', 'store', 'text'])
+    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['listbox', 'mask', 'request', 'response', 'snapshot', 'store', 'text'])
   })
 
   it('asks Astera for the language and the project', () => {
@@ -75,5 +77,50 @@ describe('the HTTP client’s page', () => {
   // The real run showed a long request name pushing its row's buttons under the request column in a 730 px tab
   it('lets the side column’s lists shrink to the column', () => {
     expect(read('panel.css')).toMatch(/\.list \{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
+  })
+})
+
+// The plugin panel theme design: the panel draws from the theme, its four choices are the app's own lists, a response body
+// copies, and a collection's import and export are buttons with words
+describe('HTTP Client’s page in the app’s theme', () => {
+  it('has no native select', () => {
+    expect(read('index.html')).not.toMatch(/<select\b/)
+    for (const id of ['env', 'col', 'method', 'body-kind']) expect(read('panel.js'), id).toContain(`listbox.attach($('${id}'), $('${id}-list')`)
+  })
+
+  it('the response line has Copy before the snapshot', () => {
+    const page = read('index.html')
+    expect(page.indexOf('id="res-copy"')).toBeGreaterThan(-1)
+    expect(page.indexOf('id="res-copy"')).toBeLessThan(page.indexOf('id="snapshot"'))
+  })
+
+  it('collections show add, import and export as labelled buttons and rename and delete as icons', () => {
+    const page = read('index.html')
+    for (const [id, key] of [['col-add', 'addCurrent'], ['col-import', 'import'], ['col-export', 'export']]) expect(page).toMatch(new RegExp(`id="${id}"[^>]*>(?:<svg[^]*?</svg>)?<span data-text="${key}"`))
+    for (const [id, key] of [['col-rename', 'rename'], ['col-delete', 'delete']]) expect(page).toMatch(new RegExp(`id="${id}"[^>]*data-title="${key}"`))
+  })
+
+  it('copies through clipboard.writeText only in the Copy handler, never navigator.clipboard', () => {
+    const js = read('panel.js')
+    for (const file of scripts()) expect(read(file), file).not.toMatch(/navigator\.clipboard/)
+    expect(js.split('bridge.clipboard.writeText(').length - 1).toBe(1)
+    expect(js).toContain("$('res-copy').addEventListener('click', () => void copyResponse())")
+    expect(js).toContain('response.copyTextOf(last === null ? null : last.res, CLIPBOARD_MAX)')
+  })
+
+  it('colours a JSON body through text nodes', () => {
+    expect(read('panel.js')).toContain('response.jsonTokens(v.text)')
+  })
+
+  it('draws on the theme’s background', () => {
+    expect(read('panel.css')).toMatch(/body \{[^}]*background: var\(--astera-bg, #0a0a0a\);/)
+  })
+
+  it('draws only from --astera variables', () => {
+    const css = read('panel.css').replace(/var\(--astera-[a-z-]+(?:,(?:[^()]|\([^()]*\))*)?\)/g, 'VAR')
+    expect(css).not.toMatch(/\b(?:Canvas|CanvasText|GrayText|ButtonFace|ButtonText|Field|FieldText|Highlight)\b/)
+    expect(css).not.toMatch(/rgba?\(/)
+    expect([...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]).filter((c) => c !== '#fff')).toEqual([])
+    expect(css).not.toMatch(/var\(--(?!astera-)/)
   })
 })

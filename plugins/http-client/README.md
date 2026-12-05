@@ -21,6 +21,9 @@ snapshot of one request you can hand to an agent.
   comes back as `••••`: the panel says so and will not send it until you type it again.
 - Collections: named, ordered requests. Add the current request, open, rename, reorder, remove one, delete the
   collection; export it to a JSON file in the project and import one back.
+- **Copy** puts the last answer's body on the clipboard as it came (not as shown, pretty-printed), right after your
+  click. A binary body, a body Astera cut at 20 MiB and a body larger than the clipboard takes at once (10 MiB) are not
+  copied: the panel says so and points to the snapshot.
 - **Save as snapshot** writes the last request and its answer, masked, as a Markdown file you name in the project.
   That is how an agent gets it: nothing is sent anywhere by itself.
 - Opens as a tab (the command "Open HTTP client") and in the sidebar. Both can be open on one project; each shows what

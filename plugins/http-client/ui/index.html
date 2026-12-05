@@ -10,117 +10,155 @@
     <script src="lib/store.js" defer></script>
     <script src="lib/response.js" defer></script>
     <script src="lib/snapshot.js" defer></script>
+    <script src="lib/listbox.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M13.5 6.5l4 4" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></symbol>
+      <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7-7-1z" /></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></symbol>
+      <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 16v3h14v-3" /></symbol>
+      <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V5M8 9l4-4 4 4M5 16v3h14v-3" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" /></symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z" /><path d="M12 10v5M12 18h.01" /></symbol>
+    </svg>
+
     <div class="layout">
       <aside class="side">
         <section>
-          <h2 data-text="envTitle">Environment</h2>
-          <div class="line">
-            <select id="env" data-label="envTitle"></select>
-            <button id="env-edit" type="button" data-text="edit">Edit</button>
-            <button id="env-new" type="button" data-text="newEnv">New environment</button>
+          <div class="sec-head">
+            <span data-text="envTitle">Environment</span>
+            <button id="env-edit" type="button" class="icon-btn" data-title="edit"><svg class="i"><use href="#i-edit" /></svg></button>
+            <button id="env-new" type="button" class="icon-btn" data-title="newEnv"><svg class="i"><use href="#i-plus" /></svg></button>
           </div>
-          <div id="env-editor" class="box" hidden>
+          <div class="picker">
+            <button id="env" type="button" class="select" data-label="envTitle"><span id="env-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>
+            <ul id="env-list" class="menu"></ul>
+          </div>
+          <div id="env-editor" class="card plain" hidden>
             <input id="env-name" type="text" data-label="envName" />
-            <div id="env-rows"></div>
-            <div class="line">
-              <button id="env-add" type="button" data-text="addVariable">Add variable</button>
-              <button id="env-save" type="button" data-text="save">Save</button>
-              <button id="env-delete" type="button" data-text="delete">Delete</button>
-              <button id="env-close" type="button" data-text="close">Close</button>
+            <div id="env-rows" class="kv-rows"></div>
+            <div class="actions">
+              <button id="env-add" type="button" class="ghost small"><svg class="i"><use href="#i-plus" /></svg><span data-text="addVariable">Add variable</span></button>
+              <span class="grow"></span>
+              <button id="env-save" type="button" class="primary small" data-text="save">Save</button>
+              <button id="env-delete" type="button" class="small" data-text="delete">Delete</button>
+              <button id="env-close" type="button" class="ghost small" data-text="close">Close</button>
             </div>
           </div>
         </section>
         <section>
-          <div class="line">
-            <h2 data-text="historyTitle">History</h2>
-            <button id="history-clear" type="button" class="small" data-text="clear">Clear</button>
+          <div class="sec-head">
+            <span data-text="historyTitle">History</span>
+            <button id="history-clear" type="button" class="icon-btn" data-title="clear"><svg class="i"><use href="#i-trash" /></svg></button>
           </div>
-          <p id="history-empty" class="muted" data-text="historyEmpty">Requests you send show here.</p>
-          <ul id="history" class="list"></ul>
+          <p id="history-empty" class="note small" data-text="historyEmpty">Requests you send show here.</p>
+          <ul id="history" class="list rows"></ul>
         </section>
         <section>
-          <div class="line">
-            <h2 data-text="collectionsTitle">Collections</h2>
-            <button id="col-new" type="button" class="small" data-text="newCollection">New</button>
-            <button id="col-import" type="button" class="small" data-text="import">Import</button>
+          <div class="sec-head">
+            <span data-text="collectionsTitle">Collections</span>
+            <button id="col-new" type="button" class="icon-btn" data-title="newCollection"><svg class="i"><use href="#i-plus" /></svg></button>
           </div>
-          <select id="col" data-label="collectionsTitle"></select>
+          <div class="pick-row">
+            <div class="picker grow">
+              <button id="col" type="button" class="select" data-label="collectionsTitle"><span id="col-value" class="v"></span><span id="col-count" class="k"></span><svg class="i chev"><use href="#i-down" /></svg></button>
+              <ul id="col-list" class="menu"></ul>
+            </div>
+            <button id="col-rename" type="button" class="icon-btn" data-title="rename" disabled><svg class="i"><use href="#i-edit" /></svg></button>
+            <button id="col-delete" type="button" class="icon-btn danger" data-title="delete" disabled><svg class="i"><use href="#i-trash" /></svg></button>
+          </div>
           <div id="col-box" hidden>
-            <p id="col-empty" class="muted" data-text="collectionEmpty">This collection has no request yet.</p>
-            <ul id="col-requests" class="list"></ul>
-            <div class="line">
-              <button id="col-add" type="button" class="small" data-text="addCurrent">Add this request</button>
-              <button id="col-rename" type="button" class="small" data-text="rename">Rename</button>
-              <button id="col-export" type="button" class="small" data-text="export">Export</button>
-              <button id="col-delete" type="button" class="small" data-text="delete">Delete</button>
-            </div>
+            <p id="col-empty" class="note small" data-text="collectionEmpty">This collection has no request yet.</p>
+            <ul id="col-requests" class="list rows"></ul>
+          </div>
+          <div class="tools">
+            <button id="col-add" type="button" class="ghost small" disabled><svg class="i"><use href="#i-plus" /></svg><span data-text="addCurrent">Add this request</span></button>
+            <button id="col-import" type="button" class="ghost small"><svg class="i"><use href="#i-import" /></svg><span data-text="import">Import</span></button>
+            <button id="col-export" type="button" class="ghost small" disabled><svg class="i"><use href="#i-export" /></svg><span data-text="export">Export</span></button>
           </div>
         </section>
         <section>
-          <h2 data-text="secretsTitle">Secrets</h2>
-          <p id="secrets-empty" class="muted" data-text="secretsEmpty"></p>
-          <ul id="secrets" class="list"></ul>
+          <div class="sec-head"><span data-text="secretsTitle">Secrets</span></div>
+          <p id="secrets-empty" class="note small" data-text="secretsEmpty"></p>
+          <ul id="secrets" class="list rows"></ul>
         </section>
-        <p id="no-project" class="muted" data-text="noProjectNote" hidden></p>
+        <p id="no-project" class="note small" data-text="noProjectNote" hidden></p>
       </aside>
+
       <main class="main">
-        <div class="line request-line">
-          <select id="method" data-label="method"></select>
-          <input id="url" type="text" spellcheck="false" data-label="url" data-placeholder="urlPlaceholder" />
-          <button id="send" type="button" class="primary" data-text="send">Send</button>
+        <div class="request-line">
+          <div class="picker method-picker">
+            <button id="method" type="button" class="select mono" data-label="method"><span id="method-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>
+            <ul id="method-list" class="menu"></ul>
+          </div>
+          <input id="url" type="text" class="mono" spellcheck="false" data-label="url" data-placeholder="urlPlaceholder" />
+          <button id="send" type="button" class="primary"><svg class="i"><use href="#i-send" /></svg><span data-text="send">Send</span></button>
           <button id="cancel" type="button" data-text="cancel" hidden>Cancel</button>
         </div>
         <div class="tabs" role="tablist">
-          <button id="tab-params" type="button" role="tab" aria-selected="true" data-tab="params" data-text="tabParams">Params</button>
-          <button id="tab-headers" type="button" role="tab" aria-selected="false" data-tab="headers" data-text="tabHeaders">Headers</button>
+          <button id="tab-params" type="button" role="tab" aria-selected="true" data-tab="params"><span data-text="tabParams">Params</span><span id="count-params" class="count"></span></button>
+          <button id="tab-headers" type="button" role="tab" aria-selected="false" data-tab="headers"><span data-text="tabHeaders">Headers</span><span id="count-headers" class="count"></span></button>
           <button id="tab-body" type="button" role="tab" aria-selected="false" data-tab="body" data-text="tabBody">Body</button>
           <button id="tab-settings" type="button" role="tab" aria-selected="false" data-tab="settings" data-text="tabSettings">Settings</button>
         </div>
         <div id="pane-params" class="pane" role="tabpanel">
-          <div id="params"></div>
-          <button id="params-add" type="button" class="small" data-text="addParam">Add parameter</button>
+          <div id="params" class="kv-rows"></div>
+          <div><button id="params-add" type="button" class="ghost small"><svg class="i"><use href="#i-plus" /></svg><span data-text="addParam">Add parameter</span></button></div>
         </div>
         <div id="pane-headers" class="pane" role="tabpanel" hidden>
-          <div id="headers"></div>
-          <button id="headers-add" type="button" class="small" data-text="addHeader">Add header</button>
+          <div id="headers" class="kv-rows"></div>
+          <div><button id="headers-add" type="button" class="ghost small"><svg class="i"><use href="#i-plus" /></svg><span data-text="addHeader">Add header</span></button></div>
         </div>
         <div id="pane-body" class="pane" role="tabpanel" hidden>
-          <select id="body-kind" data-label="bodyKind"></select>
-          <p id="body-note" class="muted" hidden></p>
+          <div class="picker body-picker">
+            <button id="body-kind" type="button" class="select" data-label="bodyKind"><span id="body-kind-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>
+            <ul id="body-kind-list" class="menu"></ul>
+          </div>
+          <p id="body-note" class="note" hidden></p>
           <textarea id="body" spellcheck="false" data-label="tabBody"></textarea>
         </div>
         <div id="pane-settings" class="pane" role="tabpanel" hidden>
-          <label for="timeout" data-text="timeout">Timeout in seconds (1 to 120)</label>
-          <input id="timeout" type="number" min="1" max="120" step="1" value="30" />
+          <label class="inline" for="timeout"><span data-text="timeout">Timeout in seconds (1 to 120)</span><input id="timeout" class="num" type="number" min="1" max="120" step="1" value="30" /></label>
         </div>
-        <div id="ask" class="ask" role="group" aria-labelledby="ask-text" hidden>
-          <span id="ask-text"></span>
+        <div id="ask" class="card plain" role="group" aria-labelledby="ask-text" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-send" /></svg><span id="ask-text"></span></div>
           <input id="ask-input" type="text" hidden />
-          <label id="ask-remember-label" hidden><input id="ask-remember" type="checkbox" /> <span data-text="remember">Don't ask again for this origin</span></label>
-          <button id="ask-yes" type="button"></button>
-          <button id="ask-no" type="button"></button>
+          <label id="ask-remember-label" class="check" hidden><input id="ask-remember" type="checkbox" /> <span data-text="remember">Don't ask again for this origin</span></label>
+          <div class="actions">
+            <button id="ask-yes" type="button" class="primary"></button>
+            <button id="ask-no" type="button"></button>
+          </div>
         </div>
-        <div id="alert" class="alert" role="alert" hidden>
-          <span id="alert-text"></span>
-          <button id="alert-action" type="button" hidden></button>
+        <div id="alert" class="card err" role="alert" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
+          <div class="actions"><button id="alert-action" type="button" hidden></button></div>
         </div>
         <p id="status" class="status" aria-live="polite"></p>
         <section class="response">
-          <div class="line">
-            <h2 data-text="responseTitle">Response</h2>
-            <span id="res-line" class="muted"></span>
-            <button id="snapshot" type="button" class="small" data-text="snapshot" disabled>Save as snapshot</button>
+          <div class="res-head">
+            <span class="res-title" data-text="responseTitle">Response</span>
+            <span id="res-status" class="pill" hidden></span>
+            <span id="res-line"></span>
+            <span class="grow"></span>
+            <button id="res-copy" type="button" class="ghost" disabled><svg class="i"><use id="res-copy-icon" href="#i-copy" /></svg><span id="res-copy-label" data-text="copy">Copy</span></button>
+            <button id="snapshot" type="button" class="ghost" disabled><svg class="i"><use href="#i-save" /></svg><span data-text="snapshot">Save as snapshot</span></button>
           </div>
-          <p id="res-empty" class="muted" data-text="noResponse">Send a request to see its answer here.</p>
-          <p id="res-note" class="note" hidden></p>
+          <p id="res-empty" class="note" data-text="noResponse">Send a request to see its answer here.</p>
+          <p id="res-note" class="note warn" hidden></p>
           <details id="res-headers-box" hidden>
-            <summary data-text="headersTitle">Headers</summary>
-            <table id="res-headers"></table>
+            <summary><svg class="i chev"><use href="#i-right" /></svg><span data-text="headersTitle">Headers</span> <span id="res-headers-count" class="faint"></span></summary>
+            <div class="grid-wrap"><table id="res-headers" class="grid"></table></div>
           </details>
-          <pre id="res-body" hidden></pre>
+          <pre id="res-body" class="view" hidden></pre>
         </section>
       </main>
     </div>

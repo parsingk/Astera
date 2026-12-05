@@ -7,6 +7,12 @@ const { text } = loadUi(['lib/text.js'])
 const placeholders = (s: string): string[] => [...s.matchAll(/\{([a-zA-Z]+)\}/g)].map((m) => m[1]).sort()
 
 describe('the panel’s text', () => {
+  // Plugin panel theme design: Copy's words, and why it does not copy
+  it('has the words of Copy', () => {
+    for (const k of ['copy', 'copied', 'copyFailed', 'copyBinary', 'copyTruncated', 'copyTooLarge']) expect(Object.keys(text.STRINGS.en), k).toContain(k)
+    expect(text.STRINGS.en.resLine).toBe('{time} · {size}')
+  })
+
   it('has every key in all four languages and nothing else', () => {
     expect([...text.LANGS]).toEqual(['en', 'ko', 'ja', 'es'])
     const keys = Object.keys(text.STRINGS.en).sort()

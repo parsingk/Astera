@@ -5,7 +5,7 @@
 // hidden desktop. Text goes in with textContent.
 'use strict'
 ;(() => {
-  const { text, request, mask, store, response, snapshot } = globalThis.httpClient
+  const { text, request, mask, store, response, snapshot, listbox } = globalThis.httpClient
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
@@ -27,6 +27,16 @@
   let counter = 0
   /** The last request sent, composed (variables filled in, secret references as written), and its answer or null. */
   let last = null
+  /** The most one clipboard call takes, as JSON (the bridge's 10 MiB), and the timer that puts Copy's words back. */
+  const CLIPBOARD_MAX = 10 * 1024 * 1024
+  let copyFlash = null
+  /** The body kinds the body's listbox offers, and the listboxes of the page. */
+  const BODY_KINDS = ['none', 'json', 'text']
+  const BODY_LABELS = { none: 'bodyNone', json: 'bodyJson', text: 'bodyText' }
+  let methodBox = null
+  let bodyBox = null
+  let colBox = null
+  let envBox = null
   /** Origins the person said not to ask about again, for this panel session only. */
   const trusted = new Set()
   /** Files Export and Save as snapshot named, kept when their write needs one more click after a slow dialog. */
@@ -44,12 +54,23 @@
     const e = document.createElement(tag)
     for (const [k, v] of Object.entries(props)) {
       if (k === 'text') e.textContent = v
-      else if (k.startsWith('aria') || k === 'title' || k === 'placeholder') e.setAttribute(k === 'ariaLabel' ? 'aria-label' : k, v)
+      else if (k.startsWith('aria') || k === 'title' || k === 'placeholder') e.setAttribute(k.replace(/^aria([A-Z])/, (_, c) => `aria-${c.toLowerCase()}`), v)
       else e[k] = v
     }
     e.append(...children)
     return e
   }
+  /** One of the page's icons (the sprite in index.html). */
+  const icon = (name) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('class', 'i')
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+    use.setAttribute('href', `#i-${name}`)
+    svg.append(use)
+    return svg
+  }
+  /** A method as the lists show it, coloured by its kind. */
+  const methodTag = (m) => el('span', { className: `method m-${m.toLowerCase()}`, text: m })
 
   // ---- Text and messages
 
@@ -58,6 +79,10 @@
     for (const e of document.querySelectorAll('[data-text]')) e.textContent = t(e.dataset.text)
     for (const e of document.querySelectorAll('[data-label]')) e.setAttribute('aria-label', t(e.dataset.label))
     for (const e of document.querySelectorAll('[data-placeholder]')) e.setAttribute('placeholder', t(e.dataset.placeholder))
+    for (const e of document.querySelectorAll('[data-title]')) {
+      e.setAttribute('title', t(e.dataset.title))
+      e.setAttribute('aria-label', t(e.dataset.title))
+    }
   }
 
   const showStatus = (message) => {
@@ -148,12 +173,14 @@
   // ---- The request being composed
 
   function renderRows(box, rows) {
+    const count = $(`count-${box.id}`)
+    if (count !== null) count.textContent = rows.length > 0 ? String(rows.length) : ''
     box.replaceChildren(
       ...rows.map((r, i) => {
         const on = el('input', { type: 'checkbox', checked: r.on, ariaLabel: t('rowOn') })
         const name = el('input', { type: 'text', value: r.name, placeholder: t('rowName'), ariaLabel: t('rowName'), spellcheck: false })
         const value = el('input', { type: 'text', value: r.value, placeholder: t('rowValue'), ariaLabel: t('rowValue'), spellcheck: false })
-        const del = el('button', { type: 'button', text: '×', ariaLabel: t('remove'), title: t('remove') })
+        const del = el('button', { type: 'button', className: 'icon-btn danger', ariaLabel: t('remove'), title: t('remove') }, [icon('trash')])
         on.addEventListener('change', () => (rows[i].on = on.checked))
         name.addEventListener('input', () => (rows[i].name = name.value))
         value.addEventListener('input', () => (rows[i].value = value.value))
@@ -161,28 +188,26 @@
           rows.splice(i, 1)
           renderRows(box, rows)
         })
-        return el('div', { className: 'row' }, [on, name, value, del])
+        return el('div', { className: 'kv' }, [on, name, value, del])
       })
     )
   }
 
-  function fillSelects() {
-    const method = $('method')
-    method.replaceChildren(...request.METHODS.map((m) => el('option', { value: m, text: m })))
-    $('body-kind').replaceChildren(
-      el('option', { value: 'none', text: t('bodyNone') }),
-      el('option', { value: 'json', text: t('bodyJson') }),
-      el('option', { value: 'text', text: t('bodyText') })
-    )
+  /** The method's listbox face, coloured by the method. */
+  function showMethod() {
+    $('method-value').textContent = draft.method
+    $('method').className = `select mono m-${draft.method.toLowerCase()}`
+    methodBox?.refresh()
   }
 
   /** The page from the draft. */
   function showDraft() {
-    $('method').value = draft.method
+    showMethod()
     $('url').value = draft.url
     renderRows($('params'), draft.params)
     renderRows($('headers'), draft.headers)
-    $('body-kind').value = draft.bodyKind
+    $('body-kind-value').textContent = t(BODY_LABELS[draft.bodyKind] ?? 'bodyNone')
+    bodyBox?.refresh()
     $('body').value = draft.body
     $('timeout').value = String(draft.timeoutS)
     bodyNote()
@@ -200,6 +225,7 @@
     $('send').disabled = inflight !== null
     $('cancel').hidden = inflight === null
     $('snapshot').disabled = last === null
+    $('res-copy').disabled = !copyable()
   }
 
   const varsOf = () => {
@@ -223,6 +249,7 @@
   function clearResponse() {
     $('res-empty').hidden = false
     $('res-line').textContent = ''
+    $('res-status').hidden = true
     $('res-note').hidden = true
     $('res-headers-box').hidden = true
     $('res-body').hidden = true
@@ -231,15 +258,21 @@
   function showResponse(res) {
     const v = response.viewOf(res)
     $('res-empty').hidden = true
-    $('res-line').textContent = t('resLine', { status: res.status, time: response.formatMs(res.ms), size: response.formatBytes(v.bytes) })
+    $('res-status').textContent = String(res.status)
+    $('res-status').className = `pill s${Math.floor(res.status / 100)}`
+    $('res-status').hidden = false
+    $('res-line').textContent = t('resLine', { time: response.formatMs(res.ms), size: response.formatBytes(v.bytes) })
     const notes = [v.truncated ? t('truncated') : '', v.redirectedTo !== null ? t('redirectStopped', { origin: v.redirectedTo }) : ''].filter((s) => s !== '')
     $('res-note').textContent = notes.join(' ')
     $('res-note').hidden = notes.length === 0
     const rows = Object.entries(res.headers ?? {}).map(([name, value]) => el('tr', {}, [el('td', { text: name }), el('td', { text: String(value) })]))
     $('res-headers').replaceChildren(...rows)
     $('res-headers-box').hidden = rows.length === 0
+    $('res-headers-count').textContent = String(rows.length)
     const body = $('res-body')
-    body.textContent = v.kind === 'binary' ? t('binaryBody', { size: response.formatBytes(v.bytes) }) : v.text === '' ? t('emptyBody') : v.text
+    // A JSON body coloured through text nodes, one a token; no HTML is made from what a server sent
+    if (v.kind === 'json') body.replaceChildren(...response.jsonTokens(v.text).map((tok) => el('span', { className: tok.kind, text: tok.text })))
+    else body.textContent = v.kind === 'binary' ? t('binaryBody', { size: response.formatBytes(v.bytes) }) : v.text === '' ? t('emptyBody') : v.text
     body.hidden = false
   }
 
@@ -349,9 +382,11 @@
     $('history').replaceChildren(
       ...history.map((h) => {
         const line = `${h.method} ${h.url}${h.status === null ? '' : ` · ${h.status}`}`
-        const b = el('button', { type: 'button', text: line, title: line })
+        const parts = [methodTag(h.method), el('span', { className: 'path', text: h.url })]
+        if (h.status !== null) parts.push(el('span', { className: `code s${Math.floor(h.status / 100)}`, text: String(h.status) }))
+        const b = el('button', { type: 'button', className: 'name', title: line }, parts)
         b.addEventListener('click', () => void openHistory(h.id))
-        return el('li', {}, [b])
+        return el('li', { className: 'row' }, [b])
       })
     )
   }
@@ -395,23 +430,25 @@
   const isNamed = (x) => x !== null && typeof x === 'object' && typeof x.id === 'string' && typeof x.name === 'string'
 
   function renderCollections() {
-    $('col').replaceChildren(el('option', { value: '', text: t('noCollection') }), ...collections.map((c) => el('option', { value: c.id, text: c.name })))
-    $('col').value = collection?.id ?? ''
+    $('col-value').textContent = collection === null ? t('noCollection') : collection.name
+    $('col-count').textContent = collection === null ? '' : String(collection.requests.length)
+    colBox?.refresh()
     $('col-box').hidden = collection === null
+    for (const id of ['col-rename', 'col-delete', 'col-add', 'col-export']) $(id).disabled = collection === null
     if (collection === null) return
     $('col-empty').hidden = collection.requests.length > 0
     $('col-requests').replaceChildren(
       ...collection.requests.map((r, i) => {
-        const open = el('button', { type: 'button', text: r.name, title: `${r.draft.method} ${r.draft.url}` })
+        const open = el('button', { type: 'button', className: 'name', title: `${r.draft.method} ${r.draft.url}` }, [methodTag(r.draft.method), el('span', { className: 'label', text: r.name })])
         open.addEventListener('click', () => openDraft(clone(r.draft), false))
-        const up = el('button', { type: 'button', className: 'small', text: '↑', ariaLabel: t('moveUp'), title: t('moveUp'), disabled: i === 0 })
-        const down = el('button', { type: 'button', className: 'small', text: '↓', ariaLabel: t('moveDown'), title: t('moveDown'), disabled: i === collection.requests.length - 1 })
-        const del = el('button', { type: 'button', className: 'small', text: '×', ariaLabel: t('remove'), title: t('remove') })
+        const up = el('button', { type: 'button', className: 'icon-btn', ariaLabel: t('moveUp'), title: t('moveUp'), disabled: i === 0 }, [icon('up')])
+        const down = el('button', { type: 'button', className: 'icon-btn', ariaLabel: t('moveDown'), title: t('moveDown'), disabled: i === collection.requests.length - 1 }, [icon('down')])
+        const del = el('button', { type: 'button', className: 'icon-btn danger', ariaLabel: t('remove'), title: t('remove') }, [icon('trash')])
         const id = collection.id
         up.addEventListener('click', () => void changeRequests(id, (list) => store.movedRequest(list, r.id, -1)))
         down.addEventListener('click', () => void changeRequests(id, (list) => store.movedRequest(list, r.id, 1)))
         del.addEventListener('click', () => void changeRequests(id, (list) => list.filter((x) => x.id !== r.id)))
-        return el('li', {}, [open, up, down, del])
+        return el('li', { className: 'row' }, [open, el('span', { className: 'acts' }, [up, down, del])])
       })
     )
   }
@@ -593,8 +630,8 @@
   const readEnvs = async () => (await readNow(K.environments, isEnv)).map(envOf)
 
   function renderEnvs() {
-    $('env').replaceChildren(el('option', { value: '', text: t('noEnv') }), ...envs.map((e) => el('option', { value: e.id, text: e.name })))
-    $('env').value = envId
+    $('env-value').textContent = envs.find((e) => e.id === envId)?.name ?? t('noEnv')
+    envBox?.refresh()
     $('env-edit').disabled = envId === ''
     $('env-editor').hidden = editing === null
     if (editing === null) return
@@ -604,14 +641,14 @@
       ...editing.vars.map((v, i) => {
         const name = el('input', { type: 'text', value: v.name, placeholder: t('varName'), ariaLabel: t('varName'), spellcheck: false })
         const value = el('input', { type: 'text', value: v.value, placeholder: t('varValue'), ariaLabel: t('varValue'), spellcheck: false })
-        const del = el('button', { type: 'button', text: '×', ariaLabel: t('remove'), title: t('remove') })
+        const del = el('button', { type: 'button', className: 'icon-btn danger', ariaLabel: t('remove'), title: t('remove') }, [icon('trash')])
         name.addEventListener('input', () => (editing.vars[i].name = name.value))
         value.addEventListener('input', () => (editing.vars[i].value = value.value))
         del.addEventListener('click', () => {
           editing.vars.splice(i, 1)
           renderEnvs()
         })
-        return el('div', { className: 'row' }, [el('span'), name, value, del])
+        return el('div', { className: 'kv env' }, [name, value, del])
       })
     )
   }
@@ -674,9 +711,9 @@
     $('secrets-empty').hidden = secrets.length > 0
     $('secrets').replaceChildren(
       ...secrets.map((s) => {
-        const del = el('button', { type: 'button', className: 'small', text: t('delete') })
+        const del = el('button', { type: 'button', className: 'icon-btn danger', ariaLabel: t('delete'), title: t('delete') }, [icon('trash')])
         del.addEventListener('click', () => void deleteSecret(s.name))
-        return el('li', {}, [el('span', { text: `${s.name} · ${s.origins.join(', ')}`, title: s.origins.join('\n') }), del])
+        return el('li', { className: 'row', title: s.origins.join('\n') }, [icon('lock'), el('span', { className: 'label mono', text: s.name }), el('span', { className: 'sub', text: s.origins.join(', ') }), el('span', { className: 'acts' }, [del])])
       })
     )
   }
@@ -723,6 +760,35 @@
     }
   }
 
+  // ---- Copying the response body: as it came, right after the click, never a body Astera cut
+
+  /** Whether Copy is offered: a body there is to copy; one cut or too large is offered and says why on a click. */
+  function copyable() {
+    const c = response.copyTextOf(last === null ? null : last.res, CLIPBOARD_MAX)
+    return c.ok || c.why === 'truncated' || c.why === 'tooLarge'
+  }
+  function setCopyButton(iconName, words) {
+    if (copyFlash !== null) clearTimeout(copyFlash)
+    copyFlash = null
+    $('res-copy-icon').setAttribute('href', `#i-${iconName}`)
+    $('res-copy-label').textContent = words
+  }
+  async function copyResponse() {
+    const c = response.copyTextOf(last === null ? null : last.res, CLIPBOARD_MAX)
+    if (!c.ok) {
+      if (c.why !== 'none') showAlert(t(c.why === 'binary' ? 'copyBinary' : c.why === 'truncated' ? 'copyTruncated' : 'copyTooLarge'))
+      return
+    }
+    try {
+      await bridge.clipboard.writeText(c.text)
+      setCopyButton('check', t('copied'))
+      copyFlash = setTimeout(() => setCopyButton('copy', t('copy')), 1600)
+    } catch (err) {
+      setCopyButton('copy', t('copy'))
+      showAlert(t('copyFailed', { detail: alertOf(err).message }))
+    }
+  }
+
   // ---- Start
 
   function showTab(name) {
@@ -731,10 +797,39 @@
   }
 
   function wire() {
-    $('method').addEventListener('change', () => {
-      draft.method = $('method').value
-      bodyNote()
+    methodBox = listbox.attach($('method'), $('method-list'), {
+      options: () => request.METHODS.map((m) => ({ label: m })),
+      selected: () => request.METHODS.indexOf(draft.method),
+      onPick: (i) => {
+        draft.method = request.METHODS[i]
+        showMethod()
+        bodyNote()
+      }
     })
+    bodyBox = listbox.attach($('body-kind'), $('body-kind-list'), {
+      options: () => BODY_KINDS.map((k) => ({ label: t(BODY_LABELS[k]) })),
+      selected: () => BODY_KINDS.indexOf(draft.bodyKind),
+      onPick: (i) => {
+        draft.bodyKind = BODY_KINDS[i]
+        $('body-kind-value').textContent = t(BODY_LABELS[draft.bodyKind])
+        bodyNote()
+      }
+    })
+    colBox = listbox.attach($('col'), $('col-list'), {
+      options: () => [{ label: t('noCollection') }, ...collections.map((c) => ({ label: c.name }))],
+      selected: () => (collection === null ? 0 : collections.findIndex((c) => c.id === collection.id) + 1),
+      onPick: (i) => void openCollection(i === 0 ? '' : collections[i - 1].id)
+    })
+    envBox = listbox.attach($('env'), $('env-list'), {
+      options: () => [{ label: t('noEnv') }, ...envs.map((e) => ({ label: e.name }))],
+      selected: () => (envId === '' ? 0 : envs.findIndex((e) => e.id === envId) + 1),
+      onPick: (i) => {
+        envId = i === 0 ? '' : envs[i - 1].id
+        editing = null
+        renderEnvs()
+      }
+    })
+    $('res-copy').addEventListener('click', () => void copyResponse())
     $('url').addEventListener('input', () => (draft.url = $('url').value))
     // A pasted URL's query becomes the rows, in place of the ones before, so it can be read and switched off row by row
     $('url').addEventListener('change', () => {
@@ -743,10 +838,6 @@
       draft.url = split.base
       draft.params = split.params
       showDraft()
-    })
-    $('body-kind').addEventListener('change', () => {
-      draft.bodyKind = $('body-kind').value
-      bodyNote()
     })
     $('body').addEventListener('input', () => (draft.body = $('body').value))
     $('timeout').addEventListener('input', () => (draft.timeoutS = Number($('timeout').value)))
@@ -775,18 +866,12 @@
       if (e.key === 'Enter' && answerPending !== null) answerPending(true)
     })
     $('history-clear').addEventListener('click', () => void clearHistory())
-    $('col').addEventListener('change', () => void openCollection($('col').value))
     $('col-new').addEventListener('click', () => void newCollection())
     $('col-import').addEventListener('click', () => void importCollection())
     $('col-add').addEventListener('click', () => void addCurrent())
     $('col-rename').addEventListener('click', () => void renameCollection())
     $('col-export').addEventListener('click', () => void exportCollection())
     $('col-delete').addEventListener('click', () => void deleteCollection())
-    $('env').addEventListener('change', () => {
-      envId = $('env').value
-      editing = null
-      renderEnvs()
-    })
     $('env-edit').addEventListener('click', () => {
       const env = envs.find((e) => e.id === envId)
       if (env === undefined) return
@@ -861,7 +946,6 @@
   /** Works in English at once; the app's language and the project arrive with context(), and the project's data then. */
   async function start() {
     label()
-    fillSelects()
     wire()
     renderAll()
     let ctx = null
@@ -876,7 +960,6 @@
     K = store.keys(project)
     $('no-project').hidden = project !== 'none'
     label()
-    fillSelects()
     await loadProject()
     await loadSecrets()
     renderAll()
