@@ -10,6 +10,7 @@ packages/*/dist/
 examples/*/package-lock.json
 # What an official plugin's build writes (plugins/README.md), from the packages its own lockfile pins
 plugins/*/ui/vendor/
+plugins/*/THIRD_PARTY_NOTICES.txt
 
 # Build inputs that are fetched, not authored: the Host's runtime payload (a pinned node.exe and the
 # files copied around it — scripts/host-runtime.mjs) and the download cache behind it. Pinned by

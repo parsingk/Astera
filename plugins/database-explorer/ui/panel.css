@@ -1,0 +1,233 @@
+/* Every Astera theme is dark: a page that follows the system's light mode stands white beside the app */
+:root {
+  color-scheme: dark;
+  font: 13px/1.5 system-ui, sans-serif;
+  --line: color-mix(in srgb, CanvasText 18%, transparent);
+  --muted: GrayText;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+select,
+input {
+  font: inherit;
+}
+button {
+  padding: 3px 10px;
+}
+button.small {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+button.primary {
+  font-weight: 600;
+}
+h2,
+h3 {
+  margin: 0;
+  font-size: 13px;
+}
+h3 {
+  margin-top: 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.app {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  min-height: 100%;
+  align-content: start;
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ctx {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.ctx code {
+  word-break: break-all;
+}
+.where.remote {
+  color: #d4a72c;
+  font-weight: 600;
+}
+.muted {
+  margin: 0;
+  color: var(--muted);
+}
+.small {
+  font-size: 12px;
+}
+.note {
+  margin: 0;
+  color: #d4a72c;
+}
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.line input[type='search'] {
+  flex: 1;
+  min-width: 160px;
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding: 4px 10px;
+}
+.tabs button[aria-selected='true'] {
+  color: CanvasText;
+  border-bottom: 2px solid CanvasText;
+}
+.pane {
+  display: grid;
+  gap: 6px;
+  padding: 6px 0;
+  align-content: start;
+}
+/* The list beside the selected container's details in a tab; one column in the narrow sidebar view */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+@media (min-width: 720px) {
+  .split {
+    grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr);
+  }
+}
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.list li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.list li.selected {
+  background: color-mix(in srgb, CanvasText 12%, transparent);
+  border-radius: 3px;
+}
+.list li > .name,
+.list li > .file {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  color: inherit;
+  padding: 2px 4px;
+}
+.list li > button.name {
+  cursor: pointer;
+}
+.list li > button.name:hover,
+.list li > button.name:focus-visible {
+  background: color-mix(in srgb, CanvasText 10%, transparent);
+}
+.state {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.state.running {
+  color: #57ab5a;
+}
+.badge {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ask,
+.alert {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.ask code {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  word-break: break-all;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.alert {
+  border-color: color-mix(in srgb, #e5534b 60%, transparent);
+}
+.status {
+  margin: 0;
+  min-height: 1.5em;
+  color: var(--muted);
+}
+table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 600;
+}
+th,
+td {
+  padding: 1px 12px 1px 0;
+  vertical-align: top;
+  word-break: break-all;
+}
+pre {
+  margin: 0;
+  padding: 8px;
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+pre.run {
+  max-height: 30vh;
+}

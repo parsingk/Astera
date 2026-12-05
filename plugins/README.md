@@ -21,3 +21,4 @@ and installed the way any plugin is. Each one takes the path an outside author's
 | [HTTP API Client](http-client) | `@astera-app/http-client` |
 | [SonarQube Quality Gate](sonarqube-check) | `@astera-app/sonarqube-check` |
 | [Docker Explorer](docker-explorer) | `@astera-app/docker-explorer` |
+| [Database Explorer](database-explorer) | `@astera-app/database-explorer` |

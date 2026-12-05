@@ -1,0 +1,41 @@
+// @ts-check
+// Database Explorer: Astera's panel onto your MySQL, PostgreSQL and Redis databases. The Host code below opens the
+// connections (trusted code); the panel (ui/) keeps the connection profiles, shows what it reads and asks the person
+// before any statement that writes. They talk only through `window.astera.host.send` (answered by onPanelMessage) and
+// `ctx.panels.post` (read by `window.astera.host.onMessage`).
+//
+// Plain JavaScript. The three drivers ship in the package's own node_modules (bundleDependencies) and are loaded only
+// when a connection is first opened (lib/drivers/), so the plugin starts, and its tests run, without them. The types are
+// the plugin SDK's, for your editor and tsc only: Astera never loads @astera-app/plugin-sdk.
+
+import os from 'node:os'
+import { createServer } from './lib/server.mjs'
+
+/** @typedef {import('@astera-app/plugin-sdk').PluginDefinition} PluginDefinition */
+
+/** @type {ReturnType<typeof createServer> | null} */
+let server = null
+
+/** @type {PluginDefinition} */
+export default {
+  activate(ctx) {
+    const s = createServer({
+      version: ctx.plugin.version,
+      hostname: os.hostname(),
+      platform: process.platform,
+      post: (message) => ctx.panels.post(message),
+      now: Date.now,
+      log: ctx.log
+    })
+    server = s
+    ctx.signal.addEventListener('abort', () => s.stop(), { once: true })
+  },
+  deactivate() {
+    server?.stop()
+    server = null
+  },
+  async onPanelMessage(message, from) {
+    if (server === null) return { v: 1, ok: false, problem: 'failed', detail: 'the plugin is not running' }
+    return server.handle(message, from)
+  }
+}

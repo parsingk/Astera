@@ -1,0 +1,46 @@
+{
+  "name": "@astera-app/database-explorer",
+  "version": "0.1.0",
+  "private": true,
+  "displayName": "Database Explorer",
+  "description": "Browse MySQL, PostgreSQL and Redis from your own connection profiles, run statements in a read-only transaction, approve the writes you mean, and save a masked summary for an agent.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/parsingk/Astera",
+    "directory": "plugins/database-explorer"
+  },
+  "files": [
+    "index.mjs",
+    "lib",
+    "ui",
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.txt"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "mysql2": "3.24.6",
+    "pg": "8.23.1",
+    "@redis/client": "6.3.1"
+  },
+  "bundleDependencies": [
+    "mysql2",
+    "pg",
+    "@redis/client"
+  ],
+  "astera": {
+    "apiVersion": "2",
+    "entry": "index.mjs",
+    "ui": "ui/index.html",
+    "minAsteraVersion": "1.5.7",
+    "permissions": ["commands.register", "files.read", "files.write", "panels.register", "workspace.read"],
+    "contributes": {
+      "panels": [{ "id": "explorer", "title": "Database" }],
+      "commands": [{ "id": "open", "title": "Open Database Explorer", "panel": "explorer" }],
+      "sidebar": [{ "id": "side", "title": "Database", "panel": "explorer" }]
+    }
+  }
+}
