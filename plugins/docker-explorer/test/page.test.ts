@@ -9,7 +9,7 @@ import { loadUi } from './loadUi'
 
 const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 const read = (file: string): string => readFileSync(path.join(ui, file), 'utf8')
-const LIBS = ['lib/text.js', 'lib/view.js']
+const LIBS = ['lib/text.js', 'lib/view.js', 'lib/listbox.js']
 const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('Docker Explorer’s page', () => {
@@ -24,14 +24,16 @@ describe('Docker Explorer’s page', () => {
   })
 
   it('names only files it carries', () => {
-    const named = [...read('index.html').matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1])
+    // An icon's <use href="#…"> names a symbol of the page itself
+    const named = [...read('index.html').matchAll(/(?:src|href)="([^"#][^"]*)"/g)].map((m) => m[1])
     expect(named).toContain('panel.css')
     for (const file of named) expect(existsSync(path.join(ui, file)), file).toBe(true)
   })
 
   it('keeps to what a plugin page may do', () => {
     expect(read('index.html')).not.toMatch(/\son[a-z]+=/i)
-    for (const file of ['index.html', 'panel.css', ...scripts()]) expect(read(file), file).not.toMatch(/https?:\/\//)
+    // The SVG namespace an icon is made in is a name, not an address the page loads
+    for (const file of ['index.html', 'panel.css', ...scripts()]) expect(read(file).split("'http://www.w3.org/2000/svg'").join(''), file).not.toMatch(/https?:\/\//)
     for (const file of scripts()) expect(read(file), file).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/)
   })
 
@@ -49,13 +51,13 @@ describe('Docker Explorer’s page', () => {
     expect(read('panel.js')).toMatch(/addEventListener\('pagehide'/)
   })
 
-  it('draws dark, on a background of its own', () => {
+  it('draws dark, on the theme’s background', () => {
     expect(read('panel.css')).toMatch(/color-scheme: dark;/)
-    expect(read('panel.css')).toMatch(/body \{[^}]*background: Canvas;/)
+    expect(read('panel.css')).toMatch(/body \{[^}]*background: var\(--astera-bg, #0a0a0a\);/)
   })
 
   it('its modules load together and each names itself', () => {
-    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['text', 'view'])
+    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['listbox', 'text', 'view'])
   })
 
   it('asks Astera for the language and the project', () => {
@@ -132,5 +134,43 @@ describe('Docker Explorer’s page', () => {
     // only that long then. Four calls and the function itself.
     expect(read('panel.js')).toMatch(/reveal = true\s*revealDetail\(\)/)
     expect(read('panel.js').match(/\brevealed\(\)/g)?.length).toBe(5)
+  })
+})
+
+// The plugin panel theme design: the panel draws from the theme, its state filter is the app's own list, the tab rows carry
+// counts and their right-end tools sit centred, and a container's actions are named icon buttons
+describe('Docker Explorer’s page in the app’s theme', () => {
+  it('has no native select', () => {
+    expect(read('index.html')).not.toMatch(/<select\b/)
+    expect(read('panel.js')).toMatch(/listbox\.attach\(\$\('state'\), \$\('state-list'\)/)
+  })
+
+  it('the tab rows carry counts', () => {
+    for (const name of ['containers', 'images', 'compose']) expect(read('index.html')).toContain(`id="count-${name}"`)
+    expect(read('panel.js')).toContain("$('count-containers').textContent = String(containers.length)")
+  })
+
+  it('Follow and Clear sit in the detail tab row’s tool group', () => {
+    const page = read('index.html')
+    const start = page.indexOf('class="tab-tools"')
+    expect(start).toBeGreaterThan(-1)
+    const tools = page.slice(start, page.indexOf('</span>', page.indexOf('id="logs-clear"')))
+    expect(tools).toContain('id="follow"')
+    expect(tools).toContain('id="logs-clear"')
+    expect(read('panel.css')).toMatch(/\.tab-tools \{[^}]*align-self: center;/)
+  })
+
+  it('container actions are icon buttons with names', () => {
+    const js = read('panel.js')
+    expect(js).toContain("className: 'icon-btn', title: t(action), ariaLabel: t(action)")
+    expect(js).toContain('className: `dot ${dotOf(c.state)}`')
+  })
+
+  it('draws only from --astera variables', () => {
+    const css = read('panel.css').replace(/var\(--astera-[a-z-]+(?:,(?:[^()]|\([^()]*\))*)?\)/g, 'VAR')
+    expect(css).not.toMatch(/\b(?:Canvas|CanvasText|GrayText|ButtonFace|ButtonText|Field|FieldText|Highlight)\b/)
+    expect(css).not.toMatch(/rgba?\(/)
+    expect([...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]).filter((c) => c !== '#fff')).toEqual([])
+    expect(css).not.toMatch(/var\(--(?!astera-)/)
   })
 })

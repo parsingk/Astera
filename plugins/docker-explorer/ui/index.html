@@ -6,80 +6,89 @@
     <link rel="stylesheet" href="panel.css" />
     <script src="lib/text.js" defer></script>
     <script src="lib/view.js" defer></script>
+    <script src="lib/listbox.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
-    <div class="app">
-      <header class="head">
-        <div class="ctx">
-          <strong id="ctx-name"></strong>
-          <code id="ctx-endpoint"></code>
-          <span id="ctx-where" class="where"></span>
-          <span id="ctx-versions" class="muted"></span>
-        </div>
-        <button id="refresh" type="button" data-text="refresh">Refresh</button>
-      </header>
-      <p id="ctx-override" class="note" hidden></p>
-      <p class="muted small" data-text="trustedNote">Docker Explorer runs the docker command as you.</p>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5L20 16M20 20v-4h-4" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7V5z" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" /></symbol>
+      <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6M4 4v4.6h4.6" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z" /><path d="M12 10v5M12 18h.01" /></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6V3z" /><path d="M14 3v4h4" /></symbol>
+    </svg>
 
-      <div id="alert" class="alert" role="alert" hidden><span id="alert-text"></span></div>
-      <div id="ask" class="ask" role="group" aria-labelledby="ask-title" hidden>
-        <strong id="ask-title"></strong>
-        <code id="ask-command"></code>
-        <span id="ask-context" class="muted"></span>
-        <span id="ask-effect"></span>
-        <span id="ask-note" class="muted small" data-text="approveNote">It runs to its end even if you close this panel.</span>
-        <div class="line">
+    <div class="app">
+      <header class="bar">
+        <strong id="ctx-name"></strong>
+        <code id="ctx-endpoint"></code>
+        <span id="ctx-where" class="kind"></span>
+        <span id="ctx-versions" class="faint"></span>
+        <span class="grow"></span>
+        <button id="refresh" type="button" class="icon-btn" data-title="refresh"><svg class="i"><use href="#i-refresh" /></svg></button>
+      </header>
+      <p id="ctx-override" class="note warn" hidden></p>
+      <p class="note faint small"><svg class="i"><use href="#i-info" /></svg><span data-text="trustedNote">Docker Explorer runs the docker command as you.</span></p>
+
+      <div id="alert" class="card err" role="alert" hidden>
+        <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
+      </div>
+      <div id="ask" class="card warn" role="group" aria-labelledby="ask-title" hidden>
+        <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><strong id="ask-title"></strong></div>
+        <pre id="ask-command"></pre>
+        <span id="ask-context" class="small faint"></span>
+        <span id="ask-effect" class="small"></span>
+        <span id="ask-note" class="small faint" data-text="approveNote">It runs to its end even if you close this panel.</span>
+        <div class="actions">
           <button id="ask-run" type="button" class="primary">Run</button>
           <button id="ask-cancel" type="button" data-text="approveCancel">Cancel</button>
         </div>
       </div>
 
       <nav class="tabs" role="tablist">
-        <button id="tab-containers" type="button" role="tab" aria-selected="true" data-text="tabContainers">Containers</button>
-        <button id="tab-images" type="button" role="tab" aria-selected="false" data-text="tabImages">Images</button>
-        <button id="tab-compose" type="button" role="tab" aria-selected="false" data-text="tabCompose">Compose</button>
+        <button id="tab-containers" type="button" role="tab" aria-selected="true"><span data-text="tabContainers">Containers</span><span id="count-containers" class="count"></span></button>
+        <button id="tab-images" type="button" role="tab" aria-selected="false"><span data-text="tabImages">Images</span><span id="count-images" class="count"></span></button>
+        <button id="tab-compose" type="button" role="tab" aria-selected="false"><span data-text="tabCompose">Compose</span><span id="count-compose" class="count"></span></button>
       </nav>
 
       <section id="pane-containers" class="pane">
-        <div class="line">
-          <label>
-            <span data-text="stateLabel">Show</span>
-            <select id="state">
-              <option value="running" data-text="state.running">Running</option>
-              <option value="exited" data-text="state.exited">Stopped</option>
-              <option value="paused" data-text="state.paused">Paused</option>
-              <option value="all" data-text="state.all" selected>All</option>
-            </select>
-          </label>
-          <input id="search" type="search" data-placeholder="search" data-label="search" />
+        <div class="toolbar">
+          <div class="picker state-picker">
+            <button id="state" type="button" class="select" data-label="stateLabel"><span class="k" data-text="stateLabel">Show</span><span id="state-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>
+            <ul id="state-list" class="menu"></ul>
+          </div>
+          <label class="search"><svg class="i"><use href="#i-search" /></svg><input id="search" type="search" data-placeholder="search" data-label="search" /></label>
         </div>
         <div class="split">
           <div id="containers" class="groups"></div>
           <div class="detail">
-            <p id="detail-empty" class="muted" data-text="pickContainer">Pick a container to see its details.</p>
+            <p id="detail-empty" class="note" data-text="pickContainer">Pick a container to see its details.</p>
             <div id="detail-body" hidden>
               <h2 id="detail-title"></h2>
               <nav class="tabs" role="tablist">
                 <button id="d-tab-inspect" type="button" role="tab" aria-selected="true" data-text="detailInspect">Inspect</button>
                 <button id="d-tab-logs" type="button" role="tab" aria-selected="false" data-text="detailLogs">Logs</button>
                 <button id="d-tab-stats" type="button" role="tab" aria-selected="false" data-text="detailStats">Stats</button>
+                <span class="tab-tools" id="log-tools" hidden>
+                  <label class="check"><input id="follow" type="checkbox" /> <span data-text="follow">Follow</span></label>
+                  <button id="logs-clear" type="button" class="ghost" data-text="clearLogs">Clear</button>
+                </span>
               </nav>
               <div id="d-inspect" class="pane">
-                <p class="muted small" data-text="inspectMasked">Environment values are shown as ••••.</p>
-                <p id="inspect-note" class="note" hidden></p>
-                <pre id="inspect-text"></pre>
+                <p class="note faint small" data-text="inspectMasked">Environment values are shown as ••••.</p>
+                <p id="inspect-note" class="note warn" hidden></p>
+                <pre id="inspect-text" class="view"></pre>
               </div>
               <div id="d-logs" class="pane" hidden>
-                <div class="line">
-                  <label><input id="follow" type="checkbox" /> <span data-text="follow">Follow</span></label>
-                  <button id="logs-clear" type="button" class="small" data-text="clearLogs">Clear</button>
-                </div>
-                <p id="logs-note" class="note" hidden></p>
-                <pre id="logs-text"></pre>
+                <p id="logs-note" class="note warn" hidden></p>
+                <pre id="logs-text" class="view"></pre>
               </div>
               <div id="d-stats" class="pane" hidden>
-                <p id="stats-text"></p>
+                <p id="stats-text" class="stats"></p>
               </div>
             </div>
           </div>
@@ -87,34 +96,37 @@
       </section>
 
       <section id="pane-images" class="pane" hidden>
-        <table>
-          <thead>
-            <tr>
-              <th data-text="colImage">Image</th>
-              <th data-text="colId">ID</th>
-              <th data-text="colSize">Size</th>
-              <th data-text="colCreated">Created</th>
-            </tr>
-          </thead>
-          <tbody id="images"></tbody>
-        </table>
-        <p id="images-empty" class="muted" data-text="noImages" hidden>No image.</p>
+        <div class="grid-wrap">
+          <table id="images-table" class="grid">
+            <thead>
+              <tr>
+                <th data-text="colImage">Image</th>
+                <th data-text="colId">ID</th>
+                <th data-text="colSize">Size</th>
+                <th data-text="colCreated">Created</th>
+              </tr>
+            </thead>
+            <tbody id="images"></tbody>
+          </table>
+        </div>
+        <p id="images-empty" class="note" data-text="noImages" hidden>No image.</p>
       </section>
 
       <section id="pane-compose" class="pane" hidden>
-        <h2 data-text="composeInProject">Compose files in this project</h2>
-        <p id="compose-note" class="muted" hidden></p>
-        <ul id="compose-files" class="list"></ul>
-        <h2 data-text="composeProjects">Compose projects</h2>
-        <p id="compose-projects-empty" class="muted" data-text="composeNoProjects" hidden>No Compose project.</p>
-        <ul id="compose-projects" class="list"></ul>
+        <div class="group-head" data-text="composeInProject">Compose files in this project</div>
+        <p id="compose-note" class="note" hidden></p>
+        <ul id="compose-files" class="rows"></ul>
+        <div class="group-head" data-text="composeProjects">Compose projects</div>
+        <p id="compose-projects-empty" class="note" data-text="composeNoProjects" hidden>No Compose project.</p>
+        <ul id="compose-projects" class="rows"></ul>
       </section>
 
-      <div class="line">
+      <div class="status-line">
+        <span id="run-spin" class="spin" aria-hidden="true" hidden></span>
         <p id="status" class="status" role="status" aria-live="polite"></p>
         <button id="run-cancel" type="button" class="small" data-text="cancelRun" hidden>Cancel</button>
       </div>
-      <pre id="run-output" class="run" hidden></pre>
+      <pre id="run-output" class="view run" hidden></pre>
     </div>
   </body>
 </html>

@@ -5,7 +5,7 @@
 // the page and is checked in the app on the hidden desktop. Text goes in with textContent.
 'use strict'
 ;(() => {
-  const { text, view } = globalThis.dockerExplorer
+  const { text, view, listbox } = globalThis.dockerExplorer
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
@@ -27,6 +27,10 @@
   let images = []
   let projects = []
   let tab = 'containers'
+  /** The state filter's value (view.js STATES), and the listbox that picks it. */
+  const STATES = ['running', 'exited', 'paused', 'all']
+  let stateFilter = 'all'
+  let stateBox = null
   let selected = null
   let detailTab = 'inspect'
   let logRun = null
@@ -50,12 +54,25 @@
     const e = document.createElement(tag)
     for (const [k, v] of Object.entries(props)) {
       if (k === 'text') e.textContent = v
-      else if (k.startsWith('aria') || k === 'title') e.setAttribute(k === 'ariaLabel' ? 'aria-label' : k, v)
+      else if (k.startsWith('aria') || k === 'title') e.setAttribute(k.replace(/^aria([A-Z])/, (_, c) => `aria-${c.toLowerCase()}`), v)
       else e[k] = v
     }
     e.append(...children)
     return e
   }
+
+  /** One of the page's icons (the sprite in index.html). */
+  const icon = (name) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('class', 'i')
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+    use.setAttribute('href', `#i-${name}`)
+    svg.append(use)
+    return svg
+  }
+  /** A container's state dot: running (and restarting) green, paused yellow, anything else an empty ring. */
+  const dotOf = (state) => (state === 'running' || state === 'restarting' ? '' : state === 'paused' ? 'paused' : 'off')
+  const ACTION_ICONS = { start: 'play', stop: 'stop', restart: 'restart' }
 
   /** One message to the Host code; a refusal by Astera itself (the plugin not running, too many calls) reads as a failure. */
   async function call(message) {
@@ -74,6 +91,12 @@
     for (const e of document.querySelectorAll('[data-text]')) e.textContent = t(e.dataset.text)
     for (const e of document.querySelectorAll('[data-label]')) e.setAttribute('aria-label', t(e.dataset.label))
     for (const e of document.querySelectorAll('[data-placeholder]')) e.setAttribute('placeholder', t(e.dataset.placeholder))
+    for (const e of document.querySelectorAll('[data-title]')) {
+      e.setAttribute('title', t(e.dataset.title))
+      e.setAttribute('aria-label', t(e.dataset.title))
+    }
+    $('state-value').textContent = t(`state.${stateFilter}`)
+    stateBox?.refresh()
   }
 
   const showStatus = (message) => {
@@ -206,14 +229,17 @@
   async function loadTab() {
     if (tab === 'containers') {
       containers = (await loadList('containers')) ?? containers
+      $('count-containers').textContent = String(containers.length)
       if (selected !== null) selected = containers.find((c) => c.id === selected.id) ?? null
       renderContainers()
       if (selected === null) showDetailEmpty()
     } else if (tab === 'images') {
       images = (await loadList('images')) ?? images
+      $('count-images').textContent = String(images.length)
       renderImages()
     } else {
       projects = (await loadList('projects')) ?? projects
+      $('count-compose').textContent = String(projects.length)
       renderCompose()
     }
   }
@@ -237,17 +263,20 @@
   function renderContainers() {
     const list = $('containers')
     list.replaceChildren()
-    const shown = view.filterContainers(containers, { state: $('state').value, query: $('search').value })
-    if (shown.length === 0) list.append(el('p', { className: 'muted', text: t('noContainers') }))
+    const shown = view.filterContainers(containers, { state: stateFilter, query: $('search').value })
+    if (shown.length === 0) list.append(el('p', { className: 'note', text: t('noContainers') }))
     for (const g of view.groupByProject(shown)) {
-      list.append(el('h3', { text: g.project ?? t('ungrouped') }))
-      const ul = el('ul', { className: 'list' })
+      list.append(el('div', { className: 'group-head' }, [el('span', { className: 'grow', text: g.project ?? t('ungrouped') }), el('span', { text: String(g.items.length) })]))
+      const ul = el('ul', { className: 'rows' })
       for (const c of g.items) {
-        const li = el('li', { className: selected !== null && c.id === selected.id ? 'selected' : '' })
+        const li = el('li', { className: `row${selected !== null && c.id === selected.id ? ' selected' : ''}` })
+        li.append(el('span', { className: `dot ${dotOf(c.state)}`, ariaHidden: 'true' }))
         li.append(el('button', { type: 'button', className: 'name', text: c.name, title: `${c.image} · ${c.status}`, onclick: () => select(c) }))
-        li.append(el('span', { className: `state ${c.state}`, text: c.status }))
+        li.append(el('span', { className: 'sub', text: c.status }))
+        const acts = el('span', { className: 'acts' })
         for (const action of RUNNING.has(c.state) ? ['stop', 'restart'] : ['start'])
-          li.append(el('button', { type: 'button', className: 'small', text: t(action), onclick: () => void askAction(action, { kind: 'container', id: c.id, name: c.name }, c.name) }))
+          acts.append(el('button', { type: 'button', className: 'icon-btn', title: t(action), ariaLabel: t(action), onclick: () => void askAction(action, { kind: 'container', id: c.id, name: c.name }, c.name) }, [icon(ACTION_ICONS[action])]))
+        li.append(acts)
         ul.append(li)
       }
       list.append(ul)
@@ -301,6 +330,8 @@
       $('follow').checked = false
     }
     detailTab = which
+    // Follow and Clear belong to the logs: they sit at the right end of the detail tab row while it shows them
+    $('log-tools').hidden = which !== 'logs'
     for (const name of ['inspect', 'logs', 'stats']) {
       $(`d-tab-${name}`).setAttribute('aria-selected', String(name === which))
       $(`d-${name}`).hidden = name !== which
@@ -435,19 +466,19 @@
     else note.textContent = ''
     note.hidden = note.textContent === ''
     for (const file of found) {
-      const li = el('li', {}, [el('span', { className: 'file', text: file, title: file })])
+      const li = el('li', { className: 'row' }, [icon('file'), el('span', { className: 'file', text: file, title: file })])
       for (const action of ['up', 'down'])
-        li.append(el('button', { type: 'button', className: 'small', text: t(action), onclick: () => void askAction(action, { kind: 'file', file }, file) }))
+        li.append(el('button', { type: 'button', className: 'ghost small', text: t(action), onclick: () => void askAction(action, { kind: 'file', file }, file) }))
       files.append(li)
     }
     const list = $('compose-projects')
     list.replaceChildren()
     for (const p of projects) {
-      const li = el('li', {}, [el('span', { className: 'file', text: p.name, title: p.configFiles.join('\n') }), el('span', { className: 'state', text: p.status })])
+      const li = el('li', { className: 'row' }, [el('span', { className: 'file', text: p.name, title: p.configFiles.join('\n') }), el('span', { className: 'sub', text: p.status })])
       if (p.inProject) li.append(el('span', { className: 'badge', text: t('thisProject') }))
       const target = { kind: 'project', name: p.name, configFiles: p.configFiles }
-      if (p.configFiles.length > 0) li.append(el('button', { type: 'button', className: 'small', text: t('up'), onclick: () => void askAction('up', target, p.name) }))
-      li.append(el('button', { type: 'button', className: 'small', text: t('down'), onclick: () => void askAction('down', target, p.name) }))
+      if (p.configFiles.length > 0) li.append(el('button', { type: 'button', className: 'ghost small', text: t('up'), onclick: () => void askAction('up', target, p.name) }))
+      li.append(el('button', { type: 'button', className: 'ghost small', text: t('down'), onclick: () => void askAction('down', target, p.name) }))
       list.append(li)
     }
     $('compose-projects-empty').hidden = projects.length > 0 || tab !== 'compose'
@@ -509,6 +540,7 @@
     showStatus(t('running', { command }))
     // Cancel is for the newest action: the Host code ends its process tree, and its end comes as any run's does
     action = a.runId
+    $('run-spin').hidden = false
     $('run-cancel').hidden = false
     $('run-cancel').disabled = false
     track(a.runId, {
@@ -521,6 +553,7 @@
       end(m) {
         if (action === m.runId) {
           action = null
+          $('run-spin').hidden = true
           $('run-cancel').hidden = true
         }
         // After the refresh, which says it is reading and then clears the line
@@ -538,11 +571,19 @@
   // ---- Start
 
   function start() {
+    stateBox = listbox.attach($('state'), $('state-list'), {
+      options: () => STATES.map((x) => ({ label: t(`state.${x}`) })),
+      selected: () => STATES.indexOf(stateFilter),
+      onPick: (i) => {
+        stateFilter = STATES[i]
+        $('state-value').textContent = t(`state.${stateFilter}`)
+        renderContainers()
+      }
+    })
     label()
     $('refresh').addEventListener('click', () => void refresh())
     for (const name of ['containers', 'images', 'compose']) $(`tab-${name}`).addEventListener('click', () => showTab(name))
     for (const name of ['inspect', 'logs', 'stats']) $(`d-tab-${name}`).addEventListener('click', () => showDetail(name))
-    $('state').addEventListener('change', renderContainers)
     $('search').addEventListener('input', renderContainers)
     $('follow').addEventListener('change', () => {
       if (selected === null) return
