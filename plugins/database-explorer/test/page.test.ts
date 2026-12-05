@@ -154,6 +154,18 @@ describe('Database Explorer’s page in the app’s theme', () => {
     expect(js).toContain('copy.pick(picked, r, { shift: e.shiftKey, ctrl: onBox || e.ctrlKey || e.metaKey }, lastPick)')
   })
 
+  // The real run showed a Shift+click selecting the cells' text too, so Ctrl+C copied that text and not the picked rows
+  it('picks rows with Shift+click without selecting their text', () => {
+    expect(read('panel.js')).toMatch(/tr\.addEventListener\('mousedown', \(e\) => \{\s*if \(e\.shiftKey\) e\.preventDefault\(\)\s*\}\)/)
+  })
+
+  // The real run showed the narrow view's leftover height spread between the sidebar and the work
+  it('stacks the narrow view from the top and fills the height only side by side', () => {
+    const css = read('panel.css')
+    expect(css).toMatch(/\n\.layout \{[^}]*align-content: start;/)
+    expect(css).toMatch(/@media \(min-width: 720px\) \{\s*\.layout \{[^}]*align-content: stretch;/)
+  })
+
   it('the result line has the selection count, Copy and its format menu', () => {
     const page = read('index.html')
     const bar = page.slice(page.indexOf('<div class="result-bar">'), page.indexOf('id="grid-wrap"'))

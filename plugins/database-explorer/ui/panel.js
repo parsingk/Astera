@@ -632,6 +632,10 @@
       if (rowsPickable) {
         const box = el('input', { type: 'checkbox', ariaLabel: t('pickRow', { n: result.offset + r + 1 }) })
         tr.prepend(el('td', { className: 'pick' }, [box]))
+        // Shift+click picks a run of rows: it must not also select the cells' text, or Ctrl+C would copy that text
+        tr.addEventListener('mousedown', (e) => {
+          if (e.shiftKey) e.preventDefault()
+        })
         tr.addEventListener('click', (e) => {
           const onBox = e.target === box
           const next = copy.pick(picked, r, { shift: e.shiftKey, ctrl: onBox || e.ctrlKey || e.metaKey }, lastPick)

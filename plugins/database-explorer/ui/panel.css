@@ -352,11 +352,15 @@ button.select[aria-expanded='true'] {
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  /* Stacked, the sidebar and the work sit from the top: leftover height stays below them, not between them */
+  align-content: start;
   min-height: 100%;
 }
 @media (min-width: 720px) {
   .layout {
     grid-template-columns: 260px minmax(0, 1fr);
+    /* Side by side, the one row fills the height so the sidebar's ground reaches the bottom */
+    align-content: stretch;
   }
 }
 /* One column no wider than the panel: an implicit grid column grows to its widest content, and a wide result would
