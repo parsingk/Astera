@@ -33,8 +33,25 @@ describe('writes', () => {
     expect(rig.posted.find((m) => m.type === 'tx.open')).toEqual({ v: 1, type: 'tx.open', txId, affectedRows: 1 })
     expect(await rig.ask({ v: 1, type: 'tx.commit', txId })).toEqual({ v: 1, ok: true })
     await rig.settle()
-    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'commit'])
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'commit', 'close'])
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ committed: true })
+  })
+
+  // The real run: a read during an open transaction ran inside it on the profile's one shared connection, and its ROLLBACK
+  // took the person's change back while the panel still offered Commit
+  it('runs a read during an open transaction on a connection of its own, leaving the transaction alone', async () => {
+    const rig = serverRig({ script: updated })
+    const { txId } = await opened(rig)
+    expect((await rig.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT 1' })).ok).toBe(true)
+    await rig.settle()
+    expect(rig.driver.opened.length).toBe(2)
+    expect(rig.driver.opened[0].calls.map((c) => c.what)).toEqual(['begin', 'run'])
+    expect(rig.driver.opened[1].calls.map((c) => c.what)).toEqual(['run'])
+    expect(await rig.ask({ v: 1, type: 'tx.commit', txId })).toEqual({ v: 1, ok: true })
+    await rig.settle()
+    // A write's connection is closed after it, so nothing it set in its session reaches a later statement
+    expect(rig.driver.opened[0].calls.map((c) => c.what)).toEqual(['begin', 'run', 'commit', 'close'])
+    expect(rig.driver.opened[1].closed).toBe(false)
   })
 
   it('rolls back when the person says so', async () => {
@@ -42,7 +59,7 @@ describe('writes', () => {
     const { txId } = await opened(rig)
     expect(await rig.ask({ v: 1, type: 'tx.rollback', txId })).toEqual({ v: 1, ok: true })
     await rig.settle()
-    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback', 'close'])
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ rolledBack: true })
   })
 
@@ -53,7 +70,7 @@ describe('writes', () => {
       await rig.advance(10_000)
       await rig.ask({ v: 1, type: 'renew', view: VIEW, jobIds: [txId], hidden: false })
     }
-    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback', 'close'])
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ rolledBack: true, detail: 'time' })
     expect(await rig.ask({ v: 1, type: 'tx.commit', txId })).toMatchObject({ ok: false, problem: 'no-transaction' })
   })
@@ -62,7 +79,7 @@ describe('writes', () => {
     const lease = serverRig({ script: updated })
     const a = await opened(lease)
     await lease.advance(31_000)
-    expect(lease.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(lease.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback', 'close'])
     expect(lease.posted.find((m) => m.type === 'job.end' && m.jobId === a.txId)).toMatchObject({ failure: 'cancelled', detail: 'lease' })
     const stop = serverRig({ script: updated })
     await opened(stop)
@@ -74,7 +91,7 @@ describe('writes', () => {
   it('rolls back a write that failed, and says why', async () => {
     const rig = serverRig({ script: () => Promise.reject(new Error("Duplicate entry '1' for key 'PRIMARY'")) })
     const { txId } = await opened(rig, PROFILE, 'INSERT INTO items (id) VALUES (1)')
-    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback'])
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'rollback', 'close'])
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ failure: 'failed', detail: "Duplicate entry '1' for key 'PRIMARY'" })
   })
 
@@ -88,7 +105,7 @@ describe('writes', () => {
       await rig.ask({ v: 1, type: 'renew', view: VIEW, jobIds: [act.jobId], hidden: false })
     }
     expect(rig.posted.find((m) => m.type === 'tx.open')).toBeUndefined()
-    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'cancel', 'rollback'])
+    expect(rig.calls().map((c) => c.what)).toEqual(['begin', 'run', 'cancel', 'rollback', 'close'])
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === act.jobId)).toMatchObject({ failure: 'timeout' })
   })
 
@@ -96,7 +113,7 @@ describe('writes', () => {
     const rig = serverRig()
     const { plan, txId } = await opened(rig, PROFILE, 'CREATE TABLE t (id int)')
     expect(plan.autoCommits).toBe(true)
-    expect(rig.calls().map((c) => c.what)).toEqual(['run'])
+    expect(rig.calls().map((c) => c.what)).toEqual(['run', 'close'])
     expect(rig.posted.find((m) => m.type === 'tx.open')).toBeUndefined()
     expect(rig.posted.find((m) => m.type === 'job.end' && m.jobId === txId)).toMatchObject({ committed: true, autoCommitted: true })
     const pg = serverRig()

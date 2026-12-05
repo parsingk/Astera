@@ -15,7 +15,7 @@ const MAX_ROWS = 5001
 
 /** @typedef {import('./profile.mjs').Profile} Profile */
 /** @typedef {{ id: string, profile: Profile, sql: string, timeoutMs: number, autoCommits: boolean, expiresAt: number }} Plan */
-/** @typedef {{ held: { conn: any, release(): void } | null, timer: ReturnType<typeof setTimeout> | null, state: 'running' | 'open' | 'done' }} Tx */
+/** @typedef {{ held: { conn: any, release(): void, discard(): void } | null, timer: ReturnType<typeof setTimeout> | null, state: 'running' | 'open' | 'done' }} Tx */
 
 /**
  * @param {{ connections: ReturnType<typeof import('./connections.mjs').createConnections>, jobs: ReturnType<typeof import('./jobs.mjs').createJobs>,
@@ -37,7 +37,8 @@ export function createWrites(deps) {
   const done = (id, tx) => {
     tx.state = 'done'
     clearTimer(tx)
-    tx.held?.release()
+    // Closed, never reused: a write may have changed its session (SET, USE), which a later statement must not inherit
+    tx.held?.discard()
     txs.delete(id)
   }
   /** @param {string} id */

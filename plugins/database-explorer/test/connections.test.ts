@@ -1,9 +1,10 @@
-// Connections (PE-05): one per profile, reused, opened again when the profile changed, closed after 5 minutes unused
-// and all at once when the plugin stops; a driver's error never carries the password.
+// Connections (PE-05): each statement, schema read and transaction holds a connection of its own (at most four a profile,
+// a fifth waiting for one), a released one reused, a write's closed after it; opened again when the profile changed,
+// closed after 5 minutes unused and all at once when the plugin stops; a driver's error never carries the password.
 import { describe, it, expect } from 'vitest'
 import { fakeDriver } from './fakeDrivers'
 
-const { createConnections, IDLE_MS } = await import('../lib/connections.mjs')
+const { createConnections, IDLE_MS, PER_PROFILE } = await import('../lib/connections.mjs')
 
 const profile = { id: 'abcd1234', name: 'Local', kind: 'mysql', host: '127.0.0.1', port: 3306, database: 'shop', user: 'reader', tls: 'off', production: false }
 
@@ -28,22 +29,65 @@ function rig(driver = fakeDriver('mysql')) {
   }
   return { c, driver, advance }
 }
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+}
 
 describe('connections', () => {
-  it('opens one connection per profile with its password, and reuses it', async () => {
+  it('opens a connection with the profile’s password, and reuses it once released', async () => {
     const { c, driver } = rig()
-    const [a, b] = await Promise.all([c.get(profile), c.get(profile)])
-    expect(a).toBe(b)
+    const a = await c.get(profile)
     expect(await c.get({ ...profile, name: 'Renamed' })).toBe(a)
     expect(driver.opened.length).toBe(1)
     expect(driver.opened[0].password).toBe('hunter2')
   })
 
-  it('opens a connection again when its profile changed', async () => {
+  // The real run: a read during an open transaction ran inside it on the one shared connection and rolled it back
+  it('gives each holder a connection of its own', async () => {
     const { c, driver } = rig()
-    await c.get(profile)
+    const [a, b] = await Promise.all([c.acquire(profile), c.acquire(profile)])
+    expect(a.conn).not.toBe(b.conn)
+    expect(driver.opened.length).toBe(2)
+    a.release()
+    const again = await c.acquire(profile)
+    expect(again.conn).toBe(a.conn)
+    expect(driver.opened.length).toBe(2)
+  })
+
+  it('makes a holder past four wait for a connection released', async () => {
+    const { c, driver } = rig()
+    const held = await Promise.all(Array.from({ length: PER_PROFILE }, () => c.acquire(profile)))
+    let fifth: { conn: unknown } | null = null
+    void c.acquire(profile).then((h) => (fifth = h))
+    await settle()
+    expect(fifth).toBeNull()
+    expect(driver.opened.length).toBe(PER_PROFILE)
+    held[2].release()
+    await settle()
+    expect(fifth!.conn).toBe(held[2].conn)
+    expect(driver.opened.length).toBe(PER_PROFILE)
+  })
+
+  it('closes a discarded connection rather than reusing it', async () => {
+    const { c, driver } = rig()
+    const h = await c.acquire(profile)
+    h.discard()
+    h.release()
+    await settle()
+    expect(driver.opened[0].closed).toBe(true)
+    const next = await c.acquire(profile)
+    expect(next.conn).not.toBe(h.conn)
+    expect(driver.opened.length).toBe(2)
+  })
+
+  it('opens a connection again when its profile changed, closing the old one once it is free', async () => {
+    const { c, driver } = rig()
+    const held = await c.acquire(profile)
     await c.get({ ...profile, database: 'other' })
     expect(driver.opened.length).toBe(2)
+    expect(driver.opened[0].closed).toBe(false)
+    held.release()
+    await settle()
     expect(driver.opened[0].closed).toBe(true)
   })
 
@@ -55,8 +99,11 @@ describe('connections', () => {
     await advance(61_000)
     expect(driver.opened[0].closed).toBe(true)
     await c.get(profile)
+    await Promise.all([c.acquire(profile), c.acquire(profile)])
     await c.dropAll()
-    expect(driver.opened[1].closed).toBe(true)
+    await settle()
+    expect(driver.opened.length).toBe(3)
+    expect(driver.opened.every((o) => o.closed)).toBe(true)
   })
 
   // A statement may run 5 minutes and a write transaction waits for the person: the idle sweep never closes one in use
