@@ -6,7 +6,7 @@
 // Reference it from the page's code to have `window.astera` typed:
 //   /// <reference types="@astera-app/plugin-sdk/panel" />
 // or with a type import (`import type { AsteraPanelBridge } from '@astera-app/plugin-sdk/panel'`). The subpath needs
-// `moduleResolution` `NodeNext` or `bundler`. At run time this entry holds only the two lists below; the bridge itself
+// `moduleResolution` `NodeNext` or `bundler`. At run time this entry holds only the three lists below; the bridge itself
 // is Astera's.
 
 /** The methods of `window.astera`, as Astera's bridge names them. Astera's own list is checked against this one. */
@@ -27,9 +27,57 @@ export const PANEL_METHODS = [
   'storage.delete',
   'storage.keys',
   'host.send',
-  'host.onMessage'
+  'host.onMessage',
+  'clipboard.writeText'
 ] as const
 export type PanelMethod = (typeof PANEL_METHODS)[number]
+
+/** The CSS variables Astera sets on a panel page's `:root` before its first paint, from the theme the person picked (a
+ *  plugin theme too), and sets again when they pick another; `window` then gets an `astera:themechange` event. Write each
+ *  with a fallback (`var(--astera-bg, #0a0a0a)`) so the page still draws where Astera is not. Astera's own list is
+ *  checked against this one. */
+export const PANEL_THEME_VARIABLES = [
+  '--astera-bg',
+  '--astera-rail',
+  '--astera-panel',
+  '--astera-elevated',
+  '--astera-surface-hover',
+  '--astera-term-bg',
+  '--astera-line',
+  '--astera-line-soft',
+  '--astera-text',
+  '--astera-text-dim',
+  '--astera-text-faint',
+  '--astera-accent',
+  '--astera-accent-ink',
+  '--astera-ring',
+  '--astera-radius',
+  '--astera-radius-lg',
+  '--astera-radius-sm',
+  '--astera-marker-w',
+  '--astera-shadow-sm',
+  '--astera-shadow-lg',
+  '--astera-row-pad-y',
+  '--astera-control-h',
+  '--astera-font-sans',
+  '--astera-font-mono',
+  '--astera-tracking',
+  '--astera-danger',
+  '--astera-danger-bg',
+  '--astera-danger-line',
+  '--astera-warn',
+  '--astera-warn-ink',
+  '--astera-warn-bg',
+  '--astera-warn-line',
+  '--astera-ok',
+  '--astera-ok-bg',
+  '--astera-info',
+  '--astera-info-bg',
+  '--astera-info-line',
+  '--astera-confirm',
+  '--astera-confirm-hover'
+] as const
+export type PanelThemeVariable = (typeof PANEL_THEME_VARIABLES)[number]
 
 /** Every code a call can be refused with. A refused call rejects with an `Error` whose message is `CODE: sentence`,
  *  such as `NO_GESTURE: net.request needs a key press or click in the panel within the last 5 seconds`: read the code
@@ -188,10 +236,18 @@ export interface AsteraPanelBridge {
      *  listening. */
     onMessage(listener: (message: unknown) => void): () => void
   }
+  clipboard: {
+    /** Key press or click; no permission. Writes `text` (at most 10 MiB) to the clipboard. Nothing reads it. */
+    writeText(text: string): Promise<null>
+  }
 }
 
 declare global {
   interface Window {
     astera: AsteraPanelBridge
+  }
+  interface WindowEventMap {
+    /** Astera set the theme variables again: read the new values with `getComputedStyle`. */
+    'astera:themechange': Event
   }
 }

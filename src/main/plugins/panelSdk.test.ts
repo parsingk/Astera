@@ -5,8 +5,9 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PANEL_ERROR_CODES, PANEL_METHODS, type PanelFileHandle, type PanelFileText, type PanelNetResponse } from '../../../packages/plugin-sdk/src/panel'
+import { PANEL_ERROR_CODES, PANEL_METHODS, PANEL_THEME_VARIABLES, type PanelFileHandle, type PanelFileText, type PanelNetResponse } from '../../../packages/plugin-sdk/src/panel'
 import { BRIDGE_METHODS } from '../../core/plugins/panelGuest'
+import { PANEL_THEME_VARIABLES as APP_THEME_VARIABLES } from '../../core/theme/panelTheme'
 import type { PanelNetResult } from '../../host/plugins/panelNet'
 import type { PanelFiles } from './panelFiles'
 
@@ -39,6 +40,10 @@ const NOT_CODES: Record<string, string> = {
 describe('the plugin SDK’s panel entry, against the app’s bridge', () => {
   it('lists the bridge’s methods, in its order', () => {
     expect([...PANEL_METHODS]).toEqual([...BRIDGE_METHODS])
+  })
+
+  it('lists the theme variables Astera hands a panel, in its order', () => {
+    expect([...PANEL_THEME_VARIABLES]).toEqual([...APP_THEME_VARIABLES])
   })
 
   it('lists every code a panel’s call can be refused with, and no other', () => {

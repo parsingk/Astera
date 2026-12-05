@@ -2,7 +2,7 @@
 // tsconfig has no DOM, so `window` is declared here; the type checks sit in a function that is never called, and the
 // app's side (src/main/plugins/panelSdk.test.ts) checks the two lists against the bridge it runs.
 import { describe, it, expect } from 'vitest'
-import { PANEL_ERROR_CODES, PANEL_METHODS, type AsteraPanelBridge, type PanelErrorCode } from './panel.js'
+import { PANEL_ERROR_CODES, PANEL_METHODS, PANEL_THEME_VARIABLES, type AsteraPanelBridge, type PanelErrorCode } from './panel.js'
 
 declare const window: Window
 
@@ -28,6 +28,10 @@ const typed = async (): Promise<void> => {
   await a.files.save('h', 'x')
   // @ts-expect-error files.create needs a suggested name
   await a.files.create({})
+  const copied: null = await a.clipboard.writeText('text')
+  void copied
+  const themeChange: WindowEventMap['astera:themechange'] | null = null
+  void themeChange
   // @ts-expect-error not a refusal code
   const c: PanelErrorCode = 'NOPE'
   void c
@@ -36,7 +40,11 @@ const typed = async (): Promise<void> => {
 describe('@astera-app/plugin-sdk/panel', () => {
   it('lists the bridge’s methods and the refusal codes it rejects with', () => {
     void typed
-    expect(PANEL_METHODS).toHaveLength(17)
+    expect(PANEL_METHODS).toHaveLength(18)
+    expect(PANEL_METHODS).toContain('clipboard.writeText')
+    // The theme variables a page draws from (plugin panel theme design)
+    expect(PANEL_THEME_VARIABLES).toContain('--astera-bg')
+    expect(PANEL_THEME_VARIABLES).toContain('--astera-danger')
     for (const c of ['NO_GESTURE', 'NOT_GRANTED', 'NOT_ANSWERED', 'BUSY', 'REFUSED', 'CONFLICT', 'UNSAVED_IN_EDITOR', 'SAVE_FAILED']) expect(PANEL_ERROR_CODES).toContain(c)
   })
 })

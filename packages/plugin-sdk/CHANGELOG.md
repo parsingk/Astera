@@ -3,6 +3,16 @@
 `@astera-app/plugin-sdk` is versioned apart from the Astera app. [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md)
 is the guide.
 
+## 0.4.0
+
+- `PANEL_THEME_VARIABLES`: the CSS variables Astera sets on a panel page, from the theme the person picked, before the
+  page's first paint and again when they pick another (`window` then gets an `astera:themechange` event). A panel draws
+  from them to look like the app in every theme; write each with a fallback.
+- `window.astera.clipboard.writeText(text)`: writes text to the clipboard right after the person's click or key press in
+  the panel, at most 10 MiB. No permission; nothing reads the clipboard.
+
+Needs Astera 1.5.7 for both; on an older Astera the variables are missing (the fallbacks draw) and the call is refused.
+
 ## 0.3.2
 
 - `PanelContext.lang`: the app's language (`en`, `ko`, `ja` or `es` today), so a panel can show its own text in it. An
