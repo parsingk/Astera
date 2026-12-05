@@ -36,6 +36,12 @@ describe('the panel’s text', () => {
     expect(text.STRINGS.en['effect.up']).toMatch(/download missing images and build/)
   })
 
+  // A particle after a placeholder depends on the word put there ("md를", not "md을"; "3으로", not "3로"): the Korean
+  // text is written so none follows one
+  it('puts no Korean particle that depends on the word before right after a placeholder', () => {
+    for (const [k, v] of Object.entries(text.STRINGS.ko)) expect(v as string, k).not.toMatch(/\}(?:을|를|이|가|은|는|과|와|으로|로)(?![가-힣])/)
+  })
+
   it('has no dash as sentence punctuation', () => {
     for (const lang of text.LANGS) for (const [k, v] of Object.entries(text.STRINGS[lang])) expect(v as string, `${lang}:${k}`).not.toMatch(/[—–]/)
   })

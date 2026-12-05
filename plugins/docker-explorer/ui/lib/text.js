@@ -147,7 +147,7 @@
       'effect.down': '{target}의 컨테이너와 네트워크를 멈추고 지웁니다. 볼륨은 남깁니다.',
       running: '실행 중: {command}',
       runDone: '끝났습니다: {command}',
-      runFailed: '종료 코드 {code}로 끝났습니다: {command}',
+      runFailed: '끝났습니다. 종료 코드 {code}: {command}',
       cancelRun: '취소',
       upCancelled: '멈췄습니다. 그때까지 Compose가 띄운 컨테이너는 계속 실행 중입니다.',
       'problem.bad-message': '패널과 플러그인이 서로의 메시지를 읽지 못했습니다 ({detail}). 패널을 다시 열어 주세요.',
