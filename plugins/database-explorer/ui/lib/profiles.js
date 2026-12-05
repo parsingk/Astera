@@ -35,6 +35,11 @@
     return h === 'localhost' || h === '::1' || h === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
   }
   const defaultTls = (host) => (isLoopback(host) ? 'off' : 'verify')
+  /** An IPv4 address, or an IPv6 one (any host with a colon: a name never has one), with or without brackets. */
+  const isIpAddress = (host) => {
+    const h = String(host).replace(/^\[|\]$/g, '')
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.includes(':')
+  }
   const defaultPort = (kind) => PORTS[kind] ?? 3306
 
   function newProfile(kind, makeId) {
@@ -55,6 +60,8 @@
     } else if (typeof p.database !== 'string' || p.database.length > 128 || CONTROL.test(p.database)) return bad('database')
     if (typeof p.user !== 'string' || p.user.length > 128 || CONTROL.test(p.user)) return bad('user')
     if (p.tls !== 'verify' && p.tls !== 'off') return bad('tls')
+    // As the Host refuses it (lib/profile.mjs): MySQL's check of a certificate needs the server's name
+    if (p.kind === 'mysql' && p.tls === 'verify' && isIpAddress(p.host)) return bad('tlsIp')
     if (p.ca !== undefined && (typeof p.ca !== 'string' || p.ca.length > 65536 || !p.ca.includes('-----BEGIN CERTIFICATE-----'))) return bad('ca')
     if (typeof p.production !== 'boolean') return bad('production')
     return { ok: true }

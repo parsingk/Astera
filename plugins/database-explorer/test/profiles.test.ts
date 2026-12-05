@@ -33,6 +33,10 @@ describe('the panel’s profiles', () => {
     expect(profiles.validate({ ...ok, kind: 'redis', database: 16 })).toMatchObject({ ok: false, field: 'database' })
     expect(profiles.validate({ ...ok, user: 'u'.repeat(129) })).toMatchObject({ ok: false, field: 'user' })
     expect(profiles.validate({ ...ok, ca: 'nope' })).toMatchObject({ ok: false, field: 'ca' })
+    for (const host of ['10.0.0.5', '127.0.0.1', '::1', '[::1]', '2001:db8::1'])
+      expect(profiles.validate({ ...ok, host, tls: 'verify' }), host).toMatchObject({ ok: false, field: 'tlsIp' })
+    for (const change of [{ host: 'db.example.com', tls: 'verify' }, { host: '10.0.0.5', tls: 'off' }, { kind: 'postgres', host: '10.0.0.5', tls: 'verify' }])
+      expect(profiles.validate({ ...ok, ...change }), JSON.stringify(change)).toEqual({ ok: true })
   })
 
   it('keeps 50 statements, a repeat moved to the top', () => {

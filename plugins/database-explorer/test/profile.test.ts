@@ -44,6 +44,18 @@ describe('a connection profile', () => {
     expect(checkProfile(null)).toMatchObject({ ok: false })
   })
 
+  // mysql2 checks a certificate against a name only: for an IP address Node falls back to "localhost" (the real run), and
+  // checking after the handshake would be after the password went
+  it('refuses MySQL TLS verify to an IP address, naming the way out', () => {
+    for (const host of ['10.0.0.5', '127.0.0.1', '::1', '[::1]', '2001:db8::1']) {
+      const r = checkProfile({ ...base, host, tls: 'verify' })
+      expect(r.ok, host).toBe(false)
+      expect(r.ok ? '' : r.detail, host).toMatch(/server's name/)
+    }
+    for (const change of [{ host: 'db.example.com', tls: 'verify' }, { host: '10.0.0.5', tls: 'off' }, { kind: 'postgres', host: '10.0.0.5', tls: 'verify' }, { kind: 'redis', database: 0, host: '10.0.0.5', tls: 'verify' }])
+      expect(checkProfile({ ...base, ...change }).ok, JSON.stringify(change)).toBe(true)
+  })
+
   it('verifies TLS by default off this computer', () => {
     for (const h of ['localhost', 'LOCALHOST', '127.0.0.1', '127.9.8.7', '::1', '[::1]']) {
       expect(isLoopback(h), h).toBe(true)

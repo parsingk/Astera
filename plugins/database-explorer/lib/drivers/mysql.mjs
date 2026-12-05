@@ -29,7 +29,8 @@ export async function open(profile, password, o) {
     dateStrings: true,
     supportBigNumbers: true,
     bigNumberStrings: true,
-    ...(tls !== null ? { ssl: tls } : {})
+    // mysql2 checks the certificate's host name only when asked (verifyIdentity); pg and node-redis leave Node's check on
+    ...(tls !== null ? { ssl: { ...tls, verifyIdentity: true } } : {})
   }
   /** @type {any} */
   let conn

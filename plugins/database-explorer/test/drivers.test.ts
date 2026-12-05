@@ -141,10 +141,14 @@ describe('the MySQL driver', () => {
 
   it('passes TLS options through, and removes the password from an error', async () => {
     const f = fakeMysql()
+    // verifyIdentity: mysql2 skips the host name check without it (the real run: a CA-signed certificate naming no host
+    // was taken as verified for 127.0.0.1)
     await mysql.open({ ...my, host: 'db.example.com', tls: 'verify' }, 'pw', { timeoutMs: 10_000, load: f.load })
-    expect(f.conns[0].opts.ssl).toEqual({ rejectUnauthorized: true, servername: 'db.example.com' })
+    expect(f.conns[0].opts.ssl).toEqual({ rejectUnauthorized: true, verifyIdentity: true, servername: 'db.example.com' })
     await mysql.open(my, 'pw', { timeoutMs: 10_000, load: f.load })
     expect(f.conns[1].opts.ssl).toBeUndefined()
+    await mysql.open({ ...my, tls: 'verify' }, 'pw', { timeoutMs: 10_000, load: f.load })
+    expect(f.conns[2].opts.ssl).toEqual({ rejectUnauthorized: true, verifyIdentity: true })
     const err = await mysql.open(my, 'bad', { timeoutMs: 10_000, load: f.load }).then(() => null, (e: Error) => e)
     expect(err?.message).toMatch(/Access denied/)
     expect(err?.message).not.toContain('bad)')

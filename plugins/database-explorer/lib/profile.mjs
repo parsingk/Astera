@@ -53,6 +53,10 @@ export function checkProfile(p) {
   } else if (typeof p.database !== 'string' || p.database.length > FIELD_MAX || CONTROL.test(p.database)) return bad(`the database is a name of at most ${FIELD_MAX} characters`)
   if (typeof p.user !== 'string' || p.user.length > FIELD_MAX || CONTROL.test(p.user)) return bad(`the user is at most ${FIELD_MAX} characters`)
   if (p.tls !== 'verify' && p.tls !== 'off') return bad('tls is verify or off')
+  // mysql2 checks a certificate against a host name only (for an IP address Node falls back to "localhost"), and a check
+  // after the handshake would come after the password was sent
+  if (p.kind === 'mysql' && p.tls === 'verify' && net.isIP(p.host.replace(/^\[|\]$/g, '')) !== 0)
+    return bad("MySQL checks a certificate against the server's name: use its name rather than an IP address, or tls off")
   if (p.ca !== undefined && (typeof p.ca !== 'string' || p.ca.length > CA_MAX || !p.ca.includes('-----BEGIN CERTIFICATE-----')))
     return bad(`the ca is a PEM certificate of at most ${CA_MAX} characters`)
   if (typeof p.production !== 'boolean') return bad('production is true or false')
