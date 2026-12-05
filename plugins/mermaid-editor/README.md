@@ -21,8 +21,9 @@ Markdown files, with the drawing beside the source as you type, and export a dia
 - Zooms from 50% to 400%, or fits the drawing to the panel.
 - Copying the source is the source box's own: select and press Ctrl+C. There is no Copy button, since Astera does not
   let a plugin's page write the clipboard.
-- **Export SVG** writes the drawing to a new `.svg` file you name in the project, as drawn (Mermaid's dark theme, on the
-  panel's background), with no script, event handler or link out of the drawing.
+- **Export SVG** writes the drawing to a new `.svg` file you name in the project, as drawn (in the colours of
+  Astera's theme at the time, on the panel's background), with no script, event handler or link out of the drawing.
+- Follows Astera's theme: the panel and the diagram take its colours, and draw again when you pick another theme.
 - Shows the file's revision (the first characters of its SHA-256), the one a save checks against.
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 

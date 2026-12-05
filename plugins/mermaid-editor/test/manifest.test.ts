@@ -15,7 +15,7 @@ describe('the Mermaid editor’s manifest', () => {
     if (!parsed.ok) throw new Error(parsed.problems.join('; '))
     const m = parsed.manifest
     expect(m.name).toBe('@astera-app/mermaid-editor')
-    expect(m.version).toBe('0.1.0')
+    expect(m.version).toBe('0.2.0')
     expect(m.trust).toBe('restricted-ui')
     expect(m.entry).toBeUndefined()
     expect(m.ui).toBe('ui/index.html')

@@ -5,7 +5,10 @@
 // and cleaned before it is put into the page, never inserted as markup.
 'use strict'
 ;(() => {
-  const { text, preview, svg, session, draft } = globalThis.mermaidEditor
+  const { text, preview, svg, session, draft, listbox } = globalThis.mermaidEditor
+  /** A theme variable Astera set on the page (plugin panel theme design), '' when there is none. */
+  const themeValue = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  let blockBox = null
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
   const EXTENSIONS = ['mmd', 'mermaid', 'md']
@@ -123,19 +126,12 @@
       $('file-name').textContent = state.name
       $('revision').textContent = t('revision', { revision: state.revision.slice(0, 8) })
     }
-    const picker = $('block')
     const many = has && state.kind === 'markdown' && state.diagrams.length > 0
-    picker.hidden = !many
-    $('block-label').hidden = !many
+    $('block').hidden = !many
     if (many) {
-      const options = state.diagrams.map((d) => {
-        const o = document.createElement('option')
-        o.value = String(d.index)
-        o.textContent = t('blockOption', { n: d.index + 1, line: d.line })
-        return o
-      })
-      picker.replaceChildren(...options)
-      picker.value = String(state.index)
+      const current = state.diagrams.find((d) => d.index === state.index)
+      $('block-value').textContent = current === undefined ? '' : t('blockOption', { n: current.index + 1, line: current.line })
+      blockBox?.refresh()
     }
     const box = $('source')
     box.disabled = !editable
@@ -147,6 +143,8 @@
 
   function buttons() {
     $('save').disabled = !(state !== null && state.index >= 0 && session.isDirty(state))
+    // The dot says there are changes to save
+    $('save-dot').hidden = $('save').disabled
     $('undo').hidden = !(state !== null && state.undo !== null)
     // Export writes what is drawn, and a dimmed drawing is not the source any more
     $('export').disabled = $('diagram').querySelector('svg') === null || $('diagram').classList.contains('stale')
@@ -429,13 +427,10 @@
     if (file !== null) await openHandle(file)
   }
 
-  async function chooseBlock() {
-    const index = Number($('block').value)
+  async function chooseBlock(index) {
     if (state === null || index === state.index) return
-    if (!(await leaveOk())) {
-      $('block').value = String(state.index)
-      return
-    }
+    // Unsaved changes kept: the listbox goes on showing the diagram open now
+    if (!(await leaveOk())) return
     cancelAsk()
     state = session.selectDiagram(state, index)
     clearPreview()
@@ -564,9 +559,20 @@
    *  missing answer leaves a working panel, not an empty one. */
   async function start() {
     label()
-    mermaid.initialize({ ...preview.MERMAID_CONFIG })
+    mermaid.initialize(preview.themeConfig(themeValue))
+    // The person picked another theme: the diagram is drawn again in its colours
+    window.addEventListener('astera:themechange', () => {
+      mermaid.initialize(preview.themeConfig(themeValue))
+      void render()
+    })
+    blockBox = listbox.attach($('block'), $('block-list'), {
+      options: () => (state === null ? [] : state.diagrams.map((d) => ({ label: t('blockOption', { n: d.index + 1, line: d.line }) }))),
+      selected: () => (state === null ? -1 : state.diagrams.findIndex((d) => d.index === state.index)),
+      onPick: (i) => {
+        if (state !== null && state.diagrams[i] !== undefined) void chooseBlock(state.diagrams[i].index)
+      }
+    })
     $('open').addEventListener('click', () => void pick())
-    $('block').addEventListener('change', () => void chooseBlock())
     $('save').addEventListener('click', () => void save())
     $('undo').addEventListener('click', () => void undoSave())
     $('export').addEventListener('click', () => void exportSvg())
