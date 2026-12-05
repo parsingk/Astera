@@ -1,7 +1,8 @@
 // Stand-ins for lib/drivers/*.mjs: a driver whose `open` answers a connection that records every call and answers what
 // the test scripted. No real driver is loaded in the suite (the root suite runs before the plugin's own npm ci).
 export type Call = { what: string; sql?: string; o?: Record<string, unknown>; name?: string; args?: string[] }
-export type Script = (sql: string, o: Record<string, unknown>) => { columns?: string[]; rows?: unknown[][]; affectedRows?: number | null; cut?: boolean } | Promise<never> | 'hang'
+/** 'hang' waits until cancelled and then fails; 'hang-ok' waits until cancelled and then answers, as MySQL's SLEEP does. */
+export type Script = (sql: string, o: Record<string, unknown>) => { columns?: string[]; rows?: unknown[][]; affectedRows?: number | null; cut?: boolean } | Promise<never> | 'hang' | 'hang-ok'
 
 export function fakeDriver(kind: 'mysql' | 'postgres' | 'redis', o: { script?: Script; openError?: string; redis?: (name: string, args: string[]) => unknown } = {}) {
   const opened: Array<{ profile: Record<string, unknown>; password: string | undefined; calls: Call[]; closed: boolean }> = []
@@ -35,6 +36,10 @@ export function fakeDriver(kind: 'mysql' | 'postgres' | 'redis', o: { script?: S
           if (r === 'hang')
             return new Promise((_, reject) => {
               release = () => reject(new Error('Query execution was interrupted'))
+            })
+          if (r === 'hang-ok')
+            return new Promise((resolve) => {
+              release = () => resolve({ columns: ['s'], rows: [['1']], affectedRows: null, cut: false })
             })
           const done = await r
           return { columns: [], rows: [], affectedRows: null, cut: false, ...done }

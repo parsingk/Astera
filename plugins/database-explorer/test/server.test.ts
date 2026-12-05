@@ -150,6 +150,20 @@ describe('the message server', () => {
     expect(slow.posted.find((m) => m.type === 'job.end' && m.jobId === t.jobId)).toMatchObject({ failure: 'timeout' })
   })
 
+  // The real run: MySQL's SLEEP answers 1, no error, when it is killed, so a statement the plugin stopped at its time
+  // limit came back as a result
+  it('says a statement stopped at its time limit timed out, even when the database answered after the stop', async () => {
+    const slow = sqlRig({ script: () => 'hang-ok' })
+    const t = await slow.ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT SLEEP(10)', timeoutS: 2 })
+    await slow.settle()
+    for (let i = 0; i < 4; i++) {
+      await slow.advance(1000)
+      slow.ask({ v: 1, type: 'renew', view: VIEW, jobIds: [t.jobId], hidden: false })
+    }
+    await slow.settle()
+    expect(slow.posted.find((m) => m.type === 'job.end' && m.jobId === t.jobId)).toMatchObject({ failure: 'timeout' })
+  })
+
   it('explains a plan, and analyzes in read mode only', async () => {
     const { ask, settle, driver } = sqlRig({ script: () => ({ columns: ['EXPLAIN'], rows: [['-> Table scan']] }) })
     await ask({ v: 1, type: 'query', view: VIEW, profile: PROFILE, sql: 'SELECT * FROM items', explain: 'analyze' })

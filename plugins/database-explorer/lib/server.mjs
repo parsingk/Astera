@@ -212,6 +212,8 @@ export function createServer(deps) {
             void h.conn.cancel().catch(() => {})
           }, st.timeoutMs + GRACE_MS)
           const r = await h.conn.run(text, { readOnly: true, timeoutMs: st.timeoutMs, maxRows: MAX_ROWS })
+          // Stopped at its limit, it may still answer (MySQL's SLEEP answers 1 when killed): what came is not its result
+          if (timedOut) throw new Error('the statement ran past its time limit and was stopped')
           const k = results.keep(view, r)
           jobs.finish(jobId, {
             resultId: k.id,
