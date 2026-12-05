@@ -64,7 +64,15 @@ describe('Docker Explorer’s page', () => {
 
   // The real run showed "Done" wiped at once: the refresh after an action cleared the status line it had just written
   it('says how an action ended after the refresh that follows it', () => {
-    expect(read('panel.js')).toMatch(/const sentence = view\.runEndSentence\(t, m, command\)\s*void refresh\(\)\.then\(\(\) => showStatus\(sentence\)\)/)
+    expect(read('panel.js')).toMatch(/const sentence = [^\n]*view\.runEndSentence\(t, m, command\)\s*void refresh\(\)\.then\(\(\) => showStatus\(sentence\)\)/)
+  })
+
+  // The design: "Cancel stops it (the containers started so far stay, and the panel says so)"; the first build had no
+  // Cancel for an action at all
+  it('offers Cancel while an action runs, and says what a cancelled Up leaves', () => {
+    expect(read('index.html')).toMatch(/<button id="run-cancel"[^>]*data-text="cancelRun"/)
+    expect(read('panel.js')).toMatch(/\$\('run-cancel'\)\.addEventListener\('click'/)
+    expect(read('panel.js')).toMatch(/m\.failure === 'cancelled' && effect === 'up' \? t\('upCancelled'\)/)
   })
 
   // The real run showed stats asked for every 5 s while the Compose tab was shown

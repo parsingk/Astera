@@ -22,6 +22,8 @@ describe('the panel’s text', () => {
     for (const p of problems) expect(Object.keys(text.STRINGS.en), p).toContain(`problem.${p}`)
     for (const e of ['start', 'stop', 'restart', 'up', 'down']) expect(Object.keys(text.STRINGS.en), e).toContain(`effect.${e}`)
     for (const s of ['running', 'exited', 'paused', 'all']) expect(Object.keys(text.STRINGS.en), s).toContain(`state.${s}`)
+    expect(text.STRINGS.en.cancelRun).toBe('Cancel')
+    expect(text.STRINGS.en.upCancelled).toMatch(/started so far/)
     // What the approval says of each action that removes or downloads anything
     expect(text.STRINGS.en['effect.down']).toMatch(/Volumes are kept/)
     expect(text.STRINGS.en['effect.up']).toMatch(/download missing images and build/)

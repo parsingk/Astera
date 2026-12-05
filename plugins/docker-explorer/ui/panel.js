@@ -37,6 +37,8 @@
   let reveal = false
   /** The action waiting for the person's approval: its plan, what it names, and which approval it is at. */
   let pending = null
+  /** The run id of the newest approved action while it runs, which Cancel stops. */
+  let action = null
   /** This view's runs, by id: what to do with their output and their end. */
   const runs = new Map()
   const early = new Map()
@@ -463,11 +465,16 @@
       return
     }
     const command = p.plan.command
+    const effect = p.plan.effect
     const out = $('run-output')
     let output = { lines: [], partial: '' }
     out.textContent = ''
     out.hidden = false
     showStatus(t('running', { command }))
+    // Cancel is for the newest action: the Host code ends its process tree, and its end comes as any run's does
+    action = a.runId
+    $('run-cancel').hidden = false
+    $('run-cancel').disabled = false
     track(a.runId, {
       output(chunk) {
         output = view.appendLog(output, chunk)
@@ -475,8 +482,12 @@
         out.scrollTop = out.scrollHeight
       },
       end(m) {
+        if (action === m.runId) {
+          action = null
+          $('run-cancel').hidden = true
+        }
         // After the refresh, which says it is reading and then clears the line
-        const sentence = view.runEndSentence(t, m, command)
+        const sentence = m.failure === 'cancelled' && effect === 'up' ? t('upCancelled') : view.runEndSentence(t, m, command)
         void refresh().then(() => showStatus(sentence))
       }
     })
@@ -507,6 +518,11 @@
     $('logs-clear').addEventListener('click', () => {
       logs = { lines: [], partial: '' }
       renderLogs()
+    })
+    $('run-cancel').addEventListener('click', () => {
+      if (action === null) return
+      $('run-cancel').disabled = true
+      void call({ type: 'cancel', runId: action })
     })
     $('ask-run').addEventListener('click', () => void approve())
     $('ask-cancel').addEventListener('click', decline)
