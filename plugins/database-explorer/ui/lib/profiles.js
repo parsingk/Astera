@@ -62,7 +62,7 @@
     if (p.tls !== 'verify' && p.tls !== 'off') return bad('tls')
     // As the Host refuses it (lib/profile.mjs): MySQL's check of a certificate needs the server's name
     if (p.kind === 'mysql' && p.tls === 'verify' && isIpAddress(p.host)) return bad('tlsIp')
-    if (p.ca !== undefined && (typeof p.ca !== 'string' || p.ca.length > 65536 || !p.ca.includes('-----BEGIN CERTIFICATE-----'))) return bad('ca')
+    if (p.ca !== undefined && (typeof p.ca !== 'string' || p.ca.length > 16384 || !p.ca.includes('-----BEGIN CERTIFICATE-----'))) return bad('ca')
     if (typeof p.production !== 'boolean') return bad('production')
     return { ok: true }
   }
@@ -79,5 +79,11 @@
     return [s, ...(Array.isArray(list) ? list.filter((x) => x !== s) : [])].slice(0, HISTORY_KEPT)
   }
 
-  ;(globalThis.databaseExplorer ??= {}).profiles = { projectKey, keys, newId, isLoopback, defaultTls, defaultPort, newProfile, validate, readProfiles, historyAfterAdd }
+  /** `list` (the one kept now, read again before a change: the sidebar and a tab may both have changed it) with `p` in
+   *  its place, or added at the end. */
+  const upsert = (list, p) => (list.some((x) => x.id === p.id) ? list.map((x) => (x.id === p.id ? p : x)) : [...list, p])
+  /** `list` without the profile `id`. */
+  const without = (list, id) => list.filter((x) => x.id !== id)
+
+  ;(globalThis.databaseExplorer ??= {}).profiles = { projectKey, keys, newId, isLoopback, defaultTls, defaultPort, newProfile, validate, readProfiles, historyAfterAdd, upsert, without }
 })()

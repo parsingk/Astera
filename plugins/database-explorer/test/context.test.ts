@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import { loadUi } from './loadUi'
 
-const { context } = loadUi(['lib/context.js'])
+const { context, grid } = loadUi(['lib/grid.js', 'lib/context.js'])
 
 const profile = { name: 'Shop (local)', kind: 'mysql', database: 'shop' }
 const schema = {
@@ -55,6 +55,18 @@ describe('the context file for an agent', () => {
   it('keeps a plan’s column names when it has more than one column', () => {
     expect(context.planText(['QUERY PLAN'], [['Seq Scan on items'], ['  Filter: (id = 3)']])).toBe('Seq Scan on items\n  Filter: (id = 3)')
     expect(context.planText(['id', 'select_type', 'table'], [['1', 'SIMPLE', 'items'], ['2', null, 'x']])).toBe('id\tselect_type\ttable\n1\tSIMPLE\titems\n2\t\tx')
+  })
+
+  // Final review M7: a PostgreSQL plan carries the statement's literals ("Filter: (token = '…')")
+  it('masks a plan’s string literals', () => {
+    expect(context.planText(['QUERY PLAN'], [['Index Scan using t_pkey on t  (cost=0.15..8.17 rows=1)'], ["  Filter: (token = 'abc''d'::text)"]])).toBe(
+      "Index Scan using t_pkey on t  (cost=0.15..8.17 rows=1)\n  Filter: (token = '••••'::text)"
+    )
+  })
+
+  // Final review M7: a binary cell was written as NULL
+  it('writes a binary cell by its size, not as NULL', () => {
+    expect(context.cellValues([[{ text: '1' }, { text: null }, { text: null, binary: 2048 }]], grid.formatBytes)).toEqual([['1', null, '(binary, 2.0 KiB)']])
   })
 
   it('fences text holding backticks with a longer fence', () => {

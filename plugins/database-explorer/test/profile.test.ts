@@ -34,6 +34,8 @@ describe('a connection profile', () => {
       [{ tls: 'skip-verify' }, /tls/],
       [{ ca: 'not a certificate' }, /ca/],
       [{ ca: CA + 'x'.repeat(70_000) }, /ca/],
+      // Final review M11: at most 16 KiB, so a profile always fits a message
+      [{ ca: CA + 'x'.repeat(17_000) }, /ca/],
       [{ production: 'no' }, /production/]
     ]
     for (const [change, field] of bad) {

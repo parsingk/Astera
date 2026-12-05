@@ -40,6 +40,7 @@
   let confirmAction = null
   let agentHandle = null
   let redisCursor = '0'
+  let redisSkip = 0
   let history = []
 
   const el = (tag, props = {}, children = []) => {
@@ -215,11 +216,16 @@
       return
     }
     $('f-error').hidden = true
-    const i = list.findIndex((p) => p.id === draft.id)
-    if (i >= 0) list[i] = draft
-    else list.push(draft)
+    // The list kept now, read again: the sidebar and a tab may both have changed it since this view read it
+    try {
+      list = profiles.upsert(profiles.readProfiles(await bridge.storage.get(K.profiles)), draft)
+      await saveProfiles()
+    } catch (err) {
+      // Astera's store refused it (a project's connections are kept in one entry of at most 64 KiB)
+      showAlert(bridgeError(err))
+      return
+    }
     editing = JSON.parse(JSON.stringify(draft))
-    await saveProfiles()
     renderProfiles()
     if (current !== null && current.id === draft.id) await pick(draft)
   }
@@ -246,7 +252,7 @@
       const f = await bridge.files.pick({ extensions: ['pem', 'crt', 'cer'] })
       if (f === null) return
       const { text: pem } = await bridge.files.read(f.handle)
-      if (!pem.includes('-----BEGIN CERTIFICATE-----') || pem.length > 65536) {
+      if (!pem.includes('-----BEGIN CERTIFICATE-----') || pem.length > 16384) {
         $('f-error').textContent = t('field.ca')
         $('f-error').hidden = false
         return
@@ -260,8 +266,13 @@
 
   function askDelete(p) {
     confirmAction = async () => {
-      list = list.filter((x) => x.id !== p.id)
-      await saveProfiles()
+      try {
+        list = profiles.without(profiles.readProfiles(await bridge.storage.get(K.profiles)), p.id)
+        await saveProfiles()
+      } catch (err) {
+        showAlert(bridgeError(err))
+        return
+      }
       await call({ type: 'secret.delete', profileId: p.id })
       await call({ type: 'disconnect', profileId: p.id })
       await bridge.storage.delete(K.history(p.id))
@@ -351,37 +362,42 @@
       showAlert(problem(a))
       return null
     }
-    return a.page.rows.map((r) => r.map((c) => (c.text === null ? '' : c.text)))
+    // As many rows as one answer holds; `cut` when there were more
+    return { rows: a.rows, cut: a.cut === true }
   }
+  const cutNote = () => el('li', { className: 'muted small', text: t('schemaCut') })
   async function loadSchema() {
     clearAlert()
-    const rows = await schemaLevel('databases')
-    if (rows === null) return
+    const r = await schemaLevel('databases')
+    if (r === null) return
     $('schema-dbs-title').textContent = t(current.kind === 'postgres' ? 'schemas' : 'databases')
     $('schema-dbs-title').hidden = false
     const ul = $('schema-dbs')
     ul.replaceChildren()
-    for (const [name] of rows) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: name, onclick: () => void loadTables(name) })]))
+    for (const [name] of r.rows) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: name, onclick: () => void loadTables(name) })]))
+    if (r.cut) ul.append(cutNote())
   }
   /** Marks the item of `list` named `name` as the one picked (and only it). */
   function markPicked(list, name) {
     for (const li of list.children) {
-      const picked = li.firstChild !== null && li.firstChild.textContent === name
+      const button = li.querySelector('button')
+      const picked = button !== null && button.textContent === name
       li.classList.toggle('selected', picked)
-      if (picked) li.firstChild.setAttribute('aria-current', 'true')
-      else li.firstChild?.removeAttribute('aria-current')
+      if (picked) button.setAttribute('aria-current', 'true')
+      else button?.removeAttribute('aria-current')
     }
   }
   async function loadTables(database) {
     schemaState = { database, table: null, columns: null, indexes: null }
-    const rows = await schemaLevel('tables', database)
-    if (rows === null) return
+    const r = await schemaLevel('tables', database)
+    if (r === null) return
     markPicked($('schema-dbs'), database)
     $('schema-tables-title').textContent = t('tablesIn', { database })
     $('schema-tables-title').hidden = false
     const ul = $('schema-tables')
     ul.replaceChildren()
-    for (const [name, type] of rows) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: name, title: type, onclick: () => void loadTable(database, name) })]))
+    for (const [name, type] of r.rows) ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: name, title: type, onclick: () => void loadTable(database, name) })]))
+    if (r.cut) ul.append(cutNote())
     $('schema-table').hidden = true
   }
   async function loadTable(database, table) {
@@ -389,9 +405,11 @@
     const idx = await schemaLevel('indexes', database, table)
     if (cols === null || idx === null) return
     markPicked($('schema-tables'), table)
-    schemaState = { database, table, columns: cols, indexes: idx }
+    schemaState = { database, table, columns: cols.rows, indexes: idx.rows }
     $('schema-table-name').textContent = `${database}.${table}`
-    $('schema-cols').textContent = [...cols.map((c) => c.slice(0, 3).join('  ')), '', ...idx.map((i) => i.join('  '))].join('\n')
+    const lines = [...cols.rows.map((c) => c.slice(0, 3).join('  ')), '', ...idx.rows.map((i) => i.join('  '))]
+    if (cols.cut || idx.cut) lines.push('', t('schemaCut'))
+    $('schema-cols').textContent = lines.join('\n')
     $('schema-table').hidden = false
   }
 
@@ -412,6 +430,11 @@
     clearAlert()
     const sql = $('sql-text').value
     const timeoutS = Number($('timeout').value) || 30
+    // One transaction at a time: a second write would take over the open one's Commit and Roll back
+    if (mode === 'write' && explain === undefined && tx !== null) {
+      showAlert(t('txFirst'))
+      return
+    }
     if (mode === 'write' && explain === undefined) return planWrite(sql, timeoutS)
     const a = await call({ type: 'query', view: viewId, profile: current, sql, timeoutS, ...(explain ? { explain } : {}) })
     if (!a.ok) {
@@ -540,10 +563,11 @@
       open(m) {
         statementJob = null
         showStatus('')
-        tx = { id: a.jobId, openedAt: Date.now(), timer: null }
+        const openedAt = Date.now()
+        tx = { id: a.jobId, openedAt, timer: null }
         $('tx-affected').textContent = typeof m.affectedRows === 'number' ? t('affected', { n: m.affectedRows }) : ''
         const tick = () => {
-          const left = Math.max(0, TX_MAX_S - Math.floor((Date.now() - tx.openedAt) / 1000))
+          const left = Math.max(0, TX_MAX_S - Math.floor((Date.now() - openedAt) / 1000))
           $('tx-left').textContent = t('txLeft', { s: left })
         }
         tick()
@@ -555,11 +579,14 @@
       },
       end(m) {
         statementJob = null
-        closeTx()
+        // Only its own transaction's bar
+        if (tx !== null && tx.id === a.jobId) closeTx()
         showStatus('')
         if (m.failure !== undefined) showAlert(problem(m))
         else if (m.autoCommitted) showStatus(`${t('autoCommitted')} ${typeof m.affectedRows === 'number' ? t('affected', { n: m.affectedRows }) : ''}`.trim())
         else if (m.committed) showStatus(t('committed'))
+        // MySQL leaves a non-transactional table's change in place and warns: said, never "rolled back" alone
+        else if (m.rolledBack && m.partial) showAlert(t('rolledBackPartial'))
         else if (m.rolledBack) showStatus(m.detail === 'time' ? t('rolledBackTime') : t('rolledBack'))
       }
     })
@@ -577,21 +604,24 @@
 
   // ---- Redis
 
-  async function scanKeys(cursor) {
+  /** One scan answer: from SCAN's `cursor`, past the first `skip` keys of that step (an answer holds what fits one message,
+   *  and the next goes on inside the same step). */
+  async function scanKeys(cursor, skip = 0) {
     clearAlert()
-    const a = await call({ type: 'redis.scan', profile: current, cursor, pattern: $('r-pattern').value || '*', count: Number($('r-count').value) || 100 })
+    const a = await call({ type: 'redis.scan', profile: current, cursor, skip, pattern: $('r-pattern').value || '*', count: Number($('r-count').value) || 100 })
     if (!a.ok) {
       showAlert(problem(a))
       return
     }
     const ul = $('r-keys')
-    if (cursor === '0') ul.replaceChildren()
+    if (cursor === '0' && skip === 0) ul.replaceChildren()
     for (const k of a.keys) {
       const ttl = grid.ttlText(t, k.ttlMs)
       ul.append(el('li', {}, [el('button', { type: 'button', className: 'name', text: k.key, title: k.key, onclick: () => void openKey(k.key) }), el('span', { className: 'badge', text: k.type }), el('span', { className: 'muted small', text: ttl })]))
     }
     redisCursor = a.cursor
-    $('r-next').hidden = a.cursor === '0'
+    redisSkip = typeof a.skip === 'number' ? a.skip : 0
+    $('r-next').hidden = redisCursor === '0' && redisSkip === 0
     $('r-none').hidden = ul.children.length > 0
   }
   async function openKey(key) {
@@ -619,7 +649,7 @@
         ]
       }
     if ($('inc-plan').checked && lastPlan !== '') o.plan = lastPlan
-    if ($('inc-rows').checked && result !== null && result.columns.length > 0) o.rows = { columns: result.columns, rows: result.rows.map((r) => r.map((c) => c.text)), total: result.rowCount }
+    if ($('inc-rows').checked && result !== null && result.columns.length > 0) o.rows = { columns: result.columns, rows: context.cellValues(result.rows, grid.formatBytes), total: result.rowCount }
     return o.schema || o.plan || o.rows ? context.contextMarkdown(o) : null
   }
   function previewAgent() {
@@ -731,10 +761,12 @@
     })
     $('cell-close').addEventListener('click', () => ($('cell').hidden = true))
     $('r-scan').addEventListener('click', () => void scanKeys('0'))
-    $('r-next').addEventListener('click', () => void scanKeys(redisCursor))
+    $('r-next').addEventListener('click', () => void scanKeys(redisCursor, redisSkip))
     $('agent-preview').addEventListener('click', () => void previewAgent())
     $('agent-save').addEventListener('click', () => void saveAgent())
     bridge.host.onMessage(onMessage)
+    // The sidebar and a tab may both change the project's connections: a view reads them again when it gets the focus
+    window.addEventListener('focus', () => void loadProfiles())
     setInterval(renew, RENEW_MS)
     document.addEventListener('visibilitychange', () => {
       // Hidden, this view's timers may soon wake once a minute: the Host code keeps its jobs longer for that

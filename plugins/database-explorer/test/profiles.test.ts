@@ -39,6 +39,23 @@ describe('the panel’s profiles', () => {
       expect(profiles.validate({ ...ok, ...change }), JSON.stringify(change)).toEqual({ ok: true })
   })
 
+  // Final review M9: the sidebar and the tab each wrote their own list, losing the other's edit
+  it('changes one profile in the list kept now, leaving the others', () => {
+    const ok = { ...profiles.newProfile('mysql', () => 'aaaaaaaa'), name: 'A' }
+    const b = { ...ok, id: 'bbbbbbbb', name: 'B' }
+    expect(profiles.upsert([ok], b)).toEqual([ok, b])
+    expect(profiles.upsert([ok, b], { ...ok, name: 'A2' })).toEqual([{ ...ok, name: 'A2' }, b])
+    expect(profiles.without([ok, b], 'aaaaaaaa')).toEqual([b])
+  })
+
+  // Final review M11: a CA near 64 KiB made every call carrying its profile too large to send
+  it('takes a CA of at most 16 KiB', () => {
+    const ok = { ...profiles.newProfile('mysql', () => 'aaaaaaaa'), name: 'A', host: 'db.example.com', tls: 'verify' }
+    const pem = '-----BEGIN CERTIFICATE-----\n'
+    expect(profiles.validate({ ...ok, ca: pem + 'x'.repeat(16_000) })).toEqual({ ok: true })
+    expect(profiles.validate({ ...ok, ca: pem + 'x'.repeat(17_000) })).toMatchObject({ ok: false, field: 'ca' })
+  })
+
   it('keeps 50 statements, a repeat moved to the top', () => {
     let list: string[] = []
     for (let i = 0; i < 60; i++) list = profiles.historyAfterAdd(list, `SELECT ${i}`)

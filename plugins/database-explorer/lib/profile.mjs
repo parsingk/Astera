@@ -11,7 +11,8 @@ const CONTROL = /[\u0000-\u001f\u007f]/
 const NAME_MAX = 80
 const HOST_MAX = 253
 const FIELD_MAX = 128
-const CA_MAX = 65_536
+// A profile goes with every message, within Astera's 64 KiB: a CA of 16 KiB holds a chain of several certificates
+const CA_MAX = 16_384
 const KINDS = ['mysql', 'postgres', 'redis']
 
 /**

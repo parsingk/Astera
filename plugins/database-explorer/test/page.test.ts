@@ -96,6 +96,27 @@ describe('Database Explorer’s page', () => {
     expect(read('panel.js')).toMatch(/markPicked\(\$\('schema-tables'\), table\)/)
   })
 
+  // Final review I3: a second write while a transaction was open took over its Commit and Roll back, and a failing one
+  // hid them
+  it('runs no second write while a transaction is open, and lets each write end only its own transaction', () => {
+    expect(read('panel.js')).toMatch(/if \(mode === 'write' && explain === undefined && tx !== null\) \{\s*showAlert\(t\('txFirst'\)\)/)
+    expect(read('panel.js')).toMatch(/if \(tx !== null && tx\.id === a\.jobId\) closeTx\(\)/)
+  })
+
+  // Final review M9 and M11: a view writes the list kept now with its one change, and says when the store refused it
+  it('saves a profile into the list kept now, and says when that failed', () => {
+    expect(read('panel.js')).toMatch(/list = profiles\.upsert\(profiles\.readProfiles\(await bridge\.storage\.get\(K\.profiles\)\), draft\)/)
+    expect(read('panel.js')).toMatch(/list = profiles\.without\(profiles\.readProfiles\(await bridge\.storage\.get\(K\.profiles\)\), p\.id\)/)
+    expect(read('panel.js')).toMatch(/await saveProfiles\(\)\s*\} catch \(err\) \{\s*showAlert\(bridgeError\(err\)\)/)
+  })
+
+  // Final review I8, I5, I7: a schema list cut, a scan step resumed inside itself, and a partial rollback, all said
+  it('says a cut schema list, resumes a scan step, and says a partial rollback', () => {
+    expect(read('panel.js')).toContain("t('schemaCut')")
+    expect(read('panel.js')).toMatch(/scanKeys\(redisCursor, redisSkip\)/)
+    expect(read('panel.js')).toContain("t('rolledBackPartial')")
+  })
+
   // The real run: Copy page could never work, Astera refusing every permission a panel asks; Mermaid has no Copy either
   it('offers no copy of its own', () => {
     expect(read('index.html')).not.toMatch(/id="copy"/)

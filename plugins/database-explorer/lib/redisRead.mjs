@@ -97,7 +97,7 @@ export async function scan(conn, o) {
  * @param {number} width 2 for a hash (field, value), 1 for a set
  */
 async function scanAll(conn, command, key, width) {
-  /** @type {string[][]} */
+  /** @type {Array<Array<string | Buffer>>} */
   const rows = []
   let cursor = '0'
   do {
@@ -136,7 +136,7 @@ export async function value(conn, key) {
     }
     case 'zset': {
       const reply = /** @type {unknown[]} */ ((await conn.call('ZRANGE', [key, '0', String(MEMBERS), 'WITHSCORES'])) ?? [])
-      /** @type {string[][]} */
+      /** @type {Array<Array<string | Buffer>>} */
       const rows = []
       // RESP3 (the client's own default) answers [member, score] pairs; RESP2 a flat list
       if (reply.length > 0 && Array.isArray(reply[0])) for (const pair of reply) rows.push([valueOf(/** @type {unknown[]} */ (pair)[0]), text(/** @type {unknown[]} */ (pair)[1])])

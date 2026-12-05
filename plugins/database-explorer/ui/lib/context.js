@@ -49,11 +49,15 @@
   }
 
   /** A plan's rows as text: PostgreSQL's one column as its lines; a table of them (MySQL's) with its column names first,
-   *  tab-separated, NULL as nothing. */
+   *  tab-separated, NULL as nothing. A string literal in it (a PostgreSQL filter quotes the statement's values) is
+   *  masked. */
   function planText(columns, rows) {
     const line = (r) => r.map((c) => (c === null ? '' : c)).join('\t')
-    return [...(columns.length > 1 ? [columns.join('\t')] : []), ...rows.map(line)].join('\n')
+    return [...(columns.length > 1 ? [columns.join('\t')] : []), ...rows.map(line)].join('\n').replace(/'(?:[^']|'')*'/g, `'${MASK}'`)
   }
 
-  ;(globalThis.databaseExplorer ??= {}).context = { MASK, MASKED, contextMarkdown, planText }
+  /** A page's cells as the file's values: text, null for NULL, and a binary cell by its size (never as NULL). */
+  const cellValues = (rows, formatBytes) => rows.map((r) => r.map((c) => (c.text === null && typeof c.binary === 'number' ? `(binary, ${formatBytes(c.binary)})` : c.text)))
+
+  ;(globalThis.databaseExplorer ??= {}).context = { MASK, MASKED, contextMarkdown, planText, cellValues }
 })()

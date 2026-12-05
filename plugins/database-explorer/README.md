@@ -26,7 +26,7 @@ of a table, a plan and some rows for an agent.
 
 - No SSH tunnel, no proxy, and no database but MySQL, PostgreSQL and Redis.
 - No Redis write of any kind, no `FLUSHALL` or `FLUSHDB`, no `KEYS`: it sends only `SCAN`, `TYPE`, `PTTL`, `STRLEN`,
-  `GETRANGE`, `HSCAN`, `SSCAN`, `ZRANGE`, `LRANGE` and `XRANGE`.
+  `GETRANGE`, `HSCAN`, `SSCAN`, `ZRANGE`, `LRANGE` and `XRANGE`, and `PING` to check a connection.
 - No editing in the grid, and no import or export of data.
 - No copy button: Astera does not let a plugin's page write the clipboard. Save for agent writes rows, masked, to a file.
 - It never claims a statement is safe from its text. In MySQL's read mode it refuses statements by their first word
@@ -56,7 +56,9 @@ It asks for no network permission: its host program makes the connections.
 
 ## Profiles and passwords
 
-- A profile is kept in the panel's storage for the open project. It never holds the password.
+- A profile is kept in the panel's storage for the open project. It never holds the password. A project's profiles share
+  one entry of at most 64 KiB, so a CA file is at most 16 KiB; the panel says when the store refuses a change. The
+  sidebar and a tab read the profiles again when you click into them, and a change is written into the list kept then.
 - The password goes from the panel to the host program once, which keeps it in the plugin's secret store (Astera's,
   files only you can read) under the profile's id. It is never sent back to the panel, logged, or written to a file, and
   the field is emptied after it is saved. A driver's error that repeats it has it replaced with `••••` before you see it.
@@ -81,13 +83,16 @@ protocol for PostgreSQL), run inside a read-only transaction (`START TRANSACTION
 rolled back after.
 
 - What it stops: the server refuses a write to a table inside a read-only transaction.
-- What it does not stop: functions with side effects, `SELECT … FOR UPDATE` taking locks, `pg_terminate_backend` and
-  MySQL's `GET_LOCK` still run. Use an account that may only read (`GRANT SELECT`, or PostgreSQL's
-  `pg_read_all_data`).
+- What it does not stop: functions with side effects, `SELECT … FOR UPDATE` taking locks, `pg_terminate_backend`, and
+  writes to the server's own files (`SELECT … INTO OUTFILE`, PostgreSQL's `COPY … TO` a file or a program,
+  `lo_export`) still run. A session lock a statement takes (MySQL's `GET_LOCK`, `pg_advisory_lock`) stays with its
+  connection until that connection is closed (5 minutes unused, Disconnect, or the plugin stopping). Use an account that
+  may only read (`GRANT SELECT`, or PostgreSQL's `pg_read_all_data`), without the `FILE` privilege.
 - MySQL commits by itself before a schema change, a grant, a lock and the like, so its read-only transaction holds none
   of those. In read mode MySQL is sent only a statement that reads: one starting with `SELECT`, `WITH`, `SHOW`,
-  `DESCRIBE`, `DESC`, `EXPLAIN`, `TABLE`, `VALUES` or a parenthesis, read past comments (never past a `/*! … */`
-  comment, which MySQL runs). Anything else is refused before it is sent and the panel says to use write mode.
+  `DESCRIBE`, `DESC`, `EXPLAIN`, `TABLE`, `VALUES` or a parenthesis, read past comments (never past a `/*! … */` or
+  MariaDB's `/*M! … */` comment, which the server runs). Anything else is refused before it is sent and the panel says
+  to use write mode.
 - **Explain** shows the plan without running the statement. **Explain analyze** runs it, in read mode's read-only
   transaction, and the panel says so.
 
@@ -96,46 +101,61 @@ rolled back after.
 - Never on a production profile: the panel offers no write mode there and the host program refuses one.
 - You switch to it, and each run asks first, naming the connection, the database and the statement (Cancel has the
   focus). Approved, it runs once in a transaction left open: the panel shows the rows changed and the rows it returned
-  (`RETURNING`), and you **Commit** or **Roll back**.
+  (`RETURNING`), and you **Commit** or **Roll back**. One transaction at a time: the next write waits until you commit
+  or roll back.
 - An open transaction is rolled back by itself after 2 minutes, when its panel closes (within 30 seconds; 2.5 minutes for
-  a panel in a hidden window, whose timers Chromium then wakes once a minute) and when the plugin stops.
-- On MySQL only a statement that changes rows (`INSERT`, `UPDATE`, `DELETE`, `REPLACE`, read past comments) runs in a
-  transaction that can be rolled back. Any other statement, a `CREATE`, `DROP`, `GRANT` or `CALL` for one, is said before
-  approval to commit at once, and no Roll back is offered after it. On PostgreSQL a statement that cannot run in a
-  transaction fails and says so.
+  a panel in a hidden window, whose timers Chromium then wakes once a minute) and when the plugin stops. A Commit or Roll
+  back the database does not answer within 12 seconds closes the connection, and the panel says the commit's outcome is
+  unknown (a rollback is then done by the closing).
+- On MySQL only a statement that changes rows (`INSERT`, `UPDATE`, `DELETE`, `REPLACE`) or reads (`SELECT`, `WITH`,
+  `TABLE`, `VALUES`), read past comments, runs in a transaction that can be rolled back. Any other statement, a `CREATE`,
+  `DROP`, `GRANT` or `CALL` for one, is said before approval to commit at once, and no Roll back is offered after it. A
+  table that does not support transactions (MyISAM, MEMORY) keeps its change on Roll back: MySQL warns, and the panel
+  says so. On PostgreSQL a statement that cannot run in a transaction fails and says so.
+- A query in write mode is read through a PostgreSQL cursor too; the rows an `INSERT`, `UPDATE` or `DELETE … RETURNING`
+  returns all come to the plugin before the first 5,000 are kept, so return only what you need.
 - A write uses a connection of its own, closed after it, so a setting it changes (`SET`, `USE`) never reaches a later
   statement.
 
 ## Redis
 
 Keys by `SCAN` (a pattern of up to 256 characters, a count of 10 to 1,000), never `KEYS`, each with its type and its
-time to live. A key's value by its type: a string up to 1 MiB, the first 500 fields, members or items of a hash, set,
-sorted set or list, the first 100 entries of a stream; a key of another type (a module's) is named and not shown. Keys
-and values are treated as sensitive: shown when you open a key, kept only for the result you page through.
+time to live. An answer holds as many keys as fit one message; **Next** goes on, inside the same `SCAN` step when it
+had more, so a key added or removed meanwhile may be missed or shown twice, as `SCAN` itself allows. A key's value by
+its type: a string up to 1 MiB, the first 500 fields, members or items of a hash, set, sorted set or list, the first 100
+entries of a stream; a value that is not UTF-8 text is shown by its size; a key of another type (a module's) is named
+and not shown. Keys and values are treated as sensitive: shown when you open a key, kept only for the result you page
+through.
 
 ## Save for agent
 
 The file holds the connection's name and kind and its database (never the host, the user or the password), the table you
-picked in the schema with its columns and indexes, the last plan with its column names, and up to 50 rows of the page
-shown with how many rows the whole result had. Values in a column whose name holds `pass`, `pwd`, `secret`, `token`,
-`key`, `hash`, `salt`, `email` or `phone` (any case) are `••••`; a cell is cut at 200 characters. Preview shows the whole
+picked in the schema with its columns and indexes, the last plan with its column names and its quoted values masked
+(a PostgreSQL filter repeats the statement's literals), and up to 50 rows of the page shown with how many rows the whole
+result had. Values in a column whose name holds `pass`, `pwd`, `secret`, `token`, `key`, `hash`, `salt`, `email` or
+`phone` (any case) are `••••`; a binary value is written by its size; a cell is cut at 200 characters. Preview shows the whole
 file; Save asks where in the project to write it (a second click writes it when the dialog took longer than Astera keeps
 the first click).
 
 ## Limits
 
 - A statement runs for its time limit (1 to 300 seconds, 30 by default) and is stopped there by the server
-  (`statement_timeout`, MySQL's `max_execution_time` for a `SELECT`) and, a second later, by the plugin. An answer that
-  comes only at the limit is said to have timed out (MySQL's `SLEEP` answers 1 when stopped), and a write's is rolled
-  back. **Cancel** stops it on the server (`KILL QUERY`, `pg_cancel_backend`, from a second connection).
+  (`statement_timeout`, MySQL's `max_execution_time` for a `SELECT`) and, a second later, by the plugin. A MySQL
+  statement whose answer comes only at the limit, timed by itself, is said to have timed out (MySQL's `SLEEP` answers 1
+  when stopped), and a write's is rolled back. **Cancel** stops it on the server (`KILL QUERY`, `pg_cancel_backend`,
+  from a second connection); one cancelled before it started never runs.
 - At most 5,000 rows a result (MySQL's `sql_select_limit`, a PostgreSQL cursor) and 32 MiB in all, each cell kept up to
-  1 MiB. Pages hold up to 500 rows and 48,000 bytes; the line above says which rows a page shows. The last 5 results of
-  a panel, and 10 in all, are kept to page through.
-- A whole value is read in pieces of 40,000 characters, at most 12 a second (Astera lets a panel make 20 calls a
-  second), with how far it got.
+  1 MiB. Pages hold up to 500 rows and 48,000 bytes (a row that alone would not fit has its cells cut further); the
+  line above says which rows a page shows. The last 5 results of a panel, and 10 in all, are kept to page through.
+  PostgreSQL dates, times and intervals are shown as the server wrote them.
+- A whole value is read in pieces of up to 40,000 characters, each cut to fit one message, at most 12 a second (Astera
+  lets a panel make 20 calls a second), with how far it got.
+- A schema list holds as much as one message does, and says when it was cut.
 - Each statement, schema read and transaction has a connection of its own, at most four a connection profile; a fifth
-  waits for one. A free connection is closed after 5 minutes unused, and all of them when the plugin stops. Opening one
-  has 10 seconds; a schema read or a Redis read has 12.
+  waits for one. A free connection is closed after 5 minutes unused, and all of them when the plugin stops; one whose
+  statement failed or was cancelled is closed rather than used again, and one its driver knows the server dropped is
+  never handed out. **Connect** asks the server (a ping), with one fresh try. Opening a connection has 10 seconds; a
+  schema read or a Redis read has 12.
 - A statement the panel started is stopped when its panel closes (it renews its statements every 10 seconds; one not
   renewed for 30 seconds is stopped, 2.5 minutes for a hidden panel).
 
