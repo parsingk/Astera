@@ -44,12 +44,13 @@ describe('build-packages', () => {
       }
       expect(readFileSync(path.join(dist, 'cjs', 'index.js'), 'utf8')).not.toMatch(/\brequire\(/)
 
-      // PE-B part 2: the panel entry, its two lists at run time and window.astera in its declarations
+      // PE-B part 2: the panel entry, its lists at run time (the theme variables since 0.4.0) and window.astera in its
+      // declarations
       for (const f of ['esm/panel.js', 'esm/panel.d.ts', 'cjs/panel.js', 'cjs/panel.d.ts']) expect(existsSync(path.join(dist, f)), f).toBe(true)
       const panelEsm = await import(pathToFileURL(path.join(dist, 'esm', 'panel.js')).href)
       const panelCjs = createRequire(import.meta.url)(path.join(dist, 'cjs', 'panel.js'))
-      expect(Object.keys(panelEsm).sort()).toEqual(['PANEL_ERROR_CODES', 'PANEL_METHODS'])
-      expect(Object.keys(panelCjs).filter((k) => k !== '__esModule').sort()).toEqual(['PANEL_ERROR_CODES', 'PANEL_METHODS'])
+      expect(Object.keys(panelEsm).sort()).toEqual(['PANEL_ERROR_CODES', 'PANEL_METHODS', 'PANEL_THEME_VARIABLES'])
+      expect(Object.keys(panelCjs).filter((k) => k !== '__esModule').sort()).toEqual(['PANEL_ERROR_CODES', 'PANEL_METHODS', 'PANEL_THEME_VARIABLES'])
       expect(readFileSync(path.join(dist, 'esm', 'panel.d.ts'), 'utf8')).toMatch(/declare global/)
       expect(readFileSync(path.join(dist, 'cjs', 'panel.js'), 'utf8')).not.toMatch(/\brequire\(/)
       // Loaded by its name through the exports map, the way a panel's build or a test does
@@ -59,8 +60,8 @@ describe('build-packages', () => {
       cpSync(path.join(root, 'packages', 'plugin-sdk', 'package.json'), path.join(installed, 'package.json'))
       cpSync(dist, path.join(installed, 'dist'), { recursive: true })
       const run = (args) => execFileSync(process.execPath, args, { cwd: consumer, encoding: 'utf8' }).trim()
-      expect(run(['--input-type=module', '-e', "import('@astera-app/plugin-sdk/panel').then((m) => console.log(m.PANEL_METHODS.length))"])).toBe('17')
-      expect(run(['-e', "console.log(require('@astera-app/plugin-sdk/panel').PANEL_METHODS.length)"])).toBe('17')
+      expect(run(['--input-type=module', '-e', "import('@astera-app/plugin-sdk/panel').then((m) => console.log(m.PANEL_METHODS.length))"])).toBe('18')
+      expect(run(['-e', "console.log(require('@astera-app/plugin-sdk/panel').PANEL_METHODS.length)"])).toBe('18')
     } finally {
       rmSync(out, { recursive: true, force: true })
     }
