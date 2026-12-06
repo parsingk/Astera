@@ -10,6 +10,8 @@ import path from 'node:path'
 export const TESTS_MAX = 20_000
 /** An error's message is cut to this many characters. */
 export const ERROR_MAX = 8000
+/** A test's or a group's title is cut to this many characters. */
+const TITLE_MAX = 1000
 const STATUSES = /** @type {const} */ (['passed', 'failed', 'timedOut', 'skipped', 'flaky', 'interrupted'])
 
 /** @param {string} s */
@@ -176,7 +178,8 @@ export function readList(stdout, base) {
       file: String(spec.file ?? '').replaceAll('\\', '/'),
       line: Number.isInteger(spec.line) ? spec.line : 0,
       column: Number.isInteger(spec.column) ? spec.column : 0,
-      titles: [...titles, String(spec.title ?? '')],
+      // Each title cut, so no single test is larger than a page (the final review); the key keeps the whole titles
+      titles: [...titles, String(spec.title ?? '')].map((x) => cut(x, TITLE_MAX)),
       groupLines,
       project: String(test.projectName ?? ''),
       expected: String(test.expectedStatus ?? ''),
@@ -193,7 +196,9 @@ export function readList(stdout, base) {
  * @returns {AttachmentItem['kind']}
  */
 function kindOf(a) {
-  if (a.name === 'screenshot' && typeof a.contentType === 'string' && a.contentType.startsWith('image/')) return 'screenshot'
+  // Any PNG or JPEG file a result names, not only Playwright's own "screenshot": toHaveScreenshot's actual and diff images
+  // and an image a test attached itself too (the final review); the server still checks the file's first bytes
+  if ((a.contentType === 'image/png' || a.contentType === 'image/jpeg') && typeof a.path === 'string' && a.path !== '') return 'screenshot'
   if (a.name === 'trace' && typeof a.path === 'string' && a.path.endsWith('.zip')) return 'trace'
   return 'other'
 }

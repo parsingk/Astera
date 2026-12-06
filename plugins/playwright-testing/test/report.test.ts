@@ -91,6 +91,16 @@ describe('the list', () => {
       expect(readList(text), text).toEqual({ ok: false, problem: 'malformed' })
   })
 
+  // The final review: one test larger than a page was refused on every page and paging never passed it
+  it('cuts a title so long that one test would not fit a page', () => {
+    const j = JSON.parse(fixture('list.json'))
+    j.suites[0].specs[0].title = '긴 제목 '.repeat(20_000)
+    const r = readList(JSON.stringify(j))
+    if (!r.ok) throw new Error('malformed')
+    expect(Buffer.byteLength(JSON.stringify(r.tests[0]))).toBeLessThan(8_000)
+    expect(r.tests[0].titles[0].endsWith('…')).toBe(true)
+  })
+
   it('stops at 20,000 tests and says so', () => {
     const j = JSON.parse(fixture('list.json'))
     const spec = j.suites[0].specs[0]
@@ -155,6 +165,23 @@ describe('a run’s results', () => {
     if (!run.ok) throw new Error('malformed')
     expect(run.results.map((r: any) => r.key)).toEqual([mobile.key])
     expect(new Set(list.tests.map((t: any) => t.key)).size).toBe(list.tests.length)
+  })
+
+  // The final review: toHaveScreenshot's actual and diff images and an image a test attached itself were not shown
+  it('shows any PNG or JPEG attachment as a screenshot, whatever its name', () => {
+    const j = JSON.parse(fixture('report.json'))
+    const result = j.suites[0].suites[0].specs[0].tests[0].results[0]
+    result.attachments = [
+      { name: 'home-actual.png', contentType: 'image/png', path: 'C:\\pw-runs\\a-actual.png' },
+      { name: 'home-diff.png', contentType: 'image/png', path: 'C:\\pw-runs\\a-diff.png' },
+      { name: 'my photo', contentType: 'image/jpeg', path: 'C:\\pw-runs\\photo.jpg' },
+      { name: 'inline', contentType: 'image/png', body: 'iVBORw0K' },
+      { name: 'drawing', contentType: 'image/svg+xml', path: 'C:\\pw-runs\\d.svg' }
+    ]
+    const r = readResults(JSON.stringify(j), 'C:\\work\\shop')
+    if (!r.ok) throw new Error('malformed')
+    const first = [...r.attempts.values()].flat().find((a: any) => a.attachments.length === 5)!
+    expect(first.attachments.map((a: any) => a.kind)).toEqual(['screenshot', 'screenshot', 'screenshot', 'other', 'other'])
   })
 
   it('says which browser is missing', () => {
