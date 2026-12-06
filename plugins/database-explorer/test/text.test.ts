@@ -7,6 +7,12 @@ const { text } = loadUi(['lib/text.js'])
 const placeholders = (s: string): string[] => [...s.matchAll(/\{([a-zA-Z]+)\}/g)].map((m) => m[1]).sort()
 
 describe('the panel’s text', () => {
+  // HTTP Client agent tools final review: 'Asked by' in Korean, and a deadline that can be a date in Spanish
+  it('says who asked and the deadline so they read well in Korean and Spanish', () => {
+    expect(text.STRINGS.ko.agentBy).toBe('요청한 곳')
+    expect(text.STRINGS.es.agentDeadline).not.toContain('antes de las')
+  })
+
   it('has every key in all four languages and nothing else', () => {
     expect([...text.LANGS]).toEqual(['en', 'ko', 'ja', 'es'])
     const keys = Object.keys(text.STRINGS.en).sort()
