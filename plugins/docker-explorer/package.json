@@ -23,6 +23,140 @@
     "ui": "ui/index.html",
     "minAsteraVersion": "1.5.7",
     "permissions": ["commands.register", "panels.register", "workspace.read"],
+    "capabilities": ["agent-tool"],
+    "agentTools": [
+      {
+        "name": "containers",
+        "title": "List containers",
+        "effect": "read",
+        "description": "The containers of a Docker context the person allowed for agents: id, name, image, state, status, ports and Compose project.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "context": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "A Docker context the person allowed for agents; the current one when left out."
+            }
+          }
+        }
+      },
+      {
+        "name": "images",
+        "title": "List images",
+        "effect": "read",
+        "description": "The images of a Docker context the person allowed for agents: id, repository, tag and size.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "context": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "A Docker context the person allowed for agents; the current one when left out."
+            }
+          }
+        }
+      },
+      {
+        "name": "inspect",
+        "title": "Inspect a container",
+        "effect": "read",
+        "description": "One container's docker inspect, as JSON text, with every environment value and secret-looking argument masked; cut at 40,000 characters.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "context": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "A Docker context the person allowed for agents; the current one when left out."
+            },
+            "container": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "A container id, from the containers tool."
+            }
+          },
+          "required": [
+            "container"
+          ]
+        }
+      },
+      {
+        "name": "logs",
+        "title": "Read a container's logs",
+        "effect": "read",
+        "description": "A container's last log lines with their timestamps, stdout and stderr apart: tail lines (200 when left out, at most 500), from since on when given. No follow. The end is kept within 40,000 characters. Logs go as they are, apart from credential shapes Astera masks.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "context": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "A Docker context the person allowed for agents; the current one when left out."
+            },
+            "container": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "A container id, from the containers tool."
+            },
+            "tail": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "description": "How many last lines; 200 when left out."
+            },
+            "since": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "Only lines from then on: a duration such as 10m or 2h, or a time such as 2026-12-06T10:00:00Z."
+            }
+          },
+          "required": [
+            "container"
+          ]
+        }
+      },
+      {
+        "name": "action",
+        "title": "Ask for an action",
+        "effect": "change",
+        "description": "Asks the person to start, stop or restart a container, or run Compose up or down for a project. It waits on a card in Docker Explorer showing the exact command; once the person runs it, the agent hears whether it finished, with the end of its output, or why it did not (declined, not approved in time, failed). Down never removes images or volumes.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "context": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "A Docker context the person allowed for agents; the current one when left out."
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "start",
+                "stop",
+                "restart",
+                "up",
+                "down"
+              ],
+              "description": "start, stop and restart need container; up and down need project."
+            },
+            "container": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "A container id, from the containers tool."
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 63,
+              "description": "A Compose project name, as the containers tool names it."
+            }
+          },
+          "required": [
+            "action"
+          ]
+        }
+      }
+    ],
     "contributes": {
       "panels": [{ "id": "explorer", "title": "Docker" }],
       "commands": [{ "id": "open", "title": "Open Docker Explorer", "panel": "explorer" }],

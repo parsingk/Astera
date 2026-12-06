@@ -1,5 +1,6 @@
 // Docker Explorer's manifest (PE-G, PE-04): trusted code with a panel under the official scope, asking Astera only for
-// its panel, its command and the open project, with no capability, no setting and no package of its own.
+// its panel, its command and the open project, with no setting and no package of its own; its one capability is the
+// agent tools of the plugin agent tools design §7.
 import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
@@ -22,7 +23,7 @@ describe('Docker Explorer’s manifest', () => {
       ui: 'ui/index.html',
       trust: 'trusted',
       minAsteraVersion: '1.5.7',
-      capabilities: []
+      capabilities: ['agent-tool']
     })
     expect(m.permissions).toEqual(['commands.register', 'panels.register', 'workspace.read'])
     expect(m.settings).toEqual([])
@@ -31,6 +32,43 @@ describe('Docker Explorer’s manifest', () => {
       commands: [{ id: 'open', title: 'Open Docker Explorer', panel: 'explorer' }],
       sidebar: [{ id: 'side', title: 'Docker', panel: 'explorer' }]
     })
+  })
+
+  // Plugin agent tools design §7: the five tools, each answered by the Host code
+  it('offers agents the five tools of the design, each one its Host code answers', async () => {
+    const parsed = parseManifest(JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')))
+    if (!parsed.ok) throw new Error(parsed.problems.join('; '))
+    const tools = parsed.manifest.agentTools ?? []
+    expect(tools.map((t) => [t.name, t.effect])).toEqual([
+      ['containers', 'read'],
+      ['images', 'read'],
+      ['inspect', 'read'],
+      ['logs', 'read'],
+      ['action', 'change']
+    ])
+    expect(tools.find((t) => t.name === 'logs')?.input.properties.tail).toMatchObject({ minimum: 1, maximum: 500 })
+    expect(tools.find((t) => t.name === 'action')?.input.properties.action).toMatchObject({ enum: ['start', 'stop', 'restart', 'up', 'down'] })
+    const { createServer } = await import('../lib/server.mjs')
+    const fail = async () => ({ code: null, stdout: '', stderr: '', failure: 'not-found' })
+    const server = createServer({
+      version: '0.1.0',
+      hostname: 'pc',
+      platform: process.platform,
+      post: async () => {},
+      now: () => 0,
+      runner: { run: fail, stream: () => ({ done: fail(), stop() {} }) } as never,
+      fs: { realpath: async (p: string) => p, stat: async () => ({ isFile: () => false, isDirectory: () => false }) },
+      env: {},
+      newId: () => 'id',
+      emptyDir: async () => 'EMPTY',
+      setInterval: (() => 1) as unknown as typeof setInterval,
+      clearInterval: (() => {}) as unknown as typeof clearInterval
+    })
+    const call = { id: 'c', effect: 'read', approveBy: null, project: null, agent: null }
+    for (const t of tools) {
+      const answer = await server.callTool(t.name, {}, call).catch((e: Error) => ({ threw: e.message }))
+      expect(answer, t.name).not.toMatchObject({ refused: { problem: 'unknown-tool' } })
+    }
   })
 
   it('has no package, no script and no build, is private, names its source, and packs its code, page and release notes', () => {

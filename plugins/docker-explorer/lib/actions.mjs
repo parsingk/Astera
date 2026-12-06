@@ -3,7 +3,8 @@
 // endpoint and what it does, and approves; the panel then names the plan, and the Host code runs that plan's own
 // arguments. So what runs is what was shown. Every value from the panel is checked before any process starts; every
 // command is pinned to the context the person saw (`--context`) and refused when the current context changed since.
-// Nothing here removes an image or a volume: `down` is never given -v, --volumes or --rmi.
+// Nothing here removes an image or a volume: `down` is never given -v, --volumes or --rmi. An agent's action (plugin agent
+// tools design §7) names its context: its plan is pinned to that one, and refused when that context's endpoint changed.
 import path from 'node:path'
 import { status } from './docker.mjs'
 import { COMPOSE_FILES, insideRoot } from './compose.mjs'
@@ -25,7 +26,8 @@ const NAME_MAX = 200
  * @typedef {{ kind: 'container', id: string, name: string } | { kind: 'file', file: string } | { kind: 'project', name: string, configFiles: string[] }} Target
  */
 /**
- * @typedef {{ id: string, action: Action, target: Target, context: Ctx, remote: boolean, args: string[], command: string, expiresAt: number, cwd?: string }} Plan
+ * @typedef {{ id: string, action: Action, target: Target, context: Ctx, remote: boolean, args: string[], command: string, expiresAt: number, cwd?: string,
+ *   pinned: boolean, agentRequest?: string }} Plan
  */
 
 /** @param {unknown} x @returns {x is Record<string, unknown>} */
@@ -109,19 +111,24 @@ export function createPlanner(deps) {
   }
 
   /**
-   * The current context, or why it cannot be acted on.
+   * The current context, or the one named, or why it cannot be acted on.
+   * @param {string | null} name
    * @returns {Promise<{ ok: true, context: Ctx } | { ok: false, problem: Problem, detail: string }>}
    */
-  async function currentContext() {
+  async function contextNamed(name) {
     const s = await status(deps.runner, deps.env)
     if (!s.ok) return s
-    if (s.problem !== undefined) return { ok: false, ...s.problem }
-    return { ok: true, context: s.context }
+    if (name === null) {
+      if (s.problem !== undefined) return { ok: false, ...s.problem }
+      return { ok: true, context: s.context }
+    }
+    const c = s.contexts.find((x) => x.name === name)
+    return c === undefined ? { ok: false, problem: 'failed', detail: `there is no Docker context ${name}` } : { ok: true, context: { name: c.name, endpoint: c.endpoint, local: c.local } }
   }
 
   return {
     /**
-     * @param {{ action: unknown, target: unknown, root: unknown }} input
+     * @param {{ action: unknown, target: unknown, root: unknown, context?: string }} input
      * @returns {Promise<{ ok: true, plan: Plan } | { ok: false, problem: 'bad-input' | 'elsewhere' | Problem, detail: string }>}
      */
     async plan(input) {
@@ -129,7 +136,7 @@ export function createPlanner(deps) {
       if (typeof action !== 'string' || !(/** @type {readonly string[]} */ (ACTIONS)).includes(action)) return badInput(`the actions are ${ACTIONS.join(', ')}`)
       const checked = await check(action, input.target, input.root)
       if (!checked.ok) return checked
-      const ctx = await currentContext()
+      const ctx = await contextNamed(input.context ?? null)
       if (!ctx.ok) return ctx
       const args = ['--context', ctx.context.name, ...checked.rest]
       /** @type {Plan} */
@@ -142,6 +149,7 @@ export function createPlanner(deps) {
         args,
         command: commandLine(args),
         expiresAt: deps.now() + PLAN_LIFETIME_MS,
+        pinned: input.context !== undefined,
         ...(checked.cwd !== undefined ? { cwd: checked.cwd } : {})
       }
       const t = deps.now()
@@ -153,17 +161,18 @@ export function createPlanner(deps) {
     /**
      * The plan the person approved, once; refused when it is gone or the context changed since it was made.
      * @param {unknown} planId
-     * @returns {Promise<{ ok: true, plan: Plan } | { ok: false, problem: 'no-plan' | 'context-changed' | Problem, detail: string, now?: Ctx }>}
+     * @returns {Promise<{ ok: true, plan: Plan } | { ok: false, problem: 'no-plan' | 'context-changed' | Problem, detail: string, now?: Ctx, agentRequest?: string }>}
      */
     async take(planId) {
       const plan = typeof planId === 'string' ? plans.get(planId) : undefined
       if (plan === undefined) return { ok: false, problem: 'no-plan', detail: 'that approval is no longer open: ask again' }
       plans.delete(plan.id)
-      if (deps.now() > plan.expiresAt) return { ok: false, problem: 'no-plan', detail: 'that approval waited too long: ask again' }
-      const ctx = await currentContext()
-      if (!ctx.ok) return ctx
+      const agent = plan.agentRequest !== undefined ? { agentRequest: plan.agentRequest } : {}
+      if (deps.now() > plan.expiresAt) return { ok: false, problem: 'no-plan', detail: 'that approval waited too long: ask again', ...agent }
+      const ctx = await contextNamed(plan.pinned ? plan.context.name : null)
+      if (!ctx.ok) return { ...ctx, ...agent }
       if (ctx.context.name !== plan.context.name || ctx.context.endpoint !== plan.context.endpoint)
-        return { ok: false, problem: 'context-changed', detail: `the Docker context is now ${ctx.context.name} (${ctx.context.endpoint})`, now: ctx.context }
+        return { ok: false, problem: 'context-changed', detail: `the Docker context is now ${ctx.context.name} (${ctx.context.endpoint})`, now: ctx.context, ...agent }
       return { ok: true, plan }
     }
   }

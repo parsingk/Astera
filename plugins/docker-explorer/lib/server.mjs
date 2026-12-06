@@ -3,8 +3,12 @@
 // `window.astera.host.send`; Astera hands it to `onPanelMessage`, which must settle within 15 seconds and answer at most
 // 64 KiB of JSON. Every answer is `{ v: 1, ok: true, ... }` or `{ v: 1, ok: false, problem, detail }`, never more than
 // ANSWER_MAX bytes: a message this server cannot read is an answer saying so, never a throw. Reads are made inside the
-// call; logs and every action are runs (runs.mjs), reported by posts.
+// call; logs and every action are runs (runs.mjs), reported by posts. Agents call the tools of lib/agentTools.mjs
+// (`callTool`) on the contexts the person allowed (`agents.allow`, `agents.allowed`); an action they ask for waits on the
+// panel's card (`agent.pending`, `agent.decline`, and `plan` naming the request when the person runs it).
 import { ACTION_TIMEOUT_MS, createPlanner } from './actions.mjs'
+import { createAgentRequests } from './agentRequests.mjs'
+import { AGENTS_KEY, allowedContexts, createAgentTools } from './agentTools.mjs'
 import { composeFilesIn, markProjects } from './compose.mjs'
 import { composeProjects, containers, images, inspect, stats, status } from './docker.mjs'
 import { createRuns } from './runs.mjs'
@@ -38,6 +42,10 @@ const RENEW_MAX = 50
  * @property {() => Promise<string>} emptyDir an empty folder of the plugin's own, for a Compose command with no file
  * @property {typeof setInterval} setInterval
  * @property {typeof clearInterval} clearInterval
+ * @property {typeof setTimeout} [setTimeout]
+ * @property {typeof clearTimeout} [clearTimeout]
+ * @property {{ get(key: string): Promise<unknown>, set(key: string, value: unknown): Promise<void> }} [storage] `ctx.storage`, the
+ *   panel's own store: the contexts allowed for agents
  */
 
 /**
@@ -55,6 +63,17 @@ const sizeOf = (answer) => Buffer.byteLength(JSON.stringify(answer))
 export function createServer(deps) {
   const runs = createRuns({ post: deps.post, now: deps.now, newId: deps.newId, setInterval: deps.setInterval, clearInterval: deps.clearInterval })
   const planner = createPlanner({ runner: deps.runner, env: deps.env, fs: deps.fs, platform: deps.platform, now: deps.now, newId: deps.newId, emptyDir: deps.emptyDir })
+  const requests = createAgentRequests({
+    post: deps.post,
+    now: deps.now,
+    newId: deps.newId,
+    setTimeout: deps.setTimeout ?? setTimeout,
+    clearTimeout: deps.clearTimeout ?? clearTimeout
+  })
+  /** @type {Map<string, unknown>} */
+  const memory = new Map()
+  const storage = deps.storage ?? { get: async (/** @type {string} */ k) => memory.get(k), set: async (/** @type {string} */ k, /** @type {unknown} */ v) => void memory.set(k, v) }
+  const agentTools = createAgentTools({ storage, runner: deps.runner, env: deps.env, planner, requests, now: deps.now })
   /** @type {Map<string, { at: number, items: object[] }>} full lists by the snapshot id their first page was sent with */
   const lists = new Map()
 
@@ -166,6 +185,19 @@ export function createServer(deps) {
     },
 
     async plan(m) {
+      // An agent's request: its action planned again on its context, still allowed, to the command its card showed
+      if (m.agentRequest !== undefined) {
+        const req = requests.claim(m.agentRequest)
+        if (req === null) return refuse('no-request', 'that agent request is no longer waiting: it ran, was declined or ran out of time')
+        const again = await agentTools.replan(req)
+        if (!again.ok) {
+          requests.settle(req.id, { state: again.problem === 'not-allowed' ? 'not-allowed' : 'failed', detail: again.detail })
+          return refuse(again.problem, again.detail)
+        }
+        const p = again.plan
+        p.agentRequest = req.id
+        return { v: 1, ok: true, plan: { id: p.id, command: p.command, context: p.context, remote: p.remote, effect: p.action, agentRequest: req.id } }
+      }
       const r = await planner.plan({ action: m.action, target: m.target, root: m.root })
       if (!r.ok) return { v: 1, ...r }
       const p = r.plan
@@ -176,18 +208,65 @@ export function createServer(deps) {
       const bad = badView(m.view)
       if (bad) return bad
       const r = await planner.take(m.planId)
-      if (!r.ok) return { v: 1, ...r }
-      const { args, action, cwd } = r.plan
+      if (!r.ok) {
+        const { agentRequest, ...answer } = r
+        if (agentRequest !== undefined) requests.settle(agentRequest, { state: 'failed', detail: r.detail })
+        return { v: 1, ...answer }
+      }
+      const { args, action, cwd, agentRequest } = r.plan
+      let output = ''
       const runId = runs.start({
         view: /** @type {string} */ (m.view),
         kind: 'action',
-        begin: (onOutput) => deps.runner.stream(args, { timeoutMs: ACTION_TIMEOUT_MS[action], ...(cwd !== undefined ? { cwd } : {}), onOutput: (text) => onOutput(text) })
+        begin: (onOutput) => {
+          const h = deps.runner.stream(args, {
+            timeoutMs: ACTION_TIMEOUT_MS[action],
+            ...(cwd !== undefined ? { cwd } : {}),
+            onOutput: (text) => {
+              onOutput(text)
+              if (agentRequest !== undefined) output = (output + text).slice(-8000)
+            }
+          })
+          // An agent's action tells its request how it ended
+          if (agentRequest !== undefined)
+            h.done.then(
+              (res) => requests.settle(agentRequest, agentTools.outcomeOf(res, output)),
+              (e) => requests.settle(agentRequest, { state: 'failed', detail: e instanceof Error ? e.message : String(e) })
+            )
+          return h
+        }
       })
       return { v: 1, ok: true, runId }
     },
 
     cancel(m) {
       return { v: 1, ok: true, cancelled: typeof m.runId === 'string' && runs.cancel(m.runId) }
+    },
+
+    // The contexts allowed for agents: one is kept with the endpoint the person saw, refused when it is no longer that
+    async 'agents.allowed'() {
+      return { v: 1, ok: true, contexts: await allowedContexts(storage) }
+    },
+    async 'agents.allow'(m) {
+      if (typeof m.context !== 'string' || m.context === '' || m.context.length > 200 || typeof m.endpoint !== 'string' || m.endpoint.length > 2000 || typeof m.on !== 'boolean')
+        return refuse('bad-message', 'agents.allow is { context, endpoint, on }')
+      const kept = (await allowedContexts(storage)).filter((a) => a.name !== m.context)
+      if (m.on) {
+        const s = await status(deps.runner, deps.env)
+        if (!s.ok) return { v: 1, ok: false, problem: s.problem, detail: s.detail }
+        const c = s.contexts.find((x) => x.name === m.context)
+        if (c === undefined || c.endpoint !== m.endpoint)
+          return refuse('context-changed', c === undefined ? `there is no Docker context ${m.context}` : `${m.context} now points at ${c.endpoint}`)
+        kept.push({ name: c.name, endpoint: c.endpoint })
+      }
+      await storage.set(AGENTS_KEY, kept)
+      return { v: 1, ok: true }
+    },
+    'agent.pending'() {
+      return { v: 1, ok: true, requests: requests.pending() }
+    },
+    'agent.decline'(m) {
+      return { v: 1, ok: true, declined: requests.decline(m.id) }
     },
 
     renew(m) {
@@ -218,7 +297,17 @@ export function createServer(deps) {
         return refuse('failed', e instanceof Error ? e.message : String(e))
       }
     },
+    /**
+     * An agent's call of one of the plugin's tools.
+     * @param {string} name
+     * @param {Record<string, unknown>} input
+     * @param {import('./agentTools.mjs').Call} call
+     */
+    callTool(name, input, call) {
+      return agentTools.call(name, input, call)
+    },
     stop() {
+      requests.stopAll()
       runs.stopAll()
     }
   }
