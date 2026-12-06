@@ -115,6 +115,15 @@ describe('the end of an import', () => {
     })
     expect(end({ state: 'stopped', kind: 'mysql', done: null })).toMatchObject({ lines: ['The import stopped when the plugin stopped; how far it got is not known.'], rest: false })
     expect(end({ state: 'stopped', kind: 'postgres' })).toMatchObject({ lines: ['The import stopped when the plugin stopped: nothing was changed.'], rest: false })
-    expect(end({ state: 'running', kind: 'mysql' })).toMatchObject({ lines: ['12 of 41 statements'], tone: 'run' })
+    expect(end({ state: 'running', kind: 'mysql' })).toMatchObject({ lines: ['Ran 12 of 41'], tone: 'run' })
+  })
+
+  // Final review: the note said the rest starts "at the statement that failed" for a cancelled or stopped import too
+  it('says which statement the rest starts at', () => {
+    expect(end({ state: 'failed', kind: 'mysql', failed: { number: 13, line: 23, text: 'x', message: 'nope' } }).restFrom).toBe(13)
+    expect(end({ state: 'cancelled', kind: 'mysql' }).restFrom).toBe(13)
+    expect(end({ state: 'stopped', kind: 'mysql', running: 13 }).restFrom).toBe(13)
+    expect(end({ state: 'done', kind: 'mysql', done: 41 }).restFrom).toBeNull()
+    expect(end({ state: 'cancelled', kind: 'postgres' }).restFrom).toBeNull()
   })
 })

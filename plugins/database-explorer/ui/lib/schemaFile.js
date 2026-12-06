@@ -104,9 +104,16 @@
    * The words for an import as it stands (its record from import.status, or its job's end with the kind and file).
    * @param {(key: string, params?: object) => string} t
    * @param {{ state: string, kind: string, fileName: string, total: number, done: number | null, running: number | null, failed?: { number: number, line: number, text: string, message: string } | null }} e
-   * @returns {{ lines: string[], failed: { head: string, text: string, message: string } | null, rest: boolean, tone: 'run' | 'ok' | 'warn' | 'err' }}
+   * @returns {{ lines: string[], failed: { head: string, text: string, message: string } | null, rest: boolean, restFrom: number | null, tone: 'run' | 'ok' | 'warn' | 'err' }}
    */
   function endView(t, e) {
+    const v = words(t, e)
+    // The statement the rest starts at: the one that failed, or the one after the last that ran (as import.rest cuts it)
+    const f = e.failed ?? null
+    return { ...v, restFrom: v.rest ? (f !== null && f.number > 0 ? f.number : /** @type {number} */ (e.done) + 1) : null }
+  }
+  /** @param {(key: string, params?: object) => string} t @param {Parameters<typeof endView>[1]} e */
+  function words(t, e) {
     const mysql = e.kind === 'mysql'
     const done = e.done
     const left = done === null ? null : e.total - done

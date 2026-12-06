@@ -42,9 +42,14 @@ describe('the panel’s text', () => {
   it('has the words of export and import', () => {
     const keys = ['schemaExport', 'schemaImport', 'menuExport', 'exportScopeTables', 'exportCounts', 'exportSave', 'importRunOn', 'importDrops', 'dropRows', 'importSkipped', 'importDefiners', 'importRefused', 'importNoteMysql', 'importNotePostgres', 'importRunDrop', 'importProgress', 'importDone', 'importFailedMysql', 'importFailedPostgres', 'importStoppedMysql', 'importStoppedRunning', 'copyRest', 'saveRest', 'problem.import-busy', 'problem.no-upload', 'problem.no-rest', 'problem.too-large']
     for (const k of keys) expect(Object.keys(text.STRINGS.en), k).toContain(k)
-    for (const w of ['grant', 'owner', 'default-privileges', 'gtid', 'binlog', 'meta']) expect(Object.keys(text.STRINGS.en)).toContain(`skip.${w}`)
-    for (const w of ['data', 'database', 'use', 'users', 'lock', 'call', 'transaction', 'concurrently', 'not-in-transaction', 'global-set', 'unknown', 'meta', 'too-long', 'unclosed-string', 'unclosed-identifier', 'unclosed-comment', 'unclosed-dollar'])
+    for (const w of ['grant', 'owner', 'default-privileges', 'gtid', 'binlog', 'meta', 'event']) expect(Object.keys(text.STRINGS.en)).toContain(`skip.${w}`)
+    for (const w of ['data', 'database', 'use', 'users', 'lock', 'call', 'transaction', 'concurrently', 'not-in-transaction', 'global-set', 'unknown', 'meta', 'too-long', 'unclosed-string', 'unclosed-identifier', 'unclosed-comment', 'unclosed-dollar', 'string-mode', 'set-expression', 'owner-mixed'])
       expect(Object.keys(text.STRINGS.en)).toContain(`refused.${w}`)
+    // Final review: the note named "the statement that failed" for an import cancelled or stopped too; a count of one
+    // read "1 of 1 statements"
+    expect(Object.keys(text.STRINGS.en)).toContain('importRestFrom')
+    expect(Object.keys(text.STRINGS.en)).not.toContain('importRestNote')
+    expect(text.STRINGS.en.importProgress).toBe('Ran {done} of {total}')
     for (const w of ['event', 'unreadable-routine', 'partitioned', 'partition', 'inherited', 'foreign', 'aggregate', 'range-type', 'base-type', 'policy', 'statistics', 'tablespace', 'event-trigger', 'publication'])
       expect(Object.keys(text.STRINGS.en)).toContain(`leftOut.${w}`)
     expect(text.STRINGS.ko.exportScopeTables).toBe('테이블 선택')

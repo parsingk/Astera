@@ -162,8 +162,10 @@ structure in another database: exporting that one gives the same statements.
 
 - MySQL: `SHOW CREATE` statements; tables without their `AUTO_INCREMENT` counter; routines, views (after the views they
   read) and triggers without their `DEFINER`, so they run for whoever imports them; routines and triggers between
-  `DELIMITER ;;` lines, each made under the `sql_mode` it was made under; `FOREIGN_KEY_CHECKS` off while the tables are
-  made. No `CREATE DATABASE` or `USE`: the file builds into the database it is run against. Events are not exported.
+  `DELIMITER ;;` lines, each made under the `sql_mode` it was made under (the session's comes back after each);
+  `FOREIGN_KEY_CHECKS` off while the tables are made. No `CREATE DATABASE` or `USE`: the file builds into the database
+  it is run against. Events are not exported. A routine made under `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES` is exported
+  as it is, but this plugin's import refuses its file (see below): run that file with `mysql`.
   MySQL shows an account only the routines it has rights to: one it can see but not read is named as left out, and one
   it cannot see is not in the file at all, so export with an account that may read routines.
 - PostgreSQL: assembled from the catalog with the server's own `pg_get_*def` functions, names qualified with the schema
@@ -185,11 +187,15 @@ it would do before anything runs:
 - the tables that exist there and that the file drops, with about how many rows each holds, first and in red; Run then
   says what it drops ("Drop 2 tables and run");
 - how many statements of each kind run; what it skips because it belongs to the source server (`GRANT`, `REVOKE`,
-  `OWNER TO`, `ALTER DEFAULT PRIVILEGES`, MySQL's GTID and binary log settings, psql's `\restrict`) and how many `DEFINER`
-  clauses it took out;
+  `OWNER TO`, `ALTER DEFAULT PRIVILEGES`, MySQL's GTID and binary log settings, psql's `\restrict`) or is not imported
+  (MySQL events, as the export leaves them out) and how many `DEFINER` clauses it took out;
 - what it refuses: statements that change data (a table made from a query copies rows, so `CREATE TABLE … AS SELECT`
-  is one, unless PostgreSQL makes it `WITH NO DATA`), databases, users and roles, locks, transactions, `CONCURRENTLY`
-  and anything else that is not a schema statement. Nothing runs until the file has none.
+  is one, unless PostgreSQL makes it `WITH NO DATA`), databases, users and roles, locks, transactions, `CONCURRENTLY`,
+  settings that change how the rest of the file is read (MySQL's `ANSI_QUOTES` and `NO_BACKSLASH_ESCAPES`, PostgreSQL's
+  `standard_conforming_strings` off), a `SET` whose value is an expression, an `OWNER TO` sharing an `ALTER` with other
+  changes, and anything else that is not a schema statement. Nothing runs until the file has none. A MySQL file is read
+  as the server it goes to reads it: an executable comment `/*!NNNNN … */` for a later version than the server's is a
+  comment.
 
 One approval runs the whole file (Cancel has the focus) on a connection of its own, closed after. PostgreSQL runs it in
 one transaction and rolls back on a failure, so nothing changes. MySQL commits each statement as it runs: a failure

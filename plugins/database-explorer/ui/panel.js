@@ -459,9 +459,12 @@
     $('explain-analyze').disabled = mode === 'write'
     renderSchemaTools()
   }
-  /** Import is offered in write mode only, never on production (schema export and import design, call 8). */
+  /** Import is offered in write mode only, never on production (schema export and import design, call 8); an approval
+   *  open when the mode goes back to read closes with it. */
   function renderSchemaTools() {
-    $('schema-import').hidden = !(current !== null && current.kind !== 'redis' && !current.production && mode === 'write')
+    const offered = current !== null && current.kind !== 'redis' && !current.production && mode === 'write'
+    $('schema-import').hidden = !offered
+    if (!offered && importState !== null) closeImportCard()
   }
 
   // ---- Schema: one list, the open database's tables under it, the picked table's columns below
@@ -1245,6 +1248,9 @@
   async function planImport() {
     const s = importState
     if (s === null || current === null) return
+    // The plan shown is of the target before: Run waits for the new one (and stays off if planning fails)
+    s.plan = null
+    $('import-run').disabled = true
     showStatus(t('importChecking'))
     const a = await call({ type: 'import.plan', uploadId: s.uploadId, profile: current, fileName: s.fileName, target: current.kind === 'mysql' ? { database: s.target } : { schema: s.target } })
     showStatus('')
@@ -1279,6 +1285,7 @@
     $('import-statements').textContent = ''
     setStatementsShown(false)
     const run = $('import-run')
+    run.disabled = false
     run.hidden = !plan.runnable
     run.textContent = schemaFile.runLabel(t, plan)
     run.className = plan.dropTables > 0 ? 'danger-run' : 'primary'
@@ -1391,7 +1398,7 @@
     $('import-failed-text').textContent = v.failed !== null ? v.failed.text : ''
     $('import-failed-message').hidden = v.failed === null
     $('import-failed-message').textContent = v.failed !== null ? `${v.failed.head} ${v.failed.message}` : ''
-    const notes = running ? [t('importGoesOn'), ...(r.kind === 'mysql' ? [t('importCancelMysqlNote')] : [])] : v.rest ? [t('importRestNote')] : []
+    const notes = running ? [t('importGoesOn'), ...(r.kind === 'mysql' ? [t('importCancelMysqlNote')] : [])] : v.restFrom !== null ? [t('importRestFrom', { number: v.restFrom })] : []
     $('import-end-note').textContent = notes.join(' ')
     $('import-end-note').hidden = notes.length === 0
     $('import-stop').hidden = !running

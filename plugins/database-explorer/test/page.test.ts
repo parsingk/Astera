@@ -123,6 +123,16 @@ describe('Database Explorer’s page', () => {
     expect(js.slice(js.indexOf("addEventListener('pagehide'"), js.indexOf("addEventListener('pagehide'") + 400)).not.toContain('import')
   })
 
+  // Final review: an approval stayed open (Run with it) after the mode went back to read, Run ran the plan of the target
+  // before while the new one was on its way, and the note said "the statement that failed" for a stopped import
+  it('closes an import approval in read mode, holds Run while planning again, and names where the rest starts', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/if \(!offered && importState !== null\) closeImportCard\(\)/)
+    expect(js).toMatch(/s\.plan = null\s*\$\('import-run'\)\.disabled = true\s*showStatus\(t\('importChecking'\)\)/)
+    expect(js).toMatch(/const run = \$\('import-run'\)\s*run\.disabled = false/)
+    expect(js).toContain("t('importRestFrom', { number: v.restFrom })")
+  })
+
   // Screen check: the statement a failed import names showed as plain text, outside the cards' code style
   it('shows a failed import’s statement as code', () => {
     expect(read('panel.css')).toMatch(/#import-failed-text\s*\{[^}]*font:[^}]*var\(--astera-font-mono[^}]*background:\s*var\(--astera-term-bg/)
