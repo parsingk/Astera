@@ -30,7 +30,7 @@ const isNameStart = (c) => c !== undefined && (/[A-Za-z_]/.test(c) || c.charCode
  * @param {number | undefined} mysqlVersion which executable comments MySQL runs (runsComment)
  * @returns {Token[]}
  */
-function tokenize(kind, text, mysqlVersion) {
+export function tokenize(kind, text, mysqlVersion) {
   const mysql = kind === 'mysql'
   /** @type {Token[]} */
   const out = []
