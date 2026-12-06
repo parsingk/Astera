@@ -356,7 +356,7 @@ export function createServer(deps) {
         },
         onEnd: (r) => {
           if (over) return { ok: false, problem: 'too-large', detail: 'the list was larger than 64 MiB' }
-          const list = readList(stdout)
+          const list = readList(stdout, p.root)
           if (list.ok) {
             lists.delete(p.folder)
             lists.set(p.folder, { list, at: deps.now() })

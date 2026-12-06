@@ -143,9 +143,11 @@ function webAddress(url) {
  * The list: each test with its place and project, the projects with their http(s) base addresses, and the errors of
  * test files that did not load.
  * @param {string} stdout
+ * @param {string} [base] the folder an error's place is given from (the open project's, as a run's are); the config's
+ *   rootDir when not given
  * @returns {{ ok: true, rootDir: string, version: string, projects: Array<{ name: string, baseURL?: string }>, tests: TestItem[], errors: ErrorItem[], truncated: boolean } | { ok: false, problem: 'malformed' }}
  */
-export function readList(stdout) {
+export function readList(stdout, base) {
   const j = parse(stdout)
   if (j === null || !isObject(j.config) || typeof j.config.rootDir !== 'string') return { ok: false, problem: 'malformed' }
   const config = j.config
@@ -179,7 +181,7 @@ export function readList(stdout) {
     })
     return true
   })
-  const errors = (Array.isArray(j.errors) ? j.errors : []).map((e) => errorOf(e, rootDir)).filter((e) => e !== undefined)
+  const errors = (Array.isArray(j.errors) ? j.errors : []).map((e) => errorOf(e, base ?? rootDir)).filter((e) => e !== undefined)
   return { ok: true, rootDir, version: String(config.version ?? ''), projects, tests, errors, truncated }
 }
 

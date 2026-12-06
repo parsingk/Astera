@@ -69,6 +69,13 @@ describe('the list', () => {
     expect(r.errors).toEqual([{ message: 'Error: boom in file', file: 'broken.spec.ts', line: 2 }, { message: 'Error: No tests found' }])
   })
 
+  // The real run: a broken file's place read from the testDir (broken.spec.ts:2) where a run's places read from the project
+  it('names a broken file’s place from the project when it is given', () => {
+    const r = readList(fixture('list-broken-file.json'), 'C:\\work\\shop')
+    if (!r.ok) throw new Error('malformed')
+    expect(r.errors[0]).toEqual({ message: 'Error: boom in file', file: 'tests2/broken.spec.ts', line: 2 })
+  })
+
   it('says what is not a list', () => {
     for (const text of ['x', '{}', '[]', '{"config":{},"suites":{}}', ''])
       expect(readList(text), text).toEqual({ ok: false, problem: 'malformed' })
