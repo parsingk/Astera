@@ -166,6 +166,16 @@ describe('HTTP Client’s page in the app’s theme', () => {
     expect(js).toContain('bridge.host.onMessage(')
   })
 
+  // The real run (2026-12-06): a secret set after the panel opened was missing from the AI agents rows until a switch was
+  // turned; a new card went under the ended ones; the request on a card was not in the code font
+  it('draws the AI agents rows again with the secrets, puts a new card first, and shows its request in the code font', () => {
+    const js = read('panel.js')
+    const renderSecrets = /function renderSecrets\(\) \{[\s\S]*?\n  \}\n/.exec(js)?.[0] ?? ''
+    expect(renderSecrets).toContain('renderAgentOrigins()')
+    expect(js).toContain('box.prepend(c.card)')
+    expect(read('panel.css')).toMatch(/pre\.agent-request \{[^}]*font: [^;]*var\(--astera-font-mono/)
+  })
+
   it('reads agent activity through window.astera.agentCalls', () => {
     expect(read('panel.js')).toContain('bridge.agentCalls()')
   })

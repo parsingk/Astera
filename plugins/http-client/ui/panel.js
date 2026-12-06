@@ -720,6 +720,8 @@
         return el('li', { className: 'row', title: s.origins.join('\n') }, [icon('lock'), el('span', { className: 'label mono', text: s.name }), el('span', { className: 'sub', text: s.origins.join(', ') }), el('span', { className: 'acts' }, [del])])
       })
     )
+    // The AI agents rows name each address's secrets
+    renderAgentOrigins()
   }
 
   async function loadSecrets() {
@@ -845,7 +847,8 @@
       if (!requestCards.has(r.id)) {
         const c = requestCard(r)
         requestCards.set(r.id, c)
-        box.append(c.card)
+        // Newest first: a waiting card is never under the ones that ended
+        box.prepend(c.card)
         fresh.push(c)
       }
     box.hidden = requestCards.size === 0

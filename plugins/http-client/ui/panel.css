@@ -820,7 +820,14 @@ pre.view .other {
 pre.agent-request {
   max-height: 260px;
   margin: 0;
+  padding: 8px 10px;
   overflow: auto;
+  font: 12px/1.55 var(--astera-font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+  background: var(--astera-term-bg, #000);
 }
 .agent-outcome {
   margin: 0;
