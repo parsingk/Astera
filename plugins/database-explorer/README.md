@@ -279,19 +279,20 @@ the computer's other containers, networks and images checked unchanged):
 On 2026-12-06, export and import of the structure, the plugin's host program against MySQL 8.4.13 and PostgreSQL 17.12
 in containers made for the run and removed after it (35 checks, all passed):
 
-- a MySQL database (tables with a generated column, a foreign key and a full-text index, three views, one reading
-  another and one calling a function, a function, a procedure, a trigger, an event) exported, imported into an empty
-  database and exported again: the same 17 statements; the event named as left out; no `DEFINER` and no counter left;
-- a PostgreSQL schema (an enum, a domain, a composite type, a sequence, identity, serial and generated columns, an
-  unlogged table, a check, a foreign key to its own table, a partial index, views, one with options and a check option, a
-  materialized view and its index, functions, one a default calls and one returning a table's rows, a procedure, a
-  trigger and comments) the same way into another database: the same 27 statements; its partitioned table, partition,
-  aggregate and policy named as left out;
+- a MySQL database (tables with a generated column, a foreign key and a full-text index, a partitioned table named as
+  the database, four views, one reading another, one calling a function and one reading the table named as the
+  database, a function, a procedure, a trigger, an event) exported, imported into an empty database and exported
+  again: the same 22 statements; the event named as left out; no `DEFINER` and no counter left;
+- a PostgreSQL schema (an enum, two domains, one whose check calls a function of the schema, a composite type, a
+  sequence, identity, serial and generated columns, an unlogged table, a check, a foreign key to its own table, a partial
+  index, views, one with options and a check option, a materialized view and its index, functions, one a default calls
+  and one returning a table's rows, a procedure, a trigger and comments) the same way into another database: the same 31
+  statements; its partitioned table, partition, aggregate and policy named as left out;
 - both exports run by the real clients, as someone given the file would run them (`mysql` and `psql -v ON_ERROR_STOP=1`),
   into empty databases: the copies they made export the same statements;
-- `mysqldump --no-data --routines --triggers --events` imported into an empty database (144 statements, 7 `DEFINER`
-  clauses taken out) giving the structure the export gives; imported again over it, the plan naming its three tables
-  with their rows;
+- `mysqldump --no-data --routines --triggers --events` imported into an empty database (164 statements, 7 `DEFINER`
+  clauses taken out, its event skipped) giving the structure the export gives; imported again over it, the plan naming
+  its four tables with their rows;
 - `pg_dump --schema-only` of a schema imported into another database (ownership and `\restrict` skipped) giving the same
   structure; the dump of a schema with an aggregate and a policy refused for those, nothing run;
 - a MySQL file failing at its second statement: the first kept, the third not run, the rest saved and, fixed, imported;
