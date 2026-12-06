@@ -174,6 +174,20 @@ same place; removing it with its data (Settings › Plugins, or
 - Not exercised against the test server: the broker sending no cookie back, which follows from its having no cookie
   jar; and the 10 MiB request and 120 second limits and the methods other than GET and POST, which the tests in Node
   cover.
+- The agent tools (the Host code's tools, the allow list, the requests held for the card) are tested in Node too. They
+  were checked by hand on 2026-12-06 in a development build of Astera (1.5.6, from its development branch, the plugin
+  installed from its package with its version floor lowered to that build), against a local test server on this
+  computer. Checked: updating from the version without Host code asked again for the trust level and the four tools;
+  a secret set through Astera's prompt; Allow AI agents turned on for one address; then, from `astera plugins call`
+  naming the project: `origins` naming that address and its secrets; `get` with the secret in a header, its echo coming
+  back `[redacted]` as it is, base64, base64url, as PHP writes it (`\/`) and as .NET does (`+`); a redirect to
+  another address the plugin holds stopped there; a secret in a composed query or body refused, and an address not
+  allowed refused, with nothing reaching the server; `send` shown on the card with its secret as a reference and nothing
+  sent before Send, the answer once sent, and a declined one never sent; Astera's notice and the rail's dot while one
+  waited; the outcome on the card and the Agent activity list; the secret's value in no file of the profile but
+  Astera's own secret store; in Korean with Umbra and in English with Sirius.
+- Not exercised by hand: an allowance switched off by a grant changed in Settings, a request not approved in 10
+  minutes, and HEAD, which the tests in Node cover.
 
 ## License
 
