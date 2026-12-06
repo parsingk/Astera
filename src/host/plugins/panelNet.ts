@@ -75,6 +75,9 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308])
 const TLS_ERROR = /^(CERT_|ERR_TLS_|ERR_SSL_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|HOSTNAME_MISMATCH)/
 const RANK: Record<AddressClass, number> = { public: 0, loopback: 1, private: 2, blocked: 3 }
 const REDACTED = '[redacted]'
+/** How long a cancel that came before its request is kept, and how many a plugin's are. */
+const EARLY_CANCEL_MS = 10_000
+const EARLY_CANCELS_KEPT = 100
 
 const refused = (code: string, message: string): PanelNetRefused => new PanelNetRefused(code, message)
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -205,81 +208,71 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
   return { url: new URL(before + put(query, true)), method, headers, body, timeoutMs, carriesSecret }
 }
 
-/** `text` with each character `escape` picks written as `\uXXXX`, its hex digits in the case asked for. */
-const uEscape = (text: string, escape: (c: string) => boolean, upper: boolean): string =>
-  [...text]
-    .map((c) => {
-      if (!escape(c)) return c
-      let out = ''
-      for (let i = 0; i < c.length; i++) {
-        const hex = c.charCodeAt(i).toString(16).padStart(4, '0')
-        out += `\\u${upper ? hex.toUpperCase() : hex}`
-      }
-      return out
-    })
-    .join('')
-/** What Go's encoder escapes in a JSON string beyond JSON itself. */
-const GO_ESCAPED = new Set(['<', '>', '&', ' ', ' '])
-
-/** The values to take out of a response, longest first: each as it is and URL-encoded; as a JSON string holds it, also
- *  with `/` as `\/` (PHP), with `<`, `>`, `&` and the two line separators as `\u` escapes (Go), and with every character
- *  but a letter or digit as a `\u` escape in either case; and base64 and base64url, with and without padding. An endpoint
- *  that echoes a value another way (split, hashed, cut down) still hands it back (HTTP Client agent tools design,
- *  decision 5). */
-function redactionTerms(values: readonly string[]): string[] {
-  const out = new Set<string>()
-  for (const v of values) {
-    if (v.length < BROKER_LIMITS.redactMin) continue
-    const json = JSON.stringify(v).slice(1, -1)
-    const bytes = Buffer.from(v)
-    const b64 = bytes.toString('base64')
-    const b64url = bytes.toString('base64url')
-    for (const form of [
-      v,
-      encodeURIComponent(v),
-      json,
-      json.replace(/\//g, '\\/'),
-      uEscape(json, (c) => GO_ESCAPED.has(c), false),
-      uEscape(v, (c) => !/^[A-Za-z0-9]$/.test(c), false),
-      uEscape(v, (c) => !/^[A-Za-z0-9]$/.test(c), true),
-      b64,
-      b64.replace(/=+$/, ''),
-      b64url,
-      `${b64url}${'='.repeat((4 - (b64url.length % 4)) % 4)}`
-    ])
-      out.add(form)
-  }
-  return [...out].sort((a, b) => b.length - a.length)
+/** What takes a plugin's secret values out of what comes back, in text or in bytes. */
+interface Redactor {
+  text(s: string): string
+  bytes(b: Buffer): Buffer
+  /** How many bytes at the end of a cut answer could hold the start of a value in one of its forms. */
+  tail: number
 }
 
-const redactText = (s: string, terms: readonly string[]): string => terms.reduce((acc, t) => acc.split(t).join(REDACTED), s)
+const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+/** `n` as `width` hex digits, each letter matching either case. */
+const hexOf = (n: number, width: number): string =>
+  [...n.toString(16).padStart(width, '0')].map((d) => (/[a-f]/.test(d) ? `[${d}${d.toUpperCase()}]` : d)).join('')
+/** The short escapes a JSON string may write a character as, PHP's `\/` among them. */
+const SHORT_ESCAPES: Record<string, string> = { '"': '\\"', '\\': '\\\\', '/': '\\/', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t' }
 
-function redactBytes(buf: Buffer, terms: readonly string[]): Buffer {
-  let out = buf
-  const mark = Buffer.from(REDACTED)
-  for (const t of terms) {
-    const needle = Buffer.from(t)
-    let at = out.indexOf(needle)
-    if (at < 0) continue
-    const parts: Buffer[] = []
-    let from = 0
-    while (at >= 0) {
-      parts.push(out.subarray(from, at), mark)
-      from = at + needle.length
-      at = out.indexOf(needle, from)
-    }
-    parts.push(out.subarray(from))
-    out = Buffer.concat(parts)
-  }
-  return out
+/** One character of a value as an answer may echo it: as it is (in `bytes`, its UTF-8 bytes read one a character), as a
+ *  JSON string may escape it (`\uXXXX` in either case, a short escape), its UTF-8 bytes percent-encoded in either case,
+ *  and `+` for a space. Any mix along a value matches, as encoders each escape a set of their own. */
+function charPattern(c: string, inBytes: boolean): string {
+  const utf8 = Buffer.from(c)
+  const alts = [reEscape(inBytes ? utf8.toString('latin1') : c)]
+  let units = ''
+  for (let i = 0; i < c.length; i++) units += `\\\\u${hexOf(c.charCodeAt(i), 4)}`
+  alts.push(units)
+  const short = SHORT_ESCAPES[c]
+  if (short !== undefined) alts.push(reEscape(short))
+  alts.push([...utf8].map((b) => `%${hexOf(b, 2)}`).join(''))
+  if (c === ' ') alts.push('\\+')
+  return `(?:${alts.join('|')})`
 }
 
-function headersOf(h: IncomingHttpHeaders, terms: readonly string[]): Record<string, string> {
+/** The secret values to take out (HTTP Client agent tools design, decision 5): each as it is, as a JSON string or a URL
+ *  writes it in any mix of escapes, and base64 or base64url with or without padding; longest first. Shorter than
+ *  `BROKER_LIMITS.redactMin` is left as it is. A value echoed another way (split, hashed, cut down, or base64 after
+ *  something else) is not found. */
+function createRedactor(values: readonly string[]): Redactor {
+  const kept = [...new Set(values.filter((v) => v.length >= BROKER_LIMITS.redactMin))].sort((a, b) => b.length - a.length)
+  if (kept.length === 0) return { text: (s) => s, bytes: (b) => b, tail: 0 }
+  const encoded = new Set<string>()
+  for (const v of kept) {
+    const raw = Buffer.from(v)
+    const b64 = raw.toString('base64')
+    const url = raw.toString('base64url')
+    for (const f of [b64, b64.replace(/=+$/, ''), url, `${url}${'='.repeat((4 - (url.length % 4)) % 4)}`]) encoded.add(f)
+  }
+  const literals = [...encoded].sort((a, b) => b.length - a.length)
+  const pattern = (inBytes: boolean): RegExp => new RegExp(kept.map((v) => [...v].map((c) => charPattern(c, inBytes)).join('')).join('|'), 'g')
+  const inText = pattern(false)
+  const inBytes = pattern(true)
+  const swap = (s: string, re: RegExp): string => literals.reduce((acc, l) => acc.split(l).join(REDACTED), s).replace(re, REDACTED)
+  return {
+    text: (s) => swap(s, inText),
+    bytes: (b) => Buffer.from(swap(b.toString('latin1'), inBytes), 'latin1'),
+    // A UTF-16 unit is at most six characters escaped (`\uXXXX`, or two percent-encoded bytes of three)
+    tail: Math.max(...kept.map((v) => v.length)) * 6 - 1
+  }
+}
+
+/** Headers with every secret taken out. Node reads a header's bytes one a character, as `bytes` reads them. */
+function headersOf(h: IncomingHttpHeaders, r: Redactor): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [name, v] of Object.entries(h)) {
     if (v === undefined) continue
     const text = Array.isArray(v) ? v.join(name === 'set-cookie' ? '\n' : ', ') : v
-    out[name] = redactText(text, terms)
+    out[name] = r.bytes(Buffer.from(text, 'latin1')).toString('latin1')
   }
   return out
 }
@@ -304,6 +297,8 @@ export function createPanelNet(d: {
   const now = d.now ?? Date.now
   /** Each plugin's requests in flight, by main's key. */
   const inflight = new Map<string, Map<string, (why: 'TIMEOUT' | 'CANCELLED') => void>>()
+  /** Each plugin's keys cancelled before their request started, with when. */
+  const early = new Map<string, Map<string, number>>()
 
   /** Every address the host names: an address itself, or what DNS answers. */
   async function addressesOf(hostname: string): Promise<Address[]> {
@@ -375,7 +370,7 @@ export function createPanelNet(d: {
     return { bytes: Buffer.concat(chunks), truncated }
   }
 
-  async function follow(p: Prepared, grants: readonly OriginGrant[], terms: readonly string[], signal: AbortSignal, started: number, only: readonly string[] | undefined): Promise<PanelNetResult> {
+  async function follow(p: Prepared, grants: readonly OriginGrant[], r: Redactor, signal: AbortSignal, started: number, only: readonly string[] | undefined): Promise<PanelNetResult> {
     let url = p.url
     let method = p.method
     let headers = { ...p.headers }
@@ -392,7 +387,7 @@ export function createPanelNet(d: {
         const read = await readBody(res)
         let bytes = read.bytes
         let truncated = read.truncated
-        const headers = headersOf(res.headers, terms)
+        const headers = headersOf(res.headers, r)
         // A request carrying a secret asked for no encoding; a server that sent one anyway is unpacked here, so the secret
         // is found and taken out
         const encoding = (res.headers['content-encoding'] ?? 'identity').toLowerCase().trim()
@@ -409,7 +404,9 @@ export function createPanelNet(d: {
           delete headers['content-encoding']
           delete headers['content-length']
         }
-        const clean = redactBytes(bytes, terms)
+        // A cut can fall inside a secret: the end that could hold its first characters goes too (the final review)
+        if (truncated) bytes = bytes.subarray(0, Math.max(0, bytes.length - r.tail))
+        const clean = r.bytes(bytes)
         let text: string | null
         try {
           text = new TextDecoder('utf-8', { fatal: true }).decode(clean)
@@ -428,7 +425,7 @@ export function createPanelNet(d: {
       }
       res.resume()
       if (hop === BROKER_LIMITS.redirectsMax) throw refused('REDIRECT_LIMIT', `more than ${BROKER_LIMITS.redirectsMax} redirects`)
-      const stopAt = (to: string): PanelNetResult => ({ status, headers: headersOf(res.headers, terms), body: '', bodyEncoding: 'text', ms: now() - started, redirectedTo: to })
+      const stopAt = (to: string): PanelNetResult => ({ status, headers: headersOf(res.headers, r), body: '', bodyEncoding: 'text', ms: now() - started, redirectedTo: to })
       let next: URL
       try {
         next = new URL(location, url)
@@ -479,10 +476,18 @@ export function createPanelNet(d: {
     },
 
     async request(a) {
+      // The origin first, before anything about the request's secrets (the final review)
+      if (a.only !== undefined) {
+        const own = shapeOf(a.req).origin
+        if (!a.only.includes(own)) throw refused('ORIGIN_NOT_LISTED', `${own} is not one of the origins this request was kept to`)
+      }
       const p = prepare(a.req, a.secrets)
-      const own = originOf(p.url.origin)
-      if (a.only !== undefined && (own === null || !a.only.includes(own)))
-        throw refused('ORIGIN_NOT_LISTED', `${p.url.origin} is not one of the origins this request was kept to`)
+      // A cancel that came before the request started stops it now (the final review)
+      const earlyAt = early.get(a.plugin)?.get(a.key)
+      if (earlyAt !== undefined) {
+        early.get(a.plugin)?.delete(a.key)
+        if (now() - earlyAt <= EARLY_CANCEL_MS) throw refused('CANCELLED', 'the request was cancelled')
+      }
       let mine = inflight.get(a.plugin)
       if (!mine) inflight.set(a.plugin, (mine = new Map()))
       if (mine.has(a.key)) throw refused('BAD_REQUEST', 'a request with this id is in flight')
@@ -495,17 +500,18 @@ export function createPanelNet(d: {
         ctl.abort()
       }
       mine.set(a.key, stop)
+      const redactor = createRedactor(a.redact)
       const timer = setTimeout(() => stop('TIMEOUT'), p.timeoutMs)
       const started = now()
       try {
-        return await follow(p, a.grants, redactionTerms(a.redact), ctl.signal, started, a.only)
+        return await follow(p, a.grants, redactor, ctl.signal, started, a.only)
       } catch (e) {
         if (why === 'TIMEOUT') throw refused('TIMEOUT', `no answer within ${p.timeoutMs / 1000} s`)
         if (why === 'CANCELLED') throw refused('CANCELLED', 'the request was cancelled')
         if (e instanceof PanelNetRefused) throw e
         const code = (e as NodeJS.ErrnoException).code ?? ''
         if (TLS_ERROR.test(code)) throw refused('TLS', `the server's certificate was refused: ${messageOf(e)}`)
-        throw refused('NETWORK', redactText(messageOf(e), redactionTerms(a.redact)))
+        throw refused('NETWORK', redactor.text(messageOf(e)))
       } finally {
         clearTimeout(timer)
         mine.delete(a.key)
@@ -515,7 +521,15 @@ export function createPanelNet(d: {
 
     cancel(plugin, key) {
       const stop = inflight.get(plugin)?.get(key)
-      if (!stop) return false
+      if (!stop) {
+        // Not started yet, or over: kept a few seconds, so a request still on its way is stopped when it arrives
+        let mineEarly = early.get(plugin)
+        if (!mineEarly) early.set(plugin, (mineEarly = new Map()))
+        for (const [k, at] of mineEarly) if (now() - at > EARLY_CANCEL_MS) mineEarly.delete(k)
+        mineEarly.set(key, now())
+        if (mineEarly.size > EARLY_CANCELS_KEPT) mineEarly.delete(mineEarly.keys().next().value as string)
+        return false
+      }
       stop('CANCELLED')
       return true
     },

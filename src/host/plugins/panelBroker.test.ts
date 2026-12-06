@@ -269,6 +269,45 @@ describe('the Host answering a panel', () => {
     expect(body(r).code).toBe('NO_PERMISSION')
   })
 
+  // Final review m2: a list of origins is checked at a bounded size, duplicates folded
+  it('refuses more than 100 origins and folds duplicates', async () => {
+    const { broker, net } = await setUp()
+    const many = Array.from({ length: 101 }, (_, i) => `https://h${i}.example.com`)
+    const r = await broker.command({ op: 'net', plugin: 'http-client', key: 'h', origins: many, request: { method: 'GET', url: `${API}/v1` } })
+    expect(r.status).toBe(400)
+    expect(body(r)).toMatchObject({ code: 'BAD_REQUEST', error: 'origins names at most 100 origins' })
+    expect(net.seen).toEqual([])
+    await broker.command({ op: 'net', plugin: 'http-client', key: 'h2', origins: Array.from({ length: 100 }, () => `${API}/`), request: { method: 'GET', url: `${API}/v1` } })
+    expect(net.seen[0].only).toEqual([API])
+  })
+
+  // Final review m3, and Declined to judge (audit): ORIGIN_NOT_LISTED is a 403, and Host code's request says so in the audit
+  it('answers ORIGIN_NOT_LISTED as 403 and audits a Host code request as one', async () => {
+    await writeRegistry(pluginsRoot(profile), [record()])
+    const audit: PluginAuditRecord[] = []
+    let refuse = true
+    const broker = createPanelBroker({
+      profileDir: profile,
+      records: async () => [record()],
+      net: {
+        ...fakeNet(),
+        request: async () => {
+          if (refuse) throw new PanelNetRefused('ORIGIN_NOT_LISTED', 'not listed')
+          return { status: 200, headers: {}, body: 'ok', bodyEncoding: 'text' as const, ms: 3 }
+        }
+      },
+      audit: { record: (e) => void audit.push(e), flushed: async () => {}, drain: async () => {}, drainSync: () => {} }
+    })
+    const r = await broker.command({ op: 'net', plugin: 'http-client', key: 'k', from: 'host', request: { method: 'GET', url: `${API}/x` } })
+    expect(r.status).toBe(403)
+    expect(audit[0]).toMatchObject({ event: 'network-refused', detail: `ORIGIN_NOT_LISTED ${API} from Host code` })
+    refuse = false
+    await broker.command({ op: 'net', plugin: 'http-client', key: 'k2', from: 'host', request: { method: 'GET', url: `${API}/x` } })
+    expect(audit[1].detail).toMatch(/ from Host code$/)
+    await broker.command({ op: 'net', plugin: 'http-client', key: 'k3', request: { method: 'GET', url: `${API}/x` } })
+    expect(audit[2].detail).not.toMatch(/Host code/)
+  })
+
   it('counts a call from Host code apart from a panel’s', async () => {
     const { broker, calls } = await setUp()
     await broker.command({ op: 'origins-list', plugin: 'http-client', from: 'host' })

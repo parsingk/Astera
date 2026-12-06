@@ -32,6 +32,7 @@ const STATUS: Record<string, number> = {
   BLOCKED_ADDRESS: 403,
   PRIVATE_ADDRESS: 403,
   SECRET_NOT_BOUND: 403,
+  ORIGIN_NOT_LISTED: 403,
   NOT_INSTALLED: 404,
   PLUGIN_OFF: 409,
   CANCELLED: 409,
@@ -55,6 +56,9 @@ const originOfUrl = (url: unknown): string => {
 
 /** How long a panel waits for its Host code's answer. */
 const HOST_SEND_MS = 15_000
+
+/** The most origins Host code may keep one request to. */
+const ORIGINS_MAX = 100
 
 /** The ops a plugin without `network.request` is refused. */
 const NETWORK_OPS = new Set(['net-check', 'net', 'net-cancel', 'secrets-list', 'secret-set', 'secret-delete', 'origins-held', 'origins-list'])
@@ -120,13 +124,17 @@ export function createPanelBroker(d: {
         let only: string[] | undefined
         if (args.origins !== undefined) {
           if (!Array.isArray(args.origins)) return no('BAD_REQUEST', 'origins is a list of origins')
-          only = []
+          if (args.origins.length > ORIGINS_MAX) return no('BAD_REQUEST', `origins names at most ${ORIGINS_MAX} origins`)
+          const folded = new Set<string>()
           for (const o of args.origins) {
             const origin = typeof o === 'string' ? originOf(o) : null
             if (origin === null) return no('BAD_REQUEST', `${String(o).slice(0, 200)} is not an origin`)
-            if (!only.includes(origin)) only.push(origin)
+            folded.add(origin)
           }
+          only = [...folded]
         }
+        // Host code's request (HTTP Client agent tools design §1) says so in the audit
+        const by = args.from === 'host' ? ' from Host code' : ''
         const { secrets, redact } = await secretsOf(r)
         try {
           const result = await d.net.request({ plugin: r.id, key, grants, secrets, redact, req, ...(only !== undefined ? { only } : {}) })
@@ -138,15 +146,15 @@ export function createPanelBroker(d: {
             {
               plugin: r.id,
               event: 'network',
-              detail: `${method} ${originOfUrl(req?.url)} ${result.status} ${bytes}B ${result.ms}ms${result.redirectedTo !== undefined ? ` stopped at a redirect to ${result.redirectedTo}` : ''}`
+              detail: `${method} ${originOfUrl(req?.url)} ${result.status} ${bytes}B ${result.ms}ms${result.redirectedTo !== undefined ? ` stopped at a redirect to ${result.redirectedTo}` : ''}${by}`
             },
-            `${r.id} network ${method} ${originOfUrl(req?.url)} ${result.status}`
+            `${r.id} network ${method} ${originOfUrl(req?.url)} ${result.status}${by}`
           )
           return { status: 200, body: result as unknown as Record<string, unknown> }
         } catch (e) {
           if (!(e instanceof PanelNetRefused)) throw e
           // The code and the origin only: a refusal's sentence can quote the URL
-          d.audit?.record({ plugin: r.id, event: 'network-refused', detail: `${e.code} ${originOfUrl(req?.url)}` }, `${r.id} network-refused ${e.code}`)
+          d.audit?.record({ plugin: r.id, event: 'network-refused', detail: `${e.code} ${originOfUrl(req?.url)}${by}` }, `${r.id} network-refused ${e.code}${by}`)
           return no(e.code, e.message)
         }
       }

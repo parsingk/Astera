@@ -210,6 +210,28 @@ describe('the Host fetching for a panel', () => {
     expect(dns.calls).toEqual([])
   })
 
+  // Final review m3, m7: the origin is checked before the request's secrets, and an empty list keeps it to none
+  it('refuses an unlisted origin before looking at its secrets, and every origin when kept to none', async () => {
+    const s = await serve((_req, res) => res.end('x'))
+    const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+    const origin = `http://api.test:${s.port}`
+    expect(await refusal(run(net, { method: 'GET', url: `${origin}/`, headers: { 'X-T': '{{secret:nope}}' } }, { grants: [grant(origin, 'read')], only: ['https://other.test'] }))).toBe('ORIGIN_NOT_LISTED')
+    expect(await refusal(run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], only: [] }))).toBe('ORIGIN_NOT_LISTED')
+    expect(s.hits()).toBe(0)
+  })
+
+  // Final review m1: a cancel that reaches the broker before its request has started still stops it
+  it('drops a request whose cancel came before it started', async () => {
+    const s = await serve((_req, res) => res.end('x'))
+    const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+    const origin = `http://api.test:${s.port}`
+    expect(net.cancel('p', 'early')).toBe(false)
+    expect(await refusal(run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], key: 'early' }))).toBe('CANCELLED')
+    expect(s.hits()).toBe(0)
+    // Remembered once: the same key may run again
+    expect(await run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], key: 'early' })).toMatchObject({ status: 200 })
+  })
+
   it('stops at a redirect to a granted origin outside the origins it was kept to', async () => {
     const b = await serve((_req, res) => res.end('b body'))
     const a = await serve((_req, res) => {
@@ -503,6 +525,48 @@ describe('the Host fetching for a panel', () => {
       const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
       const r = await run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], redact: [echoValue] })
       expect(r.body).toBe('{"a":"[redacted]","b":"[redacted]","c":"[redacted]"}')
+    })
+
+    // Final review I1: JSON encoders escape a set of their own and leave the rest as written
+    it('takes a secret out of an answer that escapes only some of its characters, as .NET, PHP and Go encoders do', async () => {
+      const bs = String.fromCharCode(92)
+      const dotnet = 'ab+cd/ef=='
+      const php = 'pä-ss/x'
+      const go = 'a&b<c>d'
+      const spaced = 'tok en/9'
+      const s = await serve((_req, res) => {
+        res.setHeader('x-echo', `ab${bs}u002Bcd/ef==`)
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.end(`{"n":"ab${bs}u002Bcd/ef==","p":"p${bs}u00e4-ss${bs}/x","g":"a${bs}u0026b${bs}u003cc${bs}u003ed","q":"tok+en%2f9","r":"pä-ss/x"}`)
+      })
+      const origin = `http://api.test:${s.port}`
+      const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+      const r = await run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], redact: [dotnet, php, go, spaced] })
+      expect(r.body).toBe('{"n":"[redacted]","p":"[redacted]","g":"[redacted]","q":"[redacted]","r":"[redacted]"}')
+      expect(r.headers['x-echo']).toBe('[redacted]')
+    })
+
+    it('takes a secret out of an answer that echoes it base64url with its padding', async () => {
+      const padded = `${b64url}${'='.repeat((4 - (b64url.length % 4)) % 4)}`
+      expect(padded.endsWith('=')).toBe(true)
+      const s = await serve((_req, res) => res.end(`[${padded}]`))
+      const origin = `http://api.test:${s.port}`
+      const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+      const r = await run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], redact: [echoValue] })
+      expect(r.body).toBe('[[redacted]]')
+    })
+
+    // Declined to judge, ruled a finding: a cut at 20 MiB can fall inside a secret and leave its first characters
+    it('leaves no part of a secret where an answer was cut', async () => {
+      const value = 'abcdef12'
+      const s = await serve((_req, res) => res.end(Buffer.concat([Buffer.alloc(20 * 1024 * 1024 - 3, 'x'), Buffer.from(`${value} tail`)])))
+      const origin = `http://api.test:${s.port}`
+      const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+      const r = await run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], redact: [value] })
+      expect(r.truncated).toBe(true)
+      expect(r.body.endsWith('a')).toBe(false)
+      expect(r.body.endsWith('abc')).toBe(false)
+      expect(r.body.length).toBeLessThan(20 * 1024 * 1024)
     })
 
     it('leaves a value shorter than four characters as it is, in every form', async () => {
