@@ -118,27 +118,36 @@ describe('the project’s own Playwright', () => {
 describe('a test as a command line filter', () => {
   it('is the file’s absolute path with / and its line, regex-escaped', () => {
     expect(escapeRegex('a.b*c(d)[e]{f}+?^$|\\')).toBe('a\\.b\\*c\\(d\\)\\[e\\]\\{f\\}\\+\\?\\^\\$\\|\\\\')
-    expect(targetFilter('C:\\work\\shop\\tests', 'a.spec.ts', 11)).toBe('C:/work/shop/tests/a\\.spec\\.ts:11')
-    expect(targetFilter('C:/work/shop/tests', 'sub/a.spec.ts', 3)).toBe('C:/work/shop/tests/sub/a\\.spec\\.ts:3')
-    expect(targetFilter('C:\\work\\shop\\tests', 'a.spec.ts')).toBe('C:/work/shop/tests/a\\.spec\\.ts')
-    expect(targetFilter('/home/me/shop/tests', 'a (1).spec.ts', 2)).toBe('/home/me/shop/tests/a \\(1\\)\\.spec\\.ts:2')
+    expect(targetFilter('C:\\work\\shop\\tests', 'a.spec.ts', 11)).toBe('C:/work/shop/tests/a\\.spec\\.ts$:11')
+    expect(targetFilter('C:/work/shop/tests', 'sub/a.spec.ts', 3)).toBe('C:/work/shop/tests/sub/a\\.spec\\.ts$:3')
+    expect(targetFilter('C:\\work\\shop\\tests', 'a.spec.ts')).toBe('C:/work/shop/tests/a\\.spec\\.ts$')
+    expect(targetFilter('/home/me/shop/tests', 'a (1).spec.ts', 2)).toBe('/home/me/shop/tests/a \\(1\\)\\.spec\\.ts$:2')
   })
 
-  // The real run: a config in `two/` whose testDir is `../tests` had every row's run refused. Playwright runs only the
-  // files of the testDir it reported, so that, not the config's folder, is what a target must stay in
-  it('takes a test of a config whose testDir lies outside the config’s own folder', () => {
-    expect(targetFilter('C:/work/shop/tests', 'basic.spec.ts', 5)).toBe('C:/work/shop/tests/basic\\.spec\\.ts:5')
+  // The final review: an unanchored a\.spec\.ts also matched a.spec.tsx (measured with Playwright 1.65.2: it did, and
+  // a $ before :line keeps it to the one file)
+  it('ends the file’s pattern, so a longer file name does not match it', () => {
+    expect(targetFilter('C:/work/shop/tests', 'basic.spec.ts', 5)?.endsWith('basic\\.spec\\.ts$:5')).toBe(true)
   })
 
-  it('is refused for a file outside the config’s testDir or a line that is not one', () => {
-    expect(targetFilter('C:\\work\\shop\\tests', '../../x.spec.ts', 1)).toBeNull()
-    expect(targetFilter('C:\\work\\shop\\tests', '../two/x.spec.ts', 1)).toBeNull()
+  // The real run: a config in `two/` whose testDir is `../tests` had every row's run refused; and a project's own testDir
+  // can lie outside the config's (the final review). Which files are targets is the server's check against the list
+  it('takes a file of the list wherever its testDir lies', () => {
+    expect(targetFilter('C:/work/shop/tests', 'basic.spec.ts', 5)).toBe('C:/work/shop/tests/basic\\.spec\\.ts$:5')
+    expect(targetFilter('C:/work/shop/tests', '../e2e/x.spec.ts', 1)).toBe('C:/work/shop/e2e/x\\.spec\\.ts$:1')
+  })
+
+  // The final review: under a POSIX testDir, C:\Users\x\a.spec.ts read as a relative file name
+  it('is refused for an absolute file in either system’s form, whatever the testDir’s, or a line that is not one', () => {
     expect(targetFilter('C:\\work\\shop\\tests', 'C:\\Users\\x\\a.spec.ts', 1)).toBeNull()
+    expect(targetFilter('/home/me/shop/tests', 'C:\\Users\\x\\a.spec.ts', 1)).toBeNull()
+    expect(targetFilter('/home/me/shop/tests', 'C:x.spec.ts', 1)).toBeNull()
+    expect(targetFilter('/home/me/shop/tests', '\\\\server\\share\\x.spec.ts', 1)).toBeNull()
     expect(targetFilter('C:\\work\\shop\\tests', '', 1)).toBeNull()
     expect(targetFilter('/home/me/shop/tests', '/etc/passwd')).toBeNull()
     for (const line of [0, 1.5, 1e7, -1, Number.NaN, '3' as unknown as number])
       expect(targetFilter('C:\\work\\shop\\tests', 'a.spec.ts', line), String(line)).toBeNull()
-    expect(targetFilter('C:\\work\\shop\\tests', 'a.spec.ts', 1_000_000)).toBe('C:/work/shop/tests/a\\.spec\\.ts:1000000')
+    expect(targetFilter('C:\\work\\shop\\tests', 'a.spec.ts', 1_000_000)).toBe('C:/work/shop/tests/a\\.spec\\.ts$:1000000')
   })
 })
 

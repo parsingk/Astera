@@ -352,6 +352,10 @@ describe('the message server', () => {
     const before = r.node.streams.length
     for (const bad of [
       { file: '../../x.spec.ts', line: 3 },
+      // The final review: only a file and a line the list gave, and a Windows path refused on every system
+      { file: 'b.spec.ts', line: 3 },
+      { file: 'a.spec.ts', line: 4 },
+      { file: 'C:\\Users\\x\\a.spec.ts', line: 3 },
       { file: 'a.spec.ts', line: 0 },
       { file: 'a.spec.ts', line: '3' },
       { file: 'a.spec.ts', line: 1e3 + 0.5 },
@@ -370,7 +374,7 @@ describe('the message server', () => {
     const r = rig()
     const { root, cli, config } = project()
     await listed(r, root, listJson(root, ['desktop', 'mobile']))
-    const file = `${escape(slash(path.join(root, 'tests', 'a.spec.ts')))}`
+    const file = `${escape(slash(path.join(root, 'tests', 'a.spec.ts')))}$`
     const a = await r.ask({ type: 'run', root, dir: '', scope: 'target', file: 'a.spec.ts', line: 7, project: 'mobile' })
     expect(a.ok).toBe(true)
     expect(r.node.streams.at(-1)!.args).toEqual([cli, 'test', '--config', config, '--reporter=json,line', '--output', r.folders.outputDir(a.runId), `${file}:7`, '--project=mobile'])
@@ -394,7 +398,7 @@ describe('the message server', () => {
     await r.until(r.ended(a.runId))
     const run = await r.ask({ type: 'run', root, dir: 'two', scope: 'target', file: 'a.spec.ts', line: 3 })
     expect(run).toMatchObject({ ok: true })
-    expect(r.node.streams.at(-1)!.args).toEqual([cli, 'test', '--config', path.join(root, 'two', 'playwright.config.ts'), '--reporter=json,line', '--output', r.folders.outputDir(run.runId), `${escape(slash(path.join(root, 'tests', 'a.spec.ts')))}:3`])
+    expect(r.node.streams.at(-1)!.args).toEqual([cli, 'test', '--config', path.join(root, 'two', 'playwright.config.ts'), '--reporter=json,line', '--output', r.folders.outputDir(run.runId), `${escape(slash(path.join(root, 'tests', 'a.spec.ts')))}$:3`])
     // The real run: places were relative to the config's folder, so two/'s tests showed no place for an error, and the
     // root's showed basic.spec.ts:11 beside tests/basic.spec.ts:13. Both are relative to the project now
     expect(await r.ask({ type: 'tests', root, dir: 'two', offset: 0 })).toMatchObject({ ok: true, base: 'tests' })

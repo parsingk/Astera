@@ -397,7 +397,9 @@ export function createServer(deps) {
         const kept = lists.get(p.folder)
         if (kept === undefined) return refuse('bad-input', 'list the folder’s tests first')
         const line = m.line === undefined || m.line === null ? undefined : /** @type {number} */ (m.line)
-        const f = targetFilter(kept.list.rootDir, /** @type {string} */ (m.file), line)
+        // Only a file the list gave, and a line of one of its tests or groups: what Playwright itself listed
+        const listed = kept.list.tests.some((x) => x.file === m.file && (line === undefined || x.line === line || x.groupLines.includes(line)))
+        const f = listed ? targetFilter(kept.list.rootDir, /** @type {string} */ (m.file), line) : null
         if (f === null) return refuse('bad-input', 'not a test, a group or a file of this folder')
         const project = m.project === undefined || m.project === null ? undefined : m.project
         if (project !== undefined && (typeof project !== 'string' || project.includes('*') || !kept.list.projects.some((x) => x.name === project)))

@@ -127,9 +127,10 @@ export const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * A test, a group or a file as Playwright's command line filter: `file` (relative to the config's `rootDir`, as the
- * list gives it) joined to it and kept inside that `rootDir`, with `/`, regex-escaped, then `:<line>` for a test or a
- * group. `rootDir` is the testDir Playwright itself reported for the config, which can lie outside the config's own
- * folder (`testDir: '../tests'`); Playwright runs only the files under it.
+ * list gives it) joined to it, with `/`, regex-escaped and ended with `$` (an unended `a\.spec\.ts` also matches
+ * `a.spec.tsx`), then `:<line>` for a test or a group. Which files and lines may be targets is the server's check: only
+ * those its list of the folder gave (a project's testDir can lie outside the config's rootDir, so `../` is allowed
+ * here). An absolute file, in either system's form whatever the rootDir's, is refused.
  * @param {string} rootDir
  * @param {string} file
  * @param {number} [line]
@@ -138,12 +139,10 @@ export const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export function targetFilter(rootDir, file, line) {
   if (typeof file !== 'string' || file === '' || typeof rootDir !== 'string' || rootDir === '') return null
   if (line !== undefined && !(typeof line === 'number' && Number.isInteger(line) && line >= 1 && line <= LINE_MAX)) return null
+  if (path.win32.isAbsolute(file) || /^[A-Za-z]:/.test(file) || path.posix.isAbsolute(file.replaceAll('\\', '/'))) return null
   const p = flavour(rootDir)
-  if (p.isAbsolute(file) || path.posix.isAbsolute(file.replaceAll('\\', '/'))) return null
-  const base = p.resolve(rootDir)
-  const full = p.resolve(base, file)
-  if (!within(p, base, full) || full === base) return null
-  const filter = escapeRegex(full.replaceAll('\\', '/'))
+  const full = p.resolve(rootDir, file)
+  const filter = `${escapeRegex(full.replaceAll('\\', '/'))}$`
   return line === undefined ? filter : `${filter}:${line}`
 }
 
