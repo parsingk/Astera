@@ -2234,7 +2234,8 @@ describe('the health check', () => {
     m.runtimeChanged(ID, 'failed', 'activate threw: boom')
     await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.version).toBe('1.0.0')
-    expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('activate threw: boom')
+    // The record changes before the audit line is written
+    await vi.waitFor(() => expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('activate threw: boom'))
   })
 
   it('an install this Astera cannot run fails its check at once', async () => {
@@ -2394,7 +2395,8 @@ describe('rolling back', () => {
     await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.version).toBe('1.0.0')
     expect(audits.filter((a) => a.event === 'rolled-back')).toHaveLength(1)
-    expect(audits.at(-1)).toMatchObject({ event: 'activation-failed', version: '1.0.0' })
+    // The record changes before the audit line is written
+    await vi.waitFor(() => expect(audits.at(-1)).toMatchObject({ event: 'activation-failed', version: '1.0.0' }))
   })
 
   it('a previous copy this Astera no longer runs is not restored', async () => {
@@ -2408,7 +2410,8 @@ describe('rolling back', () => {
     await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.version).toBe('1.1.0')
     expect(existsSync(previousDir())).toBe(false)
-    expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('this Astera does not run the previous version 1.0.0')
+    // The record changes before the audit line is written
+    await vi.waitFor(() => expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('this Astera does not run the previous version 1.0.0'))
   })
 
   it('an update this Astera cannot run rolls back at once', async () => {
