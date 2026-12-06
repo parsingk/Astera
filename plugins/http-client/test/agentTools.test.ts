@@ -1,0 +1,194 @@
+// The HTTP client's read tools for agents (HTTP Client agent tools design §4): the allowed origins, the project's saved
+// requests and environments, and a GET or HEAD to an allowed origin with Astera filling in its secrets.
+import { describe, it, expect } from 'vitest'
+import { A, B, L, ROOT, allowA, call, draft, fakeNet, storeWith } from './agentRig'
+
+const { createAgentTools } = await import('../lib/agentTools.mjs')
+const { loadUi } = await import('../lib/ui.mjs')
+
+const tools = (o: { storage?: ReturnType<typeof storeWith>; net?: ReturnType<typeof fakeNet> } = {}) => {
+  const storage = o.storage ?? storeWith({ allowed: allowA })
+  const net = o.net ?? fakeNet()
+  return { t: createAgentTools({ net, storage, ui: loadUi(), newId: () => 'q1' }), net, storage }
+}
+const run = (t: { callTool: (...a: unknown[]) => Promise<any> }, name: string, input: Record<string, unknown>, c = call()) => t.callTool(name, input, c, new AbortController().signal)
+
+describe('the origins tool', () => {
+  it('lists only allowed, still granted origins with their secret names', async () => {
+    const net = fakeNet({
+      held: [
+        { origin: A, access: 'send', private: false, grantedAt: 5 },
+        { origin: L, access: 'read', private: true, grantedAt: 2 },
+        { origin: B, access: 'send', private: false, grantedAt: 9 }
+      ],
+      secrets: [
+        { name: 'api_token', origins: [A] },
+        { name: 'other', origins: [B] }
+      ]
+    })
+    const storage = storeWith({ allowed: [...allowA, { origin: L, private: true, grantedAt: 2 }, { origin: B, private: false, grantedAt: 1 }] })
+    const r = await run(tools({ net, storage }).t, 'origins', {})
+    expect(r.data).toEqual({
+      origins: [
+        { origin: A, access: 'send', local: false, secrets: ['api_token'] },
+        { origin: L, access: 'read', local: true, secrets: [] }
+      ]
+    })
+    expect(r.summary).toBe('2 origins')
+  })
+})
+
+describe('the saved tool', () => {
+  const collections = [
+    {
+      name: 'Orders',
+      requests: [
+        { name: 'List open', draft: draft({ url: '{{base}}/v1/orders', params: [{ name: 'status', value: 'open', on: true }], headers: [{ name: 'Authorization', value: 'Bearer {{secret:api_token}}', on: true }] }) },
+        { name: 'Create', draft: draft({ method: 'POST', url: '{{base}}/v1/orders', bodyKind: 'json', body: '{"sku":"x"}' }) },
+        { name: 'Elsewhere', draft: draft({ url: `${B}/v1/things` }) }
+      ]
+    }
+  ]
+  const environments = [
+    { name: 'Local', vars: [{ name: 'base', value: A }] },
+    { name: 'Staging', vars: [{ name: 'base', value: B }, { name: 'region', value: 'eu' }] }
+  ]
+
+  it('lists saved requests that land on an allowed origin and counts the rest', async () => {
+    const r = await run(tools({ storage: storeWith({ collections, environments, allowed: allowA }) }).t, 'saved', { environment: 'local' })
+    expect(r.data.collections).toEqual([
+      {
+        name: 'Orders',
+        requests: [
+          { name: 'List open', method: 'GET', url: '{{base}}/v1/orders', query: ['status=open'], headers: ['Authorization: Bearer {{secret:api_token}}'], body: false },
+          { name: 'Create', method: 'POST', url: '{{base}}/v1/orders', query: [], headers: [], body: true }
+        ]
+      }
+    ])
+    expect(r.data.left).toBe(1)
+    // Review Focus 2: with an environment pointing base elsewhere, those requests are left out
+    const staging = await run(tools({ storage: storeWith({ collections, environments, allowed: allowA }) }).t, 'saved', { environment: 'Staging' })
+    expect(staging.data.collections).toEqual([])
+    expect(staging.data.left).toBe(3)
+  })
+
+  it('gives environment and variable names, never values', async () => {
+    const r = await run(tools({ storage: storeWith({ collections, environments, allowed: allowA }) }).t, 'saved', {})
+    expect(r.data.environments).toEqual([
+      { name: 'Local', variables: ['base'] },
+      { name: 'Staging', variables: ['base', 'region'] }
+    ])
+    expect(JSON.stringify(r.data)).not.toContain('eu')
+  })
+})
+
+describe('the get tool', () => {
+  it('sends a composed GET with the environment filled in, kept to the allowed origins', async () => {
+    const storage = storeWith({ environments: [{ name: 'Local', vars: [{ name: 'base', value: A }] }], allowed: allowA })
+    const { t, net } = tools({ storage })
+    const r = await run(t, 'get', { url: '{{base}}/v1/orders', query: ['status=open'], headers: ['X-T: {{secret:api_token}}'], environment: 'Local' })
+    expect(net.seen).toHaveLength(1)
+    expect(net.seen[0].req).toMatchObject({ method: 'GET', url: `${A}/v1/orders?status=open`, headers: { 'X-T': '{{secret:api_token}}' }, timeoutMs: 20_000 })
+    expect(net.seen[0].options?.origins).toEqual([A])
+    expect(r.data.response).toMatchObject({ status: 200, body: '{"ok":true}' })
+    expect(r.summary).toBe(`GET ${A}/v1/orders?status=open: 200, 11 B, 12 ms`)
+  })
+
+  it('refuses a secret in a composed query or body, also through a variable', async () => {
+    const storage = storeWith({ environments: [{ name: 'Local', vars: [{ name: 'tok', value: '{{secret:api_token}}' }] }], allowed: allowA })
+    const { t, net } = tools({ storage })
+    // Review Focus 1
+    for (const input of [
+      { url: `${A}/x?k={{secret:api_token}}` },
+      { url: `${A}/x`, query: ['k={{secret:api_token}}'] },
+      { url: `${A}/x`, query: ['k={{tok}}'], environment: 'Local' }
+    ])
+      expect((await run(t, 'get', input)).refused?.problem, JSON.stringify(input)).toBe('secret-place')
+    expect((await t.callTool('send', { method: 'POST', url: `${A}/x`, body: '{"k":"{{tok}}"}', environment: 'Local' }, call({ effect: 'change' }), new AbortController().signal)).refused?.problem).toBe('secret-place')
+    expect(net.seen).toEqual([])
+  })
+
+  it('sends a saved request with its secret references where the person put them', async () => {
+    const storage = storeWith({
+      collections: [{ name: 'Orders', requests: [{ name: 'With key', draft: draft({ url: `${A}/v1/orders`, params: [{ name: 'api_key', value: '{{secret:api_token}}', on: true }] }) }] }],
+      allowed: allowA
+    })
+    const { t, net } = tools({ storage })
+    const r = await run(t, 'get', { collection: 'orders', request: 'with key' })
+    expect(r.refused).toBeUndefined()
+    expect(net.seen[0].req.url).toBe(`${A}/v1/orders?api_key={{secret:api_token}}`)
+  })
+
+  it('refuses an origin not allowed, a re-granted one, and a saved request of another method', async () => {
+    const storage = storeWith({ collections: [{ name: 'Orders', requests: [{ name: 'Create', draft: draft({ method: 'POST', url: `${A}/v1/orders` }) }] }], allowed: allowA })
+    expect((await run(tools({ storage }).t, 'get', { url: `${B}/x` })).refused?.problem).toBe('not-allowed')
+    const regranted = fakeNet({ held: [{ origin: A, access: 'send', private: false, grantedAt: 6 }] })
+    expect((await run(tools({ storage, net: regranted }).t, 'get', { url: `${A}/x` })).refused?.problem).toBe('not-allowed')
+    expect(regranted.seen).toEqual([])
+    const wrong = await run(tools({ storage }).t, 'get', { collection: 'Orders', request: 'Create' })
+    expect(wrong.refused).toMatchObject({ problem: 'wrong-method' })
+    expect(wrong.refused.detail).toContain('send')
+  })
+
+  it('refuses environments and saved requests when the call has no project', async () => {
+    const t = tools().t
+    expect((await run(t, 'get', { url: `${A}/x`, environment: 'Local' }, call({ project: null }))).refused?.problem).toBe('no-project')
+    expect((await run(t, 'get', { collection: 'Orders', request: 'x' }, call({ project: null }))).refused?.problem).toBe('no-project')
+    expect((await run(t, 'saved', {}, call({ project: null }))).refused?.problem).toBe('no-project')
+    // A composed request needs no project
+    expect((await run(t, 'get', { url: `${A}/x` }, call({ project: null }))).refused).toBeUndefined()
+  })
+
+  it('says a saved request holding •••• needs the person to type it again', async () => {
+    const storage = storeWith({ collections: [{ name: 'Orders', requests: [{ name: 'Masked', draft: draft({ url: `${A}/v1`, headers: [{ name: 'Authorization', value: 'Bearer ••••', on: true }] }) }] }], allowed: allowA })
+    const r = await run(tools({ storage }).t, 'get', { collection: 'Orders', request: 'Masked' })
+    expect(r.refused).toMatchObject({ problem: 'masked-value' })
+    expect(r.refused.detail).toContain('type it again')
+  })
+
+  it('names variables an environment does not have, and an unknown environment or request', async () => {
+    const storage = storeWith({ environments: [{ name: 'Local', vars: [] }], allowed: allowA })
+    const t = tools({ storage }).t
+    const missing = await run(t, 'get', { url: '{{base}}/x', environment: 'Local' })
+    expect(missing.refused).toMatchObject({ problem: 'missing-variables' })
+    expect(missing.refused.detail).toContain('base')
+    expect((await run(t, 'get', { url: `${A}/x`, environment: 'Nope' })).refused?.problem).toBe('unknown-environment')
+    expect((await run(t, 'get', { collection: 'Nope', request: 'x' })).refused?.problem).toBe('unknown-request')
+    expect((await run(t, 'get', { url: `${A}/x`, collection: 'Orders', request: 'x' })).refused?.problem).toBe('bad-input')
+    expect((await run(t, 'get', {})).refused?.problem).toBe('bad-input')
+    expect((await run(t, 'get', { url: `${A}/x`, headers: ['no colon'] })).refused?.problem).toBe('bad-input')
+  })
+
+  it('maps broker refusals before sending to problems and throws the rest', async () => {
+    const answer = (msg: string) => fakeNet({ answer: () => new Error(msg) })
+    const cases: Array<[string, string]> = [
+      ['NOT_GRANTED: x', 'not-allowed'],
+      ['PRIVATE_ADDRESS: x', 'not-allowed'],
+      ['ORIGIN_NOT_LISTED: x', 'not-allowed'],
+      ['SECRET_NOT_BOUND: the secret api_token may not be sent to x', 'secret'],
+      ['SECRET_UNKNOWN: x', 'secret'],
+      ['BAD_REQUEST: x', 'bad-request'],
+      ['TOO_MANY_REQUESTS: x', 'busy'],
+      ['TLS: the server’s certificate was refused', 'tls']
+    ]
+    for (const [msg, problem] of cases) expect((await run(tools({ net: answer(msg) }).t, 'get', { url: `${A}/x` })).refused?.problem, msg).toBe(problem)
+    await expect(run(tools({ net: answer('TIMEOUT: no answer within 20 s') }).t, 'get', { url: `${A}/x` })).rejects.toThrow('TIMEOUT: no answer within 20 s')
+    await expect(run(tools({ net: answer('NETWORK: reset') }).t, 'get', { url: `${A}/x` })).rejects.toThrow('NETWORK: reset')
+  })
+
+  it('answers a redirect it stopped at with redirectedTo', async () => {
+    // Review Focus 3
+    const net = fakeNet({ answer: () => ({ status: 302, headers: { location: `${B}/there` }, body: '', bodyEncoding: 'text', ms: 3, redirectedTo: B }) })
+    const r = await run(tools({ net }).t, 'get', { url: `${A}/go` })
+    expect(r.data.response).toMatchObject({ status: 302, redirectedTo: B })
+    expect(r.data.response.body).toBe('')
+  })
+
+  it('refuses a tool it does not have, and every tool without the network permission', async () => {
+    expect((await run(tools().t, 'nope', {})).refused?.problem).toBe('unknown-tool')
+    const t = createAgentTools({ net: undefined, storage: storeWith(), ui: loadUi(), newId: () => 'q' })
+    for (const name of ['origins', 'saved', 'get']) expect((await run(t, name, { url: `${A}/x` })).refused?.problem).toBe('no-network')
+  })
+})
+
+void ROOT

@@ -4,6 +4,8 @@
 // grants and secrets the person gave the plugin; the panel's own requests keep going through the panel broker on the
 // person's click.
 import { originRows, readAllowed, setAllowed } from './agentOrigins.mjs'
+import { createAgentTools } from './agentTools.mjs'
+import { loadUi } from './ui.mjs'
 
 /** @typedef {import('@astera-app/plugin-sdk').PluginNet} Net */
 /** @typedef {import('@astera-app/plugin-sdk').PluginStorage} Storage */
@@ -23,6 +25,8 @@ const NO_NETWORK = 'HTTP API Client was not granted network.request'
 
 /** @param {Deps} deps */
 export function createServer(deps) {
+  const tools = createAgentTools({ net: deps.net, storage: deps.storage, ui: loadUi(), newId: deps.newId })
+
   /**
    * A panel's message.
    * @param {unknown} message
@@ -54,11 +58,12 @@ export function createServer(deps) {
 
   /**
    * An agent's tool call.
-   * @param {string} name @param {Record<string, unknown>} _input @param {unknown} _call @param {AbortSignal} _signal
+   * @param {string} name @param {Record<string, unknown>} input @param {import('@astera-app/plugin-sdk').AgentToolCall} call
+   * @param {AbortSignal} signal the call's: Astera stopped waiting
    * @returns {Promise<import('@astera-app/plugin-sdk').AgentToolResult>}
    */
-  async function callTool(name, _input, _call, _signal) {
-    return { refused: { problem: 'unknown-tool', detail: `HTTP API Client has no tool ${name}` } }
+  async function callTool(name, input, call, signal) {
+    return tools.callTool(name, input, call, signal)
   }
 
   return { handle, callTool, stop() {} }
