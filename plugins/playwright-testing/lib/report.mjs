@@ -3,6 +3,7 @@
 // (`PLAYWRIGHT_JSON_OUTPUT_FILE`). What reaches the panel is test names, places, projects with their http(s) base
 // addresses, and results; never the config's `use`, `metadata`, headers or storage state, never an attachment's path
 // (kept on the Host to read a screenshot or open a trace), and Playwright's text with its colour codes removed.
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 
 /** At most this many tests from one list. */
@@ -22,7 +23,7 @@ export const cut = (s, n) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`)
 
 /**
  * @typedef {object} TestItem
- * @property {string} key `<spec id>|<projectId>`
+ * @property {string} key the test's file and titles (20 hex digits of their SHA-1), then `|<projectId>`
  * @property {string} file relative to the config's rootDir, with `/`
  * @property {number} line
  * @property {number} column
@@ -103,6 +104,17 @@ function walk(suites, visit) {
   for (const file of suites) if (isObject(file) && !one(file, [], [])) return
 }
 
+/**
+ * A test's key, the same in the list and in every run: its file, its titles and its project. Not the spec's id, which is
+ * its first test's, so a run of one project of two gives it another (the real run); Playwright refuses two tests of one
+ * title in a file, so the file and titles name one test.
+ * @param {Record<string, any>} spec
+ * @param {Record<string, any>} test
+ * @param {string[]} titles the describe groups' titles
+ */
+const keyOf = (spec, test, titles) =>
+  `${createHash('sha1').update(JSON.stringify([String(spec.file ?? '').replaceAll('\\', '/'), [...titles, String(spec.title ?? '')]])).digest('hex').slice(0, 20)}|${String(test.projectId ?? '')}`
+
 /** @param {string} text */
 function parse(text) {
   try {
@@ -155,7 +167,7 @@ export function readList(stdout) {
       return false
     }
     tests.push({
-      key: `${String(spec.id)}|${String(test.projectId ?? '')}`,
+      key: keyOf(spec, test, titles),
       file: String(spec.file ?? '').replaceAll('\\', '/'),
       line: Number.isInteger(spec.line) ? spec.line : 0,
       column: Number.isInteger(spec.column) ? spec.column : 0,
@@ -204,8 +216,8 @@ export function readResults(text, folder) {
   const counts = { passed: 0, failed: 0, timedOut: 0, skipped: 0, flaky: 0, interrupted: 0 }
   /** @type {{ path: string, browser: 'chromium' | 'other' } | null} */
   let browsersMissing = null
-  walk(j.suites, (spec, test) => {
-    const key = `${String(spec.id)}|${String(test.projectId ?? '')}`
+  walk(j.suites, (spec, test, titles) => {
+    const key = keyOf(spec, test, titles)
     const raw = Array.isArray(test.results) ? test.results.filter(isObject) : []
     /** @type {Attempt[]} */
     const tries = []

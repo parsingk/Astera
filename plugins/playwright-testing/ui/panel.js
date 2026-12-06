@@ -653,7 +653,10 @@
   }
 
   function scopeLabel(r) {
-    if (r.scope === 'target' && r.target) return r.target.line ? `${r.target.file}:${r.target.line}` : r.target.file
+    if (r.scope === 'target' && r.target) {
+      const at = r.target.line ? `${place(r.target.file)}:${r.target.line}` : place(r.target.file)
+      return r.target.project ? `${at} · ${r.target.project}` : at
+    }
     return t(r.scope === 'failed' ? 'runFailed' : 'runAll')
   }
 

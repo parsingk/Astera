@@ -13,6 +13,7 @@ import { fakeRunner } from './fakeRunner'
 const { createServer } = await import('../lib/server.mjs')
 const { createRunFolders } = await import('../lib/runFolders.mjs')
 const { FLUSH_MS } = await import('../lib/runs.mjs')
+const { readList } = await import('../lib/report.mjs')
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100_000, 7)])
@@ -60,6 +61,12 @@ function listJson(root: string, projects = ['chromium']) {
     errors: [],
     stats: {}
   })
+}
+/** A test's key as the list gives it, by its titles. */
+function keyOf(root: string, title: string): string {
+  const l = readList(listJson(root))
+  if (!l.ok) throw new Error('malformed')
+  return l.tests.find((t: any) => t.titles.join(' › ') === title)!.key
 }
 /** A run's report: one pass, one failure with a screenshot and a trace in the run's output folder, and one whose screenshot is outside it. */
 function reportJson(root: string, out: string) {
@@ -394,7 +401,7 @@ describe('the message server', () => {
     writeFileSync(r.folders.reportFile(run.runId), reportJson(root, r.folders.outputDir(run.runId)))
     r.node.streams.at(-1)!.finish({ code: 1 })
     await r.until(r.ended(run.runId))
-    const t = await r.ask({ type: 'test', runId: run.runId, key: 's2|chromium' })
+    const t = await r.ask({ type: 'test', runId: run.runId, key: keyOf(root, 'fails') })
     expect(t.attempts[0].error).toEqual({ message: 'Error: boom', file: 'tests/a.spec.ts', line: 8 })
   })
 
@@ -444,7 +451,7 @@ describe('the message server', () => {
     const page = await r.ask({ type: 'results', runId, offset: 0 })
     expect(page).toMatchObject({ ok: true, total: 3, offset: 0, next: null, errors: [], record: { runId, state: 'done', counts: { passed: 1, failed: 2 } } })
     expect(page.items.map((x: any) => x.status)).toEqual(['passed', 'failed', 'failed'])
-    const t = await r.ask({ type: 'test', runId, key: 's2|chromium' })
+    const t = await r.ask({ type: 'test', runId, key: keyOf(root, 'fails') })
     expect(t).toEqual({ v: 1, ok: true, attempts: [{ status: 'failed', durationMs: 20, error: { message: 'Error: boom', file: 'tests/a.spec.ts', line: 8 }, attachments: [{ index: 0, name: 'screenshot', kind: 'screenshot', contentType: 'image/png' }, { index: 1, name: 'trace', kind: 'trace', contentType: 'application/zip' }] }] })
     expect(JSON.stringify([page, t])).not.toContain('test-failed-1.png')
     expect(await r.ask({ type: 'test', runId, key: 'nope' })).toMatchObject({ ok: false, problem: 'not-found' })
@@ -492,7 +499,7 @@ describe('the message server', () => {
     const pieces: Buffer[] = []
     let offset: number | null = 0
     while (offset !== null) {
-      const a: Record<string, any> = await r.ask({ type: 'shot', runId, key: 's2|chromium', attempt: 0, index: 0, offset })
+      const a: Record<string, any> = await r.ask({ type: 'shot', runId, key: keyOf(root, 'fails'), attempt: 0, index: 0, offset })
       expect(a).toMatchObject({ ok: true, size: PNG.length, type: 'image/png' })
       expect(Buffer.byteLength(JSON.stringify(a))).toBeLessThan(60_000)
       pieces.push(Buffer.from(a.data, 'base64'))
@@ -500,24 +507,24 @@ describe('the message server', () => {
     }
     expect(pieces.length).toBe(3)
     expect(Buffer.concat(pieces).equals(PNG)).toBe(true)
-    expect(await r.ask({ type: 'shot', runId, key: 's3|chromium', attempt: 0, index: 0, offset: 0 })).toMatchObject({ ok: false, problem: 'outside' })
-    expect(await r.ask({ type: 'shot', runId, key: 's2|chromium', attempt: 0, index: 1, offset: 0 })).toMatchObject({ ok: false, problem: 'not-image' })
-    expect(await r.ask({ type: 'shot', runId, key: 's2|chromium', attempt: 5, index: 0, offset: 0 })).toMatchObject({ ok: false, problem: 'not-found' })
-    expect(await r.ask({ type: 'shot', runId, key: 's2|chromium', attempt: 0, index: 0, offset: -1 })).toMatchObject({ ok: false, problem: 'bad-input' })
+    expect(await r.ask({ type: 'shot', runId, key: keyOf(root, 'group › leaks'), attempt: 0, index: 0, offset: 0 })).toMatchObject({ ok: false, problem: 'outside' })
+    expect(await r.ask({ type: 'shot', runId, key: keyOf(root, 'fails'), attempt: 0, index: 1, offset: 0 })).toMatchObject({ ok: false, problem: 'not-image' })
+    expect(await r.ask({ type: 'shot', runId, key: keyOf(root, 'fails'), attempt: 5, index: 0, offset: 0 })).toMatchObject({ ok: false, problem: 'not-found' })
+    expect(await r.ask({ type: 'shot', runId, key: keyOf(root, 'fails'), attempt: 0, index: 0, offset: -1 })).toMatchObject({ ok: false, problem: 'bad-input' })
   })
 
   it('opens a trace in Playwright’s viewer, at most three at once', async () => {
     const r = rig()
     const { root, cli } = project()
     const runId = await ranAll(r, root)
-    for (let i = 0; i < 3; i++) expect(await r.ask({ type: 'trace', runId, key: 's2|chromium', attempt: 0, index: 1 })).toEqual({ v: 1, ok: true })
+    for (let i = 0; i < 3; i++) expect(await r.ask({ type: 'trace', runId, key: keyOf(root, 'fails'), attempt: 0, index: 1 })).toEqual({ v: 1, ok: true })
     expect(r.traces[0]).toMatchObject({ cli, file: path.join(r.folders.outputDir(runId), 'a-fails', 'trace.zip'), cwd: root })
-    expect(await r.ask({ type: 'trace', runId, key: 's2|chromium', attempt: 0, index: 1 })).toMatchObject({ ok: false, problem: 'too-many' })
+    expect(await r.ask({ type: 'trace', runId, key: keyOf(root, 'fails'), attempt: 0, index: 1 })).toMatchObject({ ok: false, problem: 'too-many' })
     r.traces[0].end()
     await new Promise((res) => setImmediate(res))
-    expect((await r.ask({ type: 'trace', runId, key: 's2|chromium', attempt: 0, index: 1 })).ok).toBe(true)
-    expect(await r.ask({ type: 'trace', runId, key: 's3|chromium', attempt: 0, index: 1 })).toMatchObject({ ok: false, problem: 'outside' })
-    expect(await r.ask({ type: 'trace', runId, key: 's2|chromium', attempt: 0, index: 0 })).toMatchObject({ ok: false, problem: 'not-trace' })
+    expect((await r.ask({ type: 'trace', runId, key: keyOf(root, 'fails'), attempt: 0, index: 1 })).ok).toBe(true)
+    expect(await r.ask({ type: 'trace', runId, key: keyOf(root, 'group › leaks'), attempt: 0, index: 1 })).toMatchObject({ ok: false, problem: 'outside' })
+    expect(await r.ask({ type: 'trace', runId, key: keyOf(root, 'fails'), attempt: 0, index: 0 })).toMatchObject({ ok: false, problem: 'not-trace' })
   })
 
   it('installs Chromium once for an approved plan', async () => {
@@ -599,7 +606,7 @@ describe('the message server', () => {
     const r = rig()
     const { root } = project()
     const runId = await ranAll(r, root)
-    await r.ask({ type: 'trace', runId, key: 's2|chromium', attempt: 0, index: 1 })
+    await r.ask({ type: 'trace', runId, key: keyOf(root, 'fails'), attempt: 0, index: 1 })
     await r.ask({ type: 'run', root, dir: '', scope: 'all' })
     r.server.stop()
     expect(r.node.streams.at(-1)!.stopped).toBe(true)

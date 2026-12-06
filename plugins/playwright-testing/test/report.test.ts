@@ -31,7 +31,7 @@ describe('the list', () => {
     expect(r.tests.map((t: any) => t.titles.join(' › '))).toEqual(['passes', 'flaky', '한글 이름 & <xml>', 'group › fails', 'group › times out', 'group › skipped'])
     expect(r.tests[3]).toMatchObject({ file: 'basic.spec.ts', line: 11, titles: ['group', 'fails'], groupLines: [10], project: 'chromium', expected: 'passed', skipped: false })
     expect(r.tests[0]).toMatchObject({ file: 'basic.spec.ts', line: 5, column: 1, groupLines: [] })
-    for (const t of r.tests) expect(t.key).toMatch(/^[0-9a-f]{20}-[0-9a-f]{20}\|chromium$/)
+    for (const t of r.tests) expect(t.key).toMatch(/^[0-9a-f]{20}\|chromium$/)
     expect(r.tests.map((t: any) => t.skipped)).toEqual([false, false, false, false, false, true])
     expect(r.projects).toEqual([{ name: 'chromium', baseURL: 'http://127.0.0.1:4791' }])
     expect(r.errors).toEqual([])
@@ -126,6 +126,18 @@ describe('a run’s results', () => {
     expect(text).not.toContain('pw-runs')
     expect(text).not.toContain('.png')
     expect(text).not.toContain('.zip')
+  })
+
+  // The real run: a spec's id is its first test's, so a run of one project of two gave its tests other ids than the
+  // list did, and the tree showed the mobile test it had run as not run
+  it('keys a test the same in a run of one project as in a list of two', () => {
+    const list = readList(fixture('list-two-projects.json'))
+    if (!list.ok) throw new Error('malformed')
+    const mobile = list.tests.find((t: any) => t.titles.join(' › ') === 'passes' && t.project === 'mobile')!
+    const run = readResults(fixture('report-one-project.json'), 'C:\\work\\shop')
+    if (!run.ok) throw new Error('malformed')
+    expect(run.results.map((r: any) => r.key)).toEqual([mobile.key])
+    expect(new Set(list.tests.map((t: any) => t.key)).size).toBe(list.tests.length)
   })
 
   it('says which browser is missing', () => {
