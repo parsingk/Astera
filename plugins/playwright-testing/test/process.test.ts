@@ -99,6 +99,21 @@ describe('running node and git', () => {
     expect(timers.map(([ms]) => ms).sort((a, b) => a - b)).toEqual([3000, 6000])
   })
 
+  // The final review: a process the run started that keeps the output pipe (in a group of its own) kept the run "active"
+  // after the run's own process had exited
+  it('ends a call whose process exited even when something it started keeps the output open', async () => {
+    let out = ''
+    const s = runner().stream(['orphan'], { timeoutMs: 60_000, onOutput: (text: string) => void (out += text) })
+    const settled = await Promise.race([s.done.then((r) => r), new Promise((r) => setTimeout(() => r('still waiting'), 8000))])
+    const grand = (JSON.parse(out.split('\n')[0]) as { grand: number }).grand
+    try {
+      process.kill(grand)
+    } catch {
+      // gone
+    }
+    expect(settled).toMatchObject({ code: 0 })
+  }, 20_000)
+
   it('needs a program: node or git, never a default', () => {
     expect(() => createRunner({} as never)).toThrow(/program/)
   })

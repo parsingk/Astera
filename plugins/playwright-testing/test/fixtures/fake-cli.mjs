@@ -7,6 +7,8 @@
 //   cwd                   prints the folder it runs in
 //   env <names...>        prints {name: value or null} for each name, as JSON
 //   lines <n>             prints "line <i>" for i from 0 to n - 1, one a line, then exits
+//   orphan                starts a grandchild that keeps its stdout and lives 20 s in a group of its own, prints
+//                         {"grand":<pid>} and exits at once (a globalSetup's server, say)
 import { spawn } from 'node:child_process'
 
 const [what, ...rest] = process.argv.slice(2)
@@ -20,6 +22,10 @@ if (what === 'echo') {
   let text = ''
   for (let i = 0; i < Number(rest[0]); i++) text += `line ${i}\n`
   process.stdout.write(text)
+} else if (what === 'orphan') {
+  const grand = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: ['ignore', 'inherit', 'inherit'], detached: true })
+  grand.unref()
+  process.stdout.write(`${JSON.stringify({ grand: grand.pid })}\n`)
 } else if (what === 'cwd') {
   process.stdout.write(process.cwd())
 } else if (what === 'sleep') {

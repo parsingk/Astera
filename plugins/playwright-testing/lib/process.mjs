@@ -10,6 +10,8 @@ export const RUN_STDOUT_MAX = 4 * 1024 * 1024
 const STDERR_KEPT = 64 * 1024
 /** The end of a stream's output kept, for a panel that opens after it began. */
 export const TAIL_MAX = 65_536
+/** How long the output pipes may stay open after the call's own process exited. */
+const DRAIN_MS = 2000
 /** On POSIX, how long a tree has after SIGTERM before SIGKILL. */
 const KILL_GRACE_MS = 3000
 
@@ -148,12 +150,22 @@ export function createRunner(o) {
       child.on('error', (/** @type {NodeJS.ErrnoException} */ e) =>
         settle({ code: null, failure: e.code === 'ENOENT' ? 'not-found' : 'spawn', detail: e.message })
       )
-      child.on('close', (code) => {
+      const finish = (/** @type {number | null} */ code) => {
         const restOut = outText.decode()
         const restErr = errText.decode()
         if (restOut !== '') sink.out(restOut)
         if (restErr !== '') sink.err(restErr)
         settle(failure === undefined ? { code } : { code: null, failure })
+      }
+      child.on('close', finish)
+      // A process it started can keep the output pipes open after it exited (a globalSetup's server, in a group of its
+      // own): the call ends a moment after its own process does, whatever still holds the pipes (the final review)
+      child.on('exit', (code) => {
+        setTimeout(() => {
+          child.stdout?.destroy()
+          child.stderr?.destroy()
+          finish(code)
+        }, DRAIN_MS).unref()
       })
     })
     return { done, stop: (why = 'cancelled') => end(why) }
