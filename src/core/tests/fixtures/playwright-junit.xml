@@ -1,0 +1,201 @@
+<testsuites id="" name="" tests="6" failures="1" skipped="1" errors="1" time="16.255760000000002">
+<testsuite name="basic.spec.ts" timestamp="2026-12-05T22:51:45.602Z" hostname="chromium" tests="6" failures="1" skipped="1" time="12.38" errors="1">
+<testcase name="passes" classname="basic.spec.ts" time="0.321">
+</testcase>
+<testcase name="group › fails" classname="basic.spec.ts" time="1.454">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|output\basic-group-fails-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|output\basic-group-fails-chromium\error-context.md]]
+
+[[ATTACHMENT|output\basic-group-fails-chromium\trace.zip]]
+
+[[ATTACHMENT|output\basic-group-fails-chromium-retry1\test-failed-1.png]]
+
+[[ATTACHMENT|output\basic-group-fails-chromium-retry1\error-context.md]]
+
+[[ATTACHMENT|output\basic-group-fails-chromium-retry1\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toHaveText(expected) failed" type="expect.toHaveText">
+<![CDATA[  [chromium] › basic.spec.ts:11:3 › group › fails ──────────────────────────────────────────────────
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  locator('h1')
+    Expected: "Goodbye"
+    Received: "Hello"
+    Timeout:  500ms
+
+    Call log:
+      - Expect "toHaveText" locator('h1') with timeout 500ms
+      - waiting for locator('h1')
+        6 × locator resolved to <h1>Hello</h1>
+          - unexpected value "Hello"
+
+
+      11 |   test('fails', async ({ page }) => {
+      12 |     await page.goto('/')
+    > 13 |     await expect(page.locator('h1')).toHaveText('Goodbye', { timeout: 500 })
+         |                                      ^
+      14 |   })
+      15 |
+      16 |   test('times out', async ({ page }) => {
+        at C:\work\shop\tests\basic.spec.ts:13:38
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\..\runs\r1\output\basic-group-fails-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\..\runs\r1\output\basic-group-fails-chromium\error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\..\runs\r1\output\basic-group-fails-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\..\runs\r1\output\basic-group-fails-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  locator('h1')
+    Expected: "Goodbye"
+    Received: "Hello"
+    Timeout:  500ms
+
+    Call log:
+      - Expect "toHaveText" locator('h1') with timeout 500ms
+      - waiting for locator('h1')
+        6 × locator resolved to <h1>Hello</h1>
+          - unexpected value "Hello"
+
+
+      11 |   test('fails', async ({ page }) => {
+      12 |     await page.goto('/')
+    > 13 |     await expect(page.locator('h1')).toHaveText('Goodbye', { timeout: 500 })
+         |                                      ^
+      14 |   })
+      15 |
+      16 |   test('times out', async ({ page }) => {
+        at C:\work\shop\tests\basic.spec.ts:13:38
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\..\runs\r1\output\basic-group-fails-chromium-retry1\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\..\runs\r1\output\basic-group-fails-chromium-retry1\error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\..\runs\r1\output\basic-group-fails-chromium-retry1\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\..\runs\r1\output\basic-group-fails-chromium-retry1\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="group › times out" classname="basic.spec.ts" time="10.133">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|output\basic-group-times-out-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|output\basic-group-times-out-chromium\error-context.md]]
+
+[[ATTACHMENT|output\basic-group-times-out-chromium\trace.zip]]
+
+[[ATTACHMENT|output\basic-group-times-out-chromium-retry1\test-failed-1.png]]
+
+[[ATTACHMENT|output\basic-group-times-out-chromium-retry1\error-context.md]]
+
+[[ATTACHMENT|output\basic-group-times-out-chromium-retry1\trace.zip]]
+]]>
+</system-out>
+<error message="Test timeout of 5000ms exceeded." type="Error">
+<![CDATA[  [chromium] › basic.spec.ts:16:3 › group › times out ──────────────────────────────────────────────
+
+    Test timeout of 5000ms exceeded.
+
+    Error: page.waitForTimeout: Test timeout of 5000ms exceeded.
+
+      16 |   test('times out', async ({ page }) => {
+      17 |     await page.goto('/')
+    > 18 |     await page.waitForTimeout(10000)
+         |                ^
+      19 |   })
+      20 |
+      21 |   test.skip('skipped', async () => {})
+        at C:\work\shop\tests\basic.spec.ts:18:16
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\..\runs\r1\output\basic-group-times-out-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\..\runs\r1\output\basic-group-times-out-chromium\error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\..\runs\r1\output\basic-group-times-out-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\..\runs\r1\output\basic-group-times-out-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Test timeout of 5000ms exceeded.
+
+    Error: page.waitForTimeout: Test timeout of 5000ms exceeded.
+
+      16 |   test('times out', async ({ page }) => {
+      17 |     await page.goto('/')
+    > 18 |     await page.waitForTimeout(10000)
+         |                ^
+      19 |   })
+      20 |
+      21 |   test.skip('skipped', async () => {})
+        at C:\work\shop\tests\basic.spec.ts:18:16
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\..\runs\r1\output\basic-group-times-out-chromium-retry1\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\..\runs\r1\output\basic-group-times-out-chromium-retry1\error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\..\runs\r1\output\basic-group-times-out-chromium-retry1\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\..\runs\r1\output\basic-group-times-out-chromium-retry1\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</error>
+</testcase>
+<testcase name="group › skipped" classname="basic.spec.ts">
+<properties>
+<property name="skip" value="">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="flaky" classname="basic.spec.ts" time="0.352">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|output\basic-flaky-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|output\basic-flaky-chromium\error-context.md]]
+
+[[ATTACHMENT|output\basic-flaky-chromium\trace.zip]]
+]]>
+</system-out>
+</testcase>
+<testcase name="한글 이름 &amp; &lt;xml&gt;" classname="basic.spec.ts" time="0.12">
+</testcase>
+</testsuite>
+</testsuites>
