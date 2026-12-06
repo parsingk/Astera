@@ -34,7 +34,8 @@ function rig(o: { storage?: Record<string, unknown>; extra?: Array<[RegExp, Fake
   const server = createServer({
     version: '0.1.0',
     hostname: 'pc',
-    platform: process.platform,
+    // The fixtures are Docker's answers on Windows (fakeRunner): their Compose files are Windows paths
+    platform: 'win32',
     post: async (m: Record<string, any>) => void posted.push(m),
     now: () => clock,
     runner: run,
