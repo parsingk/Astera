@@ -30,6 +30,8 @@ const PENDING_MAX = 48_000
 export function createServer(deps) {
   const requests = createAgentRequests({ post: deps.post, now: deps.now, newId: deps.newId, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout })
   const tools = createAgentTools({ net: deps.net, storage: deps.storage, ui: loadUi(), newId: deps.newId, requests, post: deps.post })
+  /** The allow switch being turned, so the next one waits for it. @type {Promise<unknown>} */
+  let allowing = Promise.resolve()
 
   /**
    * A panel's message.
@@ -44,16 +46,23 @@ export function createServer(deps) {
         return reply({ origins: originRows(await readAllowed(deps.storage), await deps.net.origins()) })
       }
       case 'agents.allow': {
-        if (typeof message.origin !== 'string' || typeof message.on !== 'boolean') return no('bad-message', 'agents.allow takes { origin, on }')
-        if (deps.net === undefined) return no('no-network', NO_NETWORK)
-        const grants = await deps.net.origins()
-        try {
-          await setAllowed(deps.storage, grants, message.origin, message.on)
-        } catch (e) {
-          if (e instanceof Error && e.message === 'not-held') return no('not-held', `HTTP API Client does not hold ${message.origin.slice(0, 200)}`)
-          throw e
-        }
-        return reply({ origins: originRows(await readAllowed(deps.storage), grants) })
+        const { origin, on } = message
+        if (typeof origin !== 'string' || typeof on !== 'boolean') return no('bad-message', 'agents.allow takes { origin, on }')
+        const net = deps.net
+        if (net === undefined) return no('no-network', NO_NETWORK)
+        // One switch at a time: two panels turning switches at once would each write over the other's list
+        const turn = allowing.then(async () => {
+          const grants = await net.origins()
+          try {
+            await setAllowed(deps.storage, grants, origin, on)
+          } catch (e) {
+            if (e instanceof Error && e.message === 'not-held') return no('not-held', `HTTP API Client does not hold ${origin.slice(0, 200)}`)
+            throw e
+          }
+          return reply({ origins: originRows(await readAllowed(deps.storage), grants) })
+        })
+        allowing = turn.catch(() => {})
+        return turn
       }
       case 'agent.pending': {
         // A panel's reply holds 64 KiB: the waiting requests that fit, and how many more there are
@@ -61,7 +70,8 @@ export function createServer(deps) {
         const fit = []
         let size = 200
         for (const r of all) {
-          const n = JSON.stringify(r).length + 1
+          // In bytes, as the 64 KiB is counted
+          const n = Buffer.byteLength(JSON.stringify(r)) + 1
           if (size + n > PENDING_MAX) break
           fit.push(r)
           size += n

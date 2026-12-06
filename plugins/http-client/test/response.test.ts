@@ -6,6 +6,15 @@ import { loadUi } from './loadUi'
 const { response } = loadUi(['lib/response.js'])
 const res = (over: Record<string, unknown> = {}) => ({ status: 200, headers: {}, body: '', bodyEncoding: 'text', ms: 5, ...over })
 
+// Final review (declined to judge, ruled a finding): a card shows the request it sends, so a character that reads as
+// nothing or turns the text around is shown as what it is
+describe('showing text whose characters may hide', () => {
+  it('names bidi controls, zero-width and other control characters, and keeps line breaks and tabs', () => {
+    expect(response.visibleText('a\u202Eb\u200Bc\u2066d\u0007e\tf\ng')).toBe('a\u27e8U+202E\u27e9b\u27e8U+200B\u27e9c\u27e8U+2066\u27e9d\u27e8U+0007\u27e9e\tf\ng')
+    expect(response.visibleText('plain {"k":"\uac00"}')).toBe('plain {"k":"\uac00"}')
+  })
+})
+
 describe('showing a response', () => {
   // Review Focus 5
   it('shows JSON pretty, HTML and anything else as text, and binary as its size', () => {

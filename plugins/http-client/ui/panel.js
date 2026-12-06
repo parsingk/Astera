@@ -774,7 +774,8 @@
     agentOrigins = Array.isArray(a.origins) ? a.origins : []
     renderAgentOrigins()
   }
-  function renderAgentOrigins() {
+  /** `focusOrigin`: the row whose switch was just turned keeps the focus. */
+  function renderAgentOrigins(focusOrigin) {
     $('agents-empty').hidden = agentOrigins.length > 0
     $('agents-list').replaceChildren(
       ...agentOrigins.map((o) => {
@@ -783,6 +784,7 @@
         const meta = [t(`agentsAccess.${o.access === 'send' ? 'send' : 'read'}`)]
         const names = secrets.filter((s) => s.origins.includes(o.origin)).map((s) => s.name)
         if (names.length > 0) meta.push(t('agentsSecrets', { names: names.join(', ') }))
+        if (o.origin === focusOrigin) setTimeout(() => box.focus(), 0)
         return el('li', { className: 'agent-origin' }, [
           el('div', { className: 'agent-origin-head' }, [el('span', { className: 'mono origin', text: o.origin }), el('label', { className: 'check' }, [box, el('span', { text: t('agentsAllow') })])]),
           el('span', { className: 'sub', text: meta.join(' · ') }),
@@ -802,7 +804,7 @@
       return
     }
     agentOrigins = Array.isArray(a.origins) ? a.origins : agentOrigins
-    renderAgentOrigins()
+    renderAgentOrigins(origin)
   }
 
   /** The cards shown, by request id. A card the person sent or that ended stays, with how it went, until they close it. */
@@ -815,6 +817,7 @@
     const actions = el('div', { className: 'actions' }, [decline, send])
     const lines = [`${r.method} ${r.url}`, ...Object.entries(r.headers ?? {}).map(([n, v]) => `${n}: ${v}`)]
     if (typeof r.body === 'string') lines.push('', r.body)
+    // A character that reads as nothing or turns text around is shown by its code
     const meta = [el('dt', { text: t('agentBy') }), el('dd', { text: by })]
     if (r.projectName) meta.push(el('dt', { text: t('agentProject') }), el('dd', { text: r.projectName }))
     if (r.saved) meta.push(el('dt', { text: t('agentSaved') }), el('dd', { text: r.saved }))
@@ -822,12 +825,12 @@
     const card = el('section', { className: 'card agent', ariaLabel: t('agentCardTitle') }, [
       el('div', { className: 'card-title' }, [el('span', { className: 'agent-pill', text: t('agentPill') }), el('span', { text: t('agentCardTitle') })]),
       el('dl', { className: 'meta' }, meta),
-      el('pre', { className: 'agent-request', text: lines.join('\n') }),
+      el('pre', { className: 'agent-request', text: response.visibleText(lines.join('\n')) }),
       el('p', { className: 'note faint small', text: t('agentDeadline', { time: whenOf(r.expiresAt) }) }),
       outcome,
       actions
     ])
-    const c = { id: r.id, card, decline, send, outcome, actions, sending: false, done: false }
+    const c = { id: r.id, card, decline, send, outcome, actions, sending: false, done: false, timer: null }
     decline.addEventListener('click', () => void declineAgentRequest(c))
     send.addEventListener('click', () => void sendAgentRequest(c))
     return c
@@ -852,6 +855,9 @@
         fresh.push(c)
       }
     box.hidden = requestCards.size === 0
+    const more = Number(a.more) || 0
+    $('agent-more').hidden = more === 0
+    $('agent-more').textContent = more === 0 ? '' : t('agentMore', { count: more })
     // A new card takes the focus on Decline only in a panel where nothing has it: a held Enter then declines, never sends
     const idle = document.activeElement === null || document.activeElement === document.body
     if (fresh.length > 0 && idle) fresh[0].decline.focus()
@@ -865,7 +871,9 @@
   function endCard(c) {
     c.done = true
     c.sending = false
+    if (c.timer !== null) clearTimeout(c.timer)
     c.card.classList.add('done')
+    const hadFocus = c.card.contains(document.activeElement)
     const close = el('button', { type: 'button', text: t('agentDismiss') })
     close.addEventListener('click', () => {
       c.card.remove()
@@ -873,13 +881,15 @@
       $('agent-requests').hidden = requestCards.size === 0
     })
     c.actions.replaceChildren(close)
+    // The focus was on Send or Decline, which are gone: it moves to Close
+    if (hadFocus) close.focus()
     setTimeout(() => void loadActivity(), 1000)
   }
   async function declineAgentRequest(c) {
     c.decline.disabled = true
     c.send.disabled = true
     const a = await hostCall({ type: 'agent.decline', id: c.id })
-    showOutcome(c, a.ok && a.declined === true ? t('outcome.refused') : t('agentGone'), 'warn')
+    showOutcome(c, a.ok && a.declined === true ? t('agentDeclined') : t('agentGone'), 'warn')
     endCard(c)
   }
   async function sendAgentRequest(c) {
@@ -891,7 +901,14 @@
     if (!a.ok) {
       showOutcome(c, a.problem === 'gone' ? t('agentGone') : String(a.detail ?? ''), 'warn')
       endCard(c)
+      return
     }
+    // A send ends within the broker's 120 seconds; a card that hears nothing by then says so and can be closed
+    c.timer = setTimeout(() => {
+      if (c.done) return
+      showOutcome(c, t('agentNoWord'), 'warn')
+      endCard(c)
+    }, 130_000)
   }
   /** How a request this panel sent ended, from the Host code. */
   function agentOutcome(m) {

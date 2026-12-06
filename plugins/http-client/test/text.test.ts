@@ -20,6 +20,13 @@ describe('the panel’s text', () => {
     expect(en('agentSent', { status: 201, ms: 9 })).toBe('Sent: 201, 9 ms')
   })
 
+  // Final review (branch 2): the words a card's end and count need, and two that read wrong
+  it('says a declined card, a card that heard nothing and the requests past the list, and reads well in Korean and Spanish', () => {
+    for (const key of ['agentDeclined', 'agentNoWord', 'agentMore']) expect(Object.keys(text.STRINGS.en), key).toContain(key)
+    expect(text.STRINGS.ko.agentBy).toBe('요청한 곳')
+    expect(text.STRINGS.es.agentDeadline).not.toContain('antes de las')
+  })
+
   it('has every key in all four languages and nothing else', () => {
     expect([...text.LANGS]).toEqual(['en', 'ko', 'ja', 'es'])
     const keys = Object.keys(text.STRINGS.en).sort()

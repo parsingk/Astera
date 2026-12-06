@@ -190,26 +190,9 @@
       }
     ],
     "contributes": {
-      "panels": [
-        {
-          "id": "client",
-          "title": "HTTP"
-        }
-      ],
-      "commands": [
-        {
-          "id": "open",
-          "title": "Open HTTP client",
-          "panel": "client"
-        }
-      ],
-      "sidebar": [
-        {
-          "id": "side",
-          "title": "HTTP",
-          "panel": "client"
-        }
-      ]
+      "panels": [{ "id": "client", "title": "HTTP" }],
+      "commands": [{ "id": "open", "title": "Open HTTP client", "panel": "client" }],
+      "sidebar": [{ "id": "side", "title": "HTTP", "panel": "client" }]
     }
   }
 }

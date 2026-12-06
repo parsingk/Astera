@@ -104,14 +104,17 @@ anything from outside itself.
 - **Four tools**, through Astera's `list_plugin_tools` and `call_plugin_tool`, or `astera plugins tools` and
   `astera plugins call` in the session's shell: `origins` (the allowed addresses, their access and the names of the
   secrets bound to each), `saved` (this project's saved requests that land on an allowed address, and its environments'
-  and variables' names, never their values), `get` (a GET or HEAD, composed by the agent or a saved one, answered within
-  25 seconds) and `send` (a POST, PUT, PATCH, DELETE or OPTIONS, which waits for you).
+  and variables' names, not their values), `get` (a GET or HEAD, composed by the agent or a saved one, answered within
+  25 seconds) and `send` (a POST, PUT, PATCH, DELETE or OPTIONS, which waits for you). The values of the variables a
+  request uses come back in the request as sent (masked by name only), and a refusal can name an address built from one.
 - **Anything but GET and HEAD waits for you.** It shows on a card at the top of the panel with the exact request as it
-  will go, secrets as references: **Send** sends it, **Decline** refuses it, and after 10 minutes it is refused. While one
-  waits, Astera shows a notice and a dot on the plugin's rail button. A request whose address was switched off, or whose
-  grant changed, while it waited is not sent.
-- **Secrets stay Astera's.** Astera fills `{{secret:name}}` into an agent's request for an address the secret is bound to.
-  In a request the agent composes, a secret may stand only in a header value; a saved request you wrote keeps its
+  will go (its URL as the broker reads it, secrets as references, a character that reads as nothing shown by its code):
+  **Send** sends it, **Decline** refuses it, and after 10 minutes it is refused. While one waits, Astera shows a notice
+  and a dot on the plugin's rail button. A request whose address was switched off, or whose grant changed, while it
+  waited is not sent; one the broker would refuse (an address the plugin may only read, a secret not bound to it, a
+  header Astera sets itself) is refused before it reaches a card.
+- **Secrets stay Astera's.** Astera fills `{{secret:name}}` into an agent's request for an address the secret is bound
+  to. In a request the agent composes, a secret may stand only in a header value; a saved request you wrote keeps its
   references where you put them. The agent never gets a value: an answer that echoes one shows `[redacted]`, whether as
   it is, URL-encoded, JSON-escaped (with `\/` or `\u` escapes) or base64. An endpoint that hands a value back changed
   another way (split, hashed, cut down) can still reveal it, so allow an address only when you trust what it echoes.
@@ -150,8 +153,8 @@ answer is not masked, apart from secrets Astera redacts.
 History, collections and environments, in the panel's own storage in this Astera profile, apart per project (by the
 project the panel was opened in; a panel opened with no project keeps its own set). Secrets are kept by Astera, not in
 the panel's storage. The addresses allowed for agents are kept in the plugin's storage too, for the whole plugin rather
-than per project, as the grants and secrets they go with. Removing the plugin keeps its data, as Astera keeps every plugin's data for an install from the
-same place; removing it with its data (Settings › Plugins, or
+than per project, as the grants and secrets they go with. Removing the plugin keeps its data, as Astera keeps every
+plugin's data for an install from the same place; removing it with its data (Settings › Plugins, or
 `astera plugins remove --id @astera-app/http-client --delete-data`) deletes it, its secrets included.
 
 ## What was verified, and against what

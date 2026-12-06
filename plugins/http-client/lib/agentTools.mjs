@@ -30,6 +30,14 @@ const GET_TIMEOUT_MAX = 25
 const GET_TIMEOUT_DEFAULT = 20
 const SEND_TIMEOUT_DEFAULT = 30
 const SECRET_REF = /\{\{secret:[A-Za-z0-9_.-]{1,73}\}\}/
+const SECRET_NAMES = /\{\{secret:([A-Za-z0-9_.-]{1,73})\}\}/g
+/** The broker's header rules (core/plugins/broker.ts headerRefusal, panelNet.ts SECRET_UNSAFE_HEADERS), so a card only
+ *  ever offers a request that can go out (the final review). */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+const HOST_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'keep-alive'])
+const SECRET_UNSAFE_HEADERS = new Set(['range', 'if-range', 'accept-charset'])
+/** The most a card's request may take as JSON, in bytes: it goes to the panels in a message of at most 64 KiB. */
+export const CARD_MAX = 40_000
 const NO_NETWORK = 'HTTP API Client was not granted network.request'
 
 /** The broker's refusals that come before anything is sent, as the agent hears them. */
@@ -59,6 +67,26 @@ export const notAllowed = (origin) =>
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`
 /** @param {string} a @param {string} b */
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** Why the broker would refuse the request's headers, or null. @param {Req} req */
+function headersRefusal(req) {
+  const carriesSecret = [req.url, ...Object.values(req.headers), req.body ?? ''].some((t) => SECRET_REF.test(t))
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (!HEADER_NAME.test(name)) return `${JSON.stringify(name).slice(0, 80)} is not a header name`
+    const lower = name.toLowerCase()
+    if (HOST_HEADERS.has(lower) || lower.startsWith('proxy-')) return `${name} is set by Astera, not by a request`
+    if (/[\r\n\0]/.test(value)) return `the ${name} header holds a line break or NUL`
+    if (carriesSecret && SECRET_UNSAFE_HEADERS.has(lower)) return `a request carrying a secret sets no ${name} header`
+  }
+  return null
+}
+
+/** The names of the secrets a request refers to, each once, lower-cased. @param {Req} req */
+const secretNames = (req) => {
+  const names = new Set()
+  for (const text of [req.url, ...Object.values(req.headers), req.body ?? '']) for (const m of text.matchAll(SECRET_NAMES)) names.add(m[1].toLowerCase())
+  return [...names]
+}
 
 /** What lib/request.js says it cannot compose, as the agent reads it. */
 const COMPOSE_REASONS = /** @type {Record<string, string>} */ ({
@@ -109,7 +137,14 @@ export function createAgentTools(deps) {
   /** @param {any} draft @param {Record<string, string>} vars @param {string} id */
   function compose(draft, vars, id) {
     const c = ui.request.compose(draft, vars, id)
-    if (c.ok) return { ok: /** @type {const} */ (true), req: /** @type {Req} */ (JSON.parse(JSON.stringify(c.req))), origin: /** @type {string} */ (c.origin) }
+    if (c.ok) {
+      const req = /** @type {Req} */ (JSON.parse(JSON.stringify(c.req)))
+      // The URL as the broker will read it (tabs and line breaks dropped, dot segments resolved): what a card shows and
+      // what is sent are one string (the final review)
+      const url = new URL(req.url)
+      req.url = url.href
+      return { ok: /** @type {const} */ (true), req, origin: url.origin }
+    }
     if (c.reason === 'missing') return { ok: /** @type {const} */ (false), refusal: refused('missing-variables', `no value for ${c.names.map((/** @type {string} */ n) => `{{${n}}}`).join(', ')}: name an environment that has them`) }
     if (c.reason === 'masked')
       return { ok: /** @type {const} */ (false), refusal: refused('masked-value', 'the saved request holds a value kept as ••••, which was not kept: the person must type it again in HTTP API Client') }
@@ -126,6 +161,8 @@ export function createAgentTools(deps) {
     const sending = methods === SEND_METHODS
     const named = input.collection !== undefined || input.request !== undefined
     if (named && input.url !== undefined) return { ok: false, refusal: refused('bad-input', 'name a saved request (collection and request) or give url, not both') }
+    if (named && (input.method !== undefined || input.query !== undefined || input.headers !== undefined))
+      return { ok: false, refusal: refused('bad-input', 'a saved request brings its own method, query and headers') }
     if (!named && typeof input.url !== 'string') return { ok: false, refusal: refused('bad-input', 'give url, or a saved request by collection and request') }
     if ((named || input.environment !== undefined) && call.project === null)
       return { ok: false, refusal: refused('no-project', 'saved requests and environments are a project’s: call from a session in the project, or name it with --project') }
@@ -180,6 +217,8 @@ export function createAgentTools(deps) {
     }
     const c = compose(draft, vars, deps.newId())
     if (!c.ok) return c
+    const why = headersRefusal(c.req)
+    if (why !== null) return { ok: false, refusal: refused('bad-request', why) }
     // Decision 5: in a request the agent composed, a secret stands only in a header value (variables filled in first)
     if (saved === null) {
       const q = c.req.url.indexOf('?')
@@ -284,8 +323,19 @@ export function createAgentTools(deps) {
     if (!c.ok) return c.refusal
     if ((c.req.body ?? '').length > SEND_BODY_MAX)
       return refused('bad-request', `the body is past ${SEND_BODY_MAX.toLocaleString('en')} characters: send it from HTTP API Client yourself`)
-    const { allowed: open } = await allowed(net)
+    if (Buffer.byteLength(JSON.stringify({ method: c.req.method, url: c.req.url, headers: c.req.headers, body: c.req.body ?? null })) > CARD_MAX)
+      return refused('bad-request', `the request is past ${CARD_MAX.toLocaleString('en')} bytes as its card would show it: send it from HTTP API Client yourself`)
+    const { grants, allowed: open } = await allowed(net)
     if (!open.includes(c.origin)) return refused('not-allowed', notAllowed(c.origin))
+    // What the broker would refuse at Send is refused now, so a card only ever offers a request that can go out
+    if (grants.find((g) => g.origin === c.origin)?.access !== 'send')
+      return refused('read-only', `HTTP API Client may only read ${c.origin}: the person sends one such request from the panel first, which asks them for send access`)
+    const held = await net.secrets()
+    for (const name of secretNames(c.req)) {
+      const s = held.find((x) => x.name.toLowerCase() === name)
+      if (s === undefined) return refused('secret', `HTTP API Client has no secret ${name}: the origins tool names the ones bound to each address`)
+      if (!s.origins.includes(c.origin)) return refused('secret', `the secret ${name} may not be sent to ${c.origin}`)
+    }
     const at = call.approveBy === null ? Number.NaN : Date.parse(call.approveBy)
     const outcome = await deps.requests.add({
       method: c.req.method,

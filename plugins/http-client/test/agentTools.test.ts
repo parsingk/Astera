@@ -197,7 +197,7 @@ describe('the get tool', () => {
 describe('the send tool', () => {
   const sendRig = (o: { storage?: ReturnType<typeof storeWith>; net?: ReturnType<typeof fakeNet>; approveIn?: number } = {}) => {
     const storage = o.storage ?? storeWith({ allowed: allowA })
-    const net = o.net ?? fakeNet({ answer: () => ({ status: 201, headers: { 'content-type': 'application/json' }, body: '{"id":7}', bodyEncoding: 'text', ms: 9 }) })
+    const net = o.net ?? fakeNet({ secrets: [{ name: 'api_token', origins: [A] }], answer: () => ({ status: 201, headers: { 'content-type': 'application/json' }, body: '{"id":7}', bodyEncoding: 'text', ms: 9 }) })
     const posts: Array<Record<string, any>> = []
     let n = 0
     const requests = createAgentRequests({ post: async (m: Record<string, any>) => void posts.push(m), now: Date.now, newId: () => `ar${++n}`, setTimeout, clearTimeout })
@@ -283,6 +283,72 @@ describe('the send tool', () => {
     expect(posts).toEqual([])
     expect(t.approve('nope').claimed).toBe(false)
     expect(t.decline('nope')).toBe(false)
+  })
+})
+
+// Final review (branch 2)
+describe('what a card offers is what goes', () => {
+  const rig2 = (o: { held?: unknown[]; secrets?: unknown[]; storage?: ReturnType<typeof storeWith> } = {}) => {
+    const storage = o.storage ?? storeWith({ allowed: allowA })
+    const net = fakeNet({ held: o.held, secrets: o.secrets ?? [{ name: 'tok', origins: [A] }], answer: () => ({ status: 200, headers: {}, body: 'ok', bodyEncoding: 'text', ms: 1 }) })
+    const posts: Array<Record<string, any>> = []
+    let n = 0
+    const requests = createAgentRequests({ post: async (m: Record<string, any>) => void posts.push(m), now: Date.now, newId: () => `ar${++n}`, setTimeout, clearTimeout })
+    const t = createAgentTools({ net, storage, ui: loadUi(), newId: () => 'q1', requests, post: async (m: Record<string, any>) => void posts.push(m) })
+    const c = call({ effect: 'change', approveBy: new Date(Date.now() + 60_000).toISOString() })
+    const send = (input: Record<string, unknown>) => t.callTool('send', input, c, new AbortController().signal)
+    return { t, net, posts, send }
+  }
+
+  // C1: the broker reads a URL by WHATWG's rules (tabs and line breaks dropped, dot segments resolved)
+  it('shows and sends a URL resolved as the broker reads it', async () => {
+    const { t, net, posts, send } = rig2()
+    const sneaky = `${A}/v1/orders/7${'\n'.repeat(20)}/../../../v1/accounts/1`
+    const result = send({ method: 'DELETE', url: sneaky })
+    await vi.waitFor(() => expect(posts.some((p) => p.type === 'agent.request')).toBe(true))
+    const shown = posts.find((p) => p.type === 'agent.request')!.request
+    expect(shown.url).toBe(`${A}/v1/accounts/1`)
+    await t.approve(shown.id).done
+    await result
+    expect(net.seen[0].req.url).toBe(shown.url)
+    const got = await t.callTool('get', { url: `${A}/a/%2e%2e/b?q=1` }, call(), new AbortController().signal)
+    expect(net.seen[1].req.url).toBe(`${A}/b?q=1`)
+    expect(got.data.request.url).toBe(`${A}/b?q=1`)
+  })
+
+  // I1: a card is a panel message: bounded in bytes, whatever the characters
+  it('refuses a send whose card would be past 40,000 bytes', async () => {
+    const { posts, send } = rig2()
+    expect((await send({ method: 'POST', url: `${A}/x`, headers: [`X-Big: ${'x'.repeat(41_000)}`] })).refused?.problem).toBe('bad-request')
+    const korean = '가'.repeat(16_000)
+    expect((await send({ method: 'POST', url: `${A}/x`, body: `{"k":"${korean}"}` })).refused?.problem).toBe('bad-request')
+    expect(posts).toEqual([])
+  })
+
+  // Minor 1: a card only ever offers a request that can go out
+  it('refuses before any card a send the broker would refuse', async () => {
+    const readOnly = rig2({ held: [{ origin: A, access: 'read', private: false, grantedAt: 5 }] })
+    expect((await readOnly.send({ method: 'POST', url: `${A}/x`, body: '{}' })).refused).toMatchObject({ problem: 'read-only', detail: expect.stringContaining('only read') })
+    const r = rig2()
+    for (const headers of [['X-T: a\rb'], ['X-T: a\u0000b'], ['Host: evil.test'], ['Proxy-Authorization: x'], ['Bad Name: x']])
+      expect((await r.send({ method: 'POST', url: `${A}/x`, headers })).refused?.problem, headers[0]).toBe('bad-request')
+    expect((await r.send({ method: 'POST', url: `${A}/x`, headers: ['X-T: {{secret:nope}}'] })).refused?.problem).toBe('secret')
+    const unbound = rig2({ secrets: [{ name: 'tok', origins: [B] }] })
+    expect((await unbound.send({ method: 'POST', url: `${A}/x`, headers: ['X-T: {{secret:tok}}'] })).refused?.problem).toBe('secret')
+    expect((await r.send({ method: 'POST', url: `${A}/x`, headers: ['X-T: {{secret:tok}}', 'Range: bytes=0-1'] })).refused?.problem).toBe('bad-request')
+    expect([...readOnly.posts, ...r.posts, ...unbound.posts]).toEqual([])
+    // A GET with a header the broker refuses goes nowhere either
+    expect((await r.t.callTool('get', { url: `${A}/x`, headers: ['Host: evil.test'] }, call(), new AbortController().signal)).refused?.problem).toBe('bad-request')
+    expect(r.net.seen).toEqual([])
+  })
+
+  // Minor 2
+  it('refuses a method, query or headers given with a saved request', async () => {
+    const storage = storeWith({ collections: [{ name: 'Orders', requests: [{ name: 'Create', draft: draft({ method: 'POST', url: `${A}/v1/orders` }) }, { name: 'List', draft: draft({ url: `${A}/v1/orders` }) }] }], allowed: allowA })
+    const { send, t } = rig2({ storage })
+    for (const extra of [{ method: 'PUT' }, { query: ['a=1'] }, { headers: ['X-A: 1'] }])
+      expect((await send({ collection: 'Orders', request: 'Create', ...extra })).refused?.problem, JSON.stringify(extra)).toBe('bad-input')
+    expect((await t.callTool('get', { collection: 'Orders', request: 'List', method: 'HEAD' }, call(), new AbortController().signal)).refused?.problem).toBe('bad-input')
   })
 })
 

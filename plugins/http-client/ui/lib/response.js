@@ -150,5 +150,11 @@
     return out
   }
 
-  ;(globalThis.httpClient ??= {}).response = { viewOf, formatBytes, formatMs, copyTextOf, jsonTokens, COLOUR_MAX }
+  /** Characters that read as nothing or turn text around (bidi controls, zero-width marks, control characters but a tab
+   *  and a line break): an agent's request on a card shows each by its code, so what the person reads is what goes. */
+  const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g
+  const visibleText = (text) =>
+    String(text).replace(HIDDEN, (c) => `\u27e8U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}\u27e9`)
+
+  ;(globalThis.httpClient ??= {}).response = { viewOf, formatBytes, formatMs, copyTextOf, jsonTokens, visibleText, COLOUR_MAX }
 })()

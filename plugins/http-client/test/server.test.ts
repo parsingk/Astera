@@ -6,6 +6,7 @@ const { createServer } = await import('../lib/server.mjs')
 const { AGENTS_KEY } = await import('../lib/agentOrigins.mjs')
 
 const A = 'https://api.example.com'
+let ids = 0
 function rig(over: Record<string, unknown> = {}) {
   const kept: Record<string, unknown> = {}
   const posts: unknown[] = []
@@ -19,8 +20,8 @@ function rig(over: Record<string, unknown> = {}) {
       keys: async () => Object.keys(kept)
     },
     post: async (m: unknown) => void posts.push(m),
-    now: () => 1_000,
-    newId: () => 'id1',
+    now: Date.now,
+    newId: () => `id${++ids}`,
     setTimeout,
     clearTimeout,
     log: { info: () => {}, warn: () => {}, error: () => {} },
@@ -61,6 +62,34 @@ describe('the HTTP client’s Host code answering its panel', () => {
     expect(await server.handle({ v: 1, type: 'agent.send', id: 'nope' }, from)).toMatchObject({ v: 1, ok: false, problem: 'gone' })
     expect(await server.handle({ v: 1, type: 'agent.decline', id: 'nope' }, from)).toEqual({ v: 1, ok: true, declined: false })
     expect(await server.handle({ v: 1, type: 'agent.pending' }, from)).toEqual({ v: 1, ok: true, requests: [], more: 0 })
+  })
+
+  // Final review I1 and minor 9: the waiting requests a panel is answered fit its 64 KiB in bytes, and how many more wait
+  it('answers the waiting requests that fit 48,000 bytes and how many more', async () => {
+    const { server, kept } = rig()
+    kept['agents:origins'] = [{ origin: A, private: false, grantedAt: 5 }]
+    const c = { id: 'c', effect: 'change', approveBy: new Date(Date.now() + 60_000).toISOString(), project: null, agent: null }
+    const body = `{"k":"${'\uac00'.repeat(6_000)}"}`
+    const results: unknown[] = []
+    for (let i = 0; i < 3; i++) void server.callTool('send', { method: 'POST', url: `${A}/x${i}`, body }, c, new AbortController().signal).then((r: unknown) => results.push(r))
+    await new Promise((r) => setTimeout(r, 50))
+    const a = await server.handle({ v: 1, type: 'agent.pending' }, { panel: 'client' })
+    expect(a.requests, JSON.stringify(results).slice(0, 300)).toHaveLength(2)
+    expect(a.more).toBe(1)
+    expect(Buffer.byteLength(JSON.stringify(a))).toBeLessThan(64 * 1024)
+    server.stop()
+  })
+
+  // Final review minor 5: two panels turning switches at once lose neither
+  it('turns switches one after another', async () => {
+    const { server, kept, origins } = rig()
+    origins.push({ origin: 'https://b.example.com', access: 'send', private: false, grantedAt: 6 })
+    const from = { panel: 'client' }
+    await Promise.all([
+      server.handle({ v: 1, type: 'agents.allow', origin: A, on: true }, from),
+      server.handle({ v: 1, type: 'agents.allow', origin: 'https://b.example.com', on: true }, from)
+    ])
+    expect((kept[AGENTS_KEY] as Array<{ origin: string }>).map((e) => e.origin).sort()).toEqual([A, 'https://b.example.com'])
   })
 
   it('without the network permission, lists no origin', async () => {

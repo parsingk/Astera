@@ -5,7 +5,8 @@
 Agent tools (Astera 1.5.7): an agent working in the project can send GET and HEAD through HTTP API Client to an address
 you allow for agents (the panel's new AI agents section, a switch per address, kept with the address's grant and ended
 when that changes), with the secrets bound to it filled in by Astera and never shown to the agent; `origins` lists those
-addresses, `saved` this project's saved requests that land on one (with environment and variable names, never values),
+addresses, `saved` this project's saved requests that land on one (with environment and variable names; a value shows
+only in a request as sent),
 and `get` sends. `send` asks for a POST, PUT, PATCH, DELETE or OPTIONS on a card at the top of the panel showing the
 exact request, sent only once you press Send. In a request an agent composes a secret goes only in a header value.
 Answers are masked as history is and cut at 40,000 characters; redirects stay within the allowed addresses. The Agent

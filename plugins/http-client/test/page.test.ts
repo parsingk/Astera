@@ -176,6 +176,18 @@ describe('HTTP Client’s page in the app’s theme', () => {
     expect(read('panel.css')).toMatch(/pre\.agent-request \{[^}]*font: [^;]*var\(--astera-font-mono/)
   })
 
+  // Final review (branch 2): a card that hears nothing ends, focus stays where the person was, a decline says so, the
+  // request on a card shows hidden characters, and the waiting requests past one answer are counted
+  it('ends a card that hears nothing, keeps focus, says Declined, shows hidden characters and counts the rest', () => {
+    const js = read('panel.js')
+    expect(js).toContain("t('agentNoWord')")
+    expect(js).toContain("t('agentDeclined')")
+    expect(js).toContain('response.visibleText(')
+    expect(js).toContain("t('agentMore'")
+    expect(js).toMatch(/renderAgentOrigins\([^)]+\)/)
+    expect(js).toMatch(/close\.focus\(\)/)
+  })
+
   it('reads agent activity through window.astera.agentCalls', () => {
     expect(read('panel.js')).toContain('bridge.agentCalls()')
   })
