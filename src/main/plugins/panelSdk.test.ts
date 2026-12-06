@@ -34,7 +34,8 @@ const NOT_CODES: Record<string, string> = {
   ERR_BUFFER_TOO_LARGE: 'a Node error code',
   HOST_NOT_RUNNING: 'said to the panel as HOST',
   HOST_LOST: 'said to the panel as HOST',
-  PANEL_GONE: 'the page it would reach is gone'
+  PANEL_GONE: 'the page it would reach is gone',
+  ORIGIN_NOT_LISTED: 'Host code only: a panel names no origins to keep its request to'
 }
 
 describe('the plugin SDK’s panel entry, against the app’s bridge', () => {

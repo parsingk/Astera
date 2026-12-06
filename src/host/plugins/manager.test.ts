@@ -2353,6 +2353,8 @@ describe('rolling back', () => {
     rt.calls.length = 0
     m.runtimeChanged(ID, 'failed', 'activate threw: boom')
     await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    // The record names the old copy before the failed one's files are discarded and the old one starts: wait for the start
+    await vi.waitFor(() => expect(rt.calls).toContain(`start ${ID}`))
     const rec = await recordOf()
     expect(rec).toMatchObject({ version: '1.0.0', source: { kind: 'folder', path: v1 }, granted: ['jobs.read'], installedAt: 1_000 })
     expect(rec?.rolledBack).toEqual({ from: '1.1.0', to: '1.0.0', reason: expect.stringContaining('activate threw: boom'), at: 1_000 })

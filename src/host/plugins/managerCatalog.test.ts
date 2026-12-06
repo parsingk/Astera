@@ -1060,8 +1060,10 @@ describe('auto-update', () => {
     expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'check-off' })
     expect((await recordOf())?.version).toBe('0.1.0')
     expect((await m.setEnabled(ID, false)).status).toBe(200)
-    expect((await m.catalogConfigure({ autoCheck: true })).status).toBe(200)
+    // Index 3 before the check goes back on: turning it on checks at once, and a tick during that check reads what it
+    // read, so index 3 published after it started could go unread
     await publishAs(3, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))])
+    expect((await m.catalogConfigure({ autoCheck: true })).status).toBe(200)
     tick()
     await checked(m, 3)
     expect((await recordOf())?.version).toBe('0.1.0')
