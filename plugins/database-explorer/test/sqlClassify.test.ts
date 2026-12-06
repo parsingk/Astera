@@ -1,0 +1,154 @@
+// Which statements an import runs (schema export and import design, "Schema statements only" and call 1): schema
+// statements run, statements tied to the source server are skipped and said, anything else is refused. A MySQL DEFINER
+// is taken out of the statement, so it runs for whoever imports it.
+import { describe, it, expect } from 'vitest'
+
+const { classify, classifyMeta, quoteName } = await import('../lib/sqlClassify.mjs')
+
+describe('classifying MySQL statements', () => {
+  it('runs schema statements and counts them by kind', () => {
+    expect(classify('mysql', 'CREATE TABLE `a` (id INT)')).toMatchObject({ action: 'run', kind: 'CREATE TABLE', object: { schema: null, name: 'a' } })
+    expect(classify('mysql', 'RENAME TABLE a TO b')).toMatchObject({ action: 'run', kind: 'RENAME TABLE' })
+    expect(classify('mysql', '/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */')).toMatchObject({ action: 'run', kind: 'SET' })
+    expect(classify('mysql', 'CREATE UNIQUE INDEX i ON a (b)')).toMatchObject({ action: 'run', kind: 'CREATE INDEX' })
+    expect(classify('mysql', 'CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW shop.v AS SELECT 1')).toMatchObject({ action: 'run', kind: 'CREATE VIEW', object: { schema: 'shop', name: 'v' } })
+    expect(classify('mysql', 'DROP TEMPORARY TABLE IF EXISTS t')).toMatchObject({ action: 'run', kind: 'DROP TABLE' })
+  })
+
+  it('refuses data, databases, users, locks, calls and anything it does not know', () => {
+    for (const [sql, why] of [
+      ['INSERT INTO a VALUES (1)', 'data'],
+      ['LOAD DATA INFILE "x" INTO TABLE a', 'data'],
+      ['CREATE DATABASE x', 'database'],
+      ['USE shop', 'use'],
+      ['CREATE USER u', 'users'],
+      ['SET PASSWORD = "x"', 'users'],
+      ['SET DEFAULT ROLE r TO u', 'users'],
+      ['LOCK TABLES a WRITE', 'lock'],
+      ['CALL p()', 'call'],
+      ['START TRANSACTION', 'transaction'],
+      ['FLUSH TABLES', 'unknown'],
+      ['SET GLOBAL max_connections = 9', 'global-set'],
+      ['SET @@PERSIST.max_connections = 9', 'global-set']
+    ])
+      expect(classify('mysql', sql), sql).toMatchObject({ action: 'refuse', why })
+  })
+
+  it('skips grants and the GTID and binary log settings mysqldump writes', () => {
+    expect(classify('mysql', 'GRANT SELECT ON shop.* TO u')).toMatchObject({ action: 'skip', why: 'grant' })
+    expect(classify('mysql', "SET @@GLOBAL.GTID_PURGED=/*!80000 '+'*/ '3E11FA47-71CA-11E1-9E33-C80AA9429562:1-5'")).toMatchObject({ action: 'skip', why: 'gtid' })
+    expect(classify('mysql', 'SET @@SESSION.SQL_LOG_BIN= 0')).toMatchObject({ action: 'skip', why: 'binlog' })
+    expect(classify('mysql', 'SET @MYSQLDUMP_TEMP_LOG_BIN = @@SESSION.SQL_LOG_BIN')).toMatchObject({ action: 'run' })
+    expect(classify('mysql', "SET NAMES utf8mb4, @a = 1, time_zone = '+00:00'")).toMatchObject({ action: 'run', kind: 'SET' })
+  })
+
+  it('removes a DEFINER from mysqldump’s routines, triggers and views, and only there', () => {
+    const proc = "/*!50003 CREATE*/ /*!50020 DEFINER=`root`@`localhost`*/ /*!50003 PROCEDURE `p`()\nBEGIN SELECT 'DEFINER=x'; END */"
+    expect(classify('mysql', proc)).toMatchObject({
+      action: 'run',
+      kind: 'CREATE PROCEDURE',
+      definerRemoved: true,
+      text: "/*!50003 CREATE*/ /*!50003 PROCEDURE `p`()\nBEGIN SELECT 'DEFINER=x'; END */"
+    })
+    const view = '/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50013 DEFINER=`app`@`%` SQL SECURITY DEFINER */\n/*!50001 VIEW `v` AS select 1 AS `1` */'
+    expect(classify('mysql', view)).toMatchObject({
+      kind: 'CREATE VIEW',
+      definerRemoved: true,
+      text: '/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50013 SQL SECURITY DEFINER */\n/*!50001 VIEW `v` AS select 1 AS `1` */'
+    })
+    expect(classify('mysql', 'CREATE DEFINER=CURRENT_USER TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.x = 1')).toMatchObject({
+      kind: 'CREATE TRIGGER',
+      text: 'CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.x = 1'
+    })
+    expect(classify('mysql', "CREATE DEFINER='app'@'%' FUNCTION f() RETURNS INT DETERMINISTIC RETURN 1")).toMatchObject({ kind: 'CREATE FUNCTION', text: 'CREATE FUNCTION f() RETURNS INT DETERMINISTIC RETURN 1' })
+    expect(classify('mysql', 'CREATE TABLE definer (DEFINER INT)')).toMatchObject({ definerRemoved: false, text: 'CREATE TABLE definer (DEFINER INT)' })
+  })
+
+  it('names what a statement drops', () => {
+    expect(classify('mysql', 'DROP TABLE IF EXISTS `orders`, shop2.`items`').drops).toEqual([
+      { what: 'table', schema: null, name: 'orders', cascade: false },
+      { what: 'table', schema: 'shop2', name: 'items', cascade: false }
+    ])
+    expect(classify('mysql', 'ALTER TABLE a DROP COLUMN b, DROP INDEX i, DROP c, DROP PARTITION p1, p2').drops).toEqual([
+      { what: 'column', schema: null, name: 'a', column: 'b', cascade: false },
+      { what: 'column', schema: null, name: 'a', column: 'c', cascade: false },
+      { what: 'partition', schema: null, name: 'a', partition: 'p1', cascade: false },
+      { what: 'partition', schema: null, name: 'a', partition: 'p2', cascade: false }
+    ])
+    expect(classify('mysql', 'ALTER TABLE a ADD COLUMN x INT, DROP FOREIGN KEY fk, DROP PRIMARY KEY').drops).toEqual([])
+  })
+})
+
+describe('classifying PostgreSQL statements', () => {
+  it('runs what pg_dump writes', () => {
+    for (const sql of [
+      'SET statement_timeout = 0',
+      "SELECT pg_catalog.set_config('search_path', '', false)",
+      'CREATE SCHEMA app',
+      'CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public',
+      'ALTER SEQUENCE app.s OWNED BY app.t.id',
+      "COMMENT ON TABLE app.t IS 'x'",
+      'CREATE UNIQUE INDEX i ON app.t USING btree (a)',
+      'CREATE OR REPLACE FUNCTION app.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
+      'CREATE MATERIALIZED VIEW app.m AS SELECT 1 WITH NO DATA',
+      'CREATE CONSTRAINT TRIGGER t AFTER INSERT ON app.t DEFERRABLE FOR EACH ROW EXECUTE FUNCTION app.f()'
+    ])
+      expect(classify('postgres', sql), sql).toMatchObject({ action: 'run' })
+    expect(classify('postgres', "SELECT pg_catalog.set_config('search_path', '', false)").kind).toBe('SET')
+    expect(classify('postgres', 'CREATE MATERIALIZED VIEW app.m AS SELECT 1').kind).toBe('CREATE MATERIALIZED VIEW')
+  })
+
+  it('skips ownership and grants, refuses what cannot run in a transaction or is not structure', () => {
+    expect(classify('postgres', 'ALTER TABLE app.t OWNER TO alice')).toMatchObject({ action: 'skip', why: 'owner' })
+    expect(classify('postgres', 'ALTER FUNCTION app.f(integer) OWNER TO alice')).toMatchObject({ action: 'skip', why: 'owner' })
+    expect(classify('postgres', 'ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO r')).toMatchObject({ action: 'skip', why: 'default-privileges' })
+    expect(classify('postgres', 'REVOKE ALL ON SCHEMA app FROM PUBLIC')).toMatchObject({ action: 'skip', why: 'grant' })
+    for (const [sql, why] of [
+      ['CREATE INDEX CONCURRENTLY i ON t (a)', 'concurrently'],
+      ['DROP INDEX CONCURRENTLY i', 'concurrently'],
+      ['VACUUM t', 'not-in-transaction'],
+      ['CREATE TABLESPACE x LOCATION $$/x$$', 'not-in-transaction'],
+      ['ALTER SYSTEM SET work_mem = 1', 'not-in-transaction'],
+      ['REFRESH MATERIALIZED VIEW m', 'data'],
+      ['COPY t FROM stdin', 'data'],
+      ['SELECT 1', 'data'],
+      ["SELECT pg_catalog.set_config('search_path', '', false), 1", 'data'],
+      ['DO $$ BEGIN END $$', 'unknown'],
+      ['COMMIT', 'transaction'],
+      ['SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'transaction'],
+      ['SET ROLE admin', 'users'],
+      ['SET SESSION AUTHORIZATION admin', 'users'],
+      ['CREATE ROLE r', 'users'],
+      ['CREATE DATABASE x', 'database'],
+      ['CREATE POLICY p ON t USING (true)', 'unknown']
+    ])
+      expect(classify('postgres', sql), sql).toMatchObject({ action: 'refuse', why })
+  })
+
+  it('folds unquoted names, keeps quoted ones, and reads search_path settings', () => {
+    expect(classify('postgres', 'DROP TABLE IF EXISTS App."Orders", items CASCADE').drops).toEqual([
+      { what: 'table', schema: 'app', name: 'Orders', cascade: true },
+      { what: 'table', schema: null, name: 'items', cascade: true }
+    ])
+    expect(classify('postgres', 'DROP SCHEMA IF EXISTS old CASCADE').drops).toEqual([{ what: 'schema', schema: null, name: 'old', cascade: true }])
+    expect(classify('postgres', 'ALTER TABLE ONLY app.t DROP COLUMN IF EXISTS note, ALTER COLUMN a DROP DEFAULT').drops).toEqual([{ what: 'column', schema: 'app', name: 't', column: 'note', cascade: false }])
+    expect(classify('postgres', 'SET search_path TO app, public').searchPath).toBe('app')
+    expect(classify('postgres', "SET search_path = 'App', public").searchPath).toBe('app')
+    expect(classify('postgres', "SELECT pg_catalog.set_config('search_path', '', false)").searchPath).toBeNull()
+    expect(classify('postgres', "SELECT pg_catalog.set_config('search_path', '\"Billing\", public', false)").searchPath).toBe('Billing')
+    expect(classify('postgres', 'SET statement_timeout = 0').searchPath).toBeUndefined()
+  })
+
+  it('skips \\restrict and refuses other backslash commands', () => {
+    expect(classifyMeta('\\unrestrict abc')).toMatchObject({ action: 'skip', why: 'meta' })
+    expect(classifyMeta('\\restrict abc')).toMatchObject({ action: 'skip', why: 'meta' })
+    expect(classifyMeta('\\connect other')).toMatchObject({ action: 'refuse', why: 'meta' })
+  })
+})
+
+describe('quoting a name', () => {
+  it('quotes as each dialect does, doubling the quote', () => {
+    expect(quoteName('mysql', 'a`b')).toBe('`a``b`')
+    expect(quoteName('postgres', 'a"b')).toBe('"a""b"')
+  })
+})
