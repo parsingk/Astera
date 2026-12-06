@@ -459,7 +459,7 @@ export type HostMessage =
   | { t: 'plugin-panel-post'; plugin: string; panel?: string; message: unknown }
   /** An agent's call of a plugin's change tool waits for the person (plugin agent tools design §3): the app says so and
    *  marks the plugin until the matching `plugin-attention-end`. An older app ignores both. */
-  | { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string }
+  | { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string; project: string | null }
   | { t: 'plugin-attention-end'; plugin: string; callId: string }
   /** The whole orchestration state, pushed after every commit so the app can swap its mirror and
    *  derive its snapshot the way it does today (design §5). The whole state and not a patch because

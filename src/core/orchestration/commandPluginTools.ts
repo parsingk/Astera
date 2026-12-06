@@ -35,6 +35,9 @@ export const CHANGE_TOOL_MS = APPROVAL_MS + 1_800_000
 export const WAIT_MS = 40_000
 export const RESULT_KEEP_MS = 600_000
 export const REPLY_MAX = 48_000
+/** How often a waiting change call is said to the app again: an app opened or reloaded since hears of it (the app shows
+ *  each call once). */
+export const ATTENTION_REPEAT_MS = 15_000
 const DETAIL_MAX = 2000
 
 export interface PluginToolsPlugin {
@@ -91,7 +94,7 @@ export interface PluginToolsDeps {
   ask(id: string, params: unknown, timeoutMs: number): Promise<unknown>
   mcpAccess(): McpAccess | Promise<McpAccess>
   appConnected(): boolean
-  attention(on: boolean, m: { plugin: string; displayName: string; panel: string | null; callId: string }): void
+  attention(on: boolean, m: { plugin: string; displayName: string; panel: string | null; callId: string; project: string | null }): void
   log: AgentCallLog
   audit?: Pick<PluginAudit, 'record'>
   pending: PendingCalls
@@ -234,8 +237,13 @@ export async function pluginToolsCommand(deps: OrchServerDeps, caller: Caller, c
     if (session?.accountId) for (const provider of ['claude', 'codex'] as const) if ((await deps.listAccounts(provider)).some((a) => a.id === session!.accountId)) vendor = provider
     const agent = session === undefined ? null : { session: session.id, name: session.title ?? session.id, vendor: vendor ?? 'unknown' }
     const params = { id: callId, tool: tool.name, input, effect: tool.effect, project: project ? { root: project.path, name: project.name } : null, agent }
-    const mark = { plugin: plugin.id, displayName: plugin.displayName, panel: plugin.panel, callId: callId }
-    if (tool.effect === 'change') tools.attention(true, mark)
+    const mark = { plugin: plugin.id, displayName: plugin.displayName, panel: plugin.panel, callId, project: project?.path ?? null }
+    let repeat: ReturnType<typeof setInterval> | undefined
+    if (tool.effect === 'change') {
+      tools.attention(true, mark)
+      repeat = setInterval(() => tools.attention(true, mark), ATTENTION_REPEAT_MS)
+      ;(repeat as { unref?: () => void }).unref?.()
+    }
     const promise = tools
       .ask(plugin.id, params, tool.effect === 'read' ? READ_TOOL_MS : CHANGE_TOOL_MS)
       .then(
@@ -243,7 +251,10 @@ export async function pluginToolsCommand(deps: OrchServerDeps, caller: Caller, c
         (e: unknown): PluginCallBody => ({ state: 'failed', callId, detail: clip(redact(e instanceof Error ? e.message : String(e)), DETAIL_MAX) })
       )
       .then(async (body) => {
-        if (tool.effect === 'change') tools.attention(false, mark)
+        if (tool.effect === 'change') {
+          clearInterval(repeat)
+          tools.attention(false, mark)
+        }
         tools.pending.release(key)
         const outcome: AgentCallEntry['outcome'] =
           body.state === 'done' ? 'done' : body.state === 'refused' ? (body.problem === 'not-approved' ? 'not-approved' : 'refused') : 'failed'

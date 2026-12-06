@@ -18,9 +18,15 @@ describe('App.tsx draws the person to a plugin whose agent call waits', () => {
     expect(body).toContain("toast.info(tRef.current('plugins.attention.waiting', { plugin: m.displayName })")
     expect(body).toMatch(/action: \{ label: tRef\.current\('plugins\.attention\.open'\), onClick: \(\) => openAttention\(m\) \}/)
     expect(body).toMatch(/dismiss\(id\)/)
+    // Screen check: the panel opens in the call's project, whose connections and requests it shows
+    expect(src).toMatch(/openPluginPanelRef\.current\(\{[^}]*projectRoot: m\.project \?\? undefined/)
   })
 
   it('marks the plugin’s sidebar entry while any of its calls wait', () => {
     expect(src).toMatch(/waitingPlugins\.has\(v\.pluginId\) && <span className="rail-dot" aria-hidden="true" \/>/)
+    // Screen check: the dot is placed against its button, so every rail button is positioned (only Settings was, and the
+    // plugin's dot landed outside the window)
+    const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'styles.css'), 'utf8')
+    expect(css).toMatch(/\.rail-btn \{[^}]*position: relative;/)
   })
 })

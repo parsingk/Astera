@@ -785,7 +785,7 @@ export default function App(): React.JSX.Element {
   /** The commands plugins contribute, as the Host last listed them (read each time the palette opens). */
   const [pluginCommands, setPluginCommands] = useState<PanelCommand[]>([])
   /** openPluginPanel as of the latest render, for the registry's plugin delegates (applyPluginCommands). */
-  const openPluginPanelRef = useRef<(c: PanelCommand) => void>(() => {})
+  const openPluginPanelRef = useRef<(c: PanelCommand & { projectRoot?: string }) => void>(() => {})
   /** Disposers of the plugin commands in the registry now, one per command. */
   const pluginDisposersRef = useRef<Array<() => void>>([])
   /** Where focus was before the palette opened (openPalette), given back when it closes. */
@@ -1790,11 +1790,12 @@ export default function App(): React.JSX.Element {
   const pluginRowsRef = useRef(pluginRows)
   pluginRowsRef.current = pluginRows
   /** Opens the panel a waiting call names (the plugin's first when it names none, or one no longer offered). */
-  const openAttention = (m: { plugin: string; displayName: string; panel: string | null }): void => {
+  const openAttention = (m: { plugin: string; displayName: string; panel: string | null; project: string | null }): void => {
     const panels = (pluginRowsRef.current ?? []).find((p) => p.id === m.plugin)?.contributes?.panels ?? []
     const panel = panels.find((x) => x.id === m.panel) ?? panels[0]
     if (panel === undefined) return
-    openPluginPanelRef.current({ key: contributionKey(m.plugin, panel.id), pluginId: m.plugin, panelId: panel.id, title: panel.title, panelTitle: panel.title, pluginName: m.displayName })
+    // A new tab opens in the call's project, whose connections and requests the panel shows; an open one keeps its own
+    openPluginPanelRef.current({ key: contributionKey(m.plugin, panel.id), pluginId: m.plugin, panelId: panel.id, title: panel.title, panelTitle: panel.title, pluginName: m.displayName, projectRoot: m.project ?? undefined })
   }
   useEffect(() => {
     const toasts = new Map<string, number>()
@@ -2228,13 +2229,13 @@ export default function App(): React.JSX.Element {
    *  Running the command is the person asking for it, so a held tab of it loads, a tab that says why its panel is not
    *  shown asks again, and an open tab's record takes the panel's title now and, when it had none, this project
    *  (final review I1, M4). */
-  const openPluginPanel = (c: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }): void => {
+  const openPluginPanel = (c: { pluginId: string; panelId: string; panelTitle: string; pluginName: string; projectRoot?: string }): void => {
     const id = pluginTab(c.pluginId, c.panelId)
     releaseTab(id)
     setPluginTabs((prev) =>
       prev.some((x) => x.id === id)
         ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: x.projectRoot || (currentProject ?? '') } : x))
-        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: currentProject ?? '' }]
+        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: c.projectRoot ?? currentProject ?? '' }]
     )
     setPluginNonces((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
     const placed = placePluginTab(layoutRef.current, c.pluginId, c.panelId, { activePaneId: activePaneIdRef.current })

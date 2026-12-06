@@ -1092,7 +1092,7 @@ export interface CoreEvents {
   /** The Host's plugin list differs from the last one main read (Phase 2 remaining): ask plugins.list again. */
   'plugins:changed': null
   /** An agent's change waits for the person in a plugin's panel, or no longer does (plugin agent tools design §3). */
-  'plugins:attention': { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string } | { t: 'plugin-attention-end'; plugin: string; callId: string }
+  'plugins:attention': { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string; project: string | null } | { t: 'plugin-attention-end'; plugin: string; callId: string }
   /** A plugin panel asks the person something (PE-B part 1, main/plugins/panelAsk.ts): answered with plugins.answer. */
   'plugins:ask': { id: string; ask: PanelAsk }
   /** Main stopped waiting for that ask: it leaves the screen. */

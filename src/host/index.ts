@@ -1172,7 +1172,7 @@ async function main(): Promise<void> {
       appConnected: () => server.hasApp(),
       mcpAccess: () => readMcpAccess(path.join(profileDir, 'app-settings.json')),
       attention: (on, m) =>
-        server.broadcast(on ? { t: 'plugin-attention', plugin: m.plugin, displayName: m.displayName, panel: m.panel, callId: m.callId } : { t: 'plugin-attention-end', plugin: m.plugin, callId: m.callId }),
+        server.broadcast(on ? { t: 'plugin-attention', plugin: m.plugin, displayName: m.displayName, panel: m.panel, callId: m.callId, project: m.project } : { t: 'plugin-attention-end', plugin: m.plugin, callId: m.callId }),
       log: agentCallLog,
       audit: pluginAudit,
       pending: createPendingCalls()

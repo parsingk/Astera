@@ -418,6 +418,8 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
   padding-top: 10px;
 }
 .rail-btn {
+  /* A rail-dot (Settings' notices, a plugin whose agent call waits) is placed against its button */
+  position: relative;
   width: 30px;
   height: 30px;
   border-radius: var(--radius);

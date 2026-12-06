@@ -7,7 +7,7 @@ import { handleCommand, type OrchServerDeps } from './command'
 import { emptyState, type OrchState } from './state'
 import { ensureProject } from './projects'
 import { absPath } from '../testPaths'
-import { APPROVAL_MS, REPLY_MAX, WAIT_MS, createPendingCalls, validateToolInput, type PluginToolsDeps } from './commandPluginTools'
+import { APPROVAL_MS, ATTENTION_REPEAT_MS, REPLY_MAX, WAIT_MS, createPendingCalls, validateToolInput, type PluginToolsDeps } from './commandPluginTools'
 import type { AgentToolDecl } from '../plugins/manifest'
 import type { AgentCallEntry } from '../../host/plugins/agentCalls'
 
@@ -172,7 +172,7 @@ describe('plugins-call: answers', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     let approve: (v: unknown) => void = () => {}
     const asked: string[] = []
-    const { deps, attention } = setup({
+    const { deps, attention, a } = setup({
       ask: (id, params) => {
         asked.push((params as { id: string }).id)
         return new Promise((resolve) => (approve = resolve))
@@ -182,11 +182,11 @@ describe('plugins-call: answers', () => {
     const first = call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)
     await vi.advanceTimersByTimeAsync(WAIT_MS)
     expect((await first).body).toMatchObject({ state: 'waiting-approval', callId: 'r1', plugin: 'db', appOpen: true })
-    expect(attention).toEqual([[true, { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: 'r1' }]])
+    expect(attention).toEqual([[true, { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: 'r1', project: a.path }]])
     const second = call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)
     approve({ summary: 'committed 1 row', data: { affectedRows: 1 } })
     expect((await second).body).toMatchObject({ state: 'done', callId: 'r1', summary: 'committed 1 row' })
-    expect(attention.at(-1)).toEqual([false, { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: 'r1' }])
+    expect(attention.at(-1)).toEqual([false, { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: 'r1', project: a.path }])
     expect(asked).toEqual(['r1'])
     expect((await call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)).body).toMatchObject({ state: 'done', summary: 'committed 1 row' })
     // Another session's call with the same request id is its own call
@@ -195,6 +195,23 @@ describe('plugins-call: answers', () => {
     expect(asked).toEqual(['r1', 'r1'])
     await vi.advanceTimersByTimeAsync(APPROVAL_MS)
     expect(APPROVAL_MS).toBe(600_000)
+  })
+
+  // Screen check: an app opened, or reloaded, while a call waits never heard of it; the Host says it again every 15 s
+  it('says a waiting call again every 15 seconds until it ends, for an app that opened since', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    let approve: (v: unknown) => void = () => {}
+    const { deps, attention } = setup({ ask: () => new Promise((resolve) => (approve = resolve)) })
+    const first = call(deps, { sessionId: 'ses-a', role: 'mcp' }, { plugin: 'db', tool: 'write', input: { sql: 'x' }, callId: 'r9' })
+    await vi.advanceTimersByTimeAsync(ATTENTION_REPEAT_MS * 2)
+    expect(attention.filter(([on]) => on)).toHaveLength(3)
+    approve({ summary: 'ok' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await first).body.state).toBe('done')
+    const after = attention.length
+    await vi.advanceTimersByTimeAsync(ATTENTION_REPEAT_MS * 2)
+    expect(attention).toHaveLength(after)
+    expect(attention.at(-1)?.[0]).toBe(false)
   })
 
   it('ends a waiting call as failed when the plugin stops, and clears the attention', async () => {
