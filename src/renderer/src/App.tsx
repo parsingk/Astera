@@ -4241,8 +4241,26 @@ export default function App(): React.JSX.Element {
   // A plugin's view shows only while its plugin offers it (Phase 2 remaining): one turned off or removed falls back to the
   // session list, its choice kept for when it is back
   const sidebarViews = useMemo(() => (pluginRows === null ? [] : sidebarViewsOf(pluginRows)), [pluginRows])
+  // What plugins' Host code set in their status items since the list was read (batch C design §1a), by item key. A plugin
+  // gone from the list, or no longer running, keeps none: its process ending sets each back anyway
+  const [liveStatusText, setLiveStatusText] = useState<ReadonlyMap<string, string>>(new Map())
+  useEffect(
+    () =>
+      window.api.on('plugins:status-text', (m) => {
+        setLiveStatusText((was) => new Map(was).set(contributionKey(m.plugin, m.item), m.text))
+      }),
+    []
+  )
+  useEffect(() => {
+    if (pluginRows === null) return
+    const running = new Set(pluginRows.filter((p) => p.status === 'running').map((p) => p.id))
+    setLiveStatusText((was) => {
+      const kept = new Map([...was].filter(([key]) => running.has(key.slice(0, key.lastIndexOf(':')))))
+      return kept.size === was.size ? was : kept
+    })
+  }, [pluginRows])
   // A plugin's status items (Phase 2 remaining): text that runs one of its commands, at most six in all
-  const statusItems = useMemo(() => (pluginRows === null ? [] : statusItemsOf(pluginRows)), [pluginRows])
+  const statusItems = useMemo(() => (pluginRows === null ? [] : statusItemsOf(pluginRows, liveStatusText)), [pluginRows, liveStatusText])
   const shownPluginView = pluginSidebar === null ? undefined : sidebarViews.find((v) => v.key === pluginSidebar)
   pluginOfferedRef.current = shownPluginView !== undefined
   const sidebarPane: 'explorer' | 'jobs' | 'understanding' | 'plugin' | 'sessions' = explorerOpen

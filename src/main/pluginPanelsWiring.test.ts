@@ -78,6 +78,9 @@ describe('plugin panel guests wiring', () => {
     expect(ipc).toMatch(/if \(m\.t === 'plugin-panel-post'\) \{\s*panelGuests\.deliverHostMessage\(m\.plugin, m\.panel, m\.message\)/)
     // Plugin agent tools design §3: a change waiting for the person reaches the window
     expect(ipc).toMatch(/if \(m\.t === 'plugin-attention' \|\| m\.t === 'plugin-attention-end'\) \{\s*send\('plugins:attention', m\)/)
+    // Batch C design §1a: what a plugin's Host code set in its status bar reaches the window
+    expect(ipc).toMatch(/if \(m\.t === 'plugin-status-text'\) \{\s*send\('plugins:status-text', \{ plugin: m\.plugin, item: m\.item, text: m\.text \}\)/)
+    expect(read('../preload/index.ts')).toContain("'plugins:status-text',")
   })
 })
 

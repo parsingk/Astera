@@ -182,6 +182,29 @@ describe('statusItemsOf', () => {
     const rows = ['f', 'e', 'd', 'c', 'b', 'a'].map((id) => withItem({ id, displayName: id }, [{ id: 'one', text: `${id}1`, command: 'open' }, { id: 'two', text: `${id}2`, command: 'open' }]))
     expect(statusItemsOf(rows).map((i) => i.text)).toEqual(['a1', 'a2', 'b1', 'b2', 'c1', 'c2'])
   })
+
+  // Batch C design §1a: what the plugin's Host code set
+  it("shows the row's status text over the manifest text", () => {
+    const rows = pluginRowsOf({
+      plugins: [{ id: 'hello-panel', dir: '/x', status: 'running', enabled: true, displayName: 'Hello', permissions: ['commands.register', 'panels.register'], ui: 'ui/index.html', contributes: withItem().contributes, statusText: { hi: 'Hello 3' } }]
+    })
+    expect(rows[0].statusText).toEqual({ hi: 'Hello 3' })
+    expect(statusItemsOf(rows).map((i) => i.text)).toEqual(['Hello 3'])
+  })
+
+  it('a live text wins over the row, and a live empty text shows the manifest text', () => {
+    const r = withItem({ statusText: { hi: 'Hello 3' } })
+    expect(statusItemsOf([r], new Map([['hello-panel:hi', 'Hello 4']])).map((i) => i.text)).toEqual(['Hello 4'])
+    expect(statusItemsOf([r], new Map([['hello-panel:hi', '']])).map((i) => i.text)).toEqual(['Hello'])
+  })
+
+  it('drops a status text the manifest rules refuse, from a row or live', () => {
+    const rows = pluginRowsOf({
+      plugins: [{ id: 'hello-panel', dir: '/x', status: 'running', enabled: true, displayName: 'Hello', permissions: ['commands.register', 'panels.register'], ui: 'ui/index.html', contributes: withItem().contributes, statusText: { hi: 'x'.repeat(25), other: 7 } }]
+    })
+    expect(rows[0].statusText).toBeUndefined()
+    expect(statusItemsOf([withItem()], new Map([['hello-panel:hi', 'a\nb']])).map((i) => i.text)).toEqual(['Hello'])
+  })
 })
 
 // Phase 2 remaining, final review M6: a theme is data the app applies, so a trusted plugin's process starting, stopped or

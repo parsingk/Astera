@@ -7322,6 +7322,11 @@ export function registerIpc(
         send('plugins:attention', m)
         return
       }
+      // A plugin's Host code changing one of its status bar items (batch C design §1a)
+      if (m.t === 'plugin-status-text') {
+        send('plugins:status-text', { plugin: m.plugin, item: m.item, text: m.text })
+        return
+      }
       if (m.t !== 'orch-act') return
       // Asked before the Host removes a worktree folder (host S3, the ruling on plan risk 3):
       // whatever this app runs itself, not through the Host, in or below the path — a local fallback

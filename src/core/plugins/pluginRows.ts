@@ -1,7 +1,7 @@
 // The Host's plugin list as panels need it, read the same way in main (which prepares a panel) and in the renderer
 // (which lists the commands and keeps the tabs): which plugins are installed, which can show a panel now, and why not.
 // node: no imports, the renderer imports this.
-import { INVISIBLE, contributionKey, type ContributionKey, type PluginContributions } from './manifest'
+import { INVISIBLE, contributionKey, statusTextProblem, type ContributionKey, type PluginContributions } from './manifest'
 import { pluginThemeOf, pluginThemeProblem, type PluginTheme, type PluginThemeDecl } from './pluginThemes'
 
 /** One installed plugin as the Host lists it, the fields a panel needs. */
@@ -26,6 +26,8 @@ export interface PluginRow {
    *  `revoked:<id>@<installed>`, `catalogRevoked:<id>@<installed>`, and `autoUpdated:<id>@<to>` (PE-D part 2b). Absent when
    *  there is nothing. */
   notices?: string[]
+  /** What its Host code set in its status bar items, by item id (batch C design §1a); absent when nothing. */
+  statusText?: Record<string, string>
 }
 
 /** The notice keys of one row of the Host's list (PE-D part 2a). */
@@ -93,6 +95,7 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
     if (typeof o.id !== 'string' || typeof o.dir !== 'string' || typeof o.status !== 'string') continue
     const c = contributionsOf(o.contributes)
     const notices = noticesOf(o)
+    const statusText = statusTextsOf(o.statusText)
     rows.push({
       id: o.id,
       enabled: o.enabled === true,
@@ -105,10 +108,20 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
       ...(typeof o.installId === 'string' ? { installId: o.installId } : {}),
       ...(typeof o.trust === 'string' ? { trust: o.trust } : {}),
       ...(c ? { contributes: c } : {}),
-      ...(notices.length > 0 ? { notices } : {})
+      ...(notices.length > 0 ? { notices } : {}),
+      ...(statusText ? { statusText } : {})
     })
   }
   return rows
+}
+
+/** The status texts a row carries, each held to the manifest text's rules (batch C design §1a); undefined when none is
+ *  left. */
+function statusTextsOf(v: unknown): Record<string, string> | undefined {
+  if (!isRecord(v)) return undefined
+  const out: Record<string, string> = {}
+  for (const [k, t] of Object.entries(v)) if (typeof t === 'string' && t !== '' && statusTextProblem(t) === null) out[k] = t
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 /** Why a panel was not shown, as the renderer words it: the Host could not list plugins, the plugin is not installed,
@@ -228,7 +241,7 @@ export interface StatusItemEntry {
 
 /** The status items of the plugins that can run their commands now and were granted commands.register, in plugin id
  *  order, at most STATUS_ITEMS_MAX; an item whose command the palette would not list is left out. */
-export function statusItemsOf(rows: readonly PluginRow[]): StatusItemEntry[] {
+export function statusItemsOf(rows: readonly PluginRow[], live?: ReadonlyMap<string, string>): StatusItemEntry[] {
   const commands = new Map(panelCommands(rows).map((c) => [c.key, c]))
   return [...rows]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -236,7 +249,13 @@ export function statusItemsOf(rows: readonly PluginRow[]): StatusItemEntry[] {
       if (!p.permissions.includes('commands.register')) return []
       return (p.contributes?.statusBar ?? []).flatMap((item) => {
         const command = commands.get(contributionKey(p.id, item.command))
-        return command ? [{ key: contributionKey(p.id, item.id), text: item.text, pluginName: shownName(p), command }] : []
+        if (!command) return []
+        const key = contributionKey(p.id, item.id)
+        // What Host code set (batch C design §1a): a change heard since the list was read, else the list's; an empty live
+        // text, or one the manifest's rules refuse, shows the manifest's
+        const said = live?.get(key)
+        const text = said !== undefined ? (said !== '' && statusTextProblem(said) === null ? said : item.text) : (p.statusText?.[item.id] ?? item.text)
+        return [{ key, text, pluginName: shownName(p), command }]
       })
     })
     .slice(0, STATUS_ITEMS_MAX)

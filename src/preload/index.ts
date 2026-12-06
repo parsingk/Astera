@@ -45,6 +45,7 @@ const EVENT_CHANNELS = [
   'problems:changed',
   'plugins:changed',
   'plugins:attention',
+  'plugins:status-text',
   'plugins:ask',
   'plugins:askGone',
   'keys:fromPage',
