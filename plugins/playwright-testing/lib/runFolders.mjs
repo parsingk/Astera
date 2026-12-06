@@ -10,6 +10,9 @@ export const MARKER = '.astera-playwright-run'
 export const SHOT_MAX = 5 * 1024 * 1024
 /** A run id is a UUID as `crypto.randomUUID` writes it. */
 export const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** A record's rename is tried this many times, this far apart: 2 seconds in all. */
+const RENAME_TRIES = 40
+const RENAME_WAIT_MS = 50
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 const JPEG = [0xff, 0xd8, 0xff]
 
@@ -102,7 +105,17 @@ export function createRunFolders(o) {
       check(runId)
       const file = path.join(dirOf(runId), 'run.json')
       await fs.writeFile(`${file}.tmp`, JSON.stringify(record))
-      await fs.rename(`${file}.tmp`, file)
+      // Windows refuses to rename over a file another handle has open (a status read, a virus scanner) for a moment
+      for (let tries = 1; ; tries++) {
+        try {
+          await fs.rename(`${file}.tmp`, file)
+          return
+        } catch (e) {
+          const code = /** @type {NodeJS.ErrnoException} */ (e).code
+          if (tries >= RENAME_TRIES || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw e
+          await new Promise((resolve) => setTimeout(resolve, RENAME_WAIT_MS))
+        }
+      }
     },
 
     /** @returns {Promise<Record<string, any>[]>} every run's record, the newest first */

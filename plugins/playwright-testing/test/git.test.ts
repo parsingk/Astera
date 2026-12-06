@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import { fakeRunner } from './fakeRunner'
 
-const { identity } = await import('../lib/git.mjs')
+const { identity, head } = await import('../lib/git.mjs')
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
 
@@ -34,6 +34,14 @@ describe('a run’s commit', () => {
     expect(notRepo.calls).toHaveLength(1)
     const noGit = fakeRunner([[/./, { code: null, failure: 'not-found' }]])
     expect(await identity(noGit, 'C:\\work\\shop')).toEqual({ commit: null, dirty: null, why: 'no-git' })
+  })
+
+  it('reads only the folder’s commit, for marking an older run', async () => {
+    const git = fakeRunner([[/^rev-parse HEAD$/, { stdout: `${HEAD}\n` }]])
+    expect(await head(git, 'C:\\work\\shop')).toBe(HEAD)
+    expect(git.calls).toEqual([{ args: ['rev-parse', 'HEAD'], timeoutMs: 12_000, cwd: 'C:\\work\\shop' }])
+    expect(await head(fakeRunner([[/./, { code: 128, stderr: 'fatal: not a git repository' }]]), 'C:\\x')).toBeNull()
+    expect(await head(fakeRunner([[/./, { code: null, failure: 'not-found' }]]), 'C:\\x')).toBeNull()
   })
 
   it('says it could not tell, for anything else', async () => {

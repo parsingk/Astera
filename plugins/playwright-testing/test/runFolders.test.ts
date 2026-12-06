@@ -45,6 +45,18 @@ describe('run folders', () => {
     expect(await folders.list()).toEqual([{ runId: id(1), startedAt: 5, state: 'done' }])
   })
 
+  // Windows refuses to rename over a file another handle has open (a status read at that moment): the write waits for it
+  it('writes a record while something is reading the old one', async () => {
+    const { folders } = rig()
+    const dir = await folders.make(id(1))
+    await folders.write(id(1), { runId: id(1), startedAt: 1, state: 'running' })
+    const reader = await fs.open(path.join(dir, 'run.json'), 'r')
+    const closing = new Promise((resolve) => setTimeout(() => resolve(reader.close()), 150))
+    await folders.write(id(1), { runId: id(1), startedAt: 1, state: 'done' })
+    await closing
+    expect(await folders.list()).toEqual([{ runId: id(1), startedAt: 1, state: 'done' }])
+  })
+
   it('refuses a run id that is not one', async () => {
     const { folders } = rig()
     for (const bad of ['..', '../x', 'a'.repeat(36), '-'.repeat(36), 'ABCDEF00-0000-4000-8000-000000000001',`${id(1)}/..`, ''])
