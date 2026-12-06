@@ -4,6 +4,101 @@
     <meta charset="utf-8" />
     <title>Playwright</title>
     <link rel="stylesheet" href="panel.css" />
+    <script src="lib/text.js" defer></script>
+    <script src="lib/tree.js" defer></script>
+    <script src="lib/listbox.js" defer></script>
+    <script src="panel.js" defer></script>
   </head>
-  <body></body>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5L20 16M20 20v-4h-4" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7V5z" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" /></symbol>
+      <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6M4 4v4.6h4.6" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z" /><path d="M12 10v5M12 18h.01" /></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6V3z" /><path d="M14 3v4h4" /></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></symbol>
+      <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 12h10M11 7l5 5-5 5M19 6v12" /></symbol>
+      <symbol id="i-flaky" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.6M20 4v4.6h-4.6" /><path d="M12 9v4M12 16h.01" /></symbol>
+      <symbol id="i-pending" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" /></symbol>
+      <symbol id="i-trace" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 13l9 5 9-5" /></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M12 17h7" /></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" /></symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></symbol>
+    </svg>
+
+    <div class="app">
+      <header class="bar">
+        <div class="picker folder-picker">
+          <button id="folder" type="button" class="select" data-label="folderLabel">
+            <svg class="i"><use href="#i-folder" /></svg>
+            <span id="folder-value" class="v"></span>
+            <span id="folder-sub" class="k"></span>
+            <svg class="i chev"><use href="#i-down" /></svg>
+          </button>
+          <ul id="folder-list" class="menu"></ul>
+        </div>
+        <span id="pw-version" class="vers" hidden></span>
+        <span id="node-version" class="faint small"></span>
+        <span class="grow"></span>
+        <button id="refresh" type="button" class="icon-btn" data-title="refresh"><svg class="i"><use href="#i-refresh" /></svg></button>
+      </header>
+
+      <div id="other-row" class="field" hidden>
+        <label class="field-label" for="other-input" data-text="otherFolderLabel"></label>
+        <div class="field-row">
+          <input id="other-input" type="text" spellcheck="false" />
+          <button id="other-use" type="button" class="primary" data-text="use"></button>
+          <button id="other-cancel" type="button" class="ghost" data-text="cancel"></button>
+        </div>
+      </div>
+
+      <p class="note small"><svg class="i"><use href="#i-info" /></svg><span class="faint" data-text="trustedNote"></span></p>
+
+      <div id="card" hidden></div>
+
+      <div class="toolbar">
+        <button id="run-all" type="button" class="primary" disabled><svg class="i"><use href="#i-play" /></svg><span data-text="runAll"></span></button>
+        <button id="run-failed" type="button" hidden><svg class="i"><use href="#i-restart" /></svg><span data-text="runFailed"></span></button>
+        <label class="search"><svg class="i"><use href="#i-search" /></svg><input id="search" type="search" spellcheck="false" data-placeholder="search" /></label>
+        <div class="picker filter-picker">
+          <button id="filter" type="button" class="select">
+            <span class="k" data-text="filterLabel"></span>
+            <span id="filter-value" class="v"></span>
+            <svg class="i chev"><use href="#i-down" /></svg>
+          </button>
+          <ul id="filter-list" class="menu"></ul>
+        </div>
+      </div>
+
+      <div class="split">
+        <div id="tree" class="tree"></div>
+        <div id="detail" class="detail" aria-live="polite"></div>
+      </div>
+
+      <div class="status-line">
+        <span id="run-spin" class="spin" aria-hidden="true" hidden></span>
+        <span id="status" class="status" role="status"></span>
+        <button id="run-cancel" type="button" hidden><svg class="i"><use href="#i-stop" /></svg><span data-text="cancelRun"></span></button>
+        <button id="output-toggle" type="button" class="ghost" aria-expanded="false"><svg class="i"><use href="#i-terminal" /></svg><span data-text="output"></span></button>
+        <div class="picker runs-picker">
+          <button id="runs" type="button" class="ghost">
+            <svg class="i"><use href="#i-history" /></svg>
+            <span data-text="runs"></span>
+            <svg class="i chev"><use href="#i-down" /></svg>
+          </button>
+          <ul id="runs-list" class="menu up"></ul>
+        </div>
+      </div>
+      <p id="run-note" class="note small run-note" hidden><svg class="i"><use href="#i-info" /></svg><span data-text="runOnNote"></span></p>
+      <div id="output-wrap" class="out-wrap" hidden><pre id="output" class="view run"></pre></div>
+    </div>
+  </body>
 </html>

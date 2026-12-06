@@ -6,8 +6,9 @@
 // the browser install are runs (runs.mjs), reported by posts; everything else is read inside the call, with no
 // process longer than 12 seconds. Nothing the panel names reaches a command line before find.mjs has checked it, and
 // nothing is read from a report but inside its run's own folder (runFolders.mjs).
+import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { CONFIG_NAMES, findConfig, findPlaywright, resolveFolder, targetFilter } from './find.mjs'
+import { CONFIG_NAMES, findConfig, findPlaywright, isLocalHost, resolveFolder, targetFilter } from './find.mjs'
 import { head, identity } from './git.mjs'
 import { installArgs, readDryRun } from './install.mjs'
 import { cut, readList, readResults, stripAnsi } from './report.mjs'
@@ -306,7 +307,9 @@ export function createServer(deps) {
         dir: p.dir,
         config: config === null ? null : path.basename(config),
         playwright: pw === null ? null : { version: pw.version, path: pw.packageDir, supported: pw.supported },
-        head: await head(deps.git, p.folder)
+        head: await head(deps.git, p.folder),
+        // What the panel keeps its answers for this folder under: its consent and its remembered addresses
+        key: createHash('sha256').update(`${p.root}\n${p.dir}`).digest('hex').slice(0, 32)
       }
     },
 
@@ -346,7 +349,9 @@ export function createServer(deps) {
             lists.delete(p.folder)
             lists.set(p.folder, { list, at: deps.now() })
             while (lists.size > LISTS_KEPT) lists.delete(/** @type {string} */ (lists.keys().next().value))
-            return { ok: true, tests: list.tests.length, files: new Set(list.tests.map((x) => x.file)).size, projects: list.projects, errors: errorsSent(list.errors), truncated: list.truncated }
+            // Each base address marked as this computer or its local network, or not: the panel asks before a run that goes out
+            const projects = list.projects.map((x) => (x.baseURL === undefined ? x : { ...x, local: isLocalHost(new URL(x.baseURL).hostname) }))
+            return { ok: true, tests: list.tests.length, files: new Set(list.tests.map((x) => x.file)).size, projects, errors: errorsSent(list.errors), truncated: list.truncated }
           }
           if (r.failure !== undefined) return { ok: false, problem: r.failure, detail: detailOf(r.stderr) }
           return { ok: false, problem: stdout.trim() === '' ? 'config' : 'malformed', detail: detailOf(r.stderr) }

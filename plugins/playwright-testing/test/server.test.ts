@@ -4,6 +4,7 @@
 // the panel that started it.
 import { describe, it, expect, afterEach } from 'vitest'
 import { promises as fs, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { removeFixture } from '../../../src/core/testFixtures'
@@ -227,7 +228,9 @@ describe('the message server', () => {
   it('answers folder with its config, its Playwright and its commit, and refuses one outside the project', async () => {
     const r = rig()
     const { root, pkg } = project()
-    expect(await r.ask({ type: 'folder', root, dir: '' })).toEqual({ v: 1, ok: true, dir: '', config: 'playwright.config.ts', playwright: { version: '1.65.2', path: pkg, supported: true }, head: HEAD })
+    expect(await r.ask({ type: 'folder', root, dir: '' })).toEqual({ v: 1, ok: true, dir: '', config: 'playwright.config.ts', playwright: { version: '1.65.2', path: pkg, supported: true }, head: HEAD, key: createHash('sha256').update(`${root}\n`).digest('hex').slice(0, 32) })
+    // The panel keeps its answers per folder under this key
+    expect((await r.ask({ type: 'folder', root, dir: 'tests' })).key).toBe(createHash('sha256').update(`${root}\ntests`).digest('hex').slice(0, 32))
     expect(await r.ask({ type: 'folder', root, dir: '../x' })).toMatchObject({ ok: false, problem: 'outside' })
     expect(await r.ask({ type: 'folder', root, dir: 'nope' })).toMatchObject({ ok: false, problem: 'not-found' })
     expect(await r.ask({ type: 'folder', root, dir: 'tests' })).toMatchObject({ ok: true, dir: 'tests', config: null, playwright: { version: '1.65.2' } })
@@ -243,12 +246,26 @@ describe('the message server', () => {
     r.node.streams[0].finish({ code: 0 })
     await r.until(r.ended(a.runId))
     const end = r.posted.find((m) => m.type === 'run.end')!
-    expect(end).toEqual({ v: 1, type: 'run.end', runId: a.runId, kind: 'list', summary: { ok: true, tests: 3, files: 1, projects: [{ name: 'chromium', baseURL: 'http://127.0.0.1:4791' }], errors: [], truncated: false } })
+    expect(end).toEqual({ v: 1, type: 'run.end', runId: a.runId, kind: 'list', summary: { ok: true, tests: 3, files: 1, projects: [{ name: 'chromium', baseURL: 'http://127.0.0.1:4791', local: true }], errors: [], truncated: false } })
     expect(r.posted.filter((m) => m.type === 'run.output')).toEqual([])
     const page = await r.ask({ type: 'tests', root, dir: '', offset: 0 })
     expect(page).toMatchObject({ ok: true, total: 3, offset: 0, next: null })
     expect(page.items.map((t: any) => t.titles.join(' › '))).toEqual(['passes', 'fails', 'group › leaks'])
     expect(await r.ask({ type: 'tests', root, dir: 'tests', offset: 0 })).toMatchObject({ ok: false, problem: 'no-list' })
+  })
+
+  it('marks a base address outside this computer and its local network, for the panel to ask about', async () => {
+    const r = rig()
+    const { root } = project()
+    const j = JSON.parse(listJson(root, ['local', 'staging', 'none']))
+    j.config.filteredProjects[1].use.baseURL = 'https://staging.example.invalid/app'
+    delete j.config.filteredProjects[2].use.baseURL
+    const runId = await listed(r, root, JSON.stringify(j))
+    expect(r.posted.find((m) => m.type === 'run.end' && m.runId === runId)!.summary.projects).toEqual([
+      { name: 'local', baseURL: 'http://127.0.0.1:4791', local: true },
+      { name: 'staging', baseURL: 'https://staging.example.invalid/app', local: false },
+      { name: 'none' }
+    ])
   })
 
   it('pages a long list to fit one message', async () => {
