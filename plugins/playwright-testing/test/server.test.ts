@@ -22,7 +22,7 @@ afterEach(async () => {
   for (const d of made.splice(0)) await removeFixture(d)
 })
 const temp = (): string => {
-  const d = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'astera-pw-server-')))
+  const d = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'astera-pw-server-')))
   made.push(d)
   return d
 }
