@@ -15,9 +15,22 @@ describe('the panel’s profiles', () => {
     expect(k.history('abcd1234abcd1234abcd1234abcd1234').length).toBeLessThanOrEqual(128)
   })
 
+  // Plugin agent tools design §4: absent is off, and a production connection is never allowed for agents
+  it('keeps agents only on a non-production profile', () => {
+    const p = { ...profiles.newProfile('mysql', () => 'abcd1234'), name: 'a' }
+    expect(p.agents).toBe(false)
+    expect(profiles.validate({ ...p, agents: true })).toEqual({ ok: true })
+    const { agents: _agents, ...old } = p
+    expect(profiles.validate(old)).toEqual({ ok: true })
+    expect(profiles.validate({ ...p, agents: 'yes' })).toEqual({ ok: false, field: 'agents' })
+    expect(profiles.withAgents({ ...p, production: false }, true).agents).toBe(true)
+    expect(profiles.withAgents({ ...p, production: true }, true).agents).toBe(false)
+    expect(profiles.withAgents({ ...p, production: false }, false).agents).toBe(false)
+  })
+
   it('makes a new profile with the kind’s port and TLS by the host', () => {
     const p = profiles.newProfile('postgres', () => 'abcd1234')
-    expect(p).toEqual({ id: 'abcd1234', name: '', kind: 'postgres', host: 'localhost', port: 5432, database: '', user: '', tls: 'off', production: false })
+    expect(p).toEqual({ id: 'abcd1234', name: '', kind: 'postgres', host: 'localhost', port: 5432, database: '', user: '', tls: 'off', production: false, agents: false })
     expect(profiles.newProfile('redis', () => 'abcd1234')).toMatchObject({ port: 6379, database: 0 })
     expect(profiles.defaultPort('mysql')).toBe(3306)
     expect(profiles.defaultTls('db.example.com')).toBe('verify')

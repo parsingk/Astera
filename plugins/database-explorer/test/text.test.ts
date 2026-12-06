@@ -55,6 +55,40 @@ describe('the panel’s text', () => {
     expect(text.STRINGS.ko.exportScopeTables).toBe('테이블 선택')
   })
 
+  // Plugin agent tools design §3 to §5: the switch says where the data goes and to use an account that may only read
+  it('has the words of agent tools', () => {
+    const keys = [
+      'agentsLabel',
+      'agentsNote',
+      'agentsProduction',
+      'agentPill',
+      'agentWriteTitle',
+      'agentBy',
+      'agentConn',
+      'agentOwnTerminal',
+      'agentNote',
+      'agentDecline',
+      'agentRun',
+      'agentElsewhere',
+      'agentElsewhereOne',
+      'activityTitle',
+      'activityScope',
+      'activityEmpty',
+      'activityRefresh',
+      'outcome.done',
+      'outcome.refused',
+      'outcome.failed',
+      'outcome.not-approved',
+      'problem.no-request',
+      'problem.not-allowed',
+      'field.agents'
+    ]
+    for (const k of keys) expect(Object.keys(text.STRINGS.en), k).toContain(k)
+    expect(text.STRINGS.en.agentsNote).toMatch(/model provider/)
+    expect(text.STRINGS.en.agentsNote).toMatch(/only read/)
+    expect(text.STRINGS.en.agentNote).toContain('{time}')
+  })
+
   it('puts no Korean particle that depends on the word before right after a placeholder', () => {
     for (const [k, v] of Object.entries(text.STRINGS.ko)) expect(v as string, k).not.toMatch(/\}(?:을|를|이|가|은|는|과|와|으로|로)(?![가-힣])/)
   })

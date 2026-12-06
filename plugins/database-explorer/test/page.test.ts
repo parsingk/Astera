@@ -291,3 +291,34 @@ describe('Database Explorer’s page in the app’s theme', () => {
     expect(css).not.toMatch(/var\(--(?!astera-)/)
   })
 })
+
+// Plugin agent tools design §3 to §5: the switch per connection, a change an agent asked for on a card, and what agents
+// asked of the plugin in this project
+describe('Database Explorer’s page for agents', () => {
+  it('has the Allow AI agents box in the form, off and disabled for a production connection', () => {
+    expect(read('index.html')).toMatch(/<input id="f-agents" type="checkbox" \/>/)
+    const js = read('panel.js')
+    expect(js).toMatch(/\$\('f-agents'\)\.disabled = production/)
+    expect(js).toMatch(/profiles\.withAgents\(/)
+  })
+
+  it('shows an agent request as a card, Decline before Run, and runs it through write.plan naming the request', () => {
+    const js = read('panel.js')
+    expect(js).toContain("type: 'agent.pending', project: projectKeyNow")
+    expect(js).toContain("type: 'agent.decline', id")
+    expect(js).toMatch(/type: 'write\.plan', agentRequest: r\.id/)
+    expect(js).toMatch(/\[decline, runButton\]/)
+    expect(js).toMatch(/decline\.focus\(\)/)
+    expect(js).toMatch(/m\.type === 'agent\.request' \|\| m\.type === 'agent\.request-end'/)
+  })
+
+  it('says how many requests wait in another project', () => {
+    expect(read('index.html')).toContain('id="agent-elsewhere"')
+    expect(read('panel.js')).toMatch(/a\.elsewhere/)
+  })
+
+  it('lists what agents asked in this project from window.astera.agentCalls()', () => {
+    expect(read('index.html')).toContain('id="activity-list"')
+    expect(read('panel.js')).toContain('bridge.agentCalls()')
+  })
+})

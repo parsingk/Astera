@@ -43,7 +43,7 @@
   const defaultPort = (kind) => PORTS[kind] ?? 3306
 
   function newProfile(kind, makeId) {
-    return { id: makeId(), name: '', kind, host: 'localhost', port: defaultPort(kind), database: kind === 'redis' ? 0 : '', user: '', tls: defaultTls('localhost'), production: false }
+    return { id: makeId(), name: '', kind, host: 'localhost', port: defaultPort(kind), database: kind === 'redis' ? 0 : '', user: '', tls: defaultTls('localhost'), production: false, agents: false }
   }
 
   /** The form's profile checked as the Host code checks it: the first field that is wrong. */
@@ -64,8 +64,13 @@
     if (p.kind === 'mysql' && p.tls === 'verify' && isIpAddress(p.host)) return bad('tlsIp')
     if (p.ca !== undefined && (typeof p.ca !== 'string' || p.ca.length > 16384 || !p.ca.includes('-----BEGIN CERTIFICATE-----'))) return bad('ca')
     if (typeof p.production !== 'boolean') return bad('production')
+    // Allow AI agents (plugin agent tools design §4): absent is off
+    if (p.agents !== undefined && typeof p.agents !== 'boolean') return bad('agents')
     return { ok: true }
   }
+
+  /** The profile with Allow AI agents as asked, never on for a production connection (plugin agent tools design §4). */
+  const withAgents = (p, on) => ({ ...p, agents: on === true && p.production !== true })
 
   /** The profiles kept in storage: only the ones that are profiles. */
   function readProfiles(value) {
@@ -85,5 +90,5 @@
   /** `list` without the profile `id`. */
   const without = (list, id) => list.filter((x) => x.id !== id)
 
-  ;(globalThis.databaseExplorer ??= {}).profiles = { projectKey, keys, newId, isLoopback, defaultTls, defaultPort, newProfile, validate, readProfiles, historyAfterAdd, upsert, without }
+  ;(globalThis.databaseExplorer ??= {}).profiles = { projectKey, keys, newId, isLoopback, defaultTls, defaultPort, newProfile, validate, withAgents, readProfiles, historyAfterAdd, upsert, without }
 })()

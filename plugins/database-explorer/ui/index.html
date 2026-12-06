@@ -93,6 +93,7 @@
             <span id="f-ca-state" class="faint small"></span>
           </div>
           <label class="check"><input id="f-production" type="checkbox" /> <span data-text="productionLabel">Production</span></label>
+          <label class="check agents-check"><input id="f-agents" type="checkbox" /> <span class="stack"><span data-text="agentsLabel">Allow AI agents to use this connection</span><span id="f-agents-note" class="faint small"></span></span></label>
           <p id="f-error" class="note error small" hidden></p>
           <div class="actions">
             <button id="f-save" type="button" class="primary" data-text="saveProfile">Save</button>
@@ -105,6 +106,18 @@
               <button id="forget-password" type="button" class="ghost small" data-text="forgetPassword">Forget password</button>
             </div>
             <p id="password-state" class="faint small"></p>
+          </div>
+        </div>
+
+        <div id="activity" class="activity" hidden>
+          <div class="sec-head" id="activity-title">
+            <button id="activity-fold" type="button" class="fold" aria-expanded="true" aria-controls="activity-body"><svg class="i chev"><use href="#i-down" /></svg><span data-text="activityTitle">Agent activity</span></button>
+            <button id="activity-load" type="button" class="icon-btn" data-title="activityRefresh"><svg class="i"><use href="#i-refresh" /></svg></button>
+          </div>
+          <div id="activity-body" class="activity-body">
+            <p class="note faint small" data-text="activityScope">This project, the last 200 calls</p>
+            <p id="activity-empty" class="note small" data-text="activityEmpty" hidden>No agent has used Database Explorer in this project yet.</p>
+            <ul id="activity-list" class="activity-list"></ul>
           </div>
         </div>
 
@@ -134,6 +147,8 @@
         <div id="alert" class="card err" role="alert" hidden>
           <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
         </div>
+        <p id="agent-elsewhere" class="note agent small" hidden><svg class="i"><use href="#i-info" /></svg><span id="agent-elsewhere-text"></span></p>
+        <div id="agent-requests" class="agent-requests" hidden></div>
 
         <section id="export" class="card plain" role="group" aria-labelledby="export-title" hidden>
           <div class="card-title">

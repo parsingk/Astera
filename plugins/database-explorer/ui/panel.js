@@ -6,7 +6,9 @@
 // draws from the theme Astera hands it (plugin panel theme design): the connection picker atop the left sidebar, the
 // schema list under it, the statement and the result beside them. The rules live in the DOM-free modules beside it (lib/,
 // tested in Node); this file wires them to the page and is checked in the app on the hidden desktop. Text goes in with
-// textContent.
+// textContent. Agents (plugin agent tools design §3 to §5): a connection is allowed for them in its form, a write an
+// agent asks for waits on a card here until the person runs or declines it, and the sidebar lists what agents asked of
+// the plugin in this project.
 'use strict'
 ;(() => {
   const { text, profiles, grid, context, listbox, copy, schemaFile } = globalThis.databaseExplorer
@@ -14,6 +16,7 @@
   const bridge = window.astera
 
   const RENEW_MS = 10_000
+  const ACTIVITY_MS = 15_000
   const TX_MAX_S = 120
   const CELL_MAX = 1024 * 1024
   const EARLY_KEPT = 50
@@ -25,7 +28,8 @@
   let t = text.translator(lang)
   const random = (n) => crypto.getRandomValues(new Uint8Array(n))
   const viewId = profiles.newId(random) + profiles.newId(random)
-  let K = profiles.keys('none')
+  let projectKeyNow = 'none'
+  let K = profiles.keys(projectKeyNow)
   let list = []
   /** The profile picked, whether it is connected, and the one in the form (a copy, saved on Save). */
   let current = null
@@ -120,6 +124,7 @@
     }
     renderPicker()
     renderFormChoices()
+    renderAgentsBox()
   }
   const showStatus = (message) => {
     $('status').textContent = message
@@ -175,6 +180,10 @@
 
   function onMessage(m) {
     if (m === null || typeof m !== 'object' || m.v !== 1) return
+    if (m.type === 'agent.request' || m.type === 'agent.request-end') {
+      void loadAgentRequests()
+      return
+    }
     const id = m.type === 'tx.open' ? m.txId : m.jobId
     if (typeof id !== 'string') return
     const job = jobs.get(id)
@@ -254,6 +263,8 @@
     $('f-database').value = String(editing.database)
     $('f-user').value = editing.user
     $('f-production').checked = editing.production
+    $('f-agents').checked = editing.agents === true
+    renderAgentsBox()
     $('f-error').hidden = true
     $('password').value = ''
     renderFormChoices()
@@ -272,17 +283,27 @@
     const kind = formKind
     const port = Number($('f-port').value)
     const db = $('f-database').value
-    return {
-      ...editing,
-      kind,
-      name: $('f-name').value.trim(),
-      host: $('f-host').value.trim(),
-      port: Number.isInteger(port) ? port : NaN,
-      database: kind === 'redis' ? (db.trim() === '' ? 0 : Number(db)) : db,
-      user: $('f-user').value,
-      tls: formTls,
-      production: $('f-production').checked
-    }
+    return profiles.withAgents(
+      {
+        ...editing,
+        kind,
+        name: $('f-name').value.trim(),
+        host: $('f-host').value.trim(),
+        port: Number.isInteger(port) ? port : NaN,
+        database: kind === 'redis' ? (db.trim() === '' ? 0 : Number(db)) : db,
+        user: $('f-user').value,
+        tls: formTls,
+        production: $('f-production').checked
+      },
+      $('f-agents').checked
+    )
+  }
+  /** Allow AI agents: off and disabled while the form says production (plugin agent tools design §4). */
+  function renderAgentsBox() {
+    const production = $('f-production').checked
+    if (production) $('f-agents').checked = false
+    $('f-agents').disabled = production
+    $('f-agents-note').textContent = t(production ? 'agentsProduction' : 'agentsNote')
   }
   function renderFormNotes() {
     const draft = readForm()
@@ -928,12 +949,17 @@
     pendingPlan = null
     $('ask').hidden = true
     if (p === null) return
+    await act(p)
+  }
+  /** Runs an approved plan, the person's or an agent's: its job, the open transaction's bar, how it ended. */
+  async function act(p) {
     const a = await call({ type: 'write.act', view: viewId, planId: p.id })
     if (!a.ok) {
       showAlert(problem(a))
       return
     }
-    void remember(p.statement)
+    // An agent's statement is not the person's: it stays out of their history
+    if (p.agentRequest === undefined) void remember(p.statement)
     statementJob = a.jobId
     showStatus(t('running'))
     track(a.jobId, {
@@ -966,6 +992,8 @@
         // MySQL leaves a non-transactional table's change in place and warns: said, never "rolled back" alone
         else if (m.rolledBack && m.partial) showAlert(t('rolledBackPartial'))
         else if (m.rolledBack) showStatus(m.detail === 'time' ? t('rolledBackTime') : t('rolledBack'))
+        // The agent's call is recorded once the plugin answered it
+        if (p.agentRequest !== undefined) setTimeout(() => void loadActivity(), 1500)
       }
     })
   }
@@ -978,6 +1006,111 @@
     if (tx === null) return
     const a = await call({ type: how === 'commit' ? 'tx.commit' : 'tx.rollback', txId: tx.id })
     if (!a.ok) showAlert(problem(a))
+  }
+
+  // ---- Agents: a write an agent asked for, on a card in this project (Decline or Run), and what agents asked
+
+  /** The cards shown, by request id: a card stays in place (and keeps the focus) while it waits. */
+  const requestCards = new Map()
+  const vendorName = (v) => ({ claude: 'Claude', codex: 'Codex' })[v] ?? String(v ?? '')
+  /** A time today as hours and minutes, another day with its date. */
+  function whenOf(ms) {
+    const d = new Date(ms)
+    if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+    return d.toLocaleString(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+  function requestCard(r) {
+    const by = r.agent === null ? t('agentOwnTerminal') : `${r.agent.name} · ${vendorName(r.agent.vendor)}`
+    const decline = el('button', { type: 'button', text: t('agentDecline') })
+    const runButton = el('button', { type: 'button', className: 'primary', text: t('agentRun') })
+    decline.addEventListener('click', () => void declineRequest(r.id))
+    runButton.addEventListener('click', () => void runRequest(r))
+    const card = el('section', { className: 'card agent', ariaLabel: t('agentWriteTitle') }, [
+      el('div', { className: 'card-title' }, [el('span', { className: 'agent-pill', text: t('agentPill') }), el('span', { text: t('agentWriteTitle') })]),
+      el('dl', { className: 'meta' }, [
+        el('dt', { text: t('agentBy') }),
+        el('dd', { text: by }),
+        el('dt', { text: t('agentConn') }),
+        el('dd', { text: `${r.profileName} · ${r.database}` })
+      ]),
+      el('pre', { text: r.sql }),
+      el('p', { className: 'note small', text: t('agentNote', { time: whenOf(r.expiresAt) }) }),
+      ...(r.autoCommits ? [el('p', { className: 'note warn small', text: t('autoCommitNote') })] : []),
+      el('div', { className: 'actions' }, [decline, runButton])
+    ])
+    return { card, decline }
+  }
+  async function loadAgentRequests() {
+    const a = await call({ type: 'agent.pending', project: projectKeyNow })
+    if (!a.ok) return
+    const requests = Array.isArray(a.requests) ? a.requests : []
+    const box = $('agent-requests')
+    for (const [id, c] of requestCards)
+      if (!requests.some((r) => r.id === id)) {
+        c.card.remove()
+        requestCards.delete(id)
+      }
+    const fresh = []
+    for (const r of requests)
+      if (!requestCards.has(r.id)) {
+        const c = requestCard(r)
+        requestCards.set(r.id, c)
+        box.append(c.card)
+        fresh.push(c)
+      }
+    box.hidden = requestCards.size === 0
+    const elsewhere = typeof a.elsewhere === 'number' ? a.elsewhere : 0
+    $('agent-elsewhere').hidden = elsewhere === 0
+    $('agent-elsewhere-text').textContent = t(elsewhere === 1 ? 'agentElsewhereOne' : 'agentElsewhere', { n: elsewhere })
+    // A new card takes the focus on Decline, unless the person is typing: a held Enter then declines, never runs a write
+    const typing = document.activeElement instanceof HTMLElement && document.activeElement.matches('input, textarea')
+    if (fresh.length > 0 && !typing) fresh[0].decline.focus()
+  }
+  async function declineRequest(id) {
+    await call({ type: 'agent.decline', id })
+    void loadAgentRequests()
+  }
+  async function runRequest(r) {
+    // As a write typed here: one transaction at a time
+    if (tx !== null) {
+      showAlert(t('txFirst'))
+      return
+    }
+    clearAlert()
+    const a = await call({ type: 'write.plan', agentRequest: r.id })
+    void loadAgentRequests()
+    if (!a.ok) {
+      showAlert(problem(a))
+      return
+    }
+    await act(a.plan)
+  }
+
+  /** What agents asked of the plugin in this project, newest first, as Astera recorded each call. */
+  async function loadActivity() {
+    let calls
+    try {
+      calls = (await bridge.agentCalls()).calls
+    } catch {
+      $('activity').hidden = true
+      return
+    }
+    const list = Array.isArray(calls) ? calls : []
+    $('activity').hidden = false
+    $('activity-empty').hidden = list.length > 0
+    $('activity-list').replaceChildren(
+      ...list.map((c) =>
+        el('li', {}, [
+          el('div', { className: 'activity-head' }, [
+            el('span', { className: 'faint', text: whenOf(c.at) }),
+            el('span', { text: c.agent === null ? t('agentOwnTerminal') : `${c.agent} · ${vendorName(c.vendor)}` }),
+            el('code', { text: c.tool }),
+            el('span', { className: `outcome ${c.outcome}`, text: t(`outcome.${c.outcome}`) })
+          ]),
+          el('div', { className: 'activity-summary', text: c.summary })
+        ])
+      )
+    )
   }
 
   // ---- Export: a database's (a PostgreSQL schema's) structure as a .sql file, built by the Host code as a job this view
@@ -1622,6 +1755,7 @@
     $('new-profile').addEventListener('click', () => openForm(profiles.newProfile('mysql', () => profiles.newId(random))))
     $('edit-profile').addEventListener('click', () => current !== null && openForm(current))
     $('delete-profile').addEventListener('click', () => current !== null && askDelete(current))
+    $('f-production').addEventListener('change', renderAgentsBox)
     $('f-host').addEventListener('input', () => {
       if (!tlsTouched) formTls = profiles.defaultTls($('f-host').value.trim())
       renderFormChoices()
@@ -1768,9 +1902,22 @@
     $('rest-save').addEventListener('click', () => void saveRest())
     $('import-refresh').addEventListener('click', () => void loadSchema())
     $('import-dismiss').addEventListener('click', () => void dismissImport())
+    $('activity-load').addEventListener('click', () => void loadActivity())
+    $('activity-fold').addEventListener('click', () => {
+      const open = $('activity-body').hidden
+      $('activity-body').hidden = !open
+      $('activity-fold').setAttribute('aria-expanded', String(open))
+    })
+    // Agents read at any time: the list is read again while the panel is in view
+    setInterval(() => {
+      if (document.visibilityState === 'visible') void loadActivity()
+    }, ACTIVITY_MS)
     bridge.host.onMessage(onMessage)
     // The sidebar and a tab may both change the project's connections: a view reads them again when it gets the focus
-    window.addEventListener('focus', () => void loadProfiles())
+    window.addEventListener('focus', () => {
+      void loadProfiles()
+      void loadActivity()
+    })
     setInterval(renew, RENEW_MS)
     document.addEventListener('visibilitychange', () => {
       // Hidden, this view's timers may soon wake once a minute: the Host code keeps its jobs longer for that
@@ -1785,11 +1932,18 @@
       async (ctx) => {
         lang = text.langOf(ctx && ctx.lang)
         t = text.translator(lang)
-        K = profiles.keys(profiles.projectKey(ctx && ctx.project ? ctx.project.root : null))
+        projectKeyNow = profiles.projectKey(ctx && ctx.project ? ctx.project.root : null)
+        K = profiles.keys(projectKeyNow)
         label()
         await loadProfiles()
+        void loadAgentRequests()
+        void loadActivity()
       },
-      () => void loadProfiles()
+      () => {
+        void loadProfiles()
+        void loadAgentRequests()
+        void loadActivity()
+      }
     )
   }
 
