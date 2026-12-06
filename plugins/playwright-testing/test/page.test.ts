@@ -71,8 +71,8 @@ describe('Playwright Testing’s page', () => {
   })
 
   // The final review: a run after the config changed lists again first
-  it('lists again when the config changed since the list', () => {
-    expect(read('panel.js')).toMatch(/if \(a\.problem === 'stale-list'\) void list\(\)/)
+  it('lists again when the config changed since the list, then goes on with the run once', () => {
+    expect(read('panel.js')).toMatch(/if \(a\.problem === 'stale-list' && !relisted && \(await list\(\)\)\) await askAndRun\(scope, true\)/)
   })
 
   // The final review: a double click on Run all sent two run messages

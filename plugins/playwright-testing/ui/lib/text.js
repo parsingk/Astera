@@ -137,7 +137,7 @@
       'problem.spawn': 'Node.js could not be started: {detail}',
       'problem.config': 'The Playwright config could not be loaded.',
       'problem.malformed': 'Playwright answered with something the plugin could not read.',
-      'problem.stale-list': 'The config changed since the tests were listed. They are being listed again; run them once that is done.'
+      'problem.stale-list': 'The config changed since the tests were listed, so they are listed again first.'
     },
     ko: {
       refresh: '새로고침',
@@ -270,7 +270,7 @@
       'problem.spawn': 'Node.js를 시작하지 못했습니다: {detail}',
       'problem.config': 'Playwright 설정을 불러오지 못했습니다.',
       'problem.malformed': 'Playwright의 응답을 플러그인이 읽지 못했습니다.',
-      'problem.stale-list': '테스트 목록을 읽은 뒤 설정이 바뀌었습니다. 목록을 다시 읽고 있으니 끝나면 다시 실행하세요.'
+      'problem.stale-list': '테스트 목록을 읽은 뒤 설정이 바뀌어 목록부터 다시 읽습니다.'
     },
     ja: {
       refresh: '再読み込み',
@@ -403,7 +403,7 @@
       'problem.spawn': 'Node.js を起動できませんでした: {detail}',
       'problem.config': 'Playwright の設定を読み込めませんでした。',
       'problem.malformed': 'Playwright の応答をプラグインが読み取れませんでした。',
-      'problem.stale-list': 'テストを一覧したあとで設定が変わりました。もう一度一覧しているので、終わったら実行してください。'
+      'problem.stale-list': 'テストを一覧したあとで設定が変わったため、先に一覧し直します。'
     },
     es: {
       refresh: 'Actualizar',
@@ -536,7 +536,7 @@
       'problem.spawn': 'No se pudo iniciar Node.js: {detail}',
       'problem.config': 'No se pudo cargar la configuración de Playwright.',
       'problem.malformed': 'Playwright respondió algo que el plugin no pudo leer.',
-      'problem.stale-list': 'La configuración cambió desde que se listaron las pruebas. Se están listando de nuevo; ejecútalas cuando termine.'
+      'problem.stale-list': 'La configuración cambió desde que se listaron las pruebas, así que primero se listan de nuevo.'
     }
   }
 

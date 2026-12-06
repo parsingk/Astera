@@ -382,6 +382,7 @@
 
   // ---- Listing
 
+  /** Lists the folder's tests; answers, once they are shown, whether that went well. */
   async function list() {
     renderTree(t('listing'))
     const asked = folder
@@ -389,37 +390,50 @@
     if (!a.ok) {
       renderTree('')
       showCard({ kind: 'err', title: t('listFailedTitle'), body: problem(a) })
-      return
+      return false
     }
-    track(a.runId, {
-      end: async (s) => {
-        if (folder !== asked) return
-        if (!s.ok) {
-          renderTree('')
-          showCard({ kind: 'err', title: t('listFailedTitle'), body: problem(s), ...(s.detail ? { pre: s.detail } : {}) })
-          return
-        }
-        summary = s
-        const all = []
-        let offset = 0
-        while (offset !== null) {
-          const page = await call({ type: 'tests', root, dir: folder.dir, offset })
-          if (!page.ok) {
-            showCard({ kind: 'err', title: t('listFailedTitle'), body: problem(page) })
-            return
+    return new Promise((resolve) => {
+      track(a.runId, {
+        end: async (s) => {
+          let ok = false
+          try {
+            ok = await listed(s, asked)
+          } finally {
+            resolve(ok)
           }
-          all.push(...page.items)
-          if (page.offset === 0) testBase = typeof page.base === 'string' ? page.base : null
-          offset = page.next
         }
-        tests = all
-        rebuild()
-        renderStatus()
-        if (s.errors.length > 0)
-          showCard({ kind: 'err', title: t('listErrorsTitle'), items: s.errors.map((e) => ({ title: e.message, ...(e.file ? { sub: e.line ? `${e.file}:${e.line}` : e.file } : {}) })) })
-        else if (s.truncated) showStatus(t('truncated'))
-      }
+      })
     })
+  }
+
+  /** A list's end: its tests read in pages and shown, or why not. */
+  async function listed(s, asked) {
+    if (folder !== asked) return false
+    if (!s.ok) {
+      renderTree('')
+      showCard({ kind: 'err', title: t('listFailedTitle'), body: problem(s), ...(s.detail ? { pre: s.detail } : {}) })
+      return false
+    }
+    summary = s
+    const all = []
+    let offset = 0
+    while (offset !== null) {
+      const page = await call({ type: 'tests', root, dir: folder.dir, offset })
+      if (!page.ok) {
+        showCard({ kind: 'err', title: t('listFailedTitle'), body: problem(page) })
+        return false
+      }
+      all.push(...page.items)
+      if (page.offset === 0) testBase = typeof page.base === 'string' ? page.base : null
+      offset = page.next
+    }
+    tests = all
+    rebuild()
+    renderStatus()
+    if (s.errors.length > 0)
+      showCard({ kind: 'err', title: t('listErrorsTitle'), items: s.errors.map((e) => ({ title: e.message, ...(e.file ? { sub: e.line ? `${e.file}:${e.line}` : e.file } : {}) })) })
+    else if (s.truncated) showStatus(t('truncated'))
+    return true
   }
 
   // ---- The tree
@@ -764,15 +778,15 @@
     }
   }
 
-  async function askAndRun(scope) {
+  async function askAndRun(scope, relisted = false) {
     if (!(await confirmRemote(scope))) return
     clearCard()
     const a = await call({ type: 'run', root, dir: folder.dir, ...scope })
     if (!a.ok) {
       showStatus(problem(a))
       if (a.problem === 'busy') void refresh()
-      // The config changed since the list: list again, so the next Run asks about its addresses afresh
-      if (a.problem === 'stale-list') void list()
+      // The config changed since the list: list again, then go on with this run, its addresses asked about afresh
+      if (a.problem === 'stale-list' && !relisted && (await list())) await askAndRun(scope, true)
       return
     }
     output = ''
