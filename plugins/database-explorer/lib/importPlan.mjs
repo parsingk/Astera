@@ -187,11 +187,13 @@ export function sqlFile(kind, entries, header) {
     const last = text.slice(text.lastIndexOf('\n') + 1)
     return last.includes('--') || (kind === 'mysql' && last.includes('#')) ? `${text}\n${end}` : `${text}${end}`
   }
-  for (const e of entries) {
+  entries.forEach((e, i) => {
+    // A blank line between statements, so a person reading the file sees where each ends
+    if (i > 0) out.push('')
     if (kind === 'mysql' && (e.delimiter !== ';' || e.text.includes(';') || MYSQL_BODIES.test(e.kind))) {
       const d = [';;', '$$', '//', '$$$', ';;;'].find((x) => !e.text.includes(x)) ?? ';;'
       out.push(`DELIMITER ${d}`, ended(e.text, d), 'DELIMITER ;')
     } else out.push(ended(e.text, ';'))
-  }
+  })
   return `${out.join('\n')}\n`
 }
