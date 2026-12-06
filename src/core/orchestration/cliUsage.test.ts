@@ -374,7 +374,9 @@ describe('orchestration-guide — 에이전트에게 공개 명령을 가르친�
       'skills-install',
       'higgsfield-list',
       'higgsfield-use',
-      'requests-show'
+      'requests-show',
+      'plugins-tools',
+      'plugins-call'
     ])
       expect(shown.has(cmd), `\`astera ${cmd.replace(/-(?=[a-z]+$)/, ' ')}\` is on no command line of the guide`).toBe(true)
   })
