@@ -93,6 +93,7 @@ What `activate` and every handler are given.
 | `ctx.permissions` | The permissions the person granted, a subset of those the manifest asks for. |
 | `ctx.log` | Lines to the plugin's log: [`PluginLog`](#pluginlog). |
 | `ctx.panels` | `ctx.panels.post(message, { panel? })` sends a JSON message (at most 64 KiB, 20 a second) to each open panel of the plugin, or to one by its id; a panel takes it with `window.astera.host.onMessage`. A panel that is not open gets nothing. |
+| `ctx.statusBar` | `ctx.statusBar.set(id, text)` changes the text of one of the plugin's own status bar items (`astera.contributes.statusBar`): one line of at most 24 characters with no control, invisible or direction-changing character; an empty text shows the manifest's again. The first change shows at once, then at most one a second per item (the latest wins); what it set goes when the plugin stops. |
 | `ctx.signal` | An `AbortSignal` aborted when Astera stops the plugin. In a handler it is that call's: it also aborts when Astera stops waiting (30 s for an event or a notification, 15 s for a job source, 30 minutes for a check, 30 s for a read tool, 40 minutes in all for a change tool). |
 
 #### `ctx.astera`

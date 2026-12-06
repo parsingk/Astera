@@ -695,7 +695,9 @@ export function createPluginManager(d: {
       // The plugin is trusted (design P1): it gets its secret settings beside the plain ones.
       settings: { ...state.plain, ...state.secrets },
       // A value this short would redact ordinary words from its log.
-      redact: state.redact.filter((v) => v.length >= REDACT_MIN)
+      redact: state.redact.filter((v) => v.length >= REDACT_MIN),
+      // The status bar items its Host code may change (batch C design §1a)
+      ...((m.contributes?.statusBar?.length ?? 0) > 0 ? { statusItems: (m.contributes?.statusBar ?? []).map((i) => i.id) } : {})
     }
   }
 
@@ -872,6 +874,8 @@ export function createPluginManager(d: {
       ...(r.activation !== undefined && (run?.status === 'starting' || run?.status === 'running') ? { checking: true } : {}),
       ...(r.rolledBack !== undefined ? { rolledBack: r.rolledBack } : {}),
       ...(run?.pid !== undefined ? { pid: run.pid } : {}),
+      // Batch C design §1a: what its Host code set in its status bar items, for an app that reads the list later
+      ...(run?.statusText !== undefined && Object.keys(run.statusText).length > 0 ? { statusText: run.statusText } : {}),
       trust: m?.trust ?? 'trusted',
       ...(revoked !== null ? { revoked } : {}),
       ...(f.replacement ? { replacement: f.replacement } : {}),

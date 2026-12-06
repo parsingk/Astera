@@ -63,6 +63,7 @@ function runtime(
     delivery?: Partial<DeliveryTimings>
     now?: () => number
     postToPanels?: (plugin: string, panel: string | undefined, message: unknown) => void
+    statusText?: (plugin: string, item: string, text: string) => void
     audit?: PluginAudit
     launcher?: string
     onState?: (id: string, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string) => void
@@ -99,6 +100,7 @@ function runtime(
     ...(extra.maxLine !== undefined ? { maxLine: extra.maxLine } : {}),
     ...(extra.cursors ? { cursors: extra.cursors } : {}),
     ...(extra.postToPanels ? { postToPanels: extra.postToPanels } : {}),
+    ...(extra.statusText ? { statusText: extra.statusText } : {}),
     ...(extra.onState ? { onState: extra.onState } : {}),
     ...(extra.hostNet ? { hostNet: extra.hostNet } : {})
   })
@@ -1360,6 +1362,85 @@ describe('job-source plugins (plugin Phase 4 J6, J8)', () => {
     r.start({ ...plugin('at1', 'export default { onPanelMessage() {} }'), capabilities: ['agent-tool'] })
     await until(() => expect(r.status('at1')).toMatchObject({ status: 'failed', reason: expect.stringContaining('the agent-tool capability needs callTool in its entry') }))
   }, 90_000)
+})
+
+// Batch C design §1a: Host code sets the text of its own status bar items, which the Host relays to the app
+describe('status bar text through the runtime', () => {
+  const barPlugin = (name: string, source: string): PluginLaunch => ({ ...plugin(name, source), statusItems: ['count'] })
+  const watch = (): { sent: [string, string, string][]; statusText: (plugin: string, item: string, text: string) => void } => {
+    const sent: [string, string, string][] = []
+    return { sent, statusText: (plugin, item, text) => void sent.push([plugin, item, text]) }
+  }
+
+  it('refuses an id the plugin does not contribute', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(barPlugin('bar1', `export default { async activate(ctx) { await ctx.statusBar.set('other', 'x').then(() => console.error('set'), (e) => console.error('refused ' + e.message)) } }`))
+    await until(() => expect(logOf(r, 'bar1')).toContain("refused other is not one of this plugin's status bar items"))
+    expect(w.sent).toEqual([])
+  })
+
+  it('refuses text over 24 characters, a line break and a non-string', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(
+      barPlugin(
+        'bar2',
+        `export default { async activate(ctx) {
+          const tries = ['x'.repeat(25), 'a\\nb', 42]
+          for (const t of tries) await ctx.statusBar.set('count', t).then(() => console.error('set'), (e) => console.error('refused ' + e.message))
+          console.error('done')
+        } }`
+      )
+    )
+    await until(() => expect(logOf(r, 'bar2')).toContain('done'))
+    const log = logOf(r, 'bar2')
+    expect(log).toContain('refused a status bar text is at most 24 characters')
+    expect(log).toContain('refused a status bar text is one line of plain text')
+    expect(log).toContain('refused statusBar.set needs { id, text }')
+    expect(log).not.toContain('set\n')
+    expect(w.sent).toEqual([])
+  })
+
+  it('passes the first change at once and coalesces the rest to one a second', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(
+      barPlugin(
+        'bar3',
+        `export default { async activate(ctx) {
+          await ctx.statusBar.set('count', 'GitLab 1'); await ctx.statusBar.set('count', 'GitLab 2'); await ctx.statusBar.set('count', 'GitLab 3')
+          console.error('set')
+        } }`
+      )
+    )
+    await until(() => expect(logOf(r, 'bar3')).toContain('set'))
+    expect(w.sent).toEqual([['bar3', 'count', 'GitLab 1']])
+    await until(() => expect(w.sent).toEqual([['bar3', 'count', 'GitLab 1'], ['bar3', 'count', 'GitLab 3']]), 5_000)
+  })
+
+  it('keeps the last text for status() and drops it when the plugin stops', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(barPlugin('bar4', `export default { async activate(ctx) { await ctx.statusBar.set('count', 'GitLab 3'); console.error('set') } }`))
+    await until(() => expect(logOf(r, 'bar4')).toContain('set'))
+    expect(r.status('bar4')?.statusText).toEqual({ count: 'GitLab 3' })
+    await r.stop('bar4')
+    expect(r.status('bar4')?.statusText).toBeUndefined()
+    expect(w.sent.at(-1)).toEqual(['bar4', 'count', ''])
+  })
+
+  it('treats empty text as the manifest text again', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(barPlugin('bar5', `export default { async activate(ctx) { await ctx.statusBar.set('count', 'GitLab 2'); await new Promise((x) => setTimeout(x, 1100)); await ctx.statusBar.set('count', ''); console.error('cleared') } }`))
+    await until(() => expect(logOf(r, 'bar5')).toContain('cleared'))
+    expect(r.status('bar5')?.statusText).toBeUndefined()
+    expect(w.sent).toEqual([
+      ['bar5', 'count', 'GitLab 2'],
+      ['bar5', 'count', '']
+    ])
+  })
 })
 
 // PE-B part 1: messages between a plugin's panels and its Host code go through the Host

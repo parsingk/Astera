@@ -80,6 +80,10 @@ export interface PluginContext {
   /** The plugin's open panels: `post` sends a JSON message (at most 64 KiB, 20 a second) to each of them, or to one panel
    *  by its id; a panel takes it with `window.astera.host.onMessage`. A panel that is not open gets nothing. */
   panels: { post(message: unknown, options?: { panel?: string }): Promise<void> }
+  /** The plugin's own status bar items (`astera.contributes.statusBar`): `set` shows `text` in the item with that id, one
+   *  line of at most 24 characters; an empty text shows the manifest's text again. The first change shows at once, then
+   *  at most one a second per item (the latest wins). What it set goes when the plugin stops. */
+  statusBar: { set(id: string, text: string): Promise<void> }
   /** Present when the person granted `network.request`. */
   net?: PluginNet
   /** Aborted when Astera stops the plugin: disabled, removed, updated, or the Host leaving. In a handler (`onEvent`,

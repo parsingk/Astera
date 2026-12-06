@@ -946,6 +946,8 @@ async function main(): Promise<void> {
     audit: pluginAudit,
     // A plugin's ctx.panels.post goes to the app, which hands it to that plugin's open panels (PE-B part 1)
     postToPanels: (plugin, panel, message) => server.broadcast({ t: 'plugin-panel-post', plugin, ...(panel !== undefined ? { panel } : {}), message }),
+    // A plugin's ctx.statusBar.set goes to the app's status bar (batch C design §1a)
+    statusText: (plugin, item, text) => server.broadcast({ t: 'plugin-status-text', plugin, item, text }),
     // Host code's ctx.net, through the broker its panels use (HTTP Client agent tools design §1); bound late, as below
     hostNet: (plugin, op, args) => panelBroker.command({ ...args, op, plugin, from: 'host' }),
     // A new copy's health check is fed by the runtime's word (PE-D part 1). The manager is made below: no plugin starts

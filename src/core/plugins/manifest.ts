@@ -247,6 +247,15 @@ export const PLUGIN_CONTRIBUTION_LIMITS = { sidebar: 2, statusBar: 2, statusText
 const MAX_SIDEBAR = PLUGIN_CONTRIBUTION_LIMITS.sidebar
 const MAX_STATUS_ITEMS = PLUGIN_CONTRIBUTION_LIMITS.statusBar
 const STATUS_TEXT_MAX = PLUGIN_CONTRIBUTION_LIMITS.statusText
+
+/** Why a status bar text a plugin's Host code sets cannot be shown, or null (batch C design §1a): the rules of an item's
+ *  manifest text, at most STATUS_TEXT_MAX characters with no control, invisible or direction-changing character. */
+export function statusTextProblem(text: string): string | null {
+  if (text.length > STATUS_TEXT_MAX) return `a status bar text is at most ${STATUS_TEXT_MAX} characters`
+  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(text) || INVISIBLE.test(text)) return 'a status bar text is one line of plain text'
+  return null
+}
+
 const MAX_THEMES = PLUGIN_CONTRIBUTION_LIMITS.themes
 
 /** `astera.contributes` (API 2), with each problem named by its field. */

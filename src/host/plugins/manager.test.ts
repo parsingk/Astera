@@ -692,6 +692,18 @@ describe('with a runtime (plugin runtime design P11)', () => {
     expect(r.body).toMatchObject({ status: 'running', pid: 7 })
   })
 
+  // Batch C design §1a: what Host code set in the status bar rides on the row, so an app that connects later shows it
+  it("lists a running plugin's status texts on its row", async () => {
+    const rt = fakeRuntime()
+    const m = withRuntime(rt)
+    await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })
+    rt.statuses.set('@acme/astera-jira', { status: 'running', pid: 7, statusText: { count: 'GitLab 2' } })
+    expect(await m.list()).toMatchObject({ body: { plugins: [{ status: 'running', statusText: { count: 'GitLab 2' } }] } })
+    rt.statuses.set('@acme/astera-jira', { status: 'running', pid: 7 })
+    const list = (await m.list()).body as { plugins: Record<string, unknown>[] }
+    expect(list.plugins[0]).not.toHaveProperty('statusText')
+  })
+
   // Plugin Phase 3: this Astera runs event plugins
   it('starts an event plugin, with its capability in the launch', async () => {
     const rt = fakeRuntime()

@@ -1137,8 +1137,10 @@ session list, and the view comes back when the plugin does.
 `astera.contributes.statusBar` lists `{ "id", "text", "command" }`: a text in the status bar that runs one of the
 plugin's contributed commands, which opens its panel. The text is up to 24 characters, with no control, invisible or
 direction-changing character. At most 2 a plugin, and they need `commands.register`. The bar shows them after the
-session count, in plugin id order, at most 6 in all, while the plugin can open its panel. The text is fixed: a plugin
-cannot change it while it runs.
+session count, in plugin id order, at most 6 in all, while the plugin can open its panel. A plugin with Host code can
+change the text while it runs with `ctx.statusBar.set(id, text)` (a count, say), under the same rules; an empty text
+shows the manifest's again. The first change shows at once, then at most one a second per item, and what it set goes
+when the plugin stops.
 
 ### Themes
 

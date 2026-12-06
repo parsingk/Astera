@@ -11,7 +11,7 @@ import { killProcessTree } from '../../core/run/kill'
 import { REDACT_MIN, redactSecrets, redactTerms, redactionTerms } from '../../core/remote/redact'
 import type { OrchCall } from '../../core/host/orchProtocol'
 import { RPC_CLOSED, RPC_INTERNAL_ERROR, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND, RPC_NOT_READY, RpcError, createRpcPeer, type RpcPeer } from '../../core/plugins/rpc'
-import { capabilityPermissionProblem, type PluginCapability } from '../../core/plugins/manifest'
+import { capabilityPermissionProblem, statusTextProblem, type PluginCapability } from '../../core/plugins/manifest'
 import { BROKER_LIMITS } from '../../core/plugins/broker'
 import { PluginSecretRefused, PluginStorageRefused, pluginCursor, pluginSecrets, pluginStorage, type CursorStore } from './pluginData'
 import { DeliveryInterrupted, createDeliverer, type Deliverer, type DeliverySource, type DeliveryTimings } from './deliverer'
@@ -62,12 +62,16 @@ export interface PluginLaunch {
   settings: Readonly<Record<string, string | number | boolean>>
   /** Values its log must never show: its secret settings and secrets (spec §23). */
   redact: readonly string[]
+  /** The ids of its contributed status bar items, the only ones `ctx.statusBar.set` may change (batch C design §1a). */
+  statusItems?: readonly string[]
 }
 
 export interface PluginRunStatus {
   status: 'starting' | 'running' | 'stopped' | 'failed'
   reason?: string
   pid?: number
+  /** What its Host code set in its status bar items, by item id, while it runs (batch C design §1a). */
+  statusText?: Record<string, string>
 }
 
 export interface PluginRuntime {
@@ -137,6 +141,9 @@ interface Slot {
   learned: Map<string, string>
   /** When its last panel messages were posted, for the 20 a second (PE-B part 1). */
   posts?: number[]
+  /** Its status bar texts (batch C design §1a): what each item shows, when each was last sent to the app, and the latest
+   *  text held back until its second is over. Dropped when its process ends. */
+  bar?: { shown: Map<string, string>; sentAt: Map<string, number>; held: Map<string, { text: string; timer: ReturnType<typeof setTimeout> }> }
   /** What its log hides, worked out from `launch.redact` and `learned` when either changes. */
   terms?: string[]
   exited?: Promise<void>
@@ -259,6 +266,9 @@ export function createPluginRuntime(d: {
   /** Where a plugin's `ctx.panels.post` goes: the app, which hands it to that plugin's open panels (PE-B part 1). Absent:
    *  a post is accepted and reaches nobody. */
   postToPanels?: (plugin: string, panel: string | undefined, message: unknown) => void
+  /** Where a plugin's `ctx.statusBar.set` goes (batch C design §1a): the app, which shows `text` in that status bar item;
+   *  an empty text shows the manifest's again. Absent: a change is accepted and reaches nobody. */
+  statusText?: (plugin: string, item: string, text: string) => void
   /** Where a plugin's `ctx.net` goes (HTTP Client agent tools design §1): the panel broker, as a call from Host code, with
    *  the plugin's grants, panel secrets and redaction. Absent: Host code has no network through Astera. */
   hostNet?: (plugin: string, op: HostNetOp, args: Record<string, unknown>) => Promise<PluginsAnswer>
@@ -434,6 +444,56 @@ export function createPluginRuntime(d: {
     return {}
   }
 
+  /** A plugin's change to one of its status bar items (batch C design §1a): plain one-line text by the rules of
+   *  the manifest's own (statusTextProblem), for an item it contributes. The first change goes to the app at once,
+   *  then at most one a second per item: a change inside that second is held, and only the latest held one is sent. */
+  const statusSet = (s: Slot, params: unknown): unknown => {
+    const p = isObject(params) ? params : null
+    if (!p || typeof p.id !== 'string' || typeof p.text !== 'string') throw new RpcError(RPC_INVALID_PARAMS, 'statusBar.set needs { id, text }')
+    const id = p.id
+    const text = p.text
+    if (!(s.launch.statusItems ?? []).includes(id)) throw new RpcError(RPC_INVALID_PARAMS, `${id} is not one of this plugin's status bar items`)
+    const problem = statusTextProblem(text)
+    if (problem !== null) throw new RpcError(RPC_INVALID_PARAMS, problem)
+    const bar = (s.bar ??= { shown: new Map(), sentAt: new Map(), held: new Map() })
+    if (text === '') bar.shown.delete(id)
+    else bar.shown.set(id, text)
+    const send = (t: string): void => {
+      bar.sentAt.set(id, now())
+      d.statusText?.(s.launch.id, id, t)
+    }
+    const held = bar.held.get(id)
+    if (held) {
+      held.text = text
+      return {}
+    }
+    const last = bar.sentAt.get(id)
+    const at = now()
+    if (last === undefined || at - last >= 1000) {
+      send(text)
+      return {}
+    }
+    const entry = {
+      text,
+      timer: setTimeout(() => {
+        bar.held.delete(id)
+        send(entry.text)
+      }, 1000 - (at - last))
+    }
+    bar.held.set(id, entry)
+    return {}
+  }
+
+  /** Ends what a plugin's status bar items show when its process ends (batch C design §1a): each held change is dropped,
+   *  and each item it changed goes back to the manifest's text in the app. A restarted plugin sets them again. */
+  const clearBar = (s: Slot): void => {
+    const bar = s.bar
+    if (!bar) return
+    s.bar = undefined
+    for (const h of bar.held.values()) clearTimeout(h.timer)
+    for (const id of new Set([...bar.shown.keys(), ...bar.held.keys()])) d.statusText?.(s.launch.id, id, '')
+  }
+
   /** Counts the stale notifications skipped since the last such line, in one line (N9). */
   const sayStale = (s: Slot): void => {
     const n = s.stale.length
@@ -547,6 +607,7 @@ export function createPluginRuntime(d: {
         if (method === 'call') return forward(s, granted, params)
         if (method === 'secrets.get' || method === 'secrets.set' || method === 'secrets.delete') return secretRequest(s, method, params)
         if (method === 'panels.post') return panelPost(s, params)
+        if (method === 'statusBar.set') return statusSet(s, params)
         if (method === 'storage.get' || method === 'storage.set' || method === 'storage.delete' || method === 'storage.keys') return storageRequest(s, method, params)
         if (method.startsWith('net.')) return netRequest(s, granted, method, params, signal)
         throw new RpcError(RPC_METHOD_NOT_FOUND, `no method ${method}`)
@@ -700,6 +761,7 @@ export function createPluginRuntime(d: {
     endGroup(proc.pid)
     if (s.proc !== proc) return
     s.proc = undefined
+    clearBar(s)
     s.peer?.close('the plugin exited')
     s.peer = undefined
     say(s, signal ? `exited on signal ${signal}` : `exited with code ${code ?? '?'}`)
@@ -783,6 +845,7 @@ export function createPluginRuntime(d: {
     const delivered = s.delivering ?? Promise.resolve()
     const proc = s.proc
     if (!proc) {
+      clearBar(s)
       const was = s.state
       s.state = 'stopped'
       if (was !== 'stopped') tell(s, 'stopped')
@@ -815,11 +878,12 @@ export function createPluginRuntime(d: {
     const s = slots.get(id)
     if (!s) return undefined
     const pid = s.proc?.pid
+    const bar = s.bar && s.bar.shown.size > 0 ? { statusText: Object.fromEntries(s.bar.shown) } : {}
     switch (s.state) {
       case 'running':
-        return { status: 'running', ...(pid !== undefined ? { pid } : {}) }
+        return { status: 'running', ...(pid !== undefined ? { pid } : {}), ...bar }
       case 'starting':
-        return { status: 'starting', ...(pid !== undefined ? { pid } : {}) }
+        return { status: 'starting', ...(pid !== undefined ? { pid } : {}), ...bar }
       case 'waiting':
         return { status: 'starting', reason: hide(s, `restarting after ${s.problem ?? 'a crash'}`) }
       case 'failed':

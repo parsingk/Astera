@@ -271,6 +271,10 @@ export function runLauncher(o: {
       panels: {
         post: async (message, options) => void (await secretCall('panels.post', { message, ...(options?.panel !== undefined ? { panel: options.panel } : {}) }))
       },
+      // Through the Host to the app's status bar, only for the plugin's own items (batch C design §1a)
+      statusBar: {
+        set: async (id, text) => void (await secretCall('statusBar.set', { id, text }))
+      },
       log: {
         info: (m) => o.log(`[info] ${m}`),
         warn: (m) => o.log(`[warn] ${m}`),
