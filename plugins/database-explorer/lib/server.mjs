@@ -3,10 +3,15 @@
 // `window.astera.host.send`; Astera hands it to `onPanelMessage`, which must settle within 15 seconds and answer at most
 // 64 KiB of JSON. Every answer is `{ v: 1, ok: true, ... }` or `{ v: 1, ok: false, problem, detail }`: a message this
 // server cannot read is an answer saying so, never a throw. A statement runs as a job (jobs.mjs): the answer names it,
-// and its end is posted with the id of its result (results.mjs), which the panel pages through.
+// and its end is posted with the id of its result (results.mjs), which the panel pages through. Agents call the tools of
+// lib/agentTools.mjs (`callTool`); a write they ask for waits on the panel's card (`agent.pending`, `agent.decline`, and
+// `write.plan` naming the request when the person runs it).
 import { promises as fsPromises } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { allowedProfiles } from './agentProfiles.mjs'
+import { createAgentRequests } from './agentRequests.mjs'
+import { createAgentTools } from './agentTools.mjs'
 import { createConnections } from './connections.mjs'
 import { MYSQL_READS, firstWord, isTimeout } from './drivers/common.mjs'
 import { checkExport, createExports, startExport } from './exports.mjs'
@@ -37,6 +42,7 @@ import { createWrites } from './write.mjs'
  * @property {string} [importsDir] where imports keep their records (schema export and import design, call 4): the OS
  *   temp folder's `astera-database-explorer/imports` unless given
  * @property {typeof import('node:fs').promises} [fs]
+ * @property {{ get(key: string): Promise<unknown> }} [storage] `ctx.storage`, the panel's own store: the profiles agents may use
  */
 
 /** The longest password kept. */
@@ -51,6 +57,8 @@ const RENEW_MAX = 50
 const SQL_KINDS = new Set(['mysql', 'postgres'])
 /** The longest Redis key the panel may name. */
 const KEY_MAX = 65_536
+/** A panel's project, as ui/lib/profiles.js keys it. */
+const PROJECT_KEY = /^(none|p[0-9a-f]{8})$/
 
 /**
  * @param {string} problem
@@ -82,7 +90,20 @@ export function createServer(deps) {
   const connections = createConnections({ drivers: deps.drivers ?? {}, secrets: { get: (n) => secrets().get(n) }, now: deps.now, setInterval: timers.setInterval, clearInterval: timers.clearInterval })
   const jobs = createJobs({ post: deps.post, now: deps.now, newId, setInterval: timers.setInterval, clearInterval: timers.clearInterval })
   const results = createResults({ newId })
-  const writes = createWrites({ connections, jobs, results, post: deps.post, now: deps.now, newId, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout })
+  const requests = createAgentRequests({ post: deps.post, now: deps.now, newId, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout })
+  const writes = createWrites({
+    connections,
+    jobs,
+    results,
+    post: deps.post,
+    now: deps.now,
+    newId,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    settleAgent: (id, outcome) => requests.settle(id, outcome)
+  })
+  const storage = deps.storage ?? { get: async () => undefined }
+  const agentTools = createAgentTools({ storage, connections, requests, now: deps.now, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout })
 
   /**
    * The profile in a message, checked; for SQL only when `sql` says so.
@@ -362,8 +383,22 @@ export function createServer(deps) {
       }
     },
 
-    // Write mode: a plan the person approves (never on production), run once in a transaction they commit or roll back
-    'write.plan'(m) {
+    // Write mode: a plan the person approves (never on production), run once in a transaction they commit or roll back.
+    // For an agent's request the plan is its statement on its connection, checked again: allowed and not production now
+    async 'write.plan'(m) {
+      if (m.agentRequest !== undefined) {
+        const r = requests.claim(m.agentRequest)
+        if (r === null) return refuse('no-request', 'that agent request is no longer waiting: it ran, was declined or ran out of time')
+        const profile = (await allowedProfiles(storage, r.root)).find((x) => x.id === r.profileId)
+        if (profile === undefined) {
+          const detail = `${r.profileName} is no longer allowed for agents, or is marked production: the write did not run`
+          requests.settle(r.id, { state: 'not-allowed', detail })
+          return refuse('not-allowed', detail)
+        }
+        const w = writes.plan({ profile, sql: r.sql, timeoutS: undefined, agentRequest: r.id })
+        if (!w.ok) requests.settle(r.id, { state: 'failed', detail: w.detail })
+        return w.ok ? { v: 1, ok: true, plan: w.plan } : refuse(w.problem, w.detail)
+      }
       const p = profileOf(m.profile, true)
       if (!p.ok) return p.answer
       const r = writes.plan({ profile: p.profile, sql: m.sql, timeoutS: m.timeoutS })
@@ -437,6 +472,15 @@ export function createServer(deps) {
       return answer(await imports.dismiss(/** @type {string} */ (m.profileId)))
     },
 
+    // The agent requests waiting in the panel's project, and how many wait in others
+    'agent.pending'(m) {
+      if (typeof m.project !== 'string' || !PROJECT_KEY.test(m.project)) return refuse('bad-message', 'project is the panel’s project key')
+      return { v: 1, ok: true, requests: requests.pending(m.project), elsewhere: requests.elsewhere(m.project) }
+    },
+    'agent.decline'(m) {
+      return { v: 1, ok: true, declined: requests.decline(m.id) }
+    },
+
     rows(m) {
       const page = typeof m.resultId === 'string' ? results.page(m.resultId, /** @type {number} */ (m.offset)) : null
       return page === null ? refuse('no-result', 'that result is no longer kept: run the statement again') : { v: 1, ok: true, ...page }
@@ -480,9 +524,19 @@ export function createServer(deps) {
         return refuse('failed', e instanceof Error ? e.message : String(e))
       }
     },
-    /** Every job stopped (a statement cancelled, a transaction rolled back, an import left to read as stopped) and every
-     *  connection closed. */
+    /**
+     * An agent's call of one of the plugin's tools.
+     * @param {string} name
+     * @param {Record<string, unknown>} input
+     * @param {import('./agentTools.mjs').Call} call
+     */
+    callTool(name, input, call) {
+      return agentTools.call(name, input, call)
+    },
+    /** Every agent request still waiting ended, every job stopped (a statement cancelled, a transaction rolled back, an
+     *  import left to read as stopped) and every connection closed. */
     stop() {
+      requests.stopAll()
       imports.stopAll()
       jobs.stopAll()
       void connections.dropAll()

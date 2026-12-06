@@ -4,7 +4,9 @@
 // job, for the person to commit or roll back. It is rolled back by itself after TX_MAX_MS, when its panel view stops
 // renewing it, and when the plugin stops. On MySQL only a statement that changes rows (MYSQL_ROW_CHANGES, its first word
 // read past comments) runs in a transaction: MySQL commits before a schema change, a grant, a lock and the like, so any
-// other statement is said to commit at once before approval and runs without one, no rollback offered after it.
+// other statement is said to commit at once before approval and runs without one, no rollback offered after it. A plan
+// made for an agent's request (plugin agent tools design §6) tells the request how its write ended: committed, rolled
+// back by the person, by itself or at a stop, or failed.
 import { MYSQL_ROW_CHANGES, firstWord, isTimeout } from './drivers/common.mjs'
 import { checkStatement } from './sql.mjs'
 
@@ -15,15 +17,17 @@ export const END_MS = 12_000
 const LATE = Symbol('late')
 const GRACE_MS = 1000
 const MAX_ROWS = 5001
+const STOPPED = 'its panel stopped holding it, or Database Explorer stopped, so it was rolled back'
 
 /** @typedef {import('./profile.mjs').Profile} Profile */
-/** @typedef {{ id: string, profile: Profile, sql: string, timeoutMs: number, autoCommits: boolean, expiresAt: number }} Plan */
-/** @typedef {{ held: { conn: any, release(): void, discard(): void } | null, timer: ReturnType<typeof setTimeout> | null, state: 'running' | 'open' | 'done' }} Tx */
+/** @typedef {{ id: string, profile: Profile, sql: string, timeoutMs: number, autoCommits: boolean, expiresAt: number, agentRequest: string | null }} Plan */
+/** @typedef {{ held: { conn: any, release(): void, discard(): void } | null, timer: ReturnType<typeof setTimeout> | null, state: 'running' | 'open' | 'done', agentRequest: string | null, affectedRows: number | null }} Tx */
+/** @typedef {import('./agentRequests.mjs').Outcome} Outcome */
 
 /**
  * @param {{ connections: ReturnType<typeof import('./connections.mjs').createConnections>, jobs: ReturnType<typeof import('./jobs.mjs').createJobs>,
  *   results: ReturnType<typeof import('./results.mjs').createResults>, post(m: object): Promise<void>, now(): number, newId(): string,
- *   setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout }} deps
+ *   setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout, settleAgent?(id: string, outcome: Outcome): void }} deps
  */
 export function createWrites(deps) {
   /** @type {Map<string, Plan>} */
@@ -44,6 +48,10 @@ export function createWrites(deps) {
     tx.held?.discard()
     txs.delete(id)
   }
+  /** Tells an agent's request how its write ended. @param {string | null} request @param {Outcome} outcome */
+  const settle = (request, outcome) => {
+    if (request !== null) deps.settleAgent?.(request, outcome)
+  }
   /** @param {string} id */
   const stopped = (id) => {
     const job = deps.jobs.get(id)
@@ -52,8 +60,8 @@ export function createWrites(deps) {
 
   return {
     /**
-     * @param {{ profile: Profile, sql: unknown, timeoutS: unknown }} o
-     * @returns {{ ok: true, plan: { id: string, profileName: string, database: string | number, statement: string, autoCommits: boolean } } | { ok: false, problem: 'production' | 'bad-input', detail: string }}
+     * @param {{ profile: Profile, sql: unknown, timeoutS: unknown, agentRequest?: string }} o
+     * @returns {{ ok: true, plan: { id: string, profileName: string, database: string | number, statement: string, autoCommits: boolean, agentRequest?: string } } | { ok: false, problem: 'production' | 'bad-input', detail: string }}
      */
     plan(o) {
       if (o.profile.production) return { ok: false, problem: 'production', detail: 'this connection is marked production: write mode is off for it' }
@@ -62,9 +70,18 @@ export function createWrites(deps) {
       const t = deps.now()
       for (const [id, p] of plans) if (p.expiresAt < t) plans.delete(id)
       /** @type {Plan} */
-      const plan = { id: deps.newId(), profile: o.profile, sql: st.sql, timeoutMs: st.timeoutMs, autoCommits: o.profile.kind === 'mysql' && !MYSQL_ROW_CHANGES.has(firstWord('mysql', st.sql)), expiresAt: t + PLAN_LIFETIME_MS }
+      const plan = {
+        id: deps.newId(),
+        profile: o.profile,
+        sql: st.sql,
+        timeoutMs: st.timeoutMs,
+        autoCommits: o.profile.kind === 'mysql' && !MYSQL_ROW_CHANGES.has(firstWord('mysql', st.sql)),
+        expiresAt: t + PLAN_LIFETIME_MS,
+        agentRequest: o.agentRequest ?? null
+      }
       plans.set(plan.id, plan)
-      return { ok: true, plan: { id: plan.id, profileName: o.profile.name, database: o.profile.database, statement: plan.sql, autoCommits: plan.autoCommits } }
+      const agent = plan.agentRequest !== null ? { agentRequest: plan.agentRequest } : {}
+      return { ok: true, plan: { id: plan.id, profileName: o.profile.name, database: o.profile.database, statement: plan.sql, autoCommits: plan.autoCommits, ...agent } }
     },
 
     /**
@@ -76,9 +93,12 @@ export function createWrites(deps) {
       const plan = typeof o.planId === 'string' ? plans.get(o.planId) : undefined
       if (plan === undefined) return { ok: false, problem: 'no-plan', detail: 'that approval is no longer open: ask again' }
       plans.delete(plan.id)
-      if (deps.now() > plan.expiresAt) return { ok: false, problem: 'no-plan', detail: 'that approval waited too long: ask again' }
+      if (deps.now() > plan.expiresAt) {
+        settle(plan.agentRequest, { state: 'failed', detail: 'its approval in Database Explorer waited too long and was not run' })
+        return { ok: false, problem: 'no-plan', detail: 'that approval waited too long: ask again' }
+      }
       /** @type {Tx} */
-      const tx = { held: null, timer: null, state: 'running' }
+      const tx = { held: null, timer: null, state: 'running', agentRequest: plan.agentRequest, affectedRows: null }
       const id = deps.jobs.start({
         view: o.view,
         kind: plan.autoCommits ? 'statement' : 'transaction',
@@ -86,9 +106,11 @@ export function createWrites(deps) {
         stop: async () => {
           const h = tx.held
           if (h === null || tx.state === 'done') return
-          if (tx.state === 'running') await h.conn.cancel().catch(() => {})
+          const running = tx.state === 'running'
+          if (running) await h.conn.cancel().catch(() => {})
           if (!plan.autoCommits) await h.conn.rollback().catch(() => {})
           done(id, tx)
+          settle(tx.agentRequest, plan.autoCommits && running ? { state: 'failed', detail: 'it was stopped while it ran' } : { state: 'rolled-back', detail: STOPPED })
         }
       })
       txs.set(id, tx)
@@ -101,6 +123,7 @@ export function createWrites(deps) {
           // Stopped while it waited for a connection (its stop found nothing held): nothing runs, the connection goes
           if (stopped(id)) {
             done(id, tx)
+            settle(tx.agentRequest, { state: 'failed', detail: 'its panel stopped holding it, or Database Explorer stopped, before it ran' })
             return
           }
           const conn = tx.held.conn
@@ -112,6 +135,7 @@ export function createWrites(deps) {
             const r = await conn.run(plan.sql, { readOnly: false, timeoutMs: plan.timeoutMs, maxRows: MAX_ROWS })
             done(id, tx)
             deps.jobs.finish(id, { committed: true, autoCommitted: true, ...(r.affectedRows !== null ? { affectedRows: r.affectedRows } : {}) })
+            settle(tx.agentRequest, { state: 'committed', affectedRows: r.affectedRows, autoCommitted: true })
             return
           }
           await conn.begin()
@@ -121,6 +145,7 @@ export function createWrites(deps) {
           // back, not offered. An answer at the limit the driver says so itself, timing its own statement.
           if (timedOut) throw new Error('the statement ran to its time limit and was stopped')
           tx.state = 'open'
+          tx.affectedRows = r.affectedRows
           // Rows it answered (RETURNING) go with the notice as a statement's do: the panel shows them under their columns
           const kept = r.columns.length > 0 ? deps.results.keep(o.view, r) : null
           const shown = kept !== null ? { resultId: kept.id, columns: kept.columns, rowCount: kept.rowCount, cut: kept.cut, truncatedBytes: kept.truncatedBytes } : {}
@@ -135,6 +160,7 @@ export function createWrites(deps) {
               .then((/** @type {{ partial?: boolean } | undefined} */ rb) => {
                 done(id, tx)
                 deps.jobs.finish(id, { rolledBack: true, detail: 'time', ...(rb?.partial ? { partial: true } : {}) })
+                settle(tx.agentRequest, { state: 'rolled-back', detail: `nobody committed it within ${TX_MAX_MS / 60_000} minutes, so it was rolled back` })
               })
           }, TX_MAX_MS)
         } catch (e) {
@@ -143,6 +169,7 @@ export function createWrites(deps) {
           done(id, tx)
           const detail = e instanceof Error ? e.message : String(e)
           deps.jobs.finish(id, { failure: timedOut || isTimeout(detail) ? 'timeout' : 'failed', detail })
+          settle(tx.agentRequest, { state: 'failed', detail })
         } finally {
           if (guard !== null) deps.clearTimeout(guard)
         }
@@ -180,6 +207,7 @@ export function createWrites(deps) {
         done(id, tx)
         const detail = e instanceof Error ? e.message : String(e)
         deps.jobs.finish(id, { failure: 'failed', detail })
+        settle(tx.agentRequest, { state: 'failed', detail })
         return { ok: false, problem: 'failed', detail }
       } finally {
         if (wait !== null) deps.clearTimeout(wait)
@@ -191,11 +219,18 @@ export function createWrites(deps) {
             ? `the database did not answer the commit within ${END_MS / 1000} seconds: its connection was closed, so whether it committed is unknown`
             : `the database did not answer the rollback within ${END_MS / 1000} seconds: its connection was closed, which rolls it back`
         deps.jobs.finish(id, { failure: 'failed', detail })
+        settle(tx.agentRequest, { state: 'failed', detail })
         return { ok: false, problem: 'failed', detail }
       }
       // MySQL rolls back a non-transactional table's change (MyISAM, MEMORY) with a warning only: said, never claimed undone
       const partial = how === 'rollback' && /** @type {{ partial?: boolean } | undefined} */ (answer)?.partial === true
       deps.jobs.finish(id, how === 'commit' ? { committed: true } : { rolledBack: true, ...(partial ? { partial: true } : {}) })
+      settle(
+        tx.agentRequest,
+        how === 'commit'
+          ? { state: 'committed', affectedRows: tx.affectedRows }
+          : { state: 'rolled-back', detail: `the person rolled it back in Database Explorer${partial ? ', but a table that keeps no transactions kept its change' : ''}` }
+      )
       return partial ? { ok: true, partial: true } : { ok: true }
     }
   }

@@ -37,6 +37,200 @@
     "ui": "ui/index.html",
     "minAsteraVersion": "1.5.7",
     "permissions": ["commands.register", "files.read", "files.write", "panels.register", "workspace.read"],
+    "capabilities": ["agent-tool"],
+    "agentTools": [
+      {
+        "name": "connections",
+        "title": "List allowed connections",
+        "effect": "read",
+        "description": "The database connections the person allowed for agents in this project: id, name, kind (mysql, postgres or redis), host, port and database. No user and no password. Pass an id as connection to the other tools.",
+        "input": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "schema",
+        "title": "Read the schema",
+        "effect": "read",
+        "description": "One level of a MySQL or PostgreSQL connection's schema: its databases (PostgreSQL: schemas), a database's tables, a table's columns or its indexes.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "The id of a connection, from the connections tool."
+            },
+            "level": {
+              "type": "string",
+              "enum": [
+                "databases",
+                "tables",
+                "columns",
+                "indexes"
+              ],
+              "description": "databases needs nothing more; tables needs database; columns and indexes need database and table."
+            },
+            "database": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "A database (a schema for PostgreSQL)."
+            },
+            "table": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "A table of that database."
+            }
+          },
+          "required": [
+            "connection",
+            "level"
+          ]
+        }
+      },
+      {
+        "name": "query",
+        "title": "Run a read",
+        "effect": "read",
+        "description": "Runs one statement that reads (SELECT, WITH, VALUES, TABLE, SHOW; MySQL also DESCRIBE) on a MySQL or PostgreSQL connection, in a read-only transaction rolled back after, within 25 seconds. Answers at most 200 rows, each value cut at 1,000 characters, 40,000 characters in all; values of columns named like password, token, secret, key, hash, salt, email or phone are masked and named. Statements that act on the server or its files are refused.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "The id of a connection, from the connections tool."
+            },
+            "sql": {
+              "type": "string",
+              "maxLength": 100000,
+              "description": "One statement."
+            }
+          },
+          "required": [
+            "connection",
+            "sql"
+          ]
+        }
+      },
+      {
+        "name": "explain",
+        "title": "Explain a read",
+        "effect": "read",
+        "description": "The plan of one statement that reads, from EXPLAIN, without running it, on a MySQL or PostgreSQL connection. The same refusals as query.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "The id of a connection, from the connections tool."
+            },
+            "sql": {
+              "type": "string",
+              "maxLength": 100000,
+              "description": "One statement."
+            }
+          },
+          "required": [
+            "connection",
+            "sql"
+          ]
+        }
+      },
+      {
+        "name": "write",
+        "title": "Ask for a write",
+        "effect": "change",
+        "description": "Asks the person to run one statement that changes a MySQL or PostgreSQL connection. It waits on a card in Database Explorer; once the person runs it, it runs in a transaction they commit or roll back. Answers committed with the rows changed, or why it did not (declined, rolled back, not approved in time, failed). Never on a production connection.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "The id of a connection, from the connections tool."
+            },
+            "sql": {
+              "type": "string",
+              "maxLength": 100000,
+              "description": "One statement."
+            }
+          },
+          "required": [
+            "connection",
+            "sql"
+          ]
+        }
+      },
+      {
+        "name": "keys",
+        "title": "Scan Redis keys",
+        "effect": "read",
+        "description": "One SCAN step of a Redis connection: keys matching pattern with their type and time to live in milliseconds. Pass the cursor (and skip, when given) it answers to read the next step; cursor 0 means the scan is done.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "The id of a connection, from the connections tool."
+            },
+            "pattern": {
+              "type": "string",
+              "maxLength": 256,
+              "description": "A SCAN MATCH pattern, such as user:*. All keys when left out."
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 20,
+              "description": "The cursor the last step answered; 0 or left out to start."
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 1000,
+              "description": "SCAN's COUNT hint; 100 when left out."
+            },
+            "skip": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "The skip the last step answered, when it had more keys than one answer holds."
+            }
+          },
+          "required": [
+            "connection"
+          ]
+        }
+      },
+      {
+        "name": "value",
+        "title": "Read a Redis value",
+        "effect": "read",
+        "description": "One Redis key's type and value: a string, or the first 500 fields, members or items of a hash, set, sorted set or list, or the first 100 entries of a stream; each value cut at 1,000 characters.",
+        "input": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "The id of a connection, from the connections tool."
+            },
+            "key": {
+              "type": "string",
+              "maxLength": 65536,
+              "description": "The key."
+            }
+          },
+          "required": [
+            "connection",
+            "key"
+          ]
+        }
+      }
+    ],
     "contributes": {
       "panels": [{ "id": "explorer", "title": "Database" }],
       "commands": [{ "id": "open", "title": "Open Database Explorer", "panel": "explorer" }],

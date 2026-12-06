@@ -36,7 +36,7 @@ describe('Database Explorer’s manifest', () => {
       ui: 'ui/index.html',
       trust: 'trusted',
       minAsteraVersion: '1.5.7',
-      capabilities: []
+      capabilities: ['agent-tool']
     })
     expect(parsed.manifest.permissions).toEqual(['commands.register', 'files.read', 'files.write', 'panels.register', 'workspace.read'])
     expect(parsed.manifest.settings).toEqual([])
@@ -45,6 +45,28 @@ describe('Database Explorer’s manifest', () => {
       commands: [{ id: 'open', title: 'Open Database Explorer', panel: 'explorer' }],
       sidebar: [{ id: 'side', title: 'Database', panel: 'explorer' }]
     })
+  })
+
+  // Plugin agent tools design §6: the seven tools, each answered by the Host code, every one but connections naming one
+  it('offers agents the seven tools of the design, each one its Host code answers', async () => {
+    const parsed = parseManifest(json('package.json'))
+    if (!parsed.ok) throw new Error(parsed.problems.join('; '))
+    const tools = parsed.manifest.agentTools ?? []
+    expect(tools.map((t) => [t.name, t.effect])).toEqual([
+      ['connections', 'read'],
+      ['schema', 'read'],
+      ['query', 'read'],
+      ['explain', 'read'],
+      ['write', 'change'],
+      ['keys', 'read'],
+      ['value', 'read']
+    ])
+    for (const t of tools) if (t.name !== 'connections') expect(t.input.required, t.name).toContain('connection')
+    expect(tools.find((t) => t.name === 'schema')?.input.properties.level).toMatchObject({ enum: ['databases', 'tables', 'columns', 'indexes'] })
+    const { serverRig } = await import('./serverRig')
+    const rig = serverRig()
+    const call = { id: 'c', effect: 'read', approveBy: null, project: null, agent: null }
+    for (const t of tools) expect(await rig.tool(t.name, {}, call), t.name).not.toMatchObject({ refused: { problem: 'unknown-tool' } })
   })
 
   it('bundles its three drivers at exact versions, builds their notices, is private and names its source', () => {
