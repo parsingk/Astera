@@ -34,10 +34,6 @@ export function createExports(deps) {
     piece(id, offset) {
       const x = typeof id === 'string' ? kept.get(id) : undefined
       return x === undefined ? null : textPiece(x.text, offset)
-    },
-    /** @param {string} view */
-    drop(view) {
-      for (const [id, x] of kept) if (x.view === view) kept.delete(id)
     }
   }
 }

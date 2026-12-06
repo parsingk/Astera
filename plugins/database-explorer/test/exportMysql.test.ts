@@ -64,7 +64,8 @@ const SHOP: Fixture = {
     orders:
       'CREATE TABLE `orders` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  `customer_id` int NOT NULL,\n  `status` varchar(10) NOT NULL,\n  PRIMARY KEY (`id`),\n  CONSTRAINT `fk_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`)\n) ENGINE=InnoDB AUTO_INCREMENT=12401 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
   },
-  views: { v_open: { body: "select `shop`.`orders`.`id` AS `id` from `shop`.`orders` where (`shop`.`orders`.`status` = 'shop`.')", reads: ['orders'] } },
+  // After USE, MySQL names tables without the database (measured, Task 12); three-part names and routine calls keep it
+  views: { v_open: { body: "select `shop`.`orders`.`id` AS `id` from `orders` where (`shop`.`orders`.`status` = 'shop`.')", reads: ['orders'] } },
   routines: { close_order: { type: 'PROCEDURE', create: "CREATE DEFINER=`root`@`%` PROCEDURE `close_order`(IN p_id INT)\nBEGIN\n  UPDATE orders SET status = 'done;' WHERE id = p_id;\nEND" } },
   triggers: { orders_bi: { table: 'orders', create: "CREATE DEFINER=`root`@`%` TRIGGER `orders_bi` BEFORE INSERT ON `orders` FOR EACH ROW SET NEW.status = 'open'" } },
   keys: [['orders', 'shop', 'customers']]
@@ -91,6 +92,9 @@ describe('the MySQL export', () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     expect(s[at[2] - 1]).toBe(`SET SESSION sql_mode = '${MODE}'`)
     expect(s[at[4] - 1]).toBe(`SET SESSION sql_mode = '${MODE}'`)
+    // Final review: the views after a routine were made under the routine's sql_mode, not the session's
+    expect(s[at[2] + 1]).toBe('SET SESSION sql_mode = @OLD_SQL_MODE')
+    expect(s[at[4] + 1]).toBe('SET SESSION sql_mode = @OLD_SQL_MODE')
     expect(s.every((t: string) => classify('mysql', t).action === 'run')).toBe(true)
     expect(r.references).toEqual([])
     expect(r.leftOut).toEqual([])
@@ -104,6 +108,20 @@ describe('the MySQL export', () => {
     expect(open).toBeGreaterThanOrEqual(0)
     expect(recent).toBeGreaterThan(open)
     expect(s[open]).toBe("CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v_open` AS select `orders`.`id` AS `id` from `orders` where (`orders`.`status` = 'shop`.')")
+  })
+
+  // Final review: a table named as the database lost its name in a view, and a partitioned table kept its counter
+  it('takes the source database only off routine calls and three-part names, and the counter off a partitioned table', async () => {
+    const r = await exported({
+      tables: {
+        shop: 'CREATE TABLE `shop` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4\n/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB,\n PARTITION p1 VALUES LESS THAN MAXVALUE ENGINE = InnoDB) */'
+      },
+      views: { v: { body: 'select `shop`.`id` AS `id`,`shop`.`f`(`shop`.`id`) AS `x`,`shop`.`shop`.`id` AS `y` from `shop`', reads: ['shop'] } }
+    })
+    const s = statements(r.text)
+    expect(s.find((t: string) => t.includes('VIEW `v`'))).toBe('CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v` AS select `shop`.`id` AS `id`,`f`(`shop`.`id`) AS `x`,`shop`.`id` AS `y` from `shop`')
+    expect(r.text).not.toMatch(/AUTO_INCREMENT=\d/)
+    expect(r.text).toContain('PARTITION p1 VALUES LESS THAN MAXVALUE')
   })
 
   it('exports chosen tables: their triggers, views that read only them, and names the tables their keys reference', async () => {

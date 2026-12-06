@@ -43,7 +43,7 @@ const APP: Rows = {
   schema: [['app', "COMMENT ON SCHEMA app IS 'the shop'"]],
   extensions: [['CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public']],
   enums: [['mood', "CREATE TYPE app.mood AS ENUM ('sad', 'ok')", null]],
-  domains: [['code', "CREATE DOMAIN app.code AS text CONSTRAINT code_check CHECK ((VALUE ~ '^[a-z]+$'::text))", "COMMENT ON DOMAIN app.code IS 'a code'"]],
+  domains: [['code', 'CREATE DOMAIN app.code AS text', "COMMENT ON DOMAIN app.code IS 'a code'", ["ALTER DOMAIN app.code ADD CONSTRAINT code_check CHECK ((VALUE ~ '^[a-z]+$'::text))"]]],
   composites: [],
   sequences: [['orders_no_seq', 'CREATE SEQUENCE app.orders_no_seq AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE', 'ALTER SEQUENCE app.orders_no_seq OWNED BY app.orders.no', 'orders', ['orders']]],
   functions: [
@@ -106,6 +106,17 @@ describe('the PostgreSQL export', () => {
     const table = s.findIndex((t: string) => t.startsWith('CREATE TABLE app.customers'))
     expect(s.findIndex((t: string) => t.includes('FUNCTION app.next_code'))).toBeLessThan(table)
     expect(s.findIndex((t: string) => t.includes('FUNCTION app.open_orders'))).toBeGreaterThan(table)
+  })
+
+  // Final review: a domain whose check calls a function of the schema was made before that function
+  it('adds a domain’s checks after the functions made before the tables', async () => {
+    const s = statements((await run(APP)).text)
+    const domain = s.indexOf('CREATE DOMAIN app.code AS text')
+    const fn = s.findIndex((t: string) => t.includes('FUNCTION app.next_code'))
+    const check = s.indexOf("ALTER DOMAIN app.code ADD CONSTRAINT code_check CHECK ((VALUE ~ '^[a-z]+$'::text))")
+    const table = s.findIndex((t: string) => t.startsWith('CREATE TABLE app.customers'))
+    expect([domain, fn, check, table].every((x) => x >= 0)).toBe(true)
+    expect(domain < fn && fn < check && check < table).toBe(true)
   })
 
   it('orders views and the functions they call by their dependencies', async () => {

@@ -96,7 +96,5 @@ describe('the exports kept', () => {
     const e = kept.keep('viewD', 'five')
     expect(kept.piece(b, 0)).toBeNull()
     expect([c, d, e].map((id) => kept.piece(id, 0)?.text)).toEqual(['three', 'four', 'five'])
-    kept.drop('viewC')
-    expect(kept.piece(d, 0)).toBeNull()
   })
 })

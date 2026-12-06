@@ -4,7 +4,8 @@
 // so every name the server's own pg_get_*def functions and format('%I') write comes qualified and quoted as pg_dump
 // writes it. The file: the schema (CREATE SCHEMA IF NOT EXISTS) and check_function_bodies off; enums, domains and
 // composite types; sequences no identity column owns; functions that depend on no table or view of the schema (a
-// column default may call one); tables with their columns, primary key, unique, check and exclusion constraints;
+// column default may call one); the domains' checks (one may call those functions); tables with their columns,
+// primary key, unique, check and exclusion constraints;
 // ALTER SEQUENCE … OWNED BY; foreign keys after every table (one to a table not exported written as a comment);
 // indexes; views, materialized views (WITH NO DATA) and the remaining functions in the order they depend on each other;
 // materialized views' indexes; triggers; comments. What the catalog holds that this does not export is named in the
@@ -38,9 +39,10 @@ GROUP BY n.nspname, t.typname, t.oid ORDER BY t.typname`,
 SELECT t.typname, format('CREATE DOMAIN %I.%I AS %s', n.nspname, t.typname, format_type(t.typbasetype, t.typtypmod))
   || ${COLLATE('t.typcollation', '(SELECT b.typcollation FROM pg_type b WHERE b.oid = t.typbasetype)')}
   || CASE WHEN t.typdefaultbin IS NOT NULL THEN ' DEFAULT ' || pg_get_expr(t.typdefaultbin, 0) ELSE '' END
-  || CASE WHEN t.typnotnull THEN ' NOT NULL' ELSE '' END
-  || COALESCE((SELECT string_agg(format(' CONSTRAINT %I %s', k.conname, pg_get_constraintdef(k.oid)), '' ORDER BY k.conname) FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'c'), ''),
-  ${commentOn('DOMAIN', "format('%I.%I', n.nspname, t.typname)", "obj_description(t.oid, 'pg_type')")}
+  || CASE WHEN t.typnotnull THEN ' NOT NULL' ELSE '' END,
+  ${commentOn('DOMAIN', "format('%I.%I', n.nspname, t.typname)", "obj_description(t.oid, 'pg_type')")},
+  ARRAY(SELECT format('ALTER DOMAIN %I.%I ADD CONSTRAINT %I %s', n.nspname, t.typname, k.conname, pg_get_constraintdef(k.oid))
+    FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'c' ORDER BY k.conname)
 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace LEFT JOIN pg_collation co ON co.oid = t.typcollation LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
 WHERE n.nspname = $1 AND t.typtype = 'd' AND ${notExtension('pg_type', 't.oid')} ORDER BY t.typname`,
   composites: `-- export: composites
@@ -249,10 +251,13 @@ async function assemble(read, o) {
     leave('foreign', tableRows.filter((t) => t.relkind === 'f').map((t) => t.name))
   }
 
+  /** A domain's checks, added once the functions they may call are made. @type {string[]} */
+  const domainChecks = []
   for (const key of /** @type {const} */ (['enums', 'domains', 'composites']))
     for (const r of await read(key)) {
       add(String(r[1]), key === 'domains' ? 'CREATE DOMAIN' : 'CREATE TYPE')
       comment(r[2])
+      if (key === 'domains') domainChecks.push(...list(r[3]))
     }
 
   for (const r of await read('sequences')) {
@@ -277,6 +282,7 @@ async function assemble(read, o) {
 
   const early = fnRows.filter((f) => !f.onRelation)
   for (const f of early) add(f.def, f.kind === 'p' ? 'CREATE PROCEDURE' : 'CREATE FUNCTION')
+  for (const c of domainChecks) add(c, 'ALTER DOMAIN')
 
   // Columns and constraints, by table
   /** @type {Map<string, string[]>} */

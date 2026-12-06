@@ -1,13 +1,14 @@
 // @ts-check
 // A MySQL database's structure as a file `mysql` runs as it is (schema export and import design, "Export", MySQL). The
 // statements are the server's own (SHOW CREATE …), read on the export's connection after `USE` of the database, so a
-// view's body names its tables without the database (and any qualifier left naming the source database is taken out,
-// so the file builds into any database). A table loses its AUTO_INCREMENT counter (the data's state); a view, routine
-// or trigger loses its DEFINER (so it runs for whoever imports it). FOREIGN_KEY_CHECKS is off while the tables are
-// made, so they come in name order whatever their keys reference. Routines come before views (MySQL checks the
-// functions a view calls when it is made; a routine's body is not checked), views in the order they read each other,
-// triggers last; each routine and trigger is made under the sql_mode it was made under, and the session's comes back
-// at the end. No CREATE DATABASE and no USE in the file. Events are not exported, and are named as left out.
+// view's body names its tables without the database (and the qualifier left naming the source database, on a routine
+// call or a three-part name, is taken out, so the file builds into any database). A table loses its AUTO_INCREMENT
+// counter (the data's state); a view, routine or trigger loses its DEFINER (so it runs for whoever imports it).
+// FOREIGN_KEY_CHECKS is off while the tables are made, so they come in name order whatever their keys reference.
+// Routines come before views (MySQL checks the functions a view calls when it is made; a routine's body is not
+// checked), views in the order they read each other, triggers last; each routine and trigger is made under the sql_mode
+// it was made under, the session's coming back after each. No CREATE DATABASE and no USE in the file. Events are not
+// exported, and are named as left out.
 import { sqlFile } from './importPlan.mjs'
 import { classify, quoteName } from './sqlClassify.mjs'
 
@@ -23,7 +24,9 @@ const ROWS = 100_001
 export const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 /**
- * `text` without a backtick-quoted `db` qualifier (`` `shop`. ``) outside strings.
+ * `text` without a backtick-quoted `db` qualifier (`` `shop`. ``) outside strings, where it can only name the database:
+ * before a routine call (`` `shop`.`f`( ``) or a three-part name (`` `shop`.`t`.`c` ``). A two-part `` `shop`.`id` `` is a
+ * table named as the database and its column, and stays (after USE, MySQL names tables without the database).
  * @param {string} text
  * @param {string} db
  */
@@ -31,6 +34,20 @@ export function withoutQualifier(text, db) {
   let out = ''
   let i = 0
   const n = text.length
+  /** Where the backtick-quoted name opening at `at` ends (its closing backtick). @param {number} at */
+  const closing = (at) => {
+    let j = at + 1
+    while (j < n && !(text[j] === '`' && text[j + 1] !== '`')) j += text[j] === '`' ? 2 : 1
+    return j
+  }
+  /** Whether a quoted name opening at `at` is followed by `(` (after white space) or by `.`. @param {number} at */
+  const callOrPart = (at) => {
+    if (text[at] !== '`') return false
+    let j = closing(at) + 1
+    if (text[j] === '.') return true
+    while (j < n && /\s/.test(text[j])) j++
+    return text[j] === '('
+  }
   while (i < n) {
     const c = text[i]
     if (c === "'" || c === '"') {
@@ -47,10 +64,9 @@ export function withoutQualifier(text, db) {
       continue
     }
     if (c === '`') {
-      let j = i + 1
-      while (j < n && !(text[j] === '`' && text[j + 1] !== '`')) j += text[j] === '`' ? 2 : 1
+      const j = closing(i)
       const name = text.slice(i + 1, j).split('``').join('`')
-      if (name === db && text[j + 1] === '.') {
+      if (name === db && text[j + 1] === '.' && callOrPart(j + 2)) {
         i = j + 2
         continue
       }
@@ -90,11 +106,8 @@ export async function exportMysql(conn, o) {
   }
   /** @param {string} name */
   const q = (name) => quoteName('mysql', name)
-  /** @param {string} sql */
-  const lastLineWithout = (sql) => {
-    const at = sql.lastIndexOf('\n')
-    return sql.slice(0, at + 1) + sql.slice(at + 1).replace(/ AUTO_INCREMENT=\d+\b/, '')
-  }
+  /** A table's statement without its counter, on the line of its options (the one opening with `) `, partitions after it). @param {string} sql */
+  const withoutCounter = (sql) => sql.replace(/^(\) [^\n]*?) AUTO_INCREMENT=\d+\b/m, '$1')
 
   await conn.run(`USE ${q(db)}`, { readOnly: false, timeoutMs: left(), maxRows: 2 })
   const all = (await read("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME", [db])).rows.map((r) => String(r[0])).sort(byName)
@@ -110,6 +123,8 @@ export async function exportMysql(conn, o) {
   ]
   /** @param {string} mode */
   const modeEntry = (mode) => ({ text: `SET SESSION sql_mode = '${mode.split("'").join("''")}'`, delimiter: ';', kind: 'SET' })
+  /** After each routine and trigger: what comes next is made under the session's sql_mode again. */
+  const modeBack = { text: 'SET SESSION sql_mode = @OLD_SQL_MODE', delimiter: ';', kind: 'SET' }
   /** @type {Counts} */
   const counts = { tables: 0, views: 0, routines: 0, triggers: 0 }
   /** @type {Array<{ what: string, names: string[] }>} */
@@ -118,7 +133,7 @@ export async function exportMysql(conn, o) {
   for (const t of tables) {
     const create = cell(await read(`SHOW CREATE TABLE ${q(t)}`), 'Create Table')
     if (create === null) continue
-    entries.push({ text: lastLineWithout(create), delimiter: ';', kind: 'CREATE TABLE' })
+    entries.push({ text: withoutCounter(create), delimiter: ';', kind: 'CREATE TABLE' })
     counts.tables++
   }
 
@@ -136,7 +151,7 @@ export async function exportMysql(conn, o) {
         unreadable.push(r.name)
         continue
       }
-      entries.push(modeEntry(cell(shown, 'sql_mode') ?? ''), { text: classify('mysql', create).text, delimiter: ';;', kind: `CREATE ${r.type}` })
+      entries.push(modeEntry(cell(shown, 'sql_mode') ?? ''), { text: classify('mysql', create).text, delimiter: ';;', kind: `CREATE ${r.type}` }, modeBack)
       counts.routines++
     }
     if (unreadable.length > 0) leftOut.push({ what: 'unreadable-routine', names: unreadable })
@@ -181,7 +196,7 @@ export async function exportMysql(conn, o) {
       const shown = await read(`SHOW CREATE TRIGGER ${q(t.name)}`)
       const create = cell(shown, 'SQL Original Statement')
       if (create === null) continue
-      entries.push(modeEntry(cell(shown, 'sql_mode') ?? ''), { text: classify('mysql', create).text, delimiter: ';;', kind: 'CREATE TRIGGER' })
+      entries.push(modeEntry(cell(shown, 'sql_mode') ?? ''), { text: classify('mysql', create).text, delimiter: ';;', kind: 'CREATE TRIGGER' }, modeBack)
       counts.triggers++
     }
   }
