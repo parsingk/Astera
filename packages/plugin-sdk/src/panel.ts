@@ -29,7 +29,8 @@ export const PANEL_METHODS = [
   'host.send',
   'host.onMessage',
   'clipboard.writeText',
-  'agentCalls'
+  'agentCalls',
+  'jobs.fromSource'
 ] as const
 export type PanelMethod = (typeof PANEL_METHODS)[number]
 
@@ -102,6 +103,7 @@ export const PANEL_ERROR_CODES = [
   'INVALID_ARGUMENTS',
   'NETWORK',
   'NOT_ANSWERED',
+  'NOT_A_SOURCE',
   'NOT_FOUND',
   'NOT_GRANTED',
   'NOT_INSTALLED',
@@ -245,6 +247,13 @@ export interface AsteraPanelBridge {
   /** What agents asked of this plugin's tools in the panel's project, newest first, kept by Astera: the last 200 calls of
    *  the last 7 days (plugin agent tools design §5). No permission. */
   agentCalls(): Promise<{ calls: PanelAgentCall[] }>
+  jobs: {
+    /** Key press or click; for a plugin with the `job-source` capability. Opens Astera's own window for making a Job from
+     *  the plugin's item `itemId` (1 to 500 characters), in this panel's project: the person makes the Job there, or not.
+     *  Answers `{ opened: true }` once the window is asked to open; `NOT_A_SOURCE` for a plugin with no job source and
+     *  `NO_PROJECT` for a panel opened in no project. */
+    fromSource(itemId: string): Promise<{ opened: true }>
+  }
 }
 
 /** One agent call of a plugin tool, as `agentCalls` gives it. `agent` is the session's name, `vendor` its agent

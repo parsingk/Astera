@@ -833,6 +833,7 @@ describe('the panel broker in main', () => {
     grantOrigin?: (a: unknown) => Promise<Answer>
     ids?: number[]
     files?: unknown
+    opened?: unknown[]
   }) {
     const m = make(o.rows ?? [row({ permissions: ['panels.register', 'network.request', 'files.read', 'files.write'] })], { now: () => clock })
     const host = o.host ?? hostOf({})
@@ -848,7 +849,8 @@ describe('the panel broker in main', () => {
         asks.push(a)
         return o.ask ? o.ask(a) : null
       }) as never,
-      ...(o.files ? { files: o.files as never } : {})
+      ...(o.files ? { files: o.files as never } : {}),
+      ...(o.opened ? { openSourceJob: (a: unknown) => void o.opened?.push(a) } : {})
     })
     const gs: ReturnType<typeof brokerGuest>[] = []
     for (const id of o.ids ?? [1]) {
@@ -926,6 +928,60 @@ describe('the panel broker in main', () => {
     const { m } = await open({})
     await expect(m.guests.call(1, 'clipboard.writeText', { text: 'x' })).rejects.toThrow(/^NO_GESTURE/)
     expect(clipboardWrites).toEqual([])
+  })
+
+  // Batch C design §1b: a source plugin's panel opens Astera's own window for making a Job from one of its items
+  it('refuses jobs.fromSource for a plugin with no job source', async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ permissions: ['panels.register'] })], opened })
+    press(g)
+    await expect(m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:g/p#7' })).rejects.toThrow(/^NOT_A_SOURCE/)
+    expect(opened).toEqual([])
+  })
+
+  it('refuses jobs.fromSource with no click in the last 5 seconds', async () => {
+    const opened: unknown[] = []
+    const { m } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    await expect(m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:g/p#7' })).rejects.toThrow(/^NO_GESTURE/)
+    expect(opened).toEqual([])
+  })
+
+  it("opens the source window in the panel's own project", async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    press(g)
+    expect(await m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:g/p#7' })).toEqual({ opened: true })
+    expect(opened).toEqual([{ projectPath: path.resolve('/work/proj'), source: 'hello-panel', item: 'c1:g/p#7' }])
+  })
+
+  it("never takes a project or a source from the panel's payload", async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    press(g)
+    await m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:g/p#7', projectPath: 'C:\other', source: 'github' })
+    expect(opened).toEqual([{ projectPath: path.resolve('/work/proj'), source: 'hello-panel', item: 'c1:g/p#7' }])
+  })
+
+  it('refuses an item id that is not text of 1 to 500 characters', async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    press(g)
+    for (const itemId of ['', 'x'.repeat(501), 7]) await expect(m.guests.call(1, 'jobs.fromSource', { itemId })).rejects.toThrow(/^BAD_VALUE/)
+    expect(opened).toEqual([])
+  })
+
+  it('refuses jobs.fromSource from a panel opened in no project', async () => {
+    const opened: unknown[] = []
+    const m = make([row({ permissions: ['panels.register'], capabilities: ['job-source'] })], { now: () => clock })
+    m.guests.brokerFrom({ host: (async () => ({ ok: true, body: {} })) as never, grantOrigin: (async () => ({ ok: true, body: {} })) as never, ask: (async () => null) as never, openSourceJob: (a: unknown) => void opened.push(a) })
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(71, p.partition)
+    m.guests.attached(g as never)
+    press(g)
+    await expect(m.guests.call(71, 'jobs.fromSource', { itemId: 'c1:g/p#7' })).rejects.toThrow(/^NO_PROJECT/)
+    expect(opened).toEqual([])
   })
 
   it('refuses a clipboard text that is not a string with BAD_VALUE', async () => {

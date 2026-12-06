@@ -3539,6 +3539,16 @@ export default function App(): React.JSX.Element {
    *  The project is kept rather than read live, so a tab change while it is open does not move the Job elsewhere (4c
    *  final review M17). */
   const [sourceJobOpen, setSourceJobOpen] = useState<string | null>(null)
+  // The source and item a plugin's panel opened that window on (batch C design §1b)
+  const [sourceJobStart, setSourceJobStart] = useState<{ source: string; item: string } | undefined>(undefined)
+  useEffect(
+    () =>
+      window.api.on('plugins:source-job', (m) => {
+        setSourceJobStart({ source: m.source, item: m.item })
+        setSourceJobOpen(m.projectPath)
+      }),
+    []
+  )
 
   // A remote Run's detail: read from the latest remote snapshot, asked again only when its key changes.
   const remoteSnapshotRef = useRef(remoteSnapshot)
@@ -6072,7 +6082,10 @@ export default function App(): React.JSX.Element {
                   if (currentProject) setNewRunOpen(true)
                 }}
                 onNewFromSource={() => {
-                  if (currentProject) setSourceJobOpen(currentProject)
+                  if (currentProject) {
+                    setSourceJobStart(undefined)
+                    setSourceJobOpen(currentProject)
+                  }
                 }}
                 // Run 을 물러나게 한다. **확인을 여기서 받는다** — 되돌릴 수 없고, 지워지는 것을
                 // 세어 보여 줄 수 있는 곳이 스냅숏을 든 이 자리다. 워크트리는 건드리지 않으므로
@@ -7541,12 +7554,18 @@ export default function App(): React.JSX.Element {
       )}
       {sourceJobOpen !== null && (
         <SourceJobModal
+          key={sourceJobStart ? `${sourceJobStart.source}|${sourceJobStart.item}` : 'jobs'}
           projectPath={sourceJobOpen}
           accounts={accounts}
-          onClose={() => setSourceJobOpen(null)}
+          {...(sourceJobStart ? { start: sourceJobStart } : {})}
+          onClose={() => {
+            setSourceJobOpen(null)
+            setSourceJobStart(undefined)
+          }}
           onCreated={(jobId) => {
             const project = sourceJobOpen
             setSourceJobOpen(null)
+            setSourceJobStart(undefined)
             // As NewRunModal's: the Job made opens at once (plan P5)
             setOpenRun({ projectPath: project, runId: jobId })
           }}
@@ -7556,6 +7575,7 @@ export default function App(): React.JSX.Element {
             if (orchSnapshot === null || !findRun(orchSnapshot, jobId)) return
             const project = sourceJobOpen
             setSourceJobOpen(null)
+            setSourceJobStart(undefined)
             setOpenRun({ projectPath: project, runId: jobId })
           }}
         />

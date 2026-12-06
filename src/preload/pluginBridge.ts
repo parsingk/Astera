@@ -98,5 +98,9 @@ contextBridge.exposeInMainWorld('astera', {
   clipboard: {
     /** Right after the person's click or key press in this panel; nothing reads the clipboard. */
     writeText: (text: unknown) => call('clipboard.writeText', { text })
+  },
+  // Batch C design §1b: Astera's own window for making a Job from one of the plugin's items, in this panel's project
+  jobs: {
+    fromSource: (itemId: unknown) => call('jobs.fromSource', { itemId })
   }
 })

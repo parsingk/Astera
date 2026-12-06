@@ -464,6 +464,7 @@ in the panel within the last 5 seconds.
 | `window.astera.host.onMessage(listener)` | Host code | no | a function that stops listening; the listener gets each `ctx.panels.post` message |
 | `window.astera.clipboard.writeText(text)` | nothing | yes | `null`; the text is on the clipboard. Nothing reads the clipboard |
 | `window.astera.agentCalls()` | nothing | no | `{ calls }`: what agents asked of this plugin's tools in the panel's project, newest first ([`PanelAgentCall`](#panelagentcall)) |
+| `window.astera.jobs.fromSource(itemId)` | nothing | yes | `{ opened: true }`: Astera's own window for making a Job from the plugin's item (1 to 500 characters) opened in the panel's project, where the person makes the Job or not. Only for a plugin with the `job-source` capability (`NOT_A_SOURCE` otherwise); `NO_PROJECT` for a panel opened in no project |
 
 A call's arguments travel as JSON, at most 64 KiB, or 10 MiB for `window.astera.net.request`,
 `window.astera.files.save` and `window.astera.clipboard.writeText`; a larger call is refused with `PAYLOAD_TOO_LARGE`
@@ -487,7 +488,7 @@ button.addEventListener('click', async () => {
 ### `PANEL_METHODS`
 
 ```typescript
-const PANEL_METHODS = ['context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create', 'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText', 'agentCalls'] as const
+const PANEL_METHODS = ['context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create', 'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText', 'agentCalls', 'jobs.fromSource'] as const
 ```
 
 The methods of `window.astera`, as Astera's bridge names them.
@@ -546,6 +547,7 @@ Every code a call can be refused with. The sentence after the code is for a pers
 | `INVALID_ARGUMENTS` | the call's arguments are not what the method takes |
 | `NETWORK` | the address could not be resolved or reached |
 | `NOT_ANSWERED` | the person closed the prompt without answering; the next call asks again |
+| `NOT_A_SOURCE` | `jobs.fromSource` from the panel of a plugin with no job source |
 | `NOT_FOUND` | the file is not there, is not a file, or has not been saved yet |
 | `NOT_GRANTED` | the plugin may not reach that origin, or not for that method |
 | `NOT_INSTALLED` | the plugin is not installed |

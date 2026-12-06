@@ -19,6 +19,9 @@ is the guide.
 - `ctx.net`, `PluginNet` and `PluginNetOrigin`: Host code granted `network.request` reaches the network through Astera's
   broker, as its panels do, with the panel secrets filled in by Astera and never handed to the plugin; `origins` keeps a
   request and its redirects to a list of origins; `ctx.net.origins()` and `ctx.net.secrets()` list what the plugin holds.
+- `window.astera.jobs.fromSource(itemId)`: a job source plugin's panel opens Astera's own window for making a Job from one
+  of its items, in the panel's project, after the person's click; the person makes the Job there. New refusal code
+  `NOT_A_SOURCE`.
 - `ctx.statusBar.set(id, text)`: Host code changes the text of one of its own status bar items (at most 24 characters,
   one line; an empty text shows the manifest's again), shown at once and then at most once a second per item.
 

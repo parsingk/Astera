@@ -5365,7 +5365,9 @@ export function registerIpc(
       write: (root, file, text) => writeWithinRoot(root, file, text),
       ask: panelAsker.ask,
       token: () => randomBytes(16).toString('hex')
-    })
+    }),
+    // A source plugin's panel opening the Jobs view's window on one of its items (batch C design §1b)
+    openSourceJob: (a) => send('plugins:source-job', a)
   })
   ipcMain.handle('plugins.openFileIn', (_e, pluginId: unknown, panelId: unknown, file: unknown) => panelGuests.openFileIn(pluginId, panelId, file))
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))

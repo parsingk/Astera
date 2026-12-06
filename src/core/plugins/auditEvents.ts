@@ -24,6 +24,8 @@ export const AUDIT_EVENTS = [
   'file-saved',
   // Plugin panel theme design: a panel wrote the clipboard (its size, never its text)
   'clipboard-written',
+  // Batch C design §1b: a panel opened Astera's window for making a job from one of its plugin's items
+  'source-job-opened',
   // The install transaction (PE-D part 1): a new copy's health check, and the rollback of a failed update
   'activated',
   'activation-failed',

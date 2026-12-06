@@ -119,7 +119,7 @@ describe('the source readers', () => {
     expect(interfaceMembers(INDEX, 'PluginDefinition')).toEqual(['activate', 'deactivate', 'onEvent', 'onPanelMessage'])
     expect(interfaceMembers(PANEL, 'AsteraPanelBridge')).toEqual(expect.arrayContaining(['context', 'net', 'net.request', 'host.onMessage']))
     // The bridge's methods, read from its interface, are the list the SDK exports
-    const bridge = interfaceMembers(PANEL, 'AsteraPanelBridge').filter((m) => !['net', 'secrets', 'files', 'storage', 'host', 'clipboard'].includes(m))
+    const bridge = interfaceMembers(PANEL, 'AsteraPanelBridge').filter((m) => !['net', 'secrets', 'files', 'storage', 'host', 'clipboard', 'jobs'].includes(m))
     expect([...bridge].sort()).toEqual([...PANEL_METHODS].sort())
   })
 

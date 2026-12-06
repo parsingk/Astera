@@ -14,7 +14,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
 }))
 
-const { SourceJobView, EMPTY_LIST, EMPTY_PANE, canMake, jobToOpen, listAfter, madeOutcome, paneOnDetail, paneOnPick, paneOnSource, sourceChoice, sourceFailure } =
+const { SourceJobView, EMPTY_LIST, EMPTY_PANE, canMake, jobToOpen, listAfter, madeOutcome, paneOnDetail, paneOnPick, paneOnSource, sourceChoice, sourceFailure, startSource } =
   await import('./SourceJobModal')
 /** The helpers' `t`, worded as the mocked hook words it: the key, and its parameters when there are any. */
 const t = ((key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key)) as never
@@ -246,5 +246,20 @@ describe('the window, after its review', () => {
   // M18: "Job exists" opens the newest Job made from the ticket
   it('opens the newest Job made from an item', () => {
     expect(jobToOpen(['job_1', 'job_2'])).toBe('job_2')
+  })
+})
+
+// Batch C design §1b: a plugin's panel opened this window on one of its items
+describe('startSource', () => {
+  const start = { source: 'gitlab', item: 'c1:g/p#7' }
+  const rows = [{ id: 'gitlab', displayName: 'GitLab', ready: true, needsProject: false }]
+  it('picks the source and the item once the sources are read and that source is ready', () => {
+    expect(startSource(rows, start)).toEqual(start)
+  })
+  it('picks nothing while the sources are not read, or for a source missing or not ready', () => {
+    expect(startSource(null, start)).toBeNull()
+    expect(startSource([], start)).toBeNull()
+    expect(startSource([{ ...rows[0], ready: false }], start)).toBeNull()
+    expect(startSource(rows, undefined)).toBeNull()
   })
 })

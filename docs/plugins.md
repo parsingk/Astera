@@ -662,7 +662,8 @@ when there is one, who made the change (`app` or `cli`), the version and a detai
 - what its panels were allowed and did through the broker: `access-granted` and `access-removed` for an origin or a
   panel secret, `network` for each request answered (its method, origin, status, size and time, never its path, query
   or body), `network-refused` for one refused, `file-saved` for a file a panel saved, and `clipboard-written` for
-  text a panel put on the clipboard (its size in characters, never the text);
+  text a panel put on the clipboard (its size in characters, never the text), and `source-job-opened` when a panel
+  opened Astera's window for making a Job from one of its plugin's items;
 - its installs: `activated` when a new copy passed its health check, `activation-failed` when it did not, with the
   reason, `rolled-back` when a failed update was replaced by the previous version, and `cancelled` when a person
   cancelled an install or a catalog download before it was placed;
@@ -1078,6 +1079,7 @@ those, and new files the person names). The manifest may add:
 | `host.onMessage(listener)` | Host code | no |
 | `clipboard.writeText(text)` answers null | nothing | yes |
 | `agentCalls()` answers `{ calls }`, what agents asked of the plugin's tools in this project ([agent tools](#agent-tools)) | nothing | no |
+| `jobs.fromSource(itemId)` answers `{ opened: true }`: Astera's window for making a Job from that item of the plugin's job source opens in this project, and the person makes the Job there or not | the `job-source` capability | yes |
 
 - **Clipboard.** `clipboard.writeText` takes a call of at most 10 MiB as JSON (its `{ text }`, where a tab, a newline or
   a quote counts twice) and puts the text on the clipboard, only right after the person's click or key press in the

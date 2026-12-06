@@ -102,7 +102,10 @@ const DEAD_PROXY = { proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loop
 
 /** What the broker reads of the plugin a page was prepared for (PE-B part 1): its grant, whether it has Host code, how
  *  people know it and the panel, and the project the tab gave, whatever `workspace.read` says. */
-type BrokerFacts = { granted: string[]; hasHost: boolean; pluginName: string; panelTitle: string; projectRoot?: string }
+/** The longest source item id a panel may name (batch C design §1b). */
+const JOB_SOURCE_ITEM_MAX = 500
+
+type BrokerFacts = { granted: string[]; hasHost: boolean; pluginName: string; panelTitle: string; projectRoot?: string; source?: boolean }
 /** `installedAt` is the copy a page was prepared from: a reinstall since makes it stale (Phase 2 step 4b). */
 type Prepared = PreparedPanel & BrokerFacts & { host: string; project?: { root: string; name: string }; at: number; installedAt?: number }
 type Snapshot = BrokerFacts & { pluginId: string; panelId: string; host: string; project?: { root: string; name: string }; installedAt?: number }
@@ -130,6 +133,8 @@ export type PanelBroker = {
   ask: PanelAsker['ask']
   /** The files a panel was given, by handle (panelFiles.ts). */
   files?: Pick<PanelFiles, 'pick' | 'read' | 'create' | 'save' | 'offer' | 'forget'>
+  /** Opens the Jobs view's window for making a Job from a source item, in a project (batch C design §1b). */
+  openSourceJob?: (a: { projectPath: string; source: string; item: string }) => void
 }
 
 /** How long a file the person opened in a panel waits for that panel to listen. */
@@ -518,6 +523,18 @@ export function createPanelGuests(d: {
         stillThere(guestId)
         return made
       }
+      // Astera's own window for making a Job from one of this plugin's items (batch C design §1b): the plugin's own source,
+      // in the project this tab was prepared in, never a source or a project the payload names; the person makes the Job
+      case 'jobs.fromSource': {
+        if (s.source !== true) throw new Error(`NOT_A_SOURCE: ${s.pluginName} has no job source`)
+        const item = p.itemId
+        if (typeof item !== 'string' || item === '' || item.length > JOB_SOURCE_ITEM_MAX) throw new Error(`BAD_VALUE: an item id is text of 1 to ${JOB_SOURCE_ITEM_MAX} characters`)
+        if (s.projectRoot === undefined) throw new Error('NO_PROJECT: this panel was opened in no project')
+        if (!broker?.openSourceJob) throw new Error('NOT_SUPPORTED: this window cannot make Jobs')
+        broker.openSourceJob({ projectPath: s.projectRoot, source: plugin, item })
+        d.audit?.record({ plugin, event: 'source-job-opened', detail: `panel ${s.panelId}` })
+        return { opened: true }
+      }
       case 'clipboard.writeText': {
         if (typeof p.text !== 'string') throw new Error('BAD_VALUE: clipboard.writeText takes a string')
         d.clipboard.writeText(p.text)
@@ -653,6 +670,7 @@ export function createPanelGuests(d: {
         hasHost: p.trust === 'trusted',
         pluginName: shownName(p),
         panelTitle: panel.title,
+        ...((p.capabilities ?? []).includes('job-source') ? { source: true } : {}),
         ...(projectRoot !== null ? { projectRoot } : {}),
         ...(project ? { project } : {}),
         ...(p.installedAt !== undefined ? { installedAt: p.installedAt } : {})
@@ -715,6 +733,7 @@ export function createPanelGuests(d: {
         hasHost: entry.hasHost,
         pluginName: entry.pluginName,
         panelTitle: entry.panelTitle,
+        ...(entry.source === true ? { source: true } : {}),
         ...(entry.projectRoot !== undefined ? { projectRoot: entry.projectRoot } : {}),
         ...(entry.project ? { project: entry.project } : {}),
         ...(entry.installedAt !== undefined ? { installedAt: entry.installedAt } : {})

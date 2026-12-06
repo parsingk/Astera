@@ -60,8 +60,8 @@ describe('build-packages', () => {
       cpSync(path.join(root, 'packages', 'plugin-sdk', 'package.json'), path.join(installed, 'package.json'))
       cpSync(dist, path.join(installed, 'dist'), { recursive: true })
       const run = (args) => execFileSync(process.execPath, args, { cwd: consumer, encoding: 'utf8' }).trim()
-      expect(run(['--input-type=module', '-e', "import('@astera-app/plugin-sdk/panel').then((m) => console.log(m.PANEL_METHODS.length))"])).toBe('19')
-      expect(run(['-e', "console.log(require('@astera-app/plugin-sdk/panel').PANEL_METHODS.length)"])).toBe('19')
+      expect(run(['--input-type=module', '-e', "import('@astera-app/plugin-sdk/panel').then((m) => console.log(m.PANEL_METHODS.length))"])).toBe('20')
+      expect(run(['-e', "console.log(require('@astera-app/plugin-sdk/panel').PANEL_METHODS.length)"])).toBe('20')
     } finally {
       rmSync(out, { recursive: true, force: true })
     }

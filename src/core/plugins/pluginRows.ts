@@ -28,6 +28,8 @@ export interface PluginRow {
   notices?: string[]
   /** What its Host code set in its status bar items, by item id (batch C design §1a); absent when nothing. */
   statusText?: Record<string, string>
+  /** The capabilities its manifest names (`job-source`, `agent-tool`, ...); absent when none. */
+  capabilities?: string[]
 }
 
 /** The notice keys of one row of the Host's list (PE-D part 2a). */
@@ -96,6 +98,7 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
     const c = contributionsOf(o.contributes)
     const notices = noticesOf(o)
     const statusText = statusTextsOf(o.statusText)
+    const capabilities = strings(o.capabilities)
     rows.push({
       id: o.id,
       enabled: o.enabled === true,
@@ -109,7 +112,8 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
       ...(typeof o.trust === 'string' ? { trust: o.trust } : {}),
       ...(c ? { contributes: c } : {}),
       ...(notices.length > 0 ? { notices } : {}),
-      ...(statusText ? { statusText } : {})
+      ...(statusText ? { statusText } : {}),
+      ...(capabilities.length > 0 ? { capabilities } : {})
     })
   }
   return rows

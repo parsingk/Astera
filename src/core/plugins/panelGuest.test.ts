@@ -143,9 +143,13 @@ describe('the broker methods', () => {
     expect(BRIDGE_METHODS).toEqual([
       'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
       'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText',
-      'agentCalls'
+      'agentCalls', 'jobs.fromSource'
     ])
     for (const m of BRIDGE_METHODS) expect(BRIDGE_RULES[m], m).toBeDefined()
+  })
+  // Batch C design §1b
+  it('jobs.fromSource needs a click and no permission', () => {
+    expect(BRIDGE_RULES['jobs.fromSource']).toEqual({ needs: null, gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD })
   })
   it('files.save allows 10 MiB and context 64 KiB', () => {
     const big = 'x'.repeat(100 * 1024)

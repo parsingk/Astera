@@ -515,7 +515,7 @@ describe('docs/plugins.md', () => {
     expect(BRIDGE_METHODS).toEqual([
       'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
       'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText',
-      'agentCalls'
+      'agentCalls', 'jobs.fromSource'
     ])
     // Final review m8 of the panel theme work: the path and the id Astera keeps in every panel page
     expect(panels).toContain('`/__astera__/`')

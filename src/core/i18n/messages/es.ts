@@ -648,6 +648,7 @@ export const es: Catalog = {
   'settings.plugins.inspector.event.network-refused': 'Solicitud de red rechazada',
   'settings.plugins.inspector.event.file-saved': 'Archivo guardado',
   'settings.plugins.inspector.event.clipboard-written': 'Copiado al portapapeles',
+  'settings.plugins.inspector.event.source-job-opened': 'Abrió la ventana para crear un trabajo desde una fuente',
   'settings.plugins.inspector.event.agent-call': 'Un agente llamó a una herramienta',
   'settings.plugins.inspector.event.activated': 'Comprobación superada',
   'settings.plugins.inspector.event.activation-failed': 'Comprobación fallida',

@@ -198,6 +198,11 @@ describe('statusItemsOf', () => {
     expect(statusItemsOf([r], new Map([['hello-panel:hi', '']])).map((i) => i.text)).toEqual(['Hello'])
   })
 
+  it('keeps the capabilities a row lists', () => {
+    const [p] = pluginRowsOf({ plugins: [{ id: 'x', dir: '/x', status: 'ready', enabled: true, capabilities: ['job-source', 7, 'agent-tool'] }] })
+    expect(p.capabilities).toEqual(['job-source', 'agent-tool'])
+  })
+
   it('drops a status text the manifest rules refuse, from a row or live', () => {
     const rows = pluginRowsOf({
       plugins: [{ id: 'hello-panel', dir: '/x', status: 'running', enabled: true, displayName: 'Hello', permissions: ['commands.register', 'panels.register'], ui: 'ui/index.html', contributes: withItem().contributes, statusText: { hi: 'x'.repeat(25), other: 7 } }]

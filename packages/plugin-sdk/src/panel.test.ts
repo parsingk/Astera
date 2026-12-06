@@ -40,8 +40,11 @@ const typed = async (): Promise<void> => {
 describe('@astera-app/plugin-sdk/panel', () => {
   it('lists the bridge’s methods and the refusal codes it rejects with', () => {
     void typed
-    expect(PANEL_METHODS).toHaveLength(19)
+    expect(PANEL_METHODS).toHaveLength(20)
     expect(PANEL_METHODS).toContain('clipboard.writeText')
+    // Batch C design §1b: a source plugin's panel opens Astera's window for making a Job from one of its items
+    expect(PANEL_METHODS).toContain('jobs.fromSource')
+    expect(PANEL_ERROR_CODES).toContain('NOT_A_SOURCE')
     // The theme variables a page draws from (plugin panel theme design)
     expect(PANEL_THEME_VARIABLES).toContain('--astera-bg')
     expect(PANEL_THEME_VARIABLES).toContain('--astera-danger')
