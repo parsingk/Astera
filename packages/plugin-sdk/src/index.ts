@@ -4,6 +4,7 @@
 // permissions the person granted the plugin. Plugins run trusted code on the person's machine: the permissions limit
 // what a plugin asks Astera for, not what it can do (design P1).
 import type { AsteraClient, AsteraEvent, EventGap } from '@astera-app/client'
+import type { PanelNetRequest, PanelNetResponse, PanelSecretInfo } from './panel.js'
 
 /** The Plugin API this package describes: the manifest's `astera.apiVersion` (spec §28). Plugin API 2 adds panels and
  *  the other contributions of `astera.contributes`; a plugin written for API 1 is typed the same. A panel page's
@@ -37,6 +38,32 @@ export interface PluginStorage {
   keys(): Promise<string[]>
 }
 
+/** An origin the plugin holds (granted with its install or by the person answering a panel's prompt): the access it
+ *  has (`read` for GET and HEAD, `send` for every method), whether it may reach this computer or the local network, and
+ *  when it was granted (milliseconds since 1970; a grant removed and given again has another time). */
+export interface PluginNetOrigin {
+  origin: string
+  access: 'read' | 'send'
+  private: boolean
+  grantedAt: number
+}
+
+/** The network for Host code (HTTP Client agent tools design §1), through Astera's broker, as the plugin's panels reach
+ *  it: only origins the plugin holds, with the access the method needs; each address checked; redirects followed by
+ *  hand, each hop checked; TLS always verified; a panel secret named `{{secret:<name>}}` in a header value, a query value
+ *  or the body filled in by Astera for the origins it is bound to, and taken out of the answer. The plugin never gets a
+ *  secret's value. Nothing asks the person: an origin is granted from a panel first. A refusal rejects with an Error whose
+ *  message is `CODE: sentence` (`NOT_GRANTED`, `PRIVATE_ADDRESS`, `ORIGIN_NOT_LISTED`, `SECRET_NOT_BOUND`, `TIMEOUT`...). */
+export interface PluginNet {
+  /** `origins`: the only origins this request may reach, its own and every redirect hop; a redirect elsewhere stops it
+   *  with `redirectedTo`. `signal` (or the handler's `ctx.signal`) cancels it. */
+  request(req: PanelNetRequest, options?: { signal?: AbortSignal; origins?: string[] }): Promise<PanelNetResponse>
+  /** The origins the plugin holds. */
+  origins(): Promise<PluginNetOrigin[]>
+  /** The panel secrets by name with the origins each may be sent to, never a value. */
+  secrets(): Promise<PanelSecretInfo[]>
+}
+
 export interface PluginContext {
   /** A client of the Host, answered within the permissions this plugin was granted. */
   astera: AsteraClient
@@ -53,6 +80,8 @@ export interface PluginContext {
   /** The plugin's open panels: `post` sends a JSON message (at most 64 KiB, 20 a second) to each of them, or to one panel
    *  by its id; a panel takes it with `window.astera.host.onMessage`. A panel that is not open gets nothing. */
   panels: { post(message: unknown, options?: { panel?: string }): Promise<void> }
+  /** Present when the person granted `network.request`. */
+  net?: PluginNet
   /** Aborted when Astera stops the plugin: disabled, removed, updated, or the Host leaving. In a handler (`onEvent`,
    *  `send`, `listItems`, `getItem`, `buildJobContext`, `runCheck`, `callTool`) it is that call's: it also aborts when
    *  Astera stops waiting for the call (30 seconds for an event or a notification, 15 for a job source, 30 minutes for a

@@ -274,7 +274,8 @@ export function createPanelBroker(d: {
       else a = await answer(op, r, args)
       // A check that says the request may not go is a refusal too (final review I3)
       const refusedCheck = op === 'net-check' && (a.body as { ok?: unknown } | undefined)?.ok === false
-      d.calls?.count(plugin, `panel:${op}`, a.status === 200 && !refusedCheck)
+      // Host code's ctx.net (HTTP Client agent tools design §1) is counted apart from its panels' calls
+      d.calls?.count(plugin, `${args.from === 'host' ? 'host' : 'panel'}:${op}`, a.status === 200 && !refusedCheck)
       return a
     },
     cancelAll(plugin) {

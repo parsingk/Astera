@@ -21,6 +21,7 @@ import { openHostLog, type HostLog } from '../log'
 import { releaseLogWriter } from '../../core/log/logWriter'
 import { pluginsRoot } from './registry'
 import type { PluginAudit } from '../../core/plugins/pluginAudit'
+import type { PluginsAnswer } from './manager'
 
 export interface PluginTimings {
   /** How long `initialize` may take: loading the entry and `activate`. */
@@ -169,6 +170,10 @@ const delivered = (p: PluginLaunch): boolean => p.capabilities.includes('event')
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** The panel broker's ops Host code's ctx.net reaches (HTTP Client agent tools design §1). */
+export type HostNetOp = 'net' | 'net-cancel' | 'origins-list' | 'secrets-list'
+const NET_OPS: Record<string, HostNetOp> = { 'net.request': 'net', 'net.cancel': 'net-cancel', 'net.origins': 'origins-list', 'net.secrets': 'secrets-list' }
+
 // REDACT_MIN and redactionTerms moved to core/remote/redact.ts, shared with the extension secrets (Agent Control
 // Plane release 1 design §4.9); still exported from here for the plugin manager and the docs test.
 export { REDACT_MIN, redactionTerms }
@@ -254,6 +259,9 @@ export function createPluginRuntime(d: {
   /** Where a plugin's `ctx.panels.post` goes: the app, which hands it to that plugin's open panels (PE-B part 1). Absent:
    *  a post is accepted and reaches nobody. */
   postToPanels?: (plugin: string, panel: string | undefined, message: unknown) => void
+  /** Where a plugin's `ctx.net` goes (HTTP Client agent tools design §1): the panel broker, as a call from Host code, with
+   *  the plugin's grants, panel secrets and redaction. Absent: Host code has no network through Astera. */
+  hostNet?: (plugin: string, op: HostNetOp, args: Record<string, unknown>) => Promise<PluginsAnswer>
 }): PluginRuntime {
   const t: PluginTimings = { ...PLUGIN_TIMINGS, ...d.timings }
   const spawn = d.spawn ?? nodeSpawn
@@ -368,6 +376,31 @@ export function createPluginRuntime(d: {
       if (e instanceof PluginStorageRefused) throw new RpcError(RPC_INVALID_PARAMS, e.message)
       throw new RpcError(RPC_INTERNAL_ERROR, `the plugin's storage could not be used: ${e instanceof Error ? e.message : String(e)}`)
     }
+  }
+
+  /** A plugin's `ctx.net` call (HTTP Client agent tools design §1), relayed to the panel broker as Host code's: a key of
+   *  its own (`host:` before the plugin's), the origins it was kept to, and the broker's refusal as `CODE: sentence`. */
+  async function netRequest(s: Slot, granted: ReadonlySet<string>, method: string, params: unknown): Promise<unknown> {
+    const op = NET_OPS[method]
+    if (op === undefined) throw new RpcError(RPC_METHOD_NOT_FOUND, `no method ${method}`)
+    if (!granted.has('network.request')) throw new RpcError(RPC_INVALID_PARAMS, `NO_PERMISSION: ${s.launch.id} was not granted network.request`)
+    if (!d.hostNet) throw new RpcError(RPC_INVALID_PARAMS, 'NOT_SUPPORTED: this Host gives plugin code no network')
+    const q = isObject(params) ? params : {}
+    const args: Record<string, unknown> = {}
+    if (op === 'net' || op === 'net-cancel') {
+      if (typeof q.key !== 'string' || q.key === '' || q.key.length > 64) throw new RpcError(RPC_INVALID_PARAMS, 'BAD_REQUEST: a net request needs its key')
+      args.key = `host:${q.key}`
+    }
+    if (op === 'net') {
+      args.request = q.request
+      if (q.origins !== undefined) args.origins = q.origins
+    }
+    const a = await d.hostNet(s.launch.id, op, args)
+    const body = isObject(a.body) ? a.body : {}
+    if (a.status !== 200) throw new RpcError(RPC_INVALID_PARAMS, `${typeof body.code === 'string' ? body.code : 'FAILED'}: ${typeof body.error === 'string' ? body.error : 'the request failed'}`)
+    if (op === 'origins-list') return { origins: body.origins }
+    if (op === 'secrets-list') return { secrets: body.secrets }
+    return body
   }
 
   /** A plugin's message to its panels (PE-B part 1): JSON, at most BROKER_LIMITS.hostMessageBytes, at most
@@ -507,6 +540,7 @@ export function createPluginRuntime(d: {
         if (method === 'secrets.get' || method === 'secrets.set' || method === 'secrets.delete') return secretRequest(s, method, params)
         if (method === 'panels.post') return panelPost(s, params)
         if (method === 'storage.get' || method === 'storage.set' || method === 'storage.delete' || method === 'storage.keys') return storageRequest(s, method, params)
+        if (method.startsWith('net.')) return netRequest(s, granted, method, params)
         throw new RpcError(RPC_METHOD_NOT_FOUND, `no method ${method}`)
       }
     })

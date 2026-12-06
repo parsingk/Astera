@@ -269,6 +269,13 @@ describe('the Host answering a panel', () => {
     expect(body(r).code).toBe('NO_PERMISSION')
   })
 
+  it('counts a call from Host code apart from a panel’s', async () => {
+    const { broker, calls } = await setUp()
+    await broker.command({ op: 'origins-list', plugin: 'http-client', from: 'host' })
+    await broker.command({ op: 'secrets-list', plugin: 'http-client' })
+    expect(calls).toEqual(['http-client host:origins-list ok', 'http-client panel:secrets-list ok'])
+  })
+
   it('cancels one request by its key', async () => {
     const { broker } = await setUp()
     expect(body(await broker.command({ op: 'net-cancel', plugin: 'http-client', key: 'k' }))).toEqual({ cancelled: true })

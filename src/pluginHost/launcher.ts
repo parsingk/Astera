@@ -3,6 +3,7 @@
 // the Host's own copy of @astera-app/client over this same channel. The Host answers the plugin's calls as the
 // plugin, within the permissions the person granted (P12); nothing here decides what a plugin may do.
 import type { Readable } from 'node:stream'
+import { randomUUID } from 'node:crypto'
 import {
   AsteraError,
   createAsteraClientOver,
@@ -152,6 +153,31 @@ export function runLauncher(o: {
       throw new Error(messageOf(e))
     })
 
+  /** ctx.net (HTTP Client agent tools design §1): the Host's broker, a request cancelled when `signal` (the plugin's
+   *  lifetime, or the handler call's) or the request's own signal aborts. */
+  const netFor = (signal: AbortSignal): NonNullable<PluginContext['net']> => ({
+    request: async (req, options) => {
+      const stop = options?.signal ? AbortSignal.any([signal, options.signal]) : signal
+      if (stop.aborted) throw new Error('CANCELLED: the request was cancelled before it was sent')
+      const key = randomUUID()
+      const cancel = (): void => void peer.request('net.cancel', { key }).catch(() => {})
+      stop.addEventListener('abort', cancel, { once: true })
+      try {
+        return (await secretCall('net.request', { request: req, key, ...(options?.origins !== undefined ? { origins: options.origins } : {}) })) as Awaited<ReturnType<NonNullable<PluginContext['net']>['request']>>
+      } finally {
+        stop.removeEventListener('abort', cancel)
+      }
+    },
+    origins: async () => {
+      const r = (await secretCall('net.origins', {})) as { origins?: unknown } | null
+      return Array.isArray(r?.origins) ? (r.origins as Awaited<ReturnType<NonNullable<PluginContext['net']>['origins']>>) : []
+    },
+    secrets: async () => {
+      const r = (await secretCall('net.secrets', {})) as { secrets?: unknown } | null
+      return Array.isArray(r?.secrets) ? (r.secrets as Awaited<ReturnType<NonNullable<PluginContext['net']>['secrets']>>) : []
+    }
+  })
+
   async function initialize(params: unknown): Promise<unknown> {
     const p = initializeParams(params)
     if (!p) throw new RpcError(RPC_INVALID_PARAMS, 'initialize needs apiVersion, plugin { id, version, dir, entry, permissions } and host { version, pid, startedAt, features }')
@@ -239,6 +265,7 @@ export function runLauncher(o: {
           return Array.isArray(r?.keys) ? r.keys.filter((k): k is string => typeof k === 'string') : []
         }
       },
+      ...(p.plugin.permissions.includes('network.request') ? { net: netFor(lifetime.signal) } : {}),
       // Through the Host, which relays to the app the plugin's panels live in (PE-B part 1)
       panels: {
         post: async (message, options) => void (await secretCall('panels.post', { message, ...(options?.panel !== undefined ? { panel: options.panel } : {}) }))
@@ -282,7 +309,8 @@ export function runLauncher(o: {
     const own = definition as unknown as Record<string, unknown>
     const fn = own[handler]
     if (typeof fn !== 'function') throw new RpcError(RPC_METHOD_NOT_FOUND, `the plugin has no ${handler}`)
-    const ctx: PluginContext = { ...context, signal: AbortSignal.any([context.signal, signal]) }
+    const callSignal = AbortSignal.any([context.signal, signal])
+    const ctx: PluginContext = { ...context, signal: callSignal, ...(context.net ? { net: netFor(callSignal) } : {}) }
     try {
       return (await (fn as (...a: unknown[]) => unknown).call(definition, ...args, ctx)) ?? null
     } catch (e) {

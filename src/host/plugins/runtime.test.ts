@@ -66,6 +66,7 @@ function runtime(
     audit?: PluginAudit
     launcher?: string
     onState?: (id: string, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string) => void
+    hostNet?: (plugin: string, op: 'net' | 'net-cancel' | 'origins-list' | 'secrets-list', args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
   } = {}
 ) {
   const calls: Call[] = []
@@ -98,7 +99,8 @@ function runtime(
     ...(extra.maxLine !== undefined ? { maxLine: extra.maxLine } : {}),
     ...(extra.cursors ? { cursors: extra.cursors } : {}),
     ...(extra.postToPanels ? { postToPanels: extra.postToPanels } : {}),
-    ...(extra.onState ? { onState: extra.onState } : {})
+    ...(extra.onState ? { onState: extra.onState } : {}),
+    ...(extra.hostNet ? { hostNet: extra.hostNet } : {})
   })
   started.push(r)
   return { r, calls, hostLog, profile, ring }
@@ -543,6 +545,104 @@ describe('createPluginRuntime', () => {
     expect(await pluginStorage(profile, 'stash').get('p:x')).toEqual([{ id: 'a' }])
     r.start(plugin('peer', `export default { async activate(ctx) { console.error('sees ' + JSON.stringify(await ctx.storage.get('p:x'))) } }`))
     await until(() => expect(logOf(r, 'peer')).toContain('sees undefined'))
+  }, 90_000)
+
+  // HTTP Client agent tools design §1: ctx.net reaches the broker the plugin's panels use, as a call from Host code
+  const netPlugin = (name: string, source: string): PluginLaunch => ({ ...plugin(name, source), granted: ['network.request'] })
+  const fakeHostNet = () => {
+    const seen: Array<[string, string, Record<string, unknown>]> = []
+    const hostNet = async (pluginId: string, op: string, args: Record<string, unknown>) => {
+      seen.push([pluginId, op, args])
+      if (op === 'origins-list') return { status: 200, body: { origins: [{ origin: 'https://a.test', access: 'send', private: false, grantedAt: 7 }] } }
+      if (op === 'secrets-list') return { status: 200, body: { secrets: [{ name: 't', origins: ['https://a.test'] }] } }
+      const url = (args.request as { url?: string } | undefined)?.url ?? ''
+      if (url.startsWith('https://b.test')) return { status: 403, body: { code: 'NOT_GRANTED', error: 'https://b.test was not allowed to be read by this plugin' } }
+      return { status: 200, body: { status: 201, headers: {}, body: 'made', bodyEncoding: 'text', ms: 2 } }
+    }
+    return { seen, hostNet }
+  }
+
+  it('relays a plugin’s net requests to the broker as host calls', async () => {
+    const f = fakeHostNet()
+    const { r } = runtime({}, { hostNet: f.hostNet })
+    r.start(
+      netPlugin(
+        'fetcher',
+        `export default {
+          async activate(ctx) {
+            const res = await ctx.net.request({ method: 'POST', url: 'https://a.test/x', body: 'b' }, { origins: ['https://a.test'] })
+            console.error('got ' + res.status + ' ' + res.body)
+            try { await ctx.net.request({ method: 'GET', url: 'https://b.test/' }) } catch (e) { console.error('refused: ' + e.message) }
+          }
+        }`
+      )
+    )
+    await until(() => expect(logOf(r, 'fetcher')).toContain('refused:'))
+    expect(logOf(r, 'fetcher')).toContain('got 201 made')
+    expect(logOf(r, 'fetcher')).toContain('refused: NOT_GRANTED: https://b.test was not allowed to be read by this plugin')
+    const [first, second] = f.seen
+    expect(first[0]).toBe('fetcher')
+    expect(first[1]).toBe('net')
+    expect(first[2]).toMatchObject({ request: { method: 'POST', url: 'https://a.test/x', body: 'b' }, origins: ['https://a.test'] })
+    expect(String(first[2].key)).toMatch(/^host:[0-9a-f-]{36}$/)
+    expect(second[2].origins).toBeUndefined()
+  }, 90_000)
+
+  it('refuses net requests from a plugin without network.request', async () => {
+    const f = fakeHostNet()
+    const forging = path.join(dir, 'net-forging-launcher.mjs')
+    const nl = String.fromCharCode(92) + 'n'
+    writeFileSync(
+      forging,
+      [
+        "import net from 'node:net'",
+        'const ch = new net.Socket({ fd: 3, readable: true, writable: true })',
+        `const out = (m) => ch.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '${nl}')`,
+        "let buf = ''",
+        "ch.setEncoding('utf8')",
+        "ch.on('data', (d) => {",
+        '  buf += d',
+        `  for (let i = buf.indexOf('${nl}'); i >= 0; i = buf.indexOf('${nl}')) {`,
+        '    const m = JSON.parse(buf.slice(0, i))',
+        '    buf = buf.slice(i + 1)',
+        "    if (m.method === 'initialize') {",
+        '      out({ id: m.id, result: { handlers: [] } })',
+        "      out({ id: 1, method: 'net.request', params: { request: { method: 'GET', url: 'https://a.test/' }, key: 'k' } })",
+        `    } else if (m.id === 1) process.stderr.write('net answer ' + JSON.stringify(m.error ?? m.result) + '${nl}')`,
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const { r } = runtime({}, { hostNet: f.hostNet, launcher: forging })
+    r.start(plugin('nonet', 'export default {}'))
+    await until(() => expect(logOf(r, 'nonet')).toContain('net answer'))
+    expect(logOf(r, 'nonet')).toContain('NO_PERMISSION: nonet was not granted network.request')
+    expect(f.seen).toEqual([])
+  }, 90_000)
+
+  it('answers net.origins and net.secrets from the broker', async () => {
+    const f = fakeHostNet()
+    const { r } = runtime({}, { hostNet: f.hostNet })
+    r.start(
+      netPlugin(
+        'lister',
+        `export default {
+          async activate(ctx) {
+            console.error('origins ' + JSON.stringify(await ctx.net.origins()) + ' secrets ' + JSON.stringify(await ctx.net.secrets()))
+          }
+        }`
+      )
+    )
+    await until(() => expect(logOf(r, 'lister')).toContain('origins '))
+    expect(logOf(r, 'lister')).toContain('origins [{"origin":"https://a.test","access":"send","private":false,"grantedAt":7}] secrets [{"name":"t","origins":["https://a.test"]}]')
+    expect(f.seen.map(([, op]) => op)).toEqual(['origins-list', 'secrets-list'])
+  }, 90_000)
+
+  it('says so when the Host gives plugin code no network', async () => {
+    const { r } = runtime()
+    r.start(netPlugin('offline', `export default { async activate(ctx) { try { await ctx.net.request({ method: 'GET', url: 'https://a.test/' }) } catch (e) { console.error('refused: ' + e.message) } } }`))
+    await until(() => expect(logOf(r, 'offline')).toContain('refused:'))
+    expect(logOf(r, 'offline')).toContain('refused: NOT_SUPPORTED: this Host gives plugin code no network')
   }, 90_000)
 
   // Final review: the Hello tools sample end to end, its own folder through the real launcher: `plugins-call` reads its

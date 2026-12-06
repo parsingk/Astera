@@ -579,3 +579,89 @@ describe('runLauncher: panel messages', () => {
     await expect(toAll).rejects.toMatchObject({ message: 'too large' })
   })
 })
+
+// HTTP Client agent tools design §1: Host code reaches the network through the Host's broker, as its panels do
+describe('runLauncher: ctx.net', () => {
+  const NET_PARAMS = { ...INIT_PARAMS, plugin: { ...INIT_PARAMS.plugin, permissions: ['network.request'] } }
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  /** The next request of `method` the plugin sent the Host, not yet answered. */
+  const next = async (l: ReturnType<typeof launch>, method: string): Promise<Record<string, unknown>> => {
+    const req = await vi.waitFor(() => {
+      const r = l.out.find((m) => m.method === method && !(m as { taken?: boolean }).taken)
+      if (!r) throw new Error(`no ${method}`)
+      return r
+    })
+    ;(req as { taken?: boolean }).taken = true
+    return req
+  }
+
+  it('gives ctx.net only to a plugin granted network.request', async () => {
+    let without: PluginContext | undefined
+    const a = launch({ default: { activate: (c: PluginContext) => void (without = c) } })
+    await a.ask('initialize', INIT_PARAMS)
+    expect(without?.net).toBeUndefined()
+    let withNet: PluginContext | undefined
+    const b = launch({ default: { activate: (c: PluginContext) => void (withNet = c) } })
+    await b.ask('initialize', NET_PARAMS)
+    expect(typeof withNet?.net?.request).toBe('function')
+  })
+
+  it('relays ctx.net.request to the Host with a key and its origins, and its refusal as CODE: sentence', async () => {
+    let ctx: PluginContext | undefined
+    const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
+    await l.ask('initialize', NET_PARAMS)
+    const req = { method: 'GET', url: 'https://a.test/x', headers: { 'X-T': '{{secret:t}}' } }
+    const got = ctx!.net!.request(req, { origins: ['https://a.test'] })
+    const sent = await next(l, 'net.request')
+    const params = sent.params as { request: unknown; key: string; origins: string[] }
+    expect(params.request).toEqual(req)
+    expect(params.key).toMatch(UUID)
+    expect(params.origins).toEqual(['https://a.test'])
+    const res = { status: 200, headers: {}, body: 'ok', bodyEncoding: 'text', ms: 4 }
+    l.send({ id: sent.id, result: res })
+    expect(await got).toEqual(res)
+    const refused = ctx!.net!.request({ method: 'GET', url: 'https://b.test/' }).catch((e: unknown) => e)
+    const second = await next(l, 'net.request')
+    expect((second.params as { origins?: unknown }).origins).toBeUndefined()
+    l.send({ id: second.id, error: { code: -32602, message: 'NOT_GRANTED: https://b.test was not allowed to be read by this plugin' } })
+    expect(await refused).toMatchObject({ message: 'NOT_GRANTED: https://b.test was not allowed to be read by this plugin' })
+    const origins = ctx!.net!.origins()
+    l.send({ id: (await next(l, 'net.origins')).id, result: { origins: [{ origin: 'https://a.test', access: 'read', private: false, grantedAt: 3 }] } })
+    expect(await origins).toEqual([{ origin: 'https://a.test', access: 'read', private: false, grantedAt: 3 }])
+    const secrets = ctx!.net!.secrets()
+    l.send({ id: (await next(l, 'net.secrets')).id, result: { secrets: [{ name: 't', origins: ['https://a.test'] }] } })
+    expect(await secrets).toEqual([{ name: 't', origins: ['https://a.test'] }])
+  })
+
+  it('cancels a ctx.net request when its signal aborts, and sends none for a signal already aborted', async () => {
+    let ctx: PluginContext | undefined
+    const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
+    await l.ask('initialize', NET_PARAMS)
+    const ctl = new AbortController()
+    const got = ctx!.net!.request({ method: 'GET', url: 'https://a.test/' }, { signal: ctl.signal }).catch((e: unknown) => e)
+    const sent = await next(l, 'net.request')
+    ctl.abort()
+    const cancel = await next(l, 'net.cancel')
+    expect(cancel.params).toEqual({ key: (sent.params as { key: string }).key })
+    l.send({ id: cancel.id, result: { cancelled: true } })
+    l.send({ id: sent.id, error: { code: -32602, message: 'CANCELLED: the request was cancelled' } })
+    expect(await got).toMatchObject({ message: 'CANCELLED: the request was cancelled' })
+    const gone = new AbortController()
+    gone.abort()
+    expect(await ctx!.net!.request({ method: 'GET', url: 'https://a.test/' }, { signal: gone.signal }).catch((e: unknown) => e)).toMatchObject({ message: /^CANCELLED: / })
+    expect(l.out.filter((m) => m.method === 'net.request')).toHaveLength(1)
+  })
+
+  it('cancels a ctx.net request made in a handler when the Host cancels that call', async () => {
+    const l = launch({
+      default: {
+        callTool: (_name: string, _input: unknown, _call: unknown, ctx: PluginContext) => ctx.net!.request({ method: 'GET', url: 'https://a.test/' }).catch(() => ({ summary: 'stopped' }))
+      }
+    })
+    await l.ask('initialize', NET_PARAMS)
+    l.send({ id: 301, method: 'agentTool.call', params: { id: 'r1', effect: 'read', approveBy: null, project: null, agent: null, tool: 't', input: {} } })
+    const sent = await next(l, 'net.request')
+    l.send({ method: '$/cancel', params: { id: 301 } })
+    expect((await next(l, 'net.cancel')).params).toEqual({ key: (sent.params as { key: string }).key })
+  })
+})
