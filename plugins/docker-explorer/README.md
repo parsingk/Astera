@@ -23,6 +23,8 @@ logs and stats, and start, stop or restart a container, or run Compose up and do
   what it does, and runs nothing until you click Run. Its output streams into the panel, **Cancel** stops it while it
   runs, and the panel says how it ended. An approved action runs to its end even if you close the panel: only Cancel,
   its time limit or turning the plugin off stops it.
+- **Agent tools** (see that section): agents read the containers, images, inspect and logs of a context you allow for
+  them, and ask for actions you run on a card in the panel; the panel lists what they asked.
 - Opens as a tab (the command "Open Docker Explorer") and in the sidebar.
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 
@@ -62,6 +64,8 @@ every call a time limit, and ends the whole process tree it started when it stop
 | `workspace.read` | the open project's folder, for its Compose files and to mark its Compose projects |
 
 It asks for no network, file or secret permission: everything comes from the `docker` command its host program runs.
+It declares one capability, `agent-tool`: Astera lists its tools to agents (see Agent tools). It needs Astera 1.5.7 or
+newer.
 
 ## Which computer
 
@@ -84,6 +88,28 @@ context's name or endpoint has changed since ("the Docker context changed"): not
   `CMD-SHELL`).
 - Names are matched by part, so `monkey` counts as a key: masking too much is the safe side.
 - Logs are shown as Docker gives them, and never kept by the plugin: a container that logs a secret shows it.
+
+## Agent tools
+
+Agents can call five tools through Astera (`list_plugin_tools` and `call_plugin_tool`, or `astera plugins call` from a
+session's shell), on a Docker context you allow for them; each names a context, the current one when it names none.
+
+- **Allow AI agents to use this context**, under the context bar, is kept with the context's endpoint as you saw it, and
+  ends when that endpoint changes. A context whose endpoint is another computer says so under the switch. Agents then
+  read that context at once, and what they read goes to their model provider.
+- `containers` and `images` list them; `inspect` gives a container's inspect masked as the panel masks it; `logs` gives a
+  container's last lines (200 unless it asks for 1 to 500, from a time on when it names one), stdout and stderr apart,
+  their ends kept within 40,000 characters. Logs go as Docker gives them, apart from the credential shapes Astera masks
+  in every answer. Every read is pinned to its context (`--context`).
+- `action` asks for a start, stop or restart of a container, or a Compose up or down of a project, on a card in the
+  panel showing who asked, the target, the context and its endpoint, the exact command and what it does. **Run** runs it
+  as your own approved actions run (asking twice for a context of another computer); **Decline** refuses it. The agent
+  hears that it finished, with the end of its output, or why not (declined, not approved in time, failed, cancelled). A
+  card not decided within 10 minutes is refused, and one whose context was switched off, or whose endpoint or command
+  changed, since the agent asked is refused at Run. Astera shows a notice and a dot on the plugin's sidebar icon while a
+  request waits. Contexts are this computer's, so every Docker panel shows every request.
+- **Agent activity**, below the tabs, lists what agents asked of the plugin in this project (Astera keeps the last 200
+  calls of 7 days).
 
 ## Limits
 
@@ -118,6 +144,16 @@ of Astera on a scratch profile, with a container and a two-service Compose proje
   after its panel was closed;
 - a password inside a shell-form command (`sh -c '… --requirepass …'`) masked in inspect;
 - updating the plugin with its panels open, and removing it with its data.
+
+On 2026-12-06, agent tools, with a `busybox:1.36` container made for the run (its environment holding a secret) and
+removed after it with its image (every other container, network, image and volume checked unchanged). The plugin's host
+program with the real `docker` command, called as Astera calls a tool (11 checks, all passed): a context not allowed
+refused, the panel's allowance, the containers and images listed, inspect with the secret masked, the logs read, a stop
+run from its card and the container exited, a start declined and then run, and an allowance whose endpoint no longer
+matched refused. Then through a development build of Astera on a scratch profile: the switch, a stop waiting on its card
+and run there, a start and a restart declined, the notice and the sidebar dot, and the activity list, in Korean with Umbra
+and in English with Sirius. A context on another computer, and its warning under the switch, were not checked on a real
+Docker: none was made on this computer.
 
 Checked only against a stand-in for the `docker` command, not a real one: Docker not installed, its daemon not running
 (stopping it would have stopped other projects' containers), permission denied (on Linux, and on Windows for a user

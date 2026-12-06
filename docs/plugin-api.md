@@ -158,8 +158,8 @@ A name is letters, digits, `_`, `-` and `.`, at most 73, not starting or ending 
 | `ctx.storage.keys()` | The keys kept. |
 
 The same store a panel reaches with `window.astera.storage`, kept by Astera for this plugin alone: Host code reads what
-its panels saved. A key is text of 1 to 128 characters; the whole store is at most 5 MiB. A refusal rejects with
-Astera's words.
+its panels saved (Database Explorer reads the connections its panel keeps). A key is text of 1 to 128 characters; the
+whole store is at most 5 MiB. A refusal rejects with Astera's words.
 
 ### `NOTIFICATION_KINDS`
 

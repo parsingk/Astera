@@ -29,6 +29,8 @@ of a table, a plan and some rows for an agent.
 - **Redis**: keys by `SCAN` with a pattern and a count, each with its type and its time to live; a key's value by its type.
 - **Save for agent**: a Markdown file in the project with the table you picked, the last plan and up to 50 rows of the
   result, secret-looking values masked; you see the whole file before it is written.
+- **Agent tools** (see that section): agents in a project read the connections you allow for them, and ask for writes
+  you run on a card in the panel; the panel lists what they asked.
 - **Export and import the structure** (see that section): a MySQL database's or a PostgreSQL schema's structure, whole
   or the tables you choose, as a `.sql` file that `mysql` or `psql` runs as it is; and a `.sql` file of schema
   statements run into a database after one approval of the whole file, in write mode.
@@ -66,7 +68,8 @@ loaded the first time a connection of its kind opens.
 | `files.read` | to read the CA certificate file you pick |
 | `files.write` | to write the file Save for agent makes, where you choose |
 
-It asks for no network permission: its host program makes the connections.
+It asks for no network permission: its host program makes the connections. It declares one capability, `agent-tool`:
+Astera lists its tools to agents (see Agent tools). It needs Astera 1.5.7 or newer.
 
 ## Profiles and passwords
 
@@ -150,6 +153,35 @@ result had. Values in a column whose name holds `pass`, `pwd`, `secret`, `token`
 `phone` (any case) are `••••`; a binary value is written by its size; a cell is cut at 200 characters. Preview shows the whole
 file; Save asks where in the project to write it (a second click writes it when the dialog took longer than Astera keeps
 the first click).
+
+## Agent tools
+
+Agents in a project can call seven tools through Astera (`list_plugin_tools` and `call_plugin_tool`, or
+`astera plugins call` from a session's shell), on the connections you allow for them.
+
+- **Allow AI agents to use this connection**, in a connection's form, is off until you turn it on, and cannot be on for
+  a production connection (marking a connection production turns it off). Agents then read that connection's data at
+  once, and what they read goes to their model provider; the password never goes to them. Connect such a connection
+  with an account that may only read.
+- `connections` names the project's allowed connections (id, name, kind, host, port, database; no user, no password);
+  `schema` reads the schema by the list's levels; `query` runs one statement that reads, in read mode, within 25
+  seconds, and answers at most 200 rows, each value cut at 1,000 characters and 40,000 characters in all, with the
+  columns Save for agent masks masked and named; `explain` gives a statement's plan without running it; `keys` and
+  `value` read Redis as the panel does.
+- An agent's statement is refused where yours would run: every statement in its text must start with a word that reads
+  (`SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`, and MySQL's `DESCRIBE`), and it may call no function that ends or signals
+  backends, reloads the server, holds a lock past the transaction, reads or writes the server's files or large objects,
+  or runs SQL given as text (`pg_terminate_backend`, `pg_read_file`, `lo_export`, `dblink…`, `query_to_xml`,
+  `LOAD_FILE`, `GET_LOCK` and the like), nor use MySQL's `INTO OUTFILE` or `INTO DUMPFILE`. The same words inside a
+  string or a quoted name are not refused. This is a second line: the read-only account is the first.
+- `write` asks for one statement on a card in the panel: who asked (the session's name and its agent, or your own
+  terminal), the connection, the database and the statement. **Run** runs it in a transaction you commit or roll back,
+  as your own writes run; **Decline** refuses it. The agent hears committed with the rows changed, or why not (declined,
+  rolled back, not approved in time, failed). A card not decided within 10 minutes is refused, and a connection switched
+  off, or marked production, after the agent asked is refused at Run. Astera shows a notice and a dot on the plugin's
+  sidebar icon while a request waits; a panel open in another project says how many wait there.
+- **Agent activity**, under the connection list, lists what agents asked of the plugin in this project (Astera keeps the
+  last 200 calls of 7 days): when, who, the tool, the answer's summary and how it ended.
 
 ## Export and import the structure
 
@@ -301,6 +333,19 @@ in containers made for the run and removed after it (35 checks, all passed):
 - an account that may run but not read routines: the routines named as left out;
 - the plugin stopped while a MySQL import waited on a locked table, and started again: the import read as stopped after
   two statements, the third named as running, its rest beginning there, the fourth never run.
+
+On 2026-12-06, agent tools, against MySQL 8.4 and PostgreSQL 17.12 in containers made for the run and removed after it
+with the volumes they made (every other container, network, image and volume checked unchanged). The plugin's host
+program with its real drivers, called as Astera calls a tool (21 checks, all passed): the allowed connections listed
+without the production and the switched-off ones, the schema of both, a query with an email and a password hash masked,
+300 rows cut at 200, a 5,000-character value cut at 1,000, a plan, six statements refused (`pg_read_file`,
+`COPY … TO PROGRAM`, a `DO` block, `LOAD_FILE`, `INTO OUTFILE`, an `UPDATE`), the production and the switched-off
+connections refused, and a write committed, declined, rolled back, left to its approval's end (shortened to 2 seconds
+for the run only) and refused at Run after its connection was marked production. Then through a development build of
+Astera on a scratch profile: the tools listed, reads from a shell, a write waiting on its card in the panel, run and
+committed there, and the agent's retry answered committed with one row; the form's switch and its production state,
+the notice and the sidebar dot, the card with the focus on Decline and the activity list, in Korean with Umbra and in
+English with Sirius. Redis's `keys` and `value` were checked against a stand-in only.
 
 Before that, the plugin's driver modules alone, against the same containers: a second statement refused, a write
 refused by the read-only transaction, the read-only account refusing a write outside it, parameters bound, and a wrong

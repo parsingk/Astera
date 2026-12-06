@@ -19,6 +19,13 @@ shows the tables it drops with their rows, what it skips (grants, ownership, the
 refuses (data, users, anything not a schema statement). PostgreSQL rolls back on a failure; MySQL stops there and gives
 the rest back as a file. The import goes on without its panel, and its record survives the plugin stopping.
 
+Agent tools (Astera 1.5.7): agents in a project read the connections you allow for them (Allow AI agents in a
+connection's form, never for production) with seven tools, `connections`, `schema`, `query`, `explain`, `write`,
+`keys` and `value`: reads in read mode with stricter refusals for agents, 200 rows, values cut at 1,000 characters and
+40,000 in all, secret-looking columns masked and named. A write waits on a card in the panel until you run it in a
+transaction you commit or roll back, or decline it, and the agent hears how it ended. Agent activity, under the
+connection list, shows what agents asked in the project.
+
 ## 0.1.0
 
 The first version. MySQL, PostgreSQL and Redis from your own connection profiles, kept per project, the password kept
