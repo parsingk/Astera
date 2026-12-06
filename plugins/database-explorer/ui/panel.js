@@ -9,7 +9,7 @@
 // textContent.
 'use strict'
 ;(() => {
-  const { text, profiles, grid, context, listbox, copy } = globalThis.databaseExplorer
+  const { text, profiles, grid, context, listbox, copy, schemaFile } = globalThis.databaseExplorer
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
@@ -61,6 +61,22 @@
   let pickerBox = null
   let kindBox = null
   let tlsBox = null
+  /** Export (schema export and import design): the database it is of, the tables chosen, the file kept by the Host
+   *  code, the job building it, a Save's file, and a copy loaded and waiting for one more press. */
+  let exportState = null
+  let exportJob = null
+  let exportHandle = null
+  let exportTimer = null
+  let exportPending = null
+  let exportBusy = false
+  /** Import: the file sent and its plan, the import this view follows (or found by import.status), the target list. */
+  let importState = null
+  let importShown = null
+  let targetBox = null
+  let restHandle = null
+  let restPending = null
+  let restBusy = false
+  let treeMenuFor = null
 
   const el = (tag, props = {}, children = []) => {
     const e = document.createElement(tag)
@@ -173,6 +189,7 @@
   }
   function deliver(id, job, m) {
     if (m.type === 'tx.open') job.open?.(m)
+    else if (m.type === 'import.progress') job.progress?.(m)
     else if (m.type === 'job.end') {
       jobs.delete(id)
       job.end(m)
@@ -195,7 +212,9 @@
         const job = jobs.get(id)
         if (job === undefined) continue
         jobs.delete(id)
-        job.end({ v: 1, type: 'job.end', jobId: id, failure: 'cancelled' })
+        // An import is never cancelled by Astera's side: its end went to another view, and its record says how it ended
+        if (job.lost) job.lost()
+        else job.end({ v: 1, type: 'job.end', jobId: id, failure: 'cancelled' })
       }
     })
   }
@@ -394,6 +413,12 @@
     $('schema-table').hidden = true
     $('r-keys').replaceChildren()
     $('r-next').hidden = true
+    // Export and import belong to the connection they were opened on
+    closeExport()
+    closeImportCard()
+    importShown = null
+    renderImportEnd()
+    renderSchemaTools()
   }
   async function connect() {
     if (current === null) return
@@ -409,6 +434,8 @@
     $('connect').hidden = true
     $('disconnect').hidden = false
     renderPicker()
+    // An import of this connection running or ended while no view was open
+    void refreshImportStatus()
   }
   async function disconnect() {
     if (current === null) return
@@ -430,6 +457,11 @@
     $('mode-note').classList.toggle('warn', mode === 'write')
     $('explain').disabled = mode === 'write'
     $('explain-analyze').disabled = mode === 'write'
+    renderSchemaTools()
+  }
+  /** Import is offered in write mode only, never on production (schema export and import design, call 8). */
+  function renderSchemaTools() {
+    $('schema-import').hidden = !(current !== null && current.kind !== 'redis' && !current.production && mode === 'write')
   }
 
   // ---- Schema: one list, the open database's tables under it, the picked table's columns below
@@ -443,13 +475,60 @@
     // As many rows as one answer holds; `cut` when there were more
     return { rows: a.rows, cut: a.cut === true }
   }
-  /** A row of the list: a database (a button that says whether its tables are open under it) or a table. */
-  function treeRow(kind, name, onclick, title) {
+  /** A row of the list: a database (a button that says whether its tables are open under it) or a table. Right-click,
+   *  the context-menu key or Shift+F10 opens its menu (Export, of `ctx`). */
+  function treeRow(kind, name, onclick, title, ctx) {
     const b = el('button', { type: 'button', title: title ?? name, onclick })
     if (kind === 'db') b.append(icon('down', 'chev'))
     b.append(icon(kind, 'ico'), el('span', { className: 'label', text: name }))
     if (kind === 'db') b.setAttribute('aria-expanded', 'false')
+    if (ctx) {
+      b.addEventListener('contextmenu', (e) => {
+        e.preventDefault()
+        openTreeMenu(b, ctx)
+      })
+      b.addEventListener('keydown', (e) => {
+        if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+          e.preventDefault()
+          openTreeMenu(b, ctx)
+        }
+      })
+    }
     return el('li', {}, [b])
+  }
+  function openTreeMenu(button, ctx) {
+    const menu = $('tree-menu')
+    const box = $('schema').getBoundingClientRect()
+    const at = button.getBoundingClientRect()
+    menu.style.top = `${at.bottom - box.top + 2}px`
+    menu.style.left = `${Math.max(4, Math.min(at.left - box.left + 16, box.width - 224))}px`
+    menu.replaceChildren(
+      el('li', { role: 'none' }, [
+        el(
+          'button',
+          {
+            type: 'button',
+            role: 'menuitem',
+            onclick: () => {
+              closeTreeMenu()
+              void openExport(ctx)
+            }
+          },
+          [icon('export'), el('span', { className: 'name', text: t('menuExport') })]
+        )
+      ])
+    )
+    menu.hidden = false
+    treeMenuFor = button
+    menu.querySelector('button')?.focus()
+  }
+  function closeTreeMenu() {
+    const menu = $('tree-menu')
+    if (menu.hidden) return
+    const inside = menu.contains(document.activeElement)
+    menu.hidden = true
+    if (inside) treeMenuFor?.focus()
+    treeMenuFor = null
   }
   async function loadSchema() {
     clearAlert()
@@ -457,7 +536,7 @@
     if (r === null) return
     // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
     $('schema-tree').setAttribute('aria-label', t(current.kind === 'postgres' ? 'schemas' : 'databases'))
-    $('schema-tree').replaceChildren(...r.rows.map(([name]) => treeRow('db', name, () => void loadTables(name))))
+    $('schema-tree').replaceChildren(...r.rows.map(([name]) => treeRow('db', name, () => void loadTables(name), undefined, { database: name })))
     $('schema-cut').hidden = !r.cut
     $('schema-table').hidden = true
   }
@@ -489,7 +568,8 @@
     markPicked(tree, database)
     if (!row) return
     row.querySelector('button').setAttribute('aria-expanded', 'true')
-    const tables = el('ul', {}, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type)))
+    // A table's menu exports it alone; a view's, its database (a view goes with the tables it reads)
+    const tables = el('ul', {}, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type, /BASE TABLE/i.test(String(type)) ? { database, table: name } : { database })))
     if (r.cut) tables.append(el('li', { className: 'note small', text: t('schemaCut') }))
     row.append(tables)
     $('schema-table').hidden = true
@@ -897,6 +977,520 @@
     if (!a.ok) showAlert(problem(a))
   }
 
+  // ---- Export: a database's (a PostgreSQL schema's) structure as a .sql file, built by the Host code as a job this view
+  //      holds, the file read in pieces for the preview, Copy and Save (schema export and import design, "Export")
+
+  const EXPORT_MAX = 11 * 1024 * 1024
+  async function openExport(ctx) {
+    if (current === null || current.kind === 'redis') return
+    clearAlert()
+    const database = ctx?.database ?? schemaState.database ?? (current.kind === 'mysql' ? String(current.database) : 'public')
+    if (database === '') {
+      showAlert(t('exportPickFirst'))
+      return
+    }
+    closeExport()
+    const s = { database, chosen: new Set(ctx?.table ? [ctx.table] : []), tables: [], exportId: null, text: null, line: '' }
+    exportState = s
+    $('export-scope-all').checked = !ctx?.table
+    $('export-scope-tables').checked = Boolean(ctx?.table)
+    $('export-scope-all-label').textContent = t(current.kind === 'postgres' ? 'exportScopeSchema' : 'exportScopeDatabase', { name: database })
+    $('export-preview').textContent = ''
+    $('export').hidden = false
+    renderExportTables()
+    const r = await schemaLevel('tables', database)
+    if (exportState !== s) return
+    s.tables = r === null ? [] : r.rows.filter(([, type]) => /BASE TABLE/i.test(String(type))).map(([name]) => String(name))
+    renderExportTables()
+    void buildExport()
+  }
+  function closeExport() {
+    clearTimeout(exportTimer)
+    if (exportJob !== null) {
+      jobs.delete(exportJob)
+      void call({ type: 'cancel', jobId: exportJob })
+      exportJob = null
+    }
+    exportState = null
+    exportHandle = null
+    exportPending = null
+    $('export').hidden = true
+  }
+  function renderExportTables() {
+    if (exportState === null) return
+    $('export-tables').disabled = !$('export-scope-tables').checked
+    $('export-tables-value').textContent = t('exportTablesPicked', { n: exportState.chosen.size })
+  }
+  function buildTablesMenu() {
+    const s = exportState
+    const item = (name) => {
+      const b = el('button', { type: 'button', role: 'menuitemcheckbox', ariaChecked: String(s.chosen.has(name)) })
+      const draw = () => {
+        const on = s.chosen.has(name)
+        b.setAttribute('aria-checked', String(on))
+        b.replaceChildren(on ? icon('check', 'pick') : el('span', { className: 'sp' }), el('span', { className: 'name', text: name }))
+      }
+      b.addEventListener('click', () => {
+        if (s.chosen.has(name)) s.chosen.delete(name)
+        else s.chosen.add(name)
+        draw()
+        renderExportTables()
+        scheduleExport()
+      })
+      draw()
+      return el('li', { role: 'none' }, [b])
+    }
+    $('export-tables-menu').replaceChildren(...(s === null ? [] : s.tables.map(item)))
+  }
+  function scheduleExport() {
+    clearTimeout(exportTimer)
+    exportTimer = setTimeout(() => void buildExport(), 300)
+  }
+  async function buildExport() {
+    const s = exportState
+    if (s === null || current === null) return
+    if (exportJob !== null) {
+      jobs.delete(exportJob)
+      void call({ type: 'cancel', jobId: exportJob })
+      exportJob = null
+    }
+    s.exportId = null
+    s.text = null
+    exportHandle = null
+    exportPending = null
+    resetExportCopy()
+    $('export-copy').disabled = true
+    $('export-save').disabled = true
+    $('export-notes').hidden = true
+    const picking = $('export-scope-tables').checked
+    if (picking && s.chosen.size === 0) {
+      $('export-preview').textContent = ''
+      $('export-line').textContent = t('exportNoTables')
+      return
+    }
+    $('export-line').textContent = t('exportBuilding')
+    const include = { views: $('export-views').checked, routines: $('export-routines').checked, triggers: $('export-triggers').checked }
+    const a = await call({ type: 'export.start', view: viewId, profile: current, scope: { database: s.database, ...(picking ? { tables: [...s.chosen] } : {}) }, include })
+    if (exportState !== s) return
+    if (!a.ok) {
+      $('export-line').textContent = problem(a)
+      return
+    }
+    exportJob = a.jobId
+    track(a.jobId, { kind: 'export', end: (m) => void exportEnded(s, a.jobId, m) })
+  }
+  async function exportEnded(s, jobId, m) {
+    if (exportJob === jobId) exportJob = null
+    if (exportState !== s) return
+    if (m.failure !== undefined) {
+      $('export-line').textContent = problem(m)
+      return
+    }
+    const first = await call({ type: 'export.piece', exportId: m.exportId, offset: 0 })
+    if (exportState !== s) return
+    if (!first.ok) {
+      $('export-line').textContent = problem(first)
+      return
+    }
+    s.exportId = m.exportId
+    $('export-preview').textContent = first.text
+    s.line = schemaFile.countsLine(t, m.counts, m.bytes)
+    $('export-line').textContent = s.line
+    const notes = []
+    if (first.text.length < first.total) notes.push(t('exportPreviewCut'))
+    if (m.leftOut.length > 0) notes.push(t('exportLeftOut', { list: m.leftOut.map((x) => `${t(`leftOut.${x.what}`)} (${x.names.join(', ')}${x.count > x.names.length ? ', …' : ''})`).join('; ') }))
+    if (m.references.length > 0) notes.push(t('exportReferences', { list: m.references.join(', ') }))
+    $('export-notes-text').textContent = notes.join(' ')
+    $('export-notes').hidden = notes.length === 0
+    $('export-copy').disabled = false
+    $('export-save').disabled = false
+  }
+  /** The whole file, read once in pieces paced under Astera's call limit. */
+  async function exportText(s) {
+    if (s.text !== null) return s.text
+    const id = s.exportId
+    const whole = await grid.loadWhole(
+      async (offset) => {
+        const a = await call({ type: 'export.piece', exportId: id, offset })
+        if (!a.ok) throw Object.assign(new Error(String(a.problem)), { answer: a })
+        return a
+      },
+      { max: EXPORT_MAX, sleep, progress: (done, total) => done < total && ($('export-line').textContent = t('exportLoading', { percent: Math.floor((done / total) * 100) })) }
+    )
+    $('export-line').textContent = s.line
+    if (exportState === s && s.exportId === id) s.text = whole
+    return whole
+  }
+  function resetExportCopy() {
+    $('export-copy-icon').setAttribute('href', '#i-copy')
+    $('export-copy-label').textContent = t('exportCopy')
+  }
+  async function copyExport() {
+    const s = exportState
+    if (s === null || s.exportId === null || exportBusy) return
+    clearAlert()
+    if (exportPending !== null && exportPending.id === s.exportId) {
+      const body = exportPending.text
+      exportPending = null
+      return writeExportCopy(s, body)
+    }
+    const startedAt = Date.now()
+    exportBusy = true
+    try {
+      const body = await exportText(s)
+      if (copy.callSize(body) > copy.CLIPBOARD_MAX) {
+        showAlert(t('problem.too-large'))
+        return
+      }
+      // The click this copy came from is gone once loading outlasted it: one more press writes it
+      if (copy.pressAgain(startedAt, Date.now())) {
+        exportPending = { id: s.exportId, text: body }
+        $('export-copy-label').textContent = t('copyPressAgain')
+        return
+      }
+      await writeExportCopy(s, body)
+    } catch (err) {
+      showAlert(err && err.answer ? problem(err.answer) : String(err))
+    } finally {
+      exportBusy = false
+    }
+  }
+  async function writeExportCopy(s, body) {
+    try {
+      await bridge.clipboard.writeText(body)
+      $('export-copy-icon').setAttribute('href', '#i-check')
+      $('export-copy-label').textContent = t('exportCopied')
+      setTimeout(resetExportCopy, 1600)
+    } catch (err) {
+      if (text.codeOf(err) === 'NO_GESTURE') {
+        exportPending = { id: s.exportId, text: body }
+        $('export-copy-label').textContent = t('copyPressAgain')
+      } else showAlert(t('copyFailed', { detail: bridgeError(err) }))
+    }
+  }
+  async function saveExport() {
+    const s = exportState
+    if (s === null || s.exportId === null || exportBusy) return
+    clearAlert()
+    exportBusy = true
+    try {
+      // The file is picked first, inside the click; the text is read after
+      if (exportHandle === null) {
+        const f = await bridge.files.create({ suggestedName: schemaFile.suggestedName(`${current.name}-${s.database}`, new Date()), extensions: ['sql'] })
+        if (f === null) return
+        exportHandle = f
+      }
+      const body = await exportText(s)
+      await bridge.files.save(exportHandle.handle, body, { revision: null })
+      showStatus(t('saved', { name: exportHandle.name }))
+      exportHandle = null
+    } catch (err) {
+      if (text.codeOf(err) === 'NO_GESTURE' && exportHandle !== null) showStatus(t('clickAgain'))
+      else {
+        exportHandle = null
+        showAlert(err && err.answer ? problem(err.answer) : bridgeError(err))
+      }
+    } finally {
+      exportBusy = false
+    }
+  }
+
+  // ---- Import: a .sql file of schema statements sent in pieces, a plan the person approves once (focus on Cancel),
+  //      the import run as a job its view does not hold, and its end or record (schema export and import design, "Import")
+
+  const IMPORT_MAX_CHARS = 5 * 1024 * 1024
+  const STATEMENTS_SHOWN = 1024 * 1024
+  const SYSTEM_DATABASES = ['information_schema', 'mysql', 'performance_schema', 'sys']
+  async function openImport() {
+    if (current === null || current.kind === 'redis' || current.production || mode !== 'write') return
+    clearAlert()
+    let f
+    let body
+    try {
+      f = await bridge.files.pick({ extensions: ['sql'] })
+      if (f === null) return
+      ;({ text: body } = await bridge.files.read(f.handle))
+    } catch (err) {
+      showAlert(text.codeOf(err) === 'TOO_LARGE' ? t('importTooLarge') : t('importReadFailed', { detail: bridgeError(err) }))
+      return
+    }
+    if (body.length > IMPORT_MAX_CHARS) {
+      showAlert(t('importTooLarge'))
+      return
+    }
+    closeImportCard()
+    const pieces = schemaFile.chunks(body)
+    let uploadId
+    let offset = 0
+    for (let i = 0; i < pieces.length; i++) {
+      if (i > 0) await sleep(grid.PIECE_GAP_MS)
+      if (pieces.length > 1) showStatus(t('uploading', { percent: Math.floor((i / pieces.length) * 100) }))
+      const a = await call({ type: 'import.upload', ...(uploadId !== undefined ? { uploadId } : {}), offset, text: pieces[i] })
+      if (!a.ok) {
+        showStatus('')
+        showAlert(problem(a))
+        return
+      }
+      uploadId = a.uploadId
+      offset += pieces[i].length
+    }
+    showStatus('')
+    const list = await schemaLevel('databases')
+    const targets = list === null ? [] : list.rows.map(([n]) => String(n))
+    const fallback = current.kind === 'mysql' ? String(current.database) || targets.find((n) => !SYSTEM_DATABASES.includes(n)) || '' : targets.includes('public') ? 'public' : (targets[0] ?? 'public')
+    const target = schemaState.database ?? fallback
+    importState = { uploadId, fileName: f.name, target, targets: targets.includes(target) || target === '' ? targets : [target, ...targets], plan: null }
+    await planImport()
+  }
+  async function planImport() {
+    const s = importState
+    if (s === null || current === null) return
+    showStatus(t('importChecking'))
+    const a = await call({ type: 'import.plan', uploadId: s.uploadId, profile: current, fileName: s.fileName, target: current.kind === 'mysql' ? { database: s.target } : { schema: s.target } })
+    showStatus('')
+    if (importState !== s) return
+    if (!a.ok) {
+      showAlert(problem(a))
+      if (a.problem === 'no-upload') closeImportCard()
+      return
+    }
+    s.plan = a.plan
+    renderImportCard()
+  }
+  function renderImportCard() {
+    const s = importState
+    const plan = s.plan
+    const v = schemaFile.planView(t, plan, lang)
+    $('import-title').textContent = v.title
+    $('import-target-label').textContent = t(plan.kind === 'mysql' ? 'importInto' : 'importIntoSchema')
+    $('import-target-value').textContent = s.target
+    targetBox?.refresh()
+    $('import-drops').hidden = v.drops.length === 0
+    $('import-drop-list').replaceChildren(...v.drops.map((d) => el('li', { text: d })))
+    $('import-lines').replaceChildren(...[v.counts, v.skipped, v.definers, v.others, v.tooMany].filter((x) => x !== null).map((x) => el('span', { text: x })))
+    $('import-refused').hidden = v.refused.length === 0
+    $('import-refused-list').replaceChildren(
+      ...v.refused.map((r) => el('li', {}, [el('code', {}, [el('span', { className: 'ln', text: r.line }), document.createTextNode(r.head)]), el('span', { className: 'why', text: r.why })])),
+      ...(v.refusedMore !== null ? [el('li', { className: 'more', text: v.refusedMore })] : [])
+    )
+    $('import-note-text').textContent = v.note
+    $('import-note').classList.toggle('warn', plan.kind === 'mysql')
+    $('import-statements').hidden = true
+    $('import-statements').textContent = ''
+    setStatementsShown(false)
+    const run = $('import-run')
+    run.hidden = !plan.runnable
+    run.textContent = schemaFile.runLabel(t, plan)
+    run.className = plan.dropTables > 0 ? 'danger-run' : 'primary'
+    $('import-pick').hidden = plan.runnable
+    $('import-card').hidden = false
+    // On Cancel: a held or doubled Enter must not run the file the moment its plan arrives
+    $('import-cancel').focus()
+  }
+  function closeImportCard() {
+    importState = null
+    $('import-card').hidden = true
+  }
+  function setStatementsShown(open) {
+    $('import-show').setAttribute('aria-expanded', String(open))
+    $('import-show-label').textContent = t(open ? 'importHide' : 'importShow')
+  }
+  async function toggleStatements() {
+    const pre = $('import-statements')
+    if (!pre.hidden) {
+      pre.hidden = true
+      setStatementsShown(false)
+      return
+    }
+    const s = importState
+    if (s === null || s.plan === null) return
+    try {
+      let total = 0
+      const whole = await grid.loadWhole(
+        async (offset) => {
+          const a = await call({ type: 'import.statements', planId: s.plan.id, offset })
+          if (!a.ok) throw Object.assign(new Error(String(a.problem)), { answer: a })
+          total = a.total
+          return a
+        },
+        { max: STATEMENTS_SHOWN, sleep }
+      )
+      if (importState !== s) return
+      pre.textContent = whole
+      pre.hidden = false
+      setStatementsShown(true)
+      if (whole.length < total) showStatus(t('importStatementsCut'))
+    } catch (err) {
+      showAlert(err && err.answer ? problem(err.answer) : String(err))
+    }
+  }
+  async function runImport() {
+    const s = importState
+    if (s === null || s.plan === null || !s.plan.runnable) return
+    const plan = s.plan
+    const a = await call({ type: 'import.act', view: viewId, planId: plan.id })
+    if (!a.ok) {
+      showAlert(problem(a))
+      if (a.problem === 'no-plan') closeImportCard()
+      return
+    }
+    closeImportCard()
+    followImport({ jobId: a.jobId, kind: plan.kind, fileName: plan.fileName, total: plan.total, state: 'running', done: 0, running: null })
+  }
+  /** Shows an import's record and, while it runs, follows its progress and its end. */
+  function followImport(record) {
+    importShown = { ...record }
+    renderImportEnd()
+    if (record.state !== 'running' || jobs.has(record.jobId)) return
+    const mine = () => importShown !== null && importShown.jobId === record.jobId
+    track(record.jobId, {
+      kind: 'import',
+      progress(m) {
+        if (!mine()) return
+        importShown.done = m.done
+        importShown.total = m.total
+        renderImportEnd()
+      },
+      end(m) {
+        if (!mine()) return
+        if (m.state === undefined) {
+          void refreshImportStatus()
+          return
+        }
+        importShown = { ...importShown, state: m.state, done: m.done, total: m.total, failed: m.failed ?? null, running: null }
+        renderImportEnd()
+      },
+      lost: () => void refreshImportStatus()
+    })
+  }
+  async function refreshImportStatus() {
+    if (current === null || current.kind === 'redis') return
+    const for_ = current.id
+    const a = await call({ type: 'import.status', profileId: for_ })
+    if (current === null || current.id !== for_ || !a.ok) return
+    if (a.record === null) {
+      importShown = null
+      renderImportEnd()
+    } else followImport(a.record)
+  }
+  function renderImportEnd() {
+    const r = importShown
+    if (r === null) {
+      $('import-end').hidden = true
+      return
+    }
+    const v = schemaFile.endView(t, r)
+    const running = r.state === 'running'
+    $('import-end-title').textContent = running ? t('importRunning', { file: r.fileName }) : r.fileName
+    $('import-end').className = `tx ${v.tone}`
+    $('import-end-dot').className = v.tone === 'ok' ? 'dot' : v.tone === 'err' ? 'dot err' : 'dot warn'
+    $('import-progress').hidden = !running
+    $('import-progress-bar').style.width = `${r.total > 0 ? Math.round(((r.done ?? 0) / r.total) * 100) : 0}%`
+    $('import-end-lines').replaceChildren(...v.lines.map((x) => el('span', { text: x })))
+    $('import-failed-text').hidden = v.failed === null || v.failed.text === ''
+    $('import-failed-text').textContent = v.failed !== null ? v.failed.text : ''
+    $('import-failed-message').hidden = v.failed === null
+    $('import-failed-message').textContent = v.failed !== null ? `${v.failed.head} ${v.failed.message}` : ''
+    const notes = running ? [t('importGoesOn'), ...(r.kind === 'mysql' ? [t('importCancelMysqlNote')] : [])] : v.rest ? [t('importRestNote')] : []
+    $('import-end-note').textContent = notes.join(' ')
+    $('import-end-note').hidden = notes.length === 0
+    $('import-stop').hidden = !running
+    $('rest-copy').hidden = !v.rest
+    $('rest-save').hidden = !v.rest
+    $('import-refresh').hidden = r.state !== 'done'
+    $('import-dismiss').hidden = running
+    $('import-end').hidden = false
+  }
+  /** What a failed or stopped MySQL import did not run, as a file mysql runs, read once in pieces. */
+  async function restText() {
+    const whole = await grid.loadWhole(
+      async (offset) => {
+        const a = await call({ type: 'import.rest', profileId: current.id, offset })
+        if (!a.ok) throw Object.assign(new Error(String(a.problem)), { answer: a })
+        return a
+      },
+      { max: IMPORT_MAX_CHARS * 2, sleep }
+    )
+    return whole
+  }
+  async function copyRest() {
+    if (current === null || importShown === null || restBusy) return
+    clearAlert()
+    const key = importShown.jobId
+    const write = async (body) => {
+      try {
+        await bridge.clipboard.writeText(body)
+        $('rest-copy-icon').setAttribute('href', '#i-check')
+        $('rest-copy-label').textContent = t('restCopied')
+        setTimeout(() => {
+          $('rest-copy-icon').setAttribute('href', '#i-copy')
+          $('rest-copy-label').textContent = t('copyRest')
+        }, 1600)
+      } catch (err) {
+        if (text.codeOf(err) === 'NO_GESTURE') {
+          restPending = { key, text: body }
+          $('rest-copy-label').textContent = t('copyPressAgain')
+        } else showAlert(t('copyFailed', { detail: bridgeError(err) }))
+      }
+    }
+    if (restPending !== null && restPending.key === key) {
+      const body = restPending.text
+      restPending = null
+      return write(body)
+    }
+    const startedAt = Date.now()
+    restBusy = true
+    try {
+      const body = await restText()
+      if (copy.pressAgain(startedAt, Date.now())) {
+        restPending = { key, text: body }
+        $('rest-copy-label').textContent = t('copyPressAgain')
+        return
+      }
+      await write(body)
+    } catch (err) {
+      showAlert(err && err.answer ? problem(err.answer) : String(err))
+    } finally {
+      restBusy = false
+    }
+  }
+  async function saveRest() {
+    if (current === null || importShown === null || restBusy) return
+    clearAlert()
+    restBusy = true
+    try {
+      if (restHandle === null) {
+        const base = importShown.fileName.replace(/\.sql$/i, '').replace(/[^A-Za-z0-9._-]+/g, '-') || 'import'
+        const f = await bridge.files.create({ suggestedName: `${base}-not-run.sql`, extensions: ['sql'] })
+        if (f === null) return
+        restHandle = f
+      }
+      const body = await restText()
+      await bridge.files.save(restHandle.handle, body, { revision: null })
+      showStatus(t('saved', { name: restHandle.name }))
+      restHandle = null
+    } catch (err) {
+      if (text.codeOf(err) === 'NO_GESTURE' && restHandle !== null) showStatus(t('clickAgain'))
+      else {
+        restHandle = null
+        showAlert(err && err.answer ? problem(err.answer) : bridgeError(err))
+      }
+    } finally {
+      restBusy = false
+    }
+  }
+  async function dismissImport() {
+    if (current === null || importShown === null) return
+    const a = await call({ type: 'import.dismiss', profileId: current.id })
+    if (!a.ok) {
+      showAlert(problem(a))
+      return
+    }
+    importShown = null
+    restPending = null
+    renderImportEnd()
+  }
+
   // ---- Redis
 
   /** One scan answer: from SCAN's `cursor`, past the first `skip` keys of that step (an answer holds what fits one message,
@@ -1124,6 +1718,49 @@
     $('r-next').addEventListener('click', () => void scanKeys(redisCursor, redisSkip))
     $('agent-preview').addEventListener('click', () => void previewAgent())
     $('agent-save').addEventListener('click', () => void saveAgent())
+    // Export and import (schema export and import design)
+    $('schema-export').addEventListener('click', () => void openExport(undefined))
+    $('schema-import').addEventListener('click', () => void openImport())
+    listbox.rove($('tree-menu'), 'button', { vertical: true })
+    $('tree-menu').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' || e.key === 'Tab') closeTreeMenu()
+    })
+    document.addEventListener('mousedown', (e) => {
+      if (!$('tree-menu').hidden && !$('tree-menu').contains(e.target)) closeTreeMenu()
+    })
+    $('export-close').addEventListener('click', () => closeExport())
+    for (const id of ['export-scope-all', 'export-scope-tables'])
+      $(id).addEventListener('change', () => {
+        renderExportTables()
+        scheduleExport()
+      })
+    for (const id of ['export-views', 'export-routines', 'export-triggers']) $(id).addEventListener('change', scheduleExport)
+    popover($('export-tables'), $('export-tables-menu'), buildTablesMenu)
+    $('export-copy').addEventListener('click', () => void copyExport())
+    $('export-save').addEventListener('click', () => void saveExport())
+    targetBox = listbox.attach($('import-target'), $('import-target-list'), {
+      options: () => (importState === null ? [] : importState.targets.map((n) => ({ label: n }))),
+      selected: () => (importState === null ? -1 : importState.targets.indexOf(importState.target)),
+      onPick: (i) => {
+        if (importState === null || importState.targets[i] === importState.target) return
+        importState.target = importState.targets[i]
+        void planImport()
+      }
+    })
+    $('import-show').addEventListener('click', () => void toggleStatements())
+    $('import-run').addEventListener('click', () => void runImport())
+    $('import-pick').addEventListener('click', () => void openImport())
+    $('import-cancel').addEventListener('click', () => closeImportCard())
+    $('import-card').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) closeImportCard()
+    })
+    $('import-stop').addEventListener('click', () => {
+      if (importShown !== null && importShown.state === 'running') void call({ type: 'cancel', jobId: importShown.jobId })
+    })
+    $('rest-copy').addEventListener('click', () => void copyRest())
+    $('rest-save').addEventListener('click', () => void saveRest())
+    $('import-refresh').addEventListener('click', () => void loadSchema())
+    $('import-dismiss').addEventListener('click', () => void dismissImport())
     bridge.host.onMessage(onMessage)
     // The sidebar and a tab may both change the project's connections: a view reads them again when it gets the focus
     window.addEventListener('focus', () => void loadProfiles())

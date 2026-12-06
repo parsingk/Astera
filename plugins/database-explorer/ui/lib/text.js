@@ -284,6 +284,7 @@
       'problem.no-upload': 'The file sent is no longer kept. Pick it again.',
       'problem.no-rest': 'Nothing is left to run: {detail}',
       'problem.too-large': 'The structure is larger than 10 MiB, more than Copy and Save take. Export fewer tables.',
+      exportPickFirst: 'Open a database (a schema for PostgreSQL) in the list first.',
       failedCode: 'It did not work ({code}): {reason}'
     },
     ko: {
@@ -564,6 +565,7 @@
       'problem.no-upload': '보낸 파일이 더 이상 남아 있지 않습니다. 다시 골라 주세요.',
       'problem.no-rest': '더 실행할 문장이 없습니다: {detail}',
       'problem.too-large': '구조가 10 MiB보다 커서 복사와 저장에 담을 수 없습니다. 테이블을 줄여서 내보내세요.',
+      exportPickFirst: '목록에서 데이터베이스(PostgreSQL은 스키마)를 먼저 여세요.',
       failedCode: '실패했습니다({code}): {reason}'
     },
     ja: {
@@ -844,6 +846,7 @@
       'problem.no-upload': '送信したファイルはもう残っていません。選び直してください。',
       'problem.no-rest': '実行する残りはありません: {detail}',
       'problem.too-large': '構造が 10 MiB を超えていて、コピーにも保存にも収まりません。テーブルを減らしてエクスポートしてください。',
+      exportPickFirst: '先に一覧でデータベース (PostgreSQL ではスキーマ) を開いてください。',
       failedCode: '失敗しました ({code}): {reason}'
     },
     es: {
@@ -1124,6 +1127,7 @@
       'problem.no-upload': 'El archivo enviado ya no se guarda. Elígelo de nuevo.',
       'problem.no-rest': 'No queda nada por ejecutar: {detail}',
       'problem.too-large': 'La estructura pasa de 10 MiB, más de lo que admiten Copiar y Guardar. Exporta menos tablas.',
+      exportPickFirst: 'Abre antes una base de datos (un esquema en PostgreSQL) en la lista.',
       failedCode: 'No funcionó ({code}): {reason}'
     }
   }

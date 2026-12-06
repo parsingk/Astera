@@ -10,7 +10,7 @@ import { loadUi } from './loadUi'
 
 const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 const read = (file: string): string => readFileSync(path.join(ui, file), 'utf8')
-const LIBS = ['lib/text.js', 'lib/profiles.js', 'lib/grid.js', 'lib/context.js', 'lib/listbox.js', 'lib/copy.js']
+const LIBS = ['lib/text.js', 'lib/profiles.js', 'lib/grid.js', 'lib/context.js', 'lib/listbox.js', 'lib/copy.js', 'lib/schemaFile.js']
 const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('Database Explorer’s page', () => {
@@ -104,7 +104,23 @@ describe('Database Explorer’s page', () => {
   })
 
   it('its modules load together and each names itself', () => {
-    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'copy', 'grid', 'listbox', 'profiles', 'text'])
+    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'copy', 'grid', 'listbox', 'profiles', 'schemaFile', 'text'])
+  })
+
+  // Schema export and import design: the title row's icons, the tree's menu, the dialog, the approval card and the end
+  it('has export and import: their icons, the tree menu, the dialog and the cards', () => {
+    const page = read('index.html')
+    for (const id of ['schema-export', 'schema-import', 'tree-menu', 'export', 'export-tables-menu', 'import-card', 'import-target', 'import-run', 'import-cancel', 'import-end', 'rest-copy', 'rest-save'])
+      expect(page, id).toContain(`id="${id}"`)
+    expect(page).toContain('<symbol id="i-export"')
+    expect(page).toContain('<symbol id="i-import"')
+    const js = read('panel.js')
+    // The approval starts on Cancel, an import is not cancelled when the page goes, and the card asks for the plan again
+    expect(js).toContain("$('import-cancel').focus()")
+    expect(js).toContain("type: 'import.plan'")
+    expect(js).toContain("type: 'import.status'")
+    expect(js).toContain("type: 'export.start'")
+    expect(js.slice(js.indexOf("addEventListener('pagehide'"), js.indexOf("addEventListener('pagehide'") + 400)).not.toContain('import')
   })
 
   it('asks Astera for the language and the project', () => {
@@ -212,8 +228,11 @@ describe('Database Explorer’s page in the app’s theme', () => {
   it('copies through clipboard.writeText only after a click or Ctrl+C, never navigator.clipboard', () => {
     const js = read('panel.js')
     for (const file of scripts()) expect(read(file), file).not.toMatch(/navigator\.clipboard/)
-    expect(js.split('bridge.clipboard.writeText(').length - 1).toBe(1)
+    // Three copies, each from a click: picked rows, an exported file, what an import did not run
+    expect(js.split('bridge.clipboard.writeText(').length - 1).toBe(3)
     expect(js).toContain("$('row-copy').addEventListener('click', () => void copyRows())")
+    expect(js).toContain("$('export-copy').addEventListener('click', () => void copyExport())")
+    expect(js).toContain("$('rest-copy').addEventListener('click', () => void copyRest())")
     expect(js).toMatch(/key === 'c' && String\(window\.getSelection\(\) \?\? ''\) === '' && picked\.length > 0\) \{\s*e\.preventDefault\(\)\s*void copyRows\(\)/)
     // A value kept cut is never copied in part, and the call is measured as the bridge measures it
     expect(js).toContain("showAlert(t('copyClipped', { rows: clipped.join(', ') }))")

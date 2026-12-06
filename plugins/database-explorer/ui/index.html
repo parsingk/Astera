@@ -10,6 +10,7 @@
     <script src="lib/context.js" defer></script>
     <script src="lib/listbox.js" defer></script>
     <script src="lib/copy.js" defer></script>
+    <script src="lib/schemaFile.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
@@ -31,6 +32,9 @@
       <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" /></symbol>
       <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" /></symbol>
+      <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V5M8 9l4-4 4 4M5 16v3h14v-3" /></symbol>
+      <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 16v3h14v-3" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
     </svg>
 
     <div class="layout">
@@ -107,8 +111,11 @@
         <div id="schema" class="schema" hidden>
           <div class="sec-head" id="schema-title">
             <button id="schema-fold" type="button" class="fold" aria-expanded="true" aria-controls="schema-body"><svg class="i chev"><use href="#i-down" /></svg><span data-text="schemaTitle">Schema</span></button>
+            <button id="schema-export" type="button" class="icon-btn" data-title="schemaExport"><svg class="i"><use href="#i-export" /></svg></button>
+            <button id="schema-import" type="button" class="icon-btn" data-title="schemaImport" hidden><svg class="i"><use href="#i-import" /></svg></button>
             <button id="schema-load" type="button" class="icon-btn" data-title="loadSchema"><svg class="i"><use href="#i-refresh" /></svg></button>
           </div>
+          <ul id="tree-menu" class="menu ctx" role="menu" hidden></ul>
           <div id="schema-body">
             <ul id="schema-tree" class="tree"></ul>
             <p id="schema-cut" class="note small" data-text="schemaCut" hidden>The list is long: only its first part is shown.</p>
@@ -127,6 +134,38 @@
         <div id="alert" class="card err" role="alert" hidden>
           <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
         </div>
+
+        <section id="export" class="card plain" role="group" aria-labelledby="export-title" hidden>
+          <div class="card-title">
+            <svg class="i"><use href="#i-export" /></svg><span id="export-title" data-text="exportTitle">Export the structure</span>
+            <span class="grow"></span>
+            <button id="export-close" type="button" class="icon-btn" data-title="closeExport"><svg class="i"><use href="#i-x" /></svg></button>
+          </div>
+          <div class="form-grid">
+            <span class="label" data-text="exportScope">Scope</span>
+            <div class="opts" role="radiogroup" data-label="exportScope">
+              <label class="radio"><input type="radio" name="export-scope" id="export-scope-all" checked /> <span id="export-scope-all-label"></span></label>
+              <label class="radio"><input type="radio" name="export-scope" id="export-scope-tables" /> <span data-text="exportScopeTables">Choose tables</span></label>
+              <span class="picker">
+                <button id="export-tables" type="button" class="select compact" aria-haspopup="menu" aria-expanded="false" aria-controls="export-tables-menu" disabled><span id="export-tables-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>
+                <ul id="export-tables-menu" class="menu tables" role="menu" hidden></ul>
+              </span>
+            </div>
+            <span class="label" data-text="exportInclude">Include</span>
+            <div class="opts">
+              <label class="check"><input id="export-views" type="checkbox" checked /> <span data-text="incViews">Views</span></label>
+              <label class="check"><input id="export-routines" type="checkbox" checked /> <span data-text="incRoutines">Functions and procedures</span></label>
+              <label class="check"><input id="export-triggers" type="checkbox" checked /> <span data-text="incTriggers">Triggers</span></label>
+            </div>
+          </div>
+          <pre id="export-preview" class="preview"></pre>
+          <p id="export-line" class="count-line"></p>
+          <p id="export-notes" class="note small" hidden><svg class="i"><use href="#i-info" /></svg><span id="export-notes-text"></span></p>
+          <div class="actions">
+            <button id="export-copy" type="button" class="primary" disabled><svg class="i"><use id="export-copy-icon" href="#i-copy" /></svg><span id="export-copy-label" data-text="exportCopy">Copy</span></button>
+            <button id="export-save" type="button" disabled><svg class="i"><use href="#i-save" /></svg><span data-text="exportSave">Save as .sql…</span></button>
+          </div>
+        </section>
 
         <section id="sql" class="work" hidden>
           <div class="toolbar">
@@ -185,6 +224,52 @@
             <button id="tx-rollback" type="button" data-text="rollback">Roll back</button>
           </div>
         </div>
+
+        <section id="import-card" class="card" role="group" aria-labelledby="import-title" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="import-title"></span><span class="grow"></span><span class="mode-pill" data-text="importModePill">Write mode</span></div>
+          <div class="target">
+            <span id="import-target-label"></span>
+            <span class="picker"><button id="import-target" type="button" class="select compact"><span id="import-target-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button><ul id="import-target-list" class="menu"></ul></span>
+          </div>
+          <div id="import-drops" class="drops" hidden>
+            <div class="drops-title"><svg class="i"><use href="#i-trash" /></svg><span data-text="importDrops">The file drops these tables that exist here:</span></div>
+            <ul id="import-drop-list"></ul>
+          </div>
+          <div id="import-lines" class="lines"></div>
+          <div id="import-refused" class="card err" hidden>
+            <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span data-text="importRefused"></span></div>
+            <ul id="import-refused-list" class="refused"></ul>
+          </div>
+          <p id="import-note" class="note small"><svg class="i"><use href="#i-info" /></svg><span id="import-note-text"></span></p>
+          <pre id="import-statements" class="preview" hidden></pre>
+          <div class="actions">
+            <button id="import-show" type="button" class="ghost" aria-expanded="false" aria-controls="import-statements"><svg class="i fold-mark"><use href="#i-right" /></svg><span id="import-show-label" data-text="importShow">Show statements</span></button>
+            <span class="grow"></span>
+            <button id="import-run" type="button" class="primary"></button>
+            <button id="import-pick" type="button" data-text="importPickAnother" hidden>Pick another file</button>
+            <button id="import-cancel" type="button" data-text="cancel">Cancel</button>
+          </div>
+        </section>
+
+        <section id="import-end" class="tx" role="status" hidden>
+          <div class="tx-head">
+            <span id="import-end-dot" class="dot" aria-hidden="true"></span>
+            <div><strong id="import-end-title"></strong></div>
+          </div>
+          <div id="import-progress" class="progress" hidden><span id="import-progress-bar"></span></div>
+          <div id="import-end-lines" class="lines"></div>
+          <pre id="import-failed-text" hidden></pre>
+          <p id="import-failed-message" class="msg" hidden></p>
+          <p id="import-end-note" class="note faint small" hidden></p>
+          <div class="actions">
+            <button id="import-stop" type="button" data-text="cancelRun" hidden>Cancel</button>
+            <button id="rest-copy" type="button" hidden><svg class="i"><use id="rest-copy-icon" href="#i-copy" /></svg><span id="rest-copy-label" data-text="copyRest">Copy the rest</span></button>
+            <button id="rest-save" type="button" hidden><svg class="i"><use href="#i-save" /></svg><span data-text="saveRest">Save the rest as .sql…</span></button>
+            <button id="import-refresh" type="button" class="ghost" data-text="importRefreshSchema" hidden>Refresh the schema</button>
+            <span class="grow"></span>
+            <button id="import-dismiss" type="button" class="ghost" data-text="dismiss" hidden>Dismiss</button>
+          </div>
+        </section>
 
         <section id="result" hidden>
           <div class="result-bar">
