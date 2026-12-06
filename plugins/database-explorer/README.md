@@ -29,6 +29,9 @@ of a table, a plan and some rows for an agent.
 - **Redis**: keys by `SCAN` with a pattern and a count, each with its type and its time to live; a key's value by its type.
 - **Save for agent**: a Markdown file in the project with the table you picked, the last plan and up to 50 rows of the
   result, secret-looking values masked; you see the whole file before it is written.
+- **Export and import the structure** (see that section): a MySQL database's or a PostgreSQL schema's structure, whole
+  or the tables you choose, as a `.sql` file that `mysql` or `psql` runs as it is; and a `.sql` file of schema
+  statements run into a database after one approval of the whole file, in write mode.
 - Opens as a tab (the command "Open Database Explorer") and in the sidebar.
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 
@@ -37,7 +40,8 @@ of a table, a plan and some rows for an agent.
 - No SSH tunnel, no proxy, and no database but MySQL, PostgreSQL and Redis.
 - No Redis write of any kind, no `FLUSHALL` or `FLUSHDB`, no `KEYS`: it sends only `SCAN`, `TYPE`, `PTTL`, `STRLEN`,
   `GETRANGE`, `HSCAN`, `SSCAN`, `ZRANGE`, `LRANGE` and `XRANGE`, and `PING` to check a connection.
-- No editing in the grid, and no import or export of data.
+- No editing in the grid, and no import or export of data: only the structure exports and imports (no rows, no users,
+  roles or grants).
 - No copy of more than this page's rows at once, nor of more than the clipboard takes in one call (10 MiB).
 - It never claims a statement is safe from its text. In MySQL's read mode it refuses statements by their first word
   (see Read mode), which only ever keeps a statement from being sent.
@@ -147,6 +151,51 @@ result had. Values in a column whose name holds `pass`, `pwd`, `secret`, `token`
 file; Save asks where in the project to write it (a second click writes it when the dialog took longer than Astera keeps
 the first click).
 
+## Export and import the structure
+
+**Export.** The Export icon on the schema's title row, or right-clicking a database (a PostgreSQL schema) or a table in
+the list, opens the export: the whole database or the tables you choose, with or without views, functions and
+procedures, and triggers. The plugin builds the file from the server's own statements, reading only, and shows its
+start, how many objects it holds and its size; **Copy** puts it on the clipboard and **Save as .sql…** writes it into the
+project. The file is meant to be run as it is by `mysql` or `psql`, or by this plugin's import, and builds the same
+structure in another database: exporting that one gives the same statements.
+
+- MySQL: `SHOW CREATE` statements; tables without their `AUTO_INCREMENT` counter; routines, views (after the views they
+  read) and triggers without their `DEFINER`, so they run for whoever imports them; routines and triggers between
+  `DELIMITER ;;` lines, each made under the `sql_mode` it was made under; `FOREIGN_KEY_CHECKS` off while the tables are
+  made. No `CREATE DATABASE` or `USE`: the file builds into the database it is run against. Events are not exported.
+- PostgreSQL: assembled from the catalog with the server's own `pg_get_*def` functions, names qualified with the schema
+  as `pg_dump` writes them: the schema (`CREATE SCHEMA IF NOT EXISTS`), enums, domains and composite types, sequences,
+  tables with their columns, identity and generated columns and constraints, foreign keys after every table, indexes,
+  views and materialized views (`WITH NO DATA`), functions and procedures where their dependencies put them, triggers and
+  comments. The extensions the database has are listed as comments at the top for you to create first.
+- Not exported, and named in the file's header when the source has any: users, roles, grants and ownership; for
+  PostgreSQL also row security policies, partitioned and inherited tables, foreign tables, aggregates, range and base
+  types, statistics objects, tablespaces, event triggers and publications. With chosen tables, a view goes only when every
+  table it reads is chosen, and a foreign key to a table not chosen is kept for MySQL and written as a comment for
+  PostgreSQL (which refuses a key to a missing table); the header names those tables.
+
+**Import.** In write mode, never on a production connection, the Import icon picks a `.sql` file from the project (5 MiB
+at most). The plugin reads it the way `mysql` and `psql` do (quotes, comments, `$$` bodies, `DELIMITER`) and shows what
+it would do before anything runs:
+
+- where it goes: the database you choose (MySQL), or the schema names without a schema go to (PostgreSQL);
+- the tables that exist there and that the file drops, with about how many rows each holds, first and in red; Run then
+  says what it drops ("Drop 2 tables and run");
+- how many statements of each kind run; what it skips because it belongs to the source server (`GRANT`, `REVOKE`,
+  `OWNER TO`, `ALTER DEFAULT PRIVILEGES`, MySQL's GTID and binary log settings, psql's `\restrict`) and how many `DEFINER`
+  clauses it took out;
+- what it refuses: statements that change data, databases, users and roles, locks, transactions, `CONCURRENTLY` and
+  anything else that is not a schema statement. Nothing runs until the file has none.
+
+One approval runs the whole file (Cancel has the focus) on a connection of its own, closed after. PostgreSQL runs it in
+one transaction and rolls back on a failure, so nothing changes. MySQL commits each statement as it runs: a failure
+stops the import there, the statements before it stay, and **Copy the rest** or **Save the rest as .sql…** give the
+failed statement and every one after it as a file to fix and import. The import goes on if you close the panel, and the
+panel shows where it is when you open it again. Its record is kept in the system's temporary folder
+(`astera-database-explorer/imports`) for 7 days or until you dismiss it, so an import cut short by the plugin stopping
+still says how far it got.
+
 ## Limits
 
 - A statement runs for its time limit (1 to 300 seconds, 30 by default) and is stopped there by the server
@@ -167,7 +216,10 @@ the first click).
   never handed out. **Connect** asks the server (a ping), with one fresh try. Opening a connection has 10 seconds; a
   schema read or a Redis read has 12.
 - A statement the panel started is stopped when its panel closes (it renews its statements every 10 seconds; one not
-  renewed for 30 seconds is stopped, 2.5 minutes for a hidden panel).
+  renewed for 30 seconds is stopped, 2.5 minutes for a hidden panel). An export is too; an approved import is not.
+- An export reads the catalog for at most 120 seconds and makes a file of at most 10 MiB (what Copy and Save take). An
+  import file is at most 5 MiB and 10,000 statements of up to 1,000,000 characters each; each statement runs for at most
+  300 seconds and the whole import for 30 minutes.
 
 ## Which computer
 

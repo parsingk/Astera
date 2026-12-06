@@ -11,6 +11,14 @@ rest of its values paced under Astera's call limit, and stops if you move to ano
 columns of the same name keep a key each in JSON (`id`, `id_2`). A cut cell opens whole from its … button, and a value
 kept cut says that only its start is shown.
 
+Export and import the structure. Export writes a MySQL database's or a PostgreSQL schema's structure, whole or chosen
+tables, as a `.sql` file `mysql` or `psql` runs as it is: MySQL from `SHOW CREATE` without `AUTO_INCREMENT` or
+`DEFINER`, PostgreSQL assembled from the catalog; what cannot be exported is named in its header. Import runs a `.sql`
+file of schema statements into the database you choose, in write mode and never on production, after one approval that
+shows the tables it drops with their rows, what it skips (grants, ownership, the source server's settings) and what it
+refuses (data, users, anything not a schema statement). PostgreSQL rolls back on a failure; MySQL stops there and gives
+the rest back as a file. The import goes on without its panel, and its record survives the plugin stopping.
+
 ## 0.1.0
 
 The first version. MySQL, PostgreSQL and Redis from your own connection profiles, kept per project, the password kept
