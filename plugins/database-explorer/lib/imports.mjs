@@ -117,10 +117,20 @@ export function createImports(deps) {
   async function run(live, profile) {
     const id = live.profileId
     let lastPost = -Infinity
-    /** @param {boolean} force */
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let trailing = null
+    /** Posts progress at most every PROGRESS_MS; one held back goes out when the spacing allows, never dropped. @param {boolean} force */
     const progress = (force) => {
       const t = deps.now()
-      if (!force && t - lastPost < PROGRESS_MS) return
+      if (!force && t - lastPost < PROGRESS_MS) {
+        trailing ??= deps.setTimeout(() => {
+          trailing = null
+          if (live.state === 'running') progress(true)
+        }, PROGRESS_MS - (t - lastPost))
+        return
+      }
+      if (trailing !== null) deps.clearTimeout(trailing)
+      trailing = null
       lastPost = t
       void deps.post({ v: 1, type: 'import.progress', jobId: live.jobId, done: live.done, total: live.total }).catch(() => {})
     }
@@ -180,6 +190,8 @@ export function createImports(deps) {
       if (live.kind === 'postgres') await held?.conn.rollback().catch(() => {})
     } finally {
       deps.clearTimeout(limit)
+      if (trailing !== null) deps.clearTimeout(trailing)
+      trailing = null
       held?.discard()
       live.conn = null
     }

@@ -133,6 +133,16 @@ describe('importing a file', () => {
     expect(await busy.ask({ v: 1, type: 'import.act', view: VIEW, planId: plan.id })).toMatchObject({ ok: false, problem: 'no-plan' })
   })
 
+  // Screen check: a statement that ends within the 500 ms spacing of progress posts was never posted, so a view showed
+  // "0 of 3" while the import waited on its second statement
+  it('posts the latest progress late rather than dropping it', async () => {
+    const g = gate()
+    const rig = serverRig({ script: g.script })
+    const { jobId } = await started(rig, FILE)
+    await rig.advance(1000)
+    expect(rig.posted.filter((m) => m.type === 'import.progress' && m.jobId === jobId).at(-1)).toEqual({ v: 1, type: 'import.progress', jobId, done: 1, total: 4 })
+  })
+
   it('goes on when its view stops renewing it, and a new view sees its progress', async () => {
     const g = gate()
     const rig = serverRig({ script: g.script })
