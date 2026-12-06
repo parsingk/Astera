@@ -176,7 +176,8 @@ checked and connected to as checked; at most 5 redirects; TLS always verified; a
 20 MiB, a wait up to 120 seconds; at most 6 requests at once for the plugin, its panels' included. A panel secret named
 `{{secret:<name>}}` in a header value, a query value or the body is filled in by Astera, for the origins it is bound to,
 and taken out of what comes back: the plugin never gets its value. Nothing asks the person, and no key press is needed:
-an origin, or sending to it, is granted from one of the plugin's panels first. A refusal rejects with an `Error` whose
+an origin, or sending to it, is granted with the install (`astera.network.origins`) or from one of the plugin's panels
+first. A request cancelled, or left when the plugin's process ends, is cancelled in the broker too. A refusal rejects with an `Error` whose
 message is `CODE: sentence`, the codes a panel gets ([`PANEL_ERROR_CODES`](#panel_error_codes)) and `ORIGIN_NOT_LISTED`.
 The audit records each request as it records a panel's.
 

@@ -178,11 +178,13 @@ A plugin granted `network.request` has `ctx.net`, the broker its panels use: `ct
 takes a panel's request and answers a panel's response, `ctx.net.origins()` lists the origins the plugin holds with
 their access and when each was granted, and `ctx.net.secrets()` lists its panel secrets by name with their origins. The
 same rules hold as for a panel's request ([Panels](#panels), Network and Secrets), with two differences: nothing asks
-the person (an origin, or sending to it, is granted from one of its panels first, and a request to any other is refused
-`NOT_GRANTED`), and no key press is needed. `origins` keeps the request and every redirect it follows to those origins:
-HTTP Client sends an agent's GET with the origins the person allowed for agents, and an approved request with its own
-origin only. The plugin never gets a secret's value; a refusal rejects with `CODE: sentence`
-([the reference](plugin-api.md#pluginnet)).
+the person (an origin, or sending to it, is granted with the install, from `astera.network.origins`, or from one of its
+panels first, and a request to any other is refused `NOT_GRANTED`), and no key press is needed. `origins` keeps the
+request and every redirect it follows to those origins: an agent tool, for one, can send an agent's GET with the origins
+the person allowed for agents, and a request the person approved with its own origin only. A cancelled request, or one
+left when the plugin's process ends, is cancelled in the broker too. The plugin never gets a secret's value; a refusal
+rejects with `CODE: sentence` ([the reference](plugin-api.md#pluginnet)). Under `astera plugins test` there is no broker:
+`ctx.net` rejects with `NOT_SUPPORTED`.
 
 ## Lifecycle
 
@@ -901,8 +903,9 @@ commit B (`stale`): an answer whose `revision` is not the commit it was asked ab
 could not tell, and a pending answer is asked once more with `previous`. An answer without `revision` passes, said so.
 Without git on PATH that check is skipped. Each check that fails is named, with why. Each answer is read as
 Astera reads it, so one Astera would refuse fails here. A job source's or a check's calls are its real code: a source
-that reads a service needs that service, and a setting it needs is given with `--set key=value`. The fake Host answers
-no project and nothing else unless `--fixtures <file>` gives the answers, as JSON:
+that reads a service needs that service, and a setting it needs is given with `--set key=value`. The test has no
+network broker: a plugin's `ctx.net` rejects with `NOT_SUPPORTED`, so a tool that reaches the network is counted as
+having thrown. The fake Host answers no project and nothing else unless `--fixtures <file>` gives the answers, as JSON:
 
 ```json
 {
@@ -1098,9 +1101,11 @@ those, and new files the person names). The manifest may add:
   puts the value in just before sending, and only to an origin it was bound to, and never follows a redirect to another
   origin while carrying one. Such a request sets no `Range`, `If-Range` or `Accept-Charset` header and asks for its
   answer unencoded; a compressed answer is unpacked before the secret is looked for. The panel never reads a value: every secret of the plugin is replaced with `[redacted]` in
-  what comes back, as it is, URL-encoded, as a JSON string holds it (also with `/` as `\/`, and with `\u` escapes), and
-  base64 or base64url encoded, with or without padding. A value echoed back another way (split, hashed, cut down, or
-  encoded with something before it) is not found: keep a secret for addresses you trust with it.
+  what comes back: as it is; as a JSON string or a URL writes it, in any mix of escapes (`\u` escapes in either case,
+  `\/` and the other short escapes, percent-encoding in either case, `+` for a space); and base64 or base64url, with or
+  without padding. An answer cut at 20 MiB loses the last bytes that could hold the start of one. A value echoed back
+  another way (split, hashed, cut down, or encoded with something before it) is not found: keep a secret for addresses
+  you trust with it.
 - **Files.** A file comes as a handle, never a path, for a file in the project the panel was opened in. `files.read`
   answers UTF-8 text, at most 5 MiB, and its `revision`. `files.save` needs the revision the panel last read or saved
   (`CONFLICT` otherwise). A file open in an editor tab with unsaved changes is refused; one open with none takes the text
