@@ -270,6 +270,29 @@ the computer's other containers, networks and images checked unchanged):
   loaded; a 6,000-character cell opened whole from its … button;
 - the narrow sidebar view stacked from the top, the mode switch moved with the arrow keys.
 
+On 2026-12-06, export and import of the structure, the plugin's host program against MySQL 8.4.13 and PostgreSQL 17.12
+in containers made for the run and removed after it (31 checks, all passed):
+
+- a MySQL database (tables with a generated column, a foreign key and a full-text index, three views, one reading
+  another and one calling a function, a function, a procedure, a trigger, an event) exported, imported into an empty
+  database and exported again: the same 17 statements; the event named as left out; no `DEFINER` and no counter left;
+- a PostgreSQL schema (an enum, a domain, a composite type, a sequence, identity, serial and generated columns, an
+  unlogged table, a check, a foreign key to its own table, a partial index, views, one with options and a check option, a
+  materialized view and its index, functions, one a default calls and one returning a table's rows, a procedure, a
+  trigger and comments) the same way into another database: the same 27 statements; its partitioned table, partition,
+  aggregate and policy named as left out;
+- `mysqldump --no-data --routines --triggers --events` imported into an empty database (144 statements, 7 `DEFINER`
+  clauses taken out) giving the structure the export gives; imported again over it, the plan naming its three tables
+  with their rows;
+- `pg_dump --schema-only` of a schema imported into another database (ownership and `\restrict` skipped) giving the same
+  structure; the dump of a schema with an aggregate and a policy refused for those, nothing run;
+- a MySQL file failing at its second statement: the first kept, the third not run, the rest saved and, fixed, imported;
+  a PostgreSQL file failing at its third: nothing left; a data statement, `CREATE USER` and `\connect` refused;
+  production refused;
+- an account that may run but not read routines: the routines named as left out;
+- the plugin stopped while a MySQL import waited on a locked table, and started again: the import read as stopped after
+  two statements, the third named as running, its rest beginning there, the fourth never run.
+
 Before that, the plugin's driver modules alone, against the same containers: a second statement refused, a write
 refused by the read-only transaction, the read-only account refusing a write outside it, parameters bound, and a wrong
 password said without it.
