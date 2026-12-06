@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createConnections } from './connections.mjs'
 import { MYSQL_READS, firstWord, isTimeout } from './drivers/common.mjs'
+import { checkExport, createExports, startExport } from './exports.mjs'
 import { createImports } from './imports.mjs'
 import { createImportStore } from './importStore.mjs'
 import { createJobs } from './jobs.mjs'
@@ -134,6 +135,7 @@ export function createServer(deps) {
   })
   /** @param {{ ok: true } | { ok: false, problem: string, detail: string }} r */
   const answer = (r) => (r.ok ? { v: 1, ...r } : refuse(r.problem, r.detail))
+  const exports = createExports({ newId })
 
   /** @type {Record<string, (m: Record<string, unknown>, from: { panel: string }) => Promise<object> | object>} */
   const handlers = {
@@ -380,6 +382,26 @@ export function createServer(deps) {
     async 'tx.rollback'(m) {
       const r = await writes.end(m.txId, 'rollback')
       return r.ok ? { v: 1, ok: true, ...(r.partial ? { partial: true } : {}) } : refuse(r.problem, r.detail)
+    },
+
+    // Exporting a structure (schema export and import design): a job its view holds, the file then read in pieces. A
+    // production profile may export: it only reads
+    'export.start'(m) {
+      const bv = badView(m.view)
+      if (bv) return bv
+      const p = profileOf(m.profile, true)
+      if (!p.ok) return p.answer
+      const c = checkExport(m.scope, m.include)
+      if (!c.ok) return refuse('bad-input', c.detail)
+      const jobId = startExport(
+        { connections, jobs, exports, now: deps.now, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+        { view: /** @type {string} */ (m.view), profile: p.profile, database: c.database, tables: c.tables, include: c.include }
+      )
+      return { v: 1, ok: true, jobId }
+    },
+    'export.piece'(m) {
+      const piece = exports.piece(m.exportId, m.offset)
+      return piece === null ? refuse('no-result', 'that export is no longer kept: export again') : { v: 1, ok: true, ...piece }
     },
 
     // Importing a .sql file (schema export and import design): its pieces, a plan approved once, the job, its result
