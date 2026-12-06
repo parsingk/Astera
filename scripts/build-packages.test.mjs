@@ -29,7 +29,7 @@ describe('build-packages', () => {
       expect(readFileSync(path.join(dist, 'plugin-api.md'), 'utf8')).toBe(readFileSync(path.join(root, 'docs', 'plugin-api.md'), 'utf8'))
       const esm = await import(pathToFileURL(path.join(dist, 'esm', 'index.js')).href)
       const cjs = createRequire(import.meta.url)(path.join(dist, 'cjs', 'index.js'))
-      const exported = ['NOTIFICATION_KINDS', 'PLUGIN_API_VERSION', 'defineCompletionCheckProvider', 'defineJobSourceProvider', 'defineNotificationProvider', 'definePlugin']
+      const exported = ['NOTIFICATION_KINDS', 'PLUGIN_API_VERSION', 'defineAgentToolProvider', 'defineCompletionCheckProvider', 'defineJobSourceProvider', 'defineNotificationProvider', 'definePlugin']
       expect(Object.keys(esm).sort()).toEqual(exported)
       expect(Object.keys(cjs).filter((k) => k !== '__esModule').sort()).toEqual(exported)
       const def = { activate() {} }
@@ -60,8 +60,8 @@ describe('build-packages', () => {
       cpSync(path.join(root, 'packages', 'plugin-sdk', 'package.json'), path.join(installed, 'package.json'))
       cpSync(dist, path.join(installed, 'dist'), { recursive: true })
       const run = (args) => execFileSync(process.execPath, args, { cwd: consumer, encoding: 'utf8' }).trim()
-      expect(run(['--input-type=module', '-e', "import('@astera-app/plugin-sdk/panel').then((m) => console.log(m.PANEL_METHODS.length))"])).toBe('18')
-      expect(run(['-e', "console.log(require('@astera-app/plugin-sdk/panel').PANEL_METHODS.length)"])).toBe('18')
+      expect(run(['--input-type=module', '-e', "import('@astera-app/plugin-sdk/panel').then((m) => console.log(m.PANEL_METHODS.length))"])).toBe('19')
+      expect(run(['-e', "console.log(require('@astera-app/plugin-sdk/panel').PANEL_METHODS.length)"])).toBe('19')
     } finally {
       rmSync(out, { recursive: true, force: true })
     }
