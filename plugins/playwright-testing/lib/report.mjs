@@ -133,7 +133,10 @@ function webAddress(url) {
   if (typeof url !== 'string') return undefined
   try {
     const u = new URL(url)
-    return u.protocol === 'http:' || u.protocol === 'https:' ? url : undefined
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined
+    // A user, a password, a query or a fragment can hold a credential: the panel gets the address without them
+    if (u.username !== '' || u.password !== '' || u.search !== '' || u.hash !== '') return `${u.protocol}//${u.host}${u.pathname === '/' ? '' : u.pathname}`
+    return url
   } catch {
     return undefined
   }

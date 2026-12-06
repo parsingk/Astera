@@ -52,6 +52,16 @@ describe('the list', () => {
     expect(r.projects).toEqual([{ name: 'chromium' }])
   })
 
+  // The final review: https://user:pass@host reached the panel and its storage
+  it('keeps a base address’s user, password, query and fragment on the Host', () => {
+    const j = JSON.parse(fixture('list.json'))
+    j.config.filteredProjects[0].use.baseURL = 'https://admin:hunter2@staging.example.invalid/app?token=abc#x'
+    const r = readList(JSON.stringify(j))
+    if (!r.ok) throw new Error('malformed')
+    expect(r.projects).toEqual([{ name: 'chromium', baseURL: 'https://staging.example.invalid/app' }])
+    expect(JSON.stringify(r)).not.toMatch(/hunter2|admin|token=abc/)
+  })
+
   it('lists a test once per project', () => {
     const r = readList(fixture('list-two-projects.json'))
     if (!r.ok) throw new Error('malformed')
