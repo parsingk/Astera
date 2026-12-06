@@ -205,13 +205,49 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
   return { url: new URL(before + put(query, true)), method, headers, body, timeoutMs, carriesSecret }
 }
 
-/** The values to take out of a response, raw and URL-encoded, longest first. */
+/** `text` with each character `escape` picks written as `\uXXXX`, its hex digits in the case asked for. */
+const uEscape = (text: string, escape: (c: string) => boolean, upper: boolean): string =>
+  [...text]
+    .map((c) => {
+      if (!escape(c)) return c
+      let out = ''
+      for (let i = 0; i < c.length; i++) {
+        const hex = c.charCodeAt(i).toString(16).padStart(4, '0')
+        out += `\\u${upper ? hex.toUpperCase() : hex}`
+      }
+      return out
+    })
+    .join('')
+/** What Go's encoder escapes in a JSON string beyond JSON itself. */
+const GO_ESCAPED = new Set(['<', '>', '&', ' ', ' '])
+
+/** The values to take out of a response, longest first: each as it is and URL-encoded; as a JSON string holds it, also
+ *  with `/` as `\/` (PHP), with `<`, `>`, `&` and the two line separators as `\u` escapes (Go), and with every character
+ *  but a letter or digit as a `\u` escape in either case; and base64 and base64url, with and without padding. An endpoint
+ *  that echoes a value another way (split, hashed, cut down) still hands it back (HTTP Client agent tools design,
+ *  decision 5). */
 function redactionTerms(values: readonly string[]): string[] {
   const out = new Set<string>()
   for (const v of values) {
     if (v.length < BROKER_LIMITS.redactMin) continue
-    out.add(v)
-    out.add(encodeURIComponent(v))
+    const json = JSON.stringify(v).slice(1, -1)
+    const bytes = Buffer.from(v)
+    const b64 = bytes.toString('base64')
+    const b64url = bytes.toString('base64url')
+    for (const form of [
+      v,
+      encodeURIComponent(v),
+      json,
+      json.replace(/\//g, '\\/'),
+      uEscape(json, (c) => GO_ESCAPED.has(c), false),
+      uEscape(v, (c) => !/^[A-Za-z0-9]$/.test(c), false),
+      uEscape(v, (c) => !/^[A-Za-z0-9]$/.test(c), true),
+      b64,
+      b64.replace(/=+$/, ''),
+      b64url,
+      `${b64url}${'='.repeat((4 - (b64url.length % 4)) % 4)}`
+    ])
+      out.add(form)
   }
   return [...out].sort((a, b) => b.length - a.length)
 }

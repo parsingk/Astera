@@ -444,6 +444,45 @@ describe('the Host fetching for a panel', () => {
       expect(r.headers['x-echo']).toBe('got [redacted]')
       expect(r.body).toBe('raw [redacted] encoded [redacted] short ab')
     })
+
+    // HTTP Client agent tools design, decision 5: an endpoint that echoes its input changed hands a secret back in a form
+    // the raw and URL-encoded terms miss
+    const echoValue = 's3cr/t+token=?'
+    const b64 = Buffer.from(echoValue).toString('base64')
+    const b64url = Buffer.from(echoValue).toString('base64url')
+    const uEscaped = (v: string, upper: boolean): string =>
+      [...v].map((c) => (/[A-Za-z0-9]/.test(c) ? c : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)).join('').replace(/\\u([0-9a-f]{4})/g, (_m, h: string) => `\\u${upper ? h.toUpperCase() : h}`)
+
+    it('takes a secret out of an answer that echoes it base64 or base64url encoded', async () => {
+      expect(b64.endsWith('=')).toBe(true)
+      const s = await serve((_req, res) => {
+        res.setHeader('x-echo', b64)
+        res.end(`b64 ${b64} url ${b64url}`)
+      })
+      const origin = `http://api.test:${s.port}`
+      const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+      const r = await run(net, { method: 'GET', url: `${origin}/`, headers: { 'X-T': '{{secret:token}}' } }, { grants: [grant(origin)], secrets: [secret(origin, echoValue)], redact: [echoValue] })
+      for (const form of [b64, b64.replace(/=+$/, ''), b64url]) expect(r.body).not.toContain(form)
+      expect(r.body.split('[redacted]').length - 1).toBe(2)
+      expect(r.headers['x-echo']).toBe('[redacted]')
+    })
+
+    it('takes a secret out of an answer that echoes it JSON-escaped', async () => {
+      const slashed = echoValue.replace(/\//g, '\\/')
+      const s = await serve((_req, res) => res.end(`{"a":"${slashed}","b":"${uEscaped(echoValue, false)}","c":"${uEscaped(echoValue, true)}"}`))
+      const origin = `http://api.test:${s.port}`
+      const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+      const r = await run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], redact: [echoValue] })
+      expect(r.body).toBe('{"a":"[redacted]","b":"[redacted]","c":"[redacted]"}')
+    })
+
+    it('leaves a value shorter than four characters as it is, in every form', async () => {
+      const s = await serve((_req, res) => res.end(`abc ${Buffer.from('abc').toString('base64')}`))
+      const origin = `http://api.test:${s.port}`
+      const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+      const r = await run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], redact: ['abc'] })
+      expect(r.body).toBe('abc YWJj')
+    })
   })
 
   it('answers base64 for a body that is not UTF-8', async () => {
