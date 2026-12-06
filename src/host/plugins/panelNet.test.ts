@@ -72,8 +72,8 @@ describe('the Host fetching for a panel', () => {
   const run = (
     net: ReturnType<typeof createPanelNet>,
     req: PanelNetRequest,
-    o: { grants: OriginGrant[]; key?: string; secrets?: PanelSecret[]; redact?: string[] }
-  ) => net.request({ plugin: 'p', key: o.key ?? 'k1', grants: o.grants, secrets: o.secrets ?? [], redact: o.redact ?? [], req })
+    o: { grants: OriginGrant[]; key?: string; secrets?: PanelSecret[]; redact?: string[]; only?: string[] }
+  ) => net.request({ plugin: 'p', key: o.key ?? 'k1', grants: o.grants, secrets: o.secrets ?? [], redact: o.redact ?? [], req, ...(o.only ? { only: o.only } : {}) })
 
   it('fetches a granted origin and pins the checked address', async () => {
     const s = await serve((_req, res) => {
@@ -197,6 +197,35 @@ describe('the Host fetching for a panel', () => {
     const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1', 'other.test': '127.0.0.1' }).lookup })
     const r = await run(net, { method: 'GET', url: `http://api.test:${s.port}/go` }, { grants: [grant(`http://api.test:${s.port}`, 'read')] })
     expect(r).toMatchObject({ status: 302, body: '', redirectedTo: 'http://other.test:9' })
+  })
+
+  // HTTP Client agent tools design §1: Host code can keep a request, and every redirect it follows, to a list of origins
+  it('refuses a request whose own origin is outside the origins it was kept to', async () => {
+    const s = await serve((_req, res) => res.end('x'))
+    const dns = names({ 'api.test': '127.0.0.1' })
+    const net = createPanelNet({ lookup: dns.lookup })
+    const origin = `http://api.test:${s.port}`
+    expect(await refusal(run(net, { method: 'GET', url: `${origin}/` }, { grants: [grant(origin, 'read')], only: ['https://other.test'] }))).toBe('ORIGIN_NOT_LISTED')
+    expect(s.hits()).toBe(0)
+    expect(dns.calls).toEqual([])
+  })
+
+  it('stops at a redirect to a granted origin outside the origins it was kept to', async () => {
+    const b = await serve((_req, res) => res.end('b body'))
+    const a = await serve((_req, res) => {
+      res.statusCode = 302
+      res.setHeader('location', `http://b.test:${b.port}/there`)
+      res.end()
+    })
+    const A = `http://a.test:${a.port}`
+    const B = `http://b.test:${b.port}`
+    const net = createPanelNet({ lookup: names({ 'a.test': '127.0.0.1', 'b.test': '127.0.0.1' }).lookup })
+    const kept = await run(net, { method: 'GET', url: `${A}/go` }, { grants: [grant(A, 'read'), grant(B, 'read')], only: [A] })
+    expect(kept).toMatchObject({ status: 302, body: '', redirectedTo: B })
+    expect(b.hits()).toBe(0)
+    const followed = await run(net, { method: 'GET', url: `${A}/go` }, { grants: [grant(A, 'read'), grant(B, 'read')], key: 'k2' })
+    expect(followed).toMatchObject({ status: 200, body: 'b body' })
+    expect(b.hits()).toBe(1)
   })
 
   it('refuses an https to http redirect unless the http origin is granted', async () => {

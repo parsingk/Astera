@@ -57,7 +57,7 @@ const originOfUrl = (url: unknown): string => {
 const HOST_SEND_MS = 15_000
 
 /** The ops a plugin without `network.request` is refused. */
-const NETWORK_OPS = new Set(['net-check', 'net', 'net-cancel', 'secrets-list', 'secret-set', 'secret-delete', 'origins-held'])
+const NETWORK_OPS = new Set(['net-check', 'net', 'net-cancel', 'secrets-list', 'secret-set', 'secret-delete', 'origins-held', 'origins-list'])
 
 export function createPanelBroker(d: {
   profileDir: string
@@ -116,9 +116,20 @@ export function createPanelBroker(d: {
         const key = str(args.key)
         if (key === undefined) return no('BAD_REQUEST', 'plugins-panel net needs a key')
         const req = args.request as Parameters<Net['request']>[0]['req']
+        // The origins Host code kept this request to (HTTP Client agent tools design §1); a panel sends none
+        let only: string[] | undefined
+        if (args.origins !== undefined) {
+          if (!Array.isArray(args.origins)) return no('BAD_REQUEST', 'origins is a list of origins')
+          only = []
+          for (const o of args.origins) {
+            const origin = typeof o === 'string' ? originOf(o) : null
+            if (origin === null) return no('BAD_REQUEST', `${String(o).slice(0, 200)} is not an origin`)
+            if (!only.includes(origin)) only.push(origin)
+          }
+        }
         const { secrets, redact } = await secretsOf(r)
         try {
-          const result = await d.net.request({ plugin: r.id, key, grants, secrets, redact, req })
+          const result = await d.net.request({ plugin: r.id, key, grants, secrets, redact, req, ...(only !== undefined ? { only } : {}) })
           const bytes = Buffer.byteLength(result.body, result.bodyEncoding === 'base64' ? 'base64' : 'utf8')
           const method = typeof req?.method === 'string' ? req.method : '?'
           // The same request again within a minute is one line and a count, so one plugin cannot rotate the others' records
@@ -150,6 +161,10 @@ export function createPanelBroker(d: {
         }
         return { status: 200, body: { held } }
       }
+      case 'origins-list':
+        // Every origin the plugin holds, with when it was granted: an agent allowance keeps that (HTTP Client agent tools
+        // design §3)
+        return { status: 200, body: { origins: grants.map((g) => ({ origin: g.origin, access: g.access, private: g.private, grantedAt: g.at })) } }
       case 'secrets-list':
         return { status: 200, body: { secrets: await listed(r) } }
       case 'secret-set': {

@@ -291,7 +291,9 @@ export function createPanelNet(d: {
   now?: () => number
 } = {}): {
   check(a: { grants: readonly OriginGrant[]; req: PanelNetRequest }): Promise<PanelNetCheck>
-  request(a: { plugin: string; key: string; grants: readonly OriginGrant[]; secrets: readonly PanelSecret[]; redact: readonly string[]; req: PanelNetRequest }): Promise<PanelNetResult>
+  /** `only`: the origins this request may reach, its own and every redirect hop (each still needing its grant); a hop
+   *  outside them stops the request with `redirectedTo`, as an ungranted one does (HTTP Client agent tools design §1). */
+  request(a: { plugin: string; key: string; grants: readonly OriginGrant[]; secrets: readonly PanelSecret[]; redact: readonly string[]; req: PanelNetRequest; only?: readonly string[] }): Promise<PanelNetResult>
   cancel(plugin: string, key: string): boolean
   cancelAll(plugin?: string): number
 } {
@@ -373,7 +375,7 @@ export function createPanelNet(d: {
     return { bytes: Buffer.concat(chunks), truncated }
   }
 
-  async function follow(p: Prepared, grants: readonly OriginGrant[], terms: readonly string[], signal: AbortSignal, started: number): Promise<PanelNetResult> {
+  async function follow(p: Prepared, grants: readonly OriginGrant[], terms: readonly string[], signal: AbortSignal, started: number, only: readonly string[] | undefined): Promise<PanelNetResult> {
     let url = p.url
     let method = p.method
     let headers = { ...p.headers }
@@ -439,7 +441,7 @@ export function createPanelNet(d: {
       // A credential never follows to another server, which could echo it back transformed (design, secrets)
       if (cross && p.carriesSecret) return stopAt(nextOrigin)
       const nextMethod = redirectMethod(status, method)
-      if (!holdsGrant(grants, nextOrigin, accessFor(nextMethod))) return stopAt(nextOrigin)
+      if (!holdsGrant(grants, nextOrigin, accessFor(nextMethod)) || (only !== undefined && !only.includes(nextOrigin))) return stopAt(nextOrigin)
       if (nextMethod !== method) {
         body = undefined
         headers = Object.fromEntries(Object.entries(headers).filter(([n]) => n.toLowerCase() !== 'content-type'))
@@ -478,6 +480,9 @@ export function createPanelNet(d: {
 
     async request(a) {
       const p = prepare(a.req, a.secrets)
+      const own = originOf(p.url.origin)
+      if (a.only !== undefined && (own === null || !a.only.includes(own)))
+        throw refused('ORIGIN_NOT_LISTED', `${p.url.origin} is not one of the origins this request was kept to`)
       let mine = inflight.get(a.plugin)
       if (!mine) inflight.set(a.plugin, (mine = new Map()))
       if (mine.has(a.key)) throw refused('BAD_REQUEST', 'a request with this id is in flight')
@@ -493,7 +498,7 @@ export function createPanelNet(d: {
       const timer = setTimeout(() => stop('TIMEOUT'), p.timeoutMs)
       const started = now()
       try {
-        return await follow(p, a.grants, redactionTerms(a.redact), ctl.signal, started)
+        return await follow(p, a.grants, redactionTerms(a.redact), ctl.signal, started, a.only)
       } catch (e) {
         if (why === 'TIMEOUT') throw refused('TIMEOUT', `no answer within ${p.timeoutMs / 1000} s`)
         if (why === 'CANCELLED') throw refused('CANCELLED', 'the request was cancelled')

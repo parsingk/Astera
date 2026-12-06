@@ -39,7 +39,7 @@ const record = (over: Partial<PluginRecord> = {}): PluginRecord => ({
 
 /** A fetcher that records what it was handed and answers 200, or what `answer` says. */
 function fakeNet(answer?: (req: PanelNetRequest) => PanelNetResult | Promise<PanelNetResult>) {
-  const seen: { plugin: string; key: string; grants: readonly OriginGrant[]; secrets: readonly PanelSecret[]; redact: readonly string[]; req: PanelNetRequest }[] = []
+  const seen: { plugin: string; key: string; grants: readonly OriginGrant[]; secrets: readonly PanelSecret[]; redact: readonly string[]; req: PanelNetRequest; only?: readonly string[] }[] = []
   const cancelled: (string | undefined)[] = []
   return {
     seen,
@@ -230,6 +230,43 @@ describe('the Host answering a panel', () => {
   it('says which origins the plugin holds', async () => {
     const { broker } = await setUp()
     expect(body(await broker.command({ op: 'origins-held', plugin: 'http-client', origins: [`${API}/`, 'https://other.com', 7] }))).toEqual({ held: [API] })
+  })
+
+  // HTTP Client agent tools design §1, §3: what Host code's ctx.net reaches the broker with
+  it('passes a net request’s origins on to the broker', async () => {
+    const { broker, net } = await setUp()
+    const r = await broker.command({ op: 'net', plugin: 'http-client', key: 'h', origins: [`${API}/`, 'https://Other.Example.com'], request: { method: 'GET', url: `${API}/v1` } })
+    expect(r.status).toBe(200)
+    expect(net.seen[0].only).toEqual([API, 'https://other.example.com'])
+    await broker.command({ op: 'net', plugin: 'http-client', key: 'h2', request: { method: 'GET', url: `${API}/v1` } })
+    expect(net.seen[1].only).toBeUndefined()
+  })
+
+  it('refuses origins that are not origins', async () => {
+    const { broker, net } = await setUp()
+    for (const origins of [['nope'], 'https://api.example.com', [7]]) {
+      const r = await broker.command({ op: 'net', plugin: 'http-client', key: 'h', origins, request: { method: 'GET', url: `${API}/v1` } })
+      expect(r.status).toBe(400)
+      expect(body(r).code).toBe('BAD_REQUEST')
+    }
+    expect(net.seen).toEqual([])
+  })
+
+  it('lists the origins the plugin holds with their access and when they were granted', async () => {
+    const { broker } = await setUp({ origins: [{ origin: API, access: 'send', private: false, at: 5, by: 'prompt' }, { origin: 'http://localhost:3000', access: 'read', private: true, at: 9, by: 'install' }] })
+    expect(body(await broker.command({ op: 'origins-list', plugin: 'http-client' }))).toEqual({
+      origins: [
+        { origin: API, access: 'send', private: false, grantedAt: 5 },
+        { origin: 'http://localhost:3000', access: 'read', private: true, grantedAt: 9 }
+      ]
+    })
+  })
+
+  it('refuses origins-list to a plugin without network.request', async () => {
+    const { broker } = await setUp({ granted: ['panels.register'] })
+    const r = await broker.command({ op: 'origins-list', plugin: 'http-client' })
+    expect(r.status).toBe(403)
+    expect(body(r).code).toBe('NO_PERMISSION')
   })
 
   it('cancels one request by its key', async () => {
