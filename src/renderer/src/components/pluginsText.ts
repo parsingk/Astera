@@ -181,6 +181,7 @@ export function installPrompt(
 ): { title: string; body: string; footer: string; confirmLabel: string; choices: { id: string; label: string; hint: string; group?: string; defaultChecked: boolean }[] } {
   const permissions = list(inspection.permissions)
   const capabilities = list(inspection.capabilities)
+  const agentTools = Array.isArray(inspection.agentTools) ? (inspection.agentTools as Array<{ name?: unknown; effect?: unknown }>) : []
   const installed = inspection.installed as { version?: unknown } | undefined
   // PE-D part 2b: what the Host says the update changes; nothing new starts checked
   const change = changeOf(inspection)
@@ -198,6 +199,13 @@ export function installPrompt(
     ...(change ? changeLines(change, str(installed?.version), str(inspection.version), t) : []),
     ...(str(inspection.description) !== '' ? [str(inspection.description)] : []),
     ...(capabilities.length > 0 ? [t('settings.plugins.install.capabilities', { list: capabilities.join(', ') })] : []),
+    ...(agentTools.length > 0
+      ? [
+          t('settings.plugins.install.agentTools', {
+            list: agentTools.map((x) => (x.effect === 'change' ? t('settings.plugins.install.agentToolChanges', { name: str(x.name) }) : str(x.name))).join(', ')
+          })
+        ]
+      : []),
     ...(inspection.compatible === false ? [t('settings.plugins.install.incompatible', { reason: str(inspection.reason) })] : [])
   ]
   const granted = installed && previous ? list(previous.permissions) : null
@@ -279,6 +287,8 @@ type UpdateChangeShown = {
   publisher?: { from: string; to: string }
   downgrade?: true
   backup?: { version: string; at: number }
+  newTools?: string[]
+  toolsNowChange?: string[]
 }
 function changeOf(inspection: Record<string, unknown>): UpdateChangeShown | null {
   const c = (inspection.installed as { change?: unknown } | undefined)?.change
@@ -297,7 +307,9 @@ function changeOf(inspection: Record<string, unknown>): UpdateChangeShown | null
     ...(trust ? { trust: { ...trust, raised: (o.trust as { raised?: unknown }).raised === true } } : {}),
     ...(publisher ? { publisher } : {}),
     ...(o.downgrade === true ? { downgrade: true as const } : {}),
-    ...(backup && typeof backup.version === 'string' && typeof backup.at === 'number' ? { backup: { version: backup.version, at: backup.at } } : {})
+    ...(backup && typeof backup.version === 'string' && typeof backup.at === 'number' ? { backup: { version: backup.version, at: backup.at } } : {}),
+    ...(list(o.newTools).length > 0 ? { newTools: list(o.newTools) } : {}),
+    ...(list(o.toolsNowChange).length > 0 ? { toolsNowChange: list(o.toolsNowChange) } : {})
   }
 }
 
@@ -305,6 +317,8 @@ function changeOf(inspection: Record<string, unknown>): UpdateChangeShown | null
 function changeLines(c: UpdateChangeShown, from: string, to: string, t: T): string[] {
   const gone = [...c.removedPermissions.map((p) => permissionLabel(p, t)), ...c.removedOrigins.map((o) => o.origin)]
   return [
+    ...(c.newTools !== undefined && c.newTools.length > 0 ? [t('settings.plugins.install.newTools', { list: c.newTools.join(', ') })] : []),
+    ...(c.toolsNowChange !== undefined && c.toolsNowChange.length > 0 ? [t('settings.plugins.install.toolsNowChange', { list: c.toolsNowChange.join(', ') })] : []),
     ...(gone.length > 0 ? [t('settings.plugins.install.removed', { list: gone.join(', ') })] : []),
     ...(c.trust && !c.trust.raised ? [t('settings.plugins.install.trustLowered', { from: trustLabel(c.trust.from, t), to: trustLabel(c.trust.to, t) })] : []),
     ...(c.downgrade ? [t('settings.plugins.install.goesBack', { from, to })] : []),

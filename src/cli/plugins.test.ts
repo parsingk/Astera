@@ -137,6 +137,12 @@ describe('a source change', () => {
 
   it('the approval names the source it replaces when it changes', () => {
     expect(approvalMessage(CHANGED)).toContain('It replaces 0.9.0 installed from the folder /a.')
+    // Plugin agent tools design §1: the tools an agent may call, the ones that change things named
+    const tools = { ...INSPECTION, agentTools: [{ name: 'query', title: 'Run a read', effect: 'read' }, { name: 'write', title: 'Run a write', effect: 'change' }] }
+    expect(approvalMessage(tools)).toContain(' Agents may call its tools: query, write (write changes things, each time with your approval in its panel).')
+    expect(approvalMessage({ ...CHANGED, installed: { ...(CHANGED as { installed: object }).installed, change: { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: [], newTools: ['logs'], toolsNowChange: ['query'] } } })).toContain(
+      ' New agent tools: logs. Agent tools that now change things: query.'
+    )
     expect(approvalMessage({ ...CHANGED, installed: { version: '0.9.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false } })).toContain(
       'It replaces the installed 0.9.0.'
     )

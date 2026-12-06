@@ -109,6 +109,11 @@ describe('removal, kept data and Safe Mode', () => {
       `Deletes the settings and panel data kept from an earlier install from another place (${day}).`
     )
     expect(installPrompt(INSPECTION, 'D:/work/jira', en).body).not.toContain(day)
+    // Plugin agent tools design §1
+    const tools = { ...INSPECTION, agentTools: [{ name: 'query', title: 'Run a read', effect: 'read' }, { name: 'write', title: 'Run a write', effect: 'change' }] }
+    expect(installPrompt(tools, 'D:/work/jira', en).body.split(lf)).toContain('Agent tools: query, write (changes things)')
+    const updated = { ...INSPECTION, installed: { version: '0.9.0', change: { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], newTools: ['logs'], toolsNowChange: ['query'] } } }
+    expect(installPrompt(updated, 'D:/work/jira', en).body.split(lf)).toEqual(expect.arrayContaining(['New agent tools: logs', 'Agent tools that now change things: query']))
     for (const t of [ko, ja, es]) {
       expect(installPrompt(kept(true), 'D:/work/jira', t).body).toContain(day)
       expect(installPrompt(kept(true), 'D:/work/jira', t).body).not.toBe(installPrompt(kept(false), 'D:/work/jira', t).body)

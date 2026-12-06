@@ -19,7 +19,28 @@ const manifest = (over: Partial<PluginManifest> = {}): PluginManifest => ({
 })
 const grant = (origin: string, by: OriginGrant['by'] = 'install'): OriginGrant => ({ origin, access: 'read', private: false, at: 1, by })
 
+const tool = (name: string, effect: 'read' | 'change' = 'read', title = name) => ({ name, title, description: 'd', effect, input: { type: 'object' as const, properties: {} } })
+
 describe('updateChange', () => {
+  // Plugin agent tools design §1: what an agent may now do through the plugin is a change a person approves
+  it('a tool added, or a read tool turned into a change tool, needs approval again', () => {
+    const before = manifest({ agentTools: [tool('query'), tool('write', 'change'), tool('schema')] })
+    const after = manifest({ version: '1.1.0', agentTools: [tool('query', 'change'), tool('write', 'change'), tool('schema'), tool('logs')] })
+    const c = updateChange(before, after, { version: '1.0.0', granted: [] })
+    expect(c).toMatchObject({ newTools: ['logs'], toolsNowChange: ['query'] })
+    expect(deltaReasons(c)).toEqual(['new agent tool logs', 'agent tool query now changes things'])
+  })
+
+  it('a tool removed or reworded does not', () => {
+    const before = manifest({ agentTools: [tool('query'), tool('write', 'change')] })
+    const after = manifest({ version: '1.1.0', agentTools: [tool('query', 'read', 'Run a read'), tool('schema', 'read')].slice(0, 1) })
+    const c = updateChange(before, after, { version: '1.0.0', granted: [] })
+    expect(c.newTools).toBeUndefined()
+    expect(c.toolsNowChange).toBeUndefined()
+    expect(deltaReasons(c)).toEqual([])
+    expect(updateChange(manifest({ agentTools: [tool('write', 'change')] }), manifest({ agentTools: [tool('write', 'read')] }), { version: '1.0.0', granted: [] }).toolsNowChange).toBeUndefined()
+  })
+
   it('a permission asked for only now is new, one dropped is removed', () => {
     const before = manifest({ permissions: ['jobs.read'] })
     const after = manifest({ version: '1.1.0', permissions: ['jobs.read', 'jobs.create'] })

@@ -1036,6 +1036,8 @@ export function createPluginManager(d: {
       capabilities: m.capabilities,
       permissions: m.permissions,
       ...(m.network !== undefined ? { network: m.network.origins } : {}),
+      // Plugin agent tools design §1: what agents may call through the plugin, shown before it is approved
+      ...(m.agentTools !== undefined ? { agentTools: m.agentTools.map((t) => ({ name: t.name, title: t.title, effect: t.effect })) } : {}),
       ...(m.minAsteraVersion !== undefined ? { minAsteraVersion: m.minAsteraVersion } : {}),
       ...(m.engines !== undefined ? { engines: m.engines } : {}),
       compatible: reason === null,

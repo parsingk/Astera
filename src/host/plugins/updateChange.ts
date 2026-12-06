@@ -29,6 +29,10 @@ export interface UpdateChange {
   carried: string[]
   /** On a downgrade, the newest backup taken from the incoming version (the manager adds it). */
   backup?: { version: string; at: number }
+  /** Agent tools the incoming version declares that the installed one did not (plugin agent tools design §1). */
+  newTools?: string[]
+  /** Agent tools that read before and change things now. */
+  toolsNowChange?: string[]
 }
 
 /** What installing `after` over the installed copy (`before`, null when it cannot be read: then everything is new) changes. */
@@ -54,6 +58,9 @@ export function updateChange(
     ...(before === null ? [] : (installed.origins ?? []).filter((g) => declares.some((o) => o.origin === g.origin)).map((g) => `origin:${g.origin}`))
   ]
   const trustFrom = before?.trust
+  const toolsBefore = before?.agentTools ?? []
+  const newTools = (after.agentTools ?? []).filter((t) => !toolsBefore.some((b) => b.name === t.name)).map((t) => t.name)
+  const toolsNowChange = (after.agentTools ?? []).filter((t) => t.effect === 'change' && toolsBefore.some((b) => b.name === t.name && b.effect === 'read')).map((t) => t.name)
   return {
     newPermissions: asks.filter((p) => !asked.includes(p)),
     removedPermissions: asked.filter((p) => !asks.includes(p)),
@@ -65,6 +72,8 @@ export function updateChange(
       : {}),
     ...(compareVersions(after.version, installed.version) < 0 ? { downgrade: true as const } : {}),
     ...(before === null ? { unreadable: true as const } : {}),
+    ...(newTools.length > 0 ? { newTools } : {}),
+    ...(toolsNowChange.length > 0 ? { toolsNowChange } : {}),
     carried
   }
 }
@@ -77,6 +86,8 @@ export function deltaReasons(c: UpdateChange): string[] {
     ...c.newPermissions.map((p) => `new permission ${p}`),
     ...c.newOrigins.map((o) => (o.widened ? `send access to ${o.origin}` : `new origin ${o.origin} (${o.access})`)),
     ...(c.trust ? [`trust level ${c.trust.from} to ${c.trust.to}`] : []),
-    ...(c.publisher ? [`publisher ${c.publisher.from} to ${c.publisher.to}`] : [])
+    ...(c.publisher ? [`publisher ${c.publisher.from} to ${c.publisher.to}`] : []),
+    ...(c.newTools ?? []).map((t) => `new agent tool ${t}`),
+    ...(c.toolsNowChange ?? []).map((t) => `agent tool ${t} now changes things`)
   ]
 }

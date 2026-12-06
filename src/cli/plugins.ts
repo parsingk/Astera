@@ -60,8 +60,15 @@ export function approvalMessage(inspection: Record<string, unknown>, o: { agent?
   // anything else, or a Host that does not say, is trusted code
   const trust =
     inspection.trust === 'restricted-ui' ? PLUGIN_RESTRICTED_UI_NOTICE : inspection.trust === 'declarative' ? PLUGIN_DECLARATIVE_NOTICE : PLUGIN_TRUST_WARNING
+  // Plugin agent tools design §1: what agents may call through it, the tools that change things named
+  const tools = Array.isArray(inspection.agentTools) ? (inspection.agentTools as Array<{ name?: unknown; effect?: unknown }>) : []
+  const changing = tools.filter((t) => t.effect === 'change').map((t) => String(t.name))
+  const toolWords =
+    tools.length > 0
+      ? ` Agents may call its tools: ${tools.map((t) => String(t.name)).join(', ')}${changing.length > 0 ? ` (${changing.join(', ')} ${changing.length === 1 ? 'changes' : 'change'} things, each time with your approval in its panel)` : ''}.`
+      : ''
   return (
-    `${String(inspection.displayName)} ${String(inspection.version)} (${String(inspection.id)}) asks for: ${asks}.${from}${replaces}${keptWords}${changed} ` +
+    `${String(inspection.displayName)} ${String(inspection.version)} (${String(inspection.id)}) asks for: ${asks}.${toolWords}${from}${replaces}${keptWords}${changed} ` +
     `${trust}${wontRun}${how}`
   )
 }
@@ -77,6 +84,8 @@ function changeWords(c: UpdateChange, inspection: Record<string, unknown>, insta
     ...(gone.length > 0 ? [` No longer asks for: ${gone.join(', ')}.`] : []),
     ...(c.trust ? [` Trust level changes from ${c.trust.from} to ${c.trust.to}.`] : []),
     ...(c.publisher ? [` Publisher changes from ${c.publisher.from} to ${c.publisher.to}.`] : []),
+    ...(c.newTools !== undefined && c.newTools.length > 0 ? [` New agent tools: ${c.newTools.join(', ')}.`] : []),
+    ...(c.toolsNowChange !== undefined && c.toolsNowChange.length > 0 ? [` Agent tools that now change things: ${c.toolsNowChange.join(', ')}.`] : []),
     ...(c.downgrade
       ? [
           ` This goes back from ${String(installedVersion)} to ${version}.`,
