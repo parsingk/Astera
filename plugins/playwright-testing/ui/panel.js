@@ -771,6 +771,8 @@
     if (!a.ok) {
       showStatus(problem(a))
       if (a.problem === 'busy') void refresh()
+      // The config changed since the list: list again, so the next Run asks about its addresses afresh
+      if (a.problem === 'stale-list') void list()
       return
     }
     output = ''

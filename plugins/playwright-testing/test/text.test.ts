@@ -19,7 +19,7 @@ describe('the panel’s text', () => {
   })
 
   it('says each problem the Host code answers, each status and each filter', () => {
-    const problems = ['bad-message', 'unknown-type', 'bad-input', 'outside', 'not-found', 'no-config', 'no-playwright', 'unsupported', 'busy', 'nothing-failed', 'no-list', 'no-report', 'running', 'not-image', 'not-trace', 'too-large', 'too-many', 'no-plan', 'timeout', 'cancelled', 'failed', 'spawn', 'config', 'malformed']
+    const problems = ['bad-message', 'unknown-type', 'bad-input', 'outside', 'not-found', 'no-config', 'no-playwright', 'unsupported', 'busy', 'nothing-failed', 'no-list', 'no-report', 'running', 'not-image', 'not-trace', 'too-large', 'too-many', 'no-plan', 'timeout', 'cancelled', 'failed', 'spawn', 'config', 'malformed', 'stale-list']
     for (const p of problems) expect(Object.keys(text.STRINGS.en), p).toContain(`problem.${p}`)
     for (const s of ['passed', 'failed', 'timedOut', 'skipped', 'flaky', 'interrupted', 'none']) expect(Object.keys(text.STRINGS.en), s).toContain(`status.${s}`)
     for (const f of ['all', 'failed', 'passed', 'skipped', 'flaky']) expect(Object.keys(text.STRINGS.en), f).toContain(`filter.${f}`)

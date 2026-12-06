@@ -144,7 +144,7 @@ const recordSent = (r, max) => (typeof r.detail === 'string' ? { ...r, detail: c
 export function createServer(deps) {
   const { fs } = deps
   const runs = createRuns({ post: deps.post, now: deps.now, newId: deps.newId, setInterval: deps.setInterval, clearInterval: deps.clearInterval })
-  /** @type {Map<string, { list: Extract<ReturnType<typeof readList>, { ok: true }>, at: number }>} the last list of each folder */
+  /** @type {Map<string, { list: Extract<ReturnType<typeof readList>, { ok: true }>, at: number, configMtime: number | null }>} the last list of each folder */
   const lists = new Map()
   /** @type {Map<string, Extract<ReturnType<typeof readResults>, { ok: true }>>} the results of the runs read last */
   const results = new Map()
@@ -187,6 +187,17 @@ export function createServer(deps) {
       return (await fs.stat(p)).isDirectory()
     } catch {
       return false
+    }
+  }
+  /**
+   * A file's modification time, or null when it cannot be read.
+   * @param {string} p
+   */
+  const mtimeOf = async (p) => {
+    try {
+      return (await fs.stat(p)).mtimeMs
+    } catch {
+      return null
     }
   }
   /** @param {string} p */
@@ -323,6 +334,10 @@ export function createServer(deps) {
    * @param {{ ok: true, config: string, cli: string }} t
    */
   const startTestRun = async (m, scope, p, t) => {
+    // The final review: the config can change while the panel is open (an agent, a pull); the address question and the
+    // targets come from the list, so a run after the config changed waits for the folder to be listed again
+    const kept0 = lists.get(p.folder)
+    if (kept0 !== undefined && (await mtimeOf(t.config)) !== kept0.configMtime) return refuse('stale-list', 'the config changed since the tests were listed')
     /** @type {string[]} */
     let filter = []
     /** @type {RunRecord['target']} */
@@ -469,6 +484,8 @@ export function createServer(deps) {
       if (!p.ok) return p
       const t = await toolsOf(p.folder)
       if (!t.ok) return t
+      // The config as this list reads it: a run after it changed is refused until the folder is listed again
+      const configMtime = await mtimeOf(t.config)
       let stdout = ''
       let over = false
       /** @type {{ stop(): void } | null} */
@@ -479,6 +496,8 @@ export function createServer(deps) {
           const h = deps.node.stream([t.cli, 'test', '--config', t.config, '--list', '--reporter=json'], {
             timeoutMs: LIST_TIMEOUT_MS,
             cwd: p.folder,
+            // The list comes on stdout: none of these may send it to a file instead
+            env: { PLAYWRIGHT_JSON_OUTPUT_FILE: undefined, PLAYWRIGHT_JSON_OUTPUT_DIR: undefined, PLAYWRIGHT_JSON_OUTPUT_NAME: undefined },
             onOutput: (text, from) => {
               if (from === 'err') return onOutput(text)
               if (over) return
@@ -498,7 +517,7 @@ export function createServer(deps) {
           const list = readList(stdout, p.root)
           if (list.ok) {
             lists.delete(p.folder)
-            lists.set(p.folder, { list, at: deps.now() })
+            lists.set(p.folder, { list, at: deps.now(), configMtime })
             while (lists.size > LISTS_KEPT) lists.delete(/** @type {string} */ (lists.keys().next().value))
             // Each base address marked as this computer or its local network, or not: the panel asks before a run that goes out
             const projects = list.projects.map((x) => (x.baseURL === undefined ? x : { ...x, local: isLocalHost(new URL(x.baseURL).hostname) }))

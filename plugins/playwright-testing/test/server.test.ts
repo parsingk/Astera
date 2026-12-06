@@ -249,6 +249,12 @@ describe('the message server', () => {
     const { root, cli, config } = project()
     const a = await r.ask({ type: 'list', root, dir: '' })
     expect(r.node.streams[0]).toMatchObject({ args: [cli, 'test', '--config', config, '--list', '--reporter=json'], timeoutMs: 120_000, cwd: root })
+    // The final review: one of these in the Host's environment sent the list to a file instead of stdout
+    expect(Object.entries(r.node.streams[0].env ?? {}).sort()).toEqual([
+      ['PLAYWRIGHT_JSON_OUTPUT_DIR', undefined],
+      ['PLAYWRIGHT_JSON_OUTPUT_FILE', undefined],
+      ['PLAYWRIGHT_JSON_OUTPUT_NAME', undefined]
+    ])
     r.node.streams[0].say(listJson(root))
     r.node.streams[0].finish({ code: 0 })
     await r.until(r.ended(a.runId))
@@ -453,6 +459,21 @@ describe('the message server', () => {
     await r.until(r.ended(answers.find((a) => a.ok)!.runId))
     const [run, install] = await Promise.all([r.ask({ type: 'run', root, dir: '', scope: 'all' }), r.ask({ type: 'install', planId: plan.planId })])
     expect([run.ok, install.ok].filter(Boolean)).toHaveLength(1)
+  })
+
+  // The final review: an agent or a pull can change baseURL while the panel is open; the address question used the list
+  it('refuses a run when the config changed since the folder was listed, until it is listed again', async () => {
+    const r = rig()
+    const { root, config } = project()
+    await listed(r, root)
+    writeFileSync(config, "export default { use: { baseURL: 'https://shop.example.invalid' } }\n")
+    utimesSync(config, new Date(), new Date(Date.now() + 5000))
+    const before = r.node.streams.length
+    expect(await r.ask({ type: 'run', root, dir: '', scope: 'all' })).toMatchObject({ ok: false, problem: 'stale-list' })
+    expect(await r.ask({ type: 'run', root, dir: '', scope: 'target', file: 'a.spec.ts', line: 3 })).toMatchObject({ ok: false, problem: 'stale-list' })
+    expect(r.node.streams.length).toBe(before)
+    await listed(r, root)
+    expect((await r.ask({ type: 'run', root, dir: '', scope: 'all' })).ok).toBe(true)
   })
 
   it('runs one test run at a time, while a list may run beside it', async () => {

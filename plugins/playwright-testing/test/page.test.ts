@@ -70,6 +70,11 @@ describe('Playwright Testing’s page', () => {
     expect(read('panel.js')).toMatch(/if \(!runs\.has\(m\.runId\) && folder !== null && folder\.ok\) void reloadRuns\(\)/)
   })
 
+  // The final review: a run after the config changed lists again first
+  it('lists again when the config changed since the list', () => {
+    expect(read('panel.js')).toMatch(/if \(a\.problem === 'stale-list'\) void list\(\)/)
+  })
+
   // The final review: a double click on Run all sent two run messages
   it('sends one run message for a double click', () => {
     expect(read('panel.js')).toMatch(/if \(active !== null \|\| runAsked \|\| !folder \|\| !folder\.ok\) return\s*runAsked = true/)
