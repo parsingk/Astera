@@ -589,6 +589,9 @@ export function createHostOrch(a: {
   useRecorder?: UseRecorder
   /** This Host's job-source plugins (plugin Phase 4 J10), from its plugin manager and runtime (host/jobSources.ts). */
   jobSources?: OrchServerDeps['jobSources']
+  /** This Host's plugins that offer agent tools (plugin agent tools design §2), from its plugin manager and runtime
+   *  (host/pluginTools.ts). */
+  pluginTools?: OrchServerDeps['pluginTools']
   /** This Host's completion check plugins (plugin Phase 5 C7, C8), from its plugin manager and runtime
    *  (host/completionChecks.ts): the command layer's early refusals and checks read them, and the app asks through
    *  `checks-plugin-run`. */
@@ -956,6 +959,7 @@ export function createHostOrch(a: {
       ...(a.changes ? { changes: a.changes } : {}),
       ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
       ...(a.jobSources ? { jobSources: a.jobSources } : {}),
+      ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
       ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
       ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
       workUnits: a.workUnits?.() ?? null,

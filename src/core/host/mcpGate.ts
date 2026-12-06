@@ -25,6 +25,10 @@ export const MCP_READ_COMMANDS = [
   'sources-list',
   'sources-items',
   'sources-show',
+  // Plugin agent tools design §2: a plugin's tools and a call of one; a change tool is refused in the command below
+  // "Read and control"
+  'plugins-tools',
+  'plugins-call',
   // How It Works records (MCP P2-C): read only, from the Host's copy of understanding.json.
   'understanding-list',
   'understanding-get',

@@ -161,6 +161,7 @@ import { UNSAID_CLI_NOTE } from '../host/controllerGate'
 import { APP_CALLER, HOST_CALLER } from '../host/driver'
 import { UNREADABLE, recordDetail, recordSummary, recordsFor, type StoreShape } from '../understanding/read'
 import { JOB_SOURCE, SOURCE_COMMANDS, capturedIssue, createFromContext, sourcesCommand, type JobSourcesDeps } from './commandSources'
+import { PLUGIN_TOOL_COMMANDS, pluginToolsCommand, type PluginToolsDeps } from './commandPluginTools'
 export { JOB_SOURCE } from './commandSources'
 import { pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
 import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
@@ -751,6 +752,10 @@ export interface OrchServerDeps {
   /** The job-source plugins (plugin Phase 4 J10): which there are and a question to one. **Only the Host injects it**,
    *  from its plugin manager and runtime; absent, the sources are GitHub's alone. */
   jobSources?: JobSourcesDeps
+  /** The plugins that offer agent tools (plugin agent tools design §2): their tools, a call of one, the app's attention
+   *  and the records. **Only the Host injects it**, from its plugin manager and runtime; absent, plugins-tools and
+   *  plugins-call answer 409. */
+  pluginTools?: PluginToolsDeps
   /** The completion check plugins (plugin Phase 5 C7, C8): which there are, for `tasks add` and `jobs run` to refuse a
    *  missing one early, and a check asked of one, for the checks to run. The Host's is its plugin manager and runtime;
    *  the app's goes through the Host (`plugins-list`, `checks-plugin-run`). Absent, nothing is refused early and a
@@ -1446,6 +1451,21 @@ function sessionInSandbox(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, sessio
   return r === undefined ? false : typeof r === 'boolean' ? r : r.then((v) => v === true)
 }
 
+/** The project a session works in (plugin agent tools design §2): a worker's or a coordinator's is its Run's Job's
+ *  project, wherever its worktree is (the `sessions-list --project` rule); any other session's is the project holding its
+ *  folder. Undefined when none does. */
+export function projectOfSession(s: OrchState, session: HostSession): Project | undefined {
+  const dispatch = s.dispatches.find((d) => d.sessionId === session.id)
+  const runId = dispatch !== undefined ? s.tasks.find((t) => t.id === dispatch.taskId)?.runId : s.runs.find((r) => r.coordinatorSessionId === session.id)?.id
+  const run = runId !== undefined ? s.runs.find((r) => r.id === runId) : undefined
+  const job = run !== undefined ? jobOf(s, run) : undefined
+  if (job !== undefined) {
+    const p = s.projects.find((x) => jobInProject(s, job, x))
+    if (p !== undefined) return p
+  }
+  return session.cwd !== null ? findProjectContaining(s, session.cwd) : undefined
+}
+
 /** Whether the caller is a session running in its CLI's sandbox (OrchServerDeps.sessionSandboxed): what it starts, a
  *  session, a Job's coordinator, a worker, starts in the sandbox too (final fix pass, C3, the person's decision). The app
  *  and the Host's own loops are no session; a shell has none. */
@@ -1991,6 +2011,8 @@ export async function handleCommand(
     return denied(githubWriteRefusal(cmd))
   // The job-source commands (plugin Phase 4), in a module of their own; jobs-create-from-source comes back here
   if (SOURCE_COMMANDS.has(cmd)) return sourcesCommand(deps, caller, cmd, args, handleCommand)
+  // The plugin agent tool commands (plugin agent tools design §2), in a module of their own
+  if (PLUGIN_TOOL_COMMANDS.has(cmd)) return pluginToolsCommand(deps, caller, cmd, args, { sandboxed: sandboxedCaller, projectOfSession })
   if (cmd === 'browser-js') {
     // The browser has its own toggle and needs none of the orchestration state below.
     // **이 await 는 상태를 읽기 전이다.** 이 분기는 handleCommand 의 첫 문장이고, 위에는 읽은

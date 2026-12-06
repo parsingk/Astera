@@ -9,25 +9,14 @@ import path from 'node:path'
 import { comparablePath } from '../../core/files/tree'
 import { agentCallsFile } from './pluginData'
 import { moveRetrying } from './moves'
+import type { AgentCallEntry, AgentCallLog } from '../../core/plugins/agentCallEntry'
 
 export const AGENT_CALLS_MAX = 200
 export const AGENT_CALLS_DAYS = 7
 const DAY_MS = 86_400_000
 const SUMMARY_MAX = 500
 
-export interface AgentCallEntry {
-  at: number
-  /** The project's root folder, or null for a call that named none. */
-  project: string | null
-  session: string | null
-  /** The session's name, as the person sees it. */
-  agent: string | null
-  vendor: string | null
-  tool: string
-  effect: 'read' | 'change'
-  summary: string
-  outcome: 'done' | 'refused' | 'failed' | 'not-approved'
-}
+export type { AgentCallEntry } from '../../core/plugins/agentCallEntry'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
@@ -47,10 +36,7 @@ function entryOf(line: string): AgentCallEntry | null {
   return { at: v.at, project: str(v.project), session: str(v.session), agent: str(v.agent), vendor: str(v.vendor), tool: v.tool, effect: v.effect, summary: v.summary, outcome }
 }
 
-export function createAgentCallLog(o: { profileDir: string; now(): number }): {
-  append(folder: string, e: AgentCallEntry): Promise<void>
-  read(folder: string, project: string | null): Promise<AgentCallEntry[]>
-} {
+export function createAgentCallLog(o: { profileDir: string; now(): number }): AgentCallLog {
   const queues = new Map<string, Promise<void>>()
   const fresh = (e: AgentCallEntry): boolean => o.now() - e.at < AGENT_CALLS_DAYS * DAY_MS
 

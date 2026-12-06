@@ -40,6 +40,10 @@ import { createPluginCliRunner } from '../core/extensions/claudePlugins/cli'
 import { createCodexPluginCliRunner } from '../core/extensions/codexPlugins/cli'
 import { createCodexHooksList } from '../core/extensions/codexPlugins/hooks'
 import { hostJobSources } from './jobSources'
+import { hostPluginTools } from './pluginTools'
+import { createAgentCallLog } from './plugins/agentCalls'
+import { createPendingCalls } from '../core/orchestration/commandPluginTools'
+import { readMcpAccess } from '../core/settings/mcpAccess'
 import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
 import { existsSync, promises as fsp, readFileSync, rmSync } from 'node:fs'
@@ -924,6 +928,8 @@ async function main(): Promise<void> {
   // Each plugin's calls and refusals since this Host started, for the Plugin Inspector (Phase 2 remaining)
   const pluginCalls = createPluginCalls()
   const pluginAudit = createPluginAudit({ file: path.join(pluginsRoot(profileDir), AUDIT_FILE), onError: (m) => log.write(`plugins audit: ${m}`) })
+  // What agents asked of each plugin (plugin agent tools design §5): written by the tool commands, read by the panels
+  const agentCallLog = createAgentCallLog({ profileDir, now: () => Date.now() })
   const pluginRuntime = createPluginRuntime({
     profileDir,
     exec: process.execPath,
@@ -1158,6 +1164,18 @@ async function main(): Promise<void> {
     controlPlaneReport,
     // The job-source plugins a person makes Jobs from (plugin Phase 4 J10), asked through the runtime
     jobSources: hostJobSources({ manager: plugins, runtime: pluginRuntime }),
+    // The plugins that offer agent tools (plugin agent tools design §2), through the same runtime; the app is told while
+    // a change waits for the person (Task 6 adds the message)
+    pluginTools: hostPluginTools({
+      manager: plugins,
+      runtime: pluginRuntime,
+      appConnected: () => server.hasApp(),
+      mcpAccess: () => readMcpAccess(path.join(profileDir, 'app-settings.json')),
+      attention: () => {},
+      log: agentCallLog,
+      audit: pluginAudit,
+      pending: createPendingCalls()
+    }),
     // The completion check plugins a Task's checks ask (plugin Phase 5 C8), through the same runtime
     completionChecks: hostCompletionChecks({ manager: plugins, runtime: pluginRuntime }),
     // What the sessions spent, for `runs get` and `tasks-get` (observe mode design §10)
