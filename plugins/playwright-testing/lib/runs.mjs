@@ -206,7 +206,7 @@ export function createRuns(deps) {
       const run = { id, kind: o.kind, handle: null, pieces: [], bytes: 0, dropped: 0, inflight: false, cancelled: false, carry: '', progress: null, progressSent: null, summary: null }
       runs.set(id, run)
       if (timer === null) timer = deps.setInterval(flush, FLUSH_MS)
-      /** @param {string} text */
+      /** @param {string} raw */
       const onOutput = (raw) => {
         if (run.summary !== null || typeof raw !== 'string' || raw === '') return
         // Playwright's colour codes never reach the panel (the real run showed them as text in the install's output)
