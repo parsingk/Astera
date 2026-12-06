@@ -1,0 +1,137 @@
+/* Hello tools: the Hello panel sample's style and the lists below. The page draws only from the theme Astera hands a panel (the --astera-* variables, docs/plugin-api.md
+   PANEL_THEME_VARIABLES), so it looks like the app in every theme. Each has a fallback for a browser or a test, where
+   Astera is not. Every Astera theme is dark: color-scheme keeps the browser's own scrollbars and controls dark. */
+:root {
+  color-scheme: dark;
+}
+body {
+  margin: 0;
+  padding: 24px;
+  background: var(--astera-bg, #0a0a0a);
+  color: var(--astera-text, #fafafa);
+  font: 13px/1.5 var(--astera-font-sans, system-ui, sans-serif);
+  letter-spacing: var(--astera-tracking, 0);
+}
+main {
+  display: grid;
+  gap: 14px;
+  max-width: 520px;
+}
+h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0;
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+  overflow: hidden;
+}
+dt,
+dd {
+  margin: 0;
+  padding: calc(var(--astera-row-pad-y, 6px) + 2px) 12px;
+  border-bottom: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+dt {
+  color: var(--astera-text-dim, #a1a1a1);
+  background: var(--astera-panel, #171717);
+}
+dd {
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+dt:last-of-type,
+dd:last-of-type {
+  border-bottom: 0;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+button {
+  padding: 3px 9px;
+  font: 12px var(--astera-font-sans, system-ui, sans-serif);
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-elevated, #262626);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+  cursor: pointer;
+}
+button:hover {
+  background: color-mix(in srgb, var(--astera-elevated, #262626), #fff 8%);
+}
+button:focus-visible {
+  outline: none;
+  border-color: var(--astera-accent, #4c7ef3);
+  box-shadow: 0 0 0 2px var(--astera-ring, rgba(76, 126, 243, 0.35));
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button.primary {
+  font-weight: 600;
+  color: var(--astera-accent-ink, #06122b);
+  background: var(--astera-accent, #4c7ef3);
+  border-color: var(--astera-accent, #4c7ef3);
+}
+button.primary:hover {
+  filter: brightness(0.85);
+}
+button.ghost {
+  color: var(--astera-text-dim, #a1a1a1);
+  background: none;
+  border-color: transparent;
+}
+button.ghost:hover {
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-surface-hover, #1f1f1f);
+}
+#note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#asks li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--astera-accent, #4c7ef3);
+  border-radius: var(--astera-radius, 10px);
+  background: var(--astera-panel, #171717);
+}
+#asks li span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+#calls li {
+  font: 12px var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text-dim, #a1a1a1);
+  overflow-wrap: anywhere;
+}
+#none {
+  margin: 0;
+  font-size: 12px;
+  color: var(--astera-text-dim, #a1a1a1);
+}

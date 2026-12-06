@@ -1,12 +1,12 @@
 // The plugins `astera plugins init` writes (Plugin Platform V2, Phase 2 step 4a, spec E4): one restricted UI plugin and
-// three trusted ones, a Host plugin, a completion check and a job source. Each is the smallest plugin of its kind that
+// four trusted ones, a Host plugin, a completion check, a job source and an agent tool plugin (plugin agent tools design). Each is the smallest plugin of its kind that
 // installs and runs, in plain JavaScript with no dependency, so its folder installs as it is; the plugin SDK's types are
 // named in JSDoc for an editor and tsc only, as the samples in examples/plugins do. cli/pluginTemplates.test.ts checks
 // each passes the folder check an install makes. Each package.json names its license and pins, as a devDependency only,
 // the plugin SDK this Astera build ships beside (PE-B part 3), and a LICENSE file goes with it (cli/licenseTexts.ts).
 import { licenseText, type PluginLicense } from './licenseTexts'
 
-export const PLUGIN_TEMPLATES = ['ui', 'host', 'check', 'source'] as const
+export const PLUGIN_TEMPLATES = ['ui', 'host', 'check', 'source', 'tools'] as const
 export type PluginTemplate = (typeof PLUGIN_TEMPLATES)[number]
 
 /** The name people see: the npm name's last part, its dashes as spaces, its first letter capital. */
@@ -255,11 +255,46 @@ function source(name: string, display: string): Record<string, string> {
   }
 }
 
+function tools(name: string, display: string): Record<string, string> {
+  return {
+    'package.json': json({
+      name,
+      version: '0.1.0',
+      displayName: display,
+      description: `${display}: tools for agents.`,
+      type: 'module',
+      astera: {
+        apiVersion: '1',
+        entry: 'index.mjs',
+        capabilities: ['agent-tool'],
+        permissions: [],
+        agentTools: [{ name: 'greet', title: 'Greet', description: "A greeting addressed to the calling session's project.", effect: 'read', input: { type: 'object', properties: {} } }]
+      }
+    }),
+    'index.mjs': lines(
+      '// @ts-check',
+      '// Tools for agents: Astera lists them to agents (list_plugin_tools) and calls them (call_plugin_tool, astera plugins',
+      "// call), checking each call's input against the tool's schema first. A tool whose effect is change asks the person",
+      "// in the plugin's own panel before it runs: see examples/plugins/hello-tools. What it answers is data to the agent.",
+      '',
+      "/** @type {import('@astera-app/plugin-sdk').AgentToolProvider} */",
+      'export default {',
+      '  callTool(name, _input, call) {',
+      "    if (name === 'greet') return { summary: 'greeted', data: { greeting: `Hello from ${call.project?.name ?? 'no project'}` } }",
+      "    return { refused: { problem: 'unknown-tool', detail: `no tool ${name}` } }",
+      '  }',
+      '}'
+    ),
+    'README.md': readme(display, 'Tools agents call through Astera.', [`Then call one: \`astera plugins call --plugin ${name} --tool greet\`.`])
+  }
+}
+
 /** The files of the `kind` template for the npm name `name`, by their path in the plugin folder: the kind's own, its
  *  package.json given the license and the SDK pin, and the LICENSE. */
 export function pluginTemplate(kind: PluginTemplate, name: string, license: TemplateLicense): Record<string, string> {
   const display = displayNameOf(name)
-  const files = kind === 'ui' ? ui(name, display) : kind === 'host' ? host(name, display) : kind === 'check' ? check(name, display) : source(name, display)
+  const files =
+    kind === 'ui' ? ui(name, display) : kind === 'host' ? host(name, display) : kind === 'check' ? check(name, display) : kind === 'source' ? source(name, display) : tools(name, display)
   // The license beside the description, as npm init places it; the SDK last, after the manifest it types
   const { name: n, version, displayName, description, ...rest } = JSON.parse(files['package.json']) as Record<string, unknown>
   const pkg = { name: n, version, displayName, description, license: license.id, ...rest, devDependencies: { '@astera-app/plugin-sdk': pluginSdkVersion() } }

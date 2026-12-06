@@ -526,7 +526,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       'Starts no Host and installs nothing: it writes the folder <name> (the last part of a scoped name) where you run it, with a package.json named <name>, the template\'s files, a README and a LICENSE, in plain JavaScript with no dependency. The package.json names the license and pins the plugin SDK this Astera ships beside as a devDependency, for an editor\'s types only. An MIT license names its copyright holder: --author, else git\'s user.name where the folder goes, else it is 2 and nothing is written. A folder that already holds files is 6 and nothing is written.',
     operand: { name: 'name', value: '<name>', about: 'the plugin\'s npm name, as its package.json will hold it' },
     flags: [
-      { name: 'template', value: '<kind>', about: 'ui, host, check or source', required: true },
+      { name: 'template', value: '<kind>', about: 'ui, host, check, source or tools', required: true },
       { name: 'license', value: '<id>', about: 'Apache-2.0 (the default) or MIT' },
       { name: 'author', value: '<name>', about: 'the copyright holder an MIT license names (default: git user.name)' }
     ]

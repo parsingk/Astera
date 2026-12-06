@@ -17,7 +17,7 @@ Pick the first kind that does the job. A plugin may mix them, and each mix asks 
    starts no program, and the page reaches the network, files, secrets and storage only through `window.astera`, with
    the person's consent.
 3. **Host code (trusted code).** A Node file in `astera.entry` that Astera starts with the person's rights. Only Host
-   code serves a capability (`event`, `notification`, `job-source`, `completion-check`), takes settings, and calls
+   code serves a capability (`event`, `notification`, `job-source`, `completion-check`, `agent-tool`), takes settings, and calls
    `ctx.astera`. Tell the person a plugin with an entry is trusted code: its permissions limit what it asks Astera for,
    not what it can do.
 
@@ -26,7 +26,7 @@ Pick the first kind that does the job. A plugin may mix them, and each mix asks 
 - `name` (the npm name, which is the plugin's id), `version` (semver), `license` (an SPDX id, with a LICENSE file), and
   optional `displayName` and `description`.
 - `astera.apiVersion`: `"2"` for a page, contributions or themes; Host code runs under either. Of `init`'s templates, the
-  `ui` template writes `"2"`, and the `host`, `check` and `source` templates write `"1"`, which is right for Host code
+  `ui` template writes `"2"`, and the `host`, `check`, `source` and `tools` templates write `"1"`, which is right for Host code
   alone: change it to `"2"` when you add a page.
 - `astera.entry` and `astera.ui`: relative to the folder, never leaving it.
 - `astera.permissions`: only what the plugin uses. `astera.capabilities`: what its Host code serves.
@@ -48,7 +48,7 @@ astera plugins publish --path my-plugin --artifact-url <url> --publisher <name>
 ```
 
 1. **Start.** `init` writes a new folder from a template, `./my-plugin` here: `ui` (a panel), `host` (Host code),
-   `check` (a completion check) or `source` (a job source). It names Apache-2.0 unless `--license MIT --author <name>`,
+   `check` (a completion check), `source` (a job source) or `tools` (tools for agents). It names Apache-2.0 unless `--license MIT --author <name>`,
    and pins the SDK this Astera ships beside. Every command after it names that folder with `--path`. For a plugin
    folder that already exists, name that folder instead, never a folder that is not the plugin's.
 2. **Validate after every change.** `validate` names each problem by its code and the field it is about. Fix the cause;
@@ -67,11 +67,13 @@ astera plugins publish --path my-plugin --artifact-url <url> --publisher <name>
 
 The SDK has two entry points, and nothing outside them exists:
 
-- `@astera-app/plugin-sdk`, for Host code: `definePlugin`, `defineNotificationProvider`, `defineJobSourceProvider` and
-  `defineCompletionCheckProvider`, and the context every handler gets: `ctx.astera`, `ctx.settings`, `ctx.secrets`,
-  `ctx.plugin`, `ctx.permissions`, `ctx.log`, `ctx.panels` and `ctx.signal`.
+- `@astera-app/plugin-sdk`, for Host code: `definePlugin`, `defineNotificationProvider`, `defineJobSourceProvider`,
+  `defineCompletionCheckProvider` and `defineAgentToolProvider`, and the context every handler gets: `ctx.astera`,
+  `ctx.settings`, `ctx.secrets`, `ctx.storage`, `ctx.plugin`, `ctx.permissions`, `ctx.log`, `ctx.panels` and
+  `ctx.signal`.
 - `@astera-app/plugin-sdk/panel`, for a page: the types of `window.astera`, with `window.astera.context()`,
-  `window.astera.net`, `window.astera.secrets`, `window.astera.files`, `window.astera.storage` and `window.astera.host`.
+  `window.astera.net`, `window.astera.secrets`, `window.astera.files`, `window.astera.storage`, `window.astera.host` and
+  `window.astera.agentCalls()`.
 
 Look every member up in `astera plugins guide --api` (or, in a folder with the SDK installed,
 `node_modules/@astera-app/plugin-sdk/dist/plugin-api.md` and the package's `.d.ts` files). When what the person wants

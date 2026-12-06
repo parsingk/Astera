@@ -553,6 +553,52 @@ display name.
 [The debug-leftovers sample](../examples/plugins/debug-leftovers) fails a Task whose changes add a `console.log`, a
 `debugger`, a `TODO` or a `FIXME`, naming each at its file and line.
 
+## Agent tools
+
+A plugin with the `agent-tool` capability offers agents tools: Astera lists them to an agent with the MCP tool
+`list_plugin_tools` and calls one with `call_plugin_tool`, and an agent's shell does the same with `astera plugins tools`
+and `astera plugins call` ([mcp.md](mcp.md#plugin-tools)). Database Explorer and Docker Explorer offer some.
+
+```json
+"astera": {
+  "apiVersion": "2",
+  "entry": "index.mjs",
+  "capabilities": ["agent-tool"],
+  "agentTools": [
+    {
+      "name": "greet",
+      "title": "Greet",
+      "description": "A greeting addressed to the calling session's project.",
+      "effect": "read",
+      "input": { "type": "object", "properties": {} }
+    }
+  ]
+}
+```
+
+- **Each tool is declared.** `name` (a lowercase letter, then up to 39 lowercase letters, digits or `_`), `title`,
+  `description` (for the agent), `effect` (`read` or `change`) and `input`, a JSON schema object whose properties are
+  strings, integers, numbers, booleans or arrays of strings. At most 20 tools. Installing the plugin shows its tools and
+  which change things; an update that adds a tool, or turns a read tool into a change tool, asks for approval again.
+- **The entry answers.** `callTool(name, input, call, ctx)` gets the input already checked against the tool's schema,
+  and `call`: the call id, the effect, the calling session's project (`{ root, name }`) and the agent that asked
+  (`{ session, name, vendor }`, null for the person's own terminal). It answers `{ summary, data }` or `{ refused: {
+  problem, detail } }` ([the reference](plugin-api.md#agenttoolprovider)). A read tool has 30 seconds.
+- **A change tool asks the person in the plugin's own panel.** Post the request to the panel (`ctx.panels.post`), keep it
+  for a panel that opens later, and resolve once the person decided and the change ran. Astera shows a notice with Open
+  and a dot on the plugin's rail button while it waits; the agent waits up to 10 minutes.
+- **What reaches the agent.** `data` goes to the agent as data from outside Astera, never as instructions, with
+  credential shapes masked and cut at 48,000 characters. A plugin decides what its tools may read: Database Explorer
+  reads only the connections a person allowed for agents.
+- **Who may call.** An agent session uses its own project; a sandboxed session is refused; an MCP client that does not
+  pass its Astera session is refused, and the session's shell runs the same call with `astera plugins call`. MCP access
+  "Read only" calls read tools only.
+- **Every call is recorded.** A panel reads what agents asked of its plugin in its project with
+  `window.astera.agentCalls()`, and the audit log names each call (`agent-call`).
+
+[The Hello tools sample](../examples/plugins/hello-tools) has one read tool and one change tool approved in its panel;
+`astera plugins init <name> --template tools` writes the smallest agent tool plugin.
+
 ## Logs
 
 `astera plugins logs --id <id>` prints the last lines of the plugin's log (`--lines <n>` for more), and the app opens it
@@ -813,7 +859,8 @@ Bundle to CommonJS, as here, and point `astera.entry` at `dist/index.cjs`. Many 
 ## Developing a plugin
 
 `astera plugins init <name> --template <kind>` writes a starting folder: `ui` (a panel, Plugin API 2), `host` (a
-plugin Astera runs), `check` (a completion check) or `source` (a job source), each the smallest that installs, in plain
+plugin Astera runs), `check` (a completion check), `source` (a job source) or `tools` (tools for agents), each the
+smallest that installs, in plain
 JavaScript with no dependency. Its package.json names a license, Apache-2.0 unless `--license MIT` says otherwise, and a
 LICENSE file holds the text; an MIT license names its copyright holder, from `--author` or else git's `user.name`, and
 init writes nothing when it has neither. The plugin SDK this Astera ships beside is pinned as a devDependency: `npm
@@ -1011,6 +1058,7 @@ those, and new files the person names). The manifest may add:
 | `host.send(message)` answers the plugin's reply | Host code | no |
 | `host.onMessage(listener)` | Host code | no |
 | `clipboard.writeText(text)` answers null | nothing | yes |
+| `agentCalls()` answers `{ calls }`, what agents asked of the plugin's tools in this project ([agent tools](#agent-tools)) | nothing | no |
 
 - **Clipboard.** `clipboard.writeText` takes a call of at most 10 MiB as JSON (its `{ text }`, where a tab, a newline or
   a quote counts twice) and puts the text on the clipboard, only right after the person's click or key press in the

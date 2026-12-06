@@ -29,8 +29,8 @@ const write = async (files: Record<string, string>, at: string): Promise<void> =
 }
 
 describe('plugin templates', () => {
-  it('has the four the spec names', () => {
-    expect([...PLUGIN_TEMPLATES]).toEqual(['ui', 'host', 'check', 'source'])
+  it('has the four the spec names, and an agent tool plugin', () => {
+    expect([...PLUGIN_TEMPLATES]).toEqual(['ui', 'host', 'check', 'source', 'tools'])
   })
 
   for (const kind of PLUGIN_TEMPLATES) {
@@ -94,6 +94,8 @@ describe('plugin templates', () => {
     expect(manifest('host').permissions).toEqual(['projects.read'])
     expect(manifest('check')).toMatchObject({ capabilities: ['completion-check'], permissions: [] })
     expect(manifest('source')).toMatchObject({ capabilities: ['job-source'], permissions: [] })
+    expect(manifest('tools')).toMatchObject({ capabilities: ['agent-tool'], permissions: [] })
+    expect(manifest('tools').agentTools?.map((t) => [t.name, t.effect])).toEqual([['greet', 'read']])
   })
 
   it('keeps every page and script of the UI template to what a plugin page may do', () => {

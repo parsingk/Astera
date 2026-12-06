@@ -359,7 +359,7 @@ A `PluginDefinition` with `callTool`; a plugin missing it does not start. It nee
 and its tools in `astera.agentTools`, each `{ name, title, description, effect, input }`, at most 20. Agents call them
 through Astera: the MCP tools `list_plugin_tools` and `call_plugin_tool`, and `astera plugins call` from a session's
 shell. Astera checks each call's input against the tool's `input` schema (an object of string, integer, number, boolean
-and string-array properties) before `callTool` sees it.
+and string-array properties) before `callTool` sees it ([agent tools](plugins.md#agent-tools)).
 
 A `read` tool answers within 30 seconds. A `change` tool asks the person in the plugin's own panel (post the request to
 it with `ctx.panels.post`, and keep it for a panel that opens later) and resolves once the change has run or was refused;

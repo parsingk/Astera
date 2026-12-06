@@ -628,7 +628,7 @@ astera plugins settings --id <pluginId>              its settings; a secret one 
 astera plugins configure --id <pluginId> --set baseUrl=https://jira.example.com
 printf %s "$TOKEN" | astera plugins configure --id <pluginId> --stdin token   a secret, off the command line
 astera plugins validate --path ./my-plugin           checks the folder as an install would; exit 1 naming each problem
-astera plugins init my-plugin --template ui          writes ./my-plugin: ui, host, check or source
+astera plugins init my-plugin --template ui          writes ./my-plugin: ui, host, check, source or tools
 astera plugins pack --path ./my-plugin               writes my-plugin-0.1.0.tgz beside it, with its sha256
 astera plugins dev --path ./my-plugin --yes          installs it, then again each time it changes; Ctrl+C stops
 astera plugins test --path ./my-plugin               runs it against a fake Host; exit 1 naming each failed check
