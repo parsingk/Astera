@@ -34,29 +34,38 @@ const KILL_GRACE_MS = 3000
  */
 
 /**
- * Ends a process and everything it started; never throws. Windows: `taskkill /T /F` from the live parent. POSIX: the
- * process group (the runner starts each call as a group leader), SIGTERM then SIGKILL.
+ * Ends a process and everything it started; never throws. Windows: `taskkill /T /F` from the live parent, which follows
+ * the whole tree. POSIX: first SIGINT to the process itself, which Playwright takes as Ctrl+C: it stops its workers and
+ * the config's web server, which it starts in a process group of its own that a signal to the runner's group would not
+ * reach (the final review); then SIGTERM and SIGKILL to the runner's group (the runner starts each call as a group
+ * leader), KILL_GRACE_MS apart.
  * @param {number} pid
  * @param {NodeJS.Platform} platform
+ * @param {{ kill?: (pid: number, signal: string) => void, later?: (fn: () => void, ms: number) => void }} [o] for tests
  */
-export function killTree(pid, platform) {
-  try {
-    if (platform === 'win32') {
+export function killTree(pid, platform, o = {}) {
+  const kill = o.kill ?? ((/** @type {number} */ p, /** @type {string} */ s) => void process.kill(p, /** @type {NodeJS.Signals} */ (s)))
+  const later = o.later ?? ((/** @type {() => void} */ fn, /** @type {number} */ ms) => void setTimeout(fn, ms).unref())
+  /** @param {number} target @param {string} signal */
+  const send = (target, signal) => {
+    try {
+      kill(target, signal)
+    } catch {
+      // gone already
+    }
+  }
+  if (platform === 'win32') {
+    try {
       const k = nodeSpawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
       k.on('error', () => {})
-      return
+    } catch {
+      // nothing to end
     }
-    process.kill(-pid, 'SIGTERM')
-    setTimeout(() => {
-      try {
-        process.kill(-pid, 'SIGKILL')
-      } catch {
-        // gone
-      }
-    }, KILL_GRACE_MS).unref()
-  } catch {
-    // gone already
+    return
   }
+  send(pid, 'SIGINT')
+  later(() => send(-pid, 'SIGTERM'), KILL_GRACE_MS)
+  later(() => send(-pid, 'SIGKILL'), 2 * KILL_GRACE_MS)
 }
 
 /** @param {unknown} e */

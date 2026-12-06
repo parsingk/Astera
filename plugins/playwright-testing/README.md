@@ -48,9 +48,12 @@ What the host program does: it runs `node <the project's @playwright/test/cli.js
 through a shell; checks every value the panel sends before it reaches a command (a folder must lie inside the open
 project after following links; a test, a group or a file must lie inside the testDir Playwright reported for the
 config, and becomes the absolute path of the file, regex-escaped, with an integer line; a project must be one the
-config names); gives every process a time limit; and ends the whole process tree when it stops one (Playwright, its
-workers, its browsers and the config's web server). The permissions below are what the plugin asks Astera for, not a
-limit on what its host program could do.
+config names); gives every process a time limit; and ends what a run started when it stops one. On Windows that is the
+whole process tree (`taskkill /T /F`: Playwright, its workers, its browsers and the config's web server, checked). On
+macOS and Linux it first asks Playwright to stop (SIGINT, as Ctrl+C, on which Playwright ends its workers and the web
+server it started in a process group of its own), then ends the run's process group 3 and 6 seconds later; that order
+is tested, but was not run against a real Playwright on macOS or Linux. The permissions below are what the plugin asks
+Astera for, not a limit on what its host program could do.
 
 ## What it asks for, and why
 
@@ -151,7 +154,7 @@ base address is `https://staging.example.invalid`), with Playwright's browsers i
 - Run all (2 passed, 1 failed, 1 timed out, 1 flaky, 1 skipped) leaving `git status` clean; the failed test's error,
   place, two attempts and screenshots; Run failed running exactly the two failed tests; ▶ on a test, a group and a
   file, and on a test of one of two projects (`--project=mobile`);
-- Cancel during a run: no Playwright, worker, browser or web server process left 5 seconds later, the port free, the
+- Cancel during a run (on Windows): no Playwright, worker, browser or web server process left 5 seconds later, the port free, the
   record cancelled, the next run started; the panel closed during a run and opened again (its progress, output and
   results), and a second view following a run the first started;
 - the browser missing, the install's question (Cancel installing nothing), Install downloading into that folder and

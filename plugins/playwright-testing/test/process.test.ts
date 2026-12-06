@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const { createRunner } = await import('../lib/process.mjs')
+const { createRunner, killTree } = await import('../lib/process.mjs')
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-cli.mjs')
 const runner = () => createRunner({ program: process.execPath, prefix: [FAKE] })
@@ -86,6 +86,18 @@ describe('running node and git', () => {
     s.stop()
     expect((await s.done).failure).toBe('cancelled')
   }, 20_000)
+
+  // The final review: on POSIX Playwright starts the config's web server in a process group of its own and stops it on
+  // SIGINT (Ctrl+C), not on SIGTERM to the runner's group, so the server stayed and held its port
+  it('asks Playwright to stop first on macOS and Linux, then ends its process group', () => {
+    const sent: Array<[number, string]> = []
+    const timers: Array<[number, () => void]> = []
+    killTree(4321, 'linux', { kill: (pid: number, sig: string) => void sent.push([pid, sig]), later: (fn: () => void, ms: number) => void timers.push([ms, fn]) })
+    expect(sent).toEqual([[4321, 'SIGINT']])
+    for (const [, fn] of [...timers].sort((a, b) => a[0] - b[0])) fn()
+    expect(sent).toEqual([[4321, 'SIGINT'], [-4321, 'SIGTERM'], [-4321, 'SIGKILL']])
+    expect(timers.map(([ms]) => ms).sort((a, b) => a - b)).toEqual([3000, 6000])
+  })
 
   it('needs a program: node or git, never a default', () => {
     expect(() => createRunner({} as never)).toThrow(/program/)
