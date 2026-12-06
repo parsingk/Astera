@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Agent tools (Astera 1.5.7): an agent working in the project can send GET and HEAD through HTTP API Client to an address
+you allow for agents (the panel's new AI agents section, a switch per address, kept with the address's grant and ended
+when that changes), with the secrets bound to it filled in by Astera and never shown to the agent; `origins` lists those
+addresses, `saved` this project's saved requests that land on one (with environment and variable names, never values),
+and `get` sends. `send` asks for a POST, PUT, PATCH, DELETE or OPTIONS on a card at the top of the panel showing the
+exact request, sent only once you press Send. In a request an agent composes a secret goes only in a header value.
+Answers are masked as history is and cut at 40,000 characters; redirects stay within the allowed addresses. The Agent
+activity section lists what agents asked in the project. The plugin now has Host code (`index.mjs`, `lib/`), which
+answers agents through Astera's broker: it is trusted code, as Database Explorer and Docker Explorer are, and an update
+from a version without it asks with Astera's trusted code warning.
+
 ## 0.2.0
 
 The panel draws from Astera's theme, in every theme (needs Astera 1.5.7's theme variables): the environment, history,

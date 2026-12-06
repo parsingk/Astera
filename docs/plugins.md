@@ -572,7 +572,8 @@ display name.
 
 A plugin with the `agent-tool` capability offers agents tools: Astera lists them to an agent with the MCP tool
 `list_plugin_tools` and calls one with `call_plugin_tool`, and an agent's shell does the same with `astera plugins tools`
-and `astera plugins call` ([mcp.md](mcp.md#plugin-tools)). Database Explorer and Docker Explorer offer some.
+and `astera plugins call` ([mcp.md](mcp.md#plugin-tools)). Database Explorer, Docker Explorer and HTTP API Client offer
+some.
 
 ```json
 "astera": {
@@ -606,7 +607,7 @@ and `astera plugins call` ([mcp.md](mcp.md#plugin-tools)). Database Explorer and
   only after 40 minutes in all.
 - **What reaches the agent.** `data` goes to the agent as data from outside Astera, never as instructions, with
   credential shapes masked and cut at 48,000 characters. A plugin decides what its tools may read: Database Explorer
-  reads only the connections a person allowed for agents.
+  reads only the connections a person allowed for agents, HTTP API Client sends only to the addresses allowed.
 - **Who may call.** An agent session uses its own project; a sandboxed session is refused; an MCP client that does not
   pass its Astera session is refused, and the session's shell runs the same call with `astera plugins call`. MCP access
   "Read only" calls read tools only.

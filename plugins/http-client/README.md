@@ -1,8 +1,8 @@
 # HTTP API Client
 
 An official Astera plugin: compose HTTP requests, send them through Astera's network broker, and read the answers,
-with environments, secrets the panel never sees, a history and collections kept apart per project, and a masked
-snapshot of one request you can hand to an agent.
+with environments, secrets the panel never sees, a history and collections kept apart per project, a masked snapshot of
+one request you can hand to an agent, and tools agents call to send requests to the addresses you allow for them.
 
 ## What it does
 
@@ -28,6 +28,9 @@ snapshot of one request you can hand to an agent.
   That is how an agent gets it: nothing is sent anywhere by itself.
 - Opens as a tab (the command "Open HTTP client") and in the sidebar. Both can be open on one project; each shows what
   the other changed (history, collections, environments, secrets) when you come back to it.
+- Agents: an AI agent working in the project can send GET and HEAD to an address you allowed for agents, with your
+  secrets filled in by Astera, and ask you to send any other request on a card in the panel
+  ([What agents can do](#what-agents-can-do)).
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 
 ## What it does not do
@@ -40,7 +43,9 @@ snapshot of one request you can hand to an agent.
 - It uploads no files: a body is JSON or text you type, and there is no multipart form.
 - It reads and writes no Postman, Insomnia or OpenAPI files. Its collections have their own JSON format
   (`astera-http-collection`, version 1).
-- It sends nothing by itself. Every request is a click of yours, and a snapshot goes only into the file you name.
+- It sends nothing by itself. Every request from the panel is a click of yours, a snapshot goes only into the file you
+  name, and an agent's request goes only to an address you allowed for agents: a GET or HEAD at once, any other method
+  once you press Send on its card.
 
 ## What it asks for, and why
 
@@ -48,16 +53,23 @@ snapshot of one request you can hand to an agent.
 |---|---|
 | `panels.register` | its panel, as a tab and in the sidebar |
 | `commands.register` | the command "Open HTTP client" |
-| `network.request` | to send the requests you compose, through Astera's broker, which asks you about each new address |
+| `network.request` | to send the requests you compose, through Astera's broker, which asks you about each new address; and, from its Host code, agents' requests to the addresses you allowed for them, through the same broker |
 | `workspace.read` | to know which project the panel was opened in, so each project keeps its own history, collections and environments |
 | `files.read` | to read a collection file you pick on **Import** |
 | `files.write` | to write a new file on **Export** and **Save as snapshot**; each is a click of yours |
 
+It also offers agents tools (the `agent-tool` capability): installing it shows them, and that one of them, `send`,
+changes things.
+
 ## Trust level
 
-Restricted UI: the plugin is a web page in Astera's sandbox. It starts no program and has no Node and no network of
-its own; every request goes through Astera's broker, which checks it and asks you before the first request to each
-address. Its page may not run inline script or load anything from outside itself.
+Trusted code: the plugin has Host code (`index.mjs` and `lib/`), which Astera runs as a program of its own, as it runs
+Database Explorer and Docker Explorer, so an update from a version without it asks with Astera's trusted code warning.
+That code answers agents' tools and reaches the network only through Astera's broker, with the addresses you granted the
+plugin and the secrets Astera keeps for it, whose values it never gets. The panel is still a web page in Astera's
+sandbox: it starts no program and has no network of its own, every request it sends goes through the broker, which
+checks it and asks you before the first request to each address, and its page may not run inline script or load
+anything from outside itself.
 
 ## How Astera checks each request
 
@@ -81,6 +93,34 @@ address. Its page may not run inline script or load anything from outside itself
 - The panel lists its secrets with their addresses; **Delete** removes one, and a request naming it asks again.
 - A variable in an environment whose name looks like a secret's (`api_token`, `password` and the like) is refused, and
   the panel tells you to keep it as `{{secret:api_token}}` instead.
+
+## What agents can do
+
+- **You choose the addresses.** The panel's **AI agents** section lists every address the plugin may reach, each with an
+  **Allow AI agents** switch, off by default. An allowance keeps the grant it was given under: when Settings removes the
+  address and it is granted again, or it may now reach this computer or the local network when it could not, the
+  allowance switches off and the panel says so. An agent never sees or changes the switch, and cannot reach an address
+  the plugin does not hold yet: send it a request from the panel first.
+- **Four tools**, through Astera's `list_plugin_tools` and `call_plugin_tool`, or `astera plugins tools` and
+  `astera plugins call` in the session's shell: `origins` (the allowed addresses, their access and the names of the
+  secrets bound to each), `saved` (this project's saved requests that land on an allowed address, and its environments'
+  and variables' names, never their values), `get` (a GET or HEAD, composed by the agent or a saved one, answered within
+  25 seconds) and `send` (a POST, PUT, PATCH, DELETE or OPTIONS, which waits for you).
+- **Anything but GET and HEAD waits for you.** It shows on a card at the top of the panel with the exact request as it
+  will go, secrets as references: **Send** sends it, **Decline** refuses it, and after 10 minutes it is refused. While one
+  waits, Astera shows a notice and a dot on the plugin's rail button. A request whose address was switched off, or whose
+  grant changed, while it waited is not sent.
+- **Secrets stay Astera's.** Astera fills `{{secret:name}}` into an agent's request for an address the secret is bound to.
+  In a request the agent composes, a secret may stand only in a header value; a saved request you wrote keeps its
+  references where you put them. The agent never gets a value: an answer that echoes one shows `[redacted]`, whether as
+  it is, URL-encoded, JSON-escaped (with `\/` or `\u` escapes) or base64. An endpoint that hands a value back changed
+  another way (split, hashed, cut down) can still reveal it, so allow an address only when you trust what it echoes.
+- **What agents read goes to their model provider.** The request as sent and the answer are masked as history is
+  (credentials by name), a text body is cut at 40,000 characters and a binary body is given as its size. An agent's GET
+  follows redirects only within the allowed addresses, and a request you sent for it only within its own address.
+- **A record.** Agents' requests are not kept in history; the **Agent activity** section lists what agents asked of the
+  plugin in this project, as Astera recorded each call. A sandboxed agent session cannot call the tools, as the sandbox
+  keeps it off the network.
 
 ## What is masked
 
@@ -109,7 +149,8 @@ answer is not masked, apart from secrets Astera redacts.
 
 History, collections and environments, in the panel's own storage in this Astera profile, apart per project (by the
 project the panel was opened in; a panel opened with no project keeps its own set). Secrets are kept by Astera, not in
-the panel's storage. Removing the plugin keeps its data, as Astera keeps every plugin's data for an install from the
+the panel's storage. The addresses allowed for agents are kept in the plugin's storage too, for the whole plugin rather
+than per project, as the grants and secrets they go with. Removing the plugin keeps its data, as Astera keeps every plugin's data for an install from the
 same place; removing it with its data (Settings › Plugins, or
 `astera plugins remove --id @astera-app/http-client --delete-data`) deletes it, its secrets included.
 
