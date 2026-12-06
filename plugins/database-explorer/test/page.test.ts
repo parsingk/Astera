@@ -123,6 +123,11 @@ describe('Database Explorer’s page', () => {
     expect(js.slice(js.indexOf("addEventListener('pagehide'"), js.indexOf("addEventListener('pagehide'") + 400)).not.toContain('import')
   })
 
+  // Screen check: the statement a failed import names showed as plain text, outside the cards' code style
+  it('shows a failed import’s statement as code', () => {
+    expect(read('panel.css')).toMatch(/#import-failed-text\s*\{[^}]*font:[^}]*var\(--astera-font-mono[^}]*background:\s*var\(--astera-term-bg/)
+  })
+
   it('asks Astera for the language and the project', () => {
     expect(read('panel.js')).toContain('window.astera.context()')
   })
