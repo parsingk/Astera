@@ -54,6 +54,8 @@
   let active = null
   let output = ''
   let ticker = null
+  /** A run's start is being asked about or sent. */
+  let runAsked = false
   const shots = new Map()
   /** This page's runs, by id: what to do with their posts. */
   const runs = new Map()
@@ -716,8 +718,9 @@
   // ---- Running
 
   /** Before a run whose config sends tests outside this computer and its local network, the person says so. */
-  async function confirmRemote() {
-    const away = [...new Set((summary?.projects ?? []).filter((p) => p.baseURL && p.local === false).map((p) => p.baseURL))]
+  async function confirmRemote(scope) {
+    const reached = tree.awayAddresses(summary?.projects ?? null, scope)
+    const away = [...new Set(reached.map((p) => p.baseURL))]
     if (away.length === 0) return true
     const kept = (await bridge.storage.get(`remote:${folder.key}`).catch(() => undefined)) ?? []
     if (Array.isArray(kept) && away.every((u) => kept.includes(u))) return true
@@ -726,7 +729,7 @@
         kind: 'warn',
         title: t('remoteTitle'),
         body: t('remoteBody'),
-        items: (summary?.projects ?? []).filter((p) => away.includes(p.baseURL)).map((p) => ({ title: p.name, sub: p.baseURL })),
+        items: reached.map((p) => ({ title: p.name, sub: p.baseURL })),
         check: t('remoteRemember'),
         actions: [
           {
@@ -751,8 +754,18 @@
   }
 
   async function startRun(scope) {
-    if (active !== null || !folder || !folder.ok) return
-    if (!(await confirmRemote())) return
+    // A second click while the first is still asking or waiting for its answer starts nothing (the final review)
+    if (active !== null || runAsked || !folder || !folder.ok) return
+    runAsked = true
+    try {
+      await askAndRun(scope)
+    } finally {
+      runAsked = false
+    }
+  }
+
+  async function askAndRun(scope) {
+    if (!(await confirmRemote(scope))) return
     clearCard()
     const a = await call({ type: 'run', root, dir: folder.dir, ...scope })
     if (!a.ok) {

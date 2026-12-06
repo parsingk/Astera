@@ -70,6 +70,11 @@ describe('Playwright Testing’s page', () => {
     expect(read('panel.js')).toMatch(/if \(!runs\.has\(m\.runId\) && folder !== null && folder\.ok\) void reloadRuns\(\)/)
   })
 
+  // The final review: a double click on Run all sent two run messages
+  it('sends one run message for a double click', () => {
+    expect(read('panel.js')).toMatch(/if \(active !== null \|\| runAsked \|\| !folder \|\| !folder\.ok\) return\s*runAsked = true/)
+  })
+
   // The real run: Playwright's counter passes its total while it retries (7 / 6 on screen)
   it('never says more tests are done than there are', () => {
     expect(read('panel.js')).toMatch(/done: Math\.min\(p\.done, p\.total\)/)

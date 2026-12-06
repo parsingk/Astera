@@ -438,6 +438,23 @@ describe('the message server', () => {
     expect(r.node.streams.length).toBe(before)
   })
 
+  // The final review: the busy check came before several awaits, so two run messages at once (a double click, two views)
+  // both started; an install in that moment did too
+  it('starts one run when two run messages arrive together, and no install beside it', async () => {
+    const r = rig()
+    const { root } = project()
+    const answers = await Promise.all([r.ask({ type: 'run', root, dir: '', scope: 'all' }), r.ask({ type: 'run', root, dir: '', scope: 'all' })])
+    expect(answers.filter((a) => a.ok)).toHaveLength(1)
+    expect(answers.filter((a) => a.problem === 'busy')).toHaveLength(1)
+    expect(r.node.streams).toHaveLength(1)
+    const other = project()
+    const plan = await r.ask({ type: 'installPlan', root: other.root, dir: '' })
+    r.node.streams[0].finish({ code: 1 })
+    await r.until(r.ended(answers.find((a) => a.ok)!.runId))
+    const [run, install] = await Promise.all([r.ask({ type: 'run', root, dir: '', scope: 'all' }), r.ask({ type: 'install', planId: plan.planId })])
+    expect([run.ok, install.ok].filter(Boolean)).toHaveLength(1)
+  })
+
   it('runs one test run at a time, while a list may run beside it', async () => {
     const r = rig()
     const { root } = project()

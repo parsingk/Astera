@@ -120,6 +120,17 @@
     return null
   }
 
+  /**
+   * The projects whose base address is outside this computer and its local network that a run reaches: the one project
+   * a test is run in, or every project.
+   * @param {Array<{ name: string, baseURL?: string, local?: boolean }> | null} projects
+   * @param {{ project?: string }} scope
+   */
+  function awayAddresses(projects, scope) {
+    const away = (projects ?? []).filter((p) => typeof p.baseURL === 'string' && p.local === false)
+    return scope && typeof scope.project === 'string' ? away.filter((p) => p.name === scope.project) : away
+  }
+
   /** @param {number} ms */
   function duration(ms) {
     const tenths = Math.round(ms / 100) / 10
@@ -129,5 +140,5 @@
     return `${Math.floor(s / 60)} m ${s % 60} s`
   }
 
-  ;(globalThis.playwrightTesting ??= {}).tree = { worst, build, filter, counts, runTarget, find, duration }
+  ;(globalThis.playwrightTesting ??= {}).tree = { worst, build, filter, counts, runTarget, find, awayAddresses, duration }
 })()

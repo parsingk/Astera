@@ -116,6 +116,21 @@ describe('the test tree', () => {
     expect(tree.find(nodes, 'nope')).toBeNull()
   })
 
+  // The final review: a test of a local project was asked about another project's outside address
+  it('asks about the outside addresses a run reaches: one project’s for a test of it, every project’s otherwise', () => {
+    const projects = [
+      { name: 'local', baseURL: 'http://127.0.0.1:4791', local: true },
+      { name: 'staging', baseURL: 'https://staging.example.invalid', local: false },
+      { name: 'prod', baseURL: 'https://shop.example.invalid', local: false },
+      { name: 'none' }
+    ]
+    expect(tree.awayAddresses(projects, { scope: 'all' }).map((p: any) => p.name)).toEqual(['staging', 'prod'])
+    expect(tree.awayAddresses(projects, { scope: 'target', file: 'a.spec.ts', line: 3, project: 'local' })).toEqual([])
+    expect(tree.awayAddresses(projects, { scope: 'target', file: 'a.spec.ts', line: 3, project: 'prod' }).map((p: any) => p.name)).toEqual(['prod'])
+    expect(tree.awayAddresses(projects, { scope: 'target', file: 'a.spec.ts' }).map((p: any) => p.name)).toEqual(['staging', 'prod'])
+    expect(tree.awayAddresses(null, { scope: 'all' })).toEqual([])
+  })
+
   it('says a duration the way the app does', () => {
     expect(tree.duration(300)).toBe('0.3 s')
     expect(tree.duration(1500)).toBe('1.5 s')

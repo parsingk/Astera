@@ -136,6 +136,10 @@ export function createServer(deps) {
   const writes = new Map()
   /** @type {string | null} node's version, once read */
   let nodeVersion = null
+  /** A test run is between its busy check and its registration. */
+  let starting = false
+  /** A test run or an install runs, or a test run is starting: one at a time, since two would fight over the web server. */
+  const busy = () => starting || runs.active() !== null
 
   const fold = (/** @type {string} */ p) => (deps.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
   /** @param {unknown} a @param {string} b */
@@ -288,6 +292,116 @@ export function createServer(deps) {
     return { ok: /** @type {const} */ (true), a, record: got.record }
   }
 
+  /**
+   * A test run's start after its busy check: the target, the failed tests to rerun, its folder, its record and its
+   * process. Called only while `starting` is held.
+   * @param {Record<string, unknown>} m
+   * @param {'all' | 'failed' | 'target'} scope
+   * @param {{ ok: true, root: string, folder: string, dir: string }} p
+   * @param {{ ok: true, config: string, cli: string }} t
+   */
+  const startTestRun = async (m, scope, p, t) => {
+    /** @type {string[]} */
+    let filter = []
+    /** @type {RunRecord['target']} */
+    let target
+    if (scope === 'target') {
+      const kept = lists.get(p.folder)
+      if (kept === undefined) return refuse('bad-input', 'list the folder’s tests first')
+      const line = m.line === undefined || m.line === null ? undefined : /** @type {number} */ (m.line)
+      // Only a file the list gave, and a line of one of its tests or groups: what Playwright itself listed
+      const listed = kept.list.tests.some((x) => x.file === m.file && (line === undefined || x.line === line || x.groupLines.includes(line)))
+      const f = listed ? targetFilter(kept.list.rootDir, /** @type {string} */ (m.file), line) : null
+      if (f === null) return refuse('bad-input', 'not a test, a group or a file of this folder')
+      const project = m.project === undefined || m.project === null ? undefined : m.project
+      if (project !== undefined && (typeof project !== 'string' || project.includes('*') || !kept.list.projects.some((x) => x.name === project)))
+        return refuse('bad-input', 'not a project of this folder’s config')
+      filter = [f, ...(project !== undefined ? [`--project=${project}`] : [])]
+      target = { file: /** @type {string} */ (m.file), ...(line !== undefined ? { line } : {}), ...(project !== undefined ? { project } : {}) }
+    }
+    /** @type {string | null} */
+    let lastRun = null
+    if (scope === 'failed') {
+      const prev = (await deps.folders.list()).find((r) => r.kind === 'test' && sameRoot(r.root, p.root) && r.dir === p.dir && r.state === 'done')
+      if (prev !== undefined) {
+        try {
+          const text = await fs.readFile(deps.folders.lastRunFile(prev.runId), 'utf8')
+          const j = JSON.parse(text)
+          if (Array.isArray(j?.failedTests) && j.failedTests.length > 0) lastRun = text
+        } catch {
+          // no failures recorded
+        }
+      }
+      if (lastRun === null) return refuse('nothing-failed', 'the folder’s last run failed no test')
+    }
+    const runId = deps.newId()
+    await deps.folders.make(runId)
+    const out = deps.folders.outputDir(runId)
+    // Playwright reads the failed tests from the output folder before it empties it (planning ruling 1)
+    if (lastRun !== null) await fs.writeFile(deps.folders.lastRunFile(runId), lastRun)
+    const args = [t.cli, 'test', '--config', t.config, '--reporter=json,line', '--output', out, ...(scope === 'failed' ? ['--last-failed'] : []), ...filter]
+    /** @type {Record<string, string | undefined>} */
+    const env = {
+      PLAYWRIGHT_JSON_OUTPUT_FILE: deps.folders.reportFile(runId),
+      PLAYWRIGHT_LAST_RUN_OUTPUT_FILE: undefined,
+      PLAYWRIGHT_HTML_OPEN: undefined,
+      PLAYWRIGHT_JSON_OUTPUT_DIR: undefined,
+      PLAYWRIGHT_JSON_OUTPUT_NAME: undefined
+    }
+    const startedAt = deps.now()
+    /** @type {RunRecord} */
+    const record = { runId, kind: 'test', root: p.root, folder: p.folder, dir: p.dir, config: path.basename(t.config), scope, ...(target !== undefined ? { target } : {}), command: args.slice(1).join(' '), startedAt, commit: null, dirty: null, state: 'running' }
+    await save(record)
+    // Read beside the run's start, so a slow git never holds the panel's call
+    const who = identity(deps.git, p.folder).catch(() => ({ commit: null, dirty: null }))
+    void who.then((id) => {
+      if (record.state !== 'running') return
+      record.commit = id.commit
+      record.dirty = id.dirty
+      void save(record)
+    })
+    where.set(runId, { root: p.root, dir: p.dir })
+    runs.start({
+      id: runId,
+      kind: 'test',
+      begin: (onOutput) => deps.node.stream(args, { timeoutMs: RUN_TIMEOUT_MS, cwd: p.folder, env, onOutput: (text) => onOutput(text) }),
+      onEnd: async (r) => {
+        const id = await who
+        record.commit = id.commit
+        record.dirty = id.dirty
+        /** @type {RunRecord['state']} */
+        let state = r.failure === 'cancelled' ? 'cancelled' : r.failure === 'timeout' ? 'timeout' : r.failure !== undefined ? 'failed' : 'done'
+        /** @type {string | undefined} */
+        let problem = state === 'failed' ? r.failure : undefined
+        const report = await readReport(runId, startedAt, p.root)
+        if (report !== null) {
+          record.counts = report.counts
+          if (report.browsersMissing !== null) record.browsersMissing = report.browsersMissing
+        } else if (state === 'done') {
+          state = 'failed'
+          problem = 'no-report'
+        }
+        record.state = state
+        record.endedAt = deps.now()
+        if (problem !== undefined) record.problem = problem
+        if (report === null && state !== 'cancelled') record.detail = detailOf(r.stderr)
+        where.delete(runId)
+        await save(record)
+        writes.delete(runId)
+        await deps.folders.prune(RUNS_KEPT, null)
+        return {
+          ok: state === 'done',
+          state,
+          ...(record.counts !== undefined ? { counts: record.counts } : {}),
+          ...(record.browsersMissing !== undefined ? { browsersMissing: record.browsersMissing } : {}),
+          ...(problem !== undefined ? { problem } : {}),
+          ...(record.detail !== undefined ? { detail: record.detail } : {})
+        }
+      }
+    })
+    return { v: 1, ok: true, runId }
+  }
+
   /** @type {Record<string, (m: Record<string, unknown>) => Promise<object> | object>} */
   const handlers = {
     hello: () => ({ v: 1, ok: true, version: deps.version, hostname: deps.hostname, platform: deps.platform }),
@@ -388,106 +502,15 @@ export function createServer(deps) {
       if (!p.ok) return p
       const t = await toolsOf(p.folder)
       if (!t.ok) return t
-      if (runs.active() !== null) return refuse('busy', 'a test run or an install is running')
-      /** @type {string[]} */
-      let filter = []
-      /** @type {RunRecord['target']} */
-      let target
-      if (scope === 'target') {
-        const kept = lists.get(p.folder)
-        if (kept === undefined) return refuse('bad-input', 'list the folder’s tests first')
-        const line = m.line === undefined || m.line === null ? undefined : /** @type {number} */ (m.line)
-        // Only a file the list gave, and a line of one of its tests or groups: what Playwright itself listed
-        const listed = kept.list.tests.some((x) => x.file === m.file && (line === undefined || x.line === line || x.groupLines.includes(line)))
-        const f = listed ? targetFilter(kept.list.rootDir, /** @type {string} */ (m.file), line) : null
-        if (f === null) return refuse('bad-input', 'not a test, a group or a file of this folder')
-        const project = m.project === undefined || m.project === null ? undefined : m.project
-        if (project !== undefined && (typeof project !== 'string' || project.includes('*') || !kept.list.projects.some((x) => x.name === project)))
-          return refuse('bad-input', 'not a project of this folder’s config')
-        filter = [f, ...(project !== undefined ? [`--project=${project}`] : [])]
-        target = { file: /** @type {string} */ (m.file), ...(line !== undefined ? { line } : {}), ...(project !== undefined ? { project } : {}) }
+      if (busy()) return refuse('busy', 'a test run or an install is running')
+      // Held from here until the run is registered: the steps below wait on files, and a second run message in
+      // that moment would see no active run (the final review: two runs started at once)
+      starting = true
+      try {
+        return await startTestRun(m, scope, p, t)
+      } finally {
+        starting = false
       }
-      /** @type {string | null} */
-      let lastRun = null
-      if (scope === 'failed') {
-        const prev = (await deps.folders.list()).find((r) => r.kind === 'test' && sameRoot(r.root, p.root) && r.dir === p.dir && r.state === 'done')
-        if (prev !== undefined) {
-          try {
-            const text = await fs.readFile(deps.folders.lastRunFile(prev.runId), 'utf8')
-            const j = JSON.parse(text)
-            if (Array.isArray(j?.failedTests) && j.failedTests.length > 0) lastRun = text
-          } catch {
-            // no failures recorded
-          }
-        }
-        if (lastRun === null) return refuse('nothing-failed', 'the folder’s last run failed no test')
-      }
-      const runId = deps.newId()
-      await deps.folders.make(runId)
-      const out = deps.folders.outputDir(runId)
-      // Playwright reads the failed tests from the output folder before it empties it (planning ruling 1)
-      if (lastRun !== null) await fs.writeFile(deps.folders.lastRunFile(runId), lastRun)
-      const args = [t.cli, 'test', '--config', t.config, '--reporter=json,line', '--output', out, ...(scope === 'failed' ? ['--last-failed'] : []), ...filter]
-      /** @type {Record<string, string | undefined>} */
-      const env = {
-        PLAYWRIGHT_JSON_OUTPUT_FILE: deps.folders.reportFile(runId),
-        PLAYWRIGHT_LAST_RUN_OUTPUT_FILE: undefined,
-        PLAYWRIGHT_HTML_OPEN: undefined,
-        PLAYWRIGHT_JSON_OUTPUT_DIR: undefined,
-        PLAYWRIGHT_JSON_OUTPUT_NAME: undefined
-      }
-      const startedAt = deps.now()
-      /** @type {RunRecord} */
-      const record = { runId, kind: 'test', root: p.root, folder: p.folder, dir: p.dir, config: path.basename(t.config), scope, ...(target !== undefined ? { target } : {}), command: args.slice(1).join(' '), startedAt, commit: null, dirty: null, state: 'running' }
-      await save(record)
-      // Read beside the run's start, so a slow git never holds the panel's call
-      const who = identity(deps.git, p.folder).catch(() => ({ commit: null, dirty: null }))
-      void who.then((id) => {
-        if (record.state !== 'running') return
-        record.commit = id.commit
-        record.dirty = id.dirty
-        void save(record)
-      })
-      where.set(runId, { root: p.root, dir: p.dir })
-      runs.start({
-        id: runId,
-        kind: 'test',
-        begin: (onOutput) => deps.node.stream(args, { timeoutMs: RUN_TIMEOUT_MS, cwd: p.folder, env, onOutput: (text) => onOutput(text) }),
-        onEnd: async (r) => {
-          const id = await who
-          record.commit = id.commit
-          record.dirty = id.dirty
-          /** @type {RunRecord['state']} */
-          let state = r.failure === 'cancelled' ? 'cancelled' : r.failure === 'timeout' ? 'timeout' : r.failure !== undefined ? 'failed' : 'done'
-          /** @type {string | undefined} */
-          let problem = state === 'failed' ? r.failure : undefined
-          const report = await readReport(runId, startedAt, p.root)
-          if (report !== null) {
-            record.counts = report.counts
-            if (report.browsersMissing !== null) record.browsersMissing = report.browsersMissing
-          } else if (state === 'done') {
-            state = 'failed'
-            problem = 'no-report'
-          }
-          record.state = state
-          record.endedAt = deps.now()
-          if (problem !== undefined) record.problem = problem
-          if (report === null && state !== 'cancelled') record.detail = detailOf(r.stderr)
-          where.delete(runId)
-          await save(record)
-          writes.delete(runId)
-          await deps.folders.prune(RUNS_KEPT, null)
-          return {
-            ok: state === 'done',
-            state,
-            ...(record.counts !== undefined ? { counts: record.counts } : {}),
-            ...(record.browsersMissing !== undefined ? { browsersMissing: record.browsersMissing } : {}),
-            ...(problem !== undefined ? { problem } : {}),
-            ...(record.detail !== undefined ? { detail: record.detail } : {})
-          }
-        }
-      })
-      return { v: 1, ok: true, runId }
     },
 
     async results(m) {
@@ -564,7 +587,7 @@ export function createServer(deps) {
         if (typeof m.planId === 'string') plans.delete(m.planId)
         return refuse('no-plan', 'that install was not planned, or was planned more than 5 minutes ago or already used')
       }
-      if (runs.active() !== null) return refuse('busy', 'a test run or an install is running')
+      if (busy()) return refuse('busy', 'a test run or an install is running')
       plans.delete(/** @type {string} */ (m.planId))
       const runId = deps.newId()
       where.set(runId, { root: plan.root, dir: plan.dir })
