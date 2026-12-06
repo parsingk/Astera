@@ -9,7 +9,9 @@
 // the plugin SDK's, for your editor and tsc only: Astera never loads @astera-app/plugin-sdk.
 
 import { randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import * as mysql from './lib/drivers/mysql.mjs'
 import * as postgres from './lib/drivers/postgres.mjs'
 import * as redis from './lib/drivers/redis.mjs'
@@ -36,7 +38,11 @@ export default {
       setInterval,
       clearInterval,
       setTimeout,
-      clearTimeout
+      clearTimeout,
+      // Astera gives a plugin no data folder: an import's record goes under the OS temp folder, as Docker Explorer's
+      // and Playwright Testing's files do
+      importsDir: path.join(os.tmpdir(), 'astera-database-explorer', 'imports'),
+      fs
     })
     server = s
     ctx.signal.addEventListener('abort', () => s.stop(), { once: true })

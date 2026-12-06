@@ -36,6 +36,17 @@ function fitPiece(text) {
   }
 }
 
+/**
+ * A piece of a whole text from `offset` (at most PIECE characters, cut to fit one answer) and the text's length: a
+ * cell's value, an exported file, an import's statements.
+ * @param {string} whole
+ * @param {unknown} offset
+ */
+export function textPiece(whole, offset) {
+  const at = typeof offset === 'number' && Number.isInteger(offset) && offset >= 0 ? offset : 0
+  return { text: fitPiece(sliceText(whole.slice(at), PIECE)), total: whole.length }
+}
+
 /** A value: its text, or for bytes their size and their hex (at most CELL_MAX characters of it); `clipped` when the
  *  value was longer than what is kept (plugin panel theme design: a copy then refuses rather than copy part of it).
  *  @typedef {{ text: string | null, binary?: number, hex?: string, clipped?: true }} Cell */
@@ -167,10 +178,8 @@ export function createResults(deps) {
       const c = kept.get(id)?.rows[row]?.[col]
       const whole = c === undefined ? null : c.text ?? c.hex ?? null
       if (c === undefined || whole === null) return null
-      const at = Number.isInteger(offset) && offset >= 0 ? offset : 0
       return {
-        text: fitPiece(sliceText(whole.slice(at), PIECE)),
-        total: whole.length,
+        ...textPiece(whole, offset),
         ...(c.text === null ? { hex: /** @type {const} */ (true) } : {}),
         ...(c.clipped ? { clipped: /** @type {const} */ (true) } : {})
       }

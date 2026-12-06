@@ -63,6 +63,19 @@ describe('jobs', () => {
     expect(kept.stopped).toBe(0)
   })
 
+  // Schema export and import design: an approved import is not stopped when its view goes away
+  it('never stops an import by its lease, and still posts its end once', async () => {
+    const { jobs, posted, advance, stopper } = rig()
+    const s = stopper()
+    const id = jobs.start({ view: 'viewAAAA1', kind: 'import', stop: s.stop })
+    await advance(LEASE_HIDDEN_MS * 3)
+    expect(s.stopped).toBe(0)
+    expect(posted).toEqual([])
+    jobs.finish(id, { state: 'done', total: 1, done: 1 })
+    await advance(SWEEP_MS)
+    expect(posted).toEqual([{ v: 1, type: 'job.end', jobId: id, state: 'done', total: 1, done: 1 }])
+  })
+
   it('keeps a hidden view’s jobs with renewals a minute apart', async () => {
     const { jobs, advance, stopper } = rig()
     const s = stopper()

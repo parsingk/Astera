@@ -4,8 +4,13 @@
 // 64 KiB of JSON. Every answer is `{ v: 1, ok: true, ... }` or `{ v: 1, ok: false, problem, detail }`: a message this
 // server cannot read is an answer saying so, never a throw. A statement runs as a job (jobs.mjs): the answer names it,
 // and its end is posted with the id of its result (results.mjs), which the panel pages through.
+import { promises as fsPromises } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { createConnections } from './connections.mjs'
 import { MYSQL_READS, firstWord, isTimeout } from './drivers/common.mjs'
+import { createImports } from './imports.mjs'
+import { createImportStore } from './importStore.mjs'
 import { createJobs } from './jobs.mjs'
 import { checkProfile, isProfileId, secretName } from './profile.mjs'
 import { cellOf, createResults, PAGE_BYTES } from './results.mjs'
@@ -28,6 +33,9 @@ import { createWrites } from './write.mjs'
  * @property {typeof clearInterval} [clearInterval]
  * @property {typeof setTimeout} [setTimeout]
  * @property {typeof clearTimeout} [clearTimeout]
+ * @property {string} [importsDir] where imports keep their records (schema export and import design, call 4): the OS
+ *   temp folder's `astera-database-explorer/imports` unless given
+ * @property {typeof import('node:fs').promises} [fs]
  */
 
 /** The longest password kept. */
@@ -111,6 +119,21 @@ export function createServer(deps) {
 
   /** @param {unknown} e */
   const failed = (e) => refuse(/** @type {any} */ (e)?.timeout === true ? 'timeout' : 'failed', e instanceof Error ? e.message : String(e))
+
+  const imports = createImports({
+    connections,
+    jobs,
+    store: createImportStore({ base: deps.importsDir ?? path.join(os.tmpdir(), 'astera-database-explorer', 'imports'), fs: deps.fs ?? fsPromises, now: deps.now }),
+    post: deps.post,
+    now: deps.now,
+    newId,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    withinCall,
+    ...(deps.log !== undefined ? { log: deps.log } : {})
+  })
+  /** @param {{ ok: true } | { ok: false, problem: string, detail: string }} r */
+  const answer = (r) => (r.ok ? { v: 1, ...r } : refuse(r.problem, r.detail))
 
   /** @type {Record<string, (m: Record<string, unknown>, from: { panel: string }) => Promise<object> | object>} */
   const handlers = {
@@ -359,6 +382,39 @@ export function createServer(deps) {
       return r.ok ? { v: 1, ok: true, ...(r.partial ? { partial: true } : {}) } : refuse(r.problem, r.detail)
     },
 
+    // Importing a .sql file (schema export and import design): its pieces, a plan approved once, the job, its result
+    'import.upload'(m) {
+      return answer(imports.upload(m))
+    },
+    async 'import.plan'(m) {
+      const p = profileOf(m.profile, true)
+      if (!p.ok) return p.answer
+      return answer(await imports.plan({ profile: p.profile, uploadId: m.uploadId, fileName: m.fileName, target: m.target }))
+    },
+    'import.statements'(m) {
+      return answer(imports.statements(m.planId, m.offset))
+    },
+    'import.act'(m) {
+      const bv = badView(m.view)
+      if (bv) return bv
+      return answer(imports.act(/** @type {string} */ (m.view), m.planId))
+    },
+    async 'import.status'(m) {
+      const bad = badId(m.profileId)
+      if (bad) return bad
+      return answer(await imports.status(/** @type {string} */ (m.profileId)))
+    },
+    async 'import.rest'(m) {
+      const bad = badId(m.profileId)
+      if (bad) return bad
+      return answer(await imports.rest(/** @type {string} */ (m.profileId), m.offset))
+    },
+    async 'import.dismiss'(m) {
+      const bad = badId(m.profileId)
+      if (bad) return bad
+      return answer(await imports.dismiss(/** @type {string} */ (m.profileId)))
+    },
+
     rows(m) {
       const page = typeof m.resultId === 'string' ? results.page(m.resultId, /** @type {number} */ (m.offset)) : null
       return page === null ? refuse('no-result', 'that result is no longer kept: run the statement again') : { v: 1, ok: true, ...page }
@@ -371,7 +427,8 @@ export function createServer(deps) {
     },
 
     cancel(m) {
-      return { v: 1, ok: true, cancelled: typeof m.jobId === 'string' && jobs.cancel(m.jobId) }
+      // An import ends by its own run, which says how far it got; any other job by the jobs' cancel
+      return { v: 1, ok: true, cancelled: typeof m.jobId === 'string' && (imports.cancel(m.jobId) || jobs.cancel(m.jobId)) }
     },
 
     renew(m) {
@@ -401,8 +458,10 @@ export function createServer(deps) {
         return refuse('failed', e instanceof Error ? e.message : String(e))
       }
     },
-    /** Every job stopped (a statement cancelled, a transaction rolled back) and every connection closed. */
+    /** Every job stopped (a statement cancelled, a transaction rolled back, an import left to read as stopped) and every
+     *  connection closed. */
     stop() {
+      imports.stopAll()
       jobs.stopAll()
       void connections.dropAll()
     }
