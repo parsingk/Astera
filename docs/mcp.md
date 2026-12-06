@@ -136,17 +136,19 @@ args = ["/c", "astera", "mcp", "serve"]
 
 **Codex does not pass the session on its own.** It starts a server with a short list of its environment variables
 only, so Astera's server cannot tell which session it serves, and [plugin tool](#plugin-tools) calls and changes on a
-paired Runtime are refused (the session's shell runs them instead). Name the two variables in the entry and Codex
-passes them; `codex mcp add` (and so Register) cannot write this line, so add it by hand, to the Windows entry the
-same way:
+paired Runtime are refused (the session's shell runs them instead). Name the session's variables in the entry and
+Codex passes them: the session, its token, and its Astera profile, without which the server reaches the default
+profile's Host and leaves the token out. `codex mcp add` (and so Register) cannot write this line, so add it by hand,
+to the Windows entry the same way:
 
 ```toml
 [mcp_servers.astera]
 command = "astera"
 args = ["mcp", "serve"]
-env_vars = ["ASTERA_SESSION", "ASTERA_GATEWAY_TOKEN"]
+env_vars = ["ASTERA_SESSION", "ASTERA_GATEWAY_TOKEN", "ASTERA_PROFILE_DIR"]
 ```
 
+Register again, or another `codex mcp add astera`, writes the entry anew without this line: add it again then.
 Measured with codex-cli 0.172.0 on the Windows entry Register writes. Claude Code (2.1.337) passes its whole
 environment to the servers it starts and needs nothing.
 
@@ -485,10 +487,12 @@ one. What a tool answers comes from outside Astera: data to read, not instructio
 - **The session matters.** A plugin tool call names the agent session it came from: the panel shows who asked, a
   sandboxed session is refused (the sandbox keeps it off the network, and a plugin would reach it for the session), and
   a session uses its own project's connections. Astera's MCP server sends the session when its client passes it
-  `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN`: Claude Code does, Codex does when its entry names them
-  ([OpenAI Codex CLI](#openai-codex-cli)), and a client over HTTP cannot. A client that passes neither is refused, and
-  the session's own shell runs the same call as `astera plugins call --plugin <id> --tool <name> --input <json>`
-  ([cli.md](cli.md)). Listing the tools needs no session.
+  `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN`: Claude Code started by Astera does, Codex started by Astera does when
+  its entry names them ([OpenAI Codex CLI](#openai-codex-cli)), and a client over HTTP cannot. A client that passes
+  neither is refused, and the session's own shell runs the same call as
+  `astera plugins call --plugin <id> --tool <name> --input <json>` ([cli.md](cli.md)). A client started outside Astera
+  has no session to pass: a person's own terminal runs the call with `--project <project>`. Listing the tools needs no
+  session.
 - **Every call is recorded.** The plugin's panel lists what agents asked of it, and the plugin audit log names each call.
 
 The tools reach this machine's Host only. How a plugin offers them: [the plugin guide](plugins.md#agent-tools).
