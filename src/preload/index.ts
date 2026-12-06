@@ -44,6 +44,7 @@ const EVENT_CHANNELS = [
   'files:changedBatch',
   'problems:changed',
   'plugins:changed',
+  'plugins:attention',
   'plugins:ask',
   'plugins:askGone',
   'keys:fromPage',

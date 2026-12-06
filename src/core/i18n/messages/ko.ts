@@ -1775,6 +1775,8 @@ export const ko = {
   'layout.held.load': '불러오기',
   'plugin.panel.preparing': '패널을 여는 중입니다…',
   'plugin.sidebar.rail': '{title} ({plugin} 플러그인)',
+  'plugins.attention.waiting': '{plugin}: 에이전트가 승인을 기다립니다',
+  'plugins.attention.open': '열기',
   'plugin.status.title': '{command} ({plugin} 플러그인)',
   'plugin.panel.gone': '패널 페이지가 멈췄습니다. 플러그인이 꺼졌거나, 지워졌거나, 새 버전으로 바뀌었을 수 있습니다.',
   'plugin.panel.reopen': '다시 열기',

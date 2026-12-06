@@ -138,6 +138,7 @@ import * as sessionBus from './lib/sessionBus'
 import * as sticky from './lib/stickyProject'
 import { useDialogFocus } from './lib/dialogFocus'
 import { dismiss, toast } from './lib/toast'
+import { contributionKey } from '../../core/plugins/manifest'
 import { spawnNotice } from './lib/spawnNotice'
 import { announceSettingsRecovery } from './lib/settingsRecoveryNotice'
 import { confirmModal, confirmModalWithChoices, confirmModalWithInput, isConfirmOpen } from './lib/confirm'
@@ -1781,6 +1782,45 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     setPluginThemes(pluginRows === null ? null : pluginThemesOf(pluginRows))
   }, [pluginRows, setPluginThemes])
+
+  // Plugin agent tools design §3: an agent's change waiting for the person in a plugin's panel. One action toast a call
+  // (Open shows the plugin's panel) and a dot on the plugin's sidebar entry, both until the call ends.
+  const [waitingCalls, setWaitingCalls] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const waitingPlugins = useMemo(() => new Set(waitingCalls.values()), [waitingCalls])
+  const pluginRowsRef = useRef(pluginRows)
+  pluginRowsRef.current = pluginRows
+  /** Opens the panel a waiting call names (the plugin's first when it names none, or one no longer offered). */
+  const openAttention = (m: { plugin: string; displayName: string; panel: string | null }): void => {
+    const panels = (pluginRowsRef.current ?? []).find((p) => p.id === m.plugin)?.contributes?.panels ?? []
+    const panel = panels.find((x) => x.id === m.panel) ?? panels[0]
+    if (panel === undefined) return
+    openPluginPanelRef.current({ key: contributionKey(m.plugin, panel.id), pluginId: m.plugin, panelId: panel.id, title: panel.title, panelTitle: panel.title, pluginName: m.displayName })
+  }
+  useEffect(() => {
+    const toasts = new Map<string, number>()
+    const off = window.api.on('plugins:attention', (m) => {
+      if (m.t === 'plugin-attention') {
+        if (toasts.has(m.callId)) return
+        const id = toast.info(tRef.current('plugins.attention.waiting', { plugin: m.displayName }), {
+          action: { label: tRef.current('plugins.attention.open'), onClick: () => openAttention(m) }
+        })
+        toasts.set(m.callId, id)
+        setWaitingCalls((w) => new Map(w).set(m.callId, m.plugin))
+        return
+      }
+      const id = toasts.get(m.callId)
+      if (id !== undefined) dismiss(id)
+      toasts.delete(m.callId)
+      setWaitingCalls((w) => {
+        const next = new Map(w)
+        next.delete(m.callId)
+        return next
+      })
+    })
+    return off
+    // openAttention reads its rows and the panel opener through refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   /** Puts the plugin commands the Host listed in the registry, under their plugin as owner and their contribution key as
    *  id (ADR-007, ADR-008), in place of the last list's: a plugin turned off or removed loses its commands. Registered
@@ -5811,6 +5851,7 @@ export default function App(): React.JSX.Element {
               onClick={() => toggleSidebar(pluginSidebarView(v.key))}
             >
               <Puzzle size={16} />
+              {waitingPlugins.has(v.pluginId) && <span className="rail-dot" aria-hidden="true" />}
             </button>
           ))}
           {/* 아래쪽 패널을 여는 입구. 페인을 가리지 않는다 — 프로젝트가 없으면 홈에서 열리므로 어느

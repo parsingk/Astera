@@ -76,6 +76,8 @@ describe('plugin panel guests wiring', () => {
     expect(ipc).toContain("send('plugins:ask', { id, ask })")
     expect(ipc).toContain('panelGuests.brokerFrom({')
     expect(ipc).toMatch(/if \(m\.t === 'plugin-panel-post'\) \{\s*panelGuests\.deliverHostMessage\(m\.plugin, m\.panel, m\.message\)/)
+    // Plugin agent tools design §3: a change waiting for the person reaches the window
+    expect(ipc).toMatch(/if \(m\.t === 'plugin-attention' \|\| m\.t === 'plugin-attention-end'\) \{\s*send\('plugins:attention', m\)/)
   })
 })
 

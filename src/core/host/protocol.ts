@@ -457,6 +457,10 @@ export type HostMessage =
   /** A plugin's Host code posting to its panels (`ctx.panels.post`, PE-B part 1): the app hands `message` to that
    *  plugin's open panels, or to the one named. An older app ignores it. */
   | { t: 'plugin-panel-post'; plugin: string; panel?: string; message: unknown }
+  /** An agent's call of a plugin's change tool waits for the person (plugin agent tools design §3): the app says so and
+   *  marks the plugin until the matching `plugin-attention-end`. An older app ignores both. */
+  | { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string }
+  | { t: 'plugin-attention-end'; plugin: string; callId: string }
   /** The whole orchestration state, pushed after every commit so the app can swap its mirror and
    *  derive its snapshot the way it does today (design §5). The whole state and not a patch because
    *  deriving a snapshot needs all of it anyway. To a client that reads the latest

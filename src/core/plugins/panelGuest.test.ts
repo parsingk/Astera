@@ -142,7 +142,8 @@ describe('the broker methods', () => {
   it('lists every broker method', () => {
     expect(BRIDGE_METHODS).toEqual([
       'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
-      'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText'
+      'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText',
+      'agentCalls'
     ])
     for (const m of BRIDGE_METHODS) expect(BRIDGE_RULES[m], m).toBeDefined()
   })

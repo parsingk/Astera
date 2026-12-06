@@ -467,6 +467,9 @@ export function createPanelGuests(d: {
     const plugin = s.pluginId
     const p = isObject(payload) ? payload : {}
     switch (method) {
+      // What agents asked of this plugin, in the project this tab was prepared in, never one the payload names
+      case 'agentCalls':
+        return { calls: (await hostCall('agent-calls', { plugin, ...(s.projectRoot !== undefined ? { project: s.projectRoot } : {}) })).calls }
       case 'net.request':
         return netRequest(guestId, g, p)
       case 'net.cancel':

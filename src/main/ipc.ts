@@ -7317,6 +7317,11 @@ export function registerIpc(
         panelGuests.deliverHostMessage(m.plugin, m.panel, m.message)
         return
       }
+      // An agent's change waiting for the person in a plugin's panel, and its end (plugin agent tools design §3)
+      if (m.t === 'plugin-attention' || m.t === 'plugin-attention-end') {
+        send('plugins:attention', m)
+        return
+      }
       if (m.t !== 'orch-act') return
       // Asked before the Host removes a worktree folder (host S3, the ruling on plan risk 3):
       // whatever this app runs itself, not through the Host, in or below the path — a local fallback

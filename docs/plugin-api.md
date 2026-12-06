@@ -430,6 +430,7 @@ in the panel within the last 5 seconds.
 | `window.astera.host.send(message)` | Host code | no | the plugin's `onPanelMessage` answer; JSON, at most 64 KiB |
 | `window.astera.host.onMessage(listener)` | Host code | no | a function that stops listening; the listener gets each `ctx.panels.post` message |
 | `window.astera.clipboard.writeText(text)` | nothing | yes | `null`; the text is on the clipboard. Nothing reads the clipboard |
+| `window.astera.agentCalls()` | nothing | no | `{ calls }`: what agents asked of this plugin's tools in the panel's project, newest first ([`PanelAgentCall`](#panelagentcall)) |
 
 A call's arguments travel as JSON, at most 64 KiB, or 10 MiB for `window.astera.net.request`,
 `window.astera.files.save` and `window.astera.clipboard.writeText`; a larger call is refused with `PAYLOAD_TOO_LARGE`
@@ -453,7 +454,7 @@ button.addEventListener('click', async () => {
 ### `PANEL_METHODS`
 
 ```typescript
-const PANEL_METHODS = ['context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create', 'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText'] as const
+const PANEL_METHODS = ['context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create', 'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText', 'agentCalls'] as const
 ```
 
 The methods of `window.astera`, as Astera's bridge names them.
@@ -580,6 +581,13 @@ A file the person picked, named or opened in the panel: `handle` (never a path) 
 ### `PanelFileText`
 
 A file's UTF-8 text (`text`, at most 5 MiB) and the `revision` `files.save` must be given next.
+
+### `PanelAgentCall`
+
+One call of the plugin's agent tools in the panel's project, as `agentCalls` gives it: `at` (milliseconds), `session`,
+`agent` (the session's name) and `vendor` (`claude` or `codex`), both null for the person's own terminal, `tool`, `effect`
+(`read` or `change`), `summary` (the tool's own line) and `outcome` (`done`, `refused`, `failed` or `not-approved`).
+Astera keeps the last 200 calls of the last 7 days.
 
 ## Not in the SDK
 

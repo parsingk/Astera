@@ -975,7 +975,7 @@ async function main(): Promise<void> {
   })
   // A plugin panel's network requests, panel secrets, lasting state and messages to its Host code, asked by the app once
   // main has decided which plugin the panel is and that the person just acted (PE-B part 1)
-  const panelBroker = createPanelBroker({ profileDir, records: () => plugins.records(), net: createPanelNet(), runtime: pluginRuntime, audit: pluginAudit, calls: pluginCalls })
+  const panelBroker = createPanelBroker({ profileDir, records: () => plugins.records(), net: createPanelNet(), runtime: pluginRuntime, audit: pluginAudit, calls: pluginCalls, agentCalls: agentCallLog })
   // The shared extensions (Agent Control Plane release 1 design §4.3, §4.6): the registry this Host owns
   const extensions = createHostExtensions({
     profileDir,
@@ -1165,13 +1165,14 @@ async function main(): Promise<void> {
     // The job-source plugins a person makes Jobs from (plugin Phase 4 J10), asked through the runtime
     jobSources: hostJobSources({ manager: plugins, runtime: pluginRuntime }),
     // The plugins that offer agent tools (plugin agent tools design §2), through the same runtime; the app is told while
-    // a change waits for the person (Task 6 adds the message)
+    // a change waits for the person
     pluginTools: hostPluginTools({
       manager: plugins,
       runtime: pluginRuntime,
       appConnected: () => server.hasApp(),
       mcpAccess: () => readMcpAccess(path.join(profileDir, 'app-settings.json')),
-      attention: () => {},
+      attention: (on, m) =>
+        server.broadcast(on ? { t: 'plugin-attention', plugin: m.plugin, displayName: m.displayName, panel: m.panel, callId: m.callId } : { t: 'plugin-attention-end', plugin: m.plugin, callId: m.callId }),
       log: agentCallLog,
       audit: pluginAudit,
       pending: createPendingCalls()

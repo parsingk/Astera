@@ -191,6 +191,29 @@ describe('the Host answering a panel', () => {
     expect(net.cancelled).toEqual(['http-client', 'http-client', undefined])
   })
 
+  // Plugin agent tools design §5: a panel reads what agents asked of its own plugin, in its project
+  it('answers a panel its own plugin’s agent calls for its project', async () => {
+    const reads: Array<[string, string | null]> = []
+    await writeRegistry(pluginsRoot(profile), [record()])
+    const broker = createPanelBroker({
+      profileDir: profile,
+      records: async () => [record()],
+      net: fakeNet(),
+      agentCalls: {
+        append: async () => {},
+        read: async (folder, project) => {
+          reads.push([folder, project])
+          return [{ at: 1, project, session: 's', agent: 'fix', vendor: 'claude', tool: 'query', effect: 'read', summary: 'one', outcome: 'done' }]
+        }
+      }
+    })
+    const r = await broker.command({ op: 'agent-calls', plugin: 'http-client', project: '/work/proj' })
+    expect(r.status).toBe(200)
+    expect(body(r)).toEqual({ calls: [{ at: 1, session: 's', agent: 'fix', vendor: 'claude', tool: 'query', effect: 'read', summary: 'one', outcome: 'done' }] })
+    expect(reads).toEqual([[record().folder, '/work/proj']])
+    expect(body(await broker.command({ op: 'agent-calls', plugin: 'http-client' }))).toMatchObject({ calls: [] })
+  })
+
   it('storage keeps a value and lists keys', async () => {
     const { broker } = await setUp()
     expect((await broker.command({ op: 'storage', plugin: 'http-client', action: 'set', key: 'env', value: { base: 'x' } })).status).toBe(200)

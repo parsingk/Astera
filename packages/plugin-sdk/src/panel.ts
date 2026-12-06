@@ -28,7 +28,8 @@ export const PANEL_METHODS = [
   'storage.keys',
   'host.send',
   'host.onMessage',
-  'clipboard.writeText'
+  'clipboard.writeText',
+  'agentCalls'
 ] as const
 export type PanelMethod = (typeof PANEL_METHODS)[number]
 
@@ -241,6 +242,22 @@ export interface AsteraPanelBridge {
      *  Nothing reads the clipboard. */
     writeText(text: string): Promise<null>
   }
+  /** What agents asked of this plugin's tools in the panel's project, newest first, kept by Astera: the last 200 calls of
+   *  the last 7 days (plugin agent tools design §5). No permission. */
+  agentCalls(): Promise<{ calls: PanelAgentCall[] }>
+}
+
+/** One agent call of a plugin tool, as `agentCalls` gives it. `agent` is the session's name, `vendor` its agent
+ *  (`claude`, `codex`); both are null for a call from the person's own terminal. */
+export interface PanelAgentCall {
+  at: number
+  session: string | null
+  agent: string | null
+  vendor: string | null
+  tool: string
+  effect: 'read' | 'change'
+  summary: string
+  outcome: 'done' | 'refused' | 'failed' | 'not-approved'
 }
 
 declare global {

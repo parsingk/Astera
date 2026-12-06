@@ -872,6 +872,14 @@ describe('the panel broker in main', () => {
     expect(host.calls).toEqual([{ op: 'storage', args: { plugin: 'hello-panel', action: 'get', key: 'a' } }])
   })
 
+  // Plugin agent tools design §5
+  it('passes the tab’s project to agent-calls and never the payload’s', async () => {
+    const host = hostOf({ 'agent-calls': () => okBody({ calls: [] }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'agentCalls', { project: '/etc', plugin: 'other' })).toEqual({ calls: [] })
+    expect(host.calls).toEqual([{ op: 'agent-calls', args: { plugin: 'hello-panel', project: path.resolve('/work/proj') } }])
+  })
+
   it('refuses net.request, files.save, files.pick and secrets.request without input in the last 5 s', async () => {
     const { m, host } = await open({})
     for (const method of ['net.request', 'files.save', 'files.pick', 'secrets.request'])

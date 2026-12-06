@@ -65,6 +65,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 contextBridge.exposeInMainWorld('astera', {
   context: () => call('context'),
+  // Plugin agent tools design §5
+  agentCalls: () => call('agentCalls'),
   net: {
     /** `{ method, url, headers?, body?, timeoutMs?, id? }`: answers the response. `id` (made here when absent) is what
      *  `cancel` takes. */

@@ -4,6 +4,7 @@
 // the secret values, the fetch, the lasting store, and the plugin's process. Every op counts as `panel:<op>` in the
 // Plugin Inspector's calls; a request is audited by its method and origin, never its path, query or body.
 import type { PluginsAnswer } from './manager'
+import type { AgentCallLog } from '../../core/plugins/agentCallEntry'
 import type { PluginRecord } from './registry'
 import { PluginSecretRefused, PluginStorageRefused, pluginSecrets, pluginStorage, readPanelBindings, updatePanelBindings } from './pluginData'
 import { PanelNetRefused, type createPanelNet } from './panelNet'
@@ -67,6 +68,8 @@ export function createPanelBroker(d: {
   calls?: Pick<PluginCalls, 'count'>
   /** Whether the record's installed copy has Host code; by default read from its package.json. */
   hostCode?: (r: PluginRecord) => Promise<boolean>
+  /** What agents asked of each plugin (plugin agent tools design §5). Absent: a panel reads none. */
+  agentCalls?: AgentCallLog
 }): { command(args: Record<string, unknown>): Promise<PluginsAnswer>; cancelAll(plugin?: string): void } {
   /** The plugin's panel secrets with their origins, and every secret value it has (to take out of a response). */
   async function secretsOf(r: PluginRecord): Promise<{ secrets: { name: string; value: string; origins: string[] }[]; redact: string[] }> {
@@ -186,6 +189,13 @@ export function createPanelBroker(d: {
           d.audit?.record({ plugin: r.id, event: 'access-removed', by: 'app', detail: `secret ${name}` })
         }
         return { status: 200, body: { secrets: await listed(r) } }
+      }
+      // Plugin agent tools design §5: the panel's project only, as main names it
+      case 'agent-calls': {
+        const project = typeof args.project === 'string' && args.project !== '' ? args.project : null
+        // Without the folder: the calls are this project's, and a panel without workspace.read is not told its path
+        const calls = project === null || !d.agentCalls ? [] : (await d.agentCalls.read(r.folder, project)).map(({ project: _, ...e }) => e)
+        return { status: 200, body: { calls } }
       }
       case 'storage': {
         const st = pluginStorage(d.profileDir, r.folder)
