@@ -228,6 +228,9 @@ describe('Docker Explorer’s page for agents', () => {
     expect(js).toMatch(/m\.type === 'agent\.request' \|\| m\.type === 'agent\.request-end'/)
     // Another computer asks twice, as the panel's own approval does
     expect(js).toMatch(/if \(r\.remote && stage === 1\)/)
+    // Screen check: the Context row read "Context Context desktop-linux (…)": its value is the name and endpoint alone
+    expect(js).toContain("el('dd', { text: `${r.context} (${r.endpoint})` })")
+    expect(js).not.toContain("t('approveContext', { name: r.context")
   })
 
   it('lists what agents asked in this project from window.astera.agentCalls()', () => {

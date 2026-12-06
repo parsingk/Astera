@@ -648,7 +648,7 @@
         el('dt', { text: t('agentTarget') }),
         el('dd', { text: r.target }),
         el('dt', { text: t('agentContext') }),
-        el('dd', { text: t('approveContext', { name: r.context, endpoint: r.endpoint }) })
+        el('dd', { text: `${r.context} (${r.endpoint})` })
       ]),
       el('pre', { text: r.command }),
       el('p', { className: 'small', text: view.effectSentence(t, r.action, r.target) }),
