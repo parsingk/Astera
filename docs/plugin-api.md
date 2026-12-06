@@ -88,6 +88,7 @@ What `activate` and every handler are given.
 | `ctx.settings` | The settings a person set (`astera plugins configure`), with the manifest's defaults, secret ones included. Read when the plugin starts; a change restarts it. |
 | `ctx.secrets` | The plugin's own secret store: [`PluginSecrets`](#pluginsecrets). |
 | `ctx.storage` | The plugin's own store, the one its panels reach with `window.astera.storage`: [`PluginStorage`](#pluginstorage). |
+| `ctx.net` | The network through Astera's broker, as the plugin's panels reach it, present when the person granted `network.request`: [`PluginNet`](#pluginnet). |
 | `ctx.plugin` | This plugin as installed: `ctx.plugin.id` (the package name), `ctx.plugin.version` and `ctx.plugin.dir`, the folder it runs from. |
 | `ctx.permissions` | The permissions the person granted, a subset of those the manifest asks for. |
 | `ctx.log` | Lines to the plugin's log: [`PluginLog`](#pluginlog). |
@@ -160,6 +161,33 @@ A name is letters, digits, `_`, `-` and `.`, at most 73, not starting or ending 
 The same store a panel reaches with `window.astera.storage`, kept by Astera for this plugin alone: Host code reads what
 its panels saved (Database Explorer reads the connections its panel keeps). A key is text of 1 to 128 characters; the
 whole store is at most 5 MiB. A refusal rejects with Astera's words.
+
+### `PluginNet`
+
+| Member | What it does |
+|---|---|
+| `ctx.net.request(req, options?)` | Sends a [`PanelNetRequest`](#panelnetrequest) through Astera's broker and answers its [`PanelNetResponse`](#panelnetresponse). `options.origins` is the only origins the request may reach, its own and every redirect hop: its own origin outside them is refused `ORIGIN_NOT_LISTED`, and a redirect outside them stops the request with `redirectedTo`. `options.signal`, or the handler's `ctx.signal`, cancels it. |
+| `ctx.net.origins()` | The origins the plugin holds: [`PluginNetOrigin`](#pluginnetorigin) each. |
+| `ctx.net.secrets()` | The panel secrets by name with the origins each may be sent to ([`PanelSecretInfo`](#panelsecretinfo)), never a value. |
+
+Present only when the person granted `network.request`. Everything a panel's `net.request` is held to holds here: only
+origins the plugin holds, with the access the method needs (`read` for GET and HEAD, `send` for the rest); each address
+checked and connected to as checked; at most 5 redirects; TLS always verified; a body up to 10 MiB, an answer up to
+20 MiB, a wait up to 120 seconds; at most 6 requests at once for the plugin, its panels' included. A panel secret named
+`{{secret:<name>}}` in a header value, a query value or the body is filled in by Astera, for the origins it is bound to,
+and taken out of what comes back: the plugin never gets its value. Nothing asks the person, and no key press is needed:
+an origin, or sending to it, is granted from one of the plugin's panels first. A refusal rejects with an `Error` whose
+message is `CODE: sentence`, the codes a panel gets ([`PANEL_ERROR_CODES`](#panel_error_codes)) and `ORIGIN_NOT_LISTED`.
+The audit records each request as it records a panel's.
+
+### `PluginNetOrigin`
+
+| Member | What it is |
+|---|---|
+| `origin` | `scheme://host[:port]`. |
+| `access` | `read` (GET and HEAD) or `send` (every method). |
+| `private` | Whether it may reach this computer or the local network. |
+| `grantedAt` | When it was granted, in milliseconds since 1970: a grant removed and given again has another time. |
 
 ### `NOTIFICATION_KINDS`
 

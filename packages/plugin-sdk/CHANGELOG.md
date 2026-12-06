@@ -16,9 +16,12 @@ is the guide.
   panel and refuses itself at `AgentToolCall.approveBy`, when Astera's approval ends.
 - `window.astera.agentCalls()` and `PanelAgentCall`: a panel reads what agents asked of its plugin in its project, newest
   first, as Astera recorded each call.
+- `ctx.net`, `PluginNet` and `PluginNetOrigin`: Host code granted `network.request` reaches the network through Astera's
+  broker, as its panels do, with the panel secrets filled in by Astera and never handed to the plugin; `origins` keeps a
+  request and its redirects to a list of origins; `ctx.net.origins()` and `ctx.net.secrets()` list what the plugin holds.
 
 Needs Astera 1.5.7 for all of them; on an older Astera the variables are missing (the fallbacks draw), the clipboard and
-`agentCalls` calls are refused, `ctx.storage` is absent and an `agent-tool` plugin does not install. Give such a plugin
+`agentCalls` calls are refused, `ctx.storage` and `ctx.net` are absent and an `agent-tool` plugin does not install. Give such a plugin
 `astera.minAsteraVersion` 1.5.7, so the catalog says why.
 
 ## 0.3.2
