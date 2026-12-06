@@ -801,7 +801,8 @@
     $('output').textContent = output
     if (run.kind === 'install') {
       clearCard()
-      await refresh()
+      // Not a whole refresh: listing again ended by writing the status line, over the sentence below (the real run)
+      await reloadRuns()
       showStatus(s.ok ? t('installed') : t('installFailed', { detail: problem(s) }))
       return
     }

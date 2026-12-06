@@ -104,7 +104,7 @@ export function createRuns(deps) {
 
   /** @param {Run} run */
   const keepEnded = (run) => {
-    ended.set(run.id, { tail: run.handle?.tail() ?? '', progress: run.progress })
+    ended.set(run.id, { tail: (run.handle?.tail() ?? '').replace(ANSI, ''), progress: run.progress })
     while (ended.size > ENDED_KEPT) ended.delete(/** @type {string} */ (ended.keys().next().value))
   }
 
@@ -207,8 +207,11 @@ export function createRuns(deps) {
       runs.set(id, run)
       if (timer === null) timer = deps.setInterval(flush, FLUSH_MS)
       /** @param {string} text */
-      const onOutput = (text) => {
-        if (run.summary !== null || typeof text !== 'string' || text === '') return
+      const onOutput = (raw) => {
+        if (run.summary !== null || typeof raw !== 'string' || raw === '') return
+        // Playwright's colour codes never reach the panel (the real run showed them as text in the install's output)
+        const text = raw.replace(ANSI, '')
+        if (text === '') return
         for (const piece of piecesOf(text)) {
           run.pieces.push(piece)
           run.bytes += piece.bytes
@@ -218,7 +221,7 @@ export function createRuns(deps) {
           run.bytes -= old.bytes
           run.dropped += old.bytes
         }
-        const seen = (run.carry + text).replace(ANSI, '')
+        const seen = run.carry + text
         let last = null
         for (const m of seen.matchAll(PROGRESS)) last = m
         if (last !== null) run.progress = { done: Number(last[1]), total: Number(last[2]) }
@@ -273,7 +276,7 @@ export function createRuns(deps) {
      */
     tail(runId) {
       const run = runs.get(runId)
-      if (run !== undefined && run.summary === null) return run.handle?.tail() ?? ''
+      if (run !== undefined && run.summary === null) return (run.handle?.tail() ?? '').replace(ANSI, '')
       return ended.get(runId)?.tail ?? ''
     },
 

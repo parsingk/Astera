@@ -189,6 +189,19 @@ describe('runs', () => {
     expect(runs.progress('nope')).toBeNull()
   })
 
+  // The real run: the install's output showed Playwright's colour codes as text
+  it('takes Playwright’s colour codes out of what it posts and of the tail', async () => {
+    const { runs, posted, advance, stream, echo } = rig()
+    const s = stream()
+    const id = runs.start({ kind: 'install', begin: s.begin, onEnd: echo })
+    s.say('Downloading Chrome\u001b[2m from https://cdn.example/x.zip\u001b[22m\n')
+    expect(runs.tail(id)).toBe('Downloading Chrome from https://cdn.example/x.zip\n')
+    s.finish({ code: 0 })
+    await advance(FLUSH_MS * 8)
+    expect(posted.filter((p) => p.m.type === 'run.output').map((p) => p.m.text).join('')).toBe('Downloading Chrome from https://cdn.example/x.zip\n')
+    expect(runs.tail(id)).toBe('Downloading Chrome from https://cdn.example/x.zip\n')
+  })
+
   it('lets a run outlive any panel: nothing stops it but its end, Cancel or the plugin stopping', async () => {
     const { runs, advance, stream, echo } = rig()
     const s = stream()
