@@ -356,22 +356,27 @@ async function contract(
         const all = m.agentTools ?? []
         const callable = all.filter((x) => x.effect === 'read' && (x.input.required ?? []).length === 0)
         const failed: string[] = []
+        const threw: string[] = []
         for (const tool of callable) {
           const id = `test-${tool.name}`
           try {
             const body = bodyOf(m.id, id, await ask('agentTool.call', { id, tool: tool.name, input: {}, effect: 'read', approveBy: null, project: null, agent: null }))
             if (body.state === 'failed') failed.push(`${tool.name}: ${body.detail}`)
           } catch (e) {
-            failed.push(`${tool.name}: ${e instanceof Error ? e.message : String(e)}`)
+            // A tool that throws is answered as a failure with its words, as a check's throw is: within the contract (a
+            // tool reading Docker on a computer without it, say)
+            if (e instanceof PluginRequestFailed && e.status === 502) threw.push(`${tool.name}: ${e.message}`)
+            else failed.push(`${tool.name}: ${e instanceof Error ? e.message : String(e)}`)
           }
         }
+        const thrown = threw.length > 0 ? `; threw, which Astera reports as a failure: ${threw.join('; ')}` : ''
         const rest = all.length > callable.length ? `; ${all.length - callable.length} that change things or need input were not called` : ''
         out.push(
           failed.length > 0
             ? { name: c, ok: false, detail: failed.join('; ') }
             : callable.length === 0
               ? { name: c, ok: true, detail: `no read tool takes no input, so none was called${rest}` }
-              : { name: c, ok: true, detail: `called ${callable.map((x) => x.name).join(', ')}, each answered { summary } or { refused }${rest}` }
+              : { name: c, ok: true, detail: `called ${callable.map((x) => x.name).join(', ')}, each answered { summary } or { refused } or threw${thrown}${rest}` }
         )
       } else if (c === 'event' || c === 'notification') {
         const what = c === 'event' ? 'an event' : 'a notification'

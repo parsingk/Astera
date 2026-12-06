@@ -218,6 +218,19 @@ describe('testPlugin, final review', () => {
     expect(r.checks.find((c) => c.name === 'agent-tool')).toMatchObject({ ok: false, detail: expect.stringContaining('greet') })
   }, 60_000)
 
+  // A tool that throws (its environment lacks what it reads, say Docker on a runner without it) is answered as a failure
+  // with its words, as a check's throw is: within the contract (branch 2's CI, macOS)
+  it('passes an agent tool plugin whose read tool throws, which Astera reports as a failure', async () => {
+    const tool = { name: 'greet', title: 'Greet', description: 'd', effect: 'read', input: { type: 'object', properties: {} } }
+    const folder = await write(path.join(work, 'throwing-tools'), {
+      'package.json': JSON.stringify({ name: 'throwing-tools', version: '0.1.0', type: 'module', astera: { apiVersion: '1', entry: 'index.mjs', permissions: [], capabilities: ['agent-tool'], agentTools: [tool] } }),
+      'index.mjs': "export default { callTool() { throw new Error('the docker command was not found on PATH') } }"
+    })
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.find((c) => c.name === 'agent-tool')).toMatchObject({ ok: true, detail: expect.stringContaining('docker command was not found') })
+  }, 60_000)
+
   it('fails a job source whose context Astera would refuse', async () => {
     const body = "const i = { id: 'A-1', title: 'A' }; export default { listItems() { return { items: [i] } }, getItem() { return i }, buildJobContext() { return { objective: 'Do A' } } }"
     const r = await testPlugin({ folder: await write(path.join(work, 'nolabel'), source('nolabel', body)), version: '1.6.0', launcher, timings: fast })
