@@ -10,8 +10,13 @@ is the guide.
   from them to look like the app in every theme; write each with a fallback.
 - `window.astera.clipboard.writeText(text)`: writes text to the clipboard right after the person's click or key press in
   the panel; the call, `{ text }` as JSON, is at most 10 MiB. No permission; nothing reads the clipboard.
+- `ctx.storage`: the plugin's own store in Host code, the one its panels reach with `window.astera.storage`.
+- `AgentToolProvider`, `defineAgentToolProvider`, `AgentToolCall` and `AgentToolResult`: the `agent-tool` capability, tools
+  agents call through Astera (`astera.agentTools`), answered by `callTool`; a change tool asks the person in the plugin's
+  panel.
 
-Needs Astera 1.5.7 for both; on an older Astera the variables are missing (the fallbacks draw) and the call is refused.
+Needs Astera 1.5.7 for all of them; on an older Astera the variables are missing (the fallbacks draw), the call is
+refused, `ctx.storage` is absent and an `agent-tool` plugin does not run.
 
 ## 0.3.2
 

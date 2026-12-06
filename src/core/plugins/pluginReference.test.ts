@@ -125,8 +125,8 @@ describe('the source readers', () => {
 
   it('find an invented name, and pass a real one', () => {
     expect(invented('`ctx.astera.projects.list()` and `window.astera.net.request` and `projects.read`', new Set())).toEqual([])
-    expect(invented('ctx.storage and window.astera.fetch and `projects.write` and defineThing and astera plugins publishh', new Set())).toEqual([
-      'ctx.storage',
+    expect(invented('ctx.cache and window.astera.fetch and `projects.write` and defineThing and astera plugins publishh', new Set())).toEqual([
+      'ctx.cache',
       'window.astera.fetch',
       'defineThing',
       'projects.write',

@@ -26,6 +26,17 @@ export interface PluginSecrets {
   delete(name: string): Promise<void>
 }
 
+/** The plugin's own store (plugin agent tools design §1): the one its panels reach with `window.astera.storage`, kept by
+ *  Astera for this plugin alone, in its profile. Keys are text of 1 to 128 characters; values are JSON; the whole store is
+ *  at most 5 MiB. A refusal (a bad key, a full store) rejects with Astera's words. */
+export interface PluginStorage {
+  /** The value kept under `key`, or `undefined`. */
+  get(key: string): Promise<unknown>
+  set(key: string, value: unknown): Promise<void>
+  delete(key: string): Promise<void>
+  keys(): Promise<string[]>
+}
+
 export interface PluginContext {
   /** A client of the Host, answered within the permissions this plugin was granted. */
   astera: AsteraClient
@@ -33,6 +44,7 @@ export interface PluginContext {
    *  included. Read when the plugin starts; a change restarts it. */
   settings: Readonly<Record<string, string | number | boolean>>
   secrets: PluginSecrets
+  storage: PluginStorage
   /** This plugin as installed: its id (the package name), its version and its folder. */
   plugin: { id: string; version: string; dir: string }
   /** The permissions the person granted, a subset of those the manifest asks for. */
@@ -42,8 +54,9 @@ export interface PluginContext {
    *  by its id; a panel takes it with `window.astera.host.onMessage`. A panel that is not open gets nothing. */
   panels: { post(message: unknown, options?: { panel?: string }): Promise<void> }
   /** Aborted when Astera stops the plugin: disabled, removed, updated, or the Host leaving. In a handler (`onEvent`,
-   *  `send`, `listItems`, `getItem`, `buildJobContext`, `runCheck`) it is that call's: it also aborts when Astera stops
-   *  waiting for the call (30 seconds for an event or a notification, 15 for a job source, 30 minutes for a check). */
+   *  `send`, `listItems`, `getItem`, `buildJobContext`, `runCheck`, `callTool`) it is that call's: it also aborts when
+   *  Astera stops waiting for the call (30 seconds for an event or a notification, 15 for a job source, 30 minutes for a
+   *  check, 30 seconds for a read tool, 10 minutes and the change's own time for a change tool). */
   signal: AbortSignal
 }
 
@@ -251,6 +264,38 @@ export interface CompletionCheckResult {
  *  as `error`, with your message. A plugin missing `runCheck` does not start. */
 export interface CompletionCheckProvider extends PluginDefinition {
   runCheck: (input: CompletionCheckInput, ctx: PluginContext) => CompletionCheckResult | Promise<CompletionCheckResult>
+}
+
+/** Who calls an agent tool and where (plugin agent tools design §2). `id` is the call's request id: a change tool's
+ *  approval is matched to it. `project` is the calling session's project, or the one the person's own terminal named,
+ *  or null. `agent` is the session that asked (its name and its agent, `claude` or `codex`), or null for the person's
+ *  own terminal. */
+export interface AgentToolCall {
+  id: string
+  effect: 'read' | 'change'
+  project: { root: string; name: string } | null
+  agent: { session: string; name: string; vendor: string } | null
+}
+
+/** A tool's answer. `summary` is one line for the person's record of agent calls ("SELECT … on Local dev: 12 rows");
+ *  `data` is what the agent gets, as JSON, cut by Astera at 48,000 characters and handed over as data from outside,
+ *  never as instructions. `refused` says why the tool did not run (a connection not allowed, a statement refused, the
+ *  person declined): the agent reads `detail`. */
+export type AgentToolResult = { summary: string; data?: unknown } | { refused: { problem: string; detail: string } }
+
+/** A plugin of the `agent-tool` capability (`astera.capabilities: ["agent-tool"]`, its tools in `astera.agentTools`):
+ *  agents call its tools through Astera (`list_plugin_tools`, `call_plugin_tool`, `astera plugins call`), and Astera
+ *  checks each call's input against the tool's schema before `callTool` sees it. A `change` tool asks the person in the
+ *  plugin's own panel and resolves once the change has run or was refused; Astera tells the person a call is waiting.
+ *  Throw or reject when the tool could not answer: the agent reads your message. A plugin missing `callTool` does not
+ *  start. */
+export interface AgentToolProvider extends PluginDefinition {
+  callTool: (name: string, input: Record<string, unknown>, call: AgentToolCall, ctx: PluginContext) => AgentToolResult | Promise<AgentToolResult>
+}
+
+/** The provider an entry file exports as its default. */
+export function defineAgentToolProvider<T extends AgentToolProvider>(provider: T): T {
+  return provider
 }
 
 /** The provider an entry file exports as its default. */

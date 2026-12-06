@@ -130,6 +130,7 @@ export function inventedNames(doc: string, allow: ReadonlySet<string>, sdkMethod
   const ownMembers: Record<string, string[]> = {
     log: interfaceMembers(SDK_INDEX, 'PluginLog'),
     secrets: interfaceMembers(SDK_INDEX, 'PluginSecrets'),
+    storage: interfaceMembers(SDK_INDEX, 'PluginStorage'),
     panels: context.filter((m) => m.startsWith('panels.')).map((m) => m.slice('panels.'.length)),
     plugin: context.filter((m) => m.startsWith('plugin.')).map((m) => m.slice('plugin.'.length))
   }

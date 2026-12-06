@@ -444,6 +444,55 @@ describe('runLauncher: settings and secrets', () => {
   })
 
   // Plugin Phase 5 C2: a completion check answers the Host with what runCheck returned, given the input and the context
+  // Plugin agent tools design §1
+  it('hands an agent tool call to callTool with its signal, and answers what it returned', async () => {
+    const seen: unknown[][] = []
+    const l = launch({
+      default: {
+        callTool(name: string, input: unknown, call: unknown, ctx: PluginContext) {
+          seen.push([name, input, call, ctx.signal instanceof AbortSignal])
+          return { summary: 'hi', data: { greeting: 'hello x' } }
+        }
+      }
+    })
+    expect(await l.ask('initialize', INIT_PARAMS)).toMatchObject({ result: { handlers: ['callTool'] } })
+    const call = { id: 'r1', effect: 'read', project: null, agent: null }
+    expect(await l.ask('agentTool.call', { ...call, tool: 'greet', input: { who: 'x' } })).toMatchObject({ result: { summary: 'hi', data: { greeting: 'hello x' } } })
+    expect(seen).toEqual([['greet', { who: 'x' }, call, true]])
+    expect(await l.ask('agentTool.call', { id: 'r2', input: {} })).toMatchObject({ error: { code: -32602, message: 'agentTool.call needs { id, tool, input, effect }' } })
+  })
+
+  it('reads and writes the plugin storage through the Host', async () => {
+    let ctx: PluginContext | undefined
+    const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
+    await l.ask('initialize', INIT_PARAMS)
+    const answer = async (method: string, result: unknown): Promise<Record<string, unknown>> => {
+      const req = await vi.waitFor(() => {
+        const r = l.out.find((m) => m.method === method && !(m as { answered?: boolean }).answered)
+        if (!r) throw new Error(`no ${method}`)
+        return r
+      })
+      ;(req as { answered?: boolean }).answered = true
+      l.send({ id: req.id, result })
+      return req
+    }
+    const set = ctx!.storage.set('k', { a: 1 })
+    expect(await answer('storage.set', {})).toMatchObject({ params: { key: 'k', value: { a: 1 } } })
+    await set
+    const got = ctx!.storage.get('k')
+    await answer('storage.get', { value: { a: 1 }, found: true })
+    expect(await got).toEqual({ a: 1 })
+    const none = ctx!.storage.get('n')
+    await answer('storage.get', { value: null, found: false })
+    expect(await none).toBeUndefined()
+    const keys = ctx!.storage.keys()
+    await answer('storage.keys', { keys: ['k'] })
+    expect(await keys).toEqual(['k'])
+    const del = ctx!.storage.delete('k')
+    expect(await answer('storage.delete', {})).toMatchObject({ params: { key: 'k' } })
+    await del
+  })
+
   it('says a check plugin has runCheck, and answers completionCheck.run with what it returned', async () => {
     const seen: unknown[][] = []
     const l = launch({

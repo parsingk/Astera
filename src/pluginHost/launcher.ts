@@ -42,7 +42,7 @@ const initializeParams = (v: unknown): InitializeParams | null => {
 }
 
 /** What a plugin's entry may define for the Host to call, beside activate and deactivate (plugin Phase 3 N5). */
-const HANDLERS = ['onEvent', 'send', 'listItems', 'getItem', 'buildJobContext', 'runCheck', 'onPanelMessage'] as const
+const HANDLERS = ['onEvent', 'send', 'listItems', 'getItem', 'buildJobContext', 'runCheck', 'onPanelMessage', 'callTool'] as const
 const MEMBERS = ['activate', 'deactivate', ...HANDLERS] as const
 
 /** The plugin an entry exports as its default (`definePlugin`), one default deeper for CommonJS compiled from ESM. */
@@ -109,6 +109,14 @@ export function runLauncher(o: {
       if (method === 'completionCheck.run') {
         if (!isObject(params) || !isObject(params.input)) throw new RpcError(RPC_INVALID_PARAMS, 'completionCheck.run needs { input }')
         return sendable('runCheck', [params.input], signal)
+      }
+      // Plugin agent tools design §1: an agent's call of one of the plugin's tools, answered with what callTool returned
+      if (method === 'agentTool.call') {
+        const q = isObject(params) ? params : null
+        if (!q || typeof q.id !== 'string' || typeof q.tool !== 'string' || !isObject(q.input) || (q.effect !== 'read' && q.effect !== 'change'))
+          throw new RpcError(RPC_INVALID_PARAMS, 'agentTool.call needs { id, tool, input, effect }')
+        const call = { id: q.id, effect: q.effect, project: isObject(q.project) ? q.project : null, agent: isObject(q.agent) ? q.agent : null }
+        return sendable('callTool', [q.tool, q.input, call], signal)
       }
       // PE-B part 1: a message from one of the plugin's panels, answered with what onPanelMessage returned
       if (method === 'panel.message') {
@@ -217,6 +225,19 @@ export function runLauncher(o: {
         },
         set: async (name, value) => void (await secretCall('secrets.set', { name, value })),
         delete: async (name) => void (await secretCall('secrets.delete', { name }))
+      },
+      // The store the plugin's panels reach too, kept by the Host for this plugin (plugin agent tools design §1)
+      storage: {
+        get: async (key) => {
+          const r = (await secretCall('storage.get', { key })) as { value?: unknown; found?: unknown } | null
+          return r?.found === true ? r.value : undefined
+        },
+        set: async (key, value) => void (await secretCall('storage.set', { key, value })),
+        delete: async (key) => void (await secretCall('storage.delete', { key })),
+        keys: async () => {
+          const r = (await secretCall('storage.keys', {})) as { keys?: unknown } | null
+          return Array.isArray(r?.keys) ? r.keys.filter((k): k is string => typeof k === 'string') : []
+        }
       },
       // Through the Host, which relays to the app the plugin's panels live in (PE-B part 1)
       panels: {

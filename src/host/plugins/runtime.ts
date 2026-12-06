@@ -13,7 +13,7 @@ import type { OrchCall } from '../../core/host/orchProtocol'
 import { RPC_CLOSED, RPC_INTERNAL_ERROR, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND, RPC_NOT_READY, RpcError, createRpcPeer, type RpcPeer } from '../../core/plugins/rpc'
 import { capabilityPermissionProblem, type PluginCapability } from '../../core/plugins/manifest'
 import { BROKER_LIMITS } from '../../core/plugins/broker'
-import { PluginSecretRefused, pluginCursor, pluginSecrets, type CursorStore } from './pluginData'
+import { PluginSecretRefused, PluginStorageRefused, pluginCursor, pluginSecrets, pluginStorage, type CursorStore } from './pluginData'
 import { DeliveryInterrupted, createDeliverer, type Deliverer, type DeliverySource, type DeliveryTimings } from './deliverer'
 import { NOTIFICATION_MAX_AGE_MS, type PluginNotification } from '../../core/plugins/notifications'
 import type { AsteraEvent } from '../../core/publicContract'
@@ -345,6 +345,31 @@ export function createPluginRuntime(d: {
     }
   }
 
+  /** A plugin's request about its own store (plugin agent tools design §1): the store its panels reach, kept for that
+   *  plugin alone and found by its slot, never by anything it sends. */
+  async function storageRequest(s: Slot, method: string, params: unknown): Promise<unknown> {
+    const q = isObject(params) ? params : {}
+    const store = pluginStorage(d.profileDir, s.launch.folder)
+    try {
+      if (method === 'storage.get') {
+        const value = await store.get(q.key as string)
+        return { value: value === undefined ? null : value, found: value !== undefined }
+      }
+      if (method === 'storage.set') {
+        await store.set(q.key as string, q.value)
+        return {}
+      }
+      if (method === 'storage.delete') {
+        await store.delete(q.key as string)
+        return {}
+      }
+      return { keys: await store.keys() }
+    } catch (e) {
+      if (e instanceof PluginStorageRefused) throw new RpcError(RPC_INVALID_PARAMS, e.message)
+      throw new RpcError(RPC_INTERNAL_ERROR, `the plugin's storage could not be used: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
   /** A plugin's message to its panels (PE-B part 1): JSON, at most BROKER_LIMITS.hostMessageBytes, at most
    *  BROKER_LIMITS.hostMessagesPerSecond a second, relayed to the app. */
   const panelPost = (s: Slot, params: unknown): unknown => {
@@ -481,6 +506,7 @@ export function createPluginRuntime(d: {
         if (method === 'call') return forward(s, granted, params)
         if (method === 'secrets.get' || method === 'secrets.set' || method === 'secrets.delete') return secretRequest(s, method, params)
         if (method === 'panels.post') return panelPost(s, params)
+        if (method === 'storage.get' || method === 'storage.set' || method === 'storage.delete' || method === 'storage.keys') return storageRequest(s, method, params)
         throw new RpcError(RPC_METHOD_NOT_FOUND, `no method ${method}`)
       }
     })

@@ -13,7 +13,7 @@ import type { AsteraEvent } from '../../core/publicContract'
 import type { PluginNotification } from '../../core/plugins/notifications'
 import { bundleLauncher } from '../../pluginHost/testkit'
 import { hostCompletionChecks } from '../completionChecks'
-import { cursorFile, pluginSecrets, type CursorStore } from './pluginData'
+import { cursorFile, pluginSecrets, pluginStorage, type CursorStore } from './pluginData'
 import { createEventRing, type EventRing } from '../../core/events/eventRing'
 import { notificationOf } from '../../core/plugins/notifications'
 import type { EventDraft } from '../../core/orchestration/publicEvents'
@@ -515,6 +515,28 @@ describe('createPluginRuntime', () => {
     expect(log).toMatch(/refused: \.\.\/escape is not a secret name/)
     r.start(plugin('other', `export default { async activate(ctx) { console.error('sees ' + (await ctx.secrets.get('refresh'))) } }`))
     await until(() => expect(logOf(r, 'other')).toContain('sees undefined'))
+  }, 90_000)
+
+  // Plugin agent tools design §1: ctx.storage is the store the plugin's panels reach, and no other plugin's
+  it('answers storage calls from the plugin’s own store, never another plugin’s', async () => {
+    const { r, profile } = runtime()
+    r.start(
+      plugin(
+        'stash',
+        `export default {
+          async activate(ctx) {
+            await ctx.storage.set('p:x', [{ id: 'a' }])
+            console.error('kept ' + JSON.stringify(await ctx.storage.get('p:x')) + ' keys ' + JSON.stringify(await ctx.storage.keys()))
+            try { await ctx.storage.set('', 1) } catch (e) { console.error('refused: ' + e.message) }
+          }
+        }`
+      )
+    )
+    await until(() => expect(logOf(r, 'stash')).toContain('refused:'))
+    expect(logOf(r, 'stash')).toContain('kept [{"id":"a"}] keys ["p:x"]')
+    expect(await pluginStorage(profile, 'stash').get('p:x')).toEqual([{ id: 'a' }])
+    r.start(plugin('peer', `export default { async activate(ctx) { console.error('sees ' + JSON.stringify(await ctx.storage.get('p:x'))) } }`))
+    await until(() => expect(logOf(r, 'peer')).toContain('sees undefined'))
   }, 90_000)
 
   // Workspace V2 test matrix T06: the channel says who a plugin is, never what it writes on it. A plugin that skips the
