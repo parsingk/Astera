@@ -164,6 +164,8 @@ structure in another database: exporting that one gives the same statements.
   read) and triggers without their `DEFINER`, so they run for whoever imports them; routines and triggers between
   `DELIMITER ;;` lines, each made under the `sql_mode` it was made under; `FOREIGN_KEY_CHECKS` off while the tables are
   made. No `CREATE DATABASE` or `USE`: the file builds into the database it is run against. Events are not exported.
+  MySQL shows an account only the routines it has rights to: one it can see but not read is named as left out, and one
+  it cannot see is not in the file at all, so export with an account that may read routines.
 - PostgreSQL: assembled from the catalog with the server's own `pg_get_*def` functions, names qualified with the schema
   as `pg_dump` writes them: the schema (`CREATE SCHEMA IF NOT EXISTS`), enums, domains and composite types, sequences,
   tables with their columns, identity and generated columns and constraints, foreign keys after every table, indexes,
@@ -185,8 +187,9 @@ it would do before anything runs:
 - how many statements of each kind run; what it skips because it belongs to the source server (`GRANT`, `REVOKE`,
   `OWNER TO`, `ALTER DEFAULT PRIVILEGES`, MySQL's GTID and binary log settings, psql's `\restrict`) and how many `DEFINER`
   clauses it took out;
-- what it refuses: statements that change data, databases, users and roles, locks, transactions, `CONCURRENTLY` and
-  anything else that is not a schema statement. Nothing runs until the file has none.
+- what it refuses: statements that change data (a table made from a query copies rows, so `CREATE TABLE … AS SELECT`
+  is one, unless PostgreSQL makes it `WITH NO DATA`), databases, users and roles, locks, transactions, `CONCURRENTLY`
+  and anything else that is not a schema statement. Nothing runs until the file has none.
 
 One approval runs the whole file (Cancel has the focus) on a connection of its own, closed after. PostgreSQL runs it in
 one transaction and rolls back on a failure, so nothing changes. MySQL commits each statement as it runs: a failure

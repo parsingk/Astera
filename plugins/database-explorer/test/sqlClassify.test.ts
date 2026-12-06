@@ -34,6 +34,14 @@ describe('classifying MySQL statements', () => {
       expect(classify('mysql', sql), sql).toMatchObject({ action: 'refuse', why })
   })
 
+  // Real run: a table made from a query copies rows, so it is a data statement, though it starts CREATE TABLE
+  it('refuses a table made from a query, and keeps one made like another', () => {
+    for (const sql of ['CREATE TABLE t AS SELECT * FROM orders', 'CREATE TABLE t SELECT id FROM orders', 'CREATE TABLE t (id INT) SELECT id FROM orders', 'CREATE TABLE t (id INT) AS WITH x AS (SELECT 1) SELECT * FROM x'])
+      expect(classify('mysql', sql), sql).toMatchObject({ action: 'refuse', why: 'data' })
+    expect(classify('mysql', 'CREATE TABLE t LIKE orders')).toMatchObject({ action: 'run', kind: 'CREATE TABLE' })
+    expect(classify('mysql', 'CREATE TABLE t (a INT, b INT AS (a * 2) STORED)')).toMatchObject({ action: 'run' })
+  })
+
   it('skips grants and the GTID and binary log settings mysqldump writes', () => {
     expect(classify('mysql', 'GRANT SELECT ON shop.* TO u')).toMatchObject({ action: 'skip', why: 'grant' })
     expect(classify('mysql', "SET @@GLOBAL.GTID_PURGED=/*!80000 '+'*/ '3E11FA47-71CA-11E1-9E33-C80AA9429562:1-5'")).toMatchObject({ action: 'skip', why: 'gtid' })
@@ -123,6 +131,13 @@ describe('classifying PostgreSQL statements', () => {
       ['CREATE POLICY p ON t USING (true)', 'unknown']
     ])
       expect(classify('postgres', sql), sql).toMatchObject({ action: 'refuse', why })
+  })
+
+  it('refuses a table made from a query unless it is made WITH NO DATA', () => {
+    for (const sql of ['CREATE TABLE app.t AS SELECT * FROM app.orders', 'CREATE TABLE t AS TABLE app.orders', 'CREATE TABLE t AS VALUES (1)', 'CREATE UNLOGGED TABLE t (a) AS SELECT 1'])
+      expect(classify('postgres', sql), sql).toMatchObject({ action: 'refuse', why: 'data' })
+    expect(classify('postgres', 'CREATE TABLE t AS SELECT * FROM app.orders WITH NO DATA')).toMatchObject({ action: 'run', kind: 'CREATE TABLE' })
+    expect(classify('postgres', 'CREATE TABLE t (a int GENERATED ALWAYS AS (1) STORED)')).toMatchObject({ action: 'run' })
   })
 
   it('folds unquoted names, keeps quoted ones, and reads search_path settings', () => {

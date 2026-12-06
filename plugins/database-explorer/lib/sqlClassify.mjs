@@ -332,6 +332,28 @@ function alterTableDrops(kind, T, k) {
 }
 
 /**
+ * Whether a CREATE TABLE whose name ends before `k` is made from a query (it copies rows): `AS SELECT …`, `AS TABLE …`,
+ * `AS VALUES …` at the statement's own level (a generated column's AS is inside the column list), or for MySQL a query
+ * after the name or the column list; PostgreSQL's `… WITH NO DATA` copies none.
+ * @param {'mysql' | 'postgres'} kind
+ * @param {Token[]} T
+ * @param {number} k
+ */
+function fromQuery(kind, T, k) {
+  const QUERY = new Set(['SELECT', 'WITH', 'VALUES', 'TABLE', 'EXECUTE'])
+  for (let j = k; j < T.length; j++) {
+    if (T[j].depth !== 0) continue
+    const w = up(T[j])
+    const query = (w === 'AS' && (QUERY.has(up(T[j + 1])) || (isPunct(T[j + 1], '(') && QUERY.has(up(T[j + 2]))))) || (kind === 'mysql' && QUERY.has(w) && w !== 'EXECUTE')
+    if (!query) continue
+    const n = T.length
+    const noData = kind === 'postgres' && up(T[n - 3]) === 'WITH' && up(T[n - 2]) === 'NO' && up(T[n - 1]) === 'DATA'
+    return !noData
+  }
+  return false
+}
+
+/**
  * The first schema of a PostgreSQL search_path value (`app, public` or `'"Billing", public'`); null for an empty one.
  * @param {string} value
  */
@@ -482,6 +504,7 @@ export function classify(kind, text) {
       }
       const q = qualified(kind, T, pastIfExists(T, at + 1))
       const object = q === null ? null : { schema: q.schema, name: q.name }
+      if (w0 === 'CREATE' && obj === 'TABLE' && q !== null && fromQuery(kind, T, q.next)) return refuse('data', label)
       if (definer !== null && (obj === 'VIEW' || obj === 'PROCEDURE' || obj === 'FUNCTION' || obj === 'TRIGGER' || obj === 'EVENT'))
         return run(label, { object, definerRemoved: true, text: withoutDefiner(text, all, T[definer[0]], T[definer[1]]) })
       return run(label, { object })
@@ -547,6 +570,7 @@ export function classify(kind, text) {
     }
     if (w0 === 'ALTER' && obj === 'TABLE') return run(label, alterTableDrops(kind, T, next))
     const q = qualified(kind, T, pastIfExists(T, next))
+    if (w0 === 'CREATE' && obj === 'TABLE' && q !== null && fromQuery(kind, T, q.next)) return refuse('data', label)
     return run(label, { object: q === null ? null : { schema: obj === 'SCHEMA' ? null : q.schema, name: q.name } })
   }
   return refuse('unknown')
