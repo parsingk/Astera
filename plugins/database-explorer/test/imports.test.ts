@@ -219,3 +219,63 @@ describe('importing a file', () => {
     expect(splitSql('mysql', rest).statements.map((s: { text: string }) => s.text)).toEqual(['CREATE TABLE b (id INT)', 'CREATE TABLE c (id INT)'])
   })
 })
+
+// Final review
+describe('importing, against the review’s cases', () => {
+  it('reads a MySQL file as its server does: a comment for a later version hides nothing', async () => {
+    const plan = await planned(serverRig(), '/*!99999 CREATE TABLE z */ DELETE FROM orders;')
+    expect(plan.runnable).toBe(false)
+    expect(plan.refused).toEqual([{ line: 1, head: 'DELETE FROM orders', why: 'data' }])
+  })
+
+  it('records a PostgreSQL import the plugin stops as rolled back, not as stopped part way', async () => {
+    const rig = serverRig({ script: (sql) => (sql.startsWith('CREATE') ? 'hang' : {}) })
+    await started(rig, 'CREATE TABLE t (a int);\nCREATE TABLE u (a int);', PG, { schema: 'public' })
+    rig.s.stop()
+    await rig.settle()
+    const state = path.join(rig.importsDir, `${PG.id}.state.json`)
+    await vi.waitFor(async () => expect(JSON.parse(await fsp.readFile(state, 'utf8'))).toMatchObject({ state: 'cancelled', done: 0 }))
+    const again = serverRig({ importsDir: rig.importsDir })
+    expect((await again.ask({ v: 1, type: 'import.status', profileId: PG.id })).record).toMatchObject({ state: 'cancelled', done: 0 })
+  })
+
+  it('shows an import being dismissed as it ended until it is gone, never as its record half written', async () => {
+    let holding = true
+    const releases: Array<() => void> = []
+    const slow = {
+      ...fsp,
+      open: (async (file: string, ...rest: unknown[]) => {
+        if (holding && String(file).endsWith('.state.json')) await new Promise<void>((resolve) => releases.push(resolve))
+        return (fsp.open as (...a: unknown[]) => unknown)(file, ...rest)
+      }) as typeof fsp.open
+    }
+    const rig = serverRig({ fs: slow, script: (sql) => (sql === 'CREATE TABLE b (id INT)' ? Promise.reject(new Error('exists')) : {}) })
+    const { jobId } = await started(rig, FILE)
+    expect(endOf(rig, jobId)).toMatchObject({ state: 'failed' })
+    const dismissed = rig.ask({ v: 1, type: 'import.dismiss', profileId: PROFILE.id })
+    await rig.settle()
+    expect((await rig.ask({ v: 1, type: 'import.status', profileId: PROFILE.id })).record).toMatchObject({ jobId, state: 'failed', done: 2 })
+    holding = false
+    await vi.waitFor(() => {
+      releases.splice(0).forEach((r) => r())
+      return expect(Promise.race([dismissed, Promise.resolve('waiting')])).resolves.toEqual({ v: 1, ok: true })
+    })
+    expect((await rig.ask({ v: 1, type: 'import.status', profileId: PROFILE.id })).record).toBeNull()
+  })
+
+  it('keeps three uploads and five plans at most, a new plan of a file replacing its last', async () => {
+    const rig = serverRig()
+    const ups: string[] = []
+    for (let i = 0; i < 4; i++) ups.push((await rig.ask({ v: 1, type: 'import.upload', offset: 0, text: FILE })).uploadId)
+    const planOf = (uploadId: string, database = 'shop') => rig.ask({ v: 1, type: 'import.plan', uploadId, profile: PROFILE, fileName: 'a.sql', target: { database } })
+    expect(await planOf(ups[0])).toMatchObject({ ok: false, problem: 'no-upload' })
+    const first = await planOf(ups[3])
+    const second = await planOf(ups[3], 'other')
+    expect(await rig.ask({ v: 1, type: 'import.act', view: VIEW, planId: first.plan.id })).toMatchObject({ ok: false, problem: 'no-plan' })
+    expect(second.ok).toBe(true)
+    const ids: string[] = []
+    for (let i = 0; i < 6; i++) ids.push((await planned(rig, FILE)).id)
+    expect(await rig.ask({ v: 1, type: 'import.act', view: VIEW, planId: ids[0] })).toMatchObject({ ok: false, problem: 'no-plan' })
+    expect(await rig.ask({ v: 1, type: 'import.act', view: VIEW, planId: ids[5] })).toMatchObject({ ok: true })
+  })
+})

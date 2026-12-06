@@ -83,7 +83,34 @@ describe('the import plan', () => {
   })
 })
 
+// Final review
+describe('the plan, against crafted files', () => {
+  it('reads a file with the MySQL server’s version: a comment it does not run hides nothing', () => {
+    const p = buildPlan({ id: 'p', kind: 'mysql', fileName: 'a.sql', profileName: 'L', target: { database: 'shop' }, prepared: prepareImport('mysql', '/*!99999 CREATE TABLE z */ DELETE FROM orders;', { mysqlVersion: 80413 }), existing: [], foldCase: true })
+    expect(p.refused).toEqual([{ line: 1, head: 'DELETE FROM orders', why: 'data' }])
+  })
+
+  it('stops reading at the statement limit, so a huge file of tiny statements costs little', () => {
+    const prepared = prepareImport('mysql', 'a;'.repeat(2_000_000))
+    expect(prepared.tooMany).toBe(true)
+    expect(prepared.entries.length).toBeLessThanOrEqual(10_001)
+  })
+
+  it('keeps names the file gives short, so the plan fits one answer', () => {
+    const long = (c: string) => c.repeat(40_000)
+    const p = plan('postgres', `CREATE TABLE ${long('a')}.t (a int);\nCREATE TABLE ${long('b')}.u (a int);\nALTER TABLE t DROP COLUMN ${long('c')};`, [{ schema: 'public', name: 't', rows: 1 }], { schema: 'public' }, false)
+    expect(p.others.every((x: string) => x.length <= 128)).toBe(true)
+    expect(p.drops[0].column.length).toBeLessThanOrEqual(128)
+    expect(Buffer.byteLength(JSON.stringify(p))).toBeLessThan(60_000)
+  })
+})
+
 describe('the file writer', () => {
+  it('keeps every header line a comment, whatever a name holds', () => {
+    const text = sqlFile('mysql', [], ['structure of `x`\nDROP TABLE orders; --', 'second\r\nCREATE TABLE y (id INT)'])
+    expect(splitSql('mysql', text).statements).toEqual([])
+  })
+
   it('writes a file mysql reads back to the same statements', () => {
     const entries = [
       { text: 'CREATE TABLE a (id INT) -- note', delimiter: ';', kind: 'CREATE TABLE' },

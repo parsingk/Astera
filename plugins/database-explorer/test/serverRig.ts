@@ -26,7 +26,7 @@ function recordsDir(): string {
   return dir
 }
 
-export function serverRig(o: Omit<FakeOptions, 'openError' | 'redis'> & { importsDir?: string } = {}) {
+export function serverRig(o: Omit<FakeOptions, 'openError' | 'redis'> & { importsDir?: string; fs?: typeof fsp } = {}) {
   const importsDir = o.importsDir ?? recordsDir()
   let clock = 0
   let ids = 0
@@ -57,7 +57,7 @@ export function serverRig(o: Omit<FakeOptions, 'openError' | 'redis'> & { import
     }) as unknown as typeof setTimeout,
     clearTimeout: ((id: number) => void timeouts.delete(id)) as unknown as typeof clearTimeout,
     importsDir,
-    fs: fsp
+    fs: o.fs ?? fsp
   })
   const ask = (m: unknown) => s.handle(m, { panel: 'explorer' }) as Promise<Record<string, any>>
   const settle = async () => {

@@ -1,14 +1,18 @@
 // @ts-check
 // Which statements an import runs (schema export and import design, "Schema statements only" and call 1). A statement
-// is read by its words past comments (MySQL's executable comments /*!NNNNN … */ read into, as MySQL runs them): schema
+// is read by its words past comments (MySQL's executable comments /*!NNNNN … */ read into as the server of the version
+// given runs them, one for a later version a comment, MariaDB's /*M! … */ always one): schema
 // statements run; statements tied to the source server's users (grants, ownership, MySQL's GTID and binary log settings)
 // are skipped and counted; anything else is refused, the safe side for a statement the table does not name. A MySQL
 // DEFINER clause is taken out of the statement, so a view, routine, trigger or event runs for whoever imports it. What
 // a statement drops and the object it names are read too, for the approval card. Words are read only to decide and to
-// say; the server reads the statement itself.
+// say; the server reads the statement itself. Wherever the server's reading depends on state this reading cannot follow
+// (a setting that changes how strings are read, a SET that evaluates something), the statement is refused rather than
+// run (the final review).
+import { dollarTag, runsComment } from './sqlSplit.mjs'
 
 /**
- * @typedef {'data' | 'database' | 'use' | 'users' | 'lock' | 'call' | 'transaction' | 'concurrently' | 'not-in-transaction' | 'global-set' | 'unknown' | 'grant' | 'owner' | 'default-privileges' | 'gtid' | 'binlog'} Why
+ * @typedef {'data' | 'database' | 'use' | 'users' | 'lock' | 'call' | 'transaction' | 'concurrently' | 'not-in-transaction' | 'global-set' | 'unknown' | 'grant' | 'owner' | 'default-privileges' | 'gtid' | 'binlog' | 'event' | 'string-mode' | 'set-expression' | 'owner-mixed'} Why
  * @typedef {{ what: 'table' | 'matview' | 'schema' | 'column' | 'partition', schema: string | null, name: string, column?: string, partition?: string, cascade: boolean }} Drop
  * @typedef {{ action: 'run' | 'skip' | 'refuse', kind: string, why: Why | null, text: string, definerRemoved: boolean, drops: Drop[], object: { schema: string | null, name: string } | null, searchPath?: string | null }} Classified
  * @typedef {{ t: 'word' | 'ident' | 'str' | 'num' | 'punct' | 'exec-open' | 'exec-close', v: string, s: number, e: number, depth: number }} Token
@@ -23,9 +27,10 @@ const isNameStart = (c) => c !== undefined && (/[A-Za-z_]/.test(c) || c.charCode
  * The statement's tokens, comments left out; MySQL's executable comment openers and their ends are kept as markers.
  * @param {'mysql' | 'postgres'} kind
  * @param {string} text
+ * @param {number | undefined} mysqlVersion which executable comments MySQL runs (runsComment)
  * @returns {Token[]}
  */
-function tokenize(kind, text) {
+function tokenize(kind, text, mysqlVersion) {
   const mysql = kind === 'mysql'
   /** @type {Token[]} */
   const out = []
@@ -57,7 +62,8 @@ function tokenize(kind, text) {
     }
     // eslint-disable-next-line no-control-regex
     if ((c === '-' && text[i + 1] === '-' && (!mysql || i + 2 >= n || /[\s\x00-\x1f]/.test(text[i + 2]))) || (mysql && c === '#')) {
-      while (i < n && text[i] !== '\n') i++
+      // A line comment ends at a line feed or a carriage return, as the servers read it (a lone \r ends it too)
+      while (i < n && text[i] !== '\n' && text[i] !== '\r') i++
       continue
     }
     if (mysql && inExec && c === '*' && text[i + 1] === '/') {
@@ -67,8 +73,9 @@ function tokenize(kind, text) {
       continue
     }
     if (c === '/' && text[i + 1] === '*') {
-      if (mysql && !inExec && (text[i + 2] === '!' || (text[i + 2] === 'M' && text[i + 3] === '!'))) {
-        let j = i + (text[i + 2] === '!' ? 3 : 4)
+      // MySQL runs /*! … */ up to its own version; MariaDB's /*M! and a higher version are comments to it
+      if (mysql && !inExec && runsComment(text, i, mysqlVersion)) {
+        let j = i + 3
         while (j < n && /[0-9]/.test(text[j])) j++
         add('exec-open', text.slice(i, j), i, j)
         inExec = true
@@ -115,11 +122,11 @@ function tokenize(kind, text) {
       continue
     }
     if (!mysql && c === '$' && !isName(text[i - 1])) {
-      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(text.slice(i, i + 72))
-      if (m !== null) {
-        const end = text.indexOf(m[0], i + m[0].length)
-        const e = end < 0 ? n : end + m[0].length
-        add('str', text.slice(i + m[0].length, end < 0 ? n : end), i, e)
+      const tag = dollarTag(text, i)
+      if (tag !== null) {
+        const end = text.indexOf(tag, i + tag.length)
+        const e = end < 0 ? n : end + tag.length
+        add('str', text.slice(i + tag.length, end < 0 ? n : end), i, e)
         i = e
         continue
       }
@@ -341,10 +348,20 @@ function alterTableDrops(kind, T, k) {
  */
 function fromQuery(kind, T, k) {
   const QUERY = new Set(['SELECT', 'WITH', 'VALUES', 'TABLE', 'EXECUTE'])
+  /** The first word after any opening parentheses from `at`. @param {number} at */
+  const pastParens = (at) => {
+    let x = at
+    while (isPunct(T[x], '(')) x++
+    return up(T[x])
+  }
   for (let j = k; j < T.length; j++) {
     if (T[j].depth !== 0) continue
     const w = up(T[j])
-    const query = (w === 'AS' && (QUERY.has(up(T[j + 1])) || (isPunct(T[j + 1], '(') && QUERY.has(up(T[j + 2]))))) || (kind === 'mysql' && QUERY.has(w) && w !== 'EXECUTE')
+    // MySQL also takes the query in parentheses, after the name or the column list: CREATE TABLE t (SELECT …)
+    const query =
+      (w === 'AS' && QUERY.has(pastParens(j + 1))) ||
+      (kind === 'mysql' && QUERY.has(w) && w !== 'EXECUTE') ||
+      (kind === 'mysql' && isPunct(T[j], '(') && QUERY.has(pastParens(j)) && pastParens(j) !== 'EXECUTE')
     if (!query) continue
     const n = T.length
     const noData = kind === 'postgres' && up(T[n - 3]) === 'WITH' && up(T[n - 2]) === 'NO' && up(T[n - 1]) === 'DATA'
@@ -353,17 +370,27 @@ function fromQuery(kind, T, k) {
   return false
 }
 
+/** The schema search_path's default ("$user", public) lands on when no schema is named for the user. */
+const DEFAULT_SCHEMA = 'public'
+
 /**
- * The first schema of a PostgreSQL search_path value (`app, public` or `'"Billing", public'`); null for an empty one.
+ * The first schema of a PostgreSQL search_path list (set_config's value: `app, public` or `'"Billing", public'`),
+ * "$user" passed over; null for an empty one.
  * @param {string} value
  */
 function firstSchema(value) {
-  const first = value.split(',')[0].trim()
-  if (first === '') return null
-  return first.startsWith('"') ? first.slice(1, first.endsWith('"') ? -1 : undefined).split('""').join('"') : first.toLowerCase()
+  for (const raw of value.split(',')) {
+    const e = raw.trim()
+    if (e === '') continue
+    const name = e.startsWith('"') ? e.slice(1, e.endsWith('"') ? -1 : undefined).split('""').join('"') : e.toLowerCase()
+    if (name !== '$user') return name
+  }
+  return null
 }
 
 /**
+ * Where unqualified names land after a SET search_path: its first schema, "$user" passed over (a string literal is one
+ * name as written, a quoted name as written, a bare word folded); the default path's public for DEFAULT.
  * @param {Token[]} T the SET's tokens, from SET
  * @returns {Classified['searchPath']}
  */
@@ -373,12 +400,45 @@ function pgSearchPath(T) {
   if (up(T[k]) !== 'SEARCH_PATH') return undefined
   k++
   if (up(T[k]) === 'TO' || isPunct(T[k], '=')) k++
-  const v = T[k]
-  if (v === undefined || up(v) === 'DEFAULT') return null
-  if (v.t === 'str') return firstSchema(v.v)
-  if (v.t === 'ident') return v.v
-  if (v.t === 'word') return v.v.toLowerCase()
+  if (T[k] === undefined) return null
+  if (up(T[k]) === 'DEFAULT') return DEFAULT_SCHEMA
+  for (; k < T.length; k++) {
+    const v = T[k]
+    if (isPunct(v, ',')) continue
+    const name = v.t === 'str' || v.t === 'ident' ? v.v : v.t === 'word' ? v.v.toLowerCase() : null
+    if (name !== null && name !== '$user') return name
+  }
   return null
+}
+
+/** Values PostgreSQL reads as true for a boolean setting. */
+const PG_TRUE = new Set(['on', 'true', 'yes', '1', 't', 'y'])
+/** MySQL sql_mode words that change how strings and quoted names are read (ANSI holds ANSI_QUOTES). */
+const STRING_MODES = new Set(['NO_BACKSLASH_ESCAPES', 'ANSI_QUOTES', 'ANSI'])
+
+/**
+ * Whether a PostgreSQL SET turns standard_conforming_strings off (backslashes in plain strings then escape, which this
+ * reading would not follow).
+ * @param {Token[]} T from SET
+ */
+function pgStringModeOff(T) {
+  let k = 1
+  if (up(T[k]) === 'SESSION' || up(T[k]) === 'LOCAL') k++
+  if (up(T[k]) !== 'STANDARD_CONFORMING_STRINGS') return false
+  k++
+  if (up(T[k]) === 'TO' || isPunct(T[k], '=')) k++
+  const v = T[k]
+  if (v === undefined || up(v) === 'DEFAULT') return false
+  return !PG_TRUE.has(String(v.v).toLowerCase())
+}
+
+/**
+ * Whether a MySQL SET puts a mode that changes how strings are read into a string it assigns (sql_mode, or a variable
+ * a later SET could copy into it).
+ * @param {Token[]} T from SET
+ */
+function mysqlStringMode(T) {
+  return T.some((tk) => tk.t === 'str' && tk.v.split(',').some((m) => STRING_MODES.has(m.trim().toUpperCase())))
 }
 
 /**
@@ -459,10 +519,12 @@ function withoutDefiner(text, all, from, to) {
 /**
  * @param {'mysql' | 'postgres'} kind
  * @param {string} text
+ * @param {{ mysqlVersion?: number }} [o] the MySQL server's version (80413 for 8.4.13): which executable comments it
+ *   runs; with none, every one is read (the export reads the server's own statements)
  * @returns {Classified}
  */
-export function classify(kind, text) {
-  const all = tokenize(kind, text)
+export function classify(kind, text, o = {}) {
+  const all = tokenize(kind, text, o.mysqlVersion)
   const T = all.filter((tk) => tk.t !== 'exec-open' && tk.t !== 'exec-close')
   const w0 = up(T[0])
   const w1 = up(T[1])
@@ -483,6 +545,10 @@ export function classify(kind, text) {
     if (w0 === 'CALL') return refuse('call', 'CALL')
     if (MYSQL_TX.has(w0)) return refuse('transaction', w0)
     if (w0 === 'SET') {
+      // A SET that evaluates something (a function, a subquery) could change data: mysqldump and the export assign
+      // only literals and variables
+      if (T.some((tk) => isPunct(tk, '('))) return refuse('set-expression', 'SET')
+      if (mysqlStringMode(T)) return refuse('string-mode', 'SET')
       const s = mysqlSet(T)
       return { ...base, kind: 'SET', action: s.action, why: s.why }
     }
@@ -494,11 +560,17 @@ export function classify(kind, text) {
       if (USERS.has(obj)) return refuse('users', `${w0} ${obj}`)
       if (!MYSQL_OBJECTS.has(obj)) return refuse('unknown', `${w0} ${obj}`.trim())
       const label = `${w0} ${obj}`
+      // An event runs statements of its own on a schedule, as whoever imported it once its DEFINER is gone: skipped,
+      // with the DROP EVENT mysqldump writes before it (so an event the target has is never dropped and not made again)
+      if (obj === 'EVENT') return skip(label, 'event')
       if (w0 === 'DROP' && obj === 'TABLE') {
         const drops = dropList(kind, T, at + 1, 'table')
         return run(label, { drops, object: drops[0] ? { schema: drops[0].schema, name: drops[0].name } : null })
       }
       if (w0 === 'ALTER' && obj === 'TABLE') {
+        // Actions that empty a partition or move rows between tables and tablespaces change data
+        if (T.some((tk, k) => tk.depth === 0 && ['TRUNCATE', 'DISCARD', 'IMPORT', 'EXCHANGE'].includes(up(tk)) && ['PARTITION', 'TABLESPACE'].includes(up(T[k + 1]))))
+          return refuse('data', label)
         const r = alterTableDrops(kind, T, at + 1)
         return run(label, r)
       }
@@ -529,7 +601,9 @@ export function classify(kind, text) {
       T.length === k + 8
     if (!ok) return refuse('data', 'SELECT')
     const name = /** @type {Token} */ (T[k + 2]).v.toLowerCase()
-    return run('SET', name === 'search_path' ? { searchPath: firstSchema(/** @type {Token} */ (T[k + 4]).v) } : {})
+    const value = /** @type {Token} */ (T[k + 4]).v
+    if (name === 'standard_conforming_strings' && !PG_TRUE.has(value.trim().toLowerCase())) return refuse('string-mode', 'SET')
+    return run('SET', name === 'search_path' ? { searchPath: firstSchema(value) } : {})
   }
   if (PG_DATA.has(w0)) return refuse('data', w0 === 'REFRESH' ? 'REFRESH MATERIALIZED VIEW' : w0)
   if (w0 === 'GRANT' || w0 === 'REVOKE') return skip(w0, 'grant')
@@ -541,7 +615,9 @@ export function classify(kind, text) {
     const w = w1 === 'SESSION' || w1 === 'LOCAL' ? up(T[2]) : w1
     if (w === 'ROLE' || w === 'AUTHORIZATION' || (w1 === 'SESSION' && up(T[2]) === 'AUTHORIZATION')) return refuse('users', 'SET')
     if (w === 'TRANSACTION' || w === 'CHARACTERISTICS') return refuse('transaction', 'SET')
-    const sp = w0 === 'SET' ? pgSearchPath(T) : undefined
+    if (w0 === 'SET' && pgStringModeOff(T)) return refuse('string-mode', 'SET')
+    // RESET search_path and RESET ALL put the default path back, which starts at public
+    const sp = w0 === 'SET' ? pgSearchPath(T) : w1 === 'SEARCH_PATH' || w1 === 'ALL' ? DEFAULT_SCHEMA : undefined
     return run('SET', sp === undefined ? {} : { searchPath: sp })
   }
   if (w0 === 'CREATE' || w0 === 'ALTER' || w0 === 'DROP') {
@@ -561,8 +637,11 @@ export function classify(kind, text) {
     const label = `${w0} ${obj}`
     if (obj === 'INDEX' && up(T[next]) === 'CONCURRENTLY') return refuse('concurrently', label)
     if (w0 === 'ALTER') {
-      const owner = T.some((tk, k) => up(tk) === 'OWNER' && up(T[k + 1]) === 'TO' && tk.depth === 0)
-      if (owner) return skip(label, 'owner')
+      // OWNER TO as an action of its own, after the object's name (RENAME owner TO, RENAME COLUMN owner TO … rename a
+      // column called owner); mixed with other actions it is refused, since skipping it would skip them too
+      const NOT_AN_ACTION = new Set(['RENAME', 'COLUMN', 'CONSTRAINT', 'ATTRIBUTE', 'VALUE', 'TO'])
+      const owner = T.some((tk, k) => up(tk) === 'OWNER' && up(T[k + 1]) === 'TO' && tk.depth === 0 && !NOT_AN_ACTION.has(up(T[k - 1])))
+      if (owner) return T.some((tk) => isPunct(tk, ',') && tk.depth === 0) ? refuse('owner-mixed', label) : skip(label, 'owner')
     }
     if (w0 === 'DROP' && (obj === 'TABLE' || obj === 'MATERIALIZED VIEW' || obj === 'SCHEMA')) {
       const drops = dropList(kind, T, next, obj === 'TABLE' ? 'table' : obj === 'SCHEMA' ? 'schema' : 'matview')

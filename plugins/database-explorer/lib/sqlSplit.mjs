@@ -3,9 +3,11 @@
 // clients read it, so a terminator inside a string, an identifier, a comment or a function body never ends a statement.
 // Each statement keeps the line it starts on, for the approval card and for a failure. MySQL: strings '…' and "…"
 // (backslash escapes, doubled quotes), identifiers `…`, comments `-- ` (dash, dash, then white space, a control
-// character or the end), `#` and /* … */; an executable comment /*! … */ (MariaDB /*M! … */) is statement text, its
-// content read as code; a DELIMITER line changes the terminator and is no statement. PostgreSQL: strings '…' (backslash
-// literal), E'…' (backslash escapes), identifiers "…", dollar-quoted bodies $tag$ … $tag$, comments -- and nested
+// character or the end), `#` and /* … */; an executable comment /*! … */ that the server runs (no version, or one up to
+// the server's) is statement text, its content read as code, while MariaDB's /*M! … */ and one above the server's
+// version are plain comments, as MySQL reads them; a DELIMITER line changes the terminator and is no statement.
+// PostgreSQL: strings '…' (backslash literal), E'…' (backslash escapes), identifiers "…", dollar-quoted bodies
+// $tag$ … $tag$ (the tag may hold letters past ASCII), comments -- and nested
 // /* … */; a backslash outside them starts a psql command, kept apart as a meta to its line's end.
 
 /**
@@ -15,14 +17,46 @@
 
 /** A character that can be part of a name: letters, digits, _ and $, and anything past ASCII. @param {string} c */
 const isName = (c) => /[A-Za-z0-9_$]/.test(c) || c.charCodeAt(0) >= 0x80
-const DOLLAR = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/
+
+/**
+ * The PostgreSQL dollar quote opening at `i` (`$$` or `$tag$`, the tag a letter, `_` or anything past ASCII, then those
+ * and digits, as PostgreSQL reads it), or null.
+ * @param {string} text
+ * @param {number} i
+ */
+export function dollarTag(text, i) {
+  if (text[i] !== '$') return null
+  let j = i + 1
+  const ok = (/** @type {string | undefined} */ c, first = false) => c !== undefined && (/[A-Za-z_]/.test(c) || (!first && /[0-9]/.test(c)) || c.charCodeAt(0) >= 0x80)
+  if (ok(text[j], true)) {
+    j++
+    while (ok(text[j])) j++
+  }
+  return text[j] === '$' ? text.slice(i, j + 1) : null
+}
+
+/**
+ * Whether MySQL runs the comment opening at `i`: `/*!` with no version or a version up to the server's (`mysqlVersion`,
+ * as 80413 for 8.4.13; with none known, every one). MariaDB's `/*M!` and a version above the server's are plain
+ * comments to MySQL.
+ * @param {string} text
+ * @param {number} i
+ * @param {number | undefined} mysqlVersion
+ */
+export function runsComment(text, i, mysqlVersion) {
+  if (!text.startsWith('/*!', i)) return false
+  const digits = /^[0-9]*/.exec(text.slice(i + 3, i + 9))?.[0] ?? ''
+  return mysqlVersion === undefined || digits === '' || Number(digits) <= mysqlVersion
+}
 
 /**
  * @param {'mysql' | 'postgres'} kind
  * @param {string} text
- * @returns {{ statements: Statement[], metas: Array<{ text: string, line: number }>, problems: Problem[] }}
+ * @param {{ max?: number, mysqlVersion?: number }} [o] stop after `max` statements (`more` then says whether text was
+ *   left); `mysqlVersion` decides which executable comments MySQL runs
+ * @returns {{ statements: Statement[], metas: Array<{ text: string, line: number }>, problems: Problem[], more: boolean }}
  */
-export function splitSql(kind, text) {
+export function splitSql(kind, text, o = {}) {
   /** @type {Statement[]} */
   const statements = []
   /** @type {Array<{ text: string, line: number }>} */
@@ -122,12 +156,11 @@ export function splitSql(kind, text) {
       continue
     }
     if (c === '/' && text[i + 1] === '*') {
-      const exec = mysql && !inExec && (text[i + 2] === '!' || (text[i + 2] === 'M' && text[i + 3] === '!'))
-      if (exec) {
+      if (mysql && !inExec && runsComment(text, i, o.mysqlVersion)) {
         begin()
         inExec = true
         execLine = here
-        moveTo(i + (text[i + 2] === '!' ? 3 : 4))
+        moveTo(i + 3)
         continue
       }
       // PostgreSQL nests block comments; MySQL ends one at the first */
@@ -167,15 +200,15 @@ export function splitSql(kind, text) {
       continue
     }
     if (!mysql && c === '$' && (i === 0 || !isName(text[i - 1]))) {
-      const m = DOLLAR.exec(text.slice(i, i + 72))
-      if (m !== null) {
+      const tag = dollarTag(text, i)
+      if (tag !== null) {
         begin()
-        const close = text.indexOf(m[0], i + m[0].length)
+        const close = text.indexOf(tag, i + tag.length)
         if (close < 0) {
           fail('unclosed-dollar', here)
           break
         }
-        moveTo(close + m[0].length)
+        moveTo(close + tag.length)
         continue
       }
     }
@@ -195,6 +228,7 @@ export function splitSql(kind, text) {
     if (mysql ? !inExec && text.startsWith(delimiter, i) : c === ';') {
       push(i)
       moveTo(i + (mysql ? delimiter.length : 1))
+      if (o.max !== undefined && statements.length >= o.max) return { statements, metas, problems, more: text.slice(i).trim() !== '' }
       continue
     }
     begin()
@@ -202,5 +236,5 @@ export function splitSql(kind, text) {
   }
   if (inExec && problems.length === 0) problems.push({ why: 'unclosed-comment', line: execLine })
   push(n)
-  return { statements, metas, problems }
+  return { statements, metas, problems, more: false }
 }

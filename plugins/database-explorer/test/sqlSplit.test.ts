@@ -68,6 +68,19 @@ describe('splitting a PostgreSQL file', () => {
     expect(texts(r)).toEqual(['SET a = 1'])
   })
 
+  // Final review: PostgreSQL takes letters past ASCII in a dollar tag
+  it('reads a dollar tag with letters past ASCII', () => {
+    expect(texts(splitSql('postgres', 'SELECT $ä$ ; $ä$;\nSET a = 1;'))).toEqual(['SELECT $ä$ ; $ä$', 'SET a = 1'])
+  })
+
+  // Final review: a 5 MiB file of `a;` held 2.6 million statements in memory before the limit refused it
+  it('stops after the statements asked for, and says there were more', () => {
+    const r = splitSql('mysql', 'SET @a = 1;'.repeat(50), { max: 10 })
+    expect(r.statements).toHaveLength(10)
+    expect(r.more).toBe(true)
+    expect(splitSql('mysql', 'SET @a = 1;'.repeat(5), { max: 10 }).more).toBe(false)
+  })
+
   it('names a dollar quote left open at the line it opened', () => {
     expect(splitSql('postgres', 'SET a = 1;\nCREATE FUNCTION f() RETURNS int AS $$ SELECT 1').problems).toEqual([{ line: 2, why: 'unclosed-dollar' }])
   })

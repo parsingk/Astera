@@ -148,7 +148,14 @@ describe('classifying PostgreSQL statements', () => {
     expect(classify('postgres', 'DROP SCHEMA IF EXISTS old CASCADE').drops).toEqual([{ what: 'schema', schema: null, name: 'old', cascade: true }])
     expect(classify('postgres', 'ALTER TABLE ONLY app.t DROP COLUMN IF EXISTS note, ALTER COLUMN a DROP DEFAULT').drops).toEqual([{ what: 'column', schema: 'app', name: 't', column: 'note', cascade: false }])
     expect(classify('postgres', 'SET search_path TO app, public').searchPath).toBe('app')
-    expect(classify('postgres', "SET search_path = 'App', public").searchPath).toBe('app')
+    // Final review: in SET a string literal is one name, exact; "$user" names no schema here; the default path starts
+    // at public
+    expect(classify('postgres', "SET search_path = 'App', public").searchPath).toBe('App')
+    expect(classify('postgres', 'SET search_path = "$user", app').searchPath).toBe('app')
+    expect(classify('postgres', 'SET search_path TO DEFAULT').searchPath).toBe('public')
+    expect(classify('postgres', 'RESET search_path').searchPath).toBe('public')
+    expect(classify('postgres', 'RESET ALL').searchPath).toBe('public')
+    expect(classify('postgres', "SELECT pg_catalog.set_config('search_path', '\"$user\", public', false)").searchPath).toBe('public')
     expect(classify('postgres', "SELECT pg_catalog.set_config('search_path', '', false)").searchPath).toBeNull()
     expect(classify('postgres', "SELECT pg_catalog.set_config('search_path', '\"Billing\", public', false)").searchPath).toBe('Billing')
     expect(classify('postgres', 'SET statement_timeout = 0').searchPath).toBeUndefined()
@@ -158,6 +165,62 @@ describe('classifying PostgreSQL statements', () => {
     expect(classifyMeta('\\unrestrict abc')).toMatchObject({ action: 'skip', why: 'meta' })
     expect(classifyMeta('\\restrict abc')).toMatchObject({ action: 'skip', why: 'meta' })
     expect(classifyMeta('\\connect other')).toMatchObject({ action: 'refuse', why: 'meta' })
+  })
+})
+
+// Final review: where the classifier read a statement differently from the server, a data change ran under a schema
+// label. Each input here is read the way the server reads it.
+describe('reading a statement as the server reads it', () => {
+  it('reads a MySQL versioned comment above the server as a comment, and MariaDB’s /*M! always', () => {
+    expect(classify('mysql', '/*!99999 CREATE TABLE z */ DELETE FROM orders', { mysqlVersion: 80413 })).toMatchObject({ action: 'refuse', why: 'data' })
+    expect(classify('mysql', '/*M!100100 CREATE TABLE z */ DELETE FROM orders', { mysqlVersion: 80413 })).toMatchObject({ action: 'refuse', why: 'data' })
+    expect(classify('mysql', '/*!40101 SET NAMES utf8mb4 */', { mysqlVersion: 80413 })).toMatchObject({ action: 'run', kind: 'SET' })
+    expect(classify('mysql', '/*!80413 CREATE TABLE z (id INT) */', { mysqlVersion: 80413 })).toMatchObject({ action: 'run', kind: 'CREATE TABLE' })
+    expect(classify('mysql', '/*! CREATE TABLE z (id INT) */', { mysqlVersion: 80413 })).toMatchObject({ action: 'run', kind: 'CREATE TABLE' })
+  })
+
+  it('ends a line comment at a carriage return, as the server does', () => {
+    expect(classify('postgres', "SELECT pg_catalog.set_config('search_path', '', false) --\r, wipe()")).toMatchObject({ action: 'refuse', why: 'data' })
+    expect(classify('postgres', 'DROP TABLE a --\r, b').drops.map((d: { name: string }) => d.name)).toEqual(['a', 'b'])
+    expect(classify('mysql', 'CREATE TABLE z (id INT) -- \r SELECT * FROM orders')).toMatchObject({ action: 'refuse', why: 'data' })
+  })
+
+  it('refuses a SET that changes how strings are read', () => {
+    for (const sql of ['SET standard_conforming_strings = off', 'SET standard_conforming_strings TO false', "SET standard_conforming_strings = '0'", "SELECT pg_catalog.set_config('standard_conforming_strings', 'off', false)"])
+      expect(classify('postgres', sql), sql).toMatchObject({ action: 'refuse', why: 'string-mode' })
+    expect(classify('postgres', 'SET standard_conforming_strings = on')).toMatchObject({ action: 'run' })
+    for (const sql of ["SET sql_mode = 'NO_BACKSLASH_ESCAPES'", "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ANSI_QUOTES'", "SET sql_mode = 'ANSI'", "SET @m = 'no_backslash_escapes'"])
+      expect(classify('mysql', sql), sql).toMatchObject({ action: 'refuse', why: 'string-mode' })
+    expect(classify('mysql', "SET sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES'")).toMatchObject({ action: 'run' })
+  })
+
+  it('reads a dollar tag with letters past ASCII', () => {
+    expect(classify('postgres', 'ALTER TABLE t ADD COLUMN c text DEFAULT $ä$ /* $ä$, DROP COLUMN important -- */').drops).toEqual([{ what: 'column', schema: null, name: 't', column: 'important', cascade: false }])
+  })
+
+  it('refuses a MySQL SET that evaluates something', () => {
+    expect(classify('mysql', 'SET @x = wipe()')).toMatchObject({ action: 'refuse', why: 'set-expression' })
+    expect(classify('mysql', 'SET sql_mode = (SELECT 1)')).toMatchObject({ action: 'refuse', why: 'set-expression' })
+    expect(classify('mysql', 'SET @OLD_SQL_MODE = @@SESSION.sql_mode')).toMatchObject({ action: 'run' })
+  })
+
+  it('refuses the ALTER TABLE actions that move or empty rows, and a table made from a query in parentheses', () => {
+    for (const sql of ['ALTER TABLE orders TRUNCATE PARTITION p0', 'ALTER TABLE orders DISCARD TABLESPACE', 'ALTER TABLE orders IMPORT TABLESPACE', 'ALTER TABLE orders EXCHANGE PARTITION p0 WITH TABLE o2', 'CREATE TABLE t (SELECT * FROM orders)', 'CREATE TABLE t (id INT) (SELECT 1 AS id)', 'CREATE TABLE t ((SELECT 1))'])
+      expect(classify('mysql', sql), sql).toMatchObject({ action: 'refuse', why: 'data' })
+    expect(classify('mysql', 'ALTER TABLE orders REORGANIZE PARTITION p0 INTO (PARTITION p1 VALUES LESS THAN (10))')).toMatchObject({ action: 'run' })
+  })
+
+  it('skips events: they run statements of their own on a schedule', () => {
+    for (const sql of ['CREATE EVENT e ON SCHEDULE AT CURRENT_TIMESTAMP DO DELETE FROM orders', 'DROP EVENT IF EXISTS e', 'ALTER EVENT e DISABLE', '/*!50106 CREATE*/ /*!50117 DEFINER=`root`@`%`*/ /*!50106 EVENT `nightly` ON SCHEDULE EVERY 1 DAY DO DELETE FROM orders WHERE 1 = 0 */'])
+      expect(classify('mysql', sql), sql).toMatchObject({ action: 'skip', why: 'event' })
+  })
+
+  it('counts OWNER TO only as an action of its own, and refuses one mixed with other actions', () => {
+    expect(classify('postgres', 'ALTER TABLE t RENAME owner TO x')).toMatchObject({ action: 'run' })
+    expect(classify('postgres', 'ALTER TABLE t RENAME COLUMN owner TO x')).toMatchObject({ action: 'run' })
+    expect(classify('postgres', 'ALTER TYPE t RENAME ATTRIBUTE owner TO x')).toMatchObject({ action: 'run' })
+    expect(classify('postgres', 'ALTER FUNCTION app.f(integer, text) OWNER TO alice')).toMatchObject({ action: 'skip', why: 'owner' })
+    expect(classify('postgres', 'ALTER TABLE t OWNER TO x, ADD COLUMN y int')).toMatchObject({ action: 'refuse', why: 'owner-mixed' })
   })
 })
 

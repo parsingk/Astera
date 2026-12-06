@@ -14,6 +14,12 @@ const REFUSED_SHOWN = 50
 const DROPS_SHOWN = 100
 const OTHERS_SHOWN = 20
 const HEAD = 120
+/** The longest name the plan carries (a database's or a table's is at most 64): a file may give any length. */
+const NAME_SHOWN = 128
+/** @param {string} name */
+const short = (name) => (name.length > NAME_SHOWN ? `${name.slice(0, NAME_SHOWN - 1)}…` : name)
+/** Control characters (a line break in a quoted name), which a header comment must not hold. */
+const CONTROL = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]+`, 'g')
 
 /**
  * @typedef {import('./sqlClassify.mjs').Drop} Drop
@@ -27,10 +33,13 @@ const HEAD = 120
 /**
  * @param {'mysql' | 'postgres'} kind
  * @param {string} text
+ * @param {{ mysqlVersion?: number }} [o] the MySQL server's version (80413 for 8.4.13), so the file is read as that
+ *   server reads it (which executable comments it runs)
  * @returns {Prepared}
  */
-export function prepareImport(kind, text) {
-  const split = splitSql(kind, text)
+export function prepareImport(kind, text, o = {}) {
+  // Reading stops one statement past the limit: a file of millions of tiny statements is refused without holding them
+  const split = splitSql(kind, text, { max: IMPORT_STATEMENTS_MAX + 1, ...(o.mysqlVersion !== undefined ? { mysqlVersion: o.mysqlVersion } : {}) })
   /** @type {Array<{ line: number, why: string }>} */
   const problems = [...split.problems]
   /** @type {Array<Entry & { searchPath?: string | null }>} */
@@ -40,7 +49,7 @@ export function prepareImport(kind, text) {
       problems.push({ line: s.line, why: 'too-long' })
       continue
     }
-    const c = classify(kind, s.text)
+    const c = classify(kind, s.text, o.mysqlVersion !== undefined ? { mysqlVersion: o.mysqlVersion } : {})
     raw.push({ line: s.line, action: c.action, kind: c.kind, why: c.why, text: c.text, delimiter: s.delimiter, definerRemoved: c.definerRemoved, drops: c.drops, object: c.object, schema: null, ...(c.searchPath !== undefined ? { searchPath: c.searchPath } : {}) })
   }
   for (const m of split.metas) {
@@ -131,8 +140,8 @@ export function buildPlan(o) {
       if (x === undefined) continue
       const k = key(x.schema, x.name)
       if (d.what === 'table' || d.what === 'matview') addDrop({ schema: x.schema, table: x.name, what: 'table', rows: x.rows, cascade: d.cascade }, `t:${k}`)
-      else if (d.what === 'column' && d.column !== undefined) addDrop({ schema: x.schema, table: x.name, what: 'column', column: d.column, rows: x.rows, cascade: d.cascade }, `c:${k}\u0000${fold(d.column)}`)
-      else if (d.what === 'partition' && d.partition !== undefined) addDrop({ schema: x.schema, table: x.name, what: 'partition', partition: d.partition, rows: x.rows, cascade: d.cascade }, `p:${k}\u0000${fold(d.partition)}`)
+      else if (d.what === 'column' && d.column !== undefined) addDrop({ schema: x.schema, table: x.name, what: 'column', column: short(d.column), rows: x.rows, cascade: d.cascade }, `c:${k}\u0000${fold(d.column)}`)
+      else if (d.what === 'partition' && d.partition !== undefined) addDrop({ schema: x.schema, table: x.name, what: 'partition', partition: short(d.partition), rows: x.rows, cascade: d.cascade }, `p:${k}\u0000${fold(d.partition)}`)
     }
 
   const mine = kind === 'mysql' ? target.database : target.schema
@@ -141,7 +150,7 @@ export function buildPlan(o) {
   /** @param {string | null | undefined} s */
   const other = (s) => {
     if (s === null || s === undefined || s === '' || (mine !== undefined && fold(s) === fold(mine))) return
-    if (!others.some((x) => fold(x) === fold(s))) others.push(s)
+    if (!others.some((x) => fold(x) === fold(short(s)))) others.push(short(s))
   }
   for (const e of runs) {
     if (e.kind.endsWith(' SCHEMA') && e.object !== null) other(e.object.name)
@@ -180,7 +189,8 @@ const MYSQL_BODIES = /^(?:CREATE|ALTER) (?:PROCEDURE|FUNCTION|TRIGGER|EVENT)$/
  * @param {string[]} header
  */
 export function sqlFile(kind, entries, header) {
-  const out = header.map((h) => `-- ${h}`)
+  // A name may hold a line break (both servers allow it quoted): every header line stays one comment line
+  const out = header.map((h) => `-- ${h.replace(CONTROL, ' ')}`)
   if (out.length > 0) out.push('')
   /** @param {string} text @param {string} end */
   const ended = (text, end) => {

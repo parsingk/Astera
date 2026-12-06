@@ -7,8 +7,10 @@
 // that goes away does not stop it); it has its own limits, IMPORT_STATEMENT_MS a statement and IMPORT_MAX_MS in all.
 // Progress is posted as it goes. The last import of each profile is kept in memory and in a record under the temp
 // folder (lib/importStore.mjs), written as it goes without holding the import up; a view that opens asks for it, and a
-// plugin that stopped mid import reads its record as stopped when it starts again. What a failed or stopped MySQL
-// import did not run comes back as a file `mysql` runs.
+// plugin that stopped mid import reads its record as stopped when it starts again (a PostgreSQL import it stopped was
+// rolled back, and its record says so). What a failed or stopped MySQL import did not run comes back as a file `mysql`
+// runs. A MySQL file is read as its server reads it (which executable comments run), so the plan connects first. At
+// most UPLOADS_MAX uploads and PLANS_MAX plans are kept, the oldest let go; a new plan of a file replaces its last.
 import { buildPlan, dropTargets, prepareImport, sqlFile } from './importPlan.mjs'
 import { textPiece } from './results.mjs'
 import { quoteName } from './sqlClassify.mjs'
@@ -25,6 +27,14 @@ const READ_MS = 10_000
 const READ_ROWS = 100_001
 const NAME_MAX = 128
 const FILE_NAME_MAX = 255
+const UPLOADS_MAX = 3
+const PLANS_MAX = 5
+
+/** MySQL's version as its executable comments name it (80413 for 8.4.13), or undefined. @param {unknown} server */
+const mysqlVersionOf = (server) => {
+  const m = /^MySQL (\d+)\.(\d+)\.(\d+)/.exec(String(server))
+  return m === null ? undefined : Number(m[1]) * 10_000 + Number(m[2]) * 100 + Number(m[3])
+}
 
 /**
  * @typedef {import('./profile.mjs').Profile} Profile
@@ -44,7 +54,7 @@ const FILE_NAME_MAX = 255
 export function createImports(deps) {
   /** @type {Map<string, { text: string, at: number }>} */
   const uploads = new Map()
-  /** @type {Map<string, { plan: Plan, profile: Profile, entries: Entry[], expiresAt: number, text: string | null }>} */
+  /** @type {Map<string, { plan: Plan, profile: Profile, uploadId: string, entries: Entry[], expiresAt: number, text: string | null }>} */
   const plans = new Map()
   /** @type {Map<string, Live>} */
   const records = new Map()
@@ -198,14 +208,16 @@ export function createImports(deps) {
     live.running = null
     live.state = state
     live.failed = failed
-    // The plugin stopped: the record stays running, and reads as stopped when the plugin starts again
-    if (stopping) return
-    progress(true)
+    if (!stopping) progress(true)
     const done = /** @type {number} */ (live.done)
-    record(async () => {
-      await deps.store.end(id, failed !== null ? { state, done, failed } : { state, done })
-      deps.store.markLive(id, false)
-    })
+    // The plugin stopping leaves a MySQL import's record running (read as stopped where it got to); a PostgreSQL import
+    // it stopped was rolled back, and one that ended first ended: their records say so
+    if (!stopping || state === 'done' || live.kind === 'postgres')
+      record(async () => {
+        await deps.store.end(id, failed !== null ? { state, done, failed } : { state, done })
+        deps.store.markIdle(id, live.jobId)
+      })
+    if (stopping) return
     deps.jobs.finish(live.jobId, { state, total: live.total, done, ...(failed !== null ? { failed } : {}) })
   }
 
@@ -222,6 +234,7 @@ export function createImports(deps) {
         if (m.text.length > IMPORT_MAX_CHARS) return refuse('bad-input', 'a file is at most 5 MiB')
         const uploadId = deps.newId()
         uploads.set(uploadId, { text: m.text, at: deps.now() })
+        for (const old of uploads.keys()) if (uploads.size > UPLOADS_MAX) uploads.delete(old)
         return granted({ uploadId })
       }
       const u = typeof m.uploadId === 'string' ? uploads.get(m.uploadId) : undefined
@@ -253,48 +266,66 @@ export function createImports(deps) {
       if (typeof named !== 'string' || named === '' || named.length > NAME_MAX)
         return refuse('bad-input', kind === 'mysql' ? 'pick the database to import into' : 'pick the schema names without a schema go to')
       const target = { [key]: named }
-      const prepared = prepareImport(kind, u.text)
-      const schemas = [...new Set(dropTargets(kind, prepared, target).map((x) => x.schema).filter((s) => s !== ''))]
+      const text = u.text
+      /** @type {import('./importPlan.mjs').Prepared} */
+      let prepared
       /** @type {Array<{ schema: string, name: string, rows: number | null }>} */
       let existing = []
       let foldCase = kind === 'mysql'
-      if (schemas.length > 0)
-        try {
-          const read = await deps.withinCall(
-            (async () => {
-              const held = await deps.connections.acquire(profile)
-              try {
+      try {
+        const read = await deps.withinCall(
+          (async () => {
+            /** @type {{ conn: any, release(): void, discard(): void } | null} */
+            let held = null
+            try {
+              // MySQL's version decides which executable comments its server runs: the file is read as that server reads it
+              if (kind === 'mysql') held = await deps.connections.acquire(profile)
+              const mysqlVersion = held !== null ? mysqlVersionOf(held.conn.server) : undefined
+              const prepared = prepareImport(kind, text, mysqlVersion !== undefined ? { mysqlVersion } : {})
+              const schemas = [...new Set(dropTargets(kind, prepared, target).map((x) => x.schema).filter((s) => s !== ''))]
+              /** @type {unknown[][]} */
+              let rows = []
+              let fold = false
+              if (schemas.length > 0) {
+                held ??= await deps.connections.acquire(profile)
                 const ro = { readOnly: true, timeoutMs: READ_MS, maxRows: READ_ROWS }
-                /** @type {{ rows: unknown[][] }} */
-                let r
-                let fold = false
                 if (kind === 'mysql') {
                   const lc = await held.conn.run('SELECT @@lower_case_table_names', ro)
                   fold = String(lc.rows[0]?.[0] ?? '0') !== '0'
-                  r = await held.conn.run(`SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA IN (${schemas.map(() => '?').join(', ')})`, { ...ro, values: schemas })
+                  rows = (await held.conn.run(`SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA IN (${schemas.map(() => '?').join(', ')})`, { ...ro, values: schemas })).rows
                 } else
-                  r = await held.conn.run(
-                    "SELECT n.nspname, c.relname, CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'm') AND n.nspname = ANY($1)",
-                    { ...ro, values: [schemas] }
-                  )
-                held.release()
-                return { rows: r.rows, fold }
-              } catch (e) {
-                held.discard()
-                throw e
+                  rows = (
+                    await held.conn.run(
+                      "SELECT n.nspname, c.relname, CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'm') AND n.nspname = ANY($1)",
+                      { ...ro, values: [schemas] }
+                    )
+                  ).rows
               }
-            })()
-          )
-          foldCase = kind === 'mysql' && read.fold
-          existing = read.rows.map((row) => {
-            const n = row[2] === null || row[2] === undefined || row[2] === '' ? null : Number(row[2])
-            return { schema: String(row[0]), name: String(row[1]), rows: n !== null && Number.isFinite(n) ? n : null }
-          })
-        } catch (e) {
-          return refuse(/** @type {any} */ (e)?.timeout === true ? 'timeout' : 'failed', words(e))
-        }
+              const done = held
+              held = null
+              done?.release()
+              return { prepared, rows, fold }
+            } catch (e) {
+              held?.discard()
+              throw e
+            }
+          })()
+        )
+        prepared = read.prepared
+        foldCase = kind === 'mysql' && read.fold
+        existing = read.rows.map((row) => {
+          const n = row[2] === null || row[2] === undefined || row[2] === '' ? null : Number(row[2])
+          return { schema: String(row[0]), name: String(row[1]), rows: n !== null && Number.isFinite(n) ? n : null }
+        })
+      } catch (e) {
+        return refuse(/** @type {any} */ (e)?.timeout === true ? 'timeout' : 'failed', words(e))
+      }
       const plan = buildPlan({ id: deps.newId(), kind, fileName: o.fileName, profileName: profile.name, target, prepared, existing, foldCase })
-      plans.set(plan.id, { plan, profile, entries: prepared.entries.filter((e) => e.action === 'run'), expiresAt: deps.now() + IMPORT_PLAN_MS, text: null })
+      const uploadId = /** @type {string} */ (o.uploadId)
+      // The panel acts on the last plan of a file (planned again when the target changes); the oldest go past PLANS_MAX
+      for (const [id, p] of plans) if (p.uploadId === uploadId) plans.delete(id)
+      plans.set(plan.id, { plan, profile, uploadId, entries: prepared.entries.filter((e) => e.action === 'run'), expiresAt: deps.now() + IMPORT_PLAN_MS, text: null })
+      for (const old of plans.keys()) if (plans.size > PLANS_MAX) plans.delete(old)
       return granted({ plan })
     },
 
@@ -339,7 +370,7 @@ export function createImports(deps) {
       live.jobId = deps.jobs.start({ view, kind: 'import', stop: () => stopLive(live) })
       records.set(profileId, live)
       rests.delete(profileId)
-      deps.store.markLive(profileId, true)
+      deps.store.markLive(profileId, live.jobId)
       const rec = { jobId: live.jobId, fileName: live.fileName, kind: live.kind, target: live.target, total: live.total, entries: live.entries }
       record(() => deps.store.start(profileId, rec))
       void run(live, p.profile)
@@ -382,11 +413,16 @@ export function createImports(deps) {
 
     /** @param {string} profileId */
     async dismiss(profileId) {
-      if (records.get(profileId)?.state === 'running') return refuse('import-busy', 'the import is still running')
-      records.delete(profileId)
-      rests.delete(profileId)
-      // After the record's writes still on their way, so none of them makes it again
+      const was = records.get(profileId)
+      if (was?.state === 'running') return refuse('import-busy', 'the import is still running')
+      // After the record's writes still on their way, so none of them makes it again; until the record is gone, a view
+      // asking sees the import as it ended, not its record half written
       await record(() => deps.store.remove(profileId))
+      // An import started meanwhile is no longer the one dismissed
+      if (records.get(profileId) === was) {
+        records.delete(profileId)
+        rests.delete(profileId)
+      }
       return granted({})
     },
 

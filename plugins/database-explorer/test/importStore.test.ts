@@ -26,7 +26,7 @@ describe('the import record', () => {
   it('keeps an import’s record and its progress, and reads a running one left by a stopped plugin as stopped', async () => {
     const store = createImportStore({ base, fs: fsp, now: () => 1000 })
     await store.start(ID, rec)
-    store.markLive(ID, true)
+    store.markLive(ID, 'j1')
     await store.progress(ID, { done: 12, running: 13 })
     const read = await store.read(ID)
     expect(read?.rec).toMatchObject({ ...rec, at: 1000 })
@@ -38,9 +38,9 @@ describe('the import record', () => {
   it('ends, and is removed', async () => {
     const store = createImportStore({ base, fs: fsp, now: () => 1000 })
     await store.start(ID, rec)
-    store.markLive(ID, true)
+    store.markLive(ID, 'j1')
     await store.end(ID, { state: 'failed', done: 1, failed: { number: 2, line: 2, text: 'CREATE TABLE b (id INT)', message: 'exists' } })
-    store.markLive(ID, false)
+    store.markIdle(ID, 'j1')
     expect((await store.read(ID))?.state).toEqual({ state: 'failed', done: 1, failed: { number: 2, line: 2, text: 'CREATE TABLE b (id INT)', message: 'exists' } })
     await store.remove(ID)
     expect(await store.read(ID)).toBeNull()
@@ -86,6 +86,49 @@ describe('the import record', () => {
       await store.remove(ID)
       expect(JSON.parse(await fsp.readFile(outside, 'utf8')).at).toBe(1)
     }
+  })
+
+  // Final review: the folder has a fixed name in a temporary folder other accounts may write to
+  it('refuses a record folder that is a link, and never writes through a link', async () => {
+    const elsewhere = path.join(path.dirname(base), 'elsewhere')
+    await fsp.mkdir(elsewhere)
+    const linked = path.join(path.dirname(base), 'linked')
+    let made = true
+    try {
+      await fsp.symlink(elsewhere, linked, 'dir')
+    } catch {
+      made = false
+    }
+    if (made) await expect(createImportStore({ base: path.join(linked, 'imports'), fs: fsp, now: () => 1 }).start(ID, rec)).rejects.toThrow(/folder of its own/)
+    const store = createImportStore({ base, fs: fsp, now: () => 1000 })
+    await store.start(ID, rec)
+    const outside = path.join(path.dirname(base), 'outside.txt')
+    await fsp.writeFile(outside, 'keep')
+    await fsp.rm(path.join(base, `${ID}.state.json`))
+    try {
+      await fsp.symlink(outside, path.join(base, `${ID}.state.json`), 'file')
+    } catch {
+      return
+    }
+    await store.progress(ID, { done: 1, running: 2 }).catch(() => {})
+    expect(await fsp.readFile(outside, 'utf8')).toBe('keep')
+  })
+
+  it('writes the record whole, leaving no part file', async () => {
+    const store = createImportStore({ base, fs: fsp, now: () => 1000 })
+    await store.start(ID, rec)
+    expect((await fsp.readdir(base)).sort()).toEqual([`${ID}.json`, `${ID}.state.json`])
+  })
+
+  // Final review: a late end of the previous import unmarked the one started right after it
+  it('keeps an import live until its own end, not an earlier one’s', async () => {
+    const store = createImportStore({ base, fs: fsp, now: () => 1000 })
+    await store.start(ID, rec)
+    store.markLive(ID, 'j2')
+    store.markIdle(ID, 'j1')
+    expect((await store.read(ID))?.state.state).toBe('running')
+    store.markIdle(ID, 'j2')
+    expect((await store.read(ID))?.state.state).toBe('stopped')
   })
 
   it('reads nothing when there is no record or no folder', async () => {
