@@ -22,7 +22,7 @@
     "check:codex-baseline": "node scripts/check-codex-baseline.mjs",
     "build": "electron-vite build",
     "build:packages": "node scripts/build-packages.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p packages/client/tsconfig.json && tsc --noEmit -p packages/plugin-sdk/tsconfig.json && tsc --noEmit -p examples/sdk/tsconfig.json && tsc --noEmit -p examples/plugins/tsconfig.json && tsc --noEmit -p plugins/sonarqube-check/tsconfig.json && tsc --noEmit -p plugins/docker-explorer/tsconfig.json && tsc --noEmit -p plugins/database-explorer/tsconfig.json && tsc --noEmit -p plugins/playwright-testing/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p packages/client/tsconfig.json && tsc --noEmit -p packages/plugin-sdk/tsconfig.json && tsc --noEmit -p examples/sdk/tsconfig.json && tsc --noEmit -p examples/plugins/tsconfig.json && tsc --noEmit -p plugins/sonarqube-check/tsconfig.json && tsc --noEmit -p plugins/docker-explorer/tsconfig.json && tsc --noEmit -p plugins/database-explorer/tsconfig.json && tsc --noEmit -p plugins/playwright-testing/tsconfig.json && tsc --noEmit -p plugins/http-client/tsconfig.json",
     "test": "vitest run",
     "dist": "electron-vite build && npm run host-runtime && electron-builder --publish never",
     "dist:win": "electron-vite build && npm run host-runtime && electron-builder --win --publish never",
