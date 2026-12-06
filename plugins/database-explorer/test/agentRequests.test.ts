@@ -3,7 +3,7 @@
 // approval ends, is claimed by one Run only, and leaves the panels' list once, whatever ended it.
 import { describe, it, expect } from 'vitest'
 
-const { createAgentRequests } = await import('../lib/agentRequests.mjs')
+const { createAgentRequests, CLAIM_MS } = await import('../lib/agentRequests.mjs')
 
 const REQ = {
   kind: 'write',
@@ -48,6 +48,21 @@ function rig() {
 }
 
 describe('agent requests', () => {
+  // Final review I3: Run claims it, and a write that never starts after that still ends
+  it('ends a claimed request that never started, and leaves one that did to its run', async () => {
+    const { r, advance } = rig()
+    const lost = r.add(REQ)
+    r.claim('req-1')
+    await advance(CLAIM_MS)
+    expect(await lost).toEqual({ state: 'not-run', detail: 'Run was pressed in Database Explorer, but the write never started' })
+    const ran = r.add({ ...REQ, expiresAt: 10_000_000 })
+    r.claim('req-2')
+    r.started('req-2')
+    await advance(CLAIM_MS)
+    r.settle('req-2', { state: 'committed', affectedRows: 2 })
+    expect(await ran).toEqual({ state: 'committed', affectedRows: 2 })
+  })
+
   it('posts a request to the panels and answers not-approved when Astera’s approval ends (Review Focus 1)', async () => {
     const { r, posted, advance } = rig()
     const outcome = r.add(REQ)
@@ -75,7 +90,8 @@ describe('agent requests', () => {
     expect(r.claim('req-1')).toBeNull()
     expect(r.decline('req-1')).toBe(false)
     expect(posted.filter((m) => m.type === 'agent.request-end')).toEqual([{ v: 1, type: 'agent.request-end', id: 'req-1' }])
-    // Claimed, it runs past the approval's end: the run settles it
+    // Claimed and started, it runs past the approval's end: the run settles it
+    r.started('req-1')
     await advance(700_000)
     r.settle('req-1', { state: 'committed', affectedRows: 1 })
     expect(await outcome).toEqual({ state: 'committed', affectedRows: 1 })
@@ -93,6 +109,6 @@ describe('agent requests', () => {
     expect(await mine).toEqual({ state: 'declined', detail: 'the person declined it in Database Explorer' })
     expect(posted.at(-1)).toEqual({ v: 1, type: 'agent.request-end', id: 'req-1' })
     r.stopAll()
-    expect(await other).toEqual({ state: 'failed', detail: 'Database Explorer stopped before it ran' })
+    expect(await other).toEqual({ state: 'not-run', detail: 'Database Explorer stopped before it ran' })
   })
 })

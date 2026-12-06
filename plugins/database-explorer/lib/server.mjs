@@ -18,7 +18,7 @@ import { checkExport, createExports, startExport } from './exports.mjs'
 import { createImports } from './imports.mjs'
 import { createImportStore } from './importStore.mjs'
 import { createJobs } from './jobs.mjs'
-import { checkProfile, isProfileId, secretName } from './profile.mjs'
+import { checkProfile, fingerprint, isProfileId, secretName } from './profile.mjs'
 import { cellOf, createResults, PAGE_BYTES } from './results.mjs'
 import { checkScan, scan, value } from './redisRead.mjs'
 import { checkStatement, explainText, schema } from './sql.mjs'
@@ -59,6 +59,8 @@ const SQL_KINDS = new Set(['mysql', 'postgres'])
 const KEY_MAX = 65_536
 /** A panel's project, as ui/lib/profiles.js keys it. */
 const PROJECT_KEY = /^(none|p[0-9a-f]{8})$/
+/** The waiting requests one answer carries, as JSON: Astera takes at most 64 KiB (the final review). */
+const PENDING_BYTES = 48_000
 
 /**
  * @param {string} problem
@@ -100,7 +102,8 @@ export function createServer(deps) {
     newId,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
-    settleAgent: (id, outcome) => requests.settle(id, outcome)
+    settleAgent: (id, outcome) => requests.settle(id, outcome),
+    startAgent: (id) => requests.started(id)
   })
   const storage = deps.storage ?? { get: async () => undefined }
   const agentTools = createAgentTools({ storage, connections, requests, now: deps.now, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout })
@@ -395,8 +398,14 @@ export function createServer(deps) {
           requests.settle(r.id, { state: 'not-allowed', detail })
           return refuse('not-allowed', detail)
         }
+        // The card showed where the write goes: a profile edited since then sends nothing elsewhere
+        if (fingerprint(profile) !== r.fingerprint) {
+          const detail = `${r.profileName} changed since the agent asked (its host, port, database, user or TLS): the write did not run`
+          requests.settle(r.id, { state: 'not-run', detail })
+          return refuse('profile-changed', detail)
+        }
         const w = writes.plan({ profile, sql: r.sql, timeoutS: undefined, agentRequest: r.id })
-        if (!w.ok) requests.settle(r.id, { state: 'failed', detail: w.detail })
+        if (!w.ok) requests.settle(r.id, { state: 'not-run', detail: w.detail })
         return w.ok ? { v: 1, ok: true, plan: w.plan } : refuse(w.problem, w.detail)
       }
       const p = profileOf(m.profile, true)
@@ -475,7 +484,18 @@ export function createServer(deps) {
     // The agent requests waiting in the panel's project, and how many wait in others
     'agent.pending'(m) {
       if (typeof m.project !== 'string' || !PROJECT_KEY.test(m.project)) return refuse('bad-message', 'project is the panel’s project key')
-      return { v: 1, ok: true, requests: requests.pending(m.project), elsewhere: requests.elsewhere(m.project) }
+      // Oldest first, as many as one answer carries; the rest show once these are decided
+      const all = requests.pending(m.project)
+      /** @type {object[]} */
+      const shown = []
+      let bytes = 200
+      for (const r of all) {
+        const n = Buffer.byteLength(JSON.stringify(r)) + 1
+        if (bytes + n > PENDING_BYTES) break
+        shown.push(r)
+        bytes += n
+      }
+      return { v: 1, ok: true, requests: shown, more: all.length - shown.length, elsewhere: requests.elsewhere(m.project) }
     },
     'agent.decline'(m) {
       return { v: 1, ok: true, declined: requests.decline(m.id) }

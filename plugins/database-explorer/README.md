@@ -157,12 +157,14 @@ the first click).
 ## Agent tools
 
 Agents in a project can call seven tools through Astera (`list_plugin_tools` and `call_plugin_tool`, or
-`astera plugins call` from a session's shell), on the connections you allow for them.
+`astera plugins call` from a session's shell), on the connections you allow for them. Connections are kept per project,
+so a call that names no project is refused (from your own terminal, name one with `--project`).
 
 - **Allow AI agents to use this connection**, in a connection's form, is off until you turn it on, and cannot be on for
   a production connection (marking a connection production turns it off). Agents then read that connection's data at
   once, and what they read goes to their model provider; the password never goes to them. Connect such a connection
-  with an account that may only read.
+  with an account that may only read. A panel opened with no project offers no switch: agents use their own project's
+  connections.
 - `connections` names the project's allowed connections (id, name, kind, host, port, database; no user, no password);
   `schema` reads the schema by the list's levels; `query` runs one statement that reads, in read mode, within 25
   seconds, and answers at most 200 rows, each value cut at 1,000 characters and 40,000 characters in all, with the
@@ -172,13 +174,18 @@ Agents in a project can call seven tools through Astera (`list_plugin_tools` and
   (`SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`, and MySQL's `DESCRIBE`), and it may call no function that ends or signals
   backends, reloads the server, holds a lock past the transaction, reads or writes the server's files or large objects,
   or runs SQL given as text (`pg_terminate_backend`, `pg_read_file`, `lo_export`, `dblink…`, `query_to_xml`,
-  `LOAD_FILE`, `GET_LOCK` and the like), nor use MySQL's `INTO OUTFILE` or `INTO DUMPFILE`. The same words inside a
-  string or a quoted name are not refused. This is a second line: the read-only account is the first.
-- `write` asks for one statement on a card in the panel: who asked (the session's name and its agent, or your own
-  terminal), the connection, the database and the statement. **Run** runs it in a transaction you commit or roll back,
-  as your own writes run; **Decline** refuses it. The agent hears committed with the rows changed, or why not (declined,
-  rolled back, not approved in time, failed). A card not decided within 10 minutes is refused, and a connection switched
-  off, or marked production, after the agent asked is refused at Run. Astera shows a notice and a dot on the plugin's
+  `LOAD_FILE`, `GET_LOCK` and the like), nor use MySQL's `INTO OUTFILE` or `INTO DUMPFILE`. A PostgreSQL `U&"…"` name
+  and a backslash just before a quote are refused too, since a server could read them differently from the plugin. The
+  same words inside a string or a quoted name are not refused. This is a second line: the read-only account is the first.
+  MySQL functions a server adds of its own are not known to the plugin.
+- `write` asks for one statement of at most 20,000 bytes on a card in the panel: who asked (the session's name and its
+  agent, or your own terminal), the connection, the database and the statement. **Run** runs it in a transaction you
+  commit or roll back, as your own writes run (a MySQL statement that commits at once says so instead); **Decline**
+  refuses it. The agent hears committed with the rows changed; or that nothing changed (declined, rolled back, not
+  approved in time, not run); or a failure when it ran and failed or may have (an error after Run, a commit the database
+  did not answer). A card not decided within 10 minutes is refused. At Run, a connection switched off, marked
+  production or pointed elsewhere (host, port, database, user or TLS) since the agent asked is refused, and a write that
+  does not start within about 2 minutes of Run ends as not run. Astera shows a notice and a dot on the plugin's
   sidebar icon while a request waits; a panel open in another project says how many wait there.
 - **Agent activity**, under the connection list, lists what agents asked of the plugin in this project (Astera keeps the
   last 200 calls of 7 days): when, who, the tool, the answer's summary and how it ended.

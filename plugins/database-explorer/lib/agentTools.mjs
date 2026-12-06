@@ -11,6 +11,7 @@ import { allowedProfiles, projectKey } from './agentProfiles.mjs'
 import { maskRows } from './agentMask.mjs'
 import { agentRefusal } from './agentRefuse.mjs'
 import { MYSQL_ROW_CHANGES, firstWord } from './drivers/common.mjs'
+import { fingerprint } from './profile.mjs'
 import { checkScan, scan, value } from './redisRead.mjs'
 import { cellOf } from './results.mjs'
 import { checkStatement, explainText, schema } from './sql.mjs'
@@ -20,6 +21,8 @@ export const VALUE_MAX = 1000
 export const ANSWER_MAX = 40_000
 /** A query's limit: its answer arrives within Astera's 30 seconds for a read tool. */
 export const QUERY_S = 25
+/** The longest statement an agent may ask to write: its card, and the panel's list of cards, fit Astera's 64 KiB. */
+export const WRITE_BYTES = 20_000
 const GRACE_MS = 1000
 /** When an approval ends if Astera named none (it always does for a change tool). */
 const APPROVAL_MS = 600_000
@@ -40,6 +43,8 @@ const startOf = (s) => {
 }
 /** @param {number} n @param {string} one */
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`
+const NO_PROJECT =
+  "Database Explorer keeps its connections per project, and this call names none: call it from a session in a project, or name one with --project from your own terminal"
 /** @param {string} id */
 const notAllowed = (id) =>
   `connection ${id} is not one agents may use in this project: in Database Explorer, turn on Allow AI agents for it (never for a production connection)`
@@ -61,7 +66,9 @@ function answerRows(columns, raw, more, mask) {
     const t = c.text === null ? (c.binary !== undefined ? `<${c.binary} bytes>` : null) : c.text
     if (t === null || t.length <= VALUE_MAX) return t
     valuesCut++
-    return `${t.slice(0, VALUE_MAX)}…`
+    // Never between the two halves of a surrogate pair
+    const last = t.charCodeAt(VALUE_MAX - 1)
+    return `${t.slice(0, last >= 0xd800 && last <= 0xdbff ? VALUE_MAX - 1 : VALUE_MAX)}…`
   }
   const rows = m.rows.slice(0, ROWS_MAX).map((r) => r.map(text))
   let cut = more || m.rows.length > ROWS_MAX
@@ -89,8 +96,9 @@ export function createAgentTools(deps) {
    * @returns {Promise<{ profile: Profile } | { refused: { problem: string, detail: string } }>}
    */
   const profileFor = async (input, call, kind, tool) => {
+    if (call.project === null) return refused('no-project', NO_PROJECT)
     if (typeof input.connection !== 'string' || input.connection === '') return refused('bad-input', 'connection is the id of a connection from the connections tool')
-    const profile = (await allowedProfiles(deps.storage, call.project?.root ?? null)).find((p) => p.id === input.connection)
+    const profile = (await allowedProfiles(deps.storage, call.project.root)).find((p) => p.id === input.connection)
     if (profile === undefined) return refused('not-allowed', notAllowed(input.connection))
     if (kind === 'sql' && profile.kind === 'redis') return refused('wrong-kind', `${profile.name} is Redis: ${tool} is for MySQL and PostgreSQL`)
     if (kind === 'redis' && profile.kind !== 'redis') return refused('wrong-kind', `${profile.name} is ${profile.kind === 'mysql' ? 'MySQL' : 'PostgreSQL'}: ${tool} is for Redis`)
@@ -154,7 +162,8 @@ export function createAgentTools(deps) {
   /** @type {Record<string, (input: Record<string, unknown>, call: Call) => Promise<object>>} */
   const tools = {
     async connections(_input, call) {
-      const list = await allowedProfiles(deps.storage, call.project?.root ?? null)
+      if (call.project === null) return refused('no-project', NO_PROJECT)
+      const list = await allowedProfiles(deps.storage, call.project.root)
       return {
         summary: `${count(list.length, 'connection')} allowed for agents`,
         data: { connections: list.map((p) => ({ id: p.id, name: p.name, kind: p.kind, host: p.host, port: p.port, database: p.database })) }
@@ -221,6 +230,8 @@ export function createAgentTools(deps) {
       if ('refused' in p) return p
       const st = checkStatement(input.sql, undefined)
       if (!st.ok) return refused('bad-input', st.detail)
+      if (Buffer.byteLength(st.sql) > WRITE_BYTES)
+        return refused('too-long', `a statement an agent asks to write is at most ${WRITE_BYTES.toLocaleString('en')} bytes, so its card can show it`)
       const approveBy = typeof call.approveBy === 'string' ? Date.parse(call.approveBy) : Number.NaN
       const root = call.project?.root ?? null
       const outcome = await deps.requests.add({
@@ -234,8 +245,11 @@ export function createAgentTools(deps) {
         project: projectKey(root),
         projectName: call.project?.name ?? null,
         root,
-        expiresAt: Number.isNaN(approveBy) ? deps.now() + APPROVAL_MS : approveBy
+        expiresAt: Number.isNaN(approveBy) ? deps.now() + APPROVAL_MS : approveBy,
+        fingerprint: fingerprint(p.profile)
       })
+      // It ran and failed, or may have run: a failure, never "refused", which says nothing ran
+      if (outcome.state === 'failed') throw new Error(outcome.detail)
       if (outcome.state !== 'committed') return refused(outcome.state, outcome.detail)
       const changed = typeof outcome.affectedRows === 'number' ? `, ${count(outcome.affectedRows, 'row')} changed` : ''
       return {

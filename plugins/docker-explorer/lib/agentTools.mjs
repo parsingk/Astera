@@ -13,7 +13,8 @@ export const AGENTS_KEY = 'agents:contexts'
 export const ANSWER_MAX = 40_000
 export const TAIL_MAX = 500
 export const TAIL_DEFAULT = 200
-const LOGS_TIMEOUT_MS = 20_000
+/** Within Astera's 30 seconds for a read tool, after the status read (12 s at most) that finds the context. */
+const LOGS_TIMEOUT_MS = 15_000
 const LOGS_BYTES = 8 * 1024 * 1024
 /** How much of an action's output the agent hears, its end. */
 const OUTPUT_KEPT = 4000
@@ -203,7 +204,7 @@ export function createAgentTools(deps) {
       const stderr = endOf(r.stderr ?? '', Math.floor(room / 4))
       const stdout = endOf(r.stdout ?? '', room - JSON.stringify(stderr).length)
       const cut = stdout.length < (r.stdout ?? '').length || stderr.length < (r.stderr ?? '').length
-      const lines = (stdout.match(/\n/g) ?? []).length
+      const lines = (stdout.match(/\n/g) ?? []).length + (stderr.match(/\n/g) ?? []).length
       return { summary: `logs of ${input.container.slice(0, 12)} on ${c.ctx.name}: ${count(lines, 'line')}${cut ? ', cut' : ''}`, data: { context: c.ctx.name, container: input.container, stdout, stderr, cut } }
     },
 
@@ -225,6 +226,8 @@ export function createAgentTools(deps) {
         input: p.target.input,
         expiresAt: Number.isNaN(approveBy) ? deps.now() + APPROVAL_MS : approveBy
       })
+      // It ran and failed, or may have run part way: a failure, never "refused", which says nothing ran
+      if (outcome.state === 'failed') throw new Error(outcome.detail)
       if (outcome.state !== 'done') return refused(outcome.state, outcome.detail)
       return { summary: `${p.plan.command}: done`, data: { outcome: 'done', command: p.plan.command, output: outcome.output } }
     }
@@ -265,7 +268,7 @@ export function createAgentTools(deps) {
     outcomeOf(r, output) {
       const kept = output.slice(-OUTPUT_KEPT)
       if (r.failure === undefined && r.code === 0) return { state: 'done', output: kept }
-      if (r.failure === 'cancelled') return { state: 'cancelled', detail: 'it was stopped in Docker Explorer before it finished' }
+      if (r.failure === 'cancelled') return { state: 'failed', detail: 'it was stopped in Docker Explorer before it finished, and may have run part way' }
       if (r.failure === 'timeout') return { state: 'failed', detail: 'it ran past its time limit and was stopped' }
       const last = kept.trim().split(/\r?\n/).at(-1) ?? ''
       return { state: 'failed', detail: r.failure !== undefined ? (r.detail ?? r.failure) : `docker exited with ${r.code}${last !== '' ? `: ${last}` : ''}` }

@@ -5,8 +5,8 @@
 // renewing it, and when the plugin stops. On MySQL only a statement that changes rows (MYSQL_ROW_CHANGES, its first word
 // read past comments) runs in a transaction: MySQL commits before a schema change, a grant, a lock and the like, so any
 // other statement is said to commit at once before approval and runs without one, no rollback offered after it. A plan
-// made for an agent's request (plugin agent tools design §6) tells the request how its write ended: committed, rolled
-// back by the person, by itself or at a stop, or failed.
+// made for an agent's request (plugin agent tools design §6) tells the request how its write ended: committed; rolled back
+// by the person, by itself or at a stop (nothing changed); not run; or failed, when it ran and failed or may have run.
 import { MYSQL_ROW_CHANGES, firstWord, isTimeout } from './drivers/common.mjs'
 import { checkStatement } from './sql.mjs'
 
@@ -27,7 +27,7 @@ const STOPPED = 'its panel stopped holding it, or Database Explorer stopped, so 
 /**
  * @param {{ connections: ReturnType<typeof import('./connections.mjs').createConnections>, jobs: ReturnType<typeof import('./jobs.mjs').createJobs>,
  *   results: ReturnType<typeof import('./results.mjs').createResults>, post(m: object): Promise<void>, now(): number, newId(): string,
- *   setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout, settleAgent?(id: string, outcome: Outcome): void }} deps
+ *   setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout, settleAgent?(id: string, outcome: Outcome): void, startAgent?(id: string): void }} deps
  */
 export function createWrites(deps) {
   /** @type {Map<string, Plan>} */
@@ -94,9 +94,10 @@ export function createWrites(deps) {
       if (plan === undefined) return { ok: false, problem: 'no-plan', detail: 'that approval is no longer open: ask again' }
       plans.delete(plan.id)
       if (deps.now() > plan.expiresAt) {
-        settle(plan.agentRequest, { state: 'failed', detail: 'its approval in Database Explorer waited too long and was not run' })
+        settle(plan.agentRequest, { state: 'not-run', detail: 'its approval in Database Explorer waited too long and was not run' })
         return { ok: false, problem: 'no-plan', detail: 'that approval waited too long: ask again' }
       }
+      if (plan.agentRequest !== null) deps.startAgent?.(plan.agentRequest)
       /** @type {Tx} */
       const tx = { held: null, timer: null, state: 'running', agentRequest: plan.agentRequest, affectedRows: null }
       const id = deps.jobs.start({
@@ -123,7 +124,7 @@ export function createWrites(deps) {
           // Stopped while it waited for a connection (its stop found nothing held): nothing runs, the connection goes
           if (stopped(id)) {
             done(id, tx)
-            settle(tx.agentRequest, { state: 'failed', detail: 'its panel stopped holding it, or Database Explorer stopped, before it ran' })
+            settle(tx.agentRequest, { state: 'not-run', detail: 'its panel stopped holding it, or Database Explorer stopped, before it ran' })
             return
           }
           const conn = tx.held.conn
@@ -160,7 +161,12 @@ export function createWrites(deps) {
               .then((/** @type {{ partial?: boolean } | undefined} */ rb) => {
                 done(id, tx)
                 deps.jobs.finish(id, { rolledBack: true, detail: 'time', ...(rb?.partial ? { partial: true } : {}) })
-                settle(tx.agentRequest, { state: 'rolled-back', detail: `nobody committed it within ${TX_MAX_MS / 60_000} minutes, so it was rolled back` })
+                settle(
+                  tx.agentRequest,
+                  rb?.partial
+                    ? { state: 'failed', detail: `nobody committed it within ${TX_MAX_MS / 60_000} minutes, so it was rolled back, but a table that keeps no transactions kept its change` }
+                    : { state: 'rolled-back', detail: `nobody committed it within ${TX_MAX_MS / 60_000} minutes, so it was rolled back` }
+                )
               })
           }, TX_MAX_MS)
         } catch (e) {
@@ -229,7 +235,9 @@ export function createWrites(deps) {
         tx.agentRequest,
         how === 'commit'
           ? { state: 'committed', affectedRows: tx.affectedRows }
-          : { state: 'rolled-back', detail: `the person rolled it back in Database Explorer${partial ? ', but a table that keeps no transactions kept its change' : ''}` }
+          : partial
+            ? { state: 'failed', detail: 'the person rolled it back in Database Explorer, but a table that keeps no transactions kept its change' }
+            : { state: 'rolled-back', detail: 'the person rolled it back in Database Explorer' }
       )
       return partial ? { ok: true, partial: true } : { ok: true }
     }

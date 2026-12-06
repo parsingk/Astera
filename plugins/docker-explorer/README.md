@@ -104,9 +104,11 @@ session's shell), on a Docker context you allow for them; each names a context, 
 - `action` asks for a start, stop or restart of a container, or a Compose up or down of a project, on a card in the
   panel showing who asked, the target, the context and its endpoint, the exact command and what it does. **Run** runs it
   as your own approved actions run (asking twice for a context of another computer); **Decline** refuses it. The agent
-  hears that it finished, with the end of its output, or why not (declined, not approved in time, failed, cancelled). A
-  card not decided within 10 minutes is refused, and one whose context was switched off, or whose endpoint or command
-  changed, since the agent asked is refused at Run. Astera shows a notice and a dot on the plugin's sidebar icon while a
+  hears that it finished, with the end of its output; or that nothing ran (declined, not approved in time, not run); or
+  a failure when it ran and failed or was stopped part way (a non-zero exit, its time limit, Cancel). A card not decided
+  within 10 minutes is refused. At Run, a context switched off, or whose endpoint or command changed since the agent
+  asked, is refused, and an action Docker could not be read to run, or that does not start within about 2 minutes of
+  Run, ends as not run. Astera shows a notice and a dot on the plugin's sidebar icon while a
   request waits. Contexts are this computer's, so every Docker panel shows every request.
 - **Agent activity**, below the tabs, lists what agents asked of the plugin in this project (Astera keeps the last 200
   calls of 7 days).

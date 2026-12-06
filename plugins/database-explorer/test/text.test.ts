@@ -81,12 +81,18 @@ describe('the panel’s text', () => {
       'outcome.not-approved',
       'problem.no-request',
       'problem.not-allowed',
-      'field.agents'
+      'problem.profile-changed',
+      'field.agents',
+      'agentDeadline',
+      'agentMore',
+      'agentsNoProject'
     ]
     for (const k of keys) expect(Object.keys(text.STRINGS.en), k).toContain(k)
     expect(text.STRINGS.en.agentsNote).toMatch(/model provider/)
     expect(text.STRINGS.en.agentsNote).toMatch(/only read/)
-    expect(text.STRINGS.en.agentNote).toContain('{time}')
+    // Final review M4: a statement that commits at once shows its own note, beside the deadline every card shows
+    expect(text.STRINGS.en.agentNote).not.toContain('{time}')
+    expect(text.STRINGS.en.agentDeadline).toContain('{time}')
   })
 
   it('puts no Korean particle that depends on the word before right after a placeholder', () => {

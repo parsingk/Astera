@@ -3,15 +3,21 @@
 // (`agent.request`), which show it on a card; a panel opened later asks for the ones still waiting (`pending`). Docker's
 // contexts are this computer's, not a project's, so every panel shows every request. The person's Run claims it, once,
 // and its run settles it; their Decline, or Astera's approval ending (`expiresAt`, from the call's approveBy), ends it at
-// once. A request leaves the panels' lists once (`agent.request-end`), whatever took it out.
+// once. A claimed action that never starts (its Run could not plan it, or the panel was gone before it acted) ends
+// CLAIM_MS later (the final review). A request leaves the panels' lists once (`agent.request-end`), whatever took it out.
+
+/** How long a claimed request waits for its action to start: a plan lives 2 minutes (actions.mjs PLAN_LIFETIME_MS). */
+export const CLAIM_MS = 125_000
 
 /**
  * @typedef {{ kind: 'action', action: string, target: string, command: string, context: string, endpoint: string, remote: boolean,
  *   agent: { name: string, vendor: string } | null, projectName: string | null, root: string | null, input: { action: string, container?: string, project?: string },
  *   expiresAt: number }} RequestInput
  * @typedef {RequestInput & { id: string }} Request
- * @typedef {{ state: 'done', output: string } | { state: 'declined' | 'not-approved' | 'not-allowed' | 'failed' | 'cancelled', detail: string }} Outcome
- * @typedef {{ request: Request, resolve(o: Outcome): void, timer: ReturnType<typeof setTimeout> | null, claimed: boolean }} Open
+ * An outcome: done; or nothing ran (declined, not approved in time, not allowed, not run); or `failed`, an action that ran
+ * and failed or may have run part way (the agent hears a failure, never "refused").
+ * @typedef {{ state: 'done', output: string } | { state: 'declined' | 'not-approved' | 'not-allowed' | 'not-run' | 'failed', detail: string }} Outcome
+ * @typedef {{ request: Request, resolve(o: Outcome): void, timer: ReturnType<typeof setTimeout> | null, claimed: boolean, claimTimer: ReturnType<typeof setTimeout> | null }} Open
  */
 
 /**
@@ -37,6 +43,7 @@ export function createAgentRequests(deps) {
     const o = open.get(id)
     if (o === undefined) return
     open.delete(id)
+    if (o.claimTimer !== null) deps.clearTimeout(o.claimTimer)
     if (!o.claimed) leave(o)
     o.resolve(outcome)
   }
@@ -51,7 +58,7 @@ export function createAgentRequests(deps) {
       const request = { id: deps.newId(), ...input }
       return new Promise((resolve) => {
         /** @type {Open} */
-        const o = { request, resolve, timer: null, claimed: false }
+        const o = { request, resolve, timer: null, claimed: false, claimTimer: null }
         open.set(request.id, o)
         o.timer = deps.setTimeout(() => {
           if (!o.claimed) end(request.id, { state: 'not-approved', detail: 'nobody approved it in Docker Explorer in time' })
@@ -71,7 +78,17 @@ export function createAgentRequests(deps) {
       if (o === undefined || o.claimed) return null
       o.claimed = true
       leave(o)
+      const rid = o.request.id
+      o.claimTimer = deps.setTimeout(() => end(rid, { state: 'not-run', detail: 'Run was pressed in Docker Explorer, but the action never started' }), CLAIM_MS)
       return o.request
+    },
+
+    /** The claimed request's action started: its run settles it now. @param {unknown} id */
+    started(id) {
+      const o = typeof id === 'string' ? open.get(id) : undefined
+      if (o === undefined || o.claimTimer === null) return
+      deps.clearTimeout(o.claimTimer)
+      o.claimTimer = null
     },
 
     /** @param {unknown} id @param {Outcome} outcome */
@@ -89,7 +106,7 @@ export function createAgentRequests(deps) {
 
     /** The plugin stopping: every request still waiting ends. A claimed one is its run's to settle. */
     stopAll() {
-      for (const [id, o] of [...open]) if (!o.claimed) end(id, { state: 'failed', detail: 'Docker Explorer stopped before it ran' })
+      for (const [id, o] of [...open]) if (!o.claimed) end(id, { state: 'not-run', detail: 'Docker Explorer stopped before it ran' })
     }
   }
 }

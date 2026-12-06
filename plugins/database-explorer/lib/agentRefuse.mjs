@@ -5,8 +5,10 @@
 // And no call of a function that ends or signals backends, reloads or rotates the server, holds a lock past the
 // transaction, reads, writes or lists the server's files or large objects, or runs SQL given as text (whose words this
 // reading cannot see); MySQL's INTO OUTFILE and INTO DUMPFILE write a file. Words are read past comments and outside
-// strings and quoted names (sqlClassify's tokens), so the same words inside a string are not refused. A second line only:
-// the switch's words recommend a read-only database account for a connection agents use.
+// strings and quoted names (sqlClassify's tokens), so the same words inside a string are not refused. A PostgreSQL U&"…"
+// name, whose escapes this reading does not decode, and a backslash before a quote, which a server set to read strings
+// another way would split differently, are refused outright (the final review). A second line only: the switch's words
+// recommend a read-only database account for a connection agents use.
 import { tokenize } from './sqlClassify.mjs'
 
 /** @typedef {import('./sqlClassify.mjs').Token} Token */
@@ -42,9 +44,29 @@ const PG_FUNCTIONS = new Set([
   'ts_rewrite',
   'connectby'
 ])
-/** Families: dblink's calls, large objects, the server's directories and files, replication slots, backups, statistics
- *  resets, tablefunc's crosstab (SQL as text). */
-const PG_PREFIXES = ['dblink', 'lo_', 'pg_ls_', 'pg_file_', 'pg_drop_replication', 'pg_create_physical', 'pg_create_logical', 'pg_backup_', 'pg_start_backup', 'pg_stop_backup', 'pg_wal_replay_', 'pg_stat_reset', 'crosstab']
+/** Families: dblink's calls, large objects, the server's directories and files, replication slots, origins and messages,
+ *  backups, statistics resets, tablefunc's crosstab (SQL as text). */
+const PG_PREFIXES = [
+  'dblink',
+  'lo_',
+  'pg_ls_',
+  'pg_file_',
+  'pg_drop_replication',
+  'pg_create_physical',
+  'pg_create_logical',
+  'pg_copy_',
+  'pg_logical_slot_',
+  'pg_logical_emit',
+  'pg_replication_slot_',
+  'pg_replication_origin_',
+  'pg_backup_',
+  'pg_start_backup',
+  'pg_stop_backup',
+  'pg_wal_replay_',
+  'pg_stat_reset',
+  'pg_stat_statements_reset',
+  'crosstab'
+]
 const MYSQL_FUNCTIONS = new Set(['load_file', 'get_lock'])
 
 /** @param {'mysql' | 'postgres'} kind @param {string} name lowercase */
@@ -65,6 +87,9 @@ const isPunct = (tk, p) => tk !== undefined && tk.t === 'punct' && tk.v === p
 export function agentRefusal(kind, sql) {
   // MariaDB runs /*M! … */ and MySQL's reading of it is a comment, so its words are never seen here
   if (kind === 'mysql' && sql.includes('/*M!')) return 'agents cannot run a MariaDB executable comment (/*M! … */): its words are not read before it runs'
+  // A server that does not read backslash escapes (MySQL NO_BACKSLASH_ESCAPES, PostgreSQL standard strings off) ends a
+  // string where this reading goes on, or the other way round
+  if (/\\['"`]/.test(sql)) return 'agents cannot run a statement with a backslash before a quote: servers set to read strings another way would read a different statement'
   // MySQL's executable comments are read into, as a server of any version runs them
   const tokens = tokenize(kind, sql, undefined).filter((tk) => tk.t !== 'exec-open' && tk.t !== 'exec-close')
   let start = true
@@ -85,6 +110,11 @@ export function agentRefusal(kind, sql) {
       const next = tokens[k + 1]
       const into = next !== undefined && next.t === 'word' ? next.v.toUpperCase() : ''
       if (into === 'OUTFILE' || into === 'DUMPFILE') return `agents cannot run INTO ${into}: it writes a file on the server`
+    }
+    // A PostgreSQL U&"…" name is a plain name once PostgreSQL decodes its escapes, which this reading does not
+    if (kind === 'postgres' && tk.t === 'word' && tk.v.toUpperCase() === 'U' && isPunct(tokens[k + 1], '&') && tokens[k + 1].s === tk.e) {
+      const next = tokens[k + 2]
+      if (next !== undefined && next.t === 'ident' && next.s === tokens[k + 1].e) return 'agents cannot use a U&"…" name: its escapes are not read before it runs'
     }
     // A call: a name, unquoted, quoted or the last part of a schema-qualified one, then an opening parenthesis
     if (isName(tk) && isPunct(tokens[k + 1], '(') && refusedFunction(kind, tk.v.toLowerCase()))

@@ -41,6 +41,15 @@ describe('Database Explorer agent reads', () => {
     expect((await rig.tool('connections', {}, read({ project: { root: 'C:\\other', name: 'other' } }))).data.connections).toEqual([])
   })
 
+  // Final review I5: connections are kept per project, so a call that names none is refused, not given the panel's
+  // "no project" connections
+  it('refuses a call that names no project, pointing to --project', async () => {
+    const rig = serverRig({ storage: { ...ALLOWED, 'p:none': [{ ...PROFILE, agents: true }] } })
+    for (const [name, input] of [['connections', {}], ['query', { connection: 'abcd1234', sql: 'SELECT 1' }], ['write', { connection: 'abcd1234', sql: UPDATE }]] as const)
+      expect(await rig.tool(name, input, read({ project: null })), name).toMatchObject({ refused: { problem: 'no-project', detail: expect.stringContaining('--project') } })
+    expect(rig.driver.opened).toEqual([])
+  })
+
   it('refuses a connection not allowed, production or of another project before any connection opens', async () => {
     const rig = serverRig({ storage: ALLOWED })
     for (const [connection, call] of [
@@ -87,6 +96,14 @@ describe('Database Explorer agent reads', () => {
     expect(r.data.cut).toBe(true)
     expect(r.data.rows.length).toBeLessThan(100)
     expect(JSON.stringify(r.data).length).toBeLessThanOrEqual(40_000)
+  })
+
+  // Final review M6: the 1,000-character cut never splits a character written as two UTF-16 units
+  it('cuts a value before a character it would split', async () => {
+    const value = `${'a'.repeat(999)}${String.fromCodePoint(0x1f600)}${'b'.repeat(10)}`
+    const rig = serverRig({ storage: ALLOWED, script: () => ({ columns: ['v'], rows: [[value]] }) })
+    const cell = (await rig.tool('query', { connection: 'abcd1234', sql: 'SELECT v FROM t' }, read())).data.rows[0][0] as string
+    expect(cell).toBe(`${'a'.repeat(999)}…`)
   })
 
   it('reads the schema by the panel’s levels and explains a statement without running it', async () => {
@@ -164,6 +181,51 @@ describe('Database Explorer agent writes', () => {
     const second = rig.posted.filter((m) => m.type === 'agent.request').at(-1)!.request.id
     expect(await rig.ask({ v: 1, type: 'agent.decline', id: second })).toEqual({ v: 1, ok: true, declined: true })
     expect(await outcome).toEqual({ refused: { problem: 'declined', detail: 'the person declined it in Database Explorer' } })
+  })
+
+  // Final review I2: a card carries its statement, and a panel answer is at most 64 KiB
+  it('refuses a write too long for its card, and lists the waiting ones that fit with how many more wait', async () => {
+    const rig = serverRig({ storage: ALLOWED })
+    expect(await rig.tool('write', { connection: 'abcd1234', sql: `UPDATE t SET a = '${'x'.repeat(20_000)}'` }, change())).toMatchObject({ refused: { problem: 'too-long' } })
+    for (let i = 0; i < 3; i++) void rig.tool('write', { connection: 'abcd1234', sql: `UPDATE t SET a = '${String(i).repeat(19_000)}'` }, change())
+    await rig.settle()
+    const pending = await rig.ask({ v: 1, type: 'agent.pending', project: KEY })
+    expect(pending.requests).toHaveLength(2)
+    expect(pending.more).toBe(1)
+    expect(Buffer.byteLength(JSON.stringify(pending))).toBeLessThan(64 * 1024)
+  })
+
+  // Final review I3: a Run whose write never starts ends the agent's call
+  it('ends the call of a write the person ran but that never started', async () => {
+    const rig = serverRig({ storage: ALLOWED })
+    const { outcome, id } = await asked(rig)
+    expect((await rig.ask({ v: 1, type: 'write.plan', agentRequest: id })).ok).toBe(true)
+    await rig.advance(130_000)
+    expect(await outcome).toEqual({ refused: { problem: 'not-run', detail: 'Run was pressed in Database Explorer, but the write never started' } })
+  })
+
+  // Final review I4: refused says nothing ran; a write that ran and failed, or whose commit went unanswered, is a failure
+  it('tells the agent a write that ran and failed, or whose commit went unanswered, as a failure', async () => {
+    const failing = serverRig({ storage: ALLOWED, script: (sql) => (sql === UPDATE ? Promise.reject(new Error('Deadlock found')) : {}) })
+    const first = await asked(failing)
+    await run(failing, first.id)
+    await expect(first.outcome).rejects.toThrow('Deadlock found')
+    const silent = serverRig({ storage: ALLOWED, script: () => ({ affectedRows: 1 }), wait: { commit: () => new Promise(() => {}) } })
+    const second = await asked(silent)
+    const { txId } = await run(silent, second.id)
+    void silent.ask({ v: 1, type: 'tx.commit', txId })
+    await silent.advance(13_000)
+    await expect(second.outcome).rejects.toThrow('whether it committed is unknown')
+  })
+
+  // Final review M3: the card showed a connection's target; a profile edited since sends nothing elsewhere
+  it('refuses at Run a write whose connection now points elsewhere', async () => {
+    const rig = serverRig({ storage: ALLOWED })
+    const { outcome, id } = await asked(rig)
+    rig.store[`p:${KEY}`] = [{ ...PROFILE, host: '10.0.0.9', agents: true }]
+    expect(await rig.ask({ v: 1, type: 'write.plan', agentRequest: id })).toMatchObject({ ok: false, problem: 'profile-changed' })
+    expect(await outcome).toMatchObject({ refused: { problem: 'not-run' } })
+    expect(rig.driver.opened).toEqual([])
   })
 
   it('refuses at Run a connection switched to production since the agent asked (Review Focus 5)', async () => {

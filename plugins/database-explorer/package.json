@@ -143,7 +143,7 @@
         "name": "write",
         "title": "Ask for a write",
         "effect": "change",
-        "description": "Asks the person to run one statement that changes a MySQL or PostgreSQL connection. It waits on a card in Database Explorer; once the person runs it, it runs in a transaction they commit or roll back. Answers committed with the rows changed, or why it did not (declined, rolled back, not approved in time, failed). Never on a production connection.",
+        "description": "Asks the person to run one statement that changes a MySQL or PostgreSQL connection. It waits on a card in Database Explorer; once the person runs it, it runs in a transaction they commit or roll back. Answers committed with the rows changed, or why it did not (declined, rolled back, not approved in time, failed). At most 20,000 bytes. Never on a production connection.",
         "input": {
           "type": "object",
           "properties": {
@@ -154,7 +154,7 @@
             },
             "sql": {
               "type": "string",
-              "maxLength": 100000,
+              "maxLength": 20000,
               "description": "One statement."
             }
           },

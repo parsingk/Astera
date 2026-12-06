@@ -317,6 +317,33 @@ describe('Database Explorer’s page for agents', () => {
     expect(read('panel.js')).toMatch(/a\.elsewhere/)
   })
 
+  // The final review's fixes on the panel
+  it('allows no AI agents in a panel opened with no project, and says why (I5)', () => {
+    expect(read('panel.js')).toMatch(/\$\('f-agents'\)\.disabled = production \|\| projectKeyNow === 'none'/)
+    expect(read('panel.js')).toContain("t('agentsNoProject')")
+  })
+
+  it('says how many more requests wait than one answer carries (I2)', () => {
+    expect(read('index.html')).toContain('id="agent-more"')
+    expect(read('panel.js')).toMatch(/a\.more/)
+  })
+
+  it('runs no agent write while a statement or a transaction of its own runs (M2)', () => {
+    expect(read('panel.js')).toMatch(/if \(tx !== null \|\| statementJob !== null\) \{/)
+  })
+
+  it('shows a statement that commits at once with its own note, and the deadline on every card (M4)', () => {
+    const js = read('panel.js')
+    expect(js).toContain("text: r.autoCommits ? t('autoCommitNote') : t('agentNote')")
+    expect(js).toContain("t('agentDeadline', { time: whenOf(r.expiresAt) })")
+  })
+
+  it('puts agent cards after the person’s own approval and transaction, and takes the focus only from nothing (M8)', () => {
+    const page = read('index.html')
+    expect(page.indexOf('id="agent-requests"')).toBeGreaterThan(page.indexOf('id="tx"'))
+    expect(read('panel.js')).toMatch(/const idle = document\.activeElement === null \|\| document\.activeElement === document\.body/)
+  })
+
   it('lists what agents asked in this project from window.astera.agentCalls()', () => {
     expect(read('index.html')).toContain('id="activity-list"')
     expect(read('panel.js')).toContain('bridge.agentCalls()')

@@ -22,7 +22,18 @@ describe('agent read refusals', () => {
       "DO $$BEGIN PERFORM pg_terminate_backend(1); END$$",
       'SELECT 1; SET ROLE admin',
       'SELECT 1; SELECT pg_rotate_logfile()',
-      'ALTER SYSTEM SET work_mem = 1'
+      'ALTER SYSTEM SET work_mem = 1',
+      // Final review I1: a U& name is a plain name to PostgreSQL, so it calls the function
+      'SELECT U&"pg\\005fterminate\\005fbackend"(1)',
+      "SELECT u&\"lo\\005fexport\"(1, '/tmp/x')",
+      "SELECT U&\"pg!005fread!005ffile\" UESCAPE '!'('/etc/passwd')",
+      // Final review M5: replication slots and messages, statistics resets
+      "SELECT * FROM pg_logical_slot_get_changes('s', NULL, NULL)",
+      "SELECT pg_replication_slot_advance('s', '0/0')",
+      "SELECT pg_copy_logical_replication_slot('a', 'b')",
+      "SELECT pg_logical_emit_message(true, 'p', 'm')",
+      'SELECT pg_stat_statements_reset()',
+      "SELECT pg_replication_origin_advance('o', '0/0')"
     ])
       expect(agentRefusal('postgres', sql), sql).toEqual(expect.any(String))
   })
@@ -36,7 +47,9 @@ describe('agent read refusals', () => {
       'KILL 12',
       'SET GLOBAL max_connections = 1',
       "/*!50000 SELECT LOAD_FILE('/etc/hosts') */",
-      "SELECT 1 /*M! , LOAD_FILE('/etc/hosts') */"
+      "SELECT 1 /*M! , LOAD_FILE('/etc/hosts') */",
+      // Final review M5: a server reading backslashes another way would see a different statement
+      "SELECT 'a\\' , load_file('/etc/passwd') , 'b'"
     ])
       expect(agentRefusal('mysql', sql), sql).toEqual(expect.any(String))
   })

@@ -226,8 +226,13 @@ describe('Docker Explorer’s page for agents', () => {
     expect(js).toMatch(/\[decline, runButton\]/)
     expect(js).toMatch(/decline\.focus\(\)/)
     expect(js).toMatch(/m\.type === 'agent\.request' \|\| m\.type === 'agent\.request-end'/)
-    // Another computer asks twice, as the panel's own approval does
+    // Another computer asks twice, as the panel's own approval does, the focus going back to Decline (final review M1)
     expect(js).toMatch(/if \(r\.remote && stage === 1\)/)
+    expect(js).toMatch(/runButton\.textContent = t\('remoteRun', \{ endpoint: r\.endpoint \}\)\s*decline\.focus\(\)/)
+    // Final review M8: agent cards come after the person's own approval, and take the focus only from nothing
+    const page = read('index.html')
+    expect(page.indexOf('id="agent-requests"')).toBeGreaterThan(page.indexOf('id="ask"'))
+    expect(js).toMatch(/const idle = document\.activeElement === null \|\| document\.activeElement === document\.body/)
     // Screen check: the Context row read "Context Context desktop-linux (…)": its value is the name and endpoint alone
     expect(js).toContain("el('dd', { text: `${r.context} (${r.endpoint})` })")
     expect(js).not.toContain("t('approveContext', { name: r.context")

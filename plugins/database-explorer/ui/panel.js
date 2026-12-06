@@ -301,9 +301,10 @@
   /** Allow AI agents: off and disabled while the form says production (plugin agent tools design §4). */
   function renderAgentsBox() {
     const production = $('f-production').checked
-    if (production) $('f-agents').checked = false
-    $('f-agents').disabled = production
-    $('f-agents-note').textContent = t(production ? 'agentsProduction' : 'agentsNote')
+    // Agents use their own project's connections: a panel opened with no project has none for them
+    if (production || projectKeyNow === 'none') $('f-agents').checked = false
+    $('f-agents').disabled = production || projectKeyNow === 'none'
+    $('f-agents-note').textContent = production ? t('agentsProduction') : projectKeyNow === 'none' ? t('agentsNoProject') : t('agentsNote')
   }
   function renderFormNotes() {
     const draft = readForm()
@@ -1031,11 +1032,12 @@
         el('dt', { text: t('agentBy') }),
         el('dd', { text: by }),
         el('dt', { text: t('agentConn') }),
-        el('dd', { text: `${r.profileName} · ${r.database}` })
+        el('dd', { text: r.database === '' ? r.profileName : `${r.profileName} · ${r.database}` })
       ]),
       el('pre', { text: r.sql }),
-      el('p', { className: 'note small', text: t('agentNote', { time: whenOf(r.expiresAt) }) }),
-      ...(r.autoCommits ? [el('p', { className: 'note warn small', text: t('autoCommitNote') })] : []),
+      // A statement MySQL commits at once runs in no transaction: its own note, never the transaction's
+      el('p', { className: r.autoCommits ? 'note warn small' : 'note small', text: r.autoCommits ? t('autoCommitNote') : t('agentNote') }),
+      el('p', { className: 'note faint small', text: t('agentDeadline', { time: whenOf(r.expiresAt) }) }),
       el('div', { className: 'actions' }, [decline, runButton])
     ])
     return { card, decline }
@@ -1062,18 +1064,22 @@
     const elsewhere = typeof a.elsewhere === 'number' ? a.elsewhere : 0
     $('agent-elsewhere').hidden = elsewhere === 0
     $('agent-elsewhere-text').textContent = t(elsewhere === 1 ? 'agentElsewhereOne' : 'agentElsewhere', { n: elsewhere })
-    // A new card takes the focus on Decline, unless the person is typing: a held Enter then declines, never runs a write
-    const typing = document.activeElement instanceof HTMLElement && document.activeElement.matches('input, textarea')
-    if (fresh.length > 0 && !typing) fresh[0].decline.focus()
+    const more = typeof a.more === 'number' ? a.more : 0
+    $('agent-more').hidden = more === 0
+    $('agent-more-text').textContent = t('agentMore', { n: more })
+    // A new card takes the focus on Decline only in a panel where nothing has it (one just opened): a held Enter then
+    // declines, never runs a write, and nothing the person is doing moves under the pointer
+    const idle = document.activeElement === null || document.activeElement === document.body
+    if (fresh.length > 0 && idle) fresh[0].decline.focus()
   }
   async function declineRequest(id) {
     await call({ type: 'agent.decline', id })
     void loadAgentRequests()
   }
   async function runRequest(r) {
-    // As a write typed here: one transaction at a time
-    if (tx !== null) {
-      showAlert(t('txFirst'))
+    // As a write typed here: one transaction at a time, and none while a statement of this view runs
+    if (tx !== null || statementJob !== null) {
+      showAlert(tx !== null ? t('txFirst') : t('problem.busy'))
       return
     }
     clearAlert()

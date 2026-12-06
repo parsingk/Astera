@@ -189,9 +189,18 @@ export function createServer(deps) {
       if (m.agentRequest !== undefined) {
         const req = requests.claim(m.agentRequest)
         if (req === null) return refuse('no-request', 'that agent request is no longer waiting: it ran, was declined or ran out of time')
-        const again = await agentTools.replan(req)
+        /** @type {Awaited<ReturnType<typeof agentTools.replan>>} */
+        let again
+        try {
+          again = await agentTools.replan(req)
+        } catch (e) {
+          // Docker could not be read to plan it again: nothing ran
+          const detail = e instanceof Error ? e.message : String(e)
+          requests.settle(req.id, { state: 'not-run', detail: `Docker could not be read to run it: ${detail}` })
+          return refuse('failed', detail)
+        }
         if (!again.ok) {
-          requests.settle(req.id, { state: again.problem === 'not-allowed' ? 'not-allowed' : 'failed', detail: again.detail })
+          requests.settle(req.id, { state: again.problem === 'not-allowed' ? 'not-allowed' : 'not-run', detail: again.detail })
           return refuse(again.problem, again.detail)
         }
         const p = again.plan
@@ -210,10 +219,11 @@ export function createServer(deps) {
       const r = await planner.take(m.planId)
       if (!r.ok) {
         const { agentRequest, ...answer } = r
-        if (agentRequest !== undefined) requests.settle(agentRequest, { state: 'failed', detail: r.detail })
+        if (agentRequest !== undefined) requests.settle(agentRequest, { state: 'not-run', detail: r.detail })
         return { v: 1, ...answer }
       }
       const { args, action, cwd, agentRequest } = r.plan
+      if (agentRequest !== undefined) requests.started(agentRequest)
       let output = ''
       const runId = runs.start({
         view: /** @type {string} */ (m.view),

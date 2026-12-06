@@ -128,6 +128,10 @@ describe('Docker Explorer agent reads', () => {
     expect(a.data.stdout.endsWith('THE END\n')).toBe(true)
     expect(a.data.stderr).toBe('warn\n')
     expect(JSON.stringify(a.data).length).toBeLessThanOrEqual(40_000)
+    // Final review M7: within Astera's 30 s with the status read before it, and every line counted
+    expect(pinned(long).at(-1)?.timeoutMs).toBe(15_000)
+    const both = rig({ storage: ALLOWED, extra: [[/^--context desktop-linux logs /, { stdout: 'a\n', stderr: 'b\n' }]] })
+    expect((await both.tool('logs', { container: ID }, read())).summary).toBe(`logs of ${ID.slice(0, 12)} on desktop-linux: 2 lines`)
   })
 })
 
@@ -165,11 +169,38 @@ describe('Docker Explorer agent actions', () => {
     const second = await asked(r, { action: 'restart', container: ID })
     const plan = await r.ask({ v: 1, type: 'plan', agentRequest: second.id })
     await r.ask({ v: 1, type: 'act', view: VIEW, planId: plan.plan.id })
-    r.run.streams.at(-1)!.finish({ code: 1, stderr: 'Error response from daemon: boom' })
-    expect(await second.outcome).toMatchObject({ refused: { problem: 'failed' } })
+    r.run.streams.at(-1)!.say('Error response from daemon: boom\n')
+    r.run.streams.at(-1)!.finish({ code: 1 })
+    // Final review I4: it ran and failed, which the agent hears as a failure, never as "refused"
+    await expect(second.outcome).rejects.toThrow('docker exited with 1: Error response from daemon: boom')
     const late = await asked(r)
     await r.advance(600_000)
     expect(await late.outcome).toEqual({ refused: { problem: 'not-approved', detail: 'nobody approved it in Docker Explorer in time' } })
+  })
+
+  // Final review I3: a Run that never reaches its action still ends the agent's call
+  it('ends the call of an action whose Run could not plan it, or that never started after Run', async () => {
+    let broken = false
+    const r = rig({ storage: ALLOWED, extra: [[/^context ls /, () => (broken ? { code: 1, stderr: 'error during connect: daemon gone' } : { stdout: lines(CONTEXTS) })]] })
+    const first = await asked(r)
+    broken = true
+    expect(await r.ask({ v: 1, type: 'plan', agentRequest: first.id })).toMatchObject({ ok: false, problem: 'failed' })
+    expect(await first.outcome).toMatchObject({ refused: { problem: 'not-run' } })
+    broken = false
+    const second = await asked(r)
+    expect((await r.ask({ v: 1, type: 'plan', agentRequest: second.id })).ok).toBe(true)
+    await r.advance(130_000)
+    expect(await second.outcome).toEqual({ refused: { problem: 'not-run', detail: 'Run was pressed in Docker Explorer, but the action never started' } })
+  })
+
+  // Final review I4: an action stopped while it ran may have half run
+  it('tells the agent an action cancelled while it ran as a failure', async () => {
+    const r = rig({ storage: ALLOWED })
+    const { outcome, id } = await asked(r)
+    const plan = await r.ask({ v: 1, type: 'plan', agentRequest: id })
+    const act = await r.ask({ v: 1, type: 'act', view: VIEW, planId: plan.plan.id })
+    await r.ask({ v: 1, type: 'cancel', runId: act.runId })
+    await expect(outcome).rejects.toThrow('stopped in Docker Explorer before it finished')
   })
 
   it('refuses at Run an action whose context was switched off or whose endpoint changed since the agent asked', async () => {

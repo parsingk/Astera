@@ -636,6 +636,7 @@
       if (r.remote && stage === 1) {
         stage = 2
         runButton.textContent = t('remoteRun', { endpoint: r.endpoint })
+        decline.focus()
         return
       }
       void runRequest(r)
@@ -677,9 +678,10 @@
         fresh.push(c)
       }
     box.hidden = requestCards.size === 0
-    // A new card takes the focus on Decline, unless the person is typing: a held Enter then declines, never runs it
-    const typing = document.activeElement instanceof HTMLElement && document.activeElement.matches('input, textarea')
-    if (fresh.length > 0 && !typing) fresh[0].decline.focus()
+    // A new card takes the focus on Decline only in a panel where nothing has it (one just opened): a held Enter then
+    // declines, never runs it, and nothing the person is doing moves under the pointer
+    const idle = document.activeElement === null || document.activeElement === document.body
+    if (fresh.length > 0 && idle) fresh[0].decline.focus()
   }
   async function declineRequest(id) {
     await call({ type: 'agent.decline', id })
