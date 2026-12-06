@@ -65,6 +65,16 @@ describe('Playwright Testing’s page', () => {
     expect(read('panel.js')).toMatch(/type: 'output', runId/)
   })
 
+  // The real run: the sidebar started a run and the panel's tab, open beside it, never showed it
+  it('follows a run another view of the panel started, once its posts arrive', () => {
+    expect(read('panel.js')).toMatch(/if \(!runs\.has\(m\.runId\) && folder !== null && folder\.ok\) void reloadRuns\(\)/)
+  })
+
+  // The real run: Playwright's counter passes its total while it retries (7 / 6 on screen)
+  it('never says more tests are done than there are', () => {
+    expect(read('panel.js')).toMatch(/done: Math\.min\(p\.done, p\.total\)/)
+  })
+
   // The design: once per folder, before the first list or run, kept in the panel's storage
   it('asks once per folder before listing, and keeps the answer', () => {
     const js = read('panel.js')

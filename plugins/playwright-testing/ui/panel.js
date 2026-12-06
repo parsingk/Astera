@@ -58,6 +58,8 @@
   /** This page's runs, by id: what to do with their posts. */
   const runs = new Map()
   const early = new Map()
+  /** Runs of another view this view has seen posts of, once for their output and once for their end. */
+  const foreign = new Set()
   let folderBox = null
   let filterBox = null
   let runsBox = null
@@ -150,6 +152,14 @@
       if (list.length < EARLY_KEPT) list.push(m)
       early.set(m.runId, list)
       setTimeout(() => early.delete(m.runId), 5000)
+      // The real run: a run another view of this panel started (the sidebar and a tab) went unseen here. Still unknown a
+      // moment later, it is that: the folder's runs are read again, which follows it, or shows how it ended
+      if (!foreign.has(`${m.runId}:${m.type === 'run.end'}`)) {
+        foreign.add(`${m.runId}:${m.type === 'run.end'}`)
+        setTimeout(() => {
+          if (!runs.has(m.runId) && folder !== null && folder.ok) void reloadRuns()
+        }, 1500)
+      }
       return
     }
     deliver(run, m)
