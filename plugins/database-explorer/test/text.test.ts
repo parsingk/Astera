@@ -38,6 +38,18 @@ describe('the panel’s text', () => {
     expect(Object.keys(text.STRINGS.en)).not.toContain('tablesIn')
   })
 
+  // Schema export and import design: the dialog, the approval card, each way an import ends, and the new problems
+  it('has the words of export and import', () => {
+    const keys = ['schemaExport', 'schemaImport', 'menuExport', 'exportScopeTables', 'exportCounts', 'exportSave', 'importRunOn', 'importDrops', 'dropRows', 'importSkipped', 'importDefiners', 'importRefused', 'importNoteMysql', 'importNotePostgres', 'importRunDrop', 'importProgress', 'importDone', 'importFailedMysql', 'importFailedPostgres', 'importStoppedMysql', 'importStoppedRunning', 'copyRest', 'saveRest', 'problem.import-busy', 'problem.no-upload', 'problem.no-rest', 'problem.too-large']
+    for (const k of keys) expect(Object.keys(text.STRINGS.en), k).toContain(k)
+    for (const w of ['grant', 'owner', 'default-privileges', 'gtid', 'binlog', 'meta']) expect(Object.keys(text.STRINGS.en)).toContain(`skip.${w}`)
+    for (const w of ['data', 'database', 'use', 'users', 'lock', 'call', 'transaction', 'concurrently', 'not-in-transaction', 'global-set', 'unknown', 'meta', 'too-long', 'unclosed-string', 'unclosed-identifier', 'unclosed-comment', 'unclosed-dollar'])
+      expect(Object.keys(text.STRINGS.en)).toContain(`refused.${w}`)
+    for (const w of ['event', 'unreadable-routine', 'partitioned', 'partition', 'inherited', 'foreign', 'aggregate', 'range-type', 'base-type', 'policy', 'statistics', 'tablespace', 'event-trigger', 'publication'])
+      expect(Object.keys(text.STRINGS.en)).toContain(`leftOut.${w}`)
+    expect(text.STRINGS.ko.exportScopeTables).toBe('테이블 선택')
+  })
+
   it('puts no Korean particle that depends on the word before right after a placeholder', () => {
     for (const [k, v] of Object.entries(text.STRINGS.ko)) expect(v as string, k).not.toMatch(/\}(?:을|를|이|가|은|는|과|와|으로|로)(?![가-힣])/)
   })
