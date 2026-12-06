@@ -651,3 +651,136 @@ table.grid {
 .grid tr:hover td {
   background: var(--astera-surface-hover, #1f1f1f);
 }
+
+/* ---- Agents (plugin agent tools design): the switch for the context shown, a request's card, the activity list. The
+   card draws in the theme's accent: the app's own marks (its notice and the rail's dot) carry the agent colour */
+.agents-row {
+  display: grid;
+  gap: 6px;
+}
+.agents-check {
+  align-items: flex-start;
+}
+.agents-check input {
+  margin-top: 2px;
+}
+.agents-check .stack {
+  display: grid;
+  gap: 2px;
+}
+.agent-requests {
+  display: grid;
+  gap: 10px;
+}
+.card.agent {
+  border-color: var(--astera-accent, #4c7ef3);
+  background: var(--astera-panel, #171717);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--astera-accent, #4c7ef3) 18%, transparent);
+}
+.card.agent .card-title {
+  color: var(--astera-text, #fafafa);
+}
+.agent-pill {
+  padding: 0 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  border-radius: 999px;
+  color: var(--astera-accent, #4c7ef3);
+  background: color-mix(in srgb, var(--astera-accent, #4c7ef3) 16%, transparent);
+}
+.card.agent .meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.card.agent .meta dt {
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.card.agent .meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activity {
+  display: grid;
+  gap: 6px;
+}
+.activity-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+button.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--astera-text, #fafafa);
+  background: none;
+  border-color: transparent;
+}
+button.fold[aria-expanded='false'] .chev {
+  transform: rotate(-90deg);
+}
+.activity-body {
+  display: grid;
+  gap: 6px;
+}
+.activity-list {
+  display: grid;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+}
+.activity-list:empty {
+  display: none;
+}
+.activity-list li {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  border-top: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.activity-list li:first-child {
+  border-top: 0;
+}
+.activity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.activity-head code {
+  font: 11px var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text, #fafafa);
+}
+.activity-head .outcome {
+  margin-left: auto;
+  font-weight: 600;
+}
+.outcome.done {
+  color: var(--astera-ok, #3fb950);
+}
+.outcome.refused,
+.outcome.not-approved {
+  color: var(--astera-warn-ink, #e8c35a);
+}
+.outcome.failed {
+  color: var(--astera-danger, #e5534b);
+}
+.activity-summary {
+  color: var(--astera-text, #fafafa);
+  overflow-wrap: anywhere;
+}

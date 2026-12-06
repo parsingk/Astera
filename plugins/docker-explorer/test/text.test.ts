@@ -38,6 +38,40 @@ describe('the panel’s text', () => {
 
   // A particle after a placeholder depends on the word put there ("md를", not "md을"; "3으로", not "3로"): the Korean
   // text is written so none follows one
+  // Plugin agent tools design §3 to §5: the switch says where the data goes and when the allowance ends
+  it('has the words of agent tools', () => {
+    const keys = [
+      'agentsLabel',
+      'agentsNote',
+      'agentsRemote',
+      'agentPill',
+      'agentActionTitle',
+      'agentBy',
+      'agentTarget',
+      'agentContext',
+      'agentOwnTerminal',
+      'agentNote',
+      'agentDecline',
+      'agentRun',
+      'activityTitle',
+      'activityScope',
+      'activityEmpty',
+      'activityRefresh',
+      'outcome.done',
+      'outcome.refused',
+      'outcome.failed',
+      'outcome.not-approved',
+      'problem.no-request',
+      'problem.not-allowed',
+      'problem.no-context'
+    ]
+    for (const k of keys) expect(Object.keys(text.STRINGS.en), k).toContain(k)
+    expect(text.STRINGS.en.agentsNote).toMatch(/model provider/)
+    expect(text.STRINGS.en.agentsNote).toMatch(/endpoint changes/)
+    expect(text.STRINGS.en.agentsRemote).toContain('{endpoint}')
+    expect(text.STRINGS.en.agentNote).toContain('{time}')
+  })
+
   it('puts no Korean particle that depends on the word before right after a placeholder', () => {
     for (const [k, v] of Object.entries(text.STRINGS.ko)) expect(v as string, k).not.toMatch(/\}(?:을|를|이|가|은|는|과|와|으로|로)(?![가-힣])/)
   })

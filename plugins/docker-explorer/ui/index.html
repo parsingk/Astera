@@ -32,11 +32,16 @@
         <button id="refresh" type="button" class="icon-btn" data-title="refresh"><svg class="i"><use href="#i-refresh" /></svg></button>
       </header>
       <p id="ctx-override" class="note warn" hidden></p>
+      <div id="agents-row" class="agents-row" hidden>
+        <label class="check agents-check"><input id="agents-allow" type="checkbox" /> <span class="stack"><span data-text="agentsLabel">Allow AI agents to use this context</span><span class="faint small" data-text="agentsNote"></span></span></label>
+        <p id="agents-remote" class="note warn small" hidden></p>
+      </div>
       <p class="note faint small"><svg class="i"><use href="#i-info" /></svg><span data-text="trustedNote">Docker Explorer runs the docker command as you.</span></p>
 
       <div id="alert" class="card err" role="alert" hidden>
         <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
       </div>
+      <div id="agent-requests" class="agent-requests" hidden></div>
       <div id="ask" class="card warn" role="group" aria-labelledby="ask-title" hidden>
         <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><strong id="ask-title"></strong></div>
         <pre id="ask-command"></pre>
@@ -121,6 +126,19 @@
         <div class="group-head" data-text="composeProjects">Compose projects</div>
         <p id="compose-projects-empty" class="note" data-text="composeNoProjects" hidden>No Compose project.</p>
         <ul id="compose-projects" class="rows"></ul>
+      </section>
+
+      <section id="activity" class="activity" hidden>
+        <div class="activity-bar">
+          <button id="activity-fold" type="button" class="fold" aria-expanded="true" aria-controls="activity-body"><svg class="i chev"><use href="#i-down" /></svg><span data-text="activityTitle">Agent activity</span></button>
+          <span class="grow"></span>
+          <button id="activity-load" type="button" class="icon-btn" data-title="activityRefresh"><svg class="i"><use href="#i-refresh" /></svg></button>
+        </div>
+        <div id="activity-body" class="activity-body">
+          <p class="note faint small" data-text="activityScope">This project, the last 200 calls</p>
+          <p id="activity-empty" class="note small" data-text="activityEmpty" hidden>No agent has used Docker Explorer in this project yet.</p>
+          <ul id="activity-list" class="activity-list"></ul>
+        </div>
       </section>
 
       <div class="status-line">

@@ -205,3 +205,33 @@ describe('Docker Explorer’s page in the app’s theme', () => {
     expect(css).not.toMatch(/var\(--(?!astera-)/)
   })
 })
+
+// Plugin agent tools design §3 to §5: the switch for the context shown, an action an agent asked for on a card, and what
+// agents asked of the plugin in this project
+describe('Docker Explorer’s page for agents', () => {
+  it('has the Allow AI agents switch for the context shown, warning when its endpoint is another computer', () => {
+    expect(read('index.html')).toMatch(/<input id="agents-allow" type="checkbox" \/>/)
+    expect(read('index.html')).toContain('id="agents-remote"')
+    const js = read('panel.js')
+    expect(js).toContain("type: 'agents.allowed'")
+    expect(js).toMatch(/type: 'agents\.allow', context: s\.context\.name, endpoint: s\.context\.endpoint, on/)
+    expect(js).toMatch(/\$\('agents-remote'\)\.hidden = s\.context\.local/)
+  })
+
+  it('shows an agent request as a card, Decline before Run, and runs it through plan naming the request', () => {
+    const js = read('panel.js')
+    expect(js).toContain("type: 'agent.pending'")
+    expect(js).toContain("type: 'agent.decline', id")
+    expect(js).toMatch(/type: 'plan', agentRequest: r\.id/)
+    expect(js).toMatch(/\[decline, runButton\]/)
+    expect(js).toMatch(/decline\.focus\(\)/)
+    expect(js).toMatch(/m\.type === 'agent\.request' \|\| m\.type === 'agent\.request-end'/)
+    // Another computer asks twice, as the panel's own approval does
+    expect(js).toMatch(/if \(r\.remote && stage === 1\)/)
+  })
+
+  it('lists what agents asked in this project from window.astera.agentCalls()', () => {
+    expect(read('index.html')).toContain('id="activity-list"')
+    expect(read('panel.js')).toContain('bridge.agentCalls()')
+  })
+})

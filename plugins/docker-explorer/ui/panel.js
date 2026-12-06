@@ -2,7 +2,9 @@
 // shows comes from the plugin's own Host code through window.astera.host.send (answers) and host.onMessage (a run's
 // output and end); nothing changes a container or a Compose project until the person approves the exact command the
 // Host code planned. The rules live in the DOM-free modules beside it (lib/, tested in Node); this file wires them to
-// the page and is checked in the app on the hidden desktop. Text goes in with textContent.
+// the page and is checked in the app on the hidden desktop. Text goes in with textContent. Agents (plugin agent tools
+// design §3 to §5): the context shown is allowed for them with its switch, an action an agent asks for waits on a card
+// here until the person runs or declines it, and a section lists what agents asked of the plugin in this project.
 'use strict'
 ;(() => {
   const { text, view, listbox } = globalThis.dockerExplorer
@@ -12,6 +14,7 @@
   /** How often this view renews the runs it started (the Host code stops one not renewed for 30 s). */
   const RENEW_MS = 10_000
   const STATS_MS = 5_000
+  const ACTIVITY_MS = 15_000
   /** Posts that arrive for a run before its start answered, kept a moment. */
   const EARLY_KEPT = 50
 
@@ -116,6 +119,10 @@
   // ---- Runs
 
   function onMessage(m) {
+    if (m !== null && typeof m === 'object' && m.v === 1 && (m.type === 'agent.request' || m.type === 'agent.request-end')) {
+      void loadAgentRequests()
+      return
+    }
     if (m === null || typeof m !== 'object' || m.v !== 1 || typeof m.runId !== 'string') return
     const run = runs.get(m.runId)
     if (run === undefined) {
@@ -183,7 +190,9 @@
         $('ctx-override').hidden = false
       }
       if (s.problem !== undefined) showAlert(problem(s.problem))
+      void renderAgentsRow()
     } else {
+      $('agents-row').hidden = true
       $('ctx-name').textContent = ''
       $('ctx-endpoint').textContent = ''
       $('ctx-where').textContent = t('thisComputer', { host })
@@ -532,14 +541,18 @@
     }
     pending = null
     renderAsk()
-    const a = await call({ type: 'act', view: viewId, planId: p.plan.id })
+    await runAction(p.plan)
+  }
+  /** Runs an approved plan, the person's or an agent's: its output under the status line, its end said. */
+  async function runAction(plan) {
+    const a = await call({ type: 'act', view: viewId, planId: plan.id })
     if (!a.ok) {
       showAlert(problem(a))
       if (a.problem === 'context-changed') void refresh()
       return
     }
-    const command = p.plan.command
-    const effect = p.plan.effect
+    const command = plan.command
+    const effect = plan.effect
     const out = $('run-output')
     let output = { lines: [], partial: '' }
     out.textContent = ''
@@ -566,6 +579,8 @@
         // After the refresh, which says it is reading and then clears the line
         const sentence = m.failure === 'cancelled' && effect === 'up' ? t('upCancelled') : view.runEndSentence(t, m, command)
         void refresh().then(() => showStatus(sentence))
+        // The agent's call is recorded once the plugin answered it
+        if (plan.agentRequest !== undefined) setTimeout(() => void loadActivity(), 1500)
       }
     })
   }
@@ -573,6 +588,139 @@
   function decline() {
     pending = null
     renderAsk()
+  }
+
+  // ---- Agents: the switch for the context shown, an action an agent asked for (Decline or Run), what agents asked
+
+  /** Allow AI agents for the context shown, kept with its endpoint; a warning when that is another computer. */
+  async function renderAgentsRow() {
+    const s = st
+    $('agents-row').hidden = !(s !== null && s.ok)
+    if (s === null || !s.ok) return
+    $('agents-remote').hidden = s.context.local
+    $('agents-remote').textContent = t('agentsRemote', { endpoint: s.context.endpoint })
+    const a = await call({ type: 'agents.allowed' })
+    const list = a.ok && Array.isArray(a.contexts) ? a.contexts : []
+    $('agents-allow').checked = list.some((x) => x.name === s.context.name && x.endpoint === s.context.endpoint)
+  }
+  async function setAgents(on) {
+    const s = st
+    if (s === null || !s.ok) return
+    $('agents-allow').disabled = true
+    const a = await call({ type: 'agents.allow', context: s.context.name, endpoint: s.context.endpoint, on })
+    $('agents-allow').disabled = false
+    if (!a.ok) {
+      showAlert(problem(a))
+      if (a.problem === 'context-changed') void refresh()
+    }
+    void renderAgentsRow()
+  }
+
+  /** The cards shown, by request id: a card stays in place (and keeps the focus) while it waits. */
+  const requestCards = new Map()
+  const vendorName = (v) => ({ claude: 'Claude', codex: 'Codex' })[v] ?? String(v ?? '')
+  /** A time today as hours and minutes, another day with its date. */
+  function whenOf(ms) {
+    const d = new Date(ms)
+    if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+    return d.toLocaleString(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+  function requestCard(r) {
+    const by = r.agent === null ? t('agentOwnTerminal') : `${r.agent.name} · ${vendorName(r.agent.vendor)}`
+    const decline = el('button', { type: 'button', text: t('agentDecline') })
+    const runButton = el('button', { type: 'button', className: 'primary', text: t('agentRun') })
+    let stage = 1
+    decline.addEventListener('click', () => void declineRequest(r.id))
+    runButton.addEventListener('click', () => {
+      // Another computer asks twice, as the panel's own approval does
+      if (r.remote && stage === 1) {
+        stage = 2
+        runButton.textContent = t('remoteRun', { endpoint: r.endpoint })
+        return
+      }
+      void runRequest(r)
+    })
+    const card = el('section', { className: 'card agent', ariaLabel: t('agentActionTitle') }, [
+      el('div', { className: 'card-title' }, [el('span', { className: 'agent-pill', text: t('agentPill') }), el('span', { text: t('agentActionTitle') })]),
+      el('dl', { className: 'meta' }, [
+        el('dt', { text: t('agentBy') }),
+        el('dd', { text: by }),
+        el('dt', { text: t('agentTarget') }),
+        el('dd', { text: r.target }),
+        el('dt', { text: t('agentContext') }),
+        el('dd', { text: t('approveContext', { name: r.context, endpoint: r.endpoint }) })
+      ]),
+      el('pre', { text: r.command }),
+      el('p', { className: 'small', text: view.effectSentence(t, r.action, r.target) }),
+      ...(r.remote ? [el('p', { className: 'note warn small', text: t('remoteTitle', { endpoint: r.endpoint }) })] : []),
+      el('p', { className: 'note faint small', text: t('agentNote', { time: whenOf(r.expiresAt) }) }),
+      el('div', { className: 'actions' }, [decline, runButton])
+    ])
+    return { card, decline }
+  }
+  async function loadAgentRequests() {
+    const a = await call({ type: 'agent.pending' })
+    if (!a.ok) return
+    const requests = Array.isArray(a.requests) ? a.requests : []
+    const box = $('agent-requests')
+    for (const [id, c] of requestCards)
+      if (!requests.some((r) => r.id === id)) {
+        c.card.remove()
+        requestCards.delete(id)
+      }
+    const fresh = []
+    for (const r of requests)
+      if (!requestCards.has(r.id)) {
+        const c = requestCard(r)
+        requestCards.set(r.id, c)
+        box.append(c.card)
+        fresh.push(c)
+      }
+    box.hidden = requestCards.size === 0
+    // A new card takes the focus on Decline, unless the person is typing: a held Enter then declines, never runs it
+    const typing = document.activeElement instanceof HTMLElement && document.activeElement.matches('input, textarea')
+    if (fresh.length > 0 && !typing) fresh[0].decline.focus()
+  }
+  async function declineRequest(id) {
+    await call({ type: 'agent.decline', id })
+    void loadAgentRequests()
+  }
+  async function runRequest(r) {
+    clearAlert()
+    const a = await call({ type: 'plan', agentRequest: r.id })
+    void loadAgentRequests()
+    if (!a.ok) {
+      showAlert(problem(a))
+      return
+    }
+    await runAction(a.plan)
+  }
+
+  /** What agents asked of the plugin in this project, newest first, as Astera recorded each call. */
+  async function loadActivity() {
+    let calls
+    try {
+      calls = (await bridge.agentCalls()).calls
+    } catch {
+      $('activity').hidden = true
+      return
+    }
+    const list = Array.isArray(calls) ? calls : []
+    $('activity').hidden = false
+    $('activity-empty').hidden = list.length > 0
+    $('activity-list').replaceChildren(
+      ...list.map((c) =>
+        el('li', {}, [
+          el('div', { className: 'activity-head' }, [
+            el('span', { className: 'faint', text: whenOf(c.at) }),
+            el('span', { text: c.agent === null ? t('agentOwnTerminal') : `${c.agent} · ${vendorName(c.vendor)}` }),
+            el('code', { text: c.tool }),
+            el('span', { className: `outcome ${c.outcome}`, text: t(`outcome.${c.outcome}`) })
+          ]),
+          el('div', { className: 'activity-summary', text: c.summary })
+        ])
+      )
+    )
   }
 
   // ---- Start
@@ -611,6 +759,18 @@
       $('run-cancel').disabled = true
       void call({ type: 'cancel', runId: action })
     })
+    $('agents-allow').addEventListener('change', () => void setAgents($('agents-allow').checked))
+    $('activity-load').addEventListener('click', () => void loadActivity())
+    $('activity-fold').addEventListener('click', () => {
+      const open = $('activity-body').hidden
+      $('activity-body').hidden = !open
+      $('activity-fold').setAttribute('aria-expanded', String(open))
+    })
+    // Agents read at any time: the list is read again while the panel is in view, and when it gets the focus
+    setInterval(() => {
+      if (document.visibilityState === 'visible') void loadActivity()
+    }, ACTIVITY_MS)
+    window.addEventListener('focus', () => void loadActivity())
     $('ask-run').addEventListener('click', () => void approve())
     $('ask-cancel').addEventListener('click', decline)
     $('ask').addEventListener('keydown', (e) => {
@@ -634,8 +794,14 @@
         root = ctx && ctx.project && typeof ctx.project.root === 'string' ? ctx.project.root : null
         label()
         void refresh()
+        void loadAgentRequests()
+        void loadActivity()
       },
-      () => void refresh()
+      () => {
+        void refresh()
+        void loadAgentRequests()
+        void loadActivity()
+      }
     )
   }
 
