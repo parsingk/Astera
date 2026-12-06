@@ -127,20 +127,22 @@ export const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * A test, a group or a file as Playwright's command line filter: `file` (relative to the config's `rootDir`, as the
- * list gives it) joined to it and kept inside `folder`, with `/`, regex-escaped, then `:<line>` for a test or a group.
+ * list gives it) joined to it and kept inside that `rootDir`, with `/`, regex-escaped, then `:<line>` for a test or a
+ * group. `rootDir` is the testDir Playwright itself reported for the config, which can lie outside the config's own
+ * folder (`testDir: '../tests'`); Playwright runs only the files under it.
  * @param {string} rootDir
- * @param {string} folder
  * @param {string} file
  * @param {number} [line]
  * @returns {string | null}
  */
-export function targetFilter(rootDir, folder, file, line) {
-  if (typeof file !== 'string' || file === '' || typeof rootDir !== 'string' || typeof folder !== 'string') return null
+export function targetFilter(rootDir, file, line) {
+  if (typeof file !== 'string' || file === '' || typeof rootDir !== 'string' || rootDir === '') return null
   if (line !== undefined && !(typeof line === 'number' && Number.isInteger(line) && line >= 1 && line <= LINE_MAX)) return null
-  const p = flavour(folder)
+  const p = flavour(rootDir)
   if (p.isAbsolute(file) || path.posix.isAbsolute(file.replaceAll('\\', '/'))) return null
-  const full = p.resolve(rootDir, file)
-  if (!within(p, p.resolve(folder), full) || full === p.resolve(folder)) return null
+  const base = p.resolve(rootDir)
+  const full = p.resolve(base, file)
+  if (!within(p, base, full) || full === base) return null
   const filter = escapeRegex(full.replaceAll('\\', '/'))
   return line === undefined ? filter : `${filter}:${line}`
 }

@@ -35,6 +35,10 @@
   /** The folder's tests and its list's summary (projects with their addresses, errors). */
   let tests = null
   let summary = null
+  /** Where the config's testDir is in the project ('' the project, null outside it): a test's file is shown from the
+   *  project, as a run's places are. */
+  let testBase = null
+  const place = (file) => (testBase ? `${testBase}/${file}` : file)
   /** The run shown: its record, its results and the tree built from them. */
   let shown = null
   let results = null
@@ -299,9 +303,17 @@
     tests = null
     summary = null
     selectedKey = null
+    // The real run: the folder before's run and its Run failed stayed shown for a folder not yet listed
+    shown = null
+    results = null
+    nodes = []
+    runsHere = []
+    testBase = null
     clearCard()
     renderTree()
     renderDetail()
+    renderToolbar()
+    renderStatus()
     folder = await call({ type: 'folder', root, dir })
     renderBar()
     if (!folder.ok) {
@@ -385,10 +397,12 @@
             return
           }
           all.push(...page.items)
+          if (page.offset === 0) testBase = typeof page.base === 'string' ? page.base : null
           offset = page.next
         }
         tests = all
         rebuild()
+        renderStatus()
         if (s.errors.length > 0)
           showCard({ kind: 'err', title: t('listErrorsTitle'), items: s.errors.map((e) => ({ title: e.message, ...(e.file ? { sub: e.line ? `${e.file}:${e.line}` : e.file } : {}) })) })
         else if (s.truncated) showStatus(t('truncated'))
@@ -447,7 +461,8 @@
     const isTest = n.kind === 'test'
     const r = el('div', { className: `t-row${isTest && n.key === selectedKey ? ' selected' : ''}${!isTest && closed.has(n.id) ? ' closed' : ''}` })
     r.style.paddingLeft = `${6 + lvl * 16}px`
-    const name = el('button', { type: 'button', className: 'name', text: n.title, title: isTest ? n.path : n.title })
+    const shownTitle = n.kind === 'file' ? place(n.title) : n.title
+    const name = el('button', { type: 'button', className: 'name', text: shownTitle, title: isTest ? n.path : shownTitle })
     if (!isTest) name.setAttribute('aria-expanded', String(!closed.has(n.id)))
     name.addEventListener('click', () => {
       if (isTest) {
@@ -495,11 +510,11 @@
     }
     const parts = n.path.split(' › ')
     const head = [
-      el('div', { className: 'crumbs', text: [n.file, ...parts.slice(0, -1)].join(' › ') }),
+      el('div', { className: 'crumbs', text: [place(n.file), ...parts.slice(0, -1)].join(' › ') }),
       el('h2', { text: n.title }),
       el('div', { className: 'meta' }, [
         el('span', { className: `st-pill ${n.status}` }, [statusIcon(n.status), el('span', { text: t(`status.${n.status}`) })]),
-        el('code', { text: `${n.file}:${n.line}` }),
+        el('code', { text: `${place(n.file)}:${n.line}` }),
         ...(n.project !== undefined ? [el('span', { className: 'proj', text: n.project })] : []),
         ...(n.durationMs !== null && n.status !== 'skipped' ? [el('span', { text: tree.duration(n.durationMs) })] : [])
       ])
@@ -658,7 +673,8 @@
       const p = active.progress
       $('status').replaceChildren(
         el('strong', { text: t(active.kind === 'install' ? 'installing' : 'running') }),
-        ...(p ? [el('span', { className: 'sep', text: '·' }), el('span', { text: t('runningCount', { done: p.done, total: p.total }) })] : []),
+        // Playwright's counter passes its total while it retries (the real run showed 7 / 6)
+        ...(p ? [el('span', { className: 'sep', text: '·' }), el('span', { text: t('runningCount', { done: Math.min(p.done, p.total), total: p.total }) })] : []),
         el('span', { className: 'sep', text: '·' }),
         el('span', { className: 'faint', text: elapsed(Date.now() - active.startedAt) })
       )

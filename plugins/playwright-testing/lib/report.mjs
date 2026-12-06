@@ -187,7 +187,8 @@ const MISSING = /browserType\.launch: Executable doesn't exist at (\S+)/
  * A run's report: each test's outcome, its attempts with their errors and attachments, the counts, and a missing
  * browser. `paths.get(key)[attempt][index]` is an attachment's path as Playwright wrote it, for the Host only.
  * @param {string} text
- * @param {string} folder the config's folder, which places are given relative to
+ * @param {string} folder the folder places are given relative to: the open project's, so a place reads the same
+ *   whichever of its configs ran
  * @returns {{ ok: true, results: ResultItem[], attempts: Map<string, Attempt[]>, paths: Map<string, string[][]>, counts: Record<Status, number>, errors: ErrorItem[], browsersMissing: { path: string, browser: 'chromium' | 'other' } | null } | { ok: false, problem: 'malformed' }}
  */
 export function readResults(text, folder) {

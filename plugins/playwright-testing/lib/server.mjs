@@ -140,6 +140,18 @@ export function createServer(deps) {
   const fold = (/** @type {string} */ p) => (deps.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
   /** @param {unknown} a @param {string} b */
   const sameRoot = (a, b) => typeof a === 'string' && fold(a) === fold(b)
+  /**
+   * Where a config's testDir is in the project, with `/` (`''` the project's own folder), or null when it is outside:
+   * the panel shows a test's file from the project, as a run's places are.
+   * @param {string} root
+   * @param {string} rootDir
+   */
+  const baseOf = (root, rootDir) => {
+    const p = deps.platform === 'win32' ? path.win32 : path.posix
+    const rel = p.relative(root, rootDir)
+    if (rel.startsWith('..') || p.isAbsolute(rel)) return null
+    return rel.split(p.sep).join('/')
+  }
   /** @param {unknown} root */
   const rootOf = (root) => (typeof root === 'string' && root !== '' ? root : null)
 
@@ -211,17 +223,17 @@ export function createServer(deps) {
   }
 
   /**
-   * A run's report, when it is a file written since the run started.
+   * A run's report, when it is a file written since the run started, its places given from the project.
    * @param {string} runId
    * @param {number} startedAt
-   * @param {string} folder
+   * @param {string} root the open project's folder
    */
-  const readReport = async (runId, startedAt, folder) => {
+  const readReport = async (runId, startedAt, root) => {
     const file = deps.folders.reportFile(runId)
     try {
       const st = await fs.stat(file)
       if (!st.isFile() || st.mtimeMs < startedAt - REPORT_SLACK_MS) return null
-      const r = readResults(await fs.readFile(file, 'utf8'), folder)
+      const r = readResults(await fs.readFile(file, 'utf8'), root)
       if (!r.ok) return null
       results.set(runId, r)
       while (results.size > RESULTS_KEPT) results.delete(/** @type {string} */ (results.keys().next().value))
@@ -250,7 +262,7 @@ export function createServer(deps) {
       results.delete(record.runId)
       results.set(record.runId, kept)
     }
-    const r = kept ?? (await readReport(record.runId, record.startedAt, record.folder))
+    const r = kept ?? (await readReport(record.runId, record.startedAt, record.root))
     if (r === null) return refuse('no-report', 'the run left no report')
     return { ok: /** @type {const} */ (true), record, r }
   }
@@ -366,7 +378,7 @@ export function createServer(deps) {
       const kept = lists.get(p.folder)
       if (kept === undefined) return refuse('no-list', 'the folder’s tests have not been listed')
       const offset = isIndex(m.offset) ? /** @type {number} */ (m.offset) : 0
-      return { v: 1, ok: true, ...pageOf(kept.list.tests, offset) }
+      return { v: 1, ok: true, ...pageOf(kept.list.tests, offset), base: baseOf(p.root, kept.list.rootDir) }
     },
 
     async run(m) {
@@ -385,7 +397,7 @@ export function createServer(deps) {
         const kept = lists.get(p.folder)
         if (kept === undefined) return refuse('bad-input', 'list the folder’s tests first')
         const line = m.line === undefined || m.line === null ? undefined : /** @type {number} */ (m.line)
-        const f = targetFilter(kept.list.rootDir, p.folder, /** @type {string} */ (m.file), line)
+        const f = targetFilter(kept.list.rootDir, /** @type {string} */ (m.file), line)
         if (f === null) return refuse('bad-input', 'not a test, a group or a file of this folder')
         const project = m.project === undefined || m.project === null ? undefined : m.project
         if (project !== undefined && (typeof project !== 'string' || project.includes('*') || !kept.list.projects.some((x) => x.name === project)))
@@ -447,7 +459,7 @@ export function createServer(deps) {
           let state = r.failure === 'cancelled' ? 'cancelled' : r.failure === 'timeout' ? 'timeout' : r.failure !== undefined ? 'failed' : 'done'
           /** @type {string | undefined} */
           let problem = state === 'failed' ? r.failure : undefined
-          const report = await readReport(runId, startedAt, p.folder)
+          const report = await readReport(runId, startedAt, p.root)
           if (report !== null) {
             record.counts = report.counts
             if (report.browsersMissing !== null) record.browsersMissing = report.browsersMissing

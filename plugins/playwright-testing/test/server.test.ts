@@ -375,6 +375,40 @@ describe('the message server', () => {
     expect(b.ok).toBe(true)
   })
 
+  // The real run: a config in two/ with testDir ../tests had each row's run refused as bad-input
+  it('runs a test of a config whose testDir lies outside its own folder', async () => {
+    const r = rig()
+    const { root, cli } = project()
+    mkdirSync(path.join(root, 'two'))
+    writeFileSync(path.join(root, 'two', 'playwright.config.ts'), 'export default {}\n')
+    const a = await r.ask({ type: 'list', root, dir: 'two' })
+    r.node.streams.at(-1)!.say(listJson(root))
+    r.node.streams.at(-1)!.finish({ code: 0 })
+    await r.until(r.ended(a.runId))
+    const run = await r.ask({ type: 'run', root, dir: 'two', scope: 'target', file: 'a.spec.ts', line: 3 })
+    expect(run).toMatchObject({ ok: true })
+    expect(r.node.streams.at(-1)!.args).toEqual([cli, 'test', '--config', path.join(root, 'two', 'playwright.config.ts'), '--reporter=json,line', '--output', r.folders.outputDir(run.runId), `${escape(slash(path.join(root, 'tests', 'a.spec.ts')))}:3`])
+    // The real run: places were relative to the config's folder, so two/'s tests showed no place for an error, and the
+    // root's showed basic.spec.ts:11 beside tests/basic.spec.ts:13. Both are relative to the project now
+    expect(await r.ask({ type: 'tests', root, dir: 'two', offset: 0 })).toMatchObject({ ok: true, base: 'tests' })
+    writeFileSync(r.folders.reportFile(run.runId), reportJson(root, r.folders.outputDir(run.runId)))
+    r.node.streams.at(-1)!.finish({ code: 1 })
+    await r.until(r.ended(run.runId))
+    const t = await r.ask({ type: 'test', runId: run.runId, key: 's2|chromium' })
+    expect(t.attempts[0].error).toEqual({ message: 'Error: boom', file: 'tests/a.spec.ts', line: 8 })
+  })
+
+  it('says where a config’s testDir is in the project, for the panel to show places from the project', async () => {
+    const r = rig()
+    const { root } = project()
+    await listed(r, root)
+    expect(await r.ask({ type: 'tests', root, dir: '', offset: 0 })).toMatchObject({ ok: true, base: 'tests' })
+    const j = JSON.parse(listJson(root))
+    j.config.rootDir = slash(path.join(os.tmpdir(), 'elsewhere-tests'))
+    await listed(r, root, JSON.stringify(j))
+    expect((await r.ask({ type: 'tests', root, dir: '', offset: 0 })).base).toBeNull()
+  })
+
   it('runs the failed tests of the folder’s last run again, and says when there were none', async () => {
     const r = rig()
     const { root } = project()
