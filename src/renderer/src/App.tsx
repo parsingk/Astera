@@ -138,6 +138,7 @@ import * as sessionBus from './lib/sessionBus'
 import * as sticky from './lib/stickyProject'
 import { useDialogFocus } from './lib/dialogFocus'
 import { dismiss, toast } from './lib/toast'
+import { ATTENTION_STALE_MS } from '../../core/plugins/agentCallEntry'
 import { contributionKey } from '../../core/plugins/manifest'
 import { spawnNotice } from './lib/spawnNotice'
 import { announceSettingsRecovery } from './lib/settingsRecoveryNotice'
@@ -1799,26 +1800,38 @@ export default function App(): React.JSX.Element {
   }
   useEffect(() => {
     const toasts = new Map<string, number>()
-    const off = window.api.on('plugins:attention', (m) => {
-      if (m.t === 'plugin-attention') {
-        if (toasts.has(m.callId)) return
-        const id = toast.info(tRef.current('plugins.attention.waiting', { plugin: m.displayName }), {
-          action: { label: tRef.current('plugins.attention.open'), onClick: () => openAttention(m) }
-        })
-        toasts.set(m.callId, id)
-        setWaitingCalls((w) => new Map(w).set(m.callId, m.plugin))
-        return
-      }
-      const id = toasts.get(m.callId)
+    // When the Host last said each call waits. It says so again every 15 seconds, so a call it stopped saying (a Host that
+    // went away mid-call, whose end never comes) is let go (final review I3)
+    const heard = new Map<string, number>()
+    const forget = (callId: string): void => {
+      const id = toasts.get(callId)
       if (id !== undefined) dismiss(id)
-      toasts.delete(m.callId)
+      toasts.delete(callId)
+      heard.delete(callId)
       setWaitingCalls((w) => {
         const next = new Map(w)
-        next.delete(m.callId)
+        next.delete(callId)
         return next
       })
+    }
+    const off = window.api.on('plugins:attention', (m) => {
+      if (m.t !== 'plugin-attention') return forget(m.callId)
+      heard.set(m.callId, Date.now())
+      if (toasts.has(m.callId)) return
+      const id = toast.info(tRef.current('plugins.attention.waiting', { plugin: m.displayName }), {
+        action: { label: tRef.current('plugins.attention.open'), onClick: () => openAttention(m) }
+      })
+      toasts.set(m.callId, id)
+      setWaitingCalls((w) => new Map(w).set(m.callId, m.plugin))
     })
-    return off
+    const sweep = setInterval(() => {
+      const now = Date.now()
+      for (const [callId, at] of heard) if (now - at > ATTENTION_STALE_MS) forget(callId)
+    }, 5000)
+    return () => {
+      off()
+      clearInterval(sweep)
+    }
     // openAttention reads its rows and the panel opener through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

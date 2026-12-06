@@ -1634,7 +1634,7 @@ export const ja: Catalog = {
   'layout.held.load': '読み込む',
   'plugin.panel.preparing': 'パネルを開いています…',
   'plugin.sidebar.rail': '{title}（{plugin} プラグイン）',
-  'plugins.attention.waiting': '{plugin}: エージェントが承認を待っています',
+  'plugins.attention.waiting': '{plugin}: 承認待ちのリクエストがあります',
   'plugins.attention.open': '開く',
   'plugin.status.title': '{command}（{plugin} プラグイン）',
   'plugin.panel.gone': 'パネルのページが停止しました。プラグインがオフにされたか、削除されたか、新しいバージョンに置き換えられた可能性があります。',

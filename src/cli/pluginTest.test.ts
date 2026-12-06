@@ -77,7 +77,9 @@ describe('testPlugin', () => {
             ? ['starts', 'crash', 'denied', 'stops']
             : kind === 'check'
               ? ['starts', 'completion-check', 'stale', 'crash', 'denied', 'stops']
-              : ['starts', 'job-source', 'crash', 'denied', 'stops']
+              : kind === 'tools'
+                ? ['starts', 'agent-tool', 'crash', 'denied', 'stops']
+                : ['starts', 'job-source', 'crash', 'denied', 'stops']
       )
       // The check template names no revision: stale passes, saying so
       if (kind === 'check') expect(r.checks.find((c) => c.name === 'stale')?.detail).toMatch(/without a revision/)
@@ -204,6 +206,18 @@ describe('testPlugin, final review', () => {
   }, 60_000)
 
   // I2: an answer Astera would refuse fails its check, with the Host's own sentence
+  // Final review M8: a tools plugin's read tools are called, and an answer of the wrong shape fails
+  it('fails an agent tool plugin whose read tool answers the wrong shape', async () => {
+    const tool = { name: 'greet', title: 'Greet', description: 'd', effect: 'read', input: { type: 'object', properties: {} } }
+    const folder = await write(path.join(work, 'bad-tools'), {
+      'package.json': JSON.stringify({ name: 'bad-tools', version: '0.1.0', type: 'module', astera: { apiVersion: '1', entry: 'index.mjs', permissions: [], capabilities: ['agent-tool'], agentTools: [tool] } }),
+      'index.mjs': 'export default { callTool() { return { nothing: true } } }'
+    })
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.find((c) => c.name === 'agent-tool')).toMatchObject({ ok: false, detail: expect.stringContaining('greet') })
+  }, 60_000)
+
   it('fails a job source whose context Astera would refuse', async () => {
     const body = "const i = { id: 'A-1', title: 'A' }; export default { listItems() { return { items: [i] } }, getItem() { return i }, buildJobContext() { return { objective: 'Do A' } } }"
     const r = await testPlugin({ folder: await write(path.join(work, 'nolabel'), source('nolabel', body)), version: '1.6.0', launcher, timings: fast })

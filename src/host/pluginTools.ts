@@ -1,7 +1,7 @@
 // The Host's plugins that offer agent tools (plugin agent tools design §2), as the plugin tool commands reach them: the
 // plugins whose installed manifest names `agent-tool`, ready when the runtime runs them and otherwise with their status
-// and reason, each with the tools its installed copy's manifest declares (read again when its copy or version changes)
-// and the panel a change is approved in (its first contributed panel); a call through the runtime's request. The list is
+// and reason, each with the tools its installed copy's manifest declares (read each time, for `plugins dev` installs again
+// into the same folder at the same version) and the panel a change is approved in (its first contributed panel); a call through the runtime's request. The list is
 // read beside the plugin manager's changes, never behind them, as the job sources' is.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -20,21 +20,15 @@ export function hostPluginTools(d: {
   audit?: PluginToolsDeps['audit']
   pending: PluginToolsDeps['pending']
 }): PluginToolsDeps {
-  /** The tools an installed copy declares, by its folder and version. */
-  const declared = new Map<string, AgentToolDecl[]>()
-  const toolsOf = async (dir: string, version: string): Promise<AgentToolDecl[]> => {
-    const key = `${dir}\u0000${version}`
-    const kept = declared.get(key)
-    if (kept !== undefined) return kept
-    let tools: AgentToolDecl[] = []
+  /** The tools an installed copy declares. */
+  const toolsOf = async (dir: string): Promise<AgentToolDecl[]> => {
     try {
       const r = parseManifest(JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8')))
-      if (r.ok) tools = r.manifest.agentTools ?? []
+      return r.ok ? (r.manifest.agentTools ?? []) : []
     } catch {
       // A copy that does not read offers no tools
+      return []
     }
-    declared.set(key, tools)
-    return tools
   }
   return {
     plugins: async () => {
@@ -54,7 +48,7 @@ export function hostPluginTools(d: {
           panel: typeof panels?.[0]?.id === 'string' ? panels[0].id : null,
           ready,
           ...(ready ? {} : { reason: `${id} is ${String(v.status)}${typeof v.reason === 'string' ? `: ${v.reason}` : ''}` }),
-          tools: await toolsOf(v.dir, String(v.version ?? ''))
+          tools: await toolsOf(v.dir)
         })
       }
       return out

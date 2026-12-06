@@ -115,7 +115,7 @@ export function runLauncher(o: {
         const q = isObject(params) ? params : null
         if (!q || typeof q.id !== 'string' || typeof q.tool !== 'string' || !isObject(q.input) || (q.effect !== 'read' && q.effect !== 'change'))
           throw new RpcError(RPC_INVALID_PARAMS, 'agentTool.call needs { id, tool, input, effect }')
-        const call = { id: q.id, effect: q.effect, project: isObject(q.project) ? q.project : null, agent: isObject(q.agent) ? q.agent : null }
+        const call = { id: q.id, effect: q.effect, approveBy: typeof q.approveBy === 'string' ? q.approveBy : null, project: isObject(q.project) ? q.project : null, agent: isObject(q.agent) ? q.agent : null }
         return sendable('callTool', [q.tool, q.input, call], signal)
       }
       // PE-B part 1: a message from one of the plugin's panels, answered with what onPanelMessage returned

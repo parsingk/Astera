@@ -188,6 +188,18 @@ describe('parseManifest', () => {
       'astera.agentTools: query input a is not string, integer, number, boolean or an array of strings'
     ])
     expect(tools([{ ...TOOL, input: { type: 'object', properties: {}, required: ['sql'] } }])).toEqual(['astera.agentTools: query requires sql, which is not one of its properties'])
+    // Final review M3: a change is approved in the plugin's panel, so a change tool needs one
+    expect(tools([{ ...TOOL, effect: 'change' }])).toEqual(['astera.agentTools: query changes things and needs a contributed panel for the person to approve it in'])
+    // Final review M10: property names, sizes and control characters
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: JSON.parse('{"__proto__": {"type": "string"}}') } }])).toEqual([
+      'astera.agentTools: query input __proto__ is not a property name (a letter, then up to 63 letters, digits or _)'
+    ])
+    expect(tools([{ ...TOOL, description: `a${String.fromCharCode(7)}b` }])).toEqual(['astera.agentTools: query needs a description of 1 to 1000 characters'])
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: { a: { type: 'string', description: 'x'.repeat(501) } } } }])).toEqual([
+      'astera.agentTools: query input a has a description over 500 characters'
+    ])
+    const many = Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`p${i}`, { type: 'string' }]))
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: many } }])).toEqual(['astera.agentTools: query input has 31 properties; at most 30'])
     expect(problemsOf({ ...valid(), astera: { apiVersion: '2', ui: 'ui/index.html', capabilities: ['agent-tool'], agentTools: [TOOL] } })).toContain(
       'astera.capabilities needs astera.entry: only a plugin’s host program serves them'
     )

@@ -13,10 +13,13 @@ is the guide.
 - `ctx.storage`: the plugin's own store in Host code, the one its panels reach with `window.astera.storage`.
 - `AgentToolProvider`, `defineAgentToolProvider`, `AgentToolCall` and `AgentToolResult`: the `agent-tool` capability, tools
   agents call through Astera (`astera.agentTools`), answered by `callTool`; a change tool asks the person in the plugin's
-  panel.
+  panel and refuses itself at `AgentToolCall.approveBy`, when Astera's approval ends.
+- `window.astera.agentCalls()` and `PanelAgentCall`: a panel reads what agents asked of its plugin in its project, newest
+  first, as Astera recorded each call.
 
-Needs Astera 1.5.7 for all of them; on an older Astera the variables are missing (the fallbacks draw), the call is
-refused, `ctx.storage` is absent and an `agent-tool` plugin does not run.
+Needs Astera 1.5.7 for all of them; on an older Astera the variables are missing (the fallbacks draw), the clipboard and
+`agentCalls` calls are refused, `ctx.storage` is absent and an `agent-tool` plugin does not install. Give such a plugin
+`astera.minAsteraVersion` 1.5.7, so the catalog says why.
 
 ## 0.3.2
 

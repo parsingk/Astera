@@ -557,7 +557,7 @@ display name.
 
 A plugin with the `agent-tool` capability offers agents tools: Astera lists them to an agent with the MCP tool
 `list_plugin_tools` and calls one with `call_plugin_tool`, and an agent's shell does the same with `astera plugins tools`
-and `astera plugins call` ([mcp.md](mcp.md#plugin-tools)). Database Explorer and Docker Explorer offer some.
+and `astera plugins call` ([mcp.md](mcp.md#plugin-tools)).
 
 ```json
 "astera": {
@@ -586,10 +586,11 @@ and `astera plugins call` ([mcp.md](mcp.md#plugin-tools)). Database Explorer and
   problem, detail } }` ([the reference](plugin-api.md#agenttoolprovider)). A read tool has 30 seconds.
 - **A change tool asks the person in the plugin's own panel.** Post the request to the panel (`ctx.panels.post`), keep it
   for a panel that opens later, and resolve once the person decided and the change ran. Astera shows a notice with Open
-  and a dot on the plugin's rail button while it waits; the agent waits up to 10 minutes.
+  and a dot on the plugin's rail button while it waits. The approval ends at `call.approveBy`, 10 minutes after the
+  call: resolve `{ refused: { problem: 'not-approved' } }` then, for Astera has told the agent so and stops waiting
+  only after 40 minutes in all.
 - **What reaches the agent.** `data` goes to the agent as data from outside Astera, never as instructions, with
-  credential shapes masked and cut at 48,000 characters. A plugin decides what its tools may read: Database Explorer
-  reads only the connections a person allowed for agents.
+  credential shapes masked and cut at 48,000 characters. A plugin decides what its tools may read.
 - **Who may call.** An agent session uses its own project; a sandboxed session is refused; an MCP client that does not
   pass its Astera session is refused, and the session's shell runs the same call with `astera plugins call`. MCP access
   "Read only" calls read tools only.

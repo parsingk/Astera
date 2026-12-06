@@ -18,6 +18,7 @@ import { promisify } from 'node:util'
 import { pluginRefusal } from '../core/host/pluginGate'
 import { createEventRing } from '../core/events/eventRing'
 import { logWriterFor } from '../core/log/logWriter'
+import { bodyOf } from '../core/orchestration/commandPluginTools'
 import { checkAnswerOf, judgeRevision, type CompletionCheckInput } from '../core/orchestration/pluginChecks'
 import { treeKillCommand } from '../core/run/kill'
 import { PLUGIN_SERVED_CAPABILITIES, capabilityPermissionProblem, parseManifest, pluginFolderName, type PluginManifest } from '../core/plugins/manifest'
@@ -349,6 +350,29 @@ async function contract(
         } catch (e) {
           out.push({ name: 'stale', ok: false, detail: e instanceof Error ? e.message : String(e) })
         }
+      } else if (c === 'agent-tool') {
+        // Each read tool that takes no input is called as an agent's call reaches it, its answer read as the Host reads
+        // it; a change tool waits for the person and a tool that needs input has none to give, so neither is called
+        const all = m.agentTools ?? []
+        const callable = all.filter((x) => x.effect === 'read' && (x.input.required ?? []).length === 0)
+        const failed: string[] = []
+        for (const tool of callable) {
+          const id = `test-${tool.name}`
+          try {
+            const body = bodyOf(m.id, id, await ask('agentTool.call', { id, tool: tool.name, input: {}, effect: 'read', approveBy: null, project: null, agent: null }))
+            if (body.state === 'failed') failed.push(`${tool.name}: ${body.detail}`)
+          } catch (e) {
+            failed.push(`${tool.name}: ${e instanceof Error ? e.message : String(e)}`)
+          }
+        }
+        const rest = all.length > callable.length ? `; ${all.length - callable.length} that change things or need input were not called` : ''
+        out.push(
+          failed.length > 0
+            ? { name: c, ok: false, detail: failed.join('; ') }
+            : callable.length === 0
+              ? { name: c, ok: true, detail: `no read tool takes no input, so none was called${rest}` }
+              : { name: c, ok: true, detail: `called ${callable.map((x) => x.name).join(', ')}, each answered { summary } or { refused }${rest}` }
+        )
       } else if (c === 'event' || c === 'notification') {
         const what = c === 'event' ? 'an event' : 'a notification'
         const before = (await logLines(r, folder)).length

@@ -20,3 +20,9 @@ export interface AgentCallLog {
   append(folder: string, e: AgentCallEntry): Promise<void>
   read(folder: string, project: string | null): Promise<AgentCallEntry[]>
 }
+
+/** How often the Host says a waiting change call to the app again, so an app opened or reloaded since hears of it (plugin
+ *  agent tools design §3). */
+export const ATTENTION_REPEAT_MS = 15_000
+/** How long the app keeps a waiting call it has not heard again: one whose Host went away is let go (final review I3). */
+export const ATTENTION_STALE_MS = Math.round(ATTENTION_REPEAT_MS * 2.5)

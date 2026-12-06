@@ -443,7 +443,6 @@ describe('runLauncher: settings and secrets', () => {
     expect(await l.ask('jobSource.context', { id: 'ENG-1' })).toMatchObject({ result: { objective: 'Fix' } })
   })
 
-  // Plugin Phase 5 C2: a completion check answers the Host with what runCheck returned, given the input and the context
   // Plugin agent tools design §1
   it('hands an agent tool call to callTool with its signal, and answers what it returned', async () => {
     const seen: unknown[][] = []
@@ -456,7 +455,7 @@ describe('runLauncher: settings and secrets', () => {
       }
     })
     expect(await l.ask('initialize', INIT_PARAMS)).toMatchObject({ result: { handlers: ['callTool'] } })
-    const call = { id: 'r1', effect: 'read', project: null, agent: null }
+    const call = { id: 'r1', effect: 'read', approveBy: null, project: null, agent: null }
     expect(await l.ask('agentTool.call', { ...call, tool: 'greet', input: { who: 'x' } })).toMatchObject({ result: { summary: 'hi', data: { greeting: 'hello x' } } })
     expect(seen).toEqual([['greet', { who: 'x' }, call, true]])
     expect(await l.ask('agentTool.call', { id: 'r2', input: {} })).toMatchObject({ error: { code: -32602, message: 'agentTool.call needs { id, tool, input, effect }' } })
@@ -493,6 +492,7 @@ describe('runLauncher: settings and secrets', () => {
     await del
   })
 
+  // Plugin Phase 5 C2: a completion check answers the Host with what runCheck returned, given the input and the context
   it('says a check plugin has runCheck, and answers completionCheck.run with what it returned', async () => {
     const seen: unknown[][] = []
     const l = launch({

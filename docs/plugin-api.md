@@ -92,7 +92,7 @@ What `activate` and every handler are given.
 | `ctx.permissions` | The permissions the person granted, a subset of those the manifest asks for. |
 | `ctx.log` | Lines to the plugin's log: [`PluginLog`](#pluginlog). |
 | `ctx.panels` | `ctx.panels.post(message, { panel? })` sends a JSON message (at most 64 KiB, 20 a second) to each open panel of the plugin, or to one by its id; a panel takes it with `window.astera.host.onMessage`. A panel that is not open gets nothing. |
-| `ctx.signal` | An `AbortSignal` aborted when Astera stops the plugin. In a handler it is that call's: it also aborts when Astera stops waiting (30 s for an event or a notification, 15 s for a job source, 30 minutes for a check, 30 s for a read tool, 10 minutes and the change's own time for a change tool). |
+| `ctx.signal` | An `AbortSignal` aborted when Astera stops the plugin. In a handler it is that call's: it also aborts when Astera stops waiting (30 s for an event or a notification, 15 s for a job source, 30 minutes for a check, 30 s for a read tool, 40 minutes in all for a change tool). |
 
 #### `ctx.astera`
 
@@ -158,8 +158,8 @@ A name is letters, digits, `_`, `-` and `.`, at most 73, not starting or ending 
 | `ctx.storage.keys()` | The keys kept. |
 
 The same store a panel reaches with `window.astera.storage`, kept by Astera for this plugin alone: Host code reads what
-its panels saved (Database Explorer reads the connections its panel keeps). A key is text of 1 to 128 characters; the
-whole store is at most 5 MiB. A refusal rejects with Astera's words.
+its panels saved. A key is text of 1 to 128 characters; the whole store is at most 5 MiB. A refusal rejects with
+Astera's words.
 
 ### `NOTIFICATION_KINDS`
 
@@ -343,8 +343,9 @@ export default defineCompletionCheckProvider({
 
 ### `AgentToolCall`
 
-Who calls an agent tool and where: `id`, the call's request id (a change tool's approval is matched to it); `effect`,
-`read` or `change`; `project`, `{ root, name }` of the calling session's project or of the one the person's own terminal
+Who calls an agent tool and where: `id`, the call's id, Astera's own and unique (a change tool's approval is matched to
+it); `effect`, `read` or `change`; `approveBy`, when a change tool's approval ends (ISO time, Astera's clock: resolve
+`{ refused: { problem: 'not-approved', ... } }` then), null for a read tool; `project`, `{ root, name }` of the calling session's project or of the one the person's own terminal
 named, or null; `agent`, `{ session, name, vendor }` of the session that asked, or null for the person's own terminal.
 
 ### `AgentToolResult`
@@ -362,8 +363,10 @@ shell. Astera checks each call's input against the tool's `input` schema (an obj
 and string-array properties) before `callTool` sees it ([agent tools](plugins.md#agent-tools)).
 
 A `read` tool answers within 30 seconds. A `change` tool asks the person in the plugin's own panel (post the request to
-it with `ctx.panels.post`, and keep it for a panel that opens later) and resolves once the change has run or was refused;
-Astera tells the person a call is waiting and the agent waits up to 10 minutes. Throw or reject when the tool could not
+it with `ctx.panels.post`, and keep it for a panel that opens later) and resolves once the change has run or was refused.
+Its approval ends at `call.approveBy`, 10 minutes after the call: Astera has told the agent so, and the tool must resolve
+`not-approved` then itself, for Astera stops waiting only after 40 minutes in all. Astera tells the person a call is
+waiting. Throw or reject when the tool could not
 answer: the agent reads your message.
 
 | Member | Answers |

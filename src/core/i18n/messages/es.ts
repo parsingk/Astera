@@ -1646,7 +1646,7 @@ export const es: Catalog = {
   'layout.held.load': 'Cargar',
   'plugin.panel.preparing': 'Abriendo el panel…',
   'plugin.sidebar.rail': '{title} (plugin {plugin})',
-  'plugins.attention.waiting': '{plugin}: un agente espera tu aprobación',
+  'plugins.attention.waiting': '{plugin}: una solicitud espera tu aprobación',
   'plugins.attention.open': 'Abrir',
   'plugin.status.title': '{command} (plugin {plugin})',
   'plugin.panel.gone': 'La página del panel se detuvo. Puede que su plugin se haya desactivado, eliminado o sustituido por una versión nueva.',

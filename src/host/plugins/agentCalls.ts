@@ -9,6 +9,7 @@ import path from 'node:path'
 import { comparablePath } from '../../core/files/tree'
 import { agentCallsFile } from './pluginData'
 import { moveRetrying } from './moves'
+import { pluginsRoot } from './registry'
 import type { AgentCallEntry, AgentCallLog } from '../../core/plugins/agentCallEntry'
 
 export const AGENT_CALLS_MAX = 200
@@ -56,6 +57,8 @@ export function createAgentCallLog(o: { profileDir: string; now(): number }): Ag
       const file = agentCallsFile(o.profileDir, folder)
       const entry: AgentCallEntry = { ...e, summary: e.summary.length > SUMMARY_MAX ? `${e.summary.slice(0, SUMMARY_MAX - 1)}…` : e.summary }
       const write = async (): Promise<void> => {
+        // A call that ends after its plugin was removed leaves no log behind the removal (final review M12)
+        if (!(await fs.stat(path.join(pluginsRoot(o.profileDir), 'installed', folder)).then((s) => s.isDirectory(), () => false))) return
         const kept = [...(await readAll(file)), entry].filter(fresh).slice(-AGENT_CALLS_MAX)
         await fs.mkdir(path.dirname(file), { recursive: true })
         const part = `${file}.part`
@@ -73,7 +76,8 @@ export function createAgentCallLog(o: { profileDir: string; now(): number }): Ag
       const want = project === null ? null : comparablePath(project)
       return (await readAll(file))
         .filter(fresh)
-        .filter((e) => want === null || (e.project !== null && comparablePath(e.project) === want))
+        // A call that named no project (the person's own terminal outside one) shows in every project's list (final review M9)
+        .filter((e) => want === null || e.project === null || comparablePath(e.project) === want)
         .reverse()
     }
   }

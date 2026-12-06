@@ -27,7 +27,13 @@ function fakeCtx() {
     }
   }
 }
-const call = (id: string, effect: 'read' | 'change') => ({ id, effect, project: { root: '/work/shop', name: 'shop' }, agent: { session: 's1', name: 'fix-orders', vendor: 'claude' } })
+const call = (id: string, effect: 'read' | 'change', approveBy: string | null = effect === 'change' ? new Date(Date.now() + 600_000).toISOString() : null) => ({
+  id,
+  effect,
+  approveBy,
+  project: { root: '/work/shop', name: 'shop' },
+  agent: { session: 's1', name: 'fix-orders', vendor: 'claude' }
+})
 
 describe('the Hello tools sample', () => {
   it('declares a read tool and a change tool behind its panel', () => {
@@ -60,5 +66,13 @@ describe('the Hello tools sample', () => {
     await new Promise((r) => setImmediate(r))
     await plugin.onPanelMessage({ type: 'decide', id: 'r4', approve: false }, { panel: 'main' }, ctx)
     expect(await declined).toEqual({ refused: { problem: 'declined', detail: 'the person declined it in the Hello tools panel' } })
+  })
+
+  // Final review I5: the approval ends when Astera says, on its clock
+  it('refuses a request nobody answered by the time Astera gave', async () => {
+    const { ctx } = fakeCtx()
+    const late = plugin.callTool('set_greeting', { greeting: 'Late' }, call('r5', 'change', new Date(Date.now() + 30).toISOString()), ctx)
+    expect(await late).toEqual({ refused: { problem: 'not-approved', detail: 'nobody approved it in time' } })
+    expect(await plugin.onPanelMessage({ type: 'pending' }, { panel: 'main' }, ctx)).toEqual({ requests: [] })
   })
 })

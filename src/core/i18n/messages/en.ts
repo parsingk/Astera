@@ -1695,7 +1695,7 @@ export const en: Record<keyof typeof ko, string> = {
   'layout.held.load': 'Load',
   'plugin.panel.preparing': 'Opening the panel…',
   'plugin.sidebar.rail': '{title} ({plugin} plugin)',
-  'plugins.attention.waiting': '{plugin}: an agent is waiting for your approval',
+  'plugins.attention.waiting': '{plugin}: a request is waiting for your approval',
   'plugins.attention.open': 'Open',
   'plugin.status.title': '{command} ({plugin} plugin)',
   'plugin.panel.gone': 'The panel’s page stopped. Its plugin may have been turned off, removed or replaced with a new version.',

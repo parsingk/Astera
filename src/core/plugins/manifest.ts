@@ -42,6 +42,12 @@ export const AGENT_TOOLS_MAX = 20
 export const AGENT_TOOL_TITLE_MAX = 80
 export const AGENT_TOOL_DESCRIPTION_MAX = 1000
 const AGENT_TOOL_NAME = /^[a-z][a-z0-9_]{0,39}$/
+/** An input property's name: what every agent's tool schema accepts (final review M10). */
+const AGENT_TOOL_PROP_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
+const AGENT_TOOL_PROPS_MAX = 30
+const AGENT_TOOL_PROP_DESCRIPTION_MAX = 500
+/** A description may run over lines; no other control character reaches an agent or a terminal (final review M10). */
+const DESCRIPTION_CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/
 
 /** Spec §11's permissions, completed so that every SDK command has exactly one (design §2). */
 export const PLUGIN_PERMISSIONS = [
@@ -479,18 +485,32 @@ function agentToolsOf(v: unknown, problems: string[]): AgentToolDecl[] {
     if (t.effect !== 'read' && t.effect !== 'change') problems.push(`${field}: ${name} needs effect read or change`)
     if (typeof t.title !== 'string' || t.title.trim() === '' || t.title.length > AGENT_TOOL_TITLE_MAX || CONTROL.test(t.title))
       problems.push(`${field}: ${name} needs a title of 1 to ${AGENT_TOOL_TITLE_MAX} characters`)
-    if (typeof t.description !== 'string' || t.description.trim() === '' || t.description.length > AGENT_TOOL_DESCRIPTION_MAX)
+    if (
+      typeof t.description !== 'string' ||
+      t.description.trim() === '' ||
+      t.description.length > AGENT_TOOL_DESCRIPTION_MAX ||
+      DESCRIPTION_CONTROL.test(t.description)
+    )
       problems.push(`${field}: ${name} needs a description of 1 to ${AGENT_TOOL_DESCRIPTION_MAX} characters`)
     const input = t.input
-    const properties: Record<string, AgentToolProp> = {}
+    const props: Array<[string, AgentToolProp]> = []
     let required: string[] | undefined
     if (!isObject(input) || input.type !== 'object' || !isObject(input.properties)) problems.push(`${field}: ${name} needs input as { type: "object", properties }`)
     else {
-      for (const [key, prop] of Object.entries(input.properties)) {
-        const p = agentToolPropOf(prop)
-        if (p === null) problems.push(`${field}: ${name} input ${key} is not string, integer, number, boolean or an array of strings`)
-        else properties[key] = p
-      }
+      const entries = Object.entries(input.properties)
+      if (entries.length > AGENT_TOOL_PROPS_MAX) problems.push(`${field}: ${name} input has ${entries.length} properties; at most ${AGENT_TOOL_PROPS_MAX}`)
+      else
+        for (const [key, prop] of entries) {
+          if (!AGENT_TOOL_PROP_NAME.test(key)) {
+            problems.push(`${field}: ${name} input ${key} is not a property name (a letter, then up to 63 letters, digits or _)`)
+            continue
+          }
+          const p = agentToolPropOf(prop)
+          if (p === null) problems.push(`${field}: ${name} input ${key} is not string, integer, number, boolean or an array of strings`)
+          else if (p.description !== undefined && (p.description.length > AGENT_TOOL_PROP_DESCRIPTION_MAX || DESCRIPTION_CONTROL.test(p.description)))
+            problems.push(`${field}: ${name} input ${key} has a description over ${AGENT_TOOL_PROP_DESCRIPTION_MAX} characters`)
+          else props.push([key, p])
+        }
       if (input.required !== undefined) {
         if (!Array.isArray(input.required) || !input.required.every((r) => typeof r === 'string')) problems.push(`${field}: ${name} input required is not a list of names`)
         else {
@@ -505,7 +525,8 @@ function agentToolsOf(v: unknown, problems: string[]): AgentToolDecl[] {
       title: t.title as string,
       description: t.description as string,
       effect: t.effect as 'read' | 'change',
-      input: { type: 'object', properties, ...(required !== undefined ? { required } : {}) }
+      // Built from entries, so no name can reach the object's prototype
+      input: { type: 'object', properties: Object.fromEntries(props), ...(required !== undefined ? { required } : {}) }
     })
   }
   return out
@@ -625,6 +646,10 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
       if ((PLUGIN_UI_PERMISSIONS as readonly string[]).includes(p) && !PAGELESS_UI_PERMISSIONS.includes(p)) problems.push(`astera.permissions: ${p} needs astera.ui`)
   }
   const contributes = v2 ? contributionsOf(astera.contributes, problems) : { commands: [], panels: [] }
+  // A change waits for the person's approval in the plugin's own panel (plugin agent tools design §3, final review M3)
+  if (contributes.panels.length === 0)
+    for (const t of agentTools)
+      if (t.effect === 'change') problems.push(`astera.agentTools: ${t.name} changes things and needs a contributed panel for the person to approve it in`)
   if (!v2 && astera.network !== undefined) problems.push('astera.network needs Plugin API 2')
   const network = v2 ? networkOf(astera.network, problems) : undefined
   if (network !== undefined && network.origins.length > 0 && !permissions.includes('network.request'))

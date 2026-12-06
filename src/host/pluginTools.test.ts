@@ -53,6 +53,12 @@ describe('hostPluginTools', () => {
         { id: 'hello-tools', displayName: 'Hello tools', folder: 'hello-tools', panel: 'main', ready: true, tools: [TOOL] },
         { id: 'down-tools', displayName: 'Down', folder: 'down-tools', panel: null, ready: false, reason: 'down-tools is failed: boom', tools: [TOOL] }
       ])
+      // Final review I4: plugins dev installs again into the same folder at the same version
+      writeFileSync(
+        path.join(a, 'package.json'),
+        JSON.stringify({ name: 'hello-tools', version: '1.0.0', astera: { apiVersion: '2', entry: 'index.mjs', capabilities: ['agent-tool'], agentTools: [TOOL, { ...TOOL, name: 'wave' }], ...ui } })
+      )
+      expect((await t.plugins())[0].tools.map((x) => x.name)).toEqual(['greet', 'wave'])
       expect(await t.ask('hello-tools', { id: 'r1' }, 30_000)).toEqual({ summary: 'ok' })
       expect(asked).toEqual([['hello-tools', 'agentTool.call', { id: 'r1' }, 30_000]])
     } finally {

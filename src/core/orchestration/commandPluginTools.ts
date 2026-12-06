@@ -21,7 +21,7 @@ import { findProject, findProjectContaining } from './projects'
 import { sanitize } from './checkpoint'
 import { redactSecrets } from '../remote/redact'
 import type { AgentToolDecl, AgentToolSchema } from '../plugins/manifest'
-import type { AgentCallEntry, AgentCallLog } from '../plugins/agentCallEntry'
+import { ATTENTION_REPEAT_MS, type AgentCallEntry, type AgentCallLog } from '../plugins/agentCallEntry'
 import type { PluginAudit } from '../plugins/pluginAudit'
 
 type Reply = { status: number; body: unknown }
@@ -35,9 +35,10 @@ export const CHANGE_TOOL_MS = APPROVAL_MS + 1_800_000
 export const WAIT_MS = 40_000
 export const RESULT_KEEP_MS = 600_000
 export const REPLY_MAX = 48_000
-/** How often a waiting change call is said to the app again: an app opened or reloaded since hears of it (the app shows
- *  each call once). */
-export const ATTENTION_REPEAT_MS = 15_000
+export { ATTENTION_REPEAT_MS } from '../plugins/agentCallEntry'
+/** How long a change call may take before the app is told it waits: one the plugin answers at once (a refusal) never
+ *  shows the person a request (final review M1). */
+export const ATTENTION_GRACE_MS = 1000
 const DETAIL_MAX = 2000
 
 export interface PluginToolsPlugin {
@@ -56,11 +57,14 @@ export type PluginCallBody =
   | { state: 'done'; callId: string; summary: string; data?: unknown; cut?: true }
   | { state: 'refused'; callId: string; problem: string; detail: string }
   | { state: 'failed'; callId: string; detail: string }
-  | { state: 'waiting-approval'; callId: string; plugin: string; until: string; appOpen: boolean }
+  | { state: 'waiting-approval'; callId: string; plugin: string; tool: string; until: string; appOpen: boolean }
 
 interface PendingCall {
   promise: Promise<PluginCallBody>
   startedAt: number
+  /** What it called: a call again by its id waits on it whatever is asked now (final review I1). */
+  plugin: string
+  tool: string
 }
 
 /** The calls in flight and those ended within RESULT_KEEP_MS, by caller and request id. */
@@ -147,7 +151,7 @@ export function validateToolInput(schema: AgentToolSchema, input: unknown, name 
 }
 
 /** The plugin's answer as the caller hears it: done (redacted, wrapped, cut), refused, or failed for the wrong shape. */
-function bodyOf(pluginId: string, callId: string, answer: unknown): PluginCallBody {
+export function bodyOf(pluginId: string, callId: string, answer: unknown): PluginCallBody {
   if (isObject(answer) && isObject(answer.refused) && typeof answer.refused.problem === 'string' && typeof answer.refused.detail === 'string')
     return { state: 'refused', callId, problem: clip(answer.refused.problem, 100), detail: clip(redact(answer.refused.detail), DETAIL_MAX) }
   if (!isObject(answer) || typeof answer.summary !== 'string') return { state: 'failed', callId, detail: `${pluginId} answered with neither { summary } nor { refused }` }
@@ -190,6 +194,25 @@ export async function pluginToolsCommand(deps: OrchServerDeps, caller: Caller, c
     if (await help.sandboxed(deps, caller)) return denied('a sandboxed session cannot call plugin tools: the sandbox keeps it off the network, and a plugin would reach it for the session')
   }
 
+  // A call again with the id of one made before waits on that one, whatever its plugin, tool or input are now: the
+  // plugin may have stopped, and the retry need not repeat the input (final review I1)
+  const given = str(args.callId)
+  const keyOf = (id: string): string => `${caller.sessionId}\u0000${id}`
+  const waitOn = async (callId: string, call: PendingCall): Promise<Reply> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waited = await Promise.race([call.promise, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), WAIT_MS)))])
+    clearTimeout(timer)
+    if (waited !== null) return { status: 200, body: { ...waited, callId } }
+    return {
+      status: 200,
+      body: { state: 'waiting-approval', callId, plugin: call.plugin, tool: call.tool, until: new Date(call.startedAt + APPROVAL_MS).toISOString(), appOpen: tools.appConnected() } satisfies PluginCallBody
+    }
+  }
+  if (given !== null) {
+    const earlier = tools.pending.get(keyOf(given))
+    if (earlier !== undefined) return waitOn(given, earlier)
+  }
+
   // Which tool
   const pluginId = str(args.plugin)
   const toolName = str(args.tool)
@@ -228,52 +251,57 @@ export async function pluginToolsCommand(deps: OrchServerDeps, caller: Caller, c
   const wrong = validateToolInput(tool.input, input, tool.name)
   if (wrong !== null) return bad(wrong)
 
-  // The call, or the one already made with this request id
-  const callId = str(args.callId) ?? randomUUID()
-  const key = `${caller.sessionId}\u0000${callId}`
-  let call = tools.pending.get(key)
-  if (call === undefined) {
-    let vendor: string | null = null
-    if (session?.accountId) for (const provider of ['claude', 'codex'] as const) if ((await deps.listAccounts(provider)).some((a) => a.id === session!.accountId)) vendor = provider
-    const agent = session === undefined ? null : { session: session.id, name: session.title ?? session.id, vendor: vendor ?? 'unknown' }
-    const params = { id: callId, tool: tool.name, input, effect: tool.effect, project: project ? { root: project.path, name: project.name } : null, agent }
-    const mark = { plugin: plugin.id, displayName: plugin.displayName, panel: plugin.panel, callId, project: project?.path ?? null }
-    let repeat: ReturnType<typeof setInterval> | undefined
-    if (tool.effect === 'change') {
-      tools.attention(true, mark)
-      repeat = setInterval(() => tools.attention(true, mark), ATTENTION_REPEAT_MS)
-      ;(repeat as { unref?: () => void }).unref?.()
-    }
-    const promise = tools
-      .ask(plugin.id, params, tool.effect === 'read' ? READ_TOOL_MS : CHANGE_TOOL_MS)
-      .then(
-        (answer) => bodyOf(plugin.id, callId, answer),
-        (e: unknown): PluginCallBody => ({ state: 'failed', callId, detail: clip(redact(e instanceof Error ? e.message : String(e)), DETAIL_MAX) })
-      )
-      .then(async (body) => {
-        if (tool.effect === 'change') {
-          clearInterval(repeat)
-          tools.attention(false, mark)
-        }
-        tools.pending.release(key)
-        const outcome: AgentCallEntry['outcome'] =
-          body.state === 'done' ? 'done' : body.state === 'refused' ? (body.problem === 'not-approved' ? 'not-approved' : 'refused') : 'failed'
-        const summary = body.state === 'done' ? body.summary : body.state === 'refused' || body.state === 'failed' ? body.detail : ''
-        await tools.log
-          .append(plugin.folder, { at: Date.now(), project: project?.path ?? null, session: session?.id ?? null, agent: agent?.name ?? null, vendor: agent?.vendor ?? null, tool: tool.name, effect: tool.effect, summary, outcome })
-          .catch(() => {})
-        tools.audit?.record({ plugin: plugin.id, event: 'agent-call', by: caller.role ?? 'cli', detail: `${tool.name} ${tool.effect} ${session?.id ?? 'terminal'} ${outcome}` })
-        return body
-      })
-    call = { promise, startedAt: Date.now() }
-    tools.pending.set(key, call)
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const waited = await Promise.race([call.promise, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), WAIT_MS)))])
-  clearTimeout(timer)
-  if (waited !== null) return { status: 200, body: waited }
-  return {
-    status: 200,
-    body: { state: 'waiting-approval', callId, plugin: plugin.id, until: new Date(call.startedAt + APPROVAL_MS).toISOString(), appOpen: tools.appConnected() } satisfies PluginCallBody
-  }
+  // Who asks, read before the call is kept, so nothing awaits between finding no call with this id and keeping this one:
+  // two first calls with one id at once are one call (final review M4)
+  let vendor: string | null = null
+  if (session?.accountId) for (const provider of ['claude', 'codex'] as const) if ((await deps.listAccounts(provider)).some((a) => a.id === session!.accountId)) vendor = provider
+  const agent = session === undefined ? null : { session: session.id, name: session.title ?? session.id, vendor: vendor ?? 'unknown' }
+  const callId = given ?? randomUUID()
+  const already = tools.pending.get(keyOf(callId))
+  if (already !== undefined) return waitOn(callId, already)
+
+  // The call. The plugin and the app get an id of the Host's own: the caller's call id is its own to choose, and two
+  // callers may choose the same one (final review I2)
+  const pluginCallId = randomUUID()
+  const startedAt = Date.now()
+  const approveBy = tool.effect === 'change' ? new Date(startedAt + APPROVAL_MS).toISOString() : null
+  const params = { id: pluginCallId, tool: tool.name, input, effect: tool.effect, approveBy, project: project ? { root: project.path, name: project.name } : null, agent }
+  const mark = { plugin: plugin.id, displayName: plugin.displayName, panel: plugin.panel, callId: pluginCallId, project: project?.path ?? null }
+  // A change waiting a second is said to the app, then again every ATTENTION_REPEAT_MS until it ends
+  let said = false
+  let repeat: ReturnType<typeof setInterval> | undefined
+  const grace =
+    tool.effect === 'change'
+      ? setTimeout(() => {
+          said = true
+          tools.attention(true, mark)
+          repeat = setInterval(() => tools.attention(true, mark), ATTENTION_REPEAT_MS)
+          ;(repeat as { unref?: () => void }).unref?.()
+        }, ATTENTION_GRACE_MS)
+      : undefined
+  const key = keyOf(callId)
+  const promise = tools
+    .ask(plugin.id, params, tool.effect === 'read' ? READ_TOOL_MS : CHANGE_TOOL_MS)
+    .then(
+      (answer) => bodyOf(plugin.id, callId, answer),
+      (e: unknown): PluginCallBody => ({ state: 'failed', callId, detail: clip(redact(e instanceof Error ? e.message : String(e)), DETAIL_MAX) })
+    )
+    .then(async (body) => {
+      clearTimeout(grace)
+      clearInterval(repeat)
+      if (said) tools.attention(false, mark)
+      tools.pending.release(key)
+      const outcome: AgentCallEntry['outcome'] =
+        body.state === 'done' ? 'done' : body.state === 'refused' ? (body.problem === 'not-approved' ? 'not-approved' : 'refused') : 'failed'
+      const summary = body.state === 'done' ? body.summary : body.state === 'refused' || body.state === 'failed' ? body.detail : ''
+      await tools.log
+        .append(plugin.folder, { at: Date.now(), project: project?.path ?? null, session: session?.id ?? null, agent: agent?.name ?? null, vendor: agent?.vendor ?? null, tool: tool.name, effect: tool.effect, summary, outcome })
+        .catch(() => {})
+      tools.audit?.record({ plugin: plugin.id, event: 'agent-call', by: caller.role ?? 'cli', detail: `${tool.name} ${tool.effect} ${session?.id ?? 'terminal'} ${outcome}` })
+      return body
+    })
+  const call: PendingCall = { promise, startedAt, plugin: plugin.id, tool: tool.name }
+  tools.pending.set(key, call)
+  return waitOn(callId, call)
 }
+

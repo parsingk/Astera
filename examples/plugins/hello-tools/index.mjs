@@ -3,11 +3,9 @@
 // through Astera (`list_plugin_tools`, `call_plugin_tool`, `astera plugins call`): `greet` reads the greeting it keeps,
 // and `set_greeting` changes it, but only once the person approves the request in the plugin's own panel. Astera tells
 // the person a call is waiting; a panel that opens later asks for the requests still pending. A request nobody answers
-// is refused after 10 minutes, as Astera's approval wait is.
+// is refused when Astera says its approval ends (`call.approveBy`).
 //
 // Plain JavaScript with no dependency: the plugin SDK's types are named in JSDoc for an editor and tsc only.
-
-const APPROVAL_MS = 600_000
 
 /** @typedef {{ greeting: string, by: string, resolve(r: import('@astera-app/plugin-sdk').AgentToolResult): void, timer: ReturnType<typeof setTimeout> }} Pending */
 /** The change requests waiting for the person, by call id. @type {Map<string, Pending>} */
@@ -32,12 +30,13 @@ export default {
       const greeting = String(input.greeting)
       const by = call.agent ? `${call.agent.name} · ${call.agent.vendor}` : 'your own terminal'
       return new Promise((resolve) => {
+        const left = call.approveBy === null ? 0 : Math.max(0, Date.parse(call.approveBy) - Date.now())
         const timer = setTimeout(() => {
           if (pending.delete(call.id)) {
             void ctx.panels.post({ type: 'pending', requests: requests() })
-            resolve({ refused: { problem: 'not-approved', detail: 'nobody approved it within 10 minutes' } })
+            resolve({ refused: { problem: 'not-approved', detail: 'nobody approved it in time' } })
           }
-        }, APPROVAL_MS)
+        }, left)
         pending.set(call.id, { greeting, by, resolve, timer })
         void ctx.panels.post({ type: 'pending', requests: requests() })
       })

@@ -19,7 +19,7 @@ export interface HostLink {
 const isFailure = (c: HostConnection | ConnectFailure): c is ConnectFailure => 'error' in c
 
 /** The commands sent with the session the server serves (plugin agent tools design §2). */
-const SESSION_COMMANDS: ReadonlySet<string> = new Set(['plugins-tools', 'plugins-call'])
+const SESSION_COMMANDS: ReadonlySet<string> = new Set(['plugins-call'])
 
 export function openHostLink(a: {
   connect(): Promise<HostConnection | ConnectFailure>

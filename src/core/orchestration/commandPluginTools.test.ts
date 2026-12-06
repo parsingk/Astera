@@ -24,6 +24,7 @@ const WRITE: AgentToolDecl = { name: 'write', title: 'Run a write', description:
 afterEach(() => vi.useRealTimers())
 
 function setup(o: { access?: 'off' | 'read' | 'control'; app?: boolean; ask?: PluginToolsDeps['ask'] } = {}) {
+  const db = { ready: true }
   const a = ensureProject(emptyState(), { path: absPath('proj'), now: NOW })
   const b = ensureProject(a.state, { path: absPath('other'), now: NOW })
   const box = { state: b.state as OrchState }
@@ -33,7 +34,7 @@ function setup(o: { access?: 'off' | 'read' | 'control'; app?: boolean; ask?: Pl
   const audited: Array<Record<string, unknown>> = []
   const tools: PluginToolsDeps = {
     plugins: async () => [
-      { id: 'db', displayName: 'Database Explorer', folder: 'db-folder', panel: 'main', ready: true, tools: [QUERY, WRITE] },
+      { id: 'db', displayName: 'Database Explorer', folder: 'db-folder', panel: 'main', ready: db.ready, ...(db.ready ? {} : { reason: 'db is starting' }), tools: [QUERY, WRITE] },
       { id: 'down', displayName: 'Down', folder: 'down', panel: null, ready: false, reason: 'down is failed: boom', tools: [QUERY] }
     ],
     ask:
@@ -63,7 +64,7 @@ function setup(o: { access?: 'off' | 'read' | 'control'; app?: boolean; ask?: Pl
     sessionSandboxed: (id: string) => id === 'ses-sand',
     pluginTools: tools
   } as unknown as OrchServerDeps
-  return { deps, asked, attention, logged, audited, a: a.project, b: b.project }
+  return { deps, asked, attention, logged, audited, a: a.project, b: b.project, db }
 }
 
 const call = (deps: OrchServerDeps, caller: { sessionId: string; role?: 'cli' | 'mcp' }, args: Record<string, unknown>) =>
@@ -181,20 +182,78 @@ describe('plugins-call: answers', () => {
     const args = { plugin: 'db', tool: 'write', input: { sql: 'update t' }, callId: 'r1' }
     const first = call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)
     await vi.advanceTimersByTimeAsync(WAIT_MS)
-    expect((await first).body).toMatchObject({ state: 'waiting-approval', callId: 'r1', plugin: 'db', appOpen: true })
-    expect(attention).toEqual([[true, { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: 'r1', project: a.path }]])
+    expect((await first).body).toMatchObject({ state: 'waiting-approval', callId: 'r1', plugin: 'db', tool: 'write', appOpen: true })
+    const mark = { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: asked[0], project: a.path }
+    expect(attention[0]).toEqual([true, mark])
     const second = call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)
     approve({ summary: 'committed 1 row', data: { affectedRows: 1 } })
     expect((await second).body).toMatchObject({ state: 'done', callId: 'r1', summary: 'committed 1 row' })
-    expect(attention.at(-1)).toEqual([false, { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: 'r1', project: a.path }])
-    expect(asked).toEqual(['r1'])
+    expect(attention.at(-1)).toEqual([false, mark])
+    expect(asked).toHaveLength(1)
     expect((await call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)).body).toMatchObject({ state: 'done', summary: 'committed 1 row' })
-    // Another session's call with the same request id is its own call
+    // Another session's call with the same call id is its own call, under an id of its own for the plugin
     void call(deps, { sessionId: '', role: 'cli' }, args)
     await vi.advanceTimersByTimeAsync(0)
-    expect(asked).toEqual(['r1', 'r1'])
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).not.toBe(asked[0])
+    expect(asked).not.toContain('r1')
     await vi.advanceTimersByTimeAsync(APPROVAL_MS)
     expect(APPROVAL_MS).toBe(600_000)
+  })
+
+  // Final review I1: a retry was checked as a new call, so one without the input, or after the plugin stopped, was refused
+  it('waits on a call by its id alone, whatever has happened to the plugin since', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    let fail: (e: unknown) => void = () => {}
+    const { deps, db } = setup({ ask: () => new Promise((_, reject) => (fail = reject)) })
+    const first = call(deps, { sessionId: 'ses-a', role: 'mcp' }, { plugin: 'db', tool: 'write', input: { sql: 'x' }, callId: 'k1' })
+    await vi.advanceTimersByTimeAsync(WAIT_MS)
+    expect((await first).body.state).toBe('waiting-approval')
+    const bare = call(deps, { sessionId: 'ses-a', role: 'mcp' }, { plugin: 'db', tool: 'write', callId: 'k1' })
+    await vi.advanceTimersByTimeAsync(WAIT_MS)
+    expect((await bare).body).toMatchObject({ state: 'waiting-approval', callId: 'k1' })
+    fail(Object.assign(new Error('db stopped'), { status: 503 }))
+    await vi.advanceTimersByTimeAsync(0)
+    db.ready = false
+    expect((await call(deps, { sessionId: 'ses-a', role: 'mcp' }, { plugin: 'db', tool: 'write', callId: 'k1' })).body).toMatchObject({ state: 'failed', detail: 'db stopped' })
+  })
+
+  // Final review I5: the plugin is told when its approval ends, on the Host's clock
+  it('tells a change tool when its approval ends, and a read tool nothing', async () => {
+    const { deps, asked } = setup()
+    await call(deps, { sessionId: 'ses-a', role: 'cli' }, { plugin: 'db', tool: 'query', input: { sql: 'x' } })
+    expect(asked[0].params.approveBy).toBeNull()
+    const before = Date.now()
+    void call(deps, { sessionId: 'ses-a', role: 'cli' }, { plugin: 'db', tool: 'write', input: { sql: 'x' } })
+    await new Promise((r) => setImmediate(r))
+    const by = Date.parse(String(asked[1].params.approveBy))
+    expect(by - before).toBeGreaterThanOrEqual(APPROVAL_MS - 1000)
+    expect(by - before).toBeLessThanOrEqual(APPROVAL_MS + 1000)
+  })
+
+  // Final review M1: a change the plugin refuses at once never shows the person a request waiting
+  it('says nothing to the app about a change the plugin answers within a second', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const { deps, attention } = setup({ ask: async () => ({ refused: { problem: 'production', detail: 'that connection is production' } }) })
+    const r = call(deps, { sessionId: 'ses-a', role: 'mcp' }, { plugin: 'db', tool: 'write', input: { sql: 'x' } })
+    await vi.advanceTimersByTimeAsync(ATTENTION_REPEAT_MS)
+    expect((await r).body.state).toBe('refused')
+    expect(attention).toEqual([])
+  })
+
+  // Final review M4: two first calls with the same id at once are one call
+  it('asks the plugin once for two simultaneous calls with the same id', async () => {
+    const asked: unknown[] = []
+    const { deps } = setup({
+      ask: async (_id, params) => {
+        asked.push(params)
+        return { summary: 'ok' }
+      }
+    })
+    const args = { plugin: 'db', tool: 'query', input: { sql: 'x' }, callId: 'same' }
+    const [one, two] = await Promise.all([call(deps, { sessionId: 'ses-a', role: 'mcp' }, args), call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)])
+    expect([one.body.state, two.body.state]).toEqual(['done', 'done'])
+    expect(asked).toHaveLength(1)
   })
 
   // Screen check: an app opened, or reloaded, while a call waits never heard of it; the Host says it again every 15 s
@@ -203,7 +262,7 @@ describe('plugins-call: answers', () => {
     let approve: (v: unknown) => void = () => {}
     const { deps, attention } = setup({ ask: () => new Promise((resolve) => (approve = resolve)) })
     const first = call(deps, { sessionId: 'ses-a', role: 'mcp' }, { plugin: 'db', tool: 'write', input: { sql: 'x' }, callId: 'r9' })
-    await vi.advanceTimersByTimeAsync(ATTENTION_REPEAT_MS * 2)
+    await vi.advanceTimersByTimeAsync(ATTENTION_REPEAT_MS * 2 + 1000)
     expect(attention.filter(([on]) => on)).toHaveLength(3)
     approve({ summary: 'ok' })
     await vi.advanceTimersByTimeAsync(0)

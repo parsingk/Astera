@@ -6,11 +6,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { AGENT_CALLS_DAYS, AGENT_CALLS_MAX, createAgentCallLog, type AgentCallEntry } from './agentCalls'
 import { agentCallsFile, forgetPluginData, keepPluginDataForDev } from './pluginData'
+import { pluginsRoot } from './registry'
+import { mkdirSync } from 'node:fs'
 
 const DAY = 86_400_000
 let profile = ''
 beforeEach(() => {
   profile = mkdtempSync(path.join(os.tmpdir(), 'agent-calls-'))
+  for (const folder of ['db', 'dev']) mkdirSync(path.join(pluginsRoot(profile), 'installed', folder), { recursive: true })
 })
 afterEach(() => rmSync(profile, { recursive: true, force: true }))
 
@@ -45,13 +48,21 @@ describe('the agent call log', () => {
     expect(AGENT_CALLS_DAYS).toBe(7)
   })
 
-  it('reads one project’s calls, comparing paths as the platform does', async () => {
+  it('reads one project’s calls, comparing paths as the platform does, and the calls that named no project', async () => {
     const log = createAgentCallLog({ profileDir: profile, now: () => 10 })
     await log.append('db', entry(1))
     await log.append('db', entry(2, { project: 'D:\\Other' }))
     await log.append('db', entry(3, { project: null }))
     const mine = await log.read('db', process.platform === 'win32' ? 'c:\\work\\a' : 'C:\\Work\\A')
-    expect(mine.map((e) => e.summary)).toEqual(['call 1'])
+    expect(mine.map((e) => e.summary)).toEqual(['call 3', 'call 1'])
+  })
+
+  // Final review M12: a call that ends after its plugin was removed does not make its log again
+  it('keeps no log for a plugin that is not installed', async () => {
+    const log = createAgentCallLog({ profileDir: profile, now: () => 10 })
+    await log.append('gone', entry(1))
+    expect(await log.read('gone', null)).toEqual([])
+    await expect(fs.stat(agentCallsFile(profile, 'gone'))).rejects.toThrow()
   })
 
   it('cuts a long summary and survives a line cut short', async () => {

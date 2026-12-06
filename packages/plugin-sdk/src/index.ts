@@ -56,7 +56,7 @@ export interface PluginContext {
   /** Aborted when Astera stops the plugin: disabled, removed, updated, or the Host leaving. In a handler (`onEvent`,
    *  `send`, `listItems`, `getItem`, `buildJobContext`, `runCheck`, `callTool`) it is that call's: it also aborts when
    *  Astera stops waiting for the call (30 seconds for an event or a notification, 15 for a job source, 30 minutes for a
-   *  check, 30 seconds for a read tool, 10 minutes and the change's own time for a change tool). */
+   *  check, 30 seconds for a read tool, 40 minutes in all for a change tool, its approval and the change). */
   signal: AbortSignal
 }
 
@@ -266,13 +266,15 @@ export interface CompletionCheckProvider extends PluginDefinition {
   runCheck: (input: CompletionCheckInput, ctx: PluginContext) => CompletionCheckResult | Promise<CompletionCheckResult>
 }
 
-/** Who calls an agent tool and where (plugin agent tools design §2). `id` is the call's request id: a change tool's
- *  approval is matched to it. `project` is the calling session's project, or the one the person's own terminal named,
- *  or null. `agent` is the session that asked (its name and its agent, `claude` or `codex`), or null for the person's
- *  own terminal. */
+/** Who calls an agent tool and where (plugin agent tools design §2). `id` is the call's id, Astera's own and unique: a
+ *  change tool's approval is matched to it. `approveBy` is when a change tool's approval ends (ISO time, Astera's clock):
+ *  resolve `{ refused: { problem: 'not-approved', ... } }` then, for Astera has told the agent so; null for a read tool.
+ *  `project` is the calling session's project, or the one the person's own terminal named, or null. `agent` is the
+ *  session that asked (its name and its agent, `claude` or `codex`), or null for the person's own terminal. */
 export interface AgentToolCall {
   id: string
   effect: 'read' | 'change'
+  approveBy: string | null
   project: { root: string; name: string } | null
   agent: { session: string; name: string; vendor: string } | null
 }
@@ -286,7 +288,8 @@ export type AgentToolResult = { summary: string; data?: unknown } | { refused: {
 /** A plugin of the `agent-tool` capability (`astera.capabilities: ["agent-tool"]`, its tools in `astera.agentTools`):
  *  agents call its tools through Astera (`list_plugin_tools`, `call_plugin_tool`, `astera plugins call`), and Astera
  *  checks each call's input against the tool's schema before `callTool` sees it. A `change` tool asks the person in the
- *  plugin's own panel and resolves once the change has run or was refused; Astera tells the person a call is waiting.
+ *  plugin's own panel and resolves once the change has run or was refused, or with `not-approved` at `call.approveBy`;
+ *  Astera tells the person a call is waiting.
  *  Throw or reject when the tool could not answer: the agent reads your message. A plugin missing `callTool` does not
  *  start. */
 export interface AgentToolProvider extends PluginDefinition {

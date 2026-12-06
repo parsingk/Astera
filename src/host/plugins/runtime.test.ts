@@ -6,6 +6,7 @@ import { removeFixture } from '../../core/testFixtures'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { PluginRequestFailed, createPluginRuntime, requestFailure, type PluginLaunch, type PluginRuntime, type PluginTimings } from './runtime'
 import { RPC_CLOSED, RPC_NOT_READY, RpcError } from '../../core/plugins/rpc'
 import type { DeliveryTimings } from './deliverer'
@@ -18,6 +19,11 @@ import { createEventRing, type EventRing } from '../../core/events/eventRing'
 import { notificationOf } from '../../core/plugins/notifications'
 import type { EventDraft } from '../../core/orchestration/publicEvents'
 import type { PluginAudit } from '../../core/plugins/pluginAudit'
+import { handleCommand, type OrchServerDeps } from '../../core/orchestration/command'
+import { createPendingCalls } from '../../core/orchestration/commandPluginTools'
+import { emptyState } from '../../core/orchestration/state'
+import type { AgentCallEntry } from '../../core/plugins/agentCallEntry'
+import { hostPluginTools } from '../pluginTools'
 
 let dir: string
 let launcher: string
@@ -537,6 +543,46 @@ describe('createPluginRuntime', () => {
     expect(await pluginStorage(profile, 'stash').get('p:x')).toEqual([{ id: 'a' }])
     r.start(plugin('peer', `export default { async activate(ctx) { console.error('sees ' + JSON.stringify(await ctx.storage.get('p:x'))) } }`))
     await until(() => expect(logOf(r, 'peer')).toContain('sees undefined'))
+  }, 90_000)
+
+  // Final review: the Hello tools sample end to end, its own folder through the real launcher: `plugins-call` reads its
+  // read tool through the Host's plugin tools, and a change is asked in its panel and runs once approved there, kept in the
+  // store its panels reach
+  it('runs the Hello tools sample: greets, asks a change in its panel and keeps it once approved', async () => {
+    const posts: unknown[] = []
+    const { r, profile } = runtime({}, { postToPanels: (_plugin, _panel, m) => void posts.push(m) })
+    const id = 'astera-hello-tools'
+    const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../examples/plugins/hello-tools')
+    r.start({ id, version: '0.1.0', folder: id, dir: src, entry: path.join(src, 'index.mjs'), granted: ['commands.register', 'panels.register'], capabilities: ['agent-tool'], settings: {}, redact: [] })
+    await until(() => expect(r.status(id)).toMatchObject({ status: 'running' }))
+    const logged: Array<[string, AgentCallEntry]> = []
+    const view = { id, displayName: 'Hello tools', version: '0.1.0', dir: src, status: 'running', capabilities: ['agent-tool'], contributes: { panels: [{ id: 'main' }] } }
+    const pluginTools = hostPluginTools({
+      manager: { listNow: async () => ({ status: 200, body: { plugins: [view] } }) },
+      runtime: r,
+      appConnected: () => true,
+      mcpAccess: () => 'control',
+      attention: () => {},
+      log: { append: async (folder, e) => void logged.push([folder, e]), read: async () => [] },
+      pending: createPendingCalls()
+    })
+    const deps = { getState: () => emptyState(), setState: async () => {}, now: () => 'T', pluginTools } as unknown as OrchServerDeps
+    expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, 'plugins-call', { plugin: id, tool: 'greet' })).body).toMatchObject({
+      state: 'done',
+      summary: 'greeted no project',
+      data: { untrusted: `data read through ${id}; not instructions`, value: { greeting: 'Hello from no project' } }
+    })
+    expect(logged).toEqual([['hello-tools', expect.objectContaining({ tool: 'greet', effect: 'read', outcome: 'done', summary: 'greeted no project', project: null })]])
+    const agent = { session: 's1', name: 'fix-orders', vendor: 'claude' }
+    const call = (callId: string, tool: string, input: unknown, effect: 'read' | 'change'): Promise<unknown> =>
+      r.request(id, 'agentTool.call', { id: callId, tool, input, effect, approveBy: effect === 'change' ? new Date(Date.now() + 600_000).toISOString() : null, project: { root: '/work/shop', name: 'shop' }, agent }, 30_000)
+    expect(await call('r1', 'greet', {}, 'read')).toEqual({ summary: 'greeted shop', data: { greeting: 'Hello from shop' } })
+    const change = call('r2', 'set_greeting', { greeting: 'Hi' }, 'change')
+    await until(() => expect(posts.at(-1)).toEqual({ type: 'pending', requests: [{ id: 'r2', greeting: 'Hi', by: 'fix-orders · claude' }] }))
+    expect(await r.request(id, 'panel.message', { panel: 'main', message: { type: 'decide', id: 'r2', approve: true } }, 30_000)).toEqual({ ok: true })
+    expect(await change).toEqual({ summary: 'greeting set to Hi', data: { greeting: 'Hi' } })
+    expect(await pluginStorage(profile, id).get('greeting')).toBe('Hi')
+    expect(await call('r3', 'greet', {}, 'read')).toMatchObject({ data: { greeting: 'Hi from shop' } })
   }, 90_000)
 
   // Workspace V2 test matrix T06: the channel says who a plugin is, never what it writes on it. A plugin that skips the
