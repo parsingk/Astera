@@ -188,7 +188,11 @@ plugin's data for an install from the same place; removing it with its data (Set
   allowed refused, with nothing reaching the server; `send` shown on the card with its secret as a reference and nothing
   sent before Send, the answer once sent, and a declined one never sent; Astera's notice and the rail's dot while one
   waited; the outcome on the card and the Agent activity list; the secret's value in no file of the profile but
-  Astera's own secret store; in Korean with Umbra and in English with Sirius.
+  Astera's own secret store; in Korean with Umbra and in English with Sirius. On 2026-12-07, after the final review: a
+  collection the panel wrote, read by `saved` with its secret reference, its GET sent by `get` and its POST by `send`
+  once Send was pressed; a URL with line breaks and dot segments shown on the card as the broker reads it, then
+  declined, the card saying so and nothing sent; a bidi control in a body shown by its code; a header Astera sets
+  refused before any card.
 - Not exercised by hand: an allowance switched off by a grant changed in Settings, a request not approved in 10
   minutes, and HEAD, which the tests in Node cover.
 
