@@ -46,9 +46,10 @@ with your permissions"), shows the folder, and keeps your answer for that folder
 
 What the host program does: it runs `node <the project's @playwright/test/cli.js> …` with a list of arguments and never
 through a shell; checks every value the panel sends before it reaches a command (a folder must lie inside the open
-project after following links; a test, a group or a file must lie inside the testDir Playwright reported for the
-config, and becomes the absolute path of the file, regex-escaped, with an integer line; a project must be one the
-config names); gives every process a time limit; and ends what a run started when it stops one. On Windows that is the
+project after following links; a test, a group or a file must be a file and a line Playwright listed for the folder,
+and becomes the absolute path of the file, regex-escaped and ended, with an integer line; a project must be one the
+config names; a run after the config changed waits for the folder to be listed again); gives every process a time
+limit; runs one test run or install at a time; and ends what a run started when it stops one. On Windows that is the
 whole process tree (`taskkill /T /F`: Playwright, its workers, its browsers and the config's web server, checked). On
 macOS and Linux it first asks Playwright to stop (SIGINT, as Ctrl+C, on which Playwright ends its workers and the web
 server it started in a process group of its own), then ends the run's process group 3 and 6 seconds later; that order
@@ -76,16 +77,19 @@ Runtime) is said to be elsewhere, and nothing runs.
 Each run writes its report, its screenshots, traces and other artifacts into a folder of the plugin's own:
 `<your temporary folder>/astera-playwright-testing/<run id>/`, never into the project (a run leaves no `test-results`
 or `playwright-report` behind). The folder also holds the run's record (`run.json`) and a marker file that names it;
-the newest ten runs are kept, and an older run's folder is removed only when its marker names it. Cleaning the
-temporary folder removes the history; turning the plugin off or removing it does not, so remove that folder by hand
-if you want them gone.
+the newest ten runs are kept, and an older run's folder is removed only when its marker names it. The
+`astera-playwright-testing` folder must be a folder of your own, not a link (and on macOS and Linux one you own); the
+plugin makes it, and every run folder, readable only by you there. Cleaning the temporary folder removes the history;
+turning the plugin off or removing it does not, so remove that folder by hand if you want them gone.
 
 Screenshots and traces show your application's pages and can hold personal data, cookies or tokens. They stay on this
-computer: the panel reads a screenshot only from inside its run's folder, only as a PNG or JPEG of at most 5 MiB, and
-a trace only as a `.zip` there; nothing is sent anywhere.
+computer: the panel reads an image a result attaches (Playwright's screenshots, `toHaveScreenshot`'s actual and diff
+images) only from inside its run's folder, only as a PNG or JPEG of at most 5 MiB, and a trace only as a `.zip` there;
+nothing is sent anywhere.
 
-From the config, only project names, each project's base address when it is `http` or `https`, and the config file's
-name reach the panel. Its `use` (headers, credentials, storage state) and `metadata` stay in the host program.
+From the config, only project names, each project's base address when it is `http` or `https` (without a user,
+password, query or fragment it may hold), and the config file's name reach the panel. Its `use` (headers,
+credentials, storage state) and `metadata` stay in the host program.
 
 ## The browser install
 
@@ -101,9 +105,12 @@ Playwright's message and the command to run in a terminal.
 
 Before a run, the panel looks at each project's base address (`baseURL`). One that is not this computer or its local
 network (`localhost`, names ending `.localhost` or `.local`, `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`,
-`192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`) is named in a question first; "Don't ask again for this
-folder" keeps those addresses for that folder. A test can still reach any address it names itself: the panel sees
-only the config's base address.
+`192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`) is named in a question first: the address of the one
+project a test runs in, or of every project; "Don't ask again for this folder" keeps those addresses for that folder.
+When the config file changed since the tests were listed (an agent or a pull edited it), the run waits and the folder
+is listed again, so the question sees the config as it is. A test can still reach any address it names itself, and a
+base address moved into a file the config imports is seen only at the next list: the panel sees only the config's base
+address.
 
 ## The Tests tab and a Task's check
 
@@ -139,7 +146,11 @@ with `--grep-invert @prod` or a project of their own.
 - Results arrive when a run ends, from Playwright's JSON report. A run cancelled on Windows is ended at once
   (`taskkill /T /F`) and has no report, so it shows no result per test.
 - Playwright 1.44 or newer (the first with `--last-failed`, which Run failed uses). An older one is said to be too old.
-- A test is told apart by its file, its titles and its project; Playwright's `repeatEach` repeats share one result.
+- A test is told apart by its file, its titles and its project; Playwright's `repeatEach` repeats share one result. A
+  title is shown up to 1,000 characters.
+- A run ends 2 seconds after Playwright's own process exits, even if something it started still holds its output.
+- Output shows the end of what Playwright printed, as much as fits one message (up to 64 KiB is kept); a run's record
+  in the Runs list carries the first part of its error, the run itself the rest.
 
 ## What was verified, and against what
 
