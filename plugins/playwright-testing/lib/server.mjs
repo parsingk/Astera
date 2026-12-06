@@ -60,7 +60,8 @@ const ERROR_SENT_MAX = 3000
  * @typedef {object} RunRecord
  * @property {string} runId
  * @property {'test'} kind
- * @property {string} root
+ * @property {string} root the open project's folder as the panel names it
+ * @property {string} [realRoot] that folder through its links, which Playwright's paths are read against
  * @property {string} folder
  * @property {string} dir
  * @property {string} config
@@ -220,7 +221,7 @@ export function createServer(deps) {
   /**
    * The folder a message names, checked inside the open project.
    * @param {Record<string, unknown>} m
-   * @returns {Promise<{ ok: true, root: string, folder: string, dir: string } | { v: 1, ok: false, problem: string, detail: string }>}
+   * @returns {Promise<{ ok: true, root: string, realRoot: string, folder: string, dir: string } | { v: 1, ok: false, problem: string, detail: string }>}
    */
   const placeOf = async (m) => {
     const root = rootOf(m.root)
@@ -229,7 +230,7 @@ export function createServer(deps) {
     if (typeof dir !== 'string') return refuse('bad-input', 'a folder is a path inside the project')
     const r = await resolveFolder(root, dir, fs, deps.platform)
     if (!r.ok) return refuse(r.problem, r.problem === 'outside' ? 'the folder is not inside the open project' : 'the folder is not there')
-    return { ok: true, root, folder: r.folder, dir: r.dir }
+    return { ok: true, root, realRoot: r.realRoot, folder: r.folder, dir: r.dir }
   }
 
   /**
@@ -299,7 +300,7 @@ export function createServer(deps) {
       results.delete(record.runId)
       results.set(record.runId, kept)
     }
-    const r = kept ?? (await readReport(record.runId, record.startedAt, record.root))
+    const r = kept ?? (await readReport(record.runId, record.startedAt, record.realRoot ?? record.root))
     if (r === null) return refuse('no-report', 'the run left no report')
     return { ok: /** @type {const} */ (true), record, r }
   }
@@ -330,7 +331,7 @@ export function createServer(deps) {
    * process. Called only while `starting` is held.
    * @param {Record<string, unknown>} m
    * @param {'all' | 'failed' | 'target'} scope
-   * @param {{ ok: true, root: string, folder: string, dir: string }} p
+   * @param {{ ok: true, root: string, realRoot: string, folder: string, dir: string }} p
    * @param {{ ok: true, config: string, cli: string }} t
    */
   const startTestRun = async (m, scope, p, t) => {
@@ -387,7 +388,7 @@ export function createServer(deps) {
     }
     const startedAt = deps.now()
     /** @type {RunRecord} */
-    const record = { runId, kind: 'test', root: p.root, folder: p.folder, dir: p.dir, config: path.basename(t.config), scope, ...(target !== undefined ? { target } : {}), command: args.slice(1).join(' '), startedAt, commit: null, dirty: null, state: 'running' }
+    const record = { runId, kind: 'test', root: p.root, realRoot: p.realRoot, folder: p.folder, dir: p.dir, config: path.basename(t.config), scope, ...(target !== undefined ? { target } : {}), command: args.slice(1).join(' '), startedAt, commit: null, dirty: null, state: 'running' }
     await save(record)
     // Read beside the run's start, so a slow git never holds the panel's call
     const who = identity(deps.git, p.folder).catch(() => ({ commit: null, dirty: null }))
@@ -410,7 +411,7 @@ export function createServer(deps) {
         let state = r.failure === 'cancelled' ? 'cancelled' : r.failure === 'timeout' ? 'timeout' : r.failure !== undefined ? 'failed' : 'done'
         /** @type {string | undefined} */
         let problem = state === 'failed' ? r.failure : undefined
-        const report = await readReport(runId, startedAt, p.root)
+        const report = await readReport(runId, startedAt, p.realRoot)
         if (report !== null) {
           record.counts = report.counts
           if (report.browsersMissing !== null) record.browsersMissing = report.browsersMissing
@@ -514,7 +515,7 @@ export function createServer(deps) {
         },
         onEnd: (r) => {
           if (over) return { ok: false, problem: 'too-large', detail: 'the list was larger than 64 MiB' }
-          const list = readList(stdout, p.root)
+          const list = readList(stdout, p.realRoot)
           if (list.ok) {
             lists.delete(p.folder)
             lists.set(p.folder, { list, at: deps.now(), configMtime })
@@ -536,7 +537,7 @@ export function createServer(deps) {
       const kept = lists.get(p.folder)
       if (kept === undefined) return refuse('no-list', 'the folder’s tests have not been listed')
       const offset = isIndex(m.offset) ? /** @type {number} */ (m.offset) : 0
-      return { v: 1, ok: true, ...pageOf(kept.list.tests, offset), base: baseOf(p.root, kept.list.rootDir) }
+      return { v: 1, ok: true, ...pageOf(kept.list.tests, offset), base: baseOf(p.realRoot, kept.list.rootDir) }
     },
 
     async run(m) {

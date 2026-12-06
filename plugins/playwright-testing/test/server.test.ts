@@ -3,7 +3,7 @@
 // Nothing the panel names reaches a command line unchecked, nothing outside a run's folder is read, and a run outlives
 // the panel that started it.
 import { describe, it, expect, afterEach } from 'vitest'
-import { promises as fs, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
+import { promises as fs, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
@@ -413,6 +413,24 @@ describe('the message server', () => {
     await r.until(r.ended(run.runId))
     const t = await r.ask({ type: 'test', runId: run.runId, key: keyOf(root, 'fails') })
     expect(t.attempts[0].error).toEqual({ message: 'Error: boom', file: 'tests/a.spec.ts', line: 8 })
+  })
+
+  // The final review: Playwright reports real paths, so a project opened through a link lost every place
+  it('gives places from the project when the project is opened through a link', async () => {
+    const r = rig()
+    const { root } = project()
+    const viaLink = path.join(temp(), 'shop-link')
+    symlinkSync(root, viaLink, process.platform === 'win32' ? 'junction' : 'dir')
+    // Playwright reports the real paths
+    await listed(r, viaLink, listJson(root))
+    expect(await r.ask({ type: 'tests', root: viaLink, dir: '', offset: 0 })).toMatchObject({ ok: true, base: 'tests' })
+    const a = await r.ask({ type: 'run', root: viaLink, dir: '', scope: 'all' })
+    writeFileSync(r.folders.reportFile(a.runId), reportJson(root, r.folders.outputDir(a.runId)))
+    r.node.streams.at(-1)!.finish({ code: 1 })
+    await r.until(r.ended(a.runId))
+    const t = await r.ask({ type: 'test', runId: a.runId, key: keyOf(root, 'fails') })
+    expect(t.attempts[0].error).toEqual({ message: 'Error: boom', file: 'tests/a.spec.ts', line: 8 })
+    expect((await r.ask({ type: 'status', root: viaLink })).runs.map((x: any) => x.runId)).toEqual([a.runId])
   })
 
   it('says where a config’s testDir is in the project, for the panel to show places from the project', async () => {

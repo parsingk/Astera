@@ -38,7 +38,7 @@ const within = (p, parent, child) => {
  * @param {string} dir
  * @param {FindFs} fs
  * @param {string} platform
- * @returns {Promise<{ ok: true, folder: string, dir: string } | { ok: false, problem: 'outside' | 'not-found' }>}
+ * @returns {Promise<{ ok: true, folder: string, dir: string, realRoot: string } | { ok: false, problem: 'outside' | 'not-found' }>}
  */
 export async function resolveFolder(root, dir, fs, platform) {
   if (typeof dir !== 'string' || typeof root !== 'string' || root === '') return { ok: false, problem: 'outside' }
@@ -58,7 +58,7 @@ export async function resolveFolder(root, dir, fs, platform) {
   }
   const fold = (/** @type {string} */ s) => (platform === 'win32' ? s.toLowerCase() : s)
   if (!within(p, fold(realRoot), fold(real))) return { ok: false, problem: 'outside' }
-  return { ok: true, folder: real, dir: p.relative(realRoot, real).split(p.sep).join('/') }
+  return { ok: true, folder: real, dir: p.relative(realRoot, real).split(p.sep).join('/'), realRoot }
 }
 
 /**

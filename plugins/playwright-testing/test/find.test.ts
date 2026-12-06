@@ -35,9 +35,9 @@ function playwrightAt(dir: string, version: string, cli = true): string {
 describe('the folder a config is in', () => {
   it('takes the root and a folder inside it, with either slash', async () => {
     const root = project()
-    expect(await resolveFolder(root, '', fs, process.platform)).toEqual({ ok: true, folder: root, dir: '' })
+    expect(await resolveFolder(root, '', fs, process.platform)).toEqual({ ok: true, folder: root, dir: '', realRoot: root })
     for (const dir of ['e2e', 'e2e\\', './e2e/', 'e2e/'])
-      expect(await resolveFolder(root, dir, fs, process.platform), dir).toEqual({ ok: true, folder: path.join(root, 'e2e'), dir: 'e2e' })
+      expect(await resolveFolder(root, dir, fs, process.platform), dir).toEqual({ ok: true, folder: path.join(root, 'e2e'), dir: 'e2e', realRoot: root })
   })
 
   it('refuses a folder outside the root, however it is written', async () => {
@@ -63,7 +63,7 @@ describe('the folder a config is in', () => {
 
   it.runIf(process.platform === 'win32')('reads a folder’s name in any case on Windows, as its real name', async () => {
     const root = project()
-    expect(await resolveFolder(root, 'E2E', fs, 'win32')).toEqual({ ok: true, folder: path.join(root, 'e2e'), dir: 'e2e' })
+    expect(await resolveFolder(root, 'E2E', fs, 'win32')).toEqual({ ok: true, folder: path.join(root, 'e2e'), dir: 'e2e', realRoot: root })
     expect(await resolveFolder(root.toUpperCase(), 'e2e', fs, 'win32')).toMatchObject({ ok: true, dir: 'e2e' })
   })
 })
