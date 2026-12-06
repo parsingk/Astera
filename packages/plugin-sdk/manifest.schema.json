@@ -58,7 +58,7 @@
           "description": "What the plugin's Host code serves; each needs an entry.",
           "type": "array",
           "uniqueItems": true,
-          "items": { "enum": ["event", "job-source", "completion-check", "notification"] }
+          "items": { "enum": ["event", "job-source", "completion-check", "notification", "agent-tool"] }
         },
         "permissions": {
           "description": "What the plugin asks Astera for. The first group opens Host commands to an entry; the second is the UI's (Plugin API 2).",
@@ -110,6 +110,31 @@
                 "properties": {
                   "origin": { "description": "https:// or http://, a host and an optional port, no path.", "type": "string" },
                   "access": { "description": "read sends no body; send may.", "enum": ["read", "send"] }
+                }
+              }
+            }
+          }
+        },
+        "agentTools": {
+          "description": "Tools agents call through Astera (list_plugin_tools, call_plugin_tool), answered by the entry's callTool. Needs the agent-tool capability.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["name", "title", "description", "effect", "input"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
+              "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "description": { "description": "What the tool does, for the agent.", "type": "string", "minLength": 1, "maxLength": 1000 },
+              "effect": { "description": "change waits for the person's approval in the plugin's panel.", "enum": ["read", "change"] },
+              "input": {
+                "description": "The tool's input: an object of string, integer, number, boolean or string-array properties.",
+                "type": "object",
+                "required": ["type", "properties"],
+                "properties": {
+                  "type": { "const": "object" },
+                  "properties": { "type": "object" },
+                  "required": { "type": "array", "items": { "type": "string" } }
                 }
               }
             }

@@ -160,7 +160,8 @@ const HANDLER_OF: Partial<Record<PluginCapability, readonly string[]>> = {
   event: ['onEvent'],
   notification: ['send'],
   'job-source': ['listItems', 'getItem', 'buildJobContext'],
-  'completion-check': ['runCheck']
+  'completion-check': ['runCheck'],
+  'agent-tool': ['callTool']
 }
 
 /** The capabilities served from the event log by a deliverer (plugin Phase 3 N1). */

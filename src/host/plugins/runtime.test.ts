@@ -1135,6 +1135,13 @@ describe('job-source plugins (plugin Phase 4 J6, J8)', () => {
     r.start(sourcePlugin('js6', 'export default { listItems() {}, buildJobContext() {} }'))
     await until(() => expect(r.status('js6')).toMatchObject({ status: 'failed', reason: expect.stringContaining('the job-source capability needs getItem in its entry') }))
   }, 90_000)
+
+  // Plugin agent tools design §1
+  it('does not start an agent-tool plugin whose entry has no callTool', async () => {
+    const { r } = runtime({ failAfter: 1 })
+    r.start({ ...plugin('at1', 'export default { onPanelMessage() {} }'), capabilities: ['agent-tool'] })
+    await until(() => expect(r.status('at1')).toMatchObject({ status: 'failed', reason: expect.stringContaining('the agent-tool capability needs callTool in its entry') }))
+  }, 90_000)
 })
 
 // PE-B part 1: messages between a plugin's panels and its Host code go through the Host

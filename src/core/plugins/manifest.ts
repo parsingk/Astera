@@ -12,13 +12,36 @@ import { BROKER_LIMITS, originOf, type OriginAccess } from './broker'
  *  entry optional; a v1 manifest reads exactly as before. */
 export const PLUGIN_API_VERSIONS = ['1', '2'] as const
 
-/** Spec §10's P0 capability types. Which of them this Astera serves is the Host's to say (design P8). */
-export const PLUGIN_CAPABILITIES = ['event', 'job-source', 'completion-check', 'notification'] as const
+/** Spec §10's P0 capability types, and `agent-tool` (plugin agent tools design §1). Which of them this Astera serves is
+ *  the Host's to say (design P8). */
+export const PLUGIN_CAPABILITIES = ['event', 'job-source', 'completion-check', 'notification', 'agent-tool'] as const
 export type PluginCapability = (typeof PLUGIN_CAPABILITIES)[number]
 /** The plugin capabilities this Astera serves (design P8): `event` and `notification` from plugin Phase 3, `job-source`
- *  from Phase 4, `completion-check` from Phase 5. A plugin that names another one installs and does not run;
- *  docs/plugins.md names each of those as not yet (pluginsDoc.test.ts). */
-export const PLUGIN_SERVED_CAPABILITIES: readonly PluginCapability[] = ['event', 'notification', 'job-source', 'completion-check']
+ *  from Phase 4, `completion-check` from Phase 5, `agent-tool` from the plugin agent tools design. A plugin that names
+ *  another one installs and does not run; docs/plugins.md names each of those as not yet (pluginsDoc.test.ts). */
+export const PLUGIN_SERVED_CAPABILITIES: readonly PluginCapability[] = ['event', 'notification', 'job-source', 'completion-check', 'agent-tool']
+
+/** A property of an agent tool's input: the subset of JSON Schema the Host checks a call against (plugin agent tools
+ *  design §1). */
+export type AgentToolProp =
+  | { type: 'string'; description?: string; maxLength?: number; enum?: string[] }
+  | { type: 'integer' | 'number'; description?: string; minimum?: number; maximum?: number }
+  | { type: 'boolean'; description?: string }
+  | { type: 'array'; description?: string; items: { type: 'string' }; maxItems?: number }
+export type AgentToolSchema = { type: 'object'; properties: Record<string, AgentToolProp>; required?: string[] }
+/** A tool a plugin offers agents (`astera.agentTools`), answered by its entry's `callTool`. */
+export interface AgentToolDecl {
+  name: string
+  title: string
+  description: string
+  /** `change` waits for the person's approval in the plugin's panel. */
+  effect: 'read' | 'change'
+  input: AgentToolSchema
+}
+export const AGENT_TOOLS_MAX = 20
+export const AGENT_TOOL_TITLE_MAX = 80
+export const AGENT_TOOL_DESCRIPTION_MAX = 1000
+const AGENT_TOOL_NAME = /^[a-z][a-z0-9_]{0,39}$/
 
 /** Spec §11's permissions, completed so that every SDK command has exactly one (design §2). */
 export const PLUGIN_PERMISSIONS = [
@@ -146,6 +169,8 @@ export interface PluginManifest {
   settings: SettingField[]
   /** `astera.network.origins` (API 2, PE-B part 1): the origins the plugin always needs, granted with the install. */
   network?: { origins: { origin: string; access: OriginAccess }[] }
+  /** `astera.agentTools` (plugin agent tools design §1): present only when the plugin declares tools. */
+  agentTools?: AgentToolDecl[]
 }
 
 /** npm's rule for new names, which also leaves out `~`: on Windows `astera~1` can be another folder's short name. */
@@ -400,6 +425,92 @@ function networkOf(v: unknown, problems: string[]): PluginManifest['network'] {
   return { origins }
 }
 
+/** One property of an agent tool's input, kept to the subset the Host checks, or null. */
+function agentToolPropOf(v: unknown): AgentToolProp | null {
+  if (!isObject(v)) return null
+  const description = typeof v.description === 'string' ? { description: v.description } : {}
+  const nat = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0
+  if (v.type === 'string') {
+    if (v.maxLength !== undefined && !nat(v.maxLength)) return null
+    if (v.enum !== undefined && !(Array.isArray(v.enum) && v.enum.length > 0 && v.enum.every((e) => typeof e === 'string'))) return null
+    return { type: 'string', ...description, ...(v.maxLength !== undefined ? { maxLength: v.maxLength as number } : {}), ...(v.enum !== undefined ? { enum: v.enum as string[] } : {}) }
+  }
+  if (v.type === 'integer' || v.type === 'number') {
+    const num = (x: unknown): boolean => x === undefined || (typeof x === 'number' && Number.isFinite(x))
+    if (!num(v.minimum) || !num(v.maximum)) return null
+    return { type: v.type, ...description, ...(v.minimum !== undefined ? { minimum: v.minimum as number } : {}), ...(v.maximum !== undefined ? { maximum: v.maximum as number } : {}) }
+  }
+  if (v.type === 'boolean') return { type: 'boolean', ...description }
+  if (v.type === 'array') {
+    if (!isObject(v.items) || v.items.type !== 'string') return null
+    if (v.maxItems !== undefined && !nat(v.maxItems)) return null
+    return { type: 'array', ...description, items: { type: 'string' }, ...(v.maxItems !== undefined ? { maxItems: v.maxItems as number } : {}) }
+  }
+  return null
+}
+
+/** `astera.agentTools` (plugin agent tools design §1): each tool checked, named once, at most AGENT_TOOLS_MAX. */
+function agentToolsOf(v: unknown, problems: string[]): AgentToolDecl[] {
+  const field = 'astera.agentTools'
+  if (!Array.isArray(v)) {
+    problems.push(`${field} is not a list`)
+    return []
+  }
+  if (v.length > AGENT_TOOLS_MAX) {
+    problems.push(`${field} lists ${v.length}; at most ${AGENT_TOOLS_MAX}`)
+    return []
+  }
+  const out: AgentToolDecl[] = []
+  for (const t of v) {
+    if (!isObject(t)) {
+      problems.push(`${field}: an entry is not an object`)
+      continue
+    }
+    const name = t.name
+    if (typeof name !== 'string' || !AGENT_TOOL_NAME.test(name)) {
+      problems.push(`${field}: ${String(name)} is not a tool name (a lowercase letter, then up to 39 lowercase letters, digits or _)`)
+      continue
+    }
+    if (out.some((x) => x.name === name)) {
+      problems.push(`${field} names ${name} twice`)
+      continue
+    }
+    const before = problems.length
+    if (t.effect !== 'read' && t.effect !== 'change') problems.push(`${field}: ${name} needs effect read or change`)
+    if (typeof t.title !== 'string' || t.title.trim() === '' || t.title.length > AGENT_TOOL_TITLE_MAX || CONTROL.test(t.title))
+      problems.push(`${field}: ${name} needs a title of 1 to ${AGENT_TOOL_TITLE_MAX} characters`)
+    if (typeof t.description !== 'string' || t.description.trim() === '' || t.description.length > AGENT_TOOL_DESCRIPTION_MAX)
+      problems.push(`${field}: ${name} needs a description of 1 to ${AGENT_TOOL_DESCRIPTION_MAX} characters`)
+    const input = t.input
+    const properties: Record<string, AgentToolProp> = {}
+    let required: string[] | undefined
+    if (!isObject(input) || input.type !== 'object' || !isObject(input.properties)) problems.push(`${field}: ${name} needs input as { type: "object", properties }`)
+    else {
+      for (const [key, prop] of Object.entries(input.properties)) {
+        const p = agentToolPropOf(prop)
+        if (p === null) problems.push(`${field}: ${name} input ${key} is not string, integer, number, boolean or an array of strings`)
+        else properties[key] = p
+      }
+      if (input.required !== undefined) {
+        if (!Array.isArray(input.required) || !input.required.every((r) => typeof r === 'string')) problems.push(`${field}: ${name} input required is not a list of names`)
+        else {
+          for (const r of input.required as string[]) if (!Object.hasOwn(input.properties, r)) problems.push(`${field}: ${name} requires ${r}, which is not one of its properties`)
+          required = input.required as string[]
+        }
+      }
+    }
+    if (problems.length > before) continue
+    out.push({
+      name,
+      title: t.title as string,
+      description: t.description as string,
+      effect: t.effect as 'read' | 'change',
+      input: { type: 'object', properties, ...(required !== undefined ? { required } : {}) }
+    })
+  }
+  return out
+}
+
 type Comparator = { op: '>=' | '>' | '<=' | '<' | '='; at: [number, number, number] }
 
 /** The comparators of an engines range, or null when it is not one Astera reads. */
@@ -495,6 +606,10 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
   )
   const needs = capabilityPermissionProblem(capabilities, permissions)
   if (needs !== null) problems.push(needs)
+  const declaresTools = astera.agentTools !== undefined && !(Array.isArray(astera.agentTools) && astera.agentTools.length === 0)
+  if (declaresTools && !capabilities.includes('agent-tool')) problems.push('astera.agentTools needs the agent-tool capability')
+  else if (!declaresTools && capabilities.includes('agent-tool')) problems.push('the agent-tool capability needs astera.agentTools')
+  const agentTools = declaresTools && capabilities.includes('agent-tool') ? agentToolsOf(astera.agentTools, problems) : []
   if (v2 && !hasEntry) {
     // A restricted UI plugin runs no program (ADR-008): a capability is served by a host program, settings are handed to
     // one, and a Host command permission is what a host program calls with (final review I1, I2)
@@ -548,6 +663,7 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
       settings: schema.ok ? schema.fields : [],
       contributes,
       ...(network !== undefined && network.origins.length > 0 ? { network } : {}),
+      ...(agentTools.length > 0 ? { agentTools } : {}),
       trust: hasEntry ? 'trusted' : hasUi ? 'restricted-ui' : 'declarative'
     }
   }

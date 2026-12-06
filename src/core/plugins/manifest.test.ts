@@ -4,6 +4,7 @@ import {
   PLUGIN_DECLARATIVE_NOTICE,
   PLUGIN_PERMISSIONS,
   PLUGIN_RESTRICTED_UI_NOTICE,
+  PLUGIN_SERVED_CAPABILITIES,
   PLUGIN_TRUST_WARNING,
   PLUGIN_UI_PERMISSIONS,
   incompatibility,
@@ -147,7 +148,7 @@ describe('parseManifest', () => {
 
   it('refuses an unknown capability and a repeated one', () => {
     expect(problemsOf(valid({ capabilities: ['events'] }))).toEqual([
-      'astera.capabilities: events is not a capability; they are event, job-source, completion-check, notification'
+      'astera.capabilities: events is not a capability; they are event, job-source, completion-check, notification, agent-tool'
     ])
     expect(problemsOf(valid({ capabilities: ['event', 'event'], permissions: ['events.subscribe'] }))).toEqual(['astera.capabilities names event twice'])
     expect(problemsOf(valid({ capabilities: 'event' }))).toEqual(['astera.capabilities is not a list'])
@@ -159,6 +160,37 @@ describe('parseManifest', () => {
     expect(problemsOf(valid({ capabilities: ['notification'] }))).toEqual(['the notification capability needs the events.subscribe permission'])
     expect(manifestOf(valid({ capabilities: ['event'], permissions: ['events.subscribe'] })).capabilities).toEqual(['event'])
     expect(manifestOf(valid({ capabilities: ['job-source'] })).capabilities).toEqual(['job-source'])
+  })
+
+  // Plugin agent tools design §1: tools an agent calls through Astera, answered by the plugin's callTool
+  const TOOL = { name: 'query', title: 'Run a read', description: 'd', effect: 'read', input: { type: 'object', properties: { sql: { type: 'string', maxLength: 1000 } }, required: ['sql'] } }
+  it('reads agent tools and serves the agent-tool capability', () => {
+    const m = manifestOf(valid({ entry: 'index.mjs', capabilities: ['agent-tool'], agentTools: [TOOL] }))
+    expect(m.capabilities).toEqual(['agent-tool'])
+    expect(m.agentTools?.[0]).toEqual(TOOL)
+    expect(PLUGIN_SERVED_CAPABILITIES).toContain('agent-tool')
+    expect(manifestOf(valid()).agentTools).toBeUndefined()
+  })
+
+  it('refuses agent tools that do not fit', () => {
+    const tools = (agentTools: unknown, capabilities: unknown = ['agent-tool']): string[] => problemsOf(valid({ capabilities, agentTools }))
+    expect(tools([TOOL], [])).toEqual(['astera.agentTools needs the agent-tool capability'])
+    expect(tools(undefined)).toEqual(['the agent-tool capability needs astera.agentTools'])
+    expect(tools('x')).toEqual(['astera.agentTools is not a list'])
+    expect(tools([{ ...TOOL, name: 'Query' }])).toEqual(['astera.agentTools: Query is not a tool name (a lowercase letter, then up to 39 lowercase letters, digits or _)'])
+    expect(tools([TOOL, TOOL])).toEqual(['astera.agentTools names query twice'])
+    expect(tools(Array.from({ length: 21 }, (_, i) => ({ ...TOOL, name: `t${i}` })))).toEqual(['astera.agentTools lists 21; at most 20'])
+    expect(tools([{ ...TOOL, effect: 'write' }])).toEqual(['astera.agentTools: query needs effect read or change'])
+    expect(tools([{ ...TOOL, title: '' }])).toEqual(['astera.agentTools: query needs a title of 1 to 80 characters'])
+    expect(tools([{ ...TOOL, description: 'x'.repeat(1001) }])).toEqual(['astera.agentTools: query needs a description of 1 to 1000 characters'])
+    expect(tools([{ ...TOOL, input: { type: 'string' } }])).toEqual(['astera.agentTools: query needs input as { type: "object", properties }'])
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: { a: { type: 'object' } } } }])).toEqual([
+      'astera.agentTools: query input a is not string, integer, number, boolean or an array of strings'
+    ])
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: {}, required: ['sql'] } }])).toEqual(['astera.agentTools: query requires sql, which is not one of its properties'])
+    expect(problemsOf({ ...valid(), astera: { apiVersion: '2', ui: 'ui/index.html', capabilities: ['agent-tool'], agentTools: [TOOL] } })).toContain(
+      'astera.capabilities needs astera.entry: only a plugin’s host program serves them'
+    )
   })
 
   it('refuses an unknown permission, naming the known ones, and a repeated one', () => {
