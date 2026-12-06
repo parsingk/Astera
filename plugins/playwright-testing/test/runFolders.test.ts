@@ -57,6 +57,28 @@ describe('run folders', () => {
     expect(await folders.list()).toEqual([{ runId: id(1), startedAt: 1, state: 'done' }])
   })
 
+  // The final review: the base has a fixed name in a shared temporary folder; another account could make it first, or
+  // make it a link
+  it('refuses a base that is a link, writing nothing through it and listing nothing from it', async () => {
+    const outside = temp()
+    const parent = temp()
+    const base = path.join(parent, 'astera-playwright-testing')
+    link(outside, base)
+    mkdirSync(path.join(outside, id(9)))
+    writeFileSync(path.join(outside, id(9), MARKER), id(9))
+    writeFileSync(path.join(outside, id(9), 'run.json'), JSON.stringify({ runId: id(9), startedAt: 1 }))
+    const folders = createRunFolders({ base, fs })
+    await expect(folders.make(id(1))).rejects.toThrow(/not a folder of its own/)
+    expect(existsSync(path.join(outside, id(1)))).toBe(false)
+    expect(await folders.list()).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps its folders to their owner on macOS and Linux', async () => {
+    const { base, folders } = rig()
+    const dir = await folders.make(id(1))
+    for (const p of [base, dir, folders.outputDir(id(1))]) expect((await fs.stat(p)).mode & 0o777, p).toBe(0o700)
+  })
+
   it('refuses a run id that is not one', async () => {
     const { folders } = rig()
     for (const bad of ['..', '../x', 'a'.repeat(36), '-'.repeat(36), 'ABCDEF00-0000-4000-8000-000000000001',`${id(1)}/..`, ''])

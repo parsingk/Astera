@@ -47,6 +47,24 @@ export function createRunFolders(o) {
   }
 
   /**
+   * Why `base` is not one the plugin may use, or null: it must be a real folder (not a link), and on macOS and Linux
+   * this user's. A missing base is fine (nothing is in it yet).
+   * @returns {Promise<string | null>}
+   */
+  async function ownBase() {
+    /** @type {import('node:fs').Stats} */
+    let st
+    try {
+      st = await fs.lstat(base)
+    } catch {
+      return null
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) return 'the run folders’ base is not a folder of its own'
+    if (platform !== 'win32' && typeof process.getuid === 'function' && st.uid !== process.getuid()) return 'the run folders’ base is not a folder of its own: another user owns it'
+    return null
+  }
+
+  /**
    * The run folders under `base`: real folders (not links) whose marker names them, with their records (null when
    * `run.json` does not parse).
    * @returns {Promise<Array<{ runId: string, record: Record<string, any> | null }>>}
@@ -55,6 +73,7 @@ export function createRunFolders(o) {
     /** @type {import('node:fs').Dirent[]} */
     let entries
     try {
+      if ((await ownBase()) !== null) return []
       entries = await fs.readdir(base, { withFileTypes: true })
     } catch {
       return []
@@ -92,7 +111,12 @@ export function createRunFolders(o) {
     async make(runId) {
       check(runId)
       const dir = dirOf(runId)
-      await fs.mkdir(path.join(dir, 'output'), { recursive: true })
+      // The base has a fixed name in a temporary folder other accounts can write to: it must be a folder of this user's
+      // own, not a link, and on macOS and Linux nobody else may read the screenshots and traces in it (the final review)
+      await fs.mkdir(base, { recursive: true, mode: 0o700 })
+      const why = await ownBase()
+      if (why !== null) throw new Error(why)
+      await fs.mkdir(path.join(dir, 'output'), { recursive: true, mode: 0o700 })
       await fs.writeFile(path.join(dir, MARKER), runId)
       return dir
     },
