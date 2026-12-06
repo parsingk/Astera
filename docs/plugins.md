@@ -601,7 +601,9 @@ when there is one, who made the change (`app` or `cli`), the version and a detai
   text a panel put on the clipboard (its size in characters, never the text);
 - its installs: `activated` when a new copy passed its health check, `activation-failed` when it did not, with the
   reason, `rolled-back` when a failed update was replaced by the previous version, and `cancelled` when a person
-  cancelled an install or a catalog download before it was placed.
+  cancelled an install or a catalog download before it was placed;
+- what agents asked of it: `agent-call` for each call of one of its agent tools (the tool, whether it reads or changes,
+  the session and the outcome, never its input or its answer).
 
 A record holds names only, never a setting value or what a call carried; a `failed` record's reason is the plugin's own
 words, with its secret settings hidden as in its log. The same refusal or exit again within 1 minute is not written

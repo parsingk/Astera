@@ -29,5 +29,7 @@ export const AUDIT_EVENTS = [
   'activation-failed',
   'rolled-back',
   // PE-E part 1: an install or a catalog download a person cancelled
-  'cancelled'
+  'cancelled',
+  // Plugin agent tools design §2: an agent called one of the plugin's tools (the tool, its effect, the session, the outcome)
+  'agent-call'
 ] as const

@@ -18,6 +18,8 @@ export const cursorFile = (profileDir: string, folder: string): string => path.j
 export const panelBindingsFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'panel', `${folder}.json`)
 /** A plugin's lasting panel state (PE-B part 1). */
 export const storageFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'storage', `${folder}.json`)
+/** What agents asked of the plugin (plugin agent tools design §5, agentCalls.ts). */
+export const agentCallsFile = (profileDir: string, folder: string): string => path.join(pluginsRoot(profileDir), 'agent-calls', `${folder}.jsonl`)
 
 const VERSION = 1
 
@@ -348,6 +350,7 @@ export async function keepPluginDataForDev(profileDir: string, folder: string, n
   const storage = storageFile(profileDir, folder)
   stores.delete(storage)
   await fs.rm(cursorFile(profileDir, folder), { force: true })
+  await fs.rm(agentCallsFile(profileDir, folder), { force: true })
   await inOrder(storage, async () => {
     await fs.rm(storage, { force: true })
     forgetCopies.get(storage)?.()
@@ -470,6 +473,7 @@ export async function forgetPluginData(profileDir: string, folder: string): Prom
   await step(() => fs.rm(secretsDir(profileDir, folder), { recursive: true, force: true, maxRetries: 3 }))
   await step(() => fs.rm(settingsFile(profileDir, folder), { force: true }))
   await step(() => fs.rm(cursorFile(profileDir, folder), { force: true }))
+  await step(() => fs.rm(agentCallsFile(profileDir, folder), { force: true }))
   await step(() => inOrder(bindings, () => fs.rm(bindings, { force: true })))
   await step(() =>
     inOrder(storage, async () => {
