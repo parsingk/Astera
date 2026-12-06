@@ -23,6 +23,9 @@ import { agentAnswer } from './agentAnswer.mjs'
 
 export const GET_METHODS = ['GET', 'HEAD']
 export const SEND_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+/** The most a request to send may carry as composed: the card shows it whole, and a panel message holds 64 KiB. */
+export const SEND_BODY_MAX = 20_000
+const APPROVAL_MS = 600_000
 const GET_TIMEOUT_MAX = 25
 const GET_TIMEOUT_DEFAULT = 20
 const SEND_TIMEOUT_DEFAULT = 30
@@ -68,7 +71,8 @@ const COMPOSE_REASONS = /** @type {Record<string, string>} */ ({
 })
 
 /**
- * @param {{ net: Net | undefined, storage: Storage, ui: import('./ui.mjs').Ui, newId(): string }} deps
+ * @param {{ net: Net | undefined, storage: Storage, ui: import('./ui.mjs').Ui, newId(): string,
+ *   requests: ReturnType<typeof import('./agentRequests.mjs').createAgentRequests>, post(m: object): Promise<void> }} deps
  */
 export function createAgentTools(deps) {
   const { ui, storage } = deps
@@ -254,11 +258,7 @@ export function createAgentTools(deps) {
       return { summary: count(origins.length, 'origin'), data: { origins } }
     }
     if (name === 'saved') return savedTool(call, input, net)
-    if (name === 'send') {
-      const c = await composeFor(input, call, SEND_METHODS)
-      if (!c.ok) return c.refusal
-      return refused('not-run', 'sending is not ready')
-    }
+    if (name === 'send') return sendTool(input, call, net)
     const c = await composeFor(input, call, GET_METHODS)
     if (!c.ok) return c.refusal
     const { allowed: open } = await allowed(net)
@@ -275,5 +275,75 @@ export function createAgentTools(deps) {
     return agentAnswer(c.req, res, ui.mask)
   }
 
-  return { callTool, composeFor, allowed }
+  /**
+   * A request that changes something: shown on the panel's card, sent once the person presses Send.
+   * @param {Record<string, unknown>} input @param {Call} call @param {Net} net @returns {Promise<Result>}
+   */
+  async function sendTool(input, call, net) {
+    const c = await composeFor(input, call, SEND_METHODS)
+    if (!c.ok) return c.refusal
+    if ((c.req.body ?? '').length > SEND_BODY_MAX)
+      return refused('bad-request', `the body is past ${SEND_BODY_MAX.toLocaleString('en')} characters: send it from HTTP API Client yourself`)
+    const { allowed: open } = await allowed(net)
+    if (!open.includes(c.origin)) return refused('not-allowed', notAllowed(c.origin))
+    const at = call.approveBy === null ? Number.NaN : Date.parse(call.approveBy)
+    const outcome = await deps.requests.add({
+      method: c.req.method,
+      url: c.req.url,
+      headers: c.req.headers,
+      ...(c.req.body !== undefined ? { body: c.req.body } : {}),
+      bodyKind: c.req.body === undefined ? 'none' : /^application\/json/i.test(Object.entries(c.req.headers).find(([n]) => n.toLowerCase() === 'content-type')?.[1] ?? '') ? 'json' : 'text',
+      origin: c.origin,
+      environment: c.environment,
+      saved: c.saved,
+      agent: call.agent === null ? null : { name: call.agent.name, vendor: call.agent.vendor },
+      projectName: call.project?.name ?? null,
+      req: c.req,
+      expiresAt: Number.isFinite(at) ? at : Date.now() + APPROVAL_MS
+    })
+    if (outcome.state === 'done') return /** @type {Result} */ (outcome.answer)
+    if (outcome.state === 'failed') throw new Error(outcome.detail)
+    return refused(outcome.state, outcome.detail)
+  }
+
+  /**
+   * The person's Send: claims the request, once, and sends it now, to its own origin only, if agents may still reach it.
+   * `done` settles when the send has ended (the panel's reply does not wait for it: a panel message is answered in 15 s).
+   * @param {unknown} id
+   */
+  function approve(id) {
+    const r = deps.requests.claim(id)
+    if (r === null) return { claimed: false, done: Promise.resolve() }
+    const done = (async () => {
+      /** @type {import('./agentRequests.mjs').Outcome} */
+      let outcome
+      /** @type {Record<string, unknown>} */
+      let shown = {}
+      const net = deps.net
+      if (net === undefined) outcome = { state: 'not-run', detail: NO_NETWORK }
+      else if (!(await allowed(net)).allowed.includes(r.origin)) outcome = { state: 'not-allowed', detail: notAllowed(r.origin) }
+      else {
+        try {
+          const res = await net.request(r.req, { origins: [r.origin] })
+          outcome = { state: 'done', answer: agentAnswer(r.req, res, ui.mask) }
+          shown = { status: res.status, ms: res.ms }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e)
+          const code = codeOf(e)
+          outcome =
+            code !== null && BEFORE_SENDING[code] !== undefined
+              ? { state: 'not-run', detail: message }
+              : { state: 'failed', detail: `the request may have reached the server: ${message}` }
+        }
+      }
+      deps.requests.settle(r.id, outcome)
+      void deps.post({ v: 1, type: 'agent.request-outcome', id: r.id, state: outcome.state, ...shown, ...(outcome.state === 'done' ? {} : { detail: outcome.detail }) }).catch(() => {})
+    })()
+    return { claimed: true, done }
+  }
+
+  /** The person's Decline. @param {unknown} id */
+  const decline = (id) => deps.requests.decline(id)
+
+  return { callTool, composeFor, allowed, approve, decline }
 }

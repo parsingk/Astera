@@ -5,6 +5,7 @@
 // person's click.
 import { originRows, readAllowed, setAllowed } from './agentOrigins.mjs'
 import { createAgentTools } from './agentTools.mjs'
+import { createAgentRequests } from './agentRequests.mjs'
 import { loadUi } from './ui.mjs'
 
 /** @typedef {import('@astera-app/plugin-sdk').PluginNet} Net */
@@ -22,10 +23,13 @@ const reply = (body) => ({ v: 1, ok: true, ...body })
 /** @param {string} problem @param {string} detail */
 const no = (problem, detail) => ({ v: 1, ok: false, problem, detail })
 const NO_NETWORK = 'HTTP API Client was not granted network.request'
+/** The most the waiting requests a panel is answered take as JSON, under a panel message's 64 KiB. */
+const PENDING_MAX = 48_000
 
 /** @param {Deps} deps */
 export function createServer(deps) {
-  const tools = createAgentTools({ net: deps.net, storage: deps.storage, ui: loadUi(), newId: deps.newId })
+  const requests = createAgentRequests({ post: deps.post, now: deps.now, newId: deps.newId, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout })
+  const tools = createAgentTools({ net: deps.net, storage: deps.storage, ui: loadUi(), newId: deps.newId, requests, post: deps.post })
 
   /**
    * A panel's message.
@@ -51,6 +55,27 @@ export function createServer(deps) {
         }
         return reply({ origins: originRows(await readAllowed(deps.storage), grants) })
       }
+      case 'agent.pending': {
+        // A panel's reply holds 64 KiB: the waiting requests that fit, and how many more there are
+        const all = requests.pending()
+        const fit = []
+        let size = 200
+        for (const r of all) {
+          const n = JSON.stringify(r).length + 1
+          if (size + n > PENDING_MAX) break
+          fit.push(r)
+          size += n
+        }
+        return reply({ requests: fit, more: all.length - fit.length })
+      }
+      case 'agent.send': {
+        const sent = tools.approve(message.id)
+        if (!sent.claimed) return no('gone', 'that request is no longer waiting')
+        void sent.done.catch((/** @type {unknown} */ e) => deps.log.error(`an agent's request could not be sent: ${e instanceof Error ? e.message : String(e)}`))
+        return reply({ sending: true })
+      }
+      case 'agent.decline':
+        return reply({ declined: tools.decline(message.id) })
       default:
         return no('bad-message', `no message ${String(message.type).slice(0, 60)}`)
     }
@@ -66,5 +91,11 @@ export function createServer(deps) {
     return tools.callTool(name, input, call, signal)
   }
 
-  return { handle, callTool, stop() {} }
+  return {
+    handle,
+    callTool,
+    stop() {
+      requests.stopAll()
+    }
+  }
 }

@@ -55,6 +55,14 @@ describe('the HTTP client’s Host code answering its panel', () => {
     expect(await server.handle({ v: 1, type: 'nope' }, from)).toMatchObject({ v: 1, ok: false, problem: 'bad-message' })
   })
 
+  it('says a request to send or decline is gone when it no longer waits, and lists none waiting', async () => {
+    const { server } = rig()
+    const from = { panel: 'client' }
+    expect(await server.handle({ v: 1, type: 'agent.send', id: 'nope' }, from)).toMatchObject({ v: 1, ok: false, problem: 'gone' })
+    expect(await server.handle({ v: 1, type: 'agent.decline', id: 'nope' }, from)).toEqual({ v: 1, ok: true, declined: false })
+    expect(await server.handle({ v: 1, type: 'agent.pending' }, from)).toEqual({ v: 1, ok: true, requests: [], more: 0 })
+  })
+
   it('without the network permission, lists no origin', async () => {
     const { server } = rig({ net: undefined })
     expect(await server.handle({ v: 1, type: 'agents.origins' }, { panel: 'client' })).toMatchObject({ v: 1, ok: false, problem: 'no-network' })

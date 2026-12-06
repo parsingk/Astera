@@ -1,15 +1,17 @@
 // The HTTP client's read tools for agents (HTTP Client agent tools design §4): the allowed origins, the project's saved
 // requests and environments, and a GET or HEAD to an allowed origin with Astera filling in its secrets.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { A, B, L, ROOT, allowA, call, draft, fakeNet, storeWith } from './agentRig'
 
 const { createAgentTools } = await import('../lib/agentTools.mjs')
 const { loadUi } = await import('../lib/ui.mjs')
+const { createAgentRequests } = await import('../lib/agentRequests.mjs')
 
 const tools = (o: { storage?: ReturnType<typeof storeWith>; net?: ReturnType<typeof fakeNet> } = {}) => {
   const storage = o.storage ?? storeWith({ allowed: allowA })
   const net = o.net ?? fakeNet()
-  return { t: createAgentTools({ net, storage, ui: loadUi(), newId: () => 'q1' }), net, storage }
+  const requests = createAgentRequests({ post: async () => {}, now: Date.now, newId: () => 'ar', setTimeout, clearTimeout })
+  return { t: createAgentTools({ net, storage, ui: loadUi(), newId: () => 'q1', requests, post: async () => {} }), net, storage }
 }
 const run = (t: { callTool: (...a: unknown[]) => Promise<any> }, name: string, input: Record<string, unknown>, c = call()) => t.callTool(name, input, c, new AbortController().signal)
 
@@ -186,8 +188,101 @@ describe('the get tool', () => {
 
   it('refuses a tool it does not have, and every tool without the network permission', async () => {
     expect((await run(tools().t, 'nope', {})).refused?.problem).toBe('unknown-tool')
-    const t = createAgentTools({ net: undefined, storage: storeWith(), ui: loadUi(), newId: () => 'q' })
+    const requests = createAgentRequests({ post: async () => {}, now: Date.now, newId: () => 'ar', setTimeout, clearTimeout })
+    const t = createAgentTools({ net: undefined, storage: storeWith(), ui: loadUi(), newId: () => 'q', requests, post: async () => {} })
     for (const name of ['origins', 'saved', 'get']) expect((await run(t, name, { url: `${A}/x` })).refused?.problem).toBe('no-network')
+  })
+})
+
+describe('the send tool', () => {
+  const sendRig = (o: { storage?: ReturnType<typeof storeWith>; net?: ReturnType<typeof fakeNet>; approveIn?: number } = {}) => {
+    const storage = o.storage ?? storeWith({ allowed: allowA })
+    const net = o.net ?? fakeNet({ answer: () => ({ status: 201, headers: { 'content-type': 'application/json' }, body: '{"id":7}', bodyEncoding: 'text', ms: 9 }) })
+    const posts: Array<Record<string, any>> = []
+    let n = 0
+    const requests = createAgentRequests({ post: async (m: Record<string, any>) => void posts.push(m), now: Date.now, newId: () => `ar${++n}`, setTimeout, clearTimeout })
+    const t = createAgentTools({ net, storage, ui: loadUi(), newId: () => 'q1', requests, post: async (m: Record<string, any>) => void posts.push(m) })
+    const c = call({ effect: 'change', approveBy: new Date(Date.now() + (o.approveIn ?? 60_000)).toISOString() })
+    return { t, net, storage, posts, requests, c }
+  }
+  const asked = async (posts: Array<Record<string, any>>) => {
+    await vi.waitFor(() => expect(posts.some((p) => p.type === 'agent.request')).toBe(true))
+    return posts.find((p) => p.type === 'agent.request')!.request
+  }
+
+  it('holds a send for the card and answers once the person sends it', async () => {
+    const { t, net, posts, c } = sendRig()
+    const result = t.callTool('send', { method: 'POST', url: `${A}/v1/orders`, headers: ['Authorization: Bearer {{secret:api_token}}'], body: '{"sku":"x"}' }, c, new AbortController().signal)
+    const shown = await asked(posts)
+    expect(shown).toMatchObject({ method: 'POST', url: `${A}/v1/orders`, headers: { Authorization: 'Bearer {{secret:api_token}}', 'Content-Type': 'application/json' }, body: '{"sku":"x"}', origin: A, projectName: 'shop' })
+    expect(net.seen).toEqual([])
+    const approved = t.approve(shown.id)
+    expect(approved.claimed).toBe(true)
+    await approved.done
+    const r = await result
+    expect(r.data.response).toMatchObject({ status: 201, body: '{"id":7}' })
+    expect(r.summary).toBe(`POST ${A}/v1/orders: 201, 8 B, 9 ms`)
+    expect(posts.find((p) => p.type === 'agent.request-outcome')).toMatchObject({ id: shown.id, state: 'done', status: 201 })
+  })
+
+  it('keeps an approved send to its own origin', async () => {
+    const { t, net, posts, c } = sendRig({ storage: storeWith({ allowed: [...allowA, { origin: B, private: false, grantedAt: 5 }] }), net: fakeNet({ held: [{ origin: A, access: 'send', private: false, grantedAt: 5 }, { origin: B, access: 'send', private: false, grantedAt: 5 }] }) })
+    void t.callTool('send', { method: 'DELETE', url: `${A}/v1/orders/7` }, c, new AbortController().signal)
+    await t.approve((await asked(posts)).id).done
+    expect(net.seen[0].options?.origins).toEqual([A])
+  })
+
+  it('answers declined and not approved as refused', async () => {
+    const a = sendRig()
+    const declined = a.t.callTool('send', { method: 'PUT', url: `${A}/v1/x`, body: '{}' }, a.c, new AbortController().signal)
+    expect(a.t.decline((await asked(a.posts)).id)).toBe(true)
+    expect((await declined).refused?.problem).toBe('declined')
+    const b = sendRig({ approveIn: 40 })
+    expect((await b.t.callTool('send', { method: 'PATCH', url: `${A}/v1/x`, body: '{}' }, b.c, new AbortController().signal)).refused?.problem).toBe('not-approved')
+    expect(b.net.seen).toEqual([])
+  })
+
+  it('reports a send that may have reached the server as failed, and a broker refusal as not run', async () => {
+    const failing = sendRig({ net: fakeNet({ answer: () => new Error('TIMEOUT: no answer within 30 s') }) })
+    const failed = failing.t.callTool('send', { method: 'POST', url: `${A}/v1/x`, body: '{}' }, failing.c, new AbortController().signal)
+    await failing.t.approve((await asked(failing.posts)).id).done
+    await expect(failed).rejects.toThrow(/may have reached the server.*TIMEOUT: no answer within 30 s/)
+    const refusing = sendRig({ net: fakeNet({ answer: () => new Error('SECRET_NOT_BOUND: the secret api_token may not be sent to x') }) })
+    const notRun = refusing.t.callTool('send', { method: 'POST', url: `${A}/v1/x`, body: '{}' }, refusing.c, new AbortController().signal)
+    await refusing.t.approve((await asked(refusing.posts)).id).done
+    expect((await notRun).refused).toMatchObject({ problem: 'not-run', detail: expect.stringContaining('SECRET_NOT_BOUND') })
+  })
+
+  it('refuses a send whose origin was switched off or re-granted while it waited', async () => {
+    // Review Focus 4
+    const off = sendRig()
+    const r1 = off.t.callTool('send', { method: 'POST', url: `${A}/v1/x`, body: '{}' }, off.c, new AbortController().signal)
+    const id1 = (await asked(off.posts)).id
+    off.storage.kept['agents:origins'] = []
+    await off.t.approve(id1).done
+    expect((await r1).refused?.problem).toBe('not-allowed')
+    expect(off.net.seen).toEqual([])
+    const held = [{ origin: A, access: 'send', private: false, grantedAt: 5 }]
+    const regrant = sendRig({ net: fakeNet({ held }) })
+    const r2 = regrant.t.callTool('send', { method: 'POST', url: `${A}/v1/x`, body: '{}' }, regrant.c, new AbortController().signal)
+    const id2 = (await asked(regrant.posts)).id
+    held[0] = { ...held[0], grantedAt: 6 }
+    await regrant.t.approve(id2).done
+    expect((await r2).refused?.problem).toBe('not-allowed')
+    expect(regrant.net.seen).toEqual([])
+    expect(regrant.posts.find((p) => p.type === 'agent.request-outcome')).toMatchObject({ id: id2, state: 'not-allowed' })
+  })
+
+  it('refuses a send to an origin not allowed, a body past 20,000 characters, and an unknown request to send', async () => {
+    const { t, posts, c } = sendRig()
+    expect((await t.callTool('send', { method: 'POST', url: `${B}/x`, body: '{}' }, c, new AbortController().signal)).refused?.problem).toBe('not-allowed')
+    const big = sendRig({
+      storage: storeWith({ collections: [{ name: 'Big', requests: [{ name: 'Upload', draft: draft({ method: 'POST', url: `${A}/up`, bodyKind: 'text', body: 'x'.repeat(20_001) }) }] }], allowed: allowA })
+    })
+    expect((await big.t.callTool('send', { collection: 'Big', request: 'Upload' }, big.c, new AbortController().signal)).refused?.problem).toBe('bad-request')
+    expect(posts).toEqual([])
+    expect(t.approve('nope').claimed).toBe(false)
+    expect(t.decline('nope')).toBe(false)
   })
 })
 
