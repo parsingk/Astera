@@ -172,7 +172,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 /** The panel broker's ops Host code's ctx.net reaches (HTTP Client agent tools design §1). */
 export type HostNetOp = 'net' | 'net-cancel' | 'origins-list' | 'secrets-list'
-const NET_OPS: Record<string, HostNetOp> = { 'net.request': 'net', 'net.cancel': 'net-cancel', 'net.origins': 'origins-list', 'net.secrets': 'secrets-list' }
+const NET_OPS: Record<string, HostNetOp> = { 'net.request': 'net', 'net.origins': 'origins-list', 'net.secrets': 'secrets-list' }
 
 // REDACT_MIN and redactionTerms moved to core/remote/redact.ts, shared with the extension secrets (Agent Control
 // Plane release 1 design §4.9); still exported from here for the plugin manager and the docs test.
@@ -379,23 +379,31 @@ export function createPluginRuntime(d: {
   }
 
   /** A plugin's `ctx.net` call (HTTP Client agent tools design §1), relayed to the panel broker as Host code's: a key of
-   *  its own (`host:` before the plugin's), the origins it was kept to, and the broker's refusal as `CODE: sentence`. */
-  async function netRequest(s: Slot, granted: ReadonlySet<string>, method: string, params: unknown): Promise<unknown> {
+   *  its own (`host:` before the plugin's), the origins it was kept to, and the broker's refusal as `CODE: sentence`. When
+   *  the request is cancelled (the plugin's cancel, or its process ending) the broker's request is cancelled too, so it
+   *  holds none of the slots the plugin shares with its panels (the final review). */
+  async function netRequest(s: Slot, granted: ReadonlySet<string>, method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
     const op = NET_OPS[method]
     if (op === undefined) throw new RpcError(RPC_METHOD_NOT_FOUND, `no method ${method}`)
     if (!granted.has('network.request')) throw new RpcError(RPC_INVALID_PARAMS, `NO_PERMISSION: ${s.launch.id} was not granted network.request`)
     if (!d.hostNet) throw new RpcError(RPC_INVALID_PARAMS, 'NOT_SUPPORTED: this Host gives plugin code no network')
     const q = isObject(params) ? params : {}
     const args: Record<string, unknown> = {}
-    if (op === 'net' || op === 'net-cancel') {
+    if (op === 'net') {
       if (typeof q.key !== 'string' || q.key === '' || q.key.length > 64) throw new RpcError(RPC_INVALID_PARAMS, 'BAD_REQUEST: a net request needs its key')
       args.key = `host:${q.key}`
-    }
-    if (op === 'net') {
       args.request = q.request
       if (q.origins !== undefined) args.origins = q.origins
     }
-    const a = await d.hostNet(s.launch.id, op, args)
+    const hostNet = d.hostNet
+    const cancel = (): void => void hostNet(s.launch.id, 'net-cancel', { key: args.key }).catch(() => {})
+    if (op === 'net') signal.addEventListener('abort', cancel, { once: true })
+    let a: PluginsAnswer
+    try {
+      a = await hostNet(s.launch.id, op, args)
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
     const body = isObject(a.body) ? a.body : {}
     if (a.status !== 200) throw new RpcError(RPC_INVALID_PARAMS, `${typeof body.code === 'string' ? body.code : 'FAILED'}: ${typeof body.error === 'string' ? body.error : 'the request failed'}`)
     if (op === 'origins-list') return { origins: body.origins }
@@ -535,12 +543,12 @@ export function createPluginRuntime(d: {
         say(s, s.problem)
         killTree(proc)
       },
-      onRequest: async (method, params) => {
+      onRequest: async (method, params, signal) => {
         if (method === 'call') return forward(s, granted, params)
         if (method === 'secrets.get' || method === 'secrets.set' || method === 'secrets.delete') return secretRequest(s, method, params)
         if (method === 'panels.post') return panelPost(s, params)
         if (method === 'storage.get' || method === 'storage.set' || method === 'storage.delete' || method === 'storage.keys') return storageRequest(s, method, params)
-        if (method.startsWith('net.')) return netRequest(s, granted, method, params)
+        if (method.startsWith('net.')) return netRequest(s, granted, method, params, signal)
         throw new RpcError(RPC_METHOD_NOT_FOUND, `no method ${method}`)
       }
     })

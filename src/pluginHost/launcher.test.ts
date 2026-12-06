@@ -633,7 +633,7 @@ describe('runLauncher: ctx.net', () => {
     expect(await secrets).toEqual([{ name: 't', origins: ['https://a.test'] }])
   })
 
-  it('cancels a ctx.net request when its signal aborts, and sends none for a signal already aborted', async () => {
+  it('cancels a ctx.net request when its signal aborts, at once, and sends none for a signal already aborted', async () => {
     let ctx: PluginContext | undefined
     const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
     await l.ask('initialize', NET_PARAMS)
@@ -641,11 +641,9 @@ describe('runLauncher: ctx.net', () => {
     const got = ctx!.net!.request({ method: 'GET', url: 'https://a.test/' }, { signal: ctl.signal }).catch((e: unknown) => e)
     const sent = await next(l, 'net.request')
     ctl.abort()
-    const cancel = await next(l, 'net.cancel')
-    expect(cancel.params).toEqual({ key: (sent.params as { key: string }).key })
-    l.send({ id: cancel.id, result: { cancelled: true } })
-    l.send({ id: sent.id, error: { code: -32602, message: 'CANCELLED: the request was cancelled' } })
+    // At once, without waiting for the Host: the Host is told through the protocol's own cancel, which ends the request
     expect(await got).toMatchObject({ message: 'CANCELLED: the request was cancelled' })
+    expect((await next(l, '$/cancel')).params).toEqual({ id: sent.id })
     const gone = new AbortController()
     gone.abort()
     expect(await ctx!.net!.request({ method: 'GET', url: 'https://a.test/' }, { signal: gone.signal }).catch((e: unknown) => e)).toMatchObject({ message: /^CANCELLED: / })
@@ -662,6 +660,6 @@ describe('runLauncher: ctx.net', () => {
     l.send({ id: 301, method: 'agentTool.call', params: { id: 'r1', effect: 'read', approveBy: null, project: null, agent: null, tool: 't', input: {} } })
     const sent = await next(l, 'net.request')
     l.send({ method: '$/cancel', params: { id: 301 } })
-    expect((await next(l, 'net.cancel')).params).toEqual({ key: (sent.params as { key: string }).key })
+    expect((await next(l, '$/cancel')).params).toEqual({ id: sent.id })
   })
 })

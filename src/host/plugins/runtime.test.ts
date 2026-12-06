@@ -638,6 +638,56 @@ describe('createPluginRuntime', () => {
     expect(f.seen.map(([, op]) => op)).toEqual(['origins-list', 'secrets-list'])
   }, 90_000)
 
+  // Final review I2: a request the plugin cancelled, or left behind when its process ended, is cancelled in the broker,
+  // so it holds none of the slots the plugin shares with its panels
+  const slowHostNet = () => {
+    const seen: Array<[string, Record<string, unknown>]> = []
+    const hostNet = async (_plugin: string, op: string, args: Record<string, unknown>) => {
+      seen.push([op, args])
+      if (op === 'net') return new Promise<{ status: number; body: unknown }>(() => {})
+      return { status: 200, body: { cancelled: true } }
+    }
+    return { seen, hostNet }
+  }
+
+  it('cancels a broker request the plugin cancelled', async () => {
+    const f = slowHostNet()
+    const { r } = runtime({}, { hostNet: f.hostNet })
+    r.start(
+      netPlugin(
+        'quitter',
+        `export default {
+          async activate(ctx) {
+            const c = new AbortController()
+            ctx.net.request({ method: 'GET', url: 'https://a.test/slow' }, { signal: c.signal }).catch((e) => console.error('stopped: ' + e.message))
+            setTimeout(() => c.abort(), 300)
+          }
+        }`
+      )
+    )
+    await until(() => expect(f.seen.map(([op]) => op)).toEqual(['net', 'net-cancel']))
+    expect(f.seen[1][1]).toEqual({ key: f.seen[0][1].key })
+    await until(() => expect(logOf(r, 'quitter')).toContain('stopped: CANCELLED: the request was cancelled'))
+  }, 90_000)
+
+  it('cancels a plugin’s broker requests when its process ends', async () => {
+    const f = slowHostNet()
+    const { r } = runtime({ backoffMs: [60_000, 60_000, 60_000] }, { hostNet: f.hostNet })
+    r.start(
+      netPlugin(
+        'crasher',
+        `export default {
+          async activate(ctx) {
+            ctx.net.request({ method: 'GET', url: 'https://a.test/slow' }).catch(() => {})
+            setTimeout(() => process.exit(3), 300)
+          }
+        }`
+      )
+    )
+    await until(() => expect(f.seen.map(([op]) => op)).toEqual(['net', 'net-cancel']))
+    expect(f.seen[1][1]).toEqual({ key: f.seen[0][1].key })
+  }, 90_000)
+
   it('says so when the Host gives plugin code no network', async () => {
     const { r } = runtime()
     r.start(netPlugin('offline', `export default { async activate(ctx) { try { await ctx.net.request({ method: 'GET', url: 'https://a.test/' }) } catch (e) { console.error('refused: ' + e.message) } } }`))

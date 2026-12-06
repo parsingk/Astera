@@ -12,7 +12,7 @@ import {
   type ConnectionHostMessage,
   type HostConnection
 } from '../core/publicContract'
-import { RPC_CLOSED, RPC_INTERNAL_ERROR, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND, RPC_NOT_READY, RpcError, createRpcPeer } from '../core/plugins/rpc'
+import { RPC_CANCELLED, RPC_CLOSED, RPC_INTERNAL_ERROR, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND, RPC_NOT_READY, RpcError, createRpcPeer } from '../core/plugins/rpc'
 import type { PluginContext, PluginDefinition } from '../../packages/plugin-sdk/src/index'
 
 interface InitializeParams {
@@ -159,13 +159,14 @@ export function runLauncher(o: {
     request: async (req, options) => {
       const stop = options?.signal ? AbortSignal.any([signal, options.signal]) : signal
       if (stop.aborted) throw new Error('CANCELLED: the request was cancelled before it was sent')
-      const key = randomUUID()
-      const cancel = (): void => void peer.request('net.cancel', { key }).catch(() => {})
-      stop.addEventListener('abort', cancel, { once: true })
+      // Cancelled through the protocol's own cancel: it rejects here at once, and the Host cancels the broker's request
       try {
-        return (await secretCall('net.request', { request: req, key, ...(options?.origins !== undefined ? { origins: options.origins } : {}) })) as Awaited<ReturnType<NonNullable<PluginContext['net']>['request']>>
-      } finally {
-        stop.removeEventListener('abort', cancel)
+        return (await peer.request('net.request', { request: req, key: randomUUID(), ...(options?.origins !== undefined ? { origins: options.origins } : {}) }, { signal: stop })) as Awaited<
+          ReturnType<NonNullable<PluginContext['net']>['request']>
+        >
+      } catch (e) {
+        if (e instanceof RpcError && e.code === RPC_CANCELLED) throw new Error('CANCELLED: the request was cancelled')
+        throw new Error(messageOf(e))
       }
     },
     origins: async () => {
