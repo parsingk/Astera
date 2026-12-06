@@ -95,17 +95,18 @@ const detailOf = (s) => cut(stripAnsi(s ?? '').trim(), DETAIL_MAX)
 const isIndex = (n) => typeof n === 'number' && Number.isInteger(n) && n >= 0
 
 /**
- * Cuts a list into a page of at most PAGE_MAX bytes from `offset`.
+ * Cuts a list into a page of at most `budget` bytes from `offset`.
  * @param {object[]} all
  * @param {number} offset
+ * @param {number} [budget] PAGE_MAX, less what an answer carries beside its items
  */
-function pageOf(all, offset) {
+function pageOf(all, offset, budget = PAGE_MAX) {
   /** @type {object[]} */
   const items = []
   let bytes = 2
   for (let i = offset; i < all.length; i++) {
     const n = sizeOf(all[i]) + 1
-    if (items.length > 0 && bytes + n > PAGE_MAX) break
+    if (items.length > 0 && bytes + n > budget) break
     items.push(all[i])
     bytes += n
   }
@@ -114,9 +115,30 @@ function pageOf(all, offset) {
 }
 
 /**
+ * Text cut to at most `max` bytes as UTF-8, ending with … when cut: a limit in characters lets Korean text grow three
+ * times larger than it reads.
+ * @param {string} s
+ * @param {number} max
+ */
+function cutBytes(s, max) {
+  if (Buffer.byteLength(s) <= max) return s
+  let out = s.slice(0, max)
+  while (Buffer.byteLength(out) > max - 3) out = out.slice(0, Math.floor(out.length * 0.9))
+  return `${out}…`
+}
+
+/**
+ * The errors an answer or a post carries: at most ten, each at most ERROR_SENT_MAX bytes.
  * @param {Array<{ message: string, file?: string, line?: number }>} errors
  */
-const errorsSent = (errors) => errors.slice(0, ERRORS_SENT).map((e) => ({ ...e, message: cut(e.message, ERROR_SENT_MAX) }))
+const errorsSent = (errors) => errors.slice(0, ERRORS_SENT).map((e) => ({ ...e, message: cutBytes(e.message, ERROR_SENT_MAX) }))
+
+/**
+ * A run record as an answer carries it: its stderr's tail cut to `max` bytes.
+ * @param {Record<string, any>} r
+ * @param {number} max
+ */
+const recordSent = (r, max) => (typeof r.detail === 'string' ? { ...r, detail: cutBytes(r.detail, max) } : r)
 
 /** @param {ServerDeps} deps */
 export function createServer(deps) {
@@ -418,8 +440,11 @@ export function createServer(deps) {
       const active = a === null ? null : { runId: a.runId, kind: a.kind, dir: at?.dir ?? '', progress: runs.progress(a.runId) }
       const records = root === null ? [] : (await deps.folders.list()).filter((r) => sameRoot(r.root, root))
       // A record still running that is not this process's active run was cut short by the plugin stopping
-      const shown = records.map((r) => (r.state === 'running' && r.runId !== a?.runId ? { ...r, state: 'cancelled' } : r))
-      return { v: 1, ok: true, hostname: deps.hostname, projectHere, configs, node, active, runs: shown }
+      // Each record's stderr tail short (the final review: ten long Korean ones passed one answer); results carry it whole
+      const shown = records.map((r) => recordSent(r.state === 'running' && r.runId !== a?.runId ? { ...r, state: 'cancelled' } : r, 600))
+      const answer = { v: 1, ok: true, hostname: deps.hostname, projectHere, configs, node, active, runs: shown }
+      while (sizeOf(answer) > ANSWER_MAX && answer.runs.length > 0) answer.runs = answer.runs.slice(0, -1)
+      return answer
     },
 
     async folder(m) {
@@ -517,8 +542,10 @@ export function createServer(deps) {
       const got = await resultsOf(m.runId)
       if (!got.ok) return got
       const offset = isIndex(m.offset) ? /** @type {number} */ (m.offset) : 0
-      const page = pageOf(got.r.results, offset)
-      return { v: 1, ok: true, ...page, ...(offset === 0 ? { record: got.record, errors: errorsSent(got.r.errors) } : {}) }
+      // The first page carries the record and the errors beside its items, within the same answer
+      const extras = offset === 0 ? { record: recordSent(got.record, 4000), errors: errorsSent(got.r.errors) } : {}
+      const page = pageOf(got.r.results, offset, PAGE_MAX - sizeOf(extras))
+      return { v: 1, ok: true, ...page, ...extras }
     },
 
     async test(m) {
@@ -606,7 +633,15 @@ export function createServer(deps) {
 
     output(m) {
       if (typeof m.runId !== 'string') return refuse('bad-input', 'a run is named by its id')
-      return { v: 1, ok: true, text: runs.tail(m.runId), progress: runs.progress(m.runId) }
+      // The tail kept (64 Ki characters) can be larger than one answer: its start goes, a line at a time where it can
+      let text = runs.tail(m.runId)
+      const progress = runs.progress(m.runId)
+      while (sizeOf({ v: 1, ok: true, text, progress }) > ANSWER_MAX) {
+        const from = Math.ceil(text.length / 8)
+        const line = text.indexOf('\n', from)
+        text = text.slice(line >= 0 && line - from < 400 ? line + 1 : from)
+      }
+      return { v: 1, ok: true, text, progress }
     },
 
     cancel(m) {

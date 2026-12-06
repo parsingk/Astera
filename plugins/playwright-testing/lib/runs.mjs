@@ -13,6 +13,8 @@ export const POSTS_PER_SECOND = 10
 /** Text a post carries, measured as JSON writes it (a control character takes 6 bytes there). */
 export const POST_TEXT_MAX = 49_152
 export const RUN_BUFFER_MAX = 1_048_576
+/** A whole post, as JSON: under Astera's 64 KiB. */
+export const POST_MAX = 60_000
 /** Output is kept in pieces of at most this many UTF-16 units: at most 6 bytes each as JSON, so a piece always fits a post. */
 const PIECE_UNITS = 8192
 /** How many ended runs keep their output tail and progress for a panel that asks later. */
@@ -149,9 +151,12 @@ export function createRuns(deps) {
       return
     }
     if (run.summary !== null) {
+      // Astera refuses a post past 64 KiB, and a refused end would be tried again forever: one too large says so instead
+      let end = { v: 1, type: 'run.end', runId: run.id, kind: run.kind, summary: run.summary }
+      if (Buffer.byteLength(JSON.stringify(end)) > POST_MAX) end = { ...end, summary: { ok: false, problem: 'too-large', detail: 'the run’s summary was too large to send' } }
       send(
         run,
-        { v: 1, type: 'run.end', runId: run.id, kind: run.kind, summary: run.summary },
+        end,
         () => {
           runs.delete(run.id)
           if (runs.size === 0) idle()

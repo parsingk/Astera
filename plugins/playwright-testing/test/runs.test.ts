@@ -146,6 +146,17 @@ describe('runs', () => {
     expect(posted[1].m).toEqual({ v: 1, type: 'run.end', runId: id, kind: 'list', summary: { ok: true, tests: 6 } })
   })
 
+  // The final review: Astera refuses a post past 64 KiB, and a refused end was tried again every flush, forever
+  it('ends with a short summary when onEnd answered one too large to post', async () => {
+    const { runs, posted, advance, stream } = rig()
+    const s = stream()
+    const id = runs.start({ kind: 'list', begin: s.begin, onEnd: () => ({ ok: true, errors: ['가'.repeat(40_000)] }) })
+    s.finish({ code: 0 })
+    await advance(FLUSH_MS * 4)
+    const end = posted.find((p) => p.m.type === 'run.end')!.m
+    expect(end).toEqual({ v: 1, type: 'run.end', runId: id, kind: 'list', summary: { ok: false, problem: 'too-large', detail: 'the run’s summary was too large to send' } })
+  })
+
   it('ends with a summary saying so when onEnd throws', async () => {
     const { runs, posted, advance, stream } = rig()
     const s = stream()

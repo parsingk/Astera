@@ -610,6 +610,65 @@ describe('the message server', () => {
     expect((await again.ask({ type: 'status', root })).runs[0]).toMatchObject({ runId: a.runId, state: 'cancelled' })
   })
 
+  // The final review: answers and posts that carry text of any length must fit Astera's limits, Korean text included
+  describe('answers that carry long text', () => {
+    const fits = (a: unknown, max = 60_000) => expect(Buffer.byteLength(JSON.stringify(a))).toBeLessThanOrEqual(max)
+
+    it('keeps status within one answer with ten runs that each left a long error', async () => {
+      const r = rig()
+      const { root } = project()
+      for (let i = 1; i <= 10; i++) {
+        const runId = `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`
+        await r.folders.make(runId)
+        await r.folders.write(runId, { runId, kind: 'test', root, folder: root, dir: '', config: 'playwright.config.ts', scope: 'all', command: 'test', startedAt: i, endedAt: i, commit: null, dirty: null, state: 'timeout', detail: '웹 서버가 응답하지 않습니다. '.repeat(250) })
+      }
+      const s = await r.ask({ type: 'status', root })
+      expect(s).toMatchObject({ ok: true })
+      expect(s.runs).toHaveLength(10)
+      fits(s)
+    })
+
+    it('keeps a run’s output within one answer, ending as the run’s output ends', async () => {
+      const r = rig()
+      const { root } = project()
+      const a = await r.ask({ type: 'run', root, dir: '', scope: 'all' })
+      const lines = Array.from({ length: 2000 }, (_, i) => `[${i}/2000] [chromium] › 테스트 ${i}\n`).join('')
+      r.node.streams[0].say(lines)
+      const o = await r.ask({ type: 'output', runId: a.runId })
+      expect(o.ok).toBe(true)
+      fits(o)
+      expect(o.text.endsWith('[1999/2000] [chromium] › 테스트 1999\n')).toBe(true)
+    })
+
+    it('keeps the first page of results within one answer beside its record and errors', async () => {
+      const r = rig()
+      const { root } = project()
+      const a = await r.ask({ type: 'run', root, dir: '', scope: 'all' })
+      const j = JSON.parse(reportJson(root, r.folders.outputDir(a.runId)))
+      j.suites[0].specs = Array.from({ length: 1500 }, (_, i) => spec(`id${i}`, `테스트 ${i}`, i + 1, { status: 'expected', results: [{ status: 'passed', duration: 1, errors: [], attachments: [] }] }))
+      j.errors = Array.from({ length: 12 }, () => ({ message: '설정 오류 '.repeat(800) }))
+      writeFileSync(r.folders.reportFile(a.runId), JSON.stringify(j))
+      r.node.streams[0].finish({ code: 1 })
+      await r.until(r.ended(a.runId))
+      const page = await r.ask({ type: 'results', runId: a.runId, offset: 0 })
+      expect(page).toMatchObject({ ok: true, offset: 0 })
+      expect(page.items.length).toBeGreaterThan(0)
+      expect(page.errors.length).toBeGreaterThan(0)
+      fits(page)
+    })
+
+    it('keeps a list’s end within one post when its files fail with long Korean errors', async () => {
+      const r = rig()
+      const { root } = project()
+      const j = JSON.parse(listJson(root))
+      j.errors = Array.from({ length: 12 }, (_, i) => ({ message: `파일 ${i}을 읽지 못했습니다. `.repeat(300), location: { file: path.join(root, 'tests', `b${i}.spec.ts`), line: 1, column: 1 } }))
+      const runId = await listed(r, root, JSON.stringify(j))
+      const end = r.posted.find((m) => m.type === 'run.end' && m.runId === runId)!
+      expect(end.summary.ok).toBe(true)
+      fits(end, 64 * 1024)
+    })
+  })
+
   it('keeps the newest ten runs', async () => {
     const r = rig()
     const { root } = project()
