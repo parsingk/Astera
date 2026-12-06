@@ -1,0 +1,5 @@
+/* Playwright Testing's page draws only from the theme Astera hands a panel (the --astera-* variables, plugin panel theme
+   design), each with Umbra's value as the fallback for where Astera is not. Every Astera theme is dark. */
+:root {
+  color-scheme: dark;
+}

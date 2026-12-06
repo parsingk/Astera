@@ -22,3 +22,4 @@ and installed the way any plugin is. Each one takes the path an outside author's
 | [SonarQube Quality Gate](sonarqube-check) | `@astera-app/sonarqube-check` |
 | [Docker Explorer](docker-explorer) | `@astera-app/docker-explorer` |
 | [Database Explorer](database-explorer) | `@astera-app/database-explorer` |
+| [Playwright Testing](playwright-testing) | `@astera-app/playwright-testing` |
