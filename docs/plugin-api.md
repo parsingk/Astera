@@ -357,7 +357,8 @@ cut by Astera at 48,000 characters and handed over as data from outside, never a
 
 A `PluginDefinition` with `callTool`; a plugin missing it does not start. It needs `astera.capabilities: ["agent-tool"]`
 and its tools in `astera.agentTools`, each `{ name, title, description, effect, input }`, at most 20. Agents call them
-through Astera's MCP tools `list_plugin_tools` and `call_plugin_tool`. Astera checks each call's input against the tool's `input` schema (an object of string, integer, number, boolean
+through Astera: the MCP tools `list_plugin_tools` and `call_plugin_tool`, and `astera plugins call` from a session's
+shell. Astera checks each call's input against the tool's `input` schema (an object of string, integer, number, boolean
 and string-array properties) before `callTool` sees it.
 
 A `read` tool answers within 30 seconds. A `change` tool asks the person in the plugin's own panel (post the request to

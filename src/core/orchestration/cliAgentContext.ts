@@ -687,6 +687,9 @@ const NOT_SWITCHED = [
   'plugins-test',
   // Prints the plugin authoring guide or the SDK reference in the CLI process, beside `help` (src/cli/run.ts)
   'plugins-guide',
+  // Answered before the switch by the plugin agent tool commands (src/core/orchestration/commandPluginTools.ts).
+  'plugins-tools',
+  'plugins-call',
   // Answered before the switch by the job-source commands (plugin Phase 4, src/core/orchestration/commandSources.ts).
   'sources-list',
   'sources-items',

@@ -228,7 +228,11 @@ export const NOUNS = {
     'grants',
     // PE-B part 4: the plugin authoring guide this Astera ships, and its SDK reference; answered in the CLI process with
     // no Host, as `help` is
-    'guide'
+    'guide',
+    // Plugin agent tools design §2: the tools the running plugins offer agents, and a call of one; answered by the Host
+    // before handleCommand's switch (src/core/orchestration/commandPluginTools.ts)
+    'tools',
+    'call'
   ],
   // **The job sources** (plugin Phase 4 J21): GitHub issues and the job-source plugins, a page of a source's items, one
   // item read whole. Answered by the Host before handleCommand's switch (src/core/orchestration/commandSources.ts).

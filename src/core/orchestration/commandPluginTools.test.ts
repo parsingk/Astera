@@ -115,6 +115,15 @@ describe('plugins-call: who may call', () => {
     expect((await call(deps, { sessionId: '', role: 'cli' }, { plugin: 'db', tool: 'query', input: { sql: 'x' }, project: 'nope' })).status).toBe(404)
   })
 
+  it('reads the CLI’s --input as JSON, and a project named by its folder', async () => {
+    const { deps, asked, b } = setup()
+    await call(deps, { sessionId: '', role: 'cli' }, { plugin: 'db', tool: 'query', input: '{"sql":"select 2"}', project: path.join(b.path, 'deep') })
+    expect(asked[0].params).toMatchObject({ input: { sql: 'select 2' }, project: { root: b.path } })
+    const r = await call(deps, { sessionId: '', role: 'cli' }, { plugin: 'db', tool: 'query', input: '{sql' })
+    expect(r.status).toBe(400)
+    expect(r.body.error).toMatch(/^--input is a JSON object/)
+  })
+
   it('refuses a change tool to an MCP caller with Read only access', async () => {
     const { deps, asked } = setup({ access: 'read' })
     const r = await call(deps, { sessionId: 'ses-a', role: 'mcp' }, { plugin: 'db', tool: 'write', input: { sql: 'delete' } })
@@ -169,14 +178,14 @@ describe('plugins-call: answers', () => {
         return new Promise((resolve) => (approve = resolve))
       }
     })
-    const args = { plugin: 'db', tool: 'write', input: { sql: 'update t' }, requestId: 'r1' }
+    const args = { plugin: 'db', tool: 'write', input: { sql: 'update t' }, callId: 'r1' }
     const first = call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)
     await vi.advanceTimersByTimeAsync(WAIT_MS)
-    expect((await first).body).toMatchObject({ state: 'waiting-approval', requestId: 'r1', plugin: 'db', appOpen: true })
+    expect((await first).body).toMatchObject({ state: 'waiting-approval', callId: 'r1', plugin: 'db', appOpen: true })
     expect(attention).toEqual([[true, { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: 'r1' }]])
     const second = call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)
     approve({ summary: 'committed 1 row', data: { affectedRows: 1 } })
-    expect((await second).body).toMatchObject({ state: 'done', requestId: 'r1', summary: 'committed 1 row' })
+    expect((await second).body).toMatchObject({ state: 'done', callId: 'r1', summary: 'committed 1 row' })
     expect(attention.at(-1)).toEqual([false, { plugin: 'db', displayName: 'Database Explorer', panel: 'main', callId: 'r1' }])
     expect(asked).toEqual(['r1'])
     expect((await call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)).body).toMatchObject({ state: 'done', summary: 'committed 1 row' })
@@ -192,7 +201,7 @@ describe('plugins-call: answers', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     let fail: (e: unknown) => void = () => {}
     const { deps, attention, logged } = setup({ ask: () => new Promise((_, reject) => (fail = reject)) })
-    const args = { plugin: 'db', tool: 'write', input: { sql: 'update t' }, requestId: 'r2' }
+    const args = { plugin: 'db', tool: 'write', input: { sql: 'update t' }, callId: 'r2' }
     const first = call(deps, { sessionId: 'ses-a', role: 'mcp' }, args)
     await vi.advanceTimersByTimeAsync(WAIT_MS)
     expect((await first).body.state).toBe('waiting-approval')

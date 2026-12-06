@@ -884,6 +884,28 @@ export function humanFor(
         ...(typeof data.warning === 'string' ? [`warning: ${data.warning}`] : [])
       ].join('\n')
     }
+    // Plugin agent tools design §2: a tool a row, changes marked, then the plugins that cannot answer
+    case 'plugins-tools': {
+      const tools = asList(data, 'tools')
+      const unavailable = asList(data, 'unavailable')
+      return [
+        tools.length === 0 ? '(no plugin tools)' : columns(tools.map((t) => [str(t.plugin), str(t.name), t.effect === 'change' ? 'CHANGES' : 'reads', str(t.title)])),
+        ...unavailable.map((u) => `${str(u.plugin)} cannot answer: ${str(u.reason)}`)
+      ].join('\n')
+    }
+    // The summary, then the data as JSON; a waiting call says how to wait on it again
+    case 'plugins-call': {
+      if (data.state === 'waiting-approval')
+        return [
+          `waiting for the person's approval in ${str(data.plugin)}'s panel, until ${localTime(str(data.until))}${data.appOpen === false ? ' (the Astera app is not open: no one can approve yet)' : ''}`,
+          `wait again: astera plugins call --plugin ${str(data.plugin)} --tool <name> --call-id ${str(data.callId)}`
+        ].join('\n')
+      if (data.state === 'refused') return `refused (${str(data.problem)}): ${str(data.detail)}`
+      if (data.state === 'failed') return `failed: ${str(data.detail)}`
+      const shown = (data.data as { value?: unknown; text?: unknown } | undefined) ?? undefined
+      const value = shown === undefined ? undefined : 'text' in shown ? shown.text : shown.value
+      return [str(data.summary), ...(value !== undefined ? ['', typeof value === 'string' ? value : JSON.stringify(value, null, 2)] : []), ...(data.cut === true ? ['(cut to 48,000 characters)'] : [])].join('\n')
+    }
     // Plugin Phase 4 J21. Four cells on every row, the reason empty when there is none, so the names line up.
     case 'sources-list':
       return columns(

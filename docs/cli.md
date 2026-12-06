@@ -618,6 +618,8 @@ astera plugins list                                  what is installed, its stat
 astera plugins disable --id <pluginId>               keep it installed but do not run it
 astera plugins remove --id <pluginId>                uninstall it, keeping its settings and data for an install from the same place
 astera plugins logs --id <pluginId>                  the last lines of its log
+astera plugins tools                                 the tools the running plugins offer agents
+astera plugins call --plugin <id> --tool <name> --input <json>   call one, as an agent does
 astera plugins audit [--id <pluginId>]               what happened to plugins, a removed one too
 astera plugins doctor --id <pluginId>                what could keep it from running; exit 1 if anything does
 astera plugins grants --id <pluginId>                what its panels were allowed: addresses, secrets by name, stored state
@@ -902,6 +904,8 @@ astera plugins pack --path <folder> [--out <file>]
 astera plugins dev --path <folder> [--yes] [--grant <list>]
 astera plugins test --path <folder> [--set <key=value>] [--fixtures <file>]
 astera plugins guide [--api]
+astera plugins tools
+astera plugins call --plugin <pluginId> --tool <name> [--input <json>] [--project <project>] [--call-id <id>]
 astera plugins catalog [--refresh]
 astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear] [--auto-check <on|off>]
 astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
@@ -1884,9 +1888,10 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-forty-two tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+forty-four tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
-allows it, act on them, read the job sources and make a Job from an item, read the How It Works records of a project
+allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
+read the How It Works records of a project
 and regenerate one, list the agent profiles, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
 Settings (CLI tab). The six Job tools that change something (`create_job`, `create_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four

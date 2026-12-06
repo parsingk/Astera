@@ -420,6 +420,12 @@ describe('parseArgs — the global --runtime, before the command', () => {
 describe('parseArgs — the job-source commands', () => {
   it('parses them into their wire names', () => {
     expect(parseArgs(['sources', 'list'])).toMatchObject({ cmd: 'sources-list', args: {} })
+    // Plugin agent tools design §2
+    expect(parseArgs(['plugins', 'tools'])).toMatchObject({ cmd: 'plugins-tools' })
+    expect(parseArgs(['plugins', 'call', '--plugin', 'db', '--tool', 'query', '--input', '{"sql":"select 1"}', '--call-id', 'c1'])).toMatchObject({
+      cmd: 'plugins-call',
+      args: { plugin: 'db', tool: 'query', input: '{"sql":"select 1"}', callId: 'c1' }
+    })
     expect(parseArgs(['sources', 'items', '--source', 'github', '--project', 'proj_1', '--query', 'login', '--cursor', '2'])).toMatchObject({
       cmd: 'sources-items',
       args: { source: 'github', project: 'proj_1', query: 'login', cursor: '2' }

@@ -323,7 +323,7 @@ export function argsForCall(a: {
 
 /** The commands that take a project (`--project <path>`): the lists a project narrows. The global
  *  `--project`, before the command, fills theirs in (`withDefaultProject`). */
-const PROJECT_COMMANDS: ReadonlySet<string> = new Set(['jobs-list', 'runs-list', 'sessions-list'])
+const PROJECT_COMMANDS: ReadonlySet<string> = new Set(['jobs-list', 'runs-list', 'sessions-list', 'plugins-call'])
 
 /**
  * The global `--project` as the default of a command's own (CLI spec §24).
