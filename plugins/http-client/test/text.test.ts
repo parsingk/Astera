@@ -13,6 +13,13 @@ describe('the panel’s text', () => {
     expect(text.STRINGS.en.resLine).toBe('{time} · {size}')
   })
 
+  it('has the words agents need', () => {
+    const en = loadUi(['lib/text.js']).text.translator('en')
+    for (const key of ['agentsTitle', 'agentsAllow', 'agentsNote', 'agentsLocal', 'agentsDropped', 'agentsEmpty', 'agentsAccess.read', 'agentsAccess.send', 'agentsSecrets', 'agentPill', 'agentCardTitle', 'agentBy', 'agentProject', 'agentEnvironment', 'agentSaved', 'agentOwnTerminal', 'agentDeadline', 'agentSend', 'agentDecline', 'agentSending', 'agentSent', 'agentNotAllowed', 'agentNotRun', 'agentFailed', 'agentGone', 'agentDismiss', 'activityTitle', 'activityEmpty', 'activityRefresh', 'outcome.done', 'outcome.refused', 'outcome.failed', 'outcome.not-approved'])
+      expect(en(key), key).not.toBe(key)
+    expect(en('agentSent', { status: 201, ms: 9 })).toBe('Sent: 201, 9 ms')
+  })
+
   it('has every key in all four languages and nothing else', () => {
     expect([...text.LANGS]).toEqual(['en', 'ko', 'ja', 'es'])
     const keys = Object.keys(text.STRINGS.en).sort()

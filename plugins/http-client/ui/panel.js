@@ -742,6 +742,204 @@
     }
   }
 
+  // ---- Agents (HTTP Client agent tools design §3, §5, §6): the addresses agents may reach, their requests waiting for
+  // Send, and what they asked in this project. Everything comes from this plugin's Host code, which holds the requests and
+  // sends them, or from Astera's own record of agent calls.
+
+  /** The plugin's Host code: its answer, or a refusal as one (the plugin stopped, an older copy without Host code). */
+  async function hostCall(message) {
+    try {
+      const answer = await bridge.host.send({ v: 1, ...message })
+      return answer !== null && typeof answer === 'object' ? answer : { ok: false, problem: 'failed', detail: 'no answer' }
+    } catch (e) {
+      return { ok: false, problem: 'failed', detail: String(e && e.message ? e.message : e) }
+    }
+  }
+  const vendorName = (v) => ({ claude: 'Claude', codex: 'Codex' })[v] ?? String(v ?? '')
+  /** A time today as hours and minutes, another day with its date. */
+  function whenOf(ms) {
+    const d = new Date(ms)
+    if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+    return d.toLocaleString(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+
+  /** The origins the plugin holds, with their allow switches. */
+  let agentOrigins = []
+  async function loadAgentOrigins() {
+    const a = await hostCall({ type: 'agents.origins' })
+    $('agents').hidden = !a.ok
+    if (!a.ok) return
+    agentOrigins = Array.isArray(a.origins) ? a.origins : []
+    renderAgentOrigins()
+  }
+  function renderAgentOrigins() {
+    $('agents-empty').hidden = agentOrigins.length > 0
+    $('agents-list').replaceChildren(
+      ...agentOrigins.map((o) => {
+        const box = el('input', { type: 'checkbox', checked: o.allowed === true })
+        box.addEventListener('change', () => void setAgentOrigin(o.origin, box.checked, box))
+        const meta = [t(`agentsAccess.${o.access === 'send' ? 'send' : 'read'}`)]
+        const names = secrets.filter((s) => s.origins.includes(o.origin)).map((s) => s.name)
+        if (names.length > 0) meta.push(t('agentsSecrets', { names: names.join(', ') }))
+        return el('li', { className: 'agent-origin' }, [
+          el('div', { className: 'agent-origin-head' }, [el('span', { className: 'mono origin', text: o.origin }), el('label', { className: 'check' }, [box, el('span', { text: t('agentsAllow') })])]),
+          el('span', { className: 'sub', text: meta.join(' · ') }),
+          ...(o.local ? [el('p', { className: 'note warn small', text: t('agentsLocal') })] : []),
+          ...(o.dropped ? [el('p', { className: 'note warn small', text: t('agentsDropped') })] : [])
+        ])
+      })
+    )
+  }
+  async function setAgentOrigin(origin, on, box) {
+    box.disabled = true
+    const a = await hostCall({ type: 'agents.allow', origin, on })
+    box.disabled = false
+    if (!a.ok) {
+      showAlert(a.problem === 'not-held' ? t('agentsNotHeld') : String(a.detail ?? ''))
+      void loadAgentOrigins()
+      return
+    }
+    agentOrigins = Array.isArray(a.origins) ? a.origins : agentOrigins
+    renderAgentOrigins()
+  }
+
+  /** The cards shown, by request id. A card the person sent or that ended stays, with how it went, until they close it. */
+  const requestCards = new Map()
+  function requestCard(r) {
+    const by = r.agent === null ? t('agentOwnTerminal') : `${r.agent.name} · ${vendorName(r.agent.vendor)}`
+    const decline = el('button', { type: 'button', text: t('agentDecline') })
+    const send = el('button', { type: 'button', className: 'primary', text: t('agentSend') })
+    const outcome = el('p', { className: 'agent-outcome small', hidden: true })
+    const actions = el('div', { className: 'actions' }, [decline, send])
+    const lines = [`${r.method} ${r.url}`, ...Object.entries(r.headers ?? {}).map(([n, v]) => `${n}: ${v}`)]
+    if (typeof r.body === 'string') lines.push('', r.body)
+    const meta = [el('dt', { text: t('agentBy') }), el('dd', { text: by })]
+    if (r.projectName) meta.push(el('dt', { text: t('agentProject') }), el('dd', { text: r.projectName }))
+    if (r.saved) meta.push(el('dt', { text: t('agentSaved') }), el('dd', { text: r.saved }))
+    if (r.environment) meta.push(el('dt', { text: t('agentEnvironment') }), el('dd', { text: r.environment }))
+    const card = el('section', { className: 'card agent', ariaLabel: t('agentCardTitle') }, [
+      el('div', { className: 'card-title' }, [el('span', { className: 'agent-pill', text: t('agentPill') }), el('span', { text: t('agentCardTitle') })]),
+      el('dl', { className: 'meta' }, meta),
+      el('pre', { className: 'agent-request', text: lines.join('\n') }),
+      el('p', { className: 'note faint small', text: t('agentDeadline', { time: whenOf(r.expiresAt) }) }),
+      outcome,
+      actions
+    ])
+    const c = { id: r.id, card, decline, send, outcome, actions, sending: false, done: false }
+    decline.addEventListener('click', () => void declineAgentRequest(c))
+    send.addEventListener('click', () => void sendAgentRequest(c))
+    return c
+  }
+  async function loadAgentRequests() {
+    const a = await hostCall({ type: 'agent.pending' })
+    if (!a.ok) return
+    const list = Array.isArray(a.requests) ? a.requests : []
+    const box = $('agent-requests')
+    for (const [id, c] of requestCards)
+      if (!c.sending && !c.done && !list.some((r) => r.id === id)) {
+        c.card.remove()
+        requestCards.delete(id)
+      }
+    const fresh = []
+    for (const r of list)
+      if (!requestCards.has(r.id)) {
+        const c = requestCard(r)
+        requestCards.set(r.id, c)
+        box.append(c.card)
+        fresh.push(c)
+      }
+    box.hidden = requestCards.size === 0
+    // A new card takes the focus on Decline only in a panel where nothing has it: a held Enter then declines, never sends
+    const idle = document.activeElement === null || document.activeElement === document.body
+    if (fresh.length > 0 && idle) fresh[0].decline.focus()
+  }
+  function showOutcome(c, line, kind) {
+    c.outcome.hidden = false
+    c.outcome.textContent = line
+    c.outcome.className = `agent-outcome small ${kind}`
+  }
+  /** A card that has ended: its buttons give way to Close. */
+  function endCard(c) {
+    c.done = true
+    c.sending = false
+    c.card.classList.add('done')
+    const close = el('button', { type: 'button', text: t('agentDismiss') })
+    close.addEventListener('click', () => {
+      c.card.remove()
+      requestCards.delete(c.id)
+      $('agent-requests').hidden = requestCards.size === 0
+    })
+    c.actions.replaceChildren(close)
+    setTimeout(() => void loadActivity(), 1000)
+  }
+  async function declineAgentRequest(c) {
+    c.decline.disabled = true
+    c.send.disabled = true
+    const a = await hostCall({ type: 'agent.decline', id: c.id })
+    showOutcome(c, a.ok && a.declined === true ? t('outcome.refused') : t('agentGone'), 'warn')
+    endCard(c)
+  }
+  async function sendAgentRequest(c) {
+    c.sending = true
+    c.decline.disabled = true
+    c.send.disabled = true
+    showOutcome(c, t('agentSending'), '')
+    const a = await hostCall({ type: 'agent.send', id: c.id })
+    if (!a.ok) {
+      showOutcome(c, a.problem === 'gone' ? t('agentGone') : String(a.detail ?? ''), 'warn')
+      endCard(c)
+    }
+  }
+  /** How a request this panel sent ended, from the Host code. */
+  function agentOutcome(m) {
+    const c = requestCards.get(m.id)
+    if (c === undefined || c.done) return
+    if (m.state === 'done') showOutcome(c, t('agentSent', { status: m.status, ms: m.ms }), 'ok')
+    else if (m.state === 'not-allowed') showOutcome(c, t('agentNotAllowed'), 'warn')
+    else if (m.state === 'failed') showOutcome(c, t('agentFailed', { detail: String(m.detail ?? '') }), 'err')
+    else showOutcome(c, t('agentNotRun', { detail: String(m.detail ?? '') }), 'warn')
+    endCard(c)
+  }
+  function onHostMessage(m) {
+    if (m === null || typeof m !== 'object' || m.v !== 1) return
+    if (m.type === 'agent.request' || m.type === 'agent.request-end') void loadAgentRequests()
+    else if (m.type === 'agent.request-outcome') agentOutcome(m)
+  }
+
+  /** What agents asked of the plugin in this project, newest first, as Astera recorded each call. */
+  async function loadActivity() {
+    let calls
+    try {
+      calls = (await bridge.agentCalls()).calls
+    } catch {
+      $('activity').hidden = true
+      return
+    }
+    const list = Array.isArray(calls) ? calls : []
+    $('activity').hidden = false
+    $('activity-empty').hidden = list.length > 0
+    $('activity-list').replaceChildren(
+      ...list.map((c) =>
+        el('li', {}, [
+          el('div', { className: 'activity-head' }, [
+            el('span', { className: 'faint', text: whenOf(c.at) }),
+            el('span', { text: c.agent === null ? t('agentOwnTerminal') : `${c.agent} · ${vendorName(c.vendor)}` }),
+            el('code', { text: c.tool }),
+            el('span', { className: `outcome ${c.outcome}`, text: t(`outcome.${c.outcome}`) })
+          ]),
+          el('div', { className: 'activity-summary', text: c.summary })
+        ])
+      )
+    )
+  }
+
+  /** The agents' parts of the panel, read again. */
+  function loadAgents() {
+    void loadAgentOrigins()
+    void loadAgentRequests()
+    void loadActivity()
+  }
+
   // ---- Snapshot
 
   async function saveSnapshot() {
@@ -907,6 +1105,7 @@
       renderEnvs()
     })
     $('snapshot').addEventListener('click', () => void saveSnapshot())
+    $('activity-refresh').addEventListener('click', () => void loadActivity())
   }
 
   function renderAll() {
@@ -937,6 +1136,7 @@
    *  changed meanwhile. Drawn again only when something did change, so the click that brought the person back still
    *  lands on the button it was meant for; an environment being edited keeps what was typed. */
   async function refresh() {
+    loadAgents()
     const before = JSON.stringify({ envs, history, collections, collection, secrets })
     await loadProject()
     if (collection !== null) {
@@ -972,6 +1172,9 @@
     await loadProject()
     await loadSecrets()
     renderAll()
+    // The plugin's Host code tells the panels when an agent's request comes, leaves or ends
+    bridge.host.onMessage(onHostMessage)
+    loadAgents()
     // A tab of this panel and its sidebar view can both be open on one project
     window.addEventListener('focus', () => void refresh())
     document.addEventListener('visibilitychange', () => {

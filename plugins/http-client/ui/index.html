@@ -29,6 +29,7 @@
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" /></symbol>
       <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z" /><path d="M12 10v5M12 18h.01" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></symbol>
     </svg>
 
     <div class="layout">
@@ -91,10 +92,25 @@
           <p id="secrets-empty" class="note small" data-text="secretsEmpty"></p>
           <ul id="secrets" class="list rows"></ul>
         </section>
+        <section id="agents" hidden>
+          <div class="sec-head"><span data-text="agentsTitle">AI agents</span></div>
+          <p class="note small" data-text="agentsNote"></p>
+          <p id="agents-empty" class="note small" data-text="agentsEmpty" hidden></p>
+          <ul id="agents-list" class="agents-list"></ul>
+        </section>
+        <section id="activity" hidden>
+          <div class="sec-head">
+            <span data-text="activityTitle">Agent activity</span>
+            <button id="activity-refresh" type="button" class="icon-btn" data-title="activityRefresh"><svg class="i"><use href="#i-refresh" /></svg></button>
+          </div>
+          <p id="activity-empty" class="note small" data-text="activityEmpty" hidden></p>
+          <ul id="activity-list" class="activity-list"></ul>
+        </section>
         <p id="no-project" class="note small" data-text="noProjectNote" hidden></p>
       </aside>
 
       <main class="main">
+        <div id="agent-requests" class="agent-requests" hidden></div>
         <div class="request-line">
           <div class="picker method-picker">
             <button id="method" type="button" class="select mono" data-label="method"><span id="method-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>

@@ -151,4 +151,22 @@ describe('HTTP Client’s page in the app’s theme', () => {
     expect([...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]).filter((c) => c !== '#fff')).toEqual([])
     expect(css).not.toMatch(/var\(--(?!astera-)/)
   })
+
+  // HTTP Client agent tools design §3, §5, §6
+  it('has an AI agents section, agent cards and agent activity, with no native select', () => {
+    const html = read('index.html')
+    for (const id of ['agents', 'agents-list', 'agents-empty', 'agent-requests', 'activity', 'activity-list', 'activity-empty']) expect(html, id).toContain(`id="${id}"`)
+    expect(html).not.toMatch(/<select\b/)
+  })
+
+  it('asks its Host code for origins and sends Send and Decline to it', () => {
+    const js = read('panel.js')
+    for (const m of ['agents.origins', 'agents.allow', 'agent.pending', 'agent.send', 'agent.decline', 'agent.request', 'agent.request-end', 'agent.request-outcome']) expect(js, m).toContain(`'${m}'`)
+    expect(js).toContain('bridge.host.send(')
+    expect(js).toContain('bridge.host.onMessage(')
+  })
+
+  it('reads agent activity through window.astera.agentCalls', () => {
+    expect(read('panel.js')).toContain('bridge.agentCalls()')
+  })
 })
