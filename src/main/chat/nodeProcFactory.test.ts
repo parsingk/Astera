@@ -51,10 +51,11 @@ const alive = (pid: number): boolean => {
   }
 }
 /** Starts a child that waits a minute and prints its pid; with `ignoreTerm`, the parent and the child both ignore SIGTERM
- *  by their own handler (a shell's `trap "" TERM` before `exec` is not kept by every sh: macOS's bash resets it). */
+ *  by their own handler, and the pid is printed only once the child said its handler is set, so the test's kill never
+ *  races the child's start (it did on CI, and a shell's `trap "" TERM` before `exec` is not kept by every sh either). */
 const parentOfSleep = (ignoreTerm: boolean): string =>
   ignoreTerm
-    ? "process.on('SIGTERM', () => {}); const c = require('child_process').spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)\"], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000)"
+    ? "process.on('SIGTERM', () => {}); const c = require('child_process').spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); process.stdout.write('ready\\\\n'); setInterval(() => {}, 1000)\"], { stdio: ['ignore', 'pipe', 'ignore'] }); c.stdout.once('data', () => console.log(c.pid)); setInterval(() => {}, 1000)"
     : "const c = require('child_process').spawn('sleep', ['60'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000)"
 
 describe('nodeProcFactory with a process group', () => {
