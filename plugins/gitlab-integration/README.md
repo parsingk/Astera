@@ -79,8 +79,23 @@ a project is linked to by hand. The token is a panel secret Astera keeps. Removi
 
 ## What was verified, and against what
 
-Unit tests with a mocked GitLab API. The real run against GitLab CE and a GitLab Runner is recorded here after it is
-done. gitlab.com was not run with a real account.
+- Unit tests with a mocked GitLab API (104).
+- A real run on 2026-12-07 against a disposable GitLab CE 19.6.2 and a GitLab Runner 19.6.2 (shell executor) on this
+  computer, through a scratch Astera Host and the panel on a hidden desktop, Umbra and Sirius, Korean and English:
+  - adding the connection: Astera's address prompt, the token prompt, version 19.6.2 and scopes `api, read_api` shown;
+  - a watch on `root/web` with the `astera` label: two proposals, the status bar at `GitLab 2`; a new labelled issue
+    proposed at the next check, a closed one dropped, and one a job was made from dropped once the job existed;
+  - Make a job: Astera's window opened on that issue, and the job made carries it as its source; a second request while
+    the window was open was turned away with a notice;
+  - the completion check against real pipelines: passed on `main`, failed with its failed job on `fail`, waiting and
+    then unknown for a commit with no pipeline, unknown for a commit not pushed, failed with an outside CI's commit
+    status;
+  - every agent tool through `astera plugins call`: refused with the switch off; issues, an issue, merge requests,
+    pipelines, a pipeline's jobs and a job log (the log arrives with terminal escapes, which are taken out);
+    `create_merge_request` opened !1 after Send and answered it when asked again; `comment_merge_request` posted after
+    Send and nothing after Decline.
+- Not run for real: gitlab.com with a real account, a GitLab served under a path, a token with `read_api` only (its scope
+  line is unit-tested), merged results pipelines.
 
 ## License
 
