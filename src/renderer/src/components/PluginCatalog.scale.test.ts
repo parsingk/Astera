@@ -1,9 +1,9 @@
-// The catalog at its largest (PE-J design §5, spec §9.1): 1,000 entries, the most an index may hold, read and verified
-// as the Host reads them, and searched as Discover searches them. Each bound is the larger of the spec's proposal and
-// ten times what this PC measured (2026-12-07), so a regression of an order of magnitude fails and runner noise does not.
+// The catalog at its largest (PE-J design §5, spec §9.1): 1,000 entries, the most an index may hold, searched as
+// Discover searches them. Its reading and verification are timed in src/host/plugins/catalogScale.test.ts (this
+// project imports core, not host). The bound is the larger of the spec's proposal and ten times what this PC measured
+// (2026-12-07), so a regression of an order of magnitude fails and runner noise does not.
 import { describe, it, expect, vi } from 'vitest'
 import { parseCatalog } from '../../../core/plugins/catalog'
-import { generateCatalogKey, signIndex, verifyIndex } from '../../../host/plugins/catalogVerify'
 
 vi.mock('../i18n/I18nProvider', () => ({ useI18n: () => ({ lang: 'en', t: (k: string) => k, tm: (m: unknown) => String(m) }) }))
 const { filterCatalog, DEFAULT_CATALOG_FILTER } = await import('./PluginCatalog')
@@ -46,22 +46,6 @@ const timed = (f: () => unknown): number => {
 
 describe('the catalog at 1,000 entries (PE-J design §5)', () => {
   const text = bigIndex(1000)
-  const key = generateCatalogKey()
-  const sig = signIndex(Buffer.from(text), 'main', key.privateKeyPem)
-
-  it('reads and verifies the index within its bound', () => {
-    let read: ReturnType<typeof parseCatalog> | null = null
-    const times = Array.from({ length: 10 }, () =>
-      timed(() => {
-        expect(verifyIndex(Buffer.from(text), sig, [{ id: 'main', publicKey: key.publicKey }]).ok).toBe(true)
-        read = parseCatalog(text)
-      })
-    )
-    expect(read && (read as { ok: boolean }).ok).toBe(true)
-    console.log(`parse + verify, 1,000 entries: p95 ${p95(times).toFixed(1)} ms (${text.length} bytes)`)
-    expect(p95(times)).toBeLessThan(PARSE_BOUND_MS)
-  })
-
   it('searches the rows Discover shows within the spec’s proposal', () => {
     const r = parseCatalog(text)
     if (!r.ok) throw new Error(r.problems.join('; '))
@@ -81,7 +65,5 @@ describe('the catalog at 1,000 entries (PE-J design §5)', () => {
   })
 })
 
-/** Measured on this PC (2026-12-07, five runs): parse and verify p95 20 to 24 ms for a 1,075 KB index, search p95 0.3 to
- *  0.5 ms. Parse has no proposal in the spec, so ten times the measure; search keeps the spec's 100 ms, above ten times. */
-const PARSE_BOUND_MS = 250
+/** Measured on this PC (2026-12-07, five runs): search p95 0.3 to 0.5 ms; the spec's 100 ms is above ten times that. */
 const SEARCH_BOUND_MS = 100
