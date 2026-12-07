@@ -14,6 +14,8 @@ const NEW_SESSION_TIMEOUT_MS = 60_000
 export const SET_MODE_TIMEOUT_MS = 30_000
 /** One turn's collected message is kept to this many characters, its tail: the verdict is at the end (final fix wave D2). */
 export const TURN_TEXT_MAX = 2_000_000
+/** How long a `session/cancel` waits for the turn to end before the caller kills the agent (batch C 9). */
+export const CANCEL_WAIT_MS = 5_000
 const SIGN_IN_CODE = -32000
 const METHOD_NOT_FOUND = -32601
 
@@ -46,6 +48,10 @@ export interface AcpSession {
   /** What the agent said it can do in `initialize` (Phase 5 A1): `loadSession` is resuming a session. */
   capabilities: { loadSession: boolean }
   prompt(text: string): Promise<AcpTurn>
+  /** Asks the agent to end the turn in flight (`session/cancel`, a notification) and resolves when that turn ends or after
+   *  CANCEL_WAIT_MS, whichever is first. Resolves at once with no turn in flight or once the session is over. Never
+   *  rejects, and kills nothing: the caller closes after it. */
+  cancel(): Promise<void>
   /** Marks the end intentional, then kills the process tree. Idempotent. After it, nothing rejects with 'exited'. */
   close(): void
 }
@@ -80,7 +86,7 @@ export async function openAcpSession(a: {
   clientVersion: string
   /** The transcript sink: one line per call, no payloads of unknown notifications. */
   log(line: string): void
-  timeouts?: { initializeMs?: number; newSessionMs?: number; setModeMs?: number }
+  timeouts?: { initializeMs?: number; newSessionMs?: number; setModeMs?: number; cancelMs?: number }
   /** A worker (Phase 5 A1): the caller answers each permission request with the option id it picks (null cancels), and a
    *  write is the agent doing its work, not a violation. Absent: the reviewer's policy (reads only, a write ends it). */
   worker?: { decide(req: AcpPermissionRequest): Promise<string | null> }
@@ -94,6 +100,8 @@ export async function openAcpSession(a: {
   let sessionId = ''
   /** The message being collected, or null while no prompt is in flight; `size` is the characters held in `parts`. */
   let turnText: { parts: string[]; size: number; last: string[]; lastSize: number } | null = null
+  /** Settles when the prompt in flight ends, however it ends; null while none is. */
+  let turnEnd: Promise<void> | null = null
   /** Adds a chunk; past twice the cap the parts are joined and cut to the cap's tail, so an agent that never stops talking
    *  costs at most that much (final fix wave D2). */
   const collect = (t: { parts: string[]; size: number; last: string[]; lastSize: number }, chunk: string): void => {
@@ -240,6 +248,8 @@ export async function openAcpSession(a: {
       async prompt(text) {
         const collected = { parts: [] as string[], size: 0, last: [] as string[], lastSize: 0 }
         turnText = collected
+        let settle: () => void = () => {}
+        turnEnd = new Promise<void>((r) => (settle = r))
         try {
           const r = obj(await call('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }))
           return {
@@ -252,7 +262,18 @@ export async function openAcpSession(a: {
           throw new AcpFailure('protocol', e instanceof Error ? e.message : String(e))
         } finally {
           turnText = null
+          turnEnd = null
+          settle()
         }
+      },
+      async cancel() {
+        const inFlight = turnEnd
+        if (ended || inFlight === null) return
+        log('session/cancel')
+        peer.notify('session/cancel', { sessionId })
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([inFlight, new Promise<void>((r) => (timer = setTimeout(r, a.timeouts?.cancelMs ?? CANCEL_WAIT_MS)))])
+        clearTimeout(timer)
       },
       close: () => end(null, true)
     }

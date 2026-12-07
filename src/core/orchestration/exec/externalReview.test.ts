@@ -151,7 +151,7 @@ function rig(o: RigOpts = {}) {
   const kills: number[] = []
   const repairs: string[] = []
   const handled: { cmd: string; args: Record<string, unknown> }[] = []
-  const spawned: { file: string; args: string[]; env: Record<string, string | undefined> }[] = []
+  const spawned: { file: string; args: string[]; env: Record<string, string | undefined>; group?: boolean }[] = []
   const startWorker = vi.fn(async (a: Parameters<ReviewContext['startWorker']>[0]) => ({ sessionId: 's-review', cwd: a.runCwd, specPath: path.join(specsDir, 'x.md') }))
 
   const deps = {
@@ -189,7 +189,7 @@ function rig(o: RigOpts = {}) {
     },
     spawn: (file, args, opts) => {
       const proc: ProcLike = nodeProcFactory(file, args, opts)
-      spawned.push({ file, args, env: opts.env })
+      spawned.push({ file, args, env: opts.env, group: opts.group })
       // A process that never started has pid 0, and signalling 0 would signal this test's whole process group
       if (proc.pid > 0) pids.add(proc.pid)
       // Every kill is counted: each one of a process tree starts a taskkill (final fix wave D2)
@@ -303,6 +303,8 @@ describe('createReviewStarter with an external reviewer', () => {
     // the agent's environment is the driver's without what Astera plants, plus NO_BROWSER
     expect(h.spawned[0].env).toMatchObject({ KEEP_ME: '1', NO_BROWSER: 'true' })
     expect(h.spawned[0].env).not.toHaveProperty('ASTERA_HOST_PIPE')
+    // Its own process group, ended whole on macOS and Linux (batch C 9)
+    expect(h.spawned[0].group).toBe(true)
     // the transcript is kept in the review-logs folder beside the specs folder (final fix wave C1), each line with a time,
     // and the prompt is not in it wholesale
     expect(h.acpLines.length).toBeGreaterThan(0)

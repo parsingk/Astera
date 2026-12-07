@@ -7,8 +7,24 @@ import { treeKillCommand } from '../run/kill'
 import type { ProcFactory, ProcLike } from './proc'
 import { createStderrTail } from './stderrTail'
 
+/** How long a process group has after SIGTERM before SIGKILL (batch C 9). */
+export const GROUP_KILL_GRACE_MS = 3_000
+
+/** Signals the process group `pid` leads; false when no process of it is left. */
+const signalGroup = (pid: number, signal: NodeJS.Signals | 0): boolean => {
+  try {
+    process.kill(-pid, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
-  const child = spawn(file, args, { cwd: opts.cwd, env: opts.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  // Its own group on macOS and Linux (detached makes it the leader of a new one), so the whole group can be ended
+  const group = opts.group === true && process.platform !== 'win32'
+  const child = spawn(file, args, { cwd: opts.cwd, env: opts.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: group })
+  let groupKilled = false
   let onLine: (line: string) => void = () => {}
   let onExit: (e: { exitCode: number; stderrTail?: string }) => void = () => {}
   let ended = false
@@ -64,6 +80,18 @@ export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
       if (!ended) child.stdin?.write(`${line}\n`)
     },
     kill: () => {
+      if (group) {
+        // Even after the leader ended: what it started may still be in the group. SIGTERM, then SIGKILL to whatever of
+        // the group is left after the grace
+        const pid = child.pid
+        if (!pid || groupKilled) return
+        groupKilled = true
+        signalGroup(pid, 'SIGTERM')
+        setTimeout(() => {
+          if (signalGroup(pid, 0)) signalGroup(pid, 'SIGKILL')
+        }, GROUP_KILL_GRACE_MS).unref()
+        return
+      }
       if (ended || !child.pid) return
       // treeKillCommand(platform, pid) — pid then platform, as the brief first had it, is not this
       // function's real parameter order (src/core/run/kill.ts). It does still return null on posix,

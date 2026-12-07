@@ -284,7 +284,7 @@ export function createExternalReviews(c: {
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls
       try {
         // Killed once, however many ends call `stop` and whatever the session's close did before (final fix wave D2)
-        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform) }))
+        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
       } catch (e) {
         return await fail(`the external reviewer ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }

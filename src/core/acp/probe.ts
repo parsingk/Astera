@@ -34,7 +34,7 @@ export async function probeReviewer(a: {
     if (gate?.refusal && gate.version !== null && gate.min !== null)
       return { ok: false, kind: 'too-old', message: gate.refusal, version: gate.version, min: gate.min }
     // Killed once, though a failing session and the cleanup below both kill it (follow-up R4)
-    proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: agentChildEnv(a.baseEnv, a.platform) }))
+    proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: agentChildEnv(a.baseEnv, a.platform), group: true }))
     const session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts })
     return { ok: true, agent: session.agent, ...(gate?.version ? { cliVersion: gate.version } : {}) }
   } catch (e) {

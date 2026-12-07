@@ -39,6 +39,8 @@ export interface ExternalWorkDeps extends ExternalReviewDeps {
   permissionMode(): Promise<AgentPermissionMode>
   /** Tests shorten one `ask`'s wait. */
   askMs?: number
+  /** Tests shorten how long a cancelled turn is waited for (CANCEL_WAIT_MS). */
+  cancelMs?: number
 }
 
 export interface ExternalWorks {
@@ -54,6 +56,8 @@ interface Running {
   release(): void
   silent: boolean
   stop(): void
+  /** Asks the agent to cancel its turn, then stops (a Dispatch closed under the work). */
+  cancel(): void
   done: Promise<void>
 }
 
@@ -140,11 +144,13 @@ export function createExternalWorks(c: {
     if (running.get(id) === self) running.delete(id)
     self.release()
   }
-  const abort = (dispatchId: string): void => {
+  /** Ends a run silently: killed at once, or (`cancel`, a Dispatch closed under it) asked to cancel its turn first. */
+  const abort = (dispatchId: string, cancel = false): void => {
     const r = running.get(dispatchId)
     if (!r) return
     r.silent = true
-    r.stop()
+    if (cancel) r.cancel()
+    else r.stop()
   }
 
   async function run(d: Dispatch, self: Running): Promise<void> {
@@ -180,6 +186,18 @@ export function createExternalWorks(c: {
       proc?.kill()
     }
     self.stop = stop
+    let cancelling = false
+    /** A Dispatch closed under the work: `session/cancel` lets the agent end its turn, which is waited for up to
+     *  CANCEL_WAIT_MS, then the tree is killed as before. */
+    const cancelThenStop = async (): Promise<void> => {
+      if (stopped || cancelling) return
+      cancelling = true
+      if (poll !== undefined) clearInterval(poll)
+      poll = undefined
+      await session?.cancel()
+      stop()
+    }
+    self.cancel = () => void cancelThenStop()
     /** The budget runs only while the agent works: `pauseClock` keeps what is left while a person is asked. */
     const startClock = (): void => {
       if (stopped || timer !== undefined) return
@@ -348,17 +366,24 @@ export function createExternalWorks(c: {
       const baseEnv = await ext.env(d.cwd)
       if (dropped()) return
       try {
-        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform) }))
+        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
       } catch (e) {
         return await fail(`the external agent ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }
       startClock()
       // A Run stopped, a worker-stop or a reset closes the Dispatch: the work ends without a record
       poll = setInterval(() => {
-        if (!isOpenIn(c.getState(), d.id)) abort(d.id)
+        if (!isOpenIn(c.getState(), d.id)) abort(d.id, true)
       }, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
 
-      session = await openAcpSession({ proc, cwd: d.cwd, clientVersion: ext.clientVersion, log, worker: { decide } })
+      session = await openAcpSession({
+        proc,
+        cwd: d.cwd,
+        clientVersion: ext.clientVersion,
+        log,
+        worker: { decide },
+        ...(ext.cancelMs !== undefined ? { timeouts: { cancelMs: ext.cancelMs } } : {})
+      })
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 
@@ -408,7 +433,7 @@ export function createExternalWorks(c: {
       if (running.has(dispatchId)) return
       // Registered before anything awaits: the orphan close counts it from the start
       let release: () => void = () => {}
-      const self: Running = { silent: false, stop: () => {}, release: () => release(), done: new Promise<void>((r) => (release = r)) }
+      const self: Running = { silent: false, stop: () => {}, cancel: () => {}, release: () => release(), done: new Promise<void>((r) => (release = r)) }
       running.set(dispatchId, self)
       c.log(`external work started task=${d.taskId} agent=${d.externalAgent.id} dispatch=${dispatchId}`)
       void run(d, self)

@@ -81,6 +81,12 @@ describe('probeReviewer', () => {
     expect(r).toEqual({ ok: true, agent: { name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' }, cliVersion: '2.0.0' })
   }, 20_000)
 
+  it('starts the agent as the leader of its own process group', async () => {
+    const groups: (boolean | undefined)[] = []
+    await probeReviewer({ ...base, spawn: (f, a, o) => (groups.push(o.group), nodeProcFactory(f, a, o)), reviewer: fake('approve') })
+    expect(groups).toEqual([true])
+  }, 20_000)
+
   it('passes the preset to the version check', async () => {
     const seen: unknown[] = []
     await probeReviewer({ ...base, reviewer: { ...fake('approve'), preset: 'opencode' }, version: async (agent) => (seen.push(agent), null) })
