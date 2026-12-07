@@ -22,6 +22,8 @@ export const CATALOG_TAGS_MAX = 8
 export const CATALOG_SCREENSHOTS_MAX = 6
 export const CATALOG_SCREENSHOT_MAX_BYTES = 1024 * 1024
 export const CATALOG_SCREENSHOT_ALT_MAX = 200
+/** The longest reason a deprecation gives (PE-J), as long as a screenshot's alt text. */
+export const CATALOG_DEPRECATED_REASON_MAX = 200
 /** The official catalog's index may not be good for longer than this after it was generated (PE-C). */
 export const CATALOG_EXPIRES_CEILING_DAYS = 180
 /** How far in the future an index's generatedAt may be, for clocks that disagree (PE-C). */
@@ -71,6 +73,13 @@ export interface CatalogScreenshot {
   alt: string
 }
 
+/** That an entry is no longer maintained (PE-J design §2): why, and the id of another entry of the same index that
+ *  replaces it. Set by a maintainer; nothing is turned off by it. */
+export interface CatalogDeprecation {
+  reason: string
+  replacement?: string
+}
+
 /** Where Astera runs, as a version's `platforms` names it (PE-E). */
 export interface CatalogPlatform {
   os: string
@@ -91,6 +100,8 @@ export interface CatalogEntry {
   docsUrl?: string
   /** Shown on astera.run only (PE-E). */
   screenshots?: CatalogScreenshot[]
+  /** No longer maintained (PE-J): shown beside the entry, which stays installable. */
+  deprecated?: CatalogDeprecation
   /** Honoured only from the built-in official catalog (the Host drops it for any other, PE-C). */
   official?: boolean
   tags?: string[]
@@ -253,6 +264,7 @@ function entryOf(p: unknown, problems: string[]): EntryRead | null {
   // entry, as tags are, never refusing the index and its revocations (registry-validate is the strict check)
   const docsUrl = isHttps(p.docsUrl) ? p.docsUrl : undefined
   const screenshots = screenshotsOf(p.screenshots)
+  const deprecated = deprecatedOf(p.deprecated)
   const description = p.description === undefined ? undefined : text(p.description, DESCRIPTION_MAX)
   if (description === null) problems.push(`plugins: ${id}: description must be text of at most ${DESCRIPTION_MAX} characters`)
   const license = p.license === undefined ? undefined : text(p.license, TEXT_MAX)
@@ -292,6 +304,7 @@ function entryOf(p: unknown, problems: string[]): EntryRead | null {
       ...(p.issuesUrl !== undefined ? { issuesUrl: p.issuesUrl as string } : {}),
       ...(docsUrl !== undefined ? { docsUrl } : {}),
       ...(screenshots !== undefined ? { screenshots } : {}),
+      ...(deprecated !== undefined ? { deprecated } : {}),
       ...(typeof p.official === 'boolean' ? { official: p.official } : {}),
       ...(tags !== undefined ? { tags: [...tags] } : {}),
       versions
@@ -326,6 +339,16 @@ function publishersOf(v: unknown, problems: string[]): CatalogPublisher[] | unde
 }
 
 /** The index `source` holds, or every problem with it. */
+/** An entry's deprecation as this Astera reads it (PE-J), or undefined for one it cannot read: a reason of 1 to
+ *  CATALOG_DEPRECATED_REASON_MAX characters and an optional replacement that is a package name. Whether the replacement
+ *  is an entry of the index is settled once every entry is read. */
+function deprecatedOf(v: unknown): CatalogDeprecation | undefined {
+  if (!isObject(v)) return undefined
+  const reason = text(v.reason, CATALOG_DEPRECATED_REASON_MAX)
+  if (reason === null) return undefined
+  return { reason, ...(typeof v.replacement === 'string' && npmNameProblem(v.replacement) === null ? { replacement: v.replacement } : {}) }
+}
+
 export function parseCatalog(source: string): { ok: true; catalog: Catalog } | { ok: false; problems: string[] } {
   const read = parseStrictJson(source)
   if (!read.ok) return { ok: false, problems: [read.problem === 'not JSON' ? 'the index is not JSON' : `the index is not read one way only: ${read.problem}`] }
@@ -380,6 +403,10 @@ export function parseCatalog(source: string): { ok: true; catalog: Catalog } | {
       revoked.push({ id: r.id, version: r.version as string, reason })
     }
   if (problems.length > 0) return { ok: false, problems }
+  // A replacement is another entry this Astera read from the same index; anything else is dropped, the reason kept
+  for (const e of plugins)
+    if (e.deprecated?.replacement !== undefined && (e.deprecated.replacement === e.id || !plugins.some((x) => x.id === e.deprecated?.replacement)))
+      e.deprecated = { reason: e.deprecated.reason }
   return {
     ok: true,
     catalog: {

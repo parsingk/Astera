@@ -144,6 +144,33 @@ describe('platforms, docs and screenshots', () => {
   })
 })
 
+// PE-J (design §2): an entry may say it is no longer maintained, with why and what replaces it; read like docsUrl, so a
+// value this Astera cannot read is dropped for the entry and never refuses the index
+describe('deprecated entries (PE-J)', () => {
+  const two = (a: Record<string, unknown>): string => index({ plugins: [plugin({ id: 'a', ...a }), plugin({ id: 'b' })] })
+
+  it('reads a deprecated entry with its reason and a replacement in the same index', () => {
+    expect(ok(two({ deprecated: { reason: 'Use b', replacement: 'b' } })).plugins[0].deprecated).toEqual({ reason: 'Use b', replacement: 'b' })
+  })
+
+  it('drops a replacement the index does not list, or the entry itself, and keeps the reason', () => {
+    expect(ok(two({ deprecated: { reason: 'Use b', replacement: 'zzz' } })).plugins[0].deprecated).toEqual({ reason: 'Use b' })
+    expect(ok(two({ deprecated: { reason: 'Use b', replacement: 'a' } })).plugins[0].deprecated).toEqual({ reason: 'Use b' })
+  })
+
+  // Review Focus 1: an index from a later Astera with a shape this one cannot read
+  it('drops a deprecated value it cannot read and keeps the entry installable', () => {
+    for (const deprecated of [{ reason: { text: 'x' } }, ['x'], { reason: '' }, { reason: 'x'.repeat(201) }, { reason: `bad${String.fromCharCode(7)}` }, 'x']) {
+      const r = parseCatalog(index({ plugins: [plugin({ id: 'a', deprecated }), plugin({ id: 'b' })], revoked: [{ id: 'b', version: '0.1.0', reason: 'broken' }] }))
+      expect(r.ok, JSON.stringify(deprecated)).toBe(true)
+      if (!r.ok) continue
+      expect(r.catalog.plugins.map((p) => p.id)).toEqual(['a', 'b'])
+      expect(r.catalog.plugins[0].deprecated).toBeUndefined()
+      expect(r.catalog.revoked).toEqual([{ id: 'b', version: '0.1.0', reason: 'broken' }])
+    }
+  })
+})
+
 describe('isExpired', () => {
   it('says an index past its expiry is expired', () => {
     const c = ok(index())
