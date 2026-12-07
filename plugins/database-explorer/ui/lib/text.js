@@ -404,7 +404,7 @@
       nextPage: '다음',
       cellTitle: '전체 값',
       closeCell: '닫기',
-      noProfilePicked: '고른 연결이 없습니다',
+      noProfilePicked: '연결 선택',
       historyEmpty: '실행한 문장이 여기에 나옵니다.',
       resultTitle: '결과',
       pickAll: '이 페이지의 행 모두 선택',
