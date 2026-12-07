@@ -58,6 +58,7 @@ interface RigOpts {
   agents?: ExternalReviewer[]
   timeoutMs?: number
   agentArgs?: string[]
+  versionCheck?: ExternalWorkDeps['versionCheck']
 }
 
 function rig(o: RigOpts = {}) {
@@ -110,7 +111,8 @@ function rig(o: RigOpts = {}) {
     pollMs: 50,
     askMs: 150,
     permissionMode: async () => o.permission ?? 'yolo',
-    resolve: async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, o.mode ?? 'works', ...(o.agentArgs ?? [])] })
+    resolve: async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, o.mode ?? 'works', ...(o.agentArgs ?? [])] }),
+    ...(o.versionCheck ? { versionCheck: o.versionCheck } : {})
   }
   works = createExternalWorks({ getState: () => state, setState: async (n) => void (state = n), now: () => NOW, log: (m) => logs.push(m), specsDir, external })
   drivers.push(works)
@@ -233,6 +235,19 @@ describe('external agent work', () => {
     // Nothing changes an existing Task's accounts, so the Gate does not ask for that (final review M8)
     expect(r.state().gates[0].question).toContain('mark this Task failed and make a new one')
     expect(r.state().gates[0].question).not.toContain('give the Task an account')
+  })
+
+  it('an agent older than its preset’s minimum is a Gate naming both versions, and nothing is spawned', async () => {
+    const asked: unknown[] = []
+    const r = rig({
+      agents: [{ ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }],
+      versionCheck: async (agent) => (asked.push(agent), { version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0, the oldest version Astera works with.' })
+    })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.spawned).toHaveLength(0)
+    expect(asked).toEqual([{ ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }])
+    expect(r.state().gates[0].question).toContain('OpenCode 0.0.1 is older than 1.0.0')
   })
 
   it('a turn that ends with anything but end_turn is a Gate', async () => {

@@ -1421,6 +1421,7 @@ export const es: Catalog = {
   'settings.reviewer.test.sign-in': 'El agente necesita iniciar sesión: {message}',
   'settings.reviewer.test.timeout': 'El agente no respondió a tiempo.',
   'settings.reviewer.test.unsupported-version': 'El agente usa una versión de ACP que Astera no admite.',
+  'settings.reviewer.test.too-old': 'Este agente tiene la versión {version}. Astera necesita la {min} o posterior: actualízalo y vuelve a probar.',
   'settings.reviewer.test.failed': 'La prueba falló: {message}',
   'settings.reviewer.remove': 'Quitar',
   'settings.reviewer.edit': 'Editar',

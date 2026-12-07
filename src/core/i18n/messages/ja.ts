@@ -1409,6 +1409,7 @@ export const ja: Catalog = {
   'settings.reviewer.test.sign-in': 'エージェントにサインインが必要です: {message}',
   'settings.reviewer.test.timeout': 'エージェントが時間内に応答しませんでした。',
   'settings.reviewer.test.unsupported-version': 'エージェントの ACP のバージョンは Astera が対応していません。',
+  'settings.reviewer.test.too-old': 'このエージェントはバージョン {version} です。Astera には {min} 以降が必要です。更新してからもう一度テストしてください。',
   'settings.reviewer.test.failed': 'テストに失敗しました: {message}',
   'settings.reviewer.remove': '削除',
   'settings.reviewer.edit': '編集',

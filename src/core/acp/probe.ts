@@ -4,20 +4,25 @@ import type { ProcFactory, ProcLike } from '../sessions/proc'
 import { killOnce, openAcpSession, type AcpFailureKind } from './client'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 import type { ReviewerProbe } from './probeTypes'
+import { checkAgentVersion } from './version'
+import type { PresetKey } from '../settings/externalReviewers'
 
 export type { ReviewerProbe } from './probeTypes'
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-/** initialize + session/new in `cwd` (a temporary folder the caller made), then close. Never throws. */
+/** The version gate first (an agent older than its preset's minimum is refused and not started), then initialize +
+ *  session/new in `cwd` (a temporary folder the caller made), then close. Never throws. */
 export async function probeReviewer(a: {
-  reviewer: { command: string; args: string[] }
+  reviewer: { command: string; args: string[]; preset?: PresetKey }
   cwd: string
   spawn: ProcFactory
   baseEnv: NodeJS.ProcessEnv
   platform: NodeJS.Platform
   clientVersion: string
   resolve?: typeof resolveAgentCommand
+  /** Tests replace the version gate. */
+  version?: typeof checkAgentVersion
   /** Tests shorten these. */
   timeouts?: { initializeMs?: number; newSessionMs?: number }
 }): Promise<ReviewerProbe> {
@@ -25,10 +30,13 @@ export async function probeReviewer(a: {
   try {
     const resolved = await (a.resolve ?? resolveAgentCommand)(a.reviewer, a.platform)
     if (!resolved.ok) return { ok: false, kind: 'protocol', message: resolved.error }
+    const gate = await (a.version ?? checkAgentVersion)(a.reviewer, { platform: a.platform })
+    if (gate?.refusal && gate.version !== null && gate.min !== null)
+      return { ok: false, kind: 'too-old', message: gate.refusal, version: gate.version, min: gate.min }
     // Killed once, though a failing session and the cleanup below both kill it (follow-up R4)
     proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: agentChildEnv(a.baseEnv, a.platform) }))
     const session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts })
-    return { ok: true, agent: session.agent }
+    return { ok: true, agent: session.agent, ...(gate?.version ? { cliVersion: gate.version } : {}) }
   } catch (e) {
     const kind = (e as { kind?: AcpFailureKind } | null)?.kind
     // A process that never had a pid was not started at all (the runner infers it the same way)

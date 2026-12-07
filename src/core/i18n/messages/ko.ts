@@ -1539,6 +1539,7 @@ export const ko = {
   'settings.reviewer.test.sign-in': '에이전트에 로그인이 필요합니다: {message}',
   'settings.reviewer.test.timeout': '에이전트가 제때 응답하지 않았습니다.',
   'settings.reviewer.test.unsupported-version': '에이전트의 ACP 버전을 Astera 가 지원하지 않습니다.',
+  'settings.reviewer.test.too-old': '이 에이전트는 {version} 버전입니다. Astera 는 {min} 이상이 필요합니다. 업데이트한 뒤 다시 테스트해 주세요.',
   'settings.reviewer.test.failed': '테스트에 실패했습니다: {message}',
   'settings.reviewer.remove': '삭제',
   'settings.reviewer.edit': '편집',

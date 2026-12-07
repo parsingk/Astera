@@ -106,6 +106,7 @@ interface RigOpts {
   treeState?: ExternalReviewDeps['treeState']
   /** The drivers' own file writes (externalReviewIo) instead of the rig's capture */
   realIo?: boolean
+  versionCheck?: ExternalReviewDeps['versionCheck']
 }
 
 function rig(o: RigOpts = {}) {
@@ -209,6 +210,7 @@ function rig(o: RigOpts = {}) {
     treeState: o.treeState ?? (async () => trees[Math.min(treeCalls++, trees.length - 1)]),
     timeoutMs: o.timeoutMs ?? 20_000,
     pollMs: o.pollMs ?? 50,
+    ...(o.versionCheck ? { versionCheck: o.versionCheck } : {}),
     resolve: async (r, platform) => {
       if (r.command !== REVIEWER.command) return resolveAgentCommand(r, platform, { ensure: async () => {} })
       return {
@@ -602,6 +604,14 @@ describe('createReviewStarter with an external reviewer', () => {
     const h = rig({ trees: [null] })
     await h.run()
     expect(h.task().status).toBe('completed')
+  })
+
+  it('a reviewer older than its preset’s minimum makes a Gate naming both versions, before anything is spawned', async () => {
+    const h = rig({ versionCheck: async () => ({ version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0, the oldest version Astera works with.' }) })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.gateText()).toContain('the external reviewer Fake Agent could not be started: OpenCode 0.0.1 is older than 1.0.0')
+    expect(h.spawned).toEqual([])
   })
 
   it('work that ran in a sandbox makes a Gate before anything is spawned', async () => {

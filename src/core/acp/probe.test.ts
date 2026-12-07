@@ -63,4 +63,27 @@ describe('probeReviewer', () => {
     await probeReviewer({ ...base, spawn: spy, reviewer: fake('approve') })
     expect(kills.length).toBe(1)
   }, 20_000)
+
+  it('refuses an agent older than its preset’s minimum with both versions, and starts nothing', async () => {
+    const spawned: string[] = []
+    const r = await probeReviewer({
+      ...base,
+      spawn: (f, a, o) => (spawned.push(f), nodeProcFactory(f, a, o)),
+      reviewer: { ...fake('approve'), preset: 'opencode' },
+      version: async () => ({ version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0' })
+    })
+    expect(r).toEqual({ ok: false, kind: 'too-old', message: 'OpenCode 0.0.1 is older than 1.0.0', version: '0.0.1', min: '1.0.0' })
+    expect(spawned).toEqual([])
+  })
+
+  it('answers the version it found beside the agent info', async () => {
+    const r = await probeReviewer({ ...base, reviewer: fake('approve'), version: async () => ({ version: '2.0.0', min: '1.0.0', refusal: null }) })
+    expect(r).toEqual({ ok: true, agent: { name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' }, cliVersion: '2.0.0' })
+  }, 20_000)
+
+  it('passes the preset to the version check', async () => {
+    const seen: unknown[] = []
+    await probeReviewer({ ...base, reviewer: { ...fake('approve'), preset: 'opencode' }, version: async (agent) => (seen.push(agent), null) })
+    expect(seen).toEqual([{ ...fake('approve'), preset: 'opencode' }])
+  }, 20_000)
 })

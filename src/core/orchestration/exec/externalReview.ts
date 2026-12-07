@@ -15,6 +15,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { AcpFailure, killOnce, openAcpSession, type AcpSession } from '../../acp/client'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
+import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
@@ -272,6 +273,11 @@ export function createExternalReviews(c: {
       const resolved = await (ext.resolve ?? resolveAgentCommand)(reviewer, ext.platform)
       if (dropped()) return
       if (!resolved.ok) return await fail(`the external reviewer ${name} could not be started: ${resolved.error}`)
+      // Every start, so a reviewer downgraded since its Test is caught before it runs
+      const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform })
+      if (dropped()) return
+      if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}`)
+      if (gate?.version) log(`version: ${gate.version}`)
       const baseEnv = await ext.env(cwd)
       if (dropped()) return
 

@@ -64,7 +64,7 @@ import { createHostDriverView, type HostDriverView } from './host/hostDriver'
 import { createHostWorkspaceView, type HostWorkspaceView } from './host/hostWorkspace'
 import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
-import type { ReviewerSettings } from '../core/settings/externalReviewers'
+import { REVIEWER_PRESETS, type ReviewerSettings } from '../core/settings/externalReviewers'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
 import { readAgentProfiles } from '../core/agentProfiles/store'
@@ -6821,10 +6821,12 @@ export function registerIpc(
       r.args.length <= 20 &&
       r.args.every((x) => typeof x === 'string')
     if (!valid) return { ok: false, kind: 'protocol', message: 'invalid reviewer' }
+    // The preset it was added from, when it names one: its version gate applies (acp/version.ts)
+    const preset = REVIEWER_PRESETS.find((p) => p.key === (r as { preset?: unknown }).preset)?.key
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-reviewer-test-'))
     try {
       return await probeReviewer({
-        reviewer: { command: r.command as string, args: r.args as string[] },
+        reviewer: { command: r.command as string, args: r.args as string[], ...(preset ? { preset } : {}) },
         cwd,
         spawn: nodeProcFactory,
         baseEnv: process.env,

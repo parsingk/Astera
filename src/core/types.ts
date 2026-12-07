@@ -17,7 +17,7 @@ import type {
 } from './kube/types'
 import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
-import type { ReviewerSettings } from './settings/externalReviewers'
+import type { PresetKey, ReviewerSettings } from './settings/externalReviewers'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
@@ -1697,8 +1697,9 @@ export interface CoreApi {
     // External reviewers registered and the one chosen (spec 3.1). The set returns the narrowed value it stored.
     getReviewerSettings(): Promise<ReviewerSettings>
     setReviewerSettings(next: ReviewerSettings): Promise<ReviewerSettings>
-    // Initialize and session/new against a registered reviewer's command, in a temporary folder (spec section 4, Test).
-    testExternalReviewer(reviewer: { command: string; args: string[] }): Promise<ReviewerProbe>
+    // Initialize and session/new against a registered reviewer's command, in a temporary folder (spec section 4, Test);
+    // first the version gate of the preset it was added from.
+    testExternalReviewer(reviewer: { command: string; args: string[]; preset?: PresetKey }): Promise<ReviewerProbe>
     // What an MCP client may do through `astera mcp serve`. See McpAccess.
     getMcpAccess(): Promise<McpAccess>
     setMcpAccess(v: McpAccess): Promise<void>

@@ -1482,6 +1482,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.reviewer.test.sign-in': 'The agent needs a sign-in: {message}',
   'settings.reviewer.test.timeout': 'The agent did not answer in time.',
   'settings.reviewer.test.unsupported-version': 'The agent speaks a version of ACP that Astera does not support.',
+  'settings.reviewer.test.too-old': 'This agent is version {version}. Astera needs {min} or later: update it, then test again.',
   'settings.reviewer.test.failed': 'The test failed: {message}',
   'settings.reviewer.remove': 'Remove',
   'settings.reviewer.edit': 'Edit',
