@@ -383,7 +383,8 @@ export default defineJobSourceProvider({
 plugin's context last, as `onEvent` is, for its settings (an API key, say):
 
 - **`listItems({ query, cursor })`** answers a page, `{ items, nextCursor }`. An item is
-  `{ id, title, status?, url?, summary? }`, its `id` your own, opaque id (`ENG-123`). `query` is what the person
+  `{ id, key?, title, status?, url?, summary? }`, its `id` your own, opaque id, and `key` the name a person knows it by
+  (`ENG-123`), which Astera's window lists it by when you give one. `query` is what the person
   searched for, and `cursor` the `nextCursor` of the page before; a page with no `nextCursor` is the last.
 - **`getItem(id)`** answers one item read whole: the item's fields with a `body`, and `fields`, short name and value
   pairs shown beside it. Throw for an id you do not know.
@@ -1024,8 +1025,8 @@ nothing after the app quits:
   theme, then sends `window` an `astera:themechange` event for a page that draws with script. The theme's own faces
   (Geist, IBM Plex and the rest) load in the page as in the app. Draw only from the variables, each with a fallback
   (`var(--astera-bg, #0a0a0a)`), and the page looks like the app in every theme, plugin themes too. Every Astera theme
-  is dark: declare `color-scheme: dark`, as the sample does, so scrollbars and controls the page leaves to the browser
-  stay dark. Astera keeps two names in every panel page: the path `/__astera__/` on the page's own address, where it
+  is dark: declare `color-scheme: dark`, as the sample does, so controls the page leaves to the browser stay dark; the
+  page's scrollbars are the app's own, drawn from the variables, unless the page styles them itself. Astera keeps two names in every panel page: the path `/__astera__/` on the page's own address, where it
   serves its faces (a file the plugin ships under that folder is never served), and the
   `<style id="astera-theme">` that holds the variables.
 
