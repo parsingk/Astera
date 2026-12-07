@@ -1425,6 +1425,14 @@ describe('humanFor and the catalog', () => {
       'snapshot of index 2 (3 plugins, 4 screenshots) written to /w/content/plugins/snapshot.json; good until 2027-03-01T00:00:00.000Z'
     )
   })
+
+  // PE-J design §6: the light metrics a maintainer reads without any server
+  it('prints the snapshot’s counts', () => {
+    const counts = { packages: 3, versions: 5, official: 2, community: 1, deprecated: 1, revoked: 2 }
+    expect(humanFor('plugins-registry-snapshot', { out: '/w/s.json', official: true, sequence: 2, plugins: 3, screenshots: 0, expires: 'E', counts })).toBe(
+      'snapshot of index 2 (3 plugins, 0 screenshots) written to /w/s.json; good until E\n3 packages, 5 versions; 2 official, 1 community; 1 deprecated; 2 versions revoked'
+    )
+  })
 })
 
 // Phase 4 screen check: the catalog's changes as a person reads them, not as JSON

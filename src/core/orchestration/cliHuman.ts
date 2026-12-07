@@ -1231,8 +1231,13 @@ export function humanFor(
     case 'plugins-registry-stamp':
       return `index ${str(data.sequence)}, generated ${str(data.generatedAt)}, good until ${str(data.expires)}`
     // PE-E part 2: the verified snapshot astera.run is built from
-    case 'plugins-registry-snapshot':
-      return `snapshot of index ${str(data.sequence)} (${str(data.plugins)} plugins, ${str(data.screenshots)} screenshots) written to ${str(data.out)}; good until ${str(data.expires)}`
+    case 'plugins-registry-snapshot': {
+      const head = `snapshot of index ${str(data.sequence)} (${str(data.plugins)} plugins, ${str(data.screenshots)} screenshots) written to ${str(data.out)}; good until ${str(data.expires)}`
+      // PE-J design §6: the counts, for the maintainer
+      const c = (data.counts ?? null) as Record<string, unknown> | null
+      if (c === null || typeof c !== 'object') return head
+      return `${head}\n${str(c.packages)} packages, ${str(c.versions)} versions; ${str(c.official)} official, ${str(c.community)} community; ${str(c.deprecated)} deprecated; ${str(c.revoked)} versions revoked`
+    }
     case 'plugins-registry-sign':
       return `wrote ${str(data.signature)} (key ${str(data.keyId)}, index sha256 ${str(data.sha256)})`
     case 'plugins-registry-validate': {

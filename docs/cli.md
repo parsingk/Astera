@@ -749,8 +749,9 @@ catalog with the trust root built into this Astera, as the Host does, refuses an
 against its sha256 and writes a snapshot the site's build renders, with the screenshots in the `screenshots` folder
 beside it, which it replaces each time (a `screenshots` folder it did not write is refused, never replaced). A failure
 leaves the previous snapshot and screenshots as they were. `--index <url or path> --key <id=publicKey>`
-snapshots another index instead, checked with that key. [The registry guide](plugin-registry.md#the-snapshot-for-asterarun)
-says when to run it.
+snapshots another index instead, checked with that key. It also prints how much the snapshot lists: packages and their
+versions, official and community, deprecated, and the versions the index revokes (`counts` in its JSON).
+[The registry guide](plugin-registry.md#the-snapshot-for-asterarun) says when to run it.
 
 `plugins remove` keeps the plugin's settings, panel data and backups for an install from the same place, deletes its
 secrets and what its panels were given, and says both: `kept its settings and panel data (...) in <folder>`, how to delete

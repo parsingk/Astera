@@ -36,6 +36,8 @@ export interface SnapshotPlugin {
   sourceUrl?: string
   issuesUrl?: string
   docsUrl?: string
+  /** No longer maintained (PE-J), with the replacing entry's id and name when the index lists it. */
+  deprecated?: { reason: string; replacement?: { id: string; name: string } }
   tags: string[]
   /** Each file relative to the snapshot's folder (`screenshots/<id>/<n>.<ext>`), checked against the index's sha256. */
   screenshots: { file: string; alt: string; sha256: string; width: number; height: number }[]
@@ -49,6 +51,19 @@ export interface SnapshotWords {
   trust: Record<string, { label: string; meaning: string }>
   permissions: Record<string, string>
   categories: Record<string, string>
+  /** The app's words for a deprecation (PE-J): the badge, and the line naming the replacement with `{name}` in it. */
+  deprecated: { badge: string; replacement: string }
+}
+
+/** How much a snapshot lists (PE-J design §6): its packages and their versions, official and community, deprecated, and
+ *  the versions it revokes. */
+export interface SnapshotCounts {
+  packages: number
+  versions: number
+  official: number
+  community: number
+  deprecated: number
+  revoked: number
 }
 
 export interface RegistrySnapshot {
@@ -86,6 +101,7 @@ function pluginOf(c: Catalog, e: CatalogEntry, screenshots: SnapshotPlugin['scre
   })
   const newest = versions.find((v) => v.revoked === undefined)
   const publisherName = c.publishers?.find((p) => p.id === e.publisher)?.name
+  const replacing = e.deprecated?.replacement !== undefined ? c.plugins.find((x) => x.id === e.deprecated?.replacement) : undefined
   return {
     id: e.id,
     name: e.name,
@@ -98,6 +114,7 @@ function pluginOf(c: Catalog, e: CatalogEntry, screenshots: SnapshotPlugin['scre
     ...(e.sourceUrl !== undefined ? { sourceUrl: e.sourceUrl } : {}),
     ...(e.issuesUrl !== undefined ? { issuesUrl: e.issuesUrl } : {}),
     ...(e.docsUrl !== undefined ? { docsUrl: e.docsUrl } : {}),
+    ...(e.deprecated ? { deprecated: { reason: e.deprecated.reason, ...(replacing ? { replacement: { id: replacing.id, name: replacing.name } } : {}) } } : {}),
     tags: [...(e.tags ?? [])],
     screenshots,
     latest: newest ? (({ revoked: _r, ...v }) => v)(newest) : null,
@@ -147,7 +164,21 @@ export function snapshotWords(lang: 'en' | 'ko', permissions: readonly string[])
   return {
     trust: Object.fromEntries(Object.entries(TRUST).map(([level, k]) => [level, { label: t(lang, k.label), meaning: t(lang, k.meaning) }])),
     permissions: Object.fromEntries(permissions.map((p) => [p, word(`settings.plugins.perm.${p}`) ?? p])),
-    categories: Object.fromEntries(CATALOG_CATEGORIES.map((c) => [c, t(lang, `settings.plugins.catalog.category.${c}` as MessageKey)]))
+    categories: Object.fromEntries(CATALOG_CATEGORIES.map((c) => [c, t(lang, `settings.plugins.catalog.category.${c}` as MessageKey)])),
+    deprecated: { badge: t(lang, 'settings.plugins.catalog.deprecatedBadge'), replacement: t(lang, 'settings.plugins.deprecatedReplacement') }
+  }
+}
+
+/** What a snapshot lists, counted (PE-J design §6), for the maintainer who writes it. */
+export function snapshotCounts(s: RegistrySnapshot): SnapshotCounts {
+  const official = s.plugins.filter((p) => p.official).length
+  return {
+    packages: s.plugins.length,
+    versions: s.plugins.reduce((n, p) => n + p.versions.length, 0),
+    official,
+    community: s.plugins.length - official,
+    deprecated: s.plugins.filter((p) => p.deprecated !== undefined).length,
+    revoked: s.plugins.reduce((n, p) => n + p.versions.filter((v) => v.revoked !== undefined).length, 0)
   }
 }
 
@@ -275,7 +306,7 @@ export async function snapshotCommand(c: {
       throw e
     }
     if (shotsThere) await fs.rm(aside, { recursive: true, force: true }).catch(() => {})
-    return { ok: true, body: { out: target, official: snapshot.official, sequence: snapshot.sequence, plugins: snapshot.plugins.length, screenshots: count, expires: snapshot.expires } }
+    return { ok: true, body: { out: target, official: snapshot.official, sequence: snapshot.sequence, plugins: snapshot.plugins.length, screenshots: count, expires: snapshot.expires, counts: snapshotCounts(snapshot) } }
   } catch (e) {
     return failed(`plugins registry-snapshot could not finish: ${e instanceof Error ? e.message : String(e)}`)
   } finally {

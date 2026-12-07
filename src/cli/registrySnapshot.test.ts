@@ -10,7 +10,7 @@ import type { Catalog, CatalogEntry, CatalogVersion } from '../core/plugins/cata
 import { removeFixture } from '../core/testFixtures'
 import { generateCatalogKey, signIndex } from '../host/plugins/catalogVerify'
 import { pluginRegistryCommand } from './pluginRegistry'
-import { buildSnapshot, imageSize, snapshotWords, type RegistrySnapshot } from './registrySnapshot'
+import { buildSnapshot, imageSize, snapshotCounts, snapshotWords, type RegistrySnapshot } from './registrySnapshot'
 
 const version = (v: string, o: Partial<CatalogVersion> = {}): CatalogVersion => ({
   version: v,
@@ -70,6 +70,35 @@ describe('buildSnapshot', () => {
     expect(snap(catalog()).generatedAt).toBeUndefined()
     // The words cover every permission a version names
     expect(Object.keys(s.words.en.permissions)).toEqual(['panels.register'])
+  })
+})
+
+// PE-J design §2 and §6: a deprecation reaches astera.run with the replacement's name, and the snapshot is counted
+describe('deprecations and counts in the snapshot', () => {
+  const next = entry({ id: 'astera-next', name: 'Next Panel', official: true, versions: [version('1.0.0'), version('2.0.0')] })
+
+  it('carries a deprecation with the replacement’s name', () => {
+    const s = snap(catalog({ plugins: [entry({ deprecated: { reason: 'Moved', replacement: 'astera-next' } }), next, entry({ id: 'astera-gone', deprecated: { reason: 'Unmaintained' } })] }))
+    expect(s.plugins[0].deprecated).toEqual({ reason: 'Moved', replacement: { id: 'astera-next', name: 'Next Panel' } })
+    expect(s.plugins[1].deprecated).toBeUndefined()
+    expect(s.plugins[2].deprecated).toEqual({ reason: 'Unmaintained' })
+  })
+
+  it('gives the words for the badge in English and Korean', () => {
+    const s = snap(catalog())
+    expect(s.words.en.deprecated).toEqual({ badge: t('en', 'settings.plugins.catalog.deprecatedBadge'), replacement: t('en', 'settings.plugins.deprecatedReplacement') })
+    expect(s.words.en.deprecated.replacement).toContain('{name}')
+    expect(s.words.ko.deprecated.badge).toBe(t('ko', 'settings.plugins.catalog.deprecatedBadge'))
+  })
+
+  it('counts packages, versions, official and community, deprecated and revoked', () => {
+    const s = snap(
+      catalog({
+        plugins: [entry({ deprecated: { reason: 'Moved', replacement: 'astera-next' } }), next],
+        revoked: [{ id: 'astera-next', version: '1.0.0', reason: 'broken' }]
+      })
+    )
+    expect(snapshotCounts(s)).toEqual({ packages: 2, versions: 3, official: 1, community: 1, deprecated: 1, revoked: 1 })
   })
 })
 
@@ -171,6 +200,8 @@ describe('plugins registry-snapshot', () => {
     const r = await run(local)
     if (!r.ok) throw new Error(JSON.stringify(r.error))
     expect(r.body).toMatchObject({ sequence: 3, plugins: 1, screenshots: 2, expires: '2027-02-01T00:00:00.000Z' })
+    // PE-J design §6: the counts beside what it wrote
+    expect(r.body.counts).toEqual({ packages: 1, versions: 1, official: 0, community: 1, deprecated: 0, revoked: 0 })
     const s = await read()
     expect(s.official).toBe(false)
     expect(s.indexSha256).toBe(sha(await fs.readFile(path.join(dir, 'registry/index.json'))))
