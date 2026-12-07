@@ -12,11 +12,13 @@ name: Release an official plugin
 # release there would break every app's update check, so the run fails loudly if the latest release is not an app tag
 # afterwards.
 #
-# Two jobs, so no write token is near the dependencies' install scripts (Plugin Ecosystem spec §4.4): `build` reads
-# only, installs, builds, tests and packs, and hands the tarball and its notes over as an artifact; `release` installs
-# and runs nothing of the repository, and alone may write. Run by hand (Actions, Run workflow, from the default branch),
-# only `build` runs, for the plugin it is given at the version it holds, and its artifact is the result: nothing is
-# released.
+# The jobs keep any write token away from the dependencies' install scripts (Plugin Ecosystem spec §4.4): `build` reads
+# only, installs, builds, tests and packs, and hands the tarball and its notes over as an artifact; `compat` (PE-J) runs
+# the plugin's compatibility smoke, read-only (plugin-compat.yml): installed into a scratch Host on three OS, in this
+# commit's build and in the release its minAsteraVersion names; `release` waits for both, installs and runs nothing of
+# the repository, and alone may write. So the app is tagged before its plugins: a release whose tag is not there yet
+# fails that cell. Run by hand (Actions, Run workflow, from the default branch), `build` and `compat` run for the plugin
+# it is given at the version it holds, and the artifact is the result: nothing is released.
 on:
   push:
     tags: ['plugin-*-v[0-9]+.[0-9]+.[0-9]+', '!plugin-sdk-v*']
@@ -36,6 +38,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      dir: ${{ steps.target.outputs.dir }}
       name: ${{ steps.target.outputs.name }}
       version: ${{ steps.target.outputs.version }}
       asset: ${{ steps.target.outputs.asset }}
@@ -113,8 +116,14 @@ jobs:
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
 
-  release:
+  compat:
     needs: build
+    uses: ./.github/workflows/plugin-compat.yml
+    with:
+      plugin: ${{ needs.build.outputs.dir }}
+
+  release:
+    needs: [build, compat]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:

@@ -6,14 +6,53 @@
 //   ELECTRON_RUN_AS_NODE=1 <electron> scripts/plugin-smoke.mjs --cli out/main/cli.js --packages <folder>
 //       [--plugins <dir,...>] [--summary <file>]
 //
-// <folder> holds, per plugin, <dir>.tgz (what `plugins pack` made), <dir>/ (that package extracted), <dir>.fixtures.json
+//   node scripts/plugin-smoke.mjs --plan [--plugin <dir>]
+//       prints min=<version> and cells=<json>: the Asteras a run installs into (compatCells), for GITHUB_OUTPUT
+//
+// The script imports nothing of the repository, so the workflow carries it beside the packages and runs it in a
+// checkout of an older release too. <folder> holds, per plugin, <dir>.tgz (what `plugins pack` made), <dir>/ (that package extracted), <dir>.fixtures.json
 // when its `plugins test` needs answers from a Host, and <dir>.settings.json when it needs settings to start (the
 // plugin's test/smoke-settings.json: placeholders, never a secret). Exits 1 when a plugin fails, naming why.
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { isMain } from './build-packages.mjs'
+import { fileURLToPath } from 'node:url'
+
+/** Whether this file is the one node was started with (build-packages.mjs has the same; this script imports nothing of
+ *  the repository, so it keeps its own). */
+function isMain(argv1, metaUrl) {
+  if (!argv1) return false
+  const real = (p) => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return path.resolve(p)
+    }
+  }
+  return real(argv1) === real(fileURLToPath(metaUrl))
+}
+
+const compareVersions = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split('.').map((n) => Number.parseInt(n, 10) || 0))
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+}
+
+/** The Asteras a run installs into (PE-J design §3, decision 4): this commit's own build, raised to the highest
+ *  minimum the plugins name (the next release is this commit), and each release a plugin names as its minimum, with
+ *  the plugins that run on it. `only` narrows it to one plugin folder. */
+export function compatCells(plugins, only) {
+  const chosen = only ? plugins.filter((p) => p.dir === only) : plugins
+  if (only && chosen.length === 0) throw new Error(`no official plugin ${only}`)
+  const mins = [...new Set(chosen.map((p) => p.min))].sort(compareVersions)
+  return {
+    min: mins.at(-1),
+    cells: [
+      { astera: 'develop', plugins: '' },
+      ...mins.map((m) => ({ astera: `v${m}`, plugins: chosen.filter((p) => compareVersions(p.min, m) <= 0).map((p) => p.dir).join(',') }))
+    ]
+  }
+}
 
 /** How long a plugin may take to run after its install, and how often its row is read. */
 export const WAIT_MS = 60_000
@@ -152,6 +191,18 @@ if (isMain(process.argv[1], import.meta.url)) {
   const flag = (name) => {
     const at = args.indexOf(`--${name}`)
     return at === -1 ? undefined : args[at + 1]
+  }
+  if (args.includes('--plan')) {
+    // The official plugins of the checkout it runs in, each with the minimum Astera its manifest names
+    const plugins = readdirSync('plugins')
+      .filter((dir) => existsSync(path.join('plugins', dir, 'package.json')))
+      .sort()
+      .map((dir) => ({ dir, min: JSON.parse(readFileSync(path.join('plugins', dir, 'package.json'), 'utf8')).astera?.minAsteraVersion }))
+      .filter((p) => typeof p.min === 'string')
+    const plan = compatCells(plugins, flag('plugin') || undefined)
+    console.log(`min=${plan.min}`)
+    console.log(`cells=${JSON.stringify(plan.cells)}`)
+    process.exit(0)
   }
   const cli = flag('cli')
   const folder = flag('packages')

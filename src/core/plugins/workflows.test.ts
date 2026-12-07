@@ -135,14 +135,41 @@ function fires(patterns: string[], tag: string): boolean {
 const tagsOf = (f: string): string[] => ((workflow(f).on as { push: { tags: string[] } }).push.tags)
 
 describe('the official plugin release (PE-F batch A)', () => {
+  // PE-J design §3: the compatibility smoke reads only, is called from CI and before a plugin release, and never counts a
+  // release it could not install into as passed
+  it('runs the plugin compatibility smoke from CI and before a plugin release, reading only, with no secret', () => {
+    const ci = workflow('.github/workflows/ci.yml')
+    expect(ci.jobs['plugin-compat']?.uses).toBe('./.github/workflows/plugin-compat.yml')
+    expect(Object.keys(ci.jobs)).toEqual(['build', 'plugin-compat'])
+    const w = workflow('.github/workflows/plugin-compat.yml')
+    const on = w.on as { workflow_call?: { inputs?: Record<string, unknown> }; workflow_dispatch?: { inputs?: Record<string, unknown> } }
+    expect(Object.keys(on.workflow_call?.inputs ?? {})).toEqual(['plugin'])
+    expect(Object.keys(on.workflow_dispatch?.inputs ?? {})).toEqual(['plugin'])
+    expect(w.permissions).toEqual({ contents: 'read' })
+    for (const [name, job] of Object.entries(w.jobs)) expect(job.permissions, name).toEqual({ contents: 'read' })
+    expect(text('.github/workflows/plugin-compat.yml')).not.toMatch(/secrets\.|github\.token/)
+    const steps = (w.jobs.smoke?.steps ?? []).map((s) => s.run ?? '').join('\n')
+    expect(steps).toMatch(/plugin-smoke\.mjs" --cli out\/main\/cli\.js --packages/)
+    expect(steps).toMatch(/npm version "\$MIN" --no-git-tag-version/)
+    expect(steps).toMatch(/develop built as \$MIN/)
+  })
+
+  it('fails a compatibility cell whose Astera release does not exist rather than skipping it', () => {
+    const smoke = workflow('.github/workflows/plugin-compat.yml').jobs.smoke
+    const exists = (smoke?.steps ?? []).find((s) => (s.run ?? '').includes('ls-remote'))
+    expect(exists?.run).toMatch(/not run: \$TAG is not released/)
+    expect(exists?.run).toMatch(/exit 1/)
+    expect(JSON.stringify(smoke)).not.toMatch(/continue-on-error/)
+  })
+
   it('releases an official plugin only from a plugin tag, never as latest, from tested source on develop', () => {
     const w = workflow('.github/workflows/plugin-release.yml')
     const on = w.on as { push: { tags: string[] }; workflow_dispatch?: { inputs?: Record<string, unknown> } }
     expect(on.push.tags).toEqual(['plugin-*-v[0-9]+.[0-9]+.[0-9]+', '!plugin-sdk-v*'])
     expect(Object.keys(on.workflow_dispatch?.inputs ?? {})).toEqual(['plugin'])
     expect(w.permissions).toEqual({ contents: 'read' })
-    expect(Object.keys(w.jobs)).toEqual(['build', 'release'])
-    const { build, release } = w.jobs as Record<string, Job & { needs?: string }>
+    expect(Object.keys(w.jobs)).toEqual(['build', 'compat', 'release'])
+    const { build, compat, release } = w.jobs as Record<string, Job & { needs?: string | string[]; with?: Record<string, unknown> }>
     const runsOf = (j: Job): string => (j.steps ?? []).map((s) => s.run ?? '').join('\n')
 
     // The build reads only: it installs and runs the app's dependencies, the plugin's build and its tests
@@ -160,8 +187,13 @@ describe('the official plugin release (PE-F batch A)', () => {
     expect(build.steps?.some((s) => s.uses?.startsWith('actions/upload-artifact@'))).toBe(true)
     expect(JSON.stringify(build)).not.toContain('github.token')
 
+    // PE-J design §3: the plugin's compatibility smoke runs before the release, which waits for it
+    expect(compat.uses).toBe('./.github/workflows/plugin-compat.yml')
+    expect(compat.needs).toBe('build')
+    expect(compat.with).toEqual({ plugin: '${{ needs.build.outputs.dir }}' })
+
     // The release writes, for a tag only, from the build's tarball: no checkout, no install, nothing of the repository runs
-    expect(release.needs).toBe('build')
+    expect(release.needs).toEqual(['build', 'compat'])
     expect(release.if).toBe("github.event_name == 'push'")
     expect(release.permissions).toEqual({ contents: 'write' })
     expect(release.steps?.some((s) => s.uses?.startsWith('actions/checkout@'))).toBe(false)

@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { judgeRow, packagesIn, smokeAll, smokeOne, summaryLines } from './plugin-smoke.mjs'
+import { compatCells, judgeRow, packagesIn, smokeAll, smokeOne, summaryLines } from './plugin-smoke.mjs'
 
 const PLUGIN = { dir: 'trivy-check', id: '@astera-app/trivy-check', tgz: '/p/trivy-check.tgz', folder: '/p/trivy-check' }
 
@@ -128,6 +128,39 @@ describe('smokeAll', () => {
       expect.objectContaining({ dir: 'jira-integration', ok: false, why: 'the scratch Host did not start: exit 9' })
     ])
     expect(calls.at(-1)).toEqual(['host', 'stop'])
+  })
+})
+
+// PE-J design §3: which Asteras a run installs into, from the plugins' minAsteraVersion
+describe('compatCells', () => {
+  it('builds develop as the highest minimum, and tests each minimum release with the plugins it can run', () => {
+    expect(compatCells([{ dir: 'a', min: '1.5.7' }, { dir: 'b', min: '1.5.7' }])).toEqual({
+      min: '1.5.7',
+      cells: [
+        { astera: 'develop', plugins: '' },
+        { astera: 'v1.5.7', plugins: 'a,b' }
+      ]
+    })
+    expect(compatCells([{ dir: 'a', min: '1.5.7' }, { dir: 'b', min: '1.6.0' }, { dir: 'c', min: '1.10.0' }])).toEqual({
+      min: '1.10.0',
+      cells: [
+        { astera: 'develop', plugins: '' },
+        { astera: 'v1.5.7', plugins: 'a' },
+        { astera: 'v1.6.0', plugins: 'a,b' },
+        { astera: 'v1.10.0', plugins: 'a,b,c' }
+      ]
+    })
+  })
+
+  it('names one plugin when asked for one', () => {
+    expect(compatCells([{ dir: 'a', min: '1.5.7' }, { dir: 'b', min: '1.6.0' }], 'b')).toEqual({
+      min: '1.6.0',
+      cells: [
+        { astera: 'develop', plugins: '' },
+        { astera: 'v1.6.0', plugins: 'b' }
+      ]
+    })
+    expect(() => compatCells([{ dir: 'a', min: '1.5.7' }], 'zzz')).toThrow(/no official plugin zzz/)
   })
 })
 

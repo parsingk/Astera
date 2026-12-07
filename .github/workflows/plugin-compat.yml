@@ -1,0 +1,156 @@
+name: Plugin compatibility
+
+# The official plugins' compatibility smoke (PE-J design §3, docs/releasing.md "Plugin compatibility"). Each plugin is
+# packed once from this commit, then, on Windows, macOS and Ubuntu, installed into a scratch Host with the shipped CLI,
+# waited on until it runs, tested in Astera's plugin runtime and removed (scripts/plugin-smoke.mjs). It is installed
+# into two Asteras: this commit's own build, raised to the plugins' minimum version when that is higher (the next
+# release is this commit; the job summary says "develop built as"), and the release that minimum names. A cell whose
+# release does not exist fails, saying "not run": it is never counted as passed, so before a release its tag cells are
+# red and the develop cells are what is read.
+#
+# Reads only and uses no secret: a plugin reaches no service (placeholders and fixtures only). Called by CI (ci.yml) and
+# before a plugin release (plugin-release.yml); started by hand once this file is on the default branch.
+on:
+  workflow_call:
+    inputs:
+      plugin:
+        description: One plugin folder under plugins/ (empty for all)
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: One plugin folder under plugins/ (empty for all)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      min: ${{ steps.plan.outputs.min }}
+      cells: ${{ steps.plan.outputs.cells }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # Which Asteras a run installs into, from the plugins' minAsteraVersion
+      - name: Which Asteras
+        id: plan
+        shell: bash
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+        run: node scripts/plugin-smoke.mjs --plan ${PLUGIN:+--plugin "$PLUGIN"} >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+
+      - run: npm run build
+
+      # As plugin-release.yml builds a plugin, then what `plugins pack` made, extracted for `plugins test`, with the
+      # placeholders and fixtures the smoke gives it; the script goes with them, as a release checkout lacks it
+      - name: Pack and extract each official plugin
+        shell: bash
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          PLUGIN: ${{ inputs.plugin }}
+        run: |
+          electron="$(node -p "require('electron')")"
+          out="$RUNNER_TEMP/plugin-compat"
+          mkdir -p "$out/packages"
+          for dir in plugins/*/; do
+            name="$(basename "$dir")"
+            if [ -n "$PLUGIN" ] && [ "$PLUGIN" != "$name" ]; then continue; fi
+            (cd "$dir" && npm ci --ignore-scripts && npm run --if-present build)
+            "$electron" out/main/cli.js plugins validate --path "$dir"
+            "$electron" out/main/cli.js plugins pack --path "$dir" --out "$out/packages/$name.tgz"
+            mkdir -p "$out/packages/$name"
+            tar -xzf "$out/packages/$name.tgz" -C "$out/packages/$name" --strip-components=1
+            if [ -f "$dir/test/smoke-fixtures.json" ]; then cp "$dir/test/smoke-fixtures.json" "$out/packages/$name.fixtures.json"; fi
+            if [ -f "$dir/test/smoke-settings.json" ]; then cp "$dir/test/smoke-settings.json" "$out/packages/$name.settings.json"; fi
+          done
+          cp scripts/plugin-smoke.mjs "$out/"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin-compat
+          path: ${{ runner.temp }}/plugin-compat/
+          if-no-files-found: error
+
+  smoke:
+    needs: pack
+    name: smoke (${{ matrix.os }}, ${{ matrix.cell.astera }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        cell: ${{ fromJSON(needs.pack.outputs.cells) }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      # A release that is not there yet is not a pass: the cell fails and says why
+      - name: The Astera release exists
+        if: matrix.cell.astera != 'develop'
+        shell: bash
+        env:
+          TAG: ${{ matrix.cell.astera }}
+          REPO: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          if ! git ls-remote --exit-code --tags "$REPO" "refs/tags/$TAG" > /dev/null; then
+            echo "not run: $TAG is not released, so the plugins could not be installed into it" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::not run: $TAG is not released, so the plugins could not be installed into it"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.cell.astera == 'develop' && github.sha || matrix.cell.astera }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      # Decision 4: develop's package.json names the last release until the next is cut, and a plugin needing the next
+      # would install as incompatible; only the version string differs from the commit
+      - name: This commit built as the plugins' minimum version
+        if: matrix.cell.astera == 'develop'
+        shell: bash
+        env:
+          MIN: ${{ needs.pack.outputs.min }}
+        run: |
+          now="$(node -p "require('./package.json').version")"
+          if node -e "const c=(v)=>v.split('.').map(Number);const [a,b]=[c(process.argv[1]),c(process.argv[2])];process.exit((a[0]-b[0]||a[1]-b[1]||a[2]-b[2])<0?0:1)" "$now" "$MIN"; then
+            npm version "$MIN" --no-git-tag-version > /dev/null
+            echo "develop built as $MIN (its package.json says $now)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - run: npm run build
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-compat
+          path: ${{ runner.temp }}/plugin-compat
+
+      - name: Install, start, test and remove each plugin
+        shell: bash
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          PLUGINS: ${{ matrix.cell.plugins }}
+        run: |
+          electron="$(node -p "require('electron')")"
+          "$electron" "$RUNNER_TEMP/plugin-compat/plugin-smoke.mjs" --cli out/main/cli.js --packages "$RUNNER_TEMP/plugin-compat/packages" ${PLUGINS:+--plugins "$PLUGINS"} --summary "$GITHUB_STEP_SUMMARY"
