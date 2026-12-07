@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { isSemver, type PluginPermission, type PluginUiPermission } from '../../core/plugins/manifest'
 import { originOf, type OriginGrant } from '../../core/plugins/broker'
-import { moveRetrying, type Rename } from './moves'
+import { moveRetrying, transient, type Rename } from './moves'
 
 export interface PluginRecord {
   id: string
@@ -133,14 +133,27 @@ const isAutoUpdated = (a: unknown): a is NonNullable<PluginRecord['autoUpdated']
 const isRolledBack = (r: unknown): r is NonNullable<PluginRecord['rolledBack']> =>
   isObject(r) && typeof r.from === 'string' && typeof r.to === 'string' && typeof r.reason === 'string' && typeof r.at === 'number'
 
-export async function readRegistry(root: string): Promise<PluginRecord[]> {
+/** The waits between tries of a refused read, about 1.5 s in all: the file is replaced by a rename (writeRegistry), and
+ *  Windows refuses to open it for a moment while that happens (found by PE-J's CI). */
+export const READ_WAITS_MS: readonly number[] = [50, 100, 200, 400, 800]
+
+export async function readRegistry(
+  root: string,
+  o: { readFile?: (file: string) => Promise<string>; waitsMs?: readonly number[] } = {}
+): Promise<PluginRecord[]> {
   const file = path.join(root, FILE)
+  const read = o.readFile ?? ((f: string) => fs.readFile(f, 'utf8'))
+  const waits = o.waitsMs ?? READ_WAITS_MS
   let text: string
-  try {
-    text = await fs.readFile(file, 'utf8')
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw e
+  for (let i = 0; ; i++) {
+    try {
+      text = await read(file)
+      break
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if (i >= waits.length || !transient(e)) throw e
+      await new Promise((r) => setTimeout(r, waits[i]))
+    }
   }
   const unreadable = (why: string): RegistryUnreadable =>
     new RegistryUnreadable(`${file} ${why}; fix it or delete it (deleting forgets every installed plugin)`)

@@ -59,6 +59,25 @@ describe('the plugin registry', () => {
     expect(refusals).toBe(0)
   })
 
+  // Found by PE-J's CI on Windows: the file being replaced (written beside, then renamed over) refuses a read for a moment,
+  // and a catalog check took that refusal for no plugin installed and checked nothing
+  it('waits out a moment the system refuses the read, as a move does', async () => {
+    const root = pluginsRoot(dir)
+    await writeRegistry(root, [record()])
+    let tries = 0
+    const readFile = async (file: string): Promise<string> => {
+      tries++
+      if (tries < 3) throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
+      return fs.readFile(file, 'utf8')
+    }
+    expect(await readRegistry(root, { readFile, waitsMs: [1, 1, 1] })).toEqual([record()])
+    expect(tries).toBe(3)
+    const refusing = async (): Promise<string> => {
+      throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
+    }
+    await expect(readRegistry(root, { readFile: refusing, waitsMs: [1, 1] })).rejects.toThrow(/operation not permitted/)
+  })
+
   it('refuses a file that is not JSON, naming the file and how to repair it', async () => {
     const root = pluginsRoot(dir)
     await fs.mkdir(root, { recursive: true })
