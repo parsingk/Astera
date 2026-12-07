@@ -182,8 +182,17 @@ function catalogMarks(p: Record<string, unknown>): string[] {
     ...(instead !== null ? [`install ${instead} instead`] : []),
     ...(update !== null ? [`update available: ${update}`] : []),
     ...(typeof p.catalogRevoked === 'string' ? [`the catalog revoked this version: ${p.catalogRevoked}`] : []),
+    ...(deprecatedWords(p.deprecated) !== null ? [deprecatedWords(p.deprecated) as string] : []),
     ...autoUpdateMarks(p)
   ]
+}
+
+/** A deprecation in words (PE-J): why, and what replaces it by name or id; null for anything else. */
+function deprecatedWords(v: unknown): string | null {
+  if (v === null || typeof v !== 'object' || typeof (v as { reason?: unknown }).reason !== 'string') return null
+  const d = v as { reason: string; replacement?: unknown; replacementName?: unknown }
+  const by = typeof d.replacementName === 'string' ? d.replacementName : typeof d.replacement === 'string' ? d.replacement : null
+  return `deprecated: ${d.reason}${by !== null ? ` (replaced by ${by})` : ''}`
 }
 
 /** Auto-update on a plugin (PE-D part 2b): on, why it waits, the version a going back skips, the last one it installed. */
@@ -1111,7 +1120,7 @@ export function humanFor(
     case 'plugins-catalog-install': {
       // PE-D part 1: a copy under its check and the last rollback, above the fields; the install's own word for the
       // check is that line, so it is not a field too
-      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, autoUpdate: _au, autoUpdateWaits: _aw, autoUpdateSkip: _as, autoUpdateCancelled: _ac, autoUpdated: _ad, backups: _b, keptDataUsed: _ku, keptDataDeleted: _kd, ...rest } = data
+      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, deprecated: _dp, autoUpdate: _au, autoUpdateWaits: _aw, autoUpdateSkip: _as, autoUpdateCancelled: _ac, autoUpdated: _ad, backups: _b, keptDataUsed: _ku, keptDataDeleted: _kd, ...rest } = data
       const waiting = activation === 'checking' && data.checking !== true ? ['checked once it starts'] : []
       // PE-D part 3 final review m8: what an install did with a removed plugin's kept data, first
       const kept =
@@ -1168,7 +1177,9 @@ export function humanFor(
         const installed = (p.installed ?? null) as Record<string, unknown> | null
         const asks = Array.isArray(p.newPermissions) && p.newPermissions.length > 0 ? `update asks for ${(p.newPermissions as unknown[]).map(str).join(',')}` : ''
         const revoked = typeof p.installedRevoked === 'string' ? `installed version revoked: ${p.installedRevoked}` : ''
-        return [str(p.id), latest ? str(latest.version) : '-', installed ? str(installed.version) : '-', trustWords(p.trustLevel), str(p.publisher), revoked || asks].filter((c, i) => i < 5 || c !== '')
+        // PE-J: after a revocation, before what an update asks for
+        const deprecated = deprecatedWords(p.deprecated) ?? ''
+        return [str(p.id), latest ? str(latest.version) : '-', installed ? str(installed.version) : '-', trustWords(p.trustLevel), str(p.publisher), revoked || deprecated || asks].filter((c, i) => i < 5 || c !== '')
       })
       return [
         head,

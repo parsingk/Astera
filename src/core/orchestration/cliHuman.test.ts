@@ -1488,6 +1488,27 @@ describe('plugins list and the catalog', () => {
     )
   })
 
+  // PE-J design §2: a deprecated plugin in plugins list and get, and in the catalog
+  it('marks a deprecated plugin in plugins list, plugins get and the catalog', () => {
+    const base = { status: 'running', trust: 'trusted', permissions: [], source: { kind: 'catalog' } }
+    const dep = { reason: 'Use b', replacement: 'b', replacementName: 'B Panel' }
+    const listed = humanFor('plugins-list', { plugins: [{ ...base, id: 'a', version: '0.1.0', deprecated: dep }] }) as string
+    expect(listed).toMatch(/deprecated: Use b \(replaced by B Panel\)$/)
+    const plain = { id: 'a', version: '0.1.0', status: 'running', enabled: true }
+    const got = humanFor('plugins-get', { ...plain, deprecated: { reason: 'Gone' } }) as string
+    expect(got).toBe(`deprecated: Gone\n${humanFor('projects-get', plain)}`)
+    const catalog = humanFor('plugins-catalog', {
+      configured: true,
+      url: 'u',
+      plugins: [
+        { id: 'a', publisher: 'example', trustLevel: 'trusted', latest: { version: '0.2.0' }, installed: null, deprecated: { reason: 'Use b' } },
+        { id: 'c', publisher: 'example', trustLevel: 'trusted', latest: { version: '0.2.0' }, installed: { version: '0.1.0' }, deprecated: { reason: 'Use d' }, installedRevoked: 'leaks' }
+      ]
+    }) as string
+    expect(catalog).toMatch(/\ba\s+0\.2\.0\s+-\s+.*example\s+deprecated: Use b/)
+    expect(catalog).toMatch(/\bc\s+.*installed version revoked: leaks/)
+  })
+
   // PE-D part 2b: auto-update and the backups
   it('plugins list and get say auto-update, why it waits, what it skips and what it installed, and get lists the backups', () => {
     const base = { status: 'running', trust: 'trusted', permissions: [], source: { kind: 'catalog' } }

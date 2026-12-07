@@ -100,8 +100,18 @@ export function noticeLines(plugin: Record<string, unknown>, t: T): { text: stri
   return [
     ...(update !== null ? [{ text: t('settings.plugins.update', { version: update }), warning: false }] : []),
     ...(instead !== null ? [{ text: t('settings.plugins.replacement', { version: instead }), warning: false }] : []),
-    ...(typeof plugin.catalogRevoked === 'string' ? [{ text: t('settings.plugins.catalogRevoked', { reason: plugin.catalogRevoked }), warning: true }] : [])
+    ...(typeof plugin.catalogRevoked === 'string' ? [{ text: t('settings.plugins.catalogRevoked', { reason: plugin.catalogRevoked }), warning: true }] : []),
+    ...deprecatedLines(plugin.deprecated, t)
   ]
+}
+
+/** A deprecation's lines (PE-J design §2): why, as a warning, then what replaces it by name (its id when the catalog does
+ *  not list it). Nothing for a value that is not one. */
+export function deprecatedLines(v: unknown, t: T): { text: string; warning: boolean }[] {
+  if (v === null || typeof v !== 'object' || typeof (v as { reason?: unknown }).reason !== 'string') return []
+  const d = v as { reason: string; replacement?: unknown; replacementName?: unknown }
+  const name = typeof d.replacementName === 'string' ? d.replacementName : typeof d.replacement === 'string' ? d.replacement : null
+  return [{ text: t('settings.plugins.deprecated', { reason: d.reason }), warning: true }, ...(name !== null ? [{ text: t('settings.plugins.deprecatedReplacement', { name }), warning: false }] : [])]
 }
 
 /** The badge of a new copy inside its health check window (PE-D part 1), else null. */

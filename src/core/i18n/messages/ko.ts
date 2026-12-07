@@ -607,6 +607,8 @@ export const ko = {
   'settings.plugins.notices': '플러그인 업데이트나 회수 소식',
   'settings.plugins.replacement': '대신 {version} 버전을 설치하세요.',
   'settings.plugins.catalogRevoked': '카탈로그가 이 버전을 회수했습니다: {reason}',
+  'settings.plugins.deprecated': '더 이상 관리되지 않습니다: {reason}',
+  'settings.plugins.deprecatedReplacement': '대체 플러그인: {name}',
   'settings.plugins.perm.commands.register': '명령 추가',
   'settings.plugins.perm.panels.register': '패널 추가',
   'settings.plugins.perm.workspace.read': '열린 프로젝트 읽기',

@@ -881,6 +881,7 @@ export function createPluginManager(d: {
       ...(f.replacement ? { replacement: f.replacement } : {}),
       ...(f.update ? { update: f.update } : {}),
       ...(f.catalogRevoked !== undefined ? { catalogRevoked: f.catalogRevoked } : {}),
+      ...(f.deprecated !== undefined ? { deprecated: f.deprecated } : {}),
       // PE-D part 2b: auto-update, on rows that can have it, why it waits, the version a going back skips, the last one
       ...(f.fromCatalog || f.publisherChange ? { autoUpdate: r.autoUpdate === true } : {}),
       ...(autoWait !== null ? { autoUpdateWaits: autoWait } : {}),

@@ -596,6 +596,8 @@ export const es: Catalog = {
   'settings.plugins.notices': 'Actualizaciones o retiradas de plugins',
   'settings.plugins.replacement': 'Instala la versión {version} en su lugar.',
   'settings.plugins.catalogRevoked': 'El catálogo retiró esta versión: {reason}',
+  'settings.plugins.deprecated': 'Ya no se mantiene: {reason}',
+  'settings.plugins.deprecatedReplacement': 'Lo sustituye {name}.',
   'settings.plugins.perm.commands.register': 'Añadir comandos',
   'settings.plugins.perm.panels.register': 'Añadir paneles',
   'settings.plugins.perm.workspace.read': 'Leer el proyecto abierto',

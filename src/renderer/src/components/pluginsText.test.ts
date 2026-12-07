@@ -48,6 +48,16 @@ describe('permissionLabel and statusLabel', () => {
 // PE-D part 1 (source pinning): the dialog names where the installed copy came from when the install changes it
 // PE-D part 2a: what the catalog says about an installed plugin
 describe('noticeLines', () => {
+  // PE-J design §2
+  it('adds a warning line for a deprecated plugin, naming its replacement when there is one', () => {
+    expect(noticeLines({ deprecated: { reason: 'Use Next', replacement: 'next', replacementName: 'Next Panel' } }, en)).toEqual([
+      { text: 'No longer maintained: Use Next', warning: true },
+      { text: 'Next Panel replaces it.', warning: false }
+    ])
+    expect(noticeLines({ deprecated: { reason: 'Gone' } }, en)).toEqual([{ text: 'No longer maintained: Gone', warning: true }])
+    for (const t of [ko, ja, es]) expect(noticeLines({ deprecated: { reason: 'R', replacement: 'n', replacementName: 'N' } }, t).map((l) => l.text).join(' ')).toMatch(/R[\s\S]*N/)
+  })
+
   it('reads each notice in each language', () => {
     const all = { update: { version: '0.3.0' }, replacement: { version: '0.2.0' }, catalogRevoked: 'leaks a token' }
     expect(noticeLines(all, en)).toEqual([

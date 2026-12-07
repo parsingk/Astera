@@ -557,6 +557,19 @@ describe('the catalog that is set', () => {
     expect(audits).toContainEqual(expect.objectContaining(turnedOff))
   })
 
+  // PE-J design §2: the deprecation an installed plugin's row and its catalog row carry
+  it('the catalog row and the plugin row carry the entry’s deprecation', async () => {
+    const p1 = await pack('0.1.0')
+    const entry = (id: string, name: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({ id, publisher: 'example', name, category: 'development', trustLevel: 'restricted-ui', versions: [versionEntry('0.1.0', p1)], ...over })
+    await publish(1, [], { plugins: [entry(ID, 'Hello Panel', { deprecated: { reason: 'No longer maintained', replacement: 'astera-next-panel' } }), entry('astera-next-panel', 'Next Panel')] })
+    await configure()
+    await manager.catalog({ refresh: true })
+    await installFromCatalog('0.1.0')
+    expect(await rowOf(manager)).toMatchObject({ deprecated: { reason: 'No longer maintained', replacement: 'astera-next-panel', replacementName: 'Next Panel' } })
+    const listed = (body(await manager.catalog({})).plugins as Record<string, unknown>[]).find((p) => p.id === ID)
+    expect(listed?.deprecated).toEqual({ reason: 'No longer maintained', replacement: 'astera-next-panel' })
+  })
+
   it('a row says update available, and install X instead when revoked, never an older version', async () => {
     const p1 = await pack('0.1.0')
     const p2 = await pack('0.2.0')

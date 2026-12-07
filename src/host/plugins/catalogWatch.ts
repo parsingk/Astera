@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { compareVersions, isRevoked, latestCompatible, runsOn, type Catalog, type CatalogPlatform } from '../../core/plugins/catalog'
+import { compareVersions, isRevoked, latestCompatible, runsOn, type Catalog, type CatalogDeprecation, type CatalogPlatform } from '../../core/plugins/catalog'
 import { satisfiesRange } from '../../core/plugins/manifest'
 import { moveRetrying } from './moves'
 import type { PluginRecord } from './registry'
@@ -70,6 +70,9 @@ export interface CatalogFacts {
   update?: { version: string }
   /** The index revokes this id and version, but the install came from somewhere else: a warning only. */
   catalogRevoked?: string
+  /** This catalog says the plugin is no longer maintained (PE-J), with the replacement's name when it lists it. Only for an
+   *  install from this catalog: another source under the same id may be a fork that is maintained. */
+  deprecated?: CatalogDeprecation & { replacementName?: string }
 }
 
 /** The facts for `r` from the index `c` (the configured catalog's, at `url`). An expired index still revokes but offers
@@ -82,6 +85,8 @@ export function catalogFacts(r: PluginRecord, c: { catalog: Catalog | null; expi
   if (!fromCatalog(r.source, c.url, entry?.publisher)) return why !== null ? { catalogRevoked: why } : {}
   const best = entry && c.expired !== true ? latestCompatible(entry, hostVersion, (version) => isRevoked(catalog, r.id, version), platform) : null
   const newer = best !== null && compareVersions(best.version, r.version) > 0 ? { version: best.version } : null
-  if (why !== null) return { revoked: why, ...(newer ? { replacement: newer } : {}) }
-  return newer ? { update: newer } : {}
+  const named = entry?.deprecated?.replacement !== undefined ? catalog.plugins.find((e) => e.id === entry.deprecated?.replacement)?.name : undefined
+  const deprecated = entry?.deprecated ? { deprecated: { ...entry.deprecated, ...(named !== undefined ? { replacementName: named } : {}) } } : {}
+  if (why !== null) return { revoked: why, ...(newer ? { replacement: newer } : {}), ...deprecated }
+  return { ...(newer ? { update: newer } : {}), ...deprecated }
 }

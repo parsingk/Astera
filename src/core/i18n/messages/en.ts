@@ -602,6 +602,8 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.notices': 'Plugin updates or revocations',
   'settings.plugins.replacement': 'Install {version} instead.',
   'settings.plugins.catalogRevoked': 'The catalog revoked this version: {reason}',
+  'settings.plugins.deprecated': 'No longer maintained: {reason}',
+  'settings.plugins.deprecatedReplacement': '{name} replaces it.',
   'settings.plugins.perm.commands.register': 'Add commands',
   'settings.plugins.perm.panels.register': 'Add panels',
   'settings.plugins.perm.workspace.read': 'Read the open project',

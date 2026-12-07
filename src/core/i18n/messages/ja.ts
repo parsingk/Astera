@@ -592,6 +592,8 @@ export const ja: Catalog = {
   'settings.plugins.notices': 'プラグインの更新や取り消しのお知らせ',
   'settings.plugins.replacement': '代わりに {version} をインストールしてください。',
   'settings.plugins.catalogRevoked': 'カタログがこのバージョンを取り消しました: {reason}',
+  'settings.plugins.deprecated': 'メンテナンスされていません: {reason}',
+  'settings.plugins.deprecatedReplacement': '後継のプラグイン: {name}',
   'settings.plugins.perm.commands.register': 'コマンドの追加',
   'settings.plugins.perm.panels.register': 'パネルの追加',
   'settings.plugins.perm.workspace.read': '開いているプロジェクトの読み取り',

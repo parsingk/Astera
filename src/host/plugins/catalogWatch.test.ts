@@ -90,6 +90,24 @@ describe('catalogFacts', () => {
   it('says nothing without a verified index', () => {
     expect(catalogFacts(fromA('1.0.0'), { catalog: null, url: URL_A }, HOST, PLAT)).toEqual({})
   })
+
+  // PE-J design §2: a deprecation reaches an install from this catalog, with the replacement's name when it lists it
+  const deprecating = (deprecated: Catalog['plugins'][number]['deprecated']): Catalog => {
+    const c = catalogWith([])
+    return { ...c, plugins: [{ ...c.plugins[0], deprecated }, { id: 'q', publisher: 'acme', name: 'Q Panel', category: 'development', trustLevel: 'trusted', versions: [v('1.0.0')] }] }
+  }
+
+  it('says an install from this catalog is deprecated, with why and what replaces it', () => {
+    expect(catalogFacts(fromA('1.2.0'), at(deprecating({ reason: 'Use q', replacement: 'q' })), HOST, PLAT)).toEqual({ deprecated: { reason: 'Use q', replacement: 'q', replacementName: 'Q Panel' } })
+    expect(catalogFacts(fromA('1.0.0'), at(deprecating({ reason: 'Gone' })), HOST, PLAT)).toEqual({ update: { version: '1.2.0' }, deprecated: { reason: 'Gone' } })
+  })
+
+  // Review Focus 3: a fork installed from a file or another catalog under the same id is not the deprecated plugin
+  it('says nothing of a deprecation to an install from elsewhere with the same id', () => {
+    expect(catalogFacts(npmInstall('1.2.0'), at(deprecating({ reason: 'Use q', replacement: 'q' })), HOST, PLAT)).toEqual({})
+    expect(catalogFacts({ ...fromA('1.2.0'), source: { kind: 'file', path: 'p.tgz', sha256: 'ab' } }, at(deprecating({ reason: 'Use q' })), HOST, PLAT)).toEqual({})
+    expect(catalogFacts(fromA('1.2.0', { index: 'https://b.example/index.json' }), at(deprecating({ reason: 'Use q' })), HOST, PLAT)).toEqual({})
+  })
 })
 
 // PE-D part 2b: the versions an install from this catalog can go back to
