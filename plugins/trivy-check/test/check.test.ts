@@ -128,7 +128,7 @@ describe('the Trivy check', () => {
   it('counts as the Task\u2019s the findings of a base file Trivy could not read, and says so', async () => {
     const r = rig({
       head: [{ id: 'CVE-H', sev: 'HIGH' }],
-      trivy: [[/^fs .* (?!C:)\S*base$/, { stdout: report([]), stderr: '2026-12-07T17:01:32+09:00\tDEBUG\tWalk error\tfile_path="package-lock.json" err="parse error"\n' }]]
+      trivy: [[/^fs .*[\\/]base$/, { stdout: report([]), stderr: '2026-12-07T17:01:32+09:00\tDEBUG\tWalk error\tfile_path="package-lock.json" err="parse error"\n' }]]
     })
     const a = await runTrivyCheck(r.input(), r.deps)
     expect(a.status).toBe('failed')
