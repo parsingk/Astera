@@ -491,6 +491,8 @@ export const es: Catalog = {
   'settings.plugins.catalog.save': 'Configurar el catálogo',
   'settings.plugins.catalog.official': 'Catálogo oficial de Astera',
   'settings.plugins.catalog.officialBadge': 'Oficial',
+  'settings.plugins.catalog.deprecatedBadge': 'Sin mantenimiento',
+  'settings.plugins.catalog.showReplacement': 'Ver {name}',
   'settings.plugins.catalog.useOwn': 'Usar mi propio catálogo',
   'settings.plugins.catalog.ownHint': 'Indica la dirección del índice de un catálogo en el que confíes y la clave pública que comprueba su firma. Sustituye al catálogo oficial hasta que vuelvas a él.',
   'settings.plugins.catalog.backToOfficial': 'Volver al catálogo oficial',

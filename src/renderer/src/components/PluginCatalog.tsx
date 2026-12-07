@@ -28,11 +28,18 @@ export interface CatalogFilter {
 
 export const DEFAULT_CATALOG_FILTER: CatalogFilter = { query: '', category: '', source: 'all', trust: '', shows: 'runs' }
 
+/** Whether a catalog row says its plugin is no longer maintained (PE-J). */
+const isDeprecated = (p: Row): boolean => isRow(p.deprecated) && str(p.deprecated.reason) !== ''
+
+/** The filter that finds a deprecated plugin's replacement (PE-J): its id, with every other filter cleared and whatever
+ *  this Astera runs or not, so the replacement shows even when it needs a newer Astera. */
+export const replacementFilter = (_f: CatalogFilter, id: string): CatalogFilter => ({ query: id, category: '', source: 'all', trust: '', shows: 'all' })
+
 /** The plugins `f` finds: the query over id, name, publisher, description and tags, case folded, then the category,
- *  source, trust level and what runs here. */
+ *  source, trust level and what runs here; a deprecated one after the others (PE-J), each group in its given order. */
 export function filterCatalog<T extends Row>(plugins: readonly T[], f: CatalogFilter): T[] {
   const q = f.query.trim().toLowerCase()
-  return plugins.filter(
+  const found = plugins.filter(
     (p) =>
       (f.category === '' || p.category === f.category) &&
       (f.source === 'all' || (f.source === 'official') === (p.official === true)) &&
@@ -40,6 +47,7 @@ export function filterCatalog<T extends Row>(plugins: readonly T[], f: CatalogFi
       (f.shows === 'all' || isRow(p.latest) || isRow(p.installed)) &&
       (q === '' || [p.id, p.name, p.publisher, p.publisherName, p.description, ...strings(p.tags)].some((v) => str(v).toLowerCase().includes(q)))
   )
+  return [...found.filter((p) => !isDeprecated(p)), ...found.filter(isDeprecated)]
 }
 
 export function PluginCatalogView({
@@ -199,15 +207,26 @@ export function PluginCatalogView({
         const publisherName = str(p.publisherName)
         const newestUsable = changelogOf(p).find((v) => v.revoked === undefined)
         const whyNot = newestUsable ? unusableLine(newestUsable, t) : null
+        // PE-J: no longer maintained, why, and the plugin that replaces it by its name in this catalog (else its id)
+        const deprecated = isRow(p.deprecated) && str(p.deprecated.reason) !== '' ? p.deprecated : null
+        const replacement = deprecated ? str(deprecated.replacement) : ''
+        const replacementName = replacement !== '' ? str(plugins.find((x) => str(x.id) === replacement)?.name) || replacement : ''
         return (
           <div key={id} className="plugin-catalog-card">
             <div className="plugin-catalog-title">
               <strong>{str(p.name) || id}</strong>
               <span className="plugin-inspector-dim">{id}</span>
               {p.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
+              {deprecated && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
               <span className={`plugin-trust is-${str(p.trustLevel) === 'restricted-ui' || str(p.trustLevel) === 'declarative' ? str(p.trustLevel) : 'trusted'}`}>{trustLabel(p.trustLevel, t)}</span>
             </div>
             {str(p.description) !== '' && <p className="plugin-catalog-desc">{str(p.description)}</p>}
+            {deprecated && <p className="settings-hint is-warning">{t('settings.plugins.deprecated', { reason: str(deprecated.reason) })}</p>}
+            {replacement !== '' && (
+              <button className="settings-gen-refresh plugin-catalog-replacement" onClick={() => onFilter(replacementFilter(filter, replacement))}>
+                {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
+              </button>
+            )}
             <div className="plugin-catalog-facts">
               <span>{latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')}</span>
               {/* Final review I2: and why, from its newest version not revoked */}

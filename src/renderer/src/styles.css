@@ -4097,6 +4097,9 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-catalog-own > summary { cursor: pointer; font-size: 12px; color: var(--text-dim); }
 .plugin-catalog-own[open] > summary { margin-bottom: 6px; }
 .plugin-trust.is-official { color: var(--accent); border-color: var(--accent); }
+/* PE-J: a plugin its catalog says is no longer maintained */
+.plugin-trust.is-deprecated { color: var(--warn); border-color: var(--warn); }
+.plugin-catalog-replacement { align-self: flex-start; }
 /* PE-E part 1: a plugin's details, an install's stage with Cancel, what this Astera cannot use, and what a screen reader
    alone hears */
 .plugin-catalog-details > summary { cursor: pointer; color: var(--text-dim); }

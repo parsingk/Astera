@@ -487,6 +487,8 @@ export const ja: Catalog = {
   'settings.plugins.catalog.save': 'カタログを設定',
   'settings.plugins.catalog.official': 'Astera 公式カタログ',
   'settings.plugins.catalog.officialBadge': '公式',
+  'settings.plugins.catalog.deprecatedBadge': 'メンテナンス終了',
+  'settings.plugins.catalog.showReplacement': '{name} を表示',
   'settings.plugins.catalog.useOwn': '自分のカタログを使う',
   'settings.plugins.catalog.ownHint': '信頼するカタログのインデックスのアドレスと、そのインデックスの署名を確かめる公開鍵を入れてください。公式カタログに戻すまで、このカタログを使います。',
   'settings.plugins.catalog.backToOfficial': '公式カタログに戻す',

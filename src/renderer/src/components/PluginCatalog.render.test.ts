@@ -6,7 +6,7 @@ import { t as translate, type MessageKey, type MessageParams } from '../../../co
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
-const { PluginCatalogView, filterCatalog, installedKey } = await import('./PluginCatalog')
+const { PluginCatalogView, filterCatalog, installedKey, replacementFilter } = await import('./PluginCatalog')
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 
 const HELLO = {
@@ -264,6 +264,35 @@ describe('PluginCatalogView, final review fixes', () => {
     const elsewhere = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installedCatalogRevoked: 'leaks a token' }] })
     expect(elsewhere).toContain(en('settings.plugins.catalogRevoked', { reason: 'leaks a token' }))
     expect(elsewhere).not.toContain(en('settings.plugins.replacement', { version: '0.2.0' }))
+  })
+
+  // PE-J design §2: a deprecated plugin is marked, said why, listed after the others and still installable
+  describe('a deprecated plugin', () => {
+    const OLD = { ...HELLO, id: 'astera-old', name: 'Old', installed: null, newPermissions: undefined, deprecated: { reason: 'Moved to Next', replacement: 'astera-next' } }
+    const NEXT = { ...HELLO, id: 'astera-next', name: 'Next Panel', installed: null, newPermissions: undefined }
+    const GONE = { ...HELLO, id: 'astera-gone', name: 'Gone', installed: null, newPermissions: undefined, deprecated: { reason: 'Unmaintained' } }
+
+    it('puts deprecated plugins after the others it finds, keeping each group’s order', () => {
+      expect(filterCatalog([OLD, NEXT, GONE, DUSK], ALL).map((p) => p.id)).toEqual(['astera-next', 'astera-dusk-theme', 'astera-old', 'astera-gone'])
+      expect(filterCatalog([OLD, NEXT, GONE], { ...ALL, query: 'old' }).map((p) => p.id)).toEqual(['astera-old'])
+    })
+
+    it('shows a deprecated plugin’s badge and reason, and a button that finds its replacement', () => {
+      const html = render({ configured: true, url: 'u', sequence: 1, plugins: [OLD, NEXT, GONE] })
+      expect(html).toContain('plugin-trust is-deprecated')
+      expect(html).toContain(en('settings.plugins.catalog.deprecatedBadge'))
+      expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Moved to Next' }))
+      expect(html).toContain(en('settings.plugins.catalog.showReplacement', { name: 'Next Panel' }))
+      expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Unmaintained' }))
+      // One button: the plugin with no replacement has none
+      expect(html.split('plugin-catalog-replacement').length).toBe(2)
+      expect(replacementFilter({ ...ALL, category: 'themes', query: 'x' }, 'astera-next')).toEqual({ ...ALL, category: '', source: 'all', trust: '', shows: 'all', query: 'astera-next' })
+    })
+
+    it('still offers to install a deprecated plugin', () => {
+      const html = render({ configured: true, url: 'u', sequence: 1, plugins: [GONE] })
+      expect(html).toContain(en('settings.plugins.catalog.install'))
+    })
   })
 
   it('shows when the index stops being good to install from', () => {

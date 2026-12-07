@@ -497,6 +497,8 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.catalog.save': 'Set the catalog',
   'settings.plugins.catalog.official': 'Official Astera catalog',
   'settings.plugins.catalog.officialBadge': 'Official',
+  'settings.plugins.catalog.deprecatedBadge': 'Not maintained',
+  'settings.plugins.catalog.showReplacement': 'Show {name}',
   'settings.plugins.catalog.useOwn': 'Use my own catalog instead',
   'settings.plugins.catalog.ownHint': 'Give the index address of a catalog you trust and the public key its index is signed with. It replaces the official catalog until you go back.',
   'settings.plugins.catalog.backToOfficial': 'Go back to the official catalog',

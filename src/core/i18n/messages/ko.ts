@@ -502,6 +502,8 @@ export const ko = {
   'settings.plugins.catalog.save': '카탈로그 설정',
   'settings.plugins.catalog.official': 'Astera 공식 카탈로그',
   'settings.plugins.catalog.officialBadge': '공식',
+  'settings.plugins.catalog.deprecatedBadge': '관리 중단',
+  'settings.plugins.catalog.showReplacement': '{name} 보기',
   'settings.plugins.catalog.useOwn': '내 카탈로그 쓰기',
   'settings.plugins.catalog.ownHint': '믿는 카탈로그의 인덱스 주소와 그 인덱스의 서명을 확인할 공개 키를 넣으세요. 공식 카탈로그로 돌아가기 전까지 이 카탈로그를 씁니다.',
   'settings.plugins.catalog.backToOfficial': '공식 카탈로그로 돌아가기',
