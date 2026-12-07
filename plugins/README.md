@@ -24,3 +24,4 @@ and installed the way any plugin is. Each one takes the path an outside author's
 | [Database Explorer](database-explorer) | `@astera-app/database-explorer` |
 | [Playwright Testing](playwright-testing) | `@astera-app/playwright-testing` |
 | [GitLab Integration](gitlab-integration) | `@astera-app/gitlab-integration` |
+| [Jira Integration](jira-integration) | `@astera-app/jira-integration` |
