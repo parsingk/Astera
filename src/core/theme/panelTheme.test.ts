@@ -66,6 +66,17 @@ describe('the panel theme table', () => {
     for (const name of PANEL_THEME_VARIABLES) expect(css.split(`${name}:`).length - 1, name).toBe(1)
     expect(css).toContain('--astera-bg: #0a0a0a;')
   })
+
+  it('gives the page the app’s scrollbars, as styles.css draws them, from the panel’s variables', () => {
+    const app = readFileSync(path.join(root, 'src/renderer/src/styles.css'), 'utf8')
+    const rules = [...app.matchAll(/^::-webkit-scrollbar[^{\n]*\{[^}\n]*\}$/gm)].map((m) => m[0])
+    expect(rules.length).toBe(5)
+    const css = panelThemeCss(panelThemeVars(themeById('umbra')))
+    for (const r of rules) expect(css).toContain(r.replace(/var\(--(?!astera-)/g, 'var(--astera-'))
+    // After the variables they read, and none names an app variable a panel does not have
+    expect(css.indexOf('::-webkit-scrollbar')).toBeGreaterThan(css.indexOf(':root {'))
+    for (const v of css.matchAll(/var\((--[a-z-]+)/g)) expect(PANEL_THEME_VARIABLES).toContain(v[1])
+  })
 })
 
 describe('the font files', () => {

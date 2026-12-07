@@ -9,7 +9,8 @@ is the guide.
   (percent-encoded), sent as `base64(user:secret)`, both forms redacted from what comes back.
 - `PANEL_THEME_VARIABLES`: the CSS variables Astera sets on a panel page, from the theme the person picked, before the
   page's first paint and again when they pick another (`window` then gets an `astera:themechange` event). A panel draws
-  from them to look like the app in every theme; write each with a fallback.
+  from them to look like the app in every theme; write each with a fallback. The same style gives the page the app's
+  scrollbars, which a rule of the page's own overrides.
 - `window.astera.clipboard.writeText(text)`: writes text to the clipboard right after the person's click or key press in
   the panel; the call, `{ text }` as JSON, is at most 10 MiB. No permission; nothing reads the clipboard.
 - `ctx.storage`: the plugin's own store in Host code, the one its panels reach with `window.astera.storage`.
@@ -24,6 +25,8 @@ is the guide.
 - `window.astera.jobs.fromSource(itemId)`: a job source plugin's panel opens Astera's own window for making a Job from one
   of its items, in the panel's project, after the person's click; the person makes the Job there. New refusal code
   `NOT_A_SOURCE`.
+- `JobSourceItem.key`: the name a person knows an item by (`ENG-123`, `group/web#12`), at most 100 characters; Astera's
+  window lists the item by it instead of its opaque `id`.
 - `ctx.statusBar.set(id, text)`: Host code changes the text of one of its own status bar items (at most 24 characters,
   one line; an empty text shows the manifest's again), shown at once and then at most once a second per item.
 

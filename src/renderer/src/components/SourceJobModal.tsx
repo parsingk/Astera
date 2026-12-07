@@ -32,6 +32,8 @@ export interface SourceRow {
 /** An item as `sources-items` answers it, and as `sources-show` answers it read whole. */
 export interface ItemRow {
   id: string
+  /** The name a person knows it by, shown in the id's place when the source gives one. */
+  key?: string
   title: string
   status?: string
   url?: string
@@ -253,7 +255,7 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
                           p.onPick(i.id)
                         }}
                       >
-                        <span className="source-id">{i.id}</span>
+                        <span className="source-id">{i.key ?? i.id}</span>
                         <span className="source-title">{i.title}</span>
                         {i.status !== undefined && <span className="source-status">{i.status}</span>}
                         {(i.jobs?.length ?? 0) > 0 && (
@@ -286,7 +288,7 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
               {p.detail !== null ? (
                 <>
                   <h3>
-                    {p.detail.id} {p.detail.title}
+                    {p.detail.key ?? p.detail.id} {p.detail.title}
                   </h3>
                   {/* Why it cannot be picked, a cut and the way to the ticket come before a body of up to 20,000
                       characters, so they are in view (4c final review M7, M8) */}

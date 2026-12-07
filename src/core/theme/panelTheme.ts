@@ -136,11 +136,22 @@ export function fontFacesFor(vars: Record<string, string>): string {
   return rules.join('\n')
 }
 
-/** The text of the one <style> a panel's preload writes: the font faces, then the variables on :root. */
+/** The app's scrollbars (styles.css draws them so; a test keeps the two the same), from the panel's variables: a panel's
+ *  page otherwise gets Chromium's own, wide and light against the app's. A page's own rule for them comes later and wins. */
+const SCROLLBARS = [
+  '::-webkit-scrollbar { width: 10px; height: 10px; }',
+  '::-webkit-scrollbar-track { background: transparent; }',
+  '::-webkit-scrollbar-thumb { background: var(--astera-elevated); border-radius: var(--astera-radius); border: 2px solid transparent; background-clip: padding-box; }',
+  '::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--astera-elevated), #fff 8%); background-clip: padding-box; }',
+  '::-webkit-scrollbar-corner { background: transparent; }'
+].join('\n')
+
+/** The text of the one <style> a panel's preload writes: the font faces, the variables on :root, then the app's
+ *  scrollbars drawn from them. */
 export function panelThemeCss(vars: Record<string, string>): string {
   const faces = fontFacesFor(vars)
   const body = Object.entries(vars)
     .map(([name, value]) => `  ${name}: ${value};`)
     .join('\n')
-  return `${faces === '' ? '' : `${faces}\n`}:root {\n${body}\n}\n`
+  return `${faces === '' ? '' : `${faces}\n`}:root {\n${body}\n}\n${SCROLLBARS}\n`
 }

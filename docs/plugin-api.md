@@ -252,8 +252,9 @@ What `listItems` is asked: `query` (the person's search) and `cursor` (the page 
 ### `JobSourceItem`
 
 One ticket or issue: `id` (your own opaque id, 1 to 200 characters with no control characters, or the item is
-refused), `title` (cut at 300), and optional `status` (cut at 100), `url` (kept when http or https) and `summary` (cut
-at 1,000).
+refused), `title` (cut at 300), and optional `key` (the name a person knows the item by, such as `ENG-123`, cut at 100;
+Astera's window lists the item by it, else by `id`), `status` (cut at 100), `url` (kept when http or https) and
+`summary` (cut at 1,000).
 
 ### `JobSourcePage`
 
@@ -508,7 +509,9 @@ const PANEL_THEME_VARIABLES = ['--astera-bg', '--astera-rail', '--astera-panel',
 The CSS variables Astera sets on a panel page's `:root` from the theme the person picked (a plugin theme too), before
 the page's first paint, and sets again when they pick another; `window` then gets an `astera:themechange` event, after
 which `getComputedStyle(document.documentElement)` reads the new values. Write each with a fallback, such as
-`var(--astera-bg, #0a0a0a)`, so the page still draws where Astera is not (a browser, a test).
+`var(--astera-bg, #0a0a0a)`, so the page still draws where Astera is not (a browser, a test). The same style gives the
+page the app's own scrollbars (`::-webkit-scrollbar` rules drawn from these variables); a rule of the page's own for them
+comes later and wins.
 
 | Variables | What they are |
 |---|---|

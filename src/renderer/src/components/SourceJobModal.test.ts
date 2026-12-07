@@ -107,6 +107,17 @@ describe('SourceJobView', () => {
     expect(render({ source: 'github', list: { ...list, cut: true } })).toContain('jobs.source.cut')
   })
 
+  it('shows an item by the name a person knows it by when its source gives one, else by its id', () => {
+    const list = { ...EMPTY_LIST, items: [{ id: '083c5207535d:10002', key: 'ENG-2', title: 'CSV export', selectable: true, jobs: [] }, { id: '13', title: 'Add a thing', selectable: true, jobs: [] }] }
+    const html = render({ source: 'github', list })
+    expect(html).toContain('<span class="source-id">ENG-2</span>')
+    expect(html).not.toContain('083c5207535d:10002')
+    expect(html).toContain('<span class="source-id">13</span>')
+    const detail = { id: '083c5207535d:10002', key: 'ENG-2', title: 'CSV export', selectable: true, jobs: [] }
+    const shown = render({ source: 'github', picked: detail.id, detail })
+    expect(shown).toMatch(/<h3>ENG-2 CSV export<\/h3>/)
+  })
+
   it('shows a source’s error in the list’s place, with Try again', () => {
     const html = render({ source: 'astera-linear-source', list: { ...EMPTY_LIST, error: 'the Linear source could not list items: 401 Unauthorized' } })
     expect(html).toContain('the Linear source could not list items: 401 Unauthorized')

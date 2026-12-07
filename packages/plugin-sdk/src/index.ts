@@ -175,9 +175,12 @@ export interface JobSourceQuery {
 
 /** One item of a job source: a ticket, an issue. Astera refuses an item whose `id` is not 1 to 200 characters with no
  *  control characters (it is your own, opaque id, `ENG-123` say), cuts `title` at 300 characters, `status` at 100 and
- *  `summary` at 1,000, and keeps `url` only when it is http or https. */
+ *  `summary` at 1,000, and keeps `url` only when it is http or https. `key` is the name a person knows the item by
+ *  (`ENG-123`, `group/web#12`), cut at 100: Astera's window lists the item by it, else by `id`, so give one when your
+ *  `id` is not a name a person would recognise. */
 export interface JobSourceItem {
   id: string
+  key?: string
   title: string
   status?: string
   url?: string
