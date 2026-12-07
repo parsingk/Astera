@@ -673,7 +673,10 @@ nothing in Astera, so they work without the app and inside an agent session.
 `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), the manifest field it is about when there is one, and the sentence an install
 would give. What an install still takes is a warning, not a problem: a plugin this Astera would not run
 (`INCOMPATIBLE`), no license named (`LICENSE_MISSING`), one Astera does not know (`LICENSE_UNKNOWN`), no LICENSE file at
-the top (`LICENSE_FILE_MISSING`), and a name the official registry keeps for Astera's own plugins (`NAME_RESERVED`).
+the top (`LICENSE_FILE_MISSING`), a name the official registry keeps for Astera's own plugins (`NAME_RESERVED`), and
+`@astera-app/plugin-sdk` carried in `bundleDependencies` with no script of the plugin importing it (`SDK_UNUSED`: its types
+are for an editor, so it belongs in `devDependencies`). `pack` passes the same warnings on, and `registry-validate` names
+an `SDK_UNUSED` package for the maintainer.
 
 `init` writes a new folder from a template (`ui`, a panel; `host`, a plugin Astera runs; `check`, a completion check;
 `source`, a job source) and refuses a folder that already holds files. Its package.json names the license, Apache-2.0

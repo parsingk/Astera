@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkPluginFolder } from './folderCheck'
+import { checkPluginFolder, sdkCopyWarning } from './folderCheck'
 import { PLUGIN_SERVED_CAPABILITIES } from './manager'
 
 // Phase 2 step 4a (spec E4 validate): a plugin folder checked the way an install checks it, every problem named by a code
@@ -44,6 +44,43 @@ async function folder(pkg: unknown, files: Record<string, string> = { 'ui/index.
 const codes = (r: { problems: { code: string }[] }): string[] => r.problems.map((p) => p.code)
 
 describe('checkPluginFolder', () => {
+  // PE-J design §4: an SDK copy the package carries and no shipped script imports is warned; the SDK's runtime code a
+  // script does import is left alone
+  describe('the SDK copy nothing imports (PE-J)', () => {
+    const SDK = '@astera-app/plugin-sdk'
+    const carried = { dependencies: { [SDK]: '0.4.0' }, bundleDependencies: [SDK] }
+    const sdkFiles = { [`node_modules/${SDK}/package.json`]: JSON.stringify({ name: SDK, version: '0.4.0' }), [`node_modules/${SDK}/index.js`]: `export * from '${SDK}/panel'` }
+    const base = { 'ui/index.html': '<!doctype html>', LICENSE: 'MIT License' }
+
+    // Review Focus 2: a comment or a JSDoc type is not an import
+    it('warns when the SDK is bundled and only a comment or a JSDoc type names it', async () => {
+      const f = await folder(uiPlugin(carried), {
+        ...base,
+        ...sdkFiles,
+        'ui/app.js': `/** @type {import('${SDK}').PluginDefinition} */\nconst p = {}\n// see require('${SDK}')\n/* import x from '${SDK}' */\nexport default p\n`
+      })
+      expect(await sdkCopyWarning(f)).toMatchObject({ code: 'SDK_UNUSED', message: expect.stringMatching(/devDependencies/) })
+      expect((await checkPluginFolder(f, host)).warnings.map((w) => w.code)).toContain('SDK_UNUSED')
+    })
+
+    it('does not warn when a shipped script imports the SDK or its panel part', async () => {
+      for (const body of [`import { definePlugin } from '${SDK}'\nexport default definePlugin({})\n`, `const panel = require("${SDK}/panel")\n`, `import '${SDK}'\n`, `const m = await import('${SDK}/panel')\n`]) {
+        const f = await folder(uiPlugin(carried), { ...base, ...sdkFiles, 'ui/app.mjs': body })
+        expect(await sdkCopyWarning(f), body).toBeNull()
+      }
+    })
+
+    it('does not warn when the SDK is not bundled', async () => {
+      expect(await sdkCopyWarning(await folder(uiPlugin({ devDependencies: { [SDK]: '0.4.0' } }), base))).toBeNull()
+      expect(await sdkCopyWarning(await folder(uiPlugin({ dependencies: { [SDK]: '0.4.0' } }), base))).toBeNull()
+    })
+
+    it('counts bundleDependencies: true as carrying a listed SDK', async () => {
+      const f = await folder(uiPlugin({ dependencies: { [SDK]: '0.4.0' }, bundleDependencies: true }), { ...base, ...sdkFiles, 'ui/app.js': 'export default {}\n' })
+      expect(await sdkCopyWarning(f)).toMatchObject({ code: 'SDK_UNUSED' })
+    })
+  })
+
   it('passes the samples: a restricted UI plugin and a trusted one', async () => {
     const ui = await checkPluginFolder(path.join(examples, 'hello-panel'), host)
     expect(ui).toMatchObject({ plugin: { id: 'astera-hello-panel', name: 'astera-hello-panel', version: '0.1.0', trust: 'restricted-ui' }, problems: [] })

@@ -21,6 +21,7 @@ import { parseManifest } from '../core/plugins/manifest'
 import { parseStrictJson } from '../core/plugins/strictJson'
 import { acceptKeyList, generateCatalogKey, isEd25519PublicKey, signIndex, verifyIndex, type CatalogKey } from '../host/plugins/catalogVerify'
 import { createFetcher } from '../host/plugins/fetchBytes'
+import { sdkCopyWarning } from '../host/plugins/folderCheck'
 import { PackageRefused, extractPackage } from '../host/plugins/tarball'
 import { OFFICIAL_CATALOG, keysUrl, type OfficialCatalog } from '../host/plugins/trustRoot'
 import { pluginDevCommand, within } from './pluginDev'
@@ -506,6 +507,9 @@ async function validate(a: Ctx): Promise<Outcome> {
             else {
               const mismatch = entryMismatch(read.manifest, e, v)
               if (mismatch !== null) problems.push(`${e.id} ${v.version}: ${mismatch}`)
+              // PE-J design §4: an SDK copy nothing in the package imports, for the maintainer to hear
+              const sdk = await sdkCopyWarning(out)
+              if (sdk !== null) warnings.push(`${e.id} ${v.version}: ${sdk.message}`)
             }
           } catch (err) {
             problems.push(`${e.id} ${v.version}: ${err instanceof PackageRefused ? err.message : `the package cannot be read: ${err instanceof Error ? err.message : String(err)}`}`)

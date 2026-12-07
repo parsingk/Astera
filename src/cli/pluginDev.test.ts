@@ -240,6 +240,23 @@ describe('astera plugins pack and dependencies', () => {
     expect((await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))).toEqual([])
   })
 
+  // PE-J design §4: pack says what validate says of an SDK copy nothing imports, and still writes the package
+  it('passes the SDK warning on with the package it writes', async () => {
+    const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'sdkcopy', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!init.ok) throw new Error(init.error.message)
+    const pkgFile = path.join(dir, 'sdkcopy', 'package.json')
+    const SDK = '@astera-app/plugin-sdk'
+    await fs.writeFile(pkgFile, JSON.stringify({ ...JSON.parse(await fs.readFile(pkgFile, 'utf8')), dependencies: { [SDK]: '0.4.0' }, bundleDependencies: [SDK] }))
+    await fs.mkdir(path.join(dir, 'sdkcopy', 'node_modules', '@astera-app', 'plugin-sdk'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'sdkcopy', 'node_modules', '@astera-app', 'plugin-sdk', 'package.json'), JSON.stringify({ name: SDK, version: '0.4.0' }))
+    await fs.writeFile(path.join(dir, 'sdkcopy', 'node_modules', '@astera-app', 'plugin-sdk', 'index.js'), 'export {}')
+    await fs.writeFile(path.join(dir, 'sdkcopy', 'package-lock.json'), JSON.stringify({ name: 'sdkcopy', lockfileVersion: 3, packages: {} }))
+    const r = await pluginDevCommand({ cmd: 'plugins-pack', args: { path: 'sdkcopy' }, cwd: dir, version: '1.6.0' })
+    expect(r.ok).toBe(true)
+    expect(r.ok && (r.body.warnings as { code: string }[]).map((w) => w.code)).toContain('SDK_UNUSED')
+    expect((await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))).toEqual(['sdkcopy-0.1.0.tgz'])
+  })
+
   // PE-B part 3 (spec pack): bundled dependencies with nothing recording their versions are packed, and said so
   it('pack answers LOCKFILE_MISSING as a warning and still writes the package', async () => {
     const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'bundled', template: 'host' }, cwd: dir, version: '1.6.0' })

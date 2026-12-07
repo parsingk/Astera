@@ -891,7 +891,10 @@ warning: that this Astera would not run it (`INCOMPATIBLE`), that package.json n
 official registry lists only a plugin that names one), one that is not an SPDX id Astera knows, an expression of them,
 `LicenseRef-<name>`, `UNLICENSED` or `SEE LICENSE IN <file>` (`LICENSE_UNKNOWN`), that no LICENSE file is at the top
 (`LICENSE_FILE_MISSING`, unless it is `UNLICENSED`), and a name under `@astera-app/` or starting with `astera.`, which the
-official registry keeps for Astera's own plugins (`NAME_RESERVED`). Neither starts a Host or changes anything in Astera.
+official registry keeps for Astera's own plugins (`NAME_RESERVED`), and `@astera-app/plugin-sdk` carried in
+`bundleDependencies` while no script the plugin ships imports it (`SDK_UNUSED`): the SDK's types are for your editor, so
+it belongs in `devDependencies`, and only a script that imports `definePlugin` or the panel part needs it carried. Neither
+starts a Host or changes anything in Astera.
 
 ```sh
 astera plugins init my-plugin --template host

@@ -88,6 +88,22 @@ describe('plugins registry-validate', () => {
     expect(bad.ok === false && bad.error.message).toMatch(/astera-hello-panel 0\.1\.0: artifacts\/astera-hello-panel-0\.1\.0\.tgz is \d+ bytes, not \d+/)
   })
 
+  // PE-J design §4: the maintainer hears of an SDK copy a submitted package carries and no script of it imports
+  it('warns of a package that carries an SDK copy nothing imports', async () => {
+    await copyPluginFolder(path.join(examples, 'hello-panel'), path.join(dir, 'hello'))
+    const SDK = '@astera-app/plugin-sdk'
+    const pkgFile = path.join(dir, 'hello', 'package.json')
+    await fs.writeFile(pkgFile, JSON.stringify({ ...JSON.parse(await fs.readFile(pkgFile, 'utf8')), dependencies: { [SDK]: '0.4.0' }, bundleDependencies: [SDK] }))
+    await fs.mkdir(path.join(dir, 'hello', 'node_modules', '@astera-app', 'plugin-sdk'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'hello', 'node_modules', '@astera-app', 'plugin-sdk', 'package.json'), JSON.stringify({ name: SDK, version: '0.4.0' }))
+    await fs.writeFile(path.join(dir, 'hello', 'node_modules', '@astera-app', 'plugin-sdk', 'index.js'), 'export {}')
+    await fs.writeFile(path.join(dir, 'hello', 'package-lock.json'), JSON.stringify({ name: 'astera-hello-panel', lockfileVersion: 3, packages: {} }))
+    const b = await okBody('plugins-publish', { path: 'hello', artifactUrl: 'artifacts/astera-hello-panel-0.1.0.tgz', publisher: 'example', category: 'development', out: 'registry/artifacts/astera-hello-panel-0.1.0.tgz' })
+    await fs.writeFile(path.join(dir, 'registry', 'index.json'), JSON.stringify({ schemaVersion: 1, sequence: 1, expires: '2099-01-01T00:00:00Z', plugins: [b.entry] }))
+    const v = await okBody('plugins-registry-validate', { path: 'registry/index.json' })
+    expect(v.warnings).toEqual([expect.stringMatching(/^astera-hello-panel 0\.1\.0: the package carries @astera-app\/plugin-sdk, and no script it ships imports it/)])
+  })
+
   it('names each problem of an index it cannot read', async () => {
     await fs.writeFile(path.join(dir, 'index.json'), JSON.stringify({ schemaVersion: 1, sequence: 0, expires: 'x', plugins: [] }))
     const r = await run('plugins-registry-validate', { path: 'index.json' })

@@ -34,6 +34,8 @@ export type FolderProblemCode =
   | 'NAME_RESERVED'
   /** `plugins pack` only, a warning: it bundles dependencies with no package-lock.json to record their versions. */
   | 'LOCKFILE_MISSING'
+  /** A warning (PE-J design §4): the package carries @astera-app/plugin-sdk and no script it ships imports it. */
+  | 'SDK_UNUSED'
 
 export interface FolderProblem {
   code: FolderProblemCode
@@ -84,7 +86,8 @@ export async function checkPluginFolder(
   const plugin = { id: m.id, name: m.name, version: m.version, trust: m.trust }
   const problems: FolderProblem[] = []
   const incompatible = incompatibility(m, host)
-  const warnings = [...(incompatible !== null ? [problemOf('INCOMPATIBLE', incompatible)] : []), ...(await namingWarnings(folder, pkg.pkg, m.name))]
+  const sdk = await sdkCopyWarning(folder)
+  const warnings = [...(incompatible !== null ? [problemOf('INCOMPATIBLE', incompatible)] : []), ...(await namingWarnings(folder, pkg.pkg, m.name)), ...(sdk !== null ? [sdk] : [])]
 
   const layout = await layoutProblem(folder)
   if (layout !== null) return { plugin, problems: [problemOf('LAYOUT_REFUSED', layout)], warnings }
@@ -106,6 +109,51 @@ export async function checkPluginFolder(
     if (m.ui !== undefined && !(await isFile(m.ui))) problems.push(problemOf('UI_MISSING', `the ui ${m.ui} is not a file in the plugin`))
   }
   return { plugin, problems, warnings, ...(opts.keepCopy !== undefined && walked ? { copy: opts.keepCopy } : {}) }
+}
+
+const SDK_NAME = '@astera-app/plugin-sdk'
+/** An import of the SDK or one of its parts: `from '…'`, `import('…')`, `require('…')` or a bare `import '…'`. */
+const SDK_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"`])@astera-app\/plugin-sdk(?:\/[^'"`]*)?\1/
+const SCRIPT = /\.(?:js|mjs|cjs)$/i
+/** A script with its comments taken out, near enough for finding an import: block comments, then a line's `//` comment
+ *  unless it follows a colon (an address). A `//` inside a quoted string can take a real import with it, which errs
+ *  toward the warning. */
+const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\])\/\/[^\n]*/gm, '$1')
+
+/** The SDK copy nothing runs (PE-J design §4): when the package at `root` carries @astera-app/plugin-sdk (its
+ *  bundleDependencies name it, or are `true` while its dependencies list it) and no script it ships outside node_modules
+ *  imports or requires it, a warning: the SDK's types are for an editor, and its runtime code only for a script that
+ *  imports it. Null otherwise, and for a package.json that does not read. */
+export async function sdkCopyWarning(root: string): Promise<FolderProblem | null> {
+  let pkg: Record<string, unknown>
+  try {
+    const read = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')) as unknown
+    if (typeof read !== 'object' || read === null) return null
+    pkg = read as Record<string, unknown>
+  } catch {
+    return null
+  }
+  const deps = typeof pkg.dependencies === 'object' && pkg.dependencies !== null ? (pkg.dependencies as Record<string, unknown>) : {}
+  const bundled = pkg.bundleDependencies ?? pkg.bundledDependencies
+  const carried = Array.isArray(bundled) ? bundled.includes(SDK_NAME) : bundled === true && SDK_NAME in deps
+  if (!carried) return null
+  const scripts: string[] = []
+  const walk = async (dir: string): Promise<void> => {
+    for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (e.isDirectory()) {
+        if (e.name !== 'node_modules' && e.name !== '.git') await walk(path.join(dir, e.name))
+      } else if (e.isFile() && SCRIPT.test(e.name)) scripts.push(path.join(dir, e.name))
+    }
+  }
+  await walk(root)
+  for (const file of scripts) {
+    const text = await fs.readFile(file, 'utf8').catch(() => '')
+    if (SDK_IMPORT.test(withoutComments(text))) return null
+  }
+  return {
+    code: 'SDK_UNUSED',
+    message: `the package carries ${SDK_NAME}, and no script it ships imports it: list it in devDependencies instead, or drop it from bundleDependencies`
+  }
 }
 
 /** A LICENSE or LICENCE file at the folder's top, with any extension (what pack always carries). */
