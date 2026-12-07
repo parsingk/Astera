@@ -1,0 +1,56 @@
+{
+  "name": "@astera-app/trivy-check",
+  "version": "0.1.0",
+  "private": true,
+  "displayName": "Trivy Security Scanner",
+  "description": "A completion check that fails a Task only on the vulnerable dependencies it brought, scanned by your own Trivy against a database you update on a press, with ignore entries honoured only when justified and dated.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/parsingk/Astera",
+    "directory": "plugins/trivy-check"
+  },
+  "files": [
+    "index.mjs",
+    "lib",
+    "ui",
+    "CHANGELOG.md"
+  ],
+  "astera": {
+    "apiVersion": "2",
+    "entry": "index.mjs",
+    "ui": "ui/index.html",
+    "minAsteraVersion": "1.5.7",
+    "capabilities": ["completion-check"],
+    "permissions": ["commands.register", "panels.register", "workspace.read"],
+    "settingsSchema": {
+      "type": "object",
+      "properties": {
+        "trivyPath": {
+          "type": "string",
+          "title": "Trivy",
+          "description": "The absolute path of the trivy program to run. Empty: trivy on PATH."
+        },
+        "threshold": {
+          "type": "string",
+          "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
+          "default": "HIGH",
+          "title": "Fail at",
+          "description": "The lowest severity that fails a Task, counting only vulnerabilities the Task brought."
+        },
+        "staleDays": {
+          "type": "integer",
+          "default": 7,
+          "title": "Database age limit (days)",
+          "description": "A vulnerability database older than this (1 to 30 days) makes the check say it cannot tell: press Update in the panel."
+        }
+      }
+    },
+    "contributes": {
+      "panels": [{ "id": "trivy", "title": "Trivy" }],
+      "commands": [{ "id": "open", "title": "Open Trivy Security Scanner", "panel": "trivy" }],
+      "sidebar": [{ "id": "side", "title": "Trivy", "panel": "trivy" }]
+    }
+  }
+}

@@ -25,3 +25,4 @@ and installed the way any plugin is. Each one takes the path an outside author's
 | [Playwright Testing](playwright-testing) | `@astera-app/playwright-testing` |
 | [GitLab Integration](gitlab-integration) | `@astera-app/gitlab-integration` |
 | [Jira Integration](jira-integration) | `@astera-app/jira-integration` |
+| [Trivy Security Scanner](trivy-check) | `@astera-app/trivy-check` |
