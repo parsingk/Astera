@@ -47,9 +47,34 @@
     else if (f.assignee === 'unassigned') parts.push('assignee is EMPTY')
     if (Array.isArray(f.types) && f.types.length > 0) parts.push(`issuetype in ${list(f.types)}`)
     if (Array.isArray(f.statusCategories) && f.statusCategories.length > 0) parts.push(`statusCategory in ${list(f.statusCategories)}`)
+    if (Array.isArray(f.ids) && f.ids.length > 0) {
+      if (!f.ids.every((x) => /^\d{1,18}$/.test(String(x)))) throw new Error('an issue id is a number')
+      parts.push(`id in (${f.ids.join(', ')})`)
+    }
     if (typeof f.updatedSince === 'string' && f.updatedSince !== '') parts.push(`updated >= ${quote(f.updatedSince)}`)
     if (typeof f.text === 'string' && f.text.trim() !== '') parts.push(`text ~ ${quote(f.text.trim())}`)
     return `${parts.join(' AND ')} ORDER BY updated DESC`
+  }
+
+  /** The longest a rate limit is waited out, and the wait when Jira says nothing. */
+  const RATE_MAX_MS = 10 * 60 * 1000
+  const RATE_DEFAULT_MS = 60 * 1000
+
+  /** What an answer's status means: ok, a refused token, no access, not there, a rate limit (with how long to wait, from
+   *  `Retry-After` in seconds), Jira failing, or anything else. */
+  function classify(status, headers, _now) {
+    if (status >= 200 && status < 300) return { kind: 'ok' }
+    if (status === 401) return { kind: 'auth' }
+    if (status === 403) return { kind: 'forbidden' }
+    if (status === 404) return { kind: 'not-found' }
+    if (status === 429) {
+      const raw = Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === 'retry-after')?.[1]
+      const s = Number(raw)
+      const ms = raw !== undefined && Number.isFinite(s) && s >= 0 ? s * 1000 : RATE_DEFAULT_MS
+      return { kind: 'rate', waitMs: Math.min(RATE_MAX_MS, Math.max(1000, Math.round(ms))) }
+    }
+    if (status >= 500) return { kind: 'server' }
+    return { kind: 'other' }
   }
 
   /** `ms` as JQL reads a date, `yyyy-MM-dd HH:mm`, in the account's time zone (JQL reads dates in the user's own zone);
@@ -158,5 +183,5 @@
     }
   }
 
-  Object.assign((globalThis.jira ??= {}), { normalizeSite, apiBase, goodProjectKey, quote, buildJql, jqlDate, adfToText, textToAdf })
+  Object.assign((globalThis.jira ??= {}), { normalizeSite, apiBase, goodProjectKey, quote, buildJql, classify, jqlDate, adfToText, textToAdf })
 })()

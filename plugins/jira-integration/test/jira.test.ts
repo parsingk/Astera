@@ -33,8 +33,29 @@ describe('buildJql', () => {
   it('keeps a value that looks like JQL a value', () => {
     expect(jira.buildJql({ project: 'ENG', labels: ['x") OR project = "OPS'] })).toBe('project = "ENG" AND labels in ("x\\") OR project = \\"OPS") ORDER BY updated DESC')
   })
+  it('narrows to issue ids, numbers only', () => {
+    expect(jira.buildJql({ project: 'ENG', ids: ['10001', '10002'] })).toBe('project = "ENG" AND id in (10001, 10002) ORDER BY updated DESC')
+    expect(() => jira.buildJql({ project: 'ENG', ids: ['1) OR (1=1'] })).toThrow()
+  })
   it('leaves out empty lists', () => {
     expect(jira.buildJql({ project: 'ENG', labels: [], types: [], statusCategories: [] })).toBe('project = "ENG" ORDER BY updated DESC')
+  })
+})
+
+describe('classify', () => {
+  const T = Date.parse('2026-12-07T10:00:00Z')
+  it('names what an answer means', () => {
+    expect(jira.classify(200, {}, T)).toEqual({ kind: 'ok' })
+    expect(jira.classify(401, {}, T)).toEqual({ kind: 'auth' })
+    expect(jira.classify(403, {}, T)).toEqual({ kind: 'forbidden' })
+    expect(jira.classify(404, {}, T)).toEqual({ kind: 'not-found' })
+    expect(jira.classify(503, {}, T)).toEqual({ kind: 'server' })
+    expect(jira.classify(400, {}, T)).toEqual({ kind: 'other' })
+  })
+  it('waits as long as a 429 asks, from Retry-After in seconds, 1 s to 10 minutes, a minute when it says nothing', () => {
+    expect(jira.classify(429, { 'Retry-After': '30' }, T)).toEqual({ kind: 'rate', waitMs: 30_000 })
+    expect(jira.classify(429, { 'retry-after': '99999' }, T)).toEqual({ kind: 'rate', waitMs: 600_000 })
+    expect(jira.classify(429, {}, T)).toEqual({ kind: 'rate', waitMs: 60_000 })
   })
 })
 
