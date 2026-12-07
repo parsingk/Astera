@@ -521,9 +521,20 @@ pre.agent-request {
 }
 .tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
   margin-left: auto;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.tabs button {
+  flex: none;
+}
+/* A short panel (a sidebar view, a small split) keeps its bar in the flow: fixed, it would cover the buttons below it */
+@media (max-height: 480px) {
+  .top {
+    position: static;
+  }
 }
 .tabs button {
   background: transparent;
@@ -607,7 +618,25 @@ pre.agent-request {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
 }
 .rowx.calls {
-  grid-template-columns: 70px 140px minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-columns: 70px minmax(170px, 0.9fr) minmax(0, 0.9fr) minmax(0, 2fr);
+}
+.rowx.calls > span:last-child,
+.facts .link-line .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.form h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 .mono {
   font-family: var(--astera-font-mono, ui-monospace, monospace);

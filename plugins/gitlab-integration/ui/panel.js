@@ -347,7 +347,7 @@
       el('section', { class: 'card agent' }, [
         el('div', { class: 'link-line' }, [el('span', { class: 'agent-pill', text: c.tool === 'create_merge_request' ? t('cardCreate') : t('cardComment') }), el('span', { class: 'grow' }), el('span', { class: 'dim', text: t('timeLeft', { n: view.minutesLeft(c.expiresAt, now) }) })]),
         el('div', { class: 'facts' }, [
-          el('div', { class: 'stack' }, [el('span', { class: 'k', text: t('cardAsked') }), el('span', { text: c.agent ? `${c.agent.name} (${c.agent.vendor})` : t('unknown') })]),
+          el('div', { class: 'stack' }, [el('span', { class: 'k', text: t('cardAsked') }), el('span', { text: c.agent ? `${c.agent.name} (${c.agent.vendor})` : t('askedTerminal') })]),
           el('div', { class: 'stack' }, [el('span', { class: 'k', text: t('cardConnection') }), el('span', { text: c.connection })]),
           el('div', { class: 'stack' }, [el('span', { class: 'k', text: t('cardProject') }), el('span', { class: 'mono', text: c.project })])
         ]),
@@ -369,8 +369,8 @@
     const callRows = calls.map((x) =>
       el('div', { class: 'rowx calls' }, [
         el('span', { class: 'faint', text: when(new Date(x.at).toISOString()) }),
-        el('span', { class: 'mono', text: x.tool }),
-        el('span', { text: x.agent ?? '' }),
+        el('span', { class: 'tool', text: x.tool, title: x.tool }),
+        el('span', { text: x.agent ?? t('askedTerminal') }),
         el('span', { class: x.outcome === 'done' ? '' : 'err-text', text: `${t(outcome[x.outcome] ?? 'outcomeFailed')}: ${x.summary}` })
       ])
     )
