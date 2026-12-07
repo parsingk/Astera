@@ -18,6 +18,8 @@ export const WATCHES_KEY = 'watch:list'
 export const stateKey = (id) => `watch:state:${id}`
 /** @param {string} key */
 export const proposalsKey = (key) => `proposals:${key}`
+/** The proposals the person hid in a project, by id: never proposed there again, by any watch. @param {string} key */
+export const hiddenKey = (key) => `hidden:${key}`
 export const SEEN_MAX = 5000
 export const PROPOSALS_MAX = 200
 export const FIRST_POLL_MAX = 50
@@ -297,7 +299,9 @@ export function createWatches(d) {
             list = list.filter((p) => p.watchId !== id || !r.asked.has(p.iid) || r.still.has(p.iid))
           }
           const have = new Set(list.map((p) => p.id))
-          list = [...fresh.filter((p) => !have.has(p.id)), ...list].filter((p) => !made.has(p.id)).slice(0, PROPOSALS_MAX)
+          const kept = await d.storage.get(hiddenKey(watch.projectKey))
+          const hidden = new Set(Array.isArray(kept) ? kept.filter((x) => typeof x === 'string') : [])
+          list = [...fresh.filter((p) => !have.has(p.id) && !hidden.has(p.id)), ...list].filter((p) => !made.has(p.id)).slice(0, PROPOSALS_MAX)
           if (JSON.stringify(list) !== JSON.stringify(before)) await d.storage.set(proposalsKey(watch.projectKey), list)
           /** @type {WatchState} */
           const next = { seen: newSeen.slice(-SEEN_MAX), projectId: /** @type {number} */ (pid), lastPollAt: new Date(d.now()).toISOString(), ...(checkpoint !== undefined ? { checkpoint } : {}) }
@@ -439,7 +443,13 @@ export function createWatches(d) {
 
     /** A proposal the person hid: it goes, and its issue stays seen. @param {string} key @param {string} proposalId */
     async hide(key, proposalId) {
-      await serial(async () => d.storage.set(proposalsKey(key), (await readProposals(key)).filter((p) => p.id !== proposalId)))
+      await serial(async () => {
+        await d.storage.set(proposalsKey(key), (await readProposals(key)).filter((p) => p.id !== proposalId))
+        // No watch of the project proposes it again, one added later included
+        const kept = await d.storage.get(hiddenKey(key))
+        const hidden = Array.isArray(kept) ? kept.filter((x) => typeof x === 'string') : []
+        if (!hidden.includes(proposalId)) await d.storage.set(hiddenKey(key), [...hidden, proposalId].slice(-SEEN_MAX))
+      })
       await updateStatus().catch(say)
       d.post({ t: 'proposals', projectKey: key })
     },

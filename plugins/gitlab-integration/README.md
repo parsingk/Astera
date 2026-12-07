@@ -81,7 +81,7 @@ a project is linked to by hand. The token is a panel secret Astera keeps. Removi
 
 ## What was verified, and against what
 
-- Unit tests with a mocked GitLab API (104).
+- Unit tests with a mocked GitLab API (134).
 - A real run on 2026-12-07 against a disposable GitLab CE 19.6.2 and a GitLab Runner 19.6.2 (shell executor) on this
   computer, through a scratch Astera Host and the panel on a hidden desktop, Umbra and Sirius, Korean and English:
   - adding the connection: Astera's address prompt, the token prompt, version 19.6.2 and scopes `api, read_api` shown;

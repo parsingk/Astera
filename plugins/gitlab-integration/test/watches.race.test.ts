@@ -79,6 +79,17 @@ describe('watches under concurrency (final review C1)', () => {
     expect(await ids(r.w)).toEqual([])
   })
 
+  // Batch D final review M1 (found in Jira Integration, inherited from here): a hidden issue came back from another watch
+  it('never proposes a hidden issue again in its project, from a watch added later either', async () => {
+    const r = rig({ projects: { 'g/a': [issue(1, 0, { labels: ['astera', 'bug'] })] } })
+    const a = await r.w.add({ projectRoot: ROOT, connectionId: 'c1', projectPath: 'g/a' })
+    await r.w.pollNow(a.id)
+    await r.w.hide(projectKeyOf(ROOT), 'c1:1#1')
+    const b = await r.w.add({ projectRoot: ROOT, connectionId: 'c1', projectPath: 'g/a', label: 'bug' })
+    await r.w.pollNow(b.id)
+    expect(await ids(r.w)).toEqual([])
+  })
+
   it('a watch removed while it polls leaves no proposal and no state behind', async () => {
     const r = rig({ projects: { 'g/a': [issue(1, 0)] } })
     const a = await r.w.add({ projectRoot: ROOT, connectionId: 'c1', projectPath: 'g/a' })
