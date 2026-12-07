@@ -111,16 +111,28 @@ describe('exportCommit', () => {
     }
   })
 
-  it('stops when cancelled, before or during the export, and leaves no folder behind', async () => {
+  it('stops when cancelled before the export, and leaves no folder behind', async () => {
     const out = path.join(top, 'cancelled')
     const ac = new AbortController()
     ac.abort()
     await expect(exportCommit(repo, first, out, git, ac.signal)).rejects.toThrow(/cancel/)
     expect(existsSync(out)).toBe(false)
+  })
+
+  // Found by PE-J's CI (Ubuntu): a cancel after the commit was listed and before its files were read was lost, as the
+  // reading listened only for a cancel still to come; the export then finished. The cancel lands in that gap here, on
+  // purpose, rather than after a timer that a busy machine may fire late
+  it('stops when cancelled between listing the commit and reading its files', async () => {
+    const out = path.join(top, 'cancelled-mid')
     const mid = new AbortController()
-    const going = exportCommit(repo, first, out, git, mid.signal)
-    setTimeout(() => mid.abort(), 1)
-    await expect(going).rejects.toThrow(/cancel/)
+    const gapped = {
+      run: async (args: string[], o: Parameters<typeof git.run>[1]) => {
+        const r = await git.run(args, o)
+        if (args.includes('ls-tree')) setImmediate(() => mid.abort())
+        return r
+      }
+    } as typeof git
+    await expect(exportCommit(repo, first, out, gapped, mid.signal)).rejects.toThrow(/cancel/)
     expect(existsSync(out)).toBe(false)
   })
 })

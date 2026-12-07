@@ -70,6 +70,8 @@ export async function fileAtCommit(root, commit, file, git) {
  */
 function catBatch(root, oids, onBlob, signal) {
   return new Promise((resolve, reject) => {
+    // A cancel that came before the reading began (between the listing and here) stops it too (found by PE-J's CI)
+    if (signal?.aborted) return reject(new Error('the export was cancelled'))
     const child = spawn('git', ['cat-file', '--batch'], { cwd: root, env: { ...childEnv(process.env), ...GIT_ENV }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
     let failed = /** @type {Error | null} */ (null)
     const end = (/** @type {Error} */ e) => {
