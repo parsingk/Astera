@@ -41,7 +41,7 @@ describe('nodeProcFactory', () => {
 })
 
 // An ACP agent's spawn (batch C 9): on macOS and Linux the agent leads its own process group and a kill ends the group
-const posixOnly = process.platform === 'win32'
+const onWindows = process.platform === 'win32'
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
@@ -67,7 +67,7 @@ describe('nodeProcFactory with a process group', () => {
     if (pid > 0 && alive(pid)) process.kill(pid, 'SIGKILL')
   }
 
-  it.skipIf(posixOnly)('a kill ends the processes the agent started too', async () => {
+  it.skipIf(onWindows)('a kill ends the processes the agent started too', async () => {
     const { p, child } = start(parentOfSleep(false), true)
     let pid = 0
     try {
@@ -81,7 +81,7 @@ describe('nodeProcFactory with a process group', () => {
     }
   })
 
-  it.skipIf(posixOnly)('a group that ignores SIGTERM is ended with SIGKILL after 3 seconds', async () => {
+  it.skipIf(onWindows)('a group that ignores SIGTERM is ended with SIGKILL after 3 seconds', async () => {
     const { p, child } = start(parentOfSleep(true), true)
     let pid = 0
     try {
@@ -98,7 +98,7 @@ describe('nodeProcFactory with a process group', () => {
     }
   }, 15_000)
 
-  it.skipIf(posixOnly)('without the option a kill reaches only the process, as a chat session’s always has', async () => {
+  it.skipIf(onWindows)('without the option a kill reaches only the process, as a chat session’s always has', async () => {
     const { p, child } = start(parentOfSleep(false), false)
     let pid = 0
     let exited = false

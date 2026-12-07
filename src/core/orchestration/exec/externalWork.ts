@@ -277,7 +277,8 @@ export function createExternalWorks(c: {
     /** One permission request, decided as the app-wide permission mode says. A Run stopped or a closed Dispatch ends the
      *  wait, and the agent is told it was cancelled. */
     const decideOne = async (req: AcpPermissionRequest): Promise<string | null> => {
-      if (stopped) return null
+      // Once the turn is asked to cancel, nothing more is allowed: ACP answers what is pending with `cancelled`
+      if (stopped || cancelling) return null
       let mode: AgentPermissionMode
       try {
         mode = await ext.permissionMode()
@@ -285,14 +286,14 @@ export function createExternalWorks(c: {
         // An unreadable setting is not a permission: the person is asked
         mode = 'manual'
       }
-      if (mode === 'yolo') return allowOptionOf(req)
+      if (mode === 'yolo') return stopped || cancelling ? null : allowOptionOf(req)
       if (req.options.length === 0) return null
       pauseClock()
       try {
         const labels = req.options.map(labelOf)
         const question = `외부 에이전트 ${name}의 권한 요청: ${req.title ?? req.kind ?? '알 수 없는 작업'}${req.kind && req.title ? ` (${req.kind})` : ''}`
         let questionId: string | undefined
-        while (!stopped) {
+        while (!stopped && !cancelling) {
           let reply: { status: number; body: unknown }
           try {
             reply = await ext.handle('ask', {
@@ -358,13 +359,14 @@ export function createExternalWorks(c: {
       const resolved = await (ext.resolve ?? resolveAgentCommand)(agent, ext.platform)
       if (dropped()) return
       if (!resolved.ok) return await fail(`the external agent ${name} could not be started: ${resolved.error}`)
-      // Every start, so an agent downgraded since its Test is caught before it runs
-      const gate = await (ext.versionCheck ?? checkAgentVersion)(agent, { platform: ext.platform })
-      if (dropped()) return
-      if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}`)
-      if (gate?.version) log(`version: ${gate.version}`)
       const baseEnv = await ext.env(d.cwd)
       if (dropped()) return
+      // Every start, so an agent downgraded since its Test is caught before it runs; asked with the environment the
+      // agent gets in that folder
+      const gate = await (ext.versionCheck ?? checkAgentVersion)(agent, { platform: ext.platform, env: baseEnv })
+      if (dropped()) return
+      if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}`)
+      if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
       try {
         proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
       } catch (e) {

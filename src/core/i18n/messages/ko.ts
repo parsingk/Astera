@@ -1520,7 +1520,7 @@ export const ko = {
   'settings.reviewer.auto': '자동 (상대 쪽 모델)',
   'settings.reviewer.externalHint': '외부 검토자는 ACP 를 쓰는 다른 에이전트입니다. Astera 는 읽기만 하도록 요청합니다. 그 밖의 권한 요청은 거절하고, 파일을 바꾸면 검토를 멈춥니다. 검토를 끝내지 못하면 Task 를 멈추고 사용자에게 묻습니다.',
   'settings.reviewer.workerHint': '등록한 에이전트는 Task 를 맡을 수도 있습니다(새 Task 폼, 또는 tasks add --external-agent). Run 폴더에서 일하고, 권한 요청은 "권한 확인 없이 에이전트 실행"을 따릅니다. 꺼져 있으면 Run 상세 화면에서 답합니다. Claude 나 Codex 와 달리 없는 것: {missing}.',
-  'settings.reviewer.opencodeHint': 'OpenCode 를 프리셋으로 추가하면 테스트와 매번 시작할 때 버전을 확인하고, {min} 보다 오래된 버전은 시작하지 않습니다. OpenCode 는 홈 폴더의 ~/.claude/CLAUDE.md 와 Claude 스킬도 읽고, 모델 공급자를 설정하지 않았으면 일을 OpenCode 의 무료 모델로 보냅니다. 원하지 않으면 OpenCode 설정에서 끄세요.',
+  'settings.reviewer.opencodeHint': 'OpenCode 를 프리셋으로 추가하면 테스트와 매번 시작할 때 버전을 확인하고, {min} 보다 오래된 버전은 시작하지 않습니다. 확인할 때 OpenCode 는 다른 공급자를 설정해 두어도 자체 무료 모델로 일을 보냈고, OpenCode 설정의 disabled_providers 로 opencode 공급자를 끄자 멈췄습니다. 또 홈 폴더의 ~/.claude/CLAUDE.md 와 Claude 스킬도 읽습니다. 막으려면 Astera 의 Host 가 시작하는 환경에 OPENCODE_DISABLE_CLAUDE_CODE 환경 변수를 두고 Host 를 다시 시작하세요.',
   'settings.reviewer.gap.resume': '재시작 뒤 이어서 하기',
   'settings.reviewer.gap.structuredStream': '진행 상황 스트림',
   'settings.reviewer.gap.limits': '사용 한도 감지',

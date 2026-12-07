@@ -244,12 +244,13 @@ describe('external agent work', () => {
     const asked: unknown[] = []
     const r = rig({
       agents: [{ ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }],
-      versionCheck: async (agent) => (asked.push(agent), { version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0, the oldest version Astera works with.' })
+      versionCheck: async (agent, o) => (asked.push(agent, o), { version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0, the oldest version Astera works with.' })
     })
     await r.start()
     await until(() => r.task().status === 'blocked', 'the Gate')
     expect(r.spawned).toHaveLength(0)
-    expect(asked).toEqual([{ ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }])
+    // Asked with the environment the agent itself would get in that folder (Credentials list hidden), not the Host's
+    expect(asked).toEqual([{ ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }, { platform: process.platform, env: { PATH: process.env.PATH } }])
     expect(r.state().gates[0].question).toContain('OpenCode 0.0.1 is older than 1.0.0')
   })
 
@@ -294,6 +295,27 @@ describe('external agent work', () => {
     expect(fs.readFileSync(record, 'utf8')).toContain(JSON.stringify('cancel s1'))
     expect(r.state().gates).toHaveLength(0)
     expect(r.task().status).toBe('dispatched')
+  })
+
+  it('a permission request that crosses the cancel is answered cancelled, even in yolo', async () => {
+    const record = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extwork-late-')), 'record.jsonl')
+    dirs.push(path.dirname(record))
+    const r = rig({ mode: 'asks-after-cancel', permission: 'yolo', agentArgs: ['--record', record] })
+    const id = await r.start()
+    await until(() => fs.existsSync(record), 'the prompt to arrive')
+    const pid = [...pids].at(-1)!
+    r.set({ ...r.state(), dispatches: r.state().dispatches.map((x) => (x.id === id ? { ...x, endedAt: NOW, workerState: 'stopped' as const } : x)) })
+    await r.works.idle()
+    await until(() => !alive(pid), 'the agent to be gone')
+    expect(fs.readFileSync(record, 'utf8')).toContain(JSON.stringify('permission after cancel: cancelled'))
+    expect(r.state().gates).toHaveLength(0)
+  })
+
+  it('says in its transcript when the agent\u2019s version could not be read', async () => {
+    const r = rig({ versionCheck: async () => ({ version: null, min: '1.19.6', refusal: null }) })
+    await r.start()
+    await until(() => r.task().status !== 'dispatched', 'the report')
+    expect(r.transcript.some((l) => l.includes('version: unknown'))).toBe(true)
   })
 
   it('a waiting permission question ends with the Dispatch, and nobody is asked twice', async () => {

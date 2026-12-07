@@ -609,8 +609,11 @@ describe('createReviewStarter with an external reviewer', () => {
   })
 
   it('a reviewer older than its preset’s minimum makes a Gate naming both versions, before anything is spawned', async () => {
-    const h = rig({ versionCheck: async () => ({ version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0, the oldest version Astera works with.' }) })
+    const asked: unknown[] = []
+    const h = rig({ versionCheck: async (_r, o) => (asked.push(o), { version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0, the oldest version Astera works with.' }) })
     await h.run()
+    // Asked with the environment the reviewer would get in that folder, not the Host's
+    expect(asked).toEqual([{ platform: process.platform, env: { PATH: process.env.PATH, ASTERA_HOST_PIPE: 'p', KEEP_ME: '1' } }])
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain('the external reviewer Fake Agent could not be started: OpenCode 0.0.1 is older than 1.0.0')
     expect(h.spawned).toEqual([])

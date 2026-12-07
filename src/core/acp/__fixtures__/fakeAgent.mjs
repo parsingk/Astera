@@ -100,7 +100,9 @@ async function runPrompt(id) {
       chunk('partial')
       return
     case 'cancellable':
+    case 'asks-after-cancel':
       // Works until the client sends session/cancel, then ends the turn with `cancelled`, as ACP asks
+      // ('asks-after-cancel' first asks a permission the cancel crossed)
       chunk('working')
       pendingPrompt = id
       return
@@ -188,6 +190,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (msg.method === 'session/cancel') {
     // A notification: recorded with its session id; only 'cancellable' ends its turn on it
     if (recordFile) appendFileSync(recordFile, JSON.stringify(`cancel ${msg.params?.sessionId ?? ''}`) + '\n')
+    if (mode === 'asks-after-cancel' && pendingPrompt !== null) {
+      // A request already on its way when the cancel came: the client must answer it cancelled, not allow it
+      const id = pendingPrompt
+      pendingPrompt = null
+      void permission('edit', 'Edit late.txt').then((r) => {
+        if (recordFile) appendFileSync(recordFile, JSON.stringify(`permission after cancel: ${outcomeOf(r)}`) + '\n')
+        reply(id, { stopReason: 'cancelled' })
+      })
+      return
+    }
     if (pendingPrompt !== null && msg.params?.sessionId === 's1') {
       reply(pendingPrompt, { stopReason: 'cancelled' })
       pendingPrompt = null

@@ -30,7 +30,8 @@ export async function probeReviewer(a: {
   try {
     const resolved = await (a.resolve ?? resolveAgentCommand)(a.reviewer, a.platform)
     if (!resolved.ok) return { ok: false, kind: 'protocol', message: resolved.error }
-    const gate = await (a.version ?? checkAgentVersion)(a.reviewer, { platform: a.platform })
+    // Afresh: Test is how a person sees an update, never answered from what an earlier start learnt
+    const gate = await (a.version ?? checkAgentVersion)(a.reviewer, { platform: a.platform, fresh: true, env: a.baseEnv })
     if (gate?.refusal && gate.version !== null && gate.min !== null)
       return { ok: false, kind: 'too-old', message: gate.refusal, version: gate.version, min: gate.min }
     // Killed once, though a failing session and the cleanup below both kill it (follow-up R4)

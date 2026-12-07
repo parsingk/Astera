@@ -87,9 +87,10 @@ describe('probeReviewer', () => {
     expect(groups).toEqual([true])
   }, 20_000)
 
-  it('passes the preset to the version check', async () => {
+  it('passes the preset to the version check, asks afresh and with the environment the agent gets', async () => {
     const seen: unknown[] = []
-    await probeReviewer({ ...base, reviewer: { ...fake('approve'), preset: 'opencode' }, version: async (agent) => (seen.push(agent), null) })
-    expect(seen).toEqual([{ ...fake('approve'), preset: 'opencode' }])
+    await probeReviewer({ ...base, reviewer: { ...fake('approve'), preset: 'opencode' }, version: async (agent, o) => (seen.push(agent, o), null) })
+    // Test is how a person sees an update: it never answers from what an earlier start learnt
+    expect(seen).toEqual([{ ...fake('approve'), preset: 'opencode' }, { platform: process.platform, fresh: true, env: base.baseEnv }])
   }, 20_000)
 })

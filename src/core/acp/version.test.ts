@@ -1,23 +1,30 @@
 import { describe, it, expect } from 'vitest'
-import { agentVersion, belowMinimum, checkAgentVersion, type VersionCache } from './version'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { agentVersion, belowMinimum, checkAgentVersion, findOnPosixPath, runVersionCommand, VERSION_KEPT_MS, type VersionCache } from './version'
 import { OPENCODE_MIN_VERSION } from '../settings/externalReviewers'
 
 /** A resolver, a version run and a file identity that count what they are asked. */
 function rig(answers: (string | null)[], o: { identity?: () => string } = {}) {
   const runs: { file: string; args: string[] }[] = []
+  const envs: Record<string, string | undefined>[] = []
   const cache: VersionCache = new Map()
+  let clock = 1_000_000
   const deps = {
+    now: () => clock,
     platform: 'linux' as NodeJS.Platform,
     cache,
     resolve: async (r: { command: string; args: string[] }) => ({ ok: true as const, file: r.command, args: r.args }),
     which: async (name: string) => `/usr/bin/${name}`,
     identity: async (file: string) => `${file}|${o.identity?.() ?? '1'}`,
-    exec: async (cmd: { file: string; args: string[] }) => {
+    exec: async (cmd: { file: string; args: string[] }, env: Record<string, string | undefined>) => {
       runs.push(cmd)
+      envs.push(env)
       return answers.length > 1 ? (answers.shift() ?? null) : (answers[0] ?? null)
     }
   }
-  return { runs, cache, deps }
+  return { runs, envs, cache, deps, tick: (ms: number) => void (clock += ms) }
 }
 
 describe('agentVersion', () => {
@@ -45,6 +52,29 @@ describe('agentVersion', () => {
     expect(await agentVersion('opencode', ['--version'], r.deps)).toBe('0.9.0')
     expect(r.runs).toHaveLength(2)
   })
+  it('asks again once the answer is VERSION_KEPT_MS old, though the file looks the same', async () => {
+    const r = rig(['0.0.1', '1.19.6'])
+    expect(await agentVersion('opencode', ['--version'], r.deps)).toBe('0.0.1')
+    r.tick(VERSION_KEPT_MS - 1)
+    expect(await agentVersion('opencode', ['--version'], r.deps)).toBe('0.0.1')
+    r.tick(1)
+    expect(await agentVersion('opencode', ['--version'], r.deps)).toBe('1.19.6')
+    expect(VERSION_KEPT_MS).toBe(10 * 60_000)
+  })
+  it('asks afresh when told to, and later starts take that answer', async () => {
+    // An update the launcher's file does not show (a copied shim): Test is how the person sees it at once
+    const r = rig(['0.0.1', '1.19.6'])
+    expect(await agentVersion('opencode', ['--version'], r.deps)).toBe('0.0.1')
+    expect(await agentVersion('opencode', ['--version'], { ...r.deps, fresh: true })).toBe('1.19.6')
+    expect(await agentVersion('opencode', ['--version'], r.deps)).toBe('1.19.6')
+    expect(r.runs).toHaveLength(2)
+  })
+  it('runs with the environment the agent gets: the given one without what Astera plants', async () => {
+    const r = rig(['1.0.0'])
+    await agentVersion('opencode', ['--version'], { ...r.deps, env: { PATH: '/p', ASTERA_HOST_PIPE: 'pipe' } })
+    expect(r.envs[0]).toMatchObject({ PATH: '/p', NO_BROWSER: 'true' })
+    expect(r.envs[0]).not.toHaveProperty('ASTERA_HOST_PIPE')
+  })
   it('keeps no failed run: the next start asks again', async () => {
     const r = rig([null, '1.2.3'])
     expect(await agentVersion('opencode', ['--version'], r.deps)).toBeNull()
@@ -71,6 +101,46 @@ describe('agentVersion', () => {
   })
 })
 
+describe('findOnPosixPath', () => {
+  it('takes the first executable file of that name, passing over a folder and a file that cannot run', () => {
+    const kinds: Record<string, 'dir' | 'plain' | 'exec'> = { '/a/opencode': 'dir', '/b/opencode': 'plain', '/c/opencode': 'exec', '/d/opencode': 'exec' }
+    expect(findOnPosixPath('opencode', '/a::/b:/c:/d', (f) => kinds[f] === 'exec')).toBe('/c/opencode')
+    expect(findOnPosixPath('opencode', '/a:/b', (f) => kinds[f] === 'exec')).toBeNull()
+  })
+})
+
+describe('runVersionCommand', () => {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  it('answers what the command printed', async () => {
+    expect(await runVersionCommand({ file: process.execPath, args: ['-e', 'console.log("opencode 1.2.3")'] }, process.env, 5000)).toContain('1.2.3')
+  })
+  it('ends the whole tree when the command outlives its time, and answers null', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-version-'))
+    try {
+      const pidFile = path.join(dir, 'pid')
+      // A launcher that starts the real program and waits for it, as cmd.exe runs a shim
+      const child = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`
+      const launcher = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`
+      const t0 = Date.now()
+      expect(await runVersionCommand({ file: process.execPath, args: ['-e', launcher] }, process.env, 1500)).toBeNull()
+      expect(Date.now() - t0).toBeLessThan(8000)
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+      const t1 = Date.now()
+      while (alive(pid) && Date.now() - t1 < 8000) await new Promise((r) => setTimeout(r, 100))
+      expect(alive(pid)).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    }
+  }, 20_000)
+})
+
 describe('belowMinimum', () => {
   it('is true only for a version known to be older', () => {
     expect(belowMinimum('0.9.0', '1.0.0')).toBe(true)
@@ -87,6 +157,8 @@ describe('checkAgentVersion', () => {
     expect(r).toEqual({ version: '0.0.1', min: OPENCODE_MIN_VERSION, refusal: expect.stringContaining('0.0.1') })
     expect(r?.refusal).toContain(OPENCODE_MIN_VERSION)
     expect(r?.refusal).toContain('OpenCode')
+    // The minimum is the version it was checked with, not a known floor of what works
+    expect(r?.refusal).toContain('checked with')
   })
   it('lets the minimum and later start, and says the version', async () => {
     expect(await checkAgentVersion(opencode, { platform: 'linux', ask: async () => OPENCODE_MIN_VERSION })).toEqual({ version: OPENCODE_MIN_VERSION, min: OPENCODE_MIN_VERSION, refusal: null })

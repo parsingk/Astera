@@ -273,13 +273,14 @@ export function createExternalReviews(c: {
       const resolved = await (ext.resolve ?? resolveAgentCommand)(reviewer, ext.platform)
       if (dropped()) return
       if (!resolved.ok) return await fail(`the external reviewer ${name} could not be started: ${resolved.error}`)
-      // Every start, so a reviewer downgraded since its Test is caught before it runs
-      const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform })
-      if (dropped()) return
-      if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}`)
-      if (gate?.version) log(`version: ${gate.version}`)
       const baseEnv = await ext.env(cwd)
       if (dropped()) return
+      // Every start, so a reviewer downgraded since its Test is caught before it runs; asked with the environment the
+      // reviewer gets in that folder
+      const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform, env: baseEnv })
+      if (dropped()) return
+      if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}`)
+      if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
 
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls
       try {
