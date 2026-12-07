@@ -48,6 +48,15 @@ describe('KeptDataList', () => {
 
 // PE-D part 2b: an update from the row, and the auto-update switch for an install from the catalog that is set
 describe('PluginCard and updates', () => {
+  // PE-J design §2 (found on screen): an installed plugin its catalog deprecated carries the badge, not only the lines
+  it('a deprecated row carries the badge beside its trust level, and the reason', () => {
+    const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
+    const html = card({ ...PLUGIN, deprecated: { reason: 'Moved', replacement: 'next', replacementName: 'Next' } })
+    expect(html).toContain(`<span class="plugin-trust is-deprecated">${en('settings.plugins.catalog.deprecatedBadge')}</span>`)
+    expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Moved' }))
+    expect(card(PLUGIN)).not.toContain('is-deprecated')
+  })
+
   it('a row with an update shows Update to, and a catalog row shows the auto-update switch', () => {
     const html = renderToStaticMarkup(
       React.createElement(PluginCard, {
