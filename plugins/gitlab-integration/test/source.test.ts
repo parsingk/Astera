@@ -61,8 +61,8 @@ describe('the job source', () => {
     })
     const one = await s.listItems({})
     expect(one.items).toEqual([
-      { id: 'c1:7#2', title: 'Issue 2', status: 'opened', url: 'https://gitlab.example.com/g/web/-/issues/2', summary: 'g/web#2 · bug' },
-      { id: 'c1:7#1', title: 'Issue 1', status: 'opened', url: 'https://gitlab.example.com/g/web/-/issues/1', summary: 'g/web#1 · bug' }
+      { id: 'c1:7#2', key: 'g/web#2', title: 'Issue 2', status: 'opened', url: 'https://gitlab.example.com/g/web/-/issues/2', summary: 'g/web#2 · bug' },
+      { id: 'c1:7#1', key: 'g/web#1', title: 'Issue 1', status: 'opened', url: 'https://gitlab.example.com/g/web/-/issues/1', summary: 'g/web#1 · bug' }
     ])
     expect(asked.find((r) => r.path === '/projects/7/issues')?.query).toMatchObject({ state: 'opened', order_by: 'created_at', sort: 'desc', per_page: 20, page: 1 })
     const two = await s.listItems({ cursor: one.nextCursor })
@@ -87,6 +87,7 @@ describe('the job source', () => {
     const { s } = rig()
     expect(await s.getItem('c1:7#12')).toEqual({
       id: 'c1:7#12',
+      key: 'g/web#12',
       title: 'Reset link expires late',
       status: 'opened',
       url: 'https://gitlab.example.com/g/web/-/issues/12',

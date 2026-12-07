@@ -29,7 +29,8 @@ const LABEL_MAX = 100
 const PATH_MAX = 255
 const STATUS_ITEM = 'proposals'
 const JOBS_CACHE_MS = 5000
-const STATUS_EVERY_MS = 60_000
+/** How often the count is read again: a Job made in Astera's window from a proposal tells this code nothing. */
+const STATUS_EVERY_MS = 15_000
 
 /** A folder as one key: one separator, no trailing one, a Windows drive's path in lower case (it ignores case). @param {string} root */
 function normalRoot(root) {
@@ -181,8 +182,11 @@ export function createWatches(d) {
       shownTotal = total
       return
     }
+    const before = shownTotal
     shownTotal = total
     await d.statusBar.set(STATUS_ITEM, total > 0 ? `GitLab ${total}` : '').catch(say)
+    // An open panel reads its proposals again: a Job made in Astera's window takes one away
+    if (before !== null) d.post({ t: 'proposals' })
   }
 
   /** @param {Conn} c @param {{ method: string, path: string, query?: Record<string, unknown> }} r */

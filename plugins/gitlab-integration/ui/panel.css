@@ -779,6 +779,28 @@ ol.steps {
   .rowx.head {
     display: none;
   }
+  /* The failed jobs' heading is a title, not column names: it stays */
+  .rowx.head.jobs {
+    display: block;
+  }
+  /* With the heading row hidden, a cell names itself */
+  .rowx [data-col]::before {
+    content: attr(data-col);
+    margin-right: 6px;
+    color: var(--astera-text-faint, #7c7c7c);
+    font-size: 11.5px;
+  }
+  /* A pipeline on one line that wraps; an agent call: when, the tool and who on one line, what came of it on the next */
+  .rowx.pipes,
+  .rowx.calls {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+  .rowx.calls > span:last-child {
+    flex-basis: 100%;
+  }
   .facts {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -15,6 +15,7 @@ function rig(o: { projects: Record<string, Issue[]>; now?: () => number; failIid
   const sets: string[] = []
   const deletes: string[] = []
   const bar: string[] = []
+  const posts: unknown[] = []
   const conns = new Map([['c1', { id: 'c1', origin: 'https://g', basePath: '' }]])
   const names = Object.keys(o.projects)
   const w = createWatches({
@@ -44,7 +45,7 @@ function rig(o: { projects: Record<string, Issue[]>; now?: () => number; failIid
     },
     jobs: { itemsWithJobs: async () => o.jobs ?? new Set<string>() },
     statusBar: { set: async (_id: string, text: string) => void bar.push(text) },
-    post: () => {},
+    post: (m: unknown) => void posts.push(m),
     now: o.now ?? (() => T0),
     setTimeout: () => 0,
     clearTimeout: () => {},
@@ -54,7 +55,7 @@ function rig(o: { projects: Record<string, Issue[]>; now?: () => number; failIid
     })(),
     log: () => {}
   })
-  return { w, store, sets, deletes, bar }
+  return { w, store, sets, deletes, bar, posts }
 }
 const ids = async (w: ReturnType<typeof rig>['w'], root = ROOT): Promise<string[]> => (await w.proposalsFor(projectKeyOf(root))).proposals.map((p: { id: string }) => p.id)
 
@@ -189,8 +190,11 @@ describe('jobs and tokens (final review M1, M4)', () => {
     await r.w.pollNow(a.id)
     jobs.add('c1:1#1')
     expect(await ids(r.w)).toEqual([])
+    r.posts.length = 0
     await r.w.refreshStatus()
     expect(r.bar.at(-1)).toBe('')
+    // An open panel reads its proposals again: the one a Job was just made from leaves it
+    expect(r.posts).toEqual([{ t: 'proposals' }])
   })
 
   it('a 401 from a poll that began before the token changed does not pause the connection again', async () => {

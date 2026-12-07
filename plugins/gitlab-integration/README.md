@@ -18,7 +18,8 @@ job logs, and open or comment on a merge request only after you press Send.
   for making a job from that issue, where you make it; **Hide** removes the proposal. A proposal also goes when the issue
   closes or loses the label, or when a job from it exists.
 - **Job source.** In the Jobs view, GitLab is a source: search the open issues of the watched projects and make a job
-  from one. The issue's description reaches the job as quoted evidence, never as an instruction.
+  from one. Astera lists an issue by its project and number (`group/web#12`). The issue's description reaches the job as
+  quoted evidence, never as an instruction.
 - **Completion check.** Add `plugin:@astera-app/gitlab-integration` to a Task's checks. The plugin finds the GitLab
   project from the folder's `origin` remote (https, `git@host:path` or `ssh://`), or from the link you set in the panel,
   and looks only at the pipeline GitLab ran for the folder's HEAD:

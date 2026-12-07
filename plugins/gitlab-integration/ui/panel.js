@@ -34,18 +34,21 @@
       if (v === undefined || v === null) continue
       if (k === 'text') e.textContent = v
       else if (k === 'class') e.className = v
-      else if (k.startsWith('aria') || k === 'title' || k === 'placeholder' || k === 'role' || k === 'type') e.setAttribute(k.replace(/^aria([A-Z])/, (_, c) => `aria-${c.toLowerCase()}`), String(v))
+      else if (k.startsWith('aria') || k.startsWith('data-') || k === 'title' || k === 'placeholder' || k === 'role' || k === 'type') e.setAttribute(k.replace(/^aria([A-Z])/, (_, c) => `aria-${c.toLowerCase()}`), String(v))
       else e[k] = v
     }
     e.append(...children.filter((c) => c !== null && c !== undefined && c !== false))
     return e
   }
   const button = (label, onclick, cls = '') => el('button', { type: 'button', class: cls, text: label, onclick })
-  /** A problem said at the top: a refusal code in the panel's words, anything else as it came. */
+  /** A problem said at the top: a refusal code in the panel's words, anything else as it came. The page goes back to its
+   *  top, since the button pressed may be far down it (scrolling the line into view would leave it under the sticky
+   *  header). */
   const say = (e) => {
     const text = typeof e === 'string' ? view.problemText(e, t) : null
     problem = text !== null && text !== e ? text : t('problem', { detail: e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e) })
     render()
+    document.scrollingElement?.scrollTo({ top: 0 })
   }
   /** Something the person types into: a background refresh waits until they leave it, so their caret stays. */
   const typing = () => {
@@ -120,8 +123,8 @@
       const s = view.watchStatus(w, t, when)
       return el('div', { class: 'rowx' }, [
         el('div', { class: 'stack' }, [el('span', { class: 'mono', text: w.projectPath }), el('span', { class: 'faint small', text: state.connections.find((c) => c.id === w.connectionId)?.label ?? '' })]),
-        el('span', { class: 'tag', text: w.label }),
-        el('span', { text: t('everyMinutes', { n: w.intervalMinutes }) }),
+        el('span', { 'data-col': t('colLabel') }, [el('span', { class: 'tag', text: w.label })]),
+        el('span', { 'data-col': t('colEvery'), text: t('everyMinutes', { n: w.intervalMinutes }) }),
         el('span', { class: `state${s.tone === 'err' ? ' err-text' : ''}` }, [el('span', { class: `dot ${s.tone}` }), el('span', { text: s.paused ? `${s.text} ${t('paused')}` : s.text })]),
         el('span', { class: 'actions' }, [
           button(t('pollNow'), () => void send('watch.poll', { id: w.id }).then(refresh), 'small'),

@@ -98,6 +98,7 @@ export function createSource(d) {
           const labels = Array.isArray(i.labels) ? i.labels.filter((/** @type {unknown} */ x) => typeof x === 'string') : []
           return {
             id: `${c.id}:${pid}#${i.iid}`,
+            key: `${proj.projectPath}#${i.iid}`,
             title: typeof i.title === 'string' ? i.title : `#${i.iid}`,
             status: typeof i.state === 'string' ? i.state : 'opened',
             ...(typeof i.web_url === 'string' ? { url: i.web_url } : {}),
@@ -118,6 +119,7 @@ export function createSource(d) {
       const assignees = names(issue.assignees)
       return {
         id,
+        key: isObject(issue.references) && typeof issue.references.full === 'string' ? issue.references.full : `#${issue.iid}`,
         title: typeof issue.title === 'string' ? issue.title : id,
         status: typeof issue.state === 'string' ? issue.state : 'opened',
         ...(typeof issue.web_url === 'string' ? { url: issue.web_url } : {}),
