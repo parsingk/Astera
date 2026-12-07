@@ -1,0 +1,145 @@
+// What the Trivy panel asks its Host code (batch D design §12): Trivy and its database's age, Update database (one at a
+// time, cancellable, refused for a Trivy the check would refuse), and Scan now of the panel's project (the check's scan,
+// compared with the last commit when the folder has changes in no commit). Both run past a panel message's 15 seconds,
+// so a press answers at once and the end is posted to the panel.
+import { describe, it, expect } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { createServer } from '../lib/server.mjs'
+import { fakeRunner } from './fakeRunner'
+
+const ROOT = 'C:\\work\\my shop'
+const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+const NOW = Date.parse('2026-12-07T10:00:00Z')
+const version = (v = '0.70.0', updatedAt = '2026-12-06T00:00:00Z') => JSON.stringify({ Version: v, VulnerabilityDB: { Version: 2, UpdatedAt: updatedAt } })
+const report = (ids: Array<[string, string]>) =>
+  JSON.stringify({ SchemaVersion: 2, Results: [{ Target: 'package-lock.json', Vulnerabilities: ids.map(([id, sev]) => ({ VulnerabilityID: id, PkgName: 'lodash', InstalledVersion: '1.0.0', Severity: sev })) }] })
+
+/** A Trivy whose long calls (the update, a scan) wait until the test ends them, or until they are cancelled. */
+function slowTrivy(o: { version?: string; head?: Array<[string, string]>; base?: Array<[string, string]> }) {
+  const pending: Array<{ args: string[]; end: (r: Record<string, unknown>) => void }> = []
+  const calls: string[][] = []
+  return {
+    calls,
+    pending,
+    async run(args: string[], opts: { timeoutMs: number; signal?: AbortSignal }) {
+      calls.push(args)
+      if (args[0] === 'version') return { code: 0, stdout: o.version ?? version(), stderr: '' }
+      if (args.includes('--download-db-only'))
+        return new Promise((resolve) => {
+          const end = (r: Record<string, unknown>) => resolve({ code: 0, stdout: '', stderr: '', ...r })
+          pending.push({ args, end })
+          opts.signal?.addEventListener('abort', () => end({ code: null, failure: 'cancelled' }), { once: true })
+        })
+      const target = args[args.length - 1]
+      return { code: 0, stdout: report(target === ROOT ? (o.head ?? []) : (o.base ?? [])), stderr: '' }
+    },
+    stream() {
+      throw new Error('not used')
+    }
+  }
+}
+
+function rig(o: { version?: string; head?: Array<[string, string]>; base?: Array<[string, string]>; dirty?: boolean; found?: boolean } = {}) {
+  const posts: unknown[] = []
+  const trivy = slowTrivy(o)
+  const git = fakeRunner([
+    [/^rev-parse HEAD$/, { stdout: `${HEAD}\n` }],
+    [/status --porcelain/, { stdout: o.dirty ? ' M package-lock.json\n' : '' }],
+    [/^cat-file blob/, { code: 128, stderr: 'fatal: path does not exist' }],
+    [/archive/, { stdout: '' }]
+  ])
+  const tar = fakeRunner([[/^-x/, { stdout: '' }]])
+  const server = createServer({
+    deps: (signal?: AbortSignal) => ({
+      settings: {},
+      findTrivy: () => (o.found === false ? null : 'C:\\tools\\trivy.exe'),
+      trivy: () => trivy as never,
+      git,
+      tar,
+      now: () => NOW,
+      tmpdir: async () => mkdtempSync(path.join(os.tmpdir(), 'trivy-server-test-')),
+      rm: (d: string) => rm(d, { recursive: true, force: true }),
+      writeFile: (p: string, text: string) => writeFile(p, text),
+      readFile: async () => null,
+      isFolder: async () => true,
+      ...(signal ? { signal } : {})
+    }),
+    post: (m: unknown) => void posts.push(m),
+    now: () => NOW,
+    log: () => {}
+  })
+  const send = (type: string, body: Record<string, unknown> = {}) => server.handle({ v: 1, type, projectRoot: ROOT, ...body }) as Promise<Record<string, any>>
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+  return { server, send, posts, trivy, settle }
+}
+
+describe('the Trivy panel’s Host side', () => {
+  it('answers Trivy, its version and its database’s age', async () => {
+    const r = rig()
+    const s = await r.send('state')
+    expect(s).toMatchObject({ ok: true, trivy: { found: true, path: 'C:\\tools\\trivy.exe', version: '0.70.0', problem: null }, db: { version: 2, updatedAt: '2026-12-06T00:00:00Z', stale: false }, threshold: 'HIGH', staleDays: 7 })
+    expect(s.dbSource).toMatch(/trivy-db/)
+  })
+
+  it('says why Trivy is not run: not found, the compromised release, no database', async () => {
+    expect((await rig({ found: false }).send('state')).trivy).toMatchObject({ found: false, problem: 'missing' })
+    expect((await rig({ version: version('0.69.4') }).send('state')).trivy).toMatchObject({ version: '0.69.4', problem: 'compromised' })
+    const none = await rig({ version: JSON.stringify({ Version: '0.70.0' }) }).send('state')
+    expect(none.trivy.problem).toBeNull()
+    expect(none.db).toBeNull()
+  })
+
+  it('updates the database once at a time, says when it ends, and is cancelled on asking', async () => {
+    const r = rig({ version: version('0.70.0', '2026-11-01T00:00:00Z') })
+    expect(await r.send('db.update')).toMatchObject({ ok: true, started: true })
+    expect(await r.send('db.update')).toMatchObject({ ok: false, problem: 'busy' })
+    expect((await r.send('state')).update).toMatchObject({ running: true })
+    expect(r.trivy.pending[0].args).toEqual(['fs', '--download-db-only', '--no-progress'])
+    r.trivy.pending[0].end({ code: 0 })
+    await r.settle()
+    expect(r.posts).toContainEqual({ t: 'db' })
+    expect((await r.send('state')).update).toMatchObject({ running: false, result: 'done' })
+    expect(await r.send('db.update')).toMatchObject({ ok: true })
+    expect(await r.send('cancel', { what: 'update' })).toMatchObject({ ok: true })
+    await r.settle()
+    expect((await r.send('state')).update).toMatchObject({ running: false, result: 'cancelled' })
+  })
+
+  it('refuses to update with a Trivy the check refuses', async () => {
+    expect(await rig({ version: version('0.69.4') }).send('db.update')).toMatchObject({ ok: false, problem: 'compromised' })
+    expect(await rig({ found: false }).send('db.update')).toMatchObject({ ok: false, problem: 'missing' })
+  })
+
+  it('scans the project, and with changes in no commit marks what is new since the last commit', async () => {
+    const r = rig({ dirty: true, head: [['CVE-NEW', 'CRITICAL'], ['CVE-OLD', 'HIGH']], base: [['CVE-OLD', 'HIGH']] })
+    expect(await r.send('scan')).toMatchObject({ ok: true, started: true })
+    await r.settle()
+    expect(r.posts).toContainEqual({ t: 'scan', projectRoot: ROOT })
+    const s = await r.send('state')
+    expect(s.scan).toMatchObject({ head: HEAD, dirty: true, compared: HEAD, threshold: 'HIGH' })
+    expect(s.scan.findings.map((f: { id: string; isNew?: boolean }) => [f.id, f.isNew])).toEqual([
+      ['CVE-NEW', true],
+      ['CVE-OLD', false]
+    ])
+  })
+
+  it('scans a clean folder alone, every finding plain', async () => {
+    const r = rig({ head: [['CVE-H', 'HIGH']] })
+    await r.send('scan')
+    await r.settle()
+    const s = await r.send('state')
+    expect(s.scan.compared).toBeNull()
+    expect(s.scan.findings[0].isNew).toBeUndefined()
+  })
+
+  it('refuses a scan with a database older than the limit, saying so', async () => {
+    expect(await rig({ version: version('0.70.0', '2026-11-01T00:00:00Z') }).send('scan')).toMatchObject({ ok: false, problem: 'stale' })
+  })
+
+  it('refuses a message it does not know', async () => {
+    expect(await rig().send('nope')).toMatchObject({ ok: false, problem: 'unknown-message' })
+  })
+})

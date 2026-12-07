@@ -13,6 +13,12 @@ export const TRIVY_MIN = '0.70.0'
 /** The advisory a refusal of the compromised release names. */
 export const ADVISORY = 'GHSA-69fq-xp46-6x23'
 
+/** Where Trivy downloads its vulnerability database from by default, as the panel says before an update (checked
+ *  against the real run, batch D Task 15). */
+export const DB_SOURCE = 'mirror.gcr.io/aquasec/trivy-db (ghcr.io/aquasecurity/trivy-db when that fails)'
+/** About how many megabytes an update downloads (measured by the real run, batch D Task 15). */
+export const DB_SIZE_MB = 80
+
 /** @param {unknown} x @returns {x is Record<string, unknown>} */
 const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)
 /** @param {Record<string, unknown>} o @param {string} k */

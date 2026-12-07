@@ -14,9 +14,11 @@ import path from 'node:path'
 import { runTrivyCheck } from './lib/check.mjs'
 import { tarProgram } from './lib/git.mjs'
 import { childEnv, createRunner } from './lib/process.mjs'
+import { createServer } from './lib/server.mjs'
 import { findTrivy } from './lib/trivy.mjs'
 
-/** @typedef {import('@astera-app/plugin-sdk').CompletionCheckProvider} CompletionCheckProvider */
+/** @typedef {import('@astera-app/plugin-sdk').PluginDefinition & import('@astera-app/plugin-sdk').CompletionCheckProvider} PluginDefinition */
+/** @typedef {import('./lib/check.mjs').CheckDeps} CheckDeps */
 
 const env = childEnv(process.env)
 const git = createRunner({ program: 'git', env })
@@ -33,27 +35,51 @@ function isExecutable(p) {
 }
 
 /** The trivy program to run, by the setting or PATH. @param {string | undefined} setting */
-export const findTheTrivy = (setting) => findTrivy(setting, { platform: process.platform, env: process.env, isExecutable })
+const findTheTrivy = (setting) => findTrivy(setting, { platform: process.platform, env: process.env, isExecutable })
 
-/** @type {CompletionCheckProvider} */
+/** What the check and the panel run with, the person's settings as they are now.
+ *  @param {Readonly<Record<string, string | number | boolean>>} settings @param {AbortSignal} [signal] @returns {CheckDeps} */
+const depsOf = (settings, signal) => ({
+  settings,
+  findTrivy: findTheTrivy,
+  trivy: (program) => createRunner({ program, env }),
+  git,
+  tar,
+  now: Date.now,
+  tmpdir: () => mkdtemp(path.join(os.tmpdir(), 'astera-trivy-')),
+  rm: (dir) => rm(dir, { recursive: true, force: true }),
+  writeFile: (p, text) => writeFile(p, text, 'utf8'),
+  readFile: (p) => readFile(p, 'utf8').catch(() => null),
+  isFolder: (p) =>
+    stat(p)
+      .then((s) => s.isDirectory())
+      .catch(() => false),
+  ...(signal ? { signal } : {})
+})
+
+/** @type {ReturnType<typeof createServer> | null} */
+let server = null
+
+/** @type {PluginDefinition} */
 export default {
-  async runCheck(input, ctx) {
-    return runTrivyCheck(input, {
-      settings: ctx.settings,
-      findTrivy: findTheTrivy,
-      trivy: (program) => createRunner({ program, env }),
-      git,
-      tar,
+  activate(ctx) {
+    server = createServer({
+      deps: (signal) => depsOf(ctx.settings, signal),
+      post: (m) => void ctx.panels.post(/** @type {object} */ (m)).catch(() => {}),
       now: Date.now,
-      tmpdir: () => mkdtemp(path.join(os.tmpdir(), 'astera-trivy-')),
-      rm: (dir) => rm(dir, { recursive: true, force: true }),
-      writeFile: (p, text) => writeFile(p, text, 'utf8'),
-      readFile: (p) => readFile(p, 'utf8').catch(() => null),
-      isFolder: (p) =>
-        stat(p)
-          .then((s) => s.isDirectory())
-          .catch(() => false),
-      signal: ctx.signal
+      log: (line) => ctx.log.warn(line)
     })
+    ctx.signal.addEventListener('abort', () => server?.stopAll(), { once: true })
+  },
+  deactivate() {
+    server?.stopAll()
+    server = null
+  },
+  async runCheck(input, ctx) {
+    return runTrivyCheck(input, depsOf(ctx.settings, ctx.signal))
+  },
+  async onPanelMessage(message) {
+    if (server === null) return { v: 1, ok: false, problem: 'not-running', detail: 'Trivy Security Scanner is not running' }
+    return server.handle(message)
   }
 }
