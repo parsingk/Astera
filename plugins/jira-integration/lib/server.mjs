@@ -7,6 +7,22 @@ import { projectKeyOf } from './watches.mjs'
 
 /** The most the waiting cards a panel is answered take as JSON, under a panel message's 64 KiB. */
 const PENDING_MAX = 48_000
+/** The most a project's state takes as JSON, under the same limit. */
+const STATE_MAX = 48_000
+
+/** The items of `list` that fit in `budget` bytes of JSON, in order, and the bytes they take. @template T @param {T[]} list @param {number} budget */
+function fitting(list, budget) {
+  /** @type {T[]} */
+  const fit = []
+  let used = 0
+  for (const x of list) {
+    const n = Buffer.byteLength(JSON.stringify(x)) + 1
+    if (used + n > budget) break
+    fit.push(x)
+    used += n
+  }
+  return { fit, used }
+}
 
 /** @param {unknown} x @returns {x is Record<string, unknown>} */
 const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -25,11 +41,26 @@ const no = (problem, detail) => ({ v: 1, ok: false, problem, detail })
  * }} d
  */
 export function createServer(d) {
-  /** @param {string} root */
+  /** A project's state, within STATE_MAX: the proposals take up to half of what is left after the connections and
+   *  watches, the report cards the rest, and proposals any room the cards left; what did not fit is counted.
+   *  @param {string} root */
   async function stateOf(root) {
     const key = projectKeyOf(root)
     const [connections, watches] = await Promise.all([d.connections.list(), d.watches.list()])
-    return { connections, watches: watches.filter((w) => w.projectKey === key), ...(await d.watches.proposalsFor(key)), reports: await d.reports.cardsFor(key) }
+    const { proposals, elsewhere } = await d.watches.proposalsFor(key)
+    const reports = await d.reports.cardsFor(key)
+    const head = { connections, watches: watches.filter((w) => w.projectKey === key), elsewhere }
+    const room = STATE_MAX - Buffer.byteLength(JSON.stringify(head)) - 200
+    const first = fitting(proposals, Math.floor(room / 2))
+    const cards = fitting(reports, room - first.used)
+    const all = fitting(proposals, room - cards.used)
+    return {
+      ...head,
+      proposals: all.fit,
+      reports: cards.fit,
+      ...(all.fit.length < proposals.length ? { moreProposals: proposals.length - all.fit.length } : {}),
+      ...(cards.fit.length < reports.length ? { moreReports: reports.length - cards.fit.length } : {})
+    }
   }
 
   /**
@@ -111,14 +142,7 @@ export function createServer(d) {
           return reply({})
         case 'agent.pending': {
           const all = d.tools.pending()
-          const fit = []
-          let size = 200
-          for (const r of all) {
-            const n = Buffer.byteLength(JSON.stringify(r)) + 1
-            if (size + n > PENDING_MAX) break
-            fit.push(r)
-            size += n
-          }
+          const { fit } = fitting(all, PENDING_MAX - 200)
           return reply({ requests: fit, more: all.length - fit.length })
         }
         case 'agent.send': {

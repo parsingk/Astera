@@ -41,7 +41,7 @@ describe('watches', () => {
     const w = await r.w.add(watchOf({ assignee: 'me', types: ['Bug'] }))
     await r.w.poll(w.id)
     expect(r.asked[0].path).toBe('/search/jql')
-    expect(r.asked[0].query?.jql).toBe('project = "ENG" AND labels in ("astera") AND assignee = currentUser() AND issuetype in ("Bug") AND statusCategory in ("To Do", "In Progress") ORDER BY updated DESC')
+    expect(r.asked[0].query?.jql).toBe('project = "ENG" AND labels in ("astera") AND assignee = currentUser() AND issuetype in ("Bug") AND statusCategory in (2, 4) ORDER BY updated DESC')
   })
 
   it('after the first poll asks from two minutes before the checkpoint, in the account’s zone, and pages at most 10 times', async () => {
@@ -86,6 +86,53 @@ describe('watches', () => {
     r.withJobs.add('c1:10004')
     r.advance(60_000)
     await r.w.poll(w.id)
+    expect(ids(r)).toEqual([])
+  })
+
+  // Final review I2: one gone issue made the whole id recheck fail, and Done and filtered out proposals stayed forever
+  it('drops a gone issue and a done one when Jira refuses an id search that names a gone issue', async () => {
+    const r = rig({ issues: [issue(1, 0), issue(2, 1), issue(3, 2)], strictIds: true })
+    const w = await r.w.add(watchOf())
+    await r.w.poll(w.id)
+    r.setIssues([issue(2, 5, { category: 'done' }), issue(3, 2)])
+    r.advance(60_000)
+    await r.w.poll(w.id)
+    expect(ids(r)).toEqual(['c1:10003'])
+    expect(r.asked.some((q) => q.path === '/issue/10001')).toBe(true)
+    expect((await r.w.list())[0].error).toBeUndefined()
+  })
+
+  // Final review I3: a connection whose account names no zone read JQL dates as UTC, hours away for an account west of it
+  it('reads from fourteen hours before the checkpoint when the account names no zone', async () => {
+    const r = rig({ issues: [issue(1, 30)] })
+    const w = await r.w.add(watchOf())
+    await r.w.poll(w.id)
+    const c = r.conns.get('c1') as { account?: { timeZone: string } }
+    c.account = { ...(c.account as { timeZone: string }), timeZone: '' }
+    r.asked.length = 0
+    await r.w.poll(w.id)
+    expect(String(r.asked[0].query?.jql)).toContain('updated >= "2026-12-06 20:30"')
+    delete c.account
+    r.asked.length = 0
+    await r.w.poll(w.id)
+    expect(String(r.asked[0].query?.jql)).toContain('updated >= "2026-12-06 20:30"')
+  })
+
+  // Final review M7: a watch on a connection no check has passed
+  it('refuses a watch on a connection no check has passed', async () => {
+    const r = rig()
+    delete (r.conns.get('c1') as { account?: unknown }).account
+    expect(await r.w.add(watchOf())).toEqual({ problem: 'pNotChecked' })
+  })
+
+  // Final review M1: a hidden issue came back from another watch of the same project
+  it('never proposes a hidden issue again in its project, from another watch either', async () => {
+    const r = rig({ issues: [issue(1, 0, { labels: ['a', 'b'] })] })
+    const a = await r.w.add(watchOf({ labels: ['a'] }))
+    await r.w.poll(a.id)
+    await r.w.hide(projectKeyOf(ROOT_A), 'c1:10001')
+    const b = await r.w.add(watchOf({ labels: ['b'] }))
+    await r.w.poll(b.id)
     expect(ids(r)).toEqual([])
   })
 

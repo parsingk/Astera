@@ -19,6 +19,8 @@ export const WATCHES_KEY = 'watch:list'
 export const stateKey = (id) => `watch:state:${id}`
 /** @param {string} key */
 export const proposalsKey = (key) => `proposals:${key}`
+/** The proposals the person hid in a project, by id: never proposed there again, by any watch. @param {string} key */
+export const hiddenKey = (key) => `hidden:${key}`
 export const SEEN_MAX = 5000
 export const PROPOSALS_MAX = 200
 export const FIRST_POLL_MAX = 50
@@ -26,6 +28,9 @@ export const PAGES_MAX = 10
 export const PAGE_SIZE = 100
 /** The checkpoint is read back this far, as JQL dates are to the minute. */
 export const OVERLAP_MS = 120_000
+/** How far before the checkpoint a poll reads when the account names no zone JQL dates could be written in: the widest
+ *  gap between UTC and a zone (UTC-12 to UTC+14) is covered, and the seen set makes reading more harmless. */
+export const UNKNOWN_ZONE_MS = 14 * 60 * 60 * 1000
 /** At most this many watches in all, so the seen sets and the proposals stay well inside the plugin's 5 MiB store. */
 export const WATCHES_MAX = 20
 const TITLE_MAX = 300
@@ -268,7 +273,9 @@ export function createWatches(d) {
           const a = await ask(conn, { method: 'GET', path: '/search/jql', query: { jql: jira.buildJql(base), fields: FIELDS, maxResults: FIRST_POLL_MAX } })
           found.push(...issuesOf(a))
         } else {
-          const since = jira.jqlDate(Date.parse(st.checkpoint) - OVERLAP_MS, conn.account?.timeZone ?? 'UTC')
+          const zone = conn.account?.timeZone
+          const known = jira.knownZone(zone)
+          const since = jira.jqlDate(Date.parse(st.checkpoint) - (known ? OVERLAP_MS : UNKNOWN_ZONE_MS), known ? String(zone) : 'UTC')
           const jql = jira.buildJql({ ...base, updatedSince: since })
           /** @type {Set<string>} */
           const tokens = new Set()
@@ -311,21 +318,45 @@ export function createWatches(d) {
           })
         }
         fresh.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || Number(b.issueId) - Number(a.issueId))
-        // What the proposals already listed are now: done, out of the filter or gone go. A recheck that fails keeps them.
+        // What the proposals already listed are now: done, out of the filter or gone go. A recheck that fails keeps them,
+        // and the watch's row says so.
         const mine = (await readProposals(w.projectKey)).filter((p) => p.watchId === id)
         /** @type {{ asked: Set<string>, still: Set<string> } | null} */
         let rechecked = null
+        let recheckFailed = false
         if (mine.length > 0) {
+          /** @param {string[]} batch */
+          const search = (batch) => ask(conn, { method: 'GET', path: '/search/jql', query: { jql: jira.buildJql({ ...base, ids: batch }), fields: 'status', maxResults: PAGE_SIZE } })
           try {
             /** @type {Set<string>} */
             const still = new Set()
             for (let at = 0; at < mine.length; at += PAGE_SIZE) {
               const batch = mine.slice(at, at + PAGE_SIZE).map((p) => p.issueId)
-              const a = await ask(conn, { method: 'GET', path: '/search/jql', query: { jql: jira.buildJql({ ...base, ids: batch }), fields: 'status', maxResults: PAGE_SIZE } })
-              for (const i of issuesOf(a)) still.add(i.id)
+              /** @type {Answer | null} */
+              let a
+              try {
+                a = await search(batch)
+              } catch (e) {
+                // Jira's id field refuses a whole search that names an issue deleted or out of the token's sight: each is
+                // read on its own, and those still there are searched again
+                if (!(e instanceof Refused && e.status === 400)) throw e
+                /** @type {string[]} */
+                const there = []
+                for (const issueId of batch) {
+                  try {
+                    await ask(conn, { method: 'GET', path: `/issue/${issueId}`, query: { fields: 'status' } })
+                    there.push(issueId)
+                  } catch (gone) {
+                    if (!(gone instanceof Refused && (gone.kind === 'not-found' || gone.kind === 'forbidden'))) throw gone
+                  }
+                }
+                a = there.length > 0 ? await search(there) : null
+              }
+              if (a) for (const i of issuesOf(a)) still.add(i.id)
             }
             rechecked = { asked: new Set(mine.map((p) => p.issueId)), still }
           } catch (e) {
+            recheckFailed = true
             say(e)
           }
         }
@@ -340,10 +371,16 @@ export function createWatches(d) {
             list = list.filter((p) => p.watchId !== id || !r.asked.has(p.issueId) || r.still.has(p.issueId))
           }
           const have = new Set(list.map((p) => p.id))
-          list = [...fresh.filter((p) => !have.has(p.id)), ...list].filter((p) => !made.has(p.id)).slice(0, PROPOSALS_MAX)
+          const hidden = new Set(strings(await d.storage.get(hiddenKey(watch.projectKey))))
+          list = [...fresh.filter((p) => !have.has(p.id) && !hidden.has(p.id)), ...list].filter((p) => !made.has(p.id)).slice(0, PROPOSALS_MAX)
           if (JSON.stringify(list) !== JSON.stringify(before)) await d.storage.set(proposalsKey(watch.projectKey), list)
           /** @type {WatchState} */
-          const next = { seen: newSeen.slice(-SEEN_MAX), lastPollAt: new Date(d.now()).toISOString(), ...(Number.isFinite(checkpointMs) ? { checkpoint: new Date(checkpointMs).toISOString() } : {}) }
+          const next = {
+            seen: newSeen.slice(-SEEN_MAX),
+            lastPollAt: new Date(d.now()).toISOString(),
+            ...(Number.isFinite(checkpointMs) ? { checkpoint: new Date(checkpointMs).toISOString() } : {}),
+            ...(recheckFailed ? { error: { kind: 'recheck', at: new Date(d.now()).toISOString() } } : {})
+          }
           await d.storage.set(stateKey(id), next)
         })
       } catch (e) {
@@ -446,7 +483,10 @@ export function createWatches(d) {
      */
     async add(input) {
       if (typeof input.projectRoot !== 'string' || input.projectRoot === '') return { problem: 'pNoProject' }
-      if (typeof input.connectionId !== 'string' || !(await d.connections.get(input.connectionId))) return { problem: 'pNoConnection' }
+      const owner = typeof input.connectionId === 'string' ? await d.connections.get(input.connectionId) : undefined
+      if (!owner) return { problem: 'pNoConnection' }
+      // A watch polls through a connection a check passed: its account's zone is what JQL dates are read in
+      if (!owner.account) return { problem: 'pNotChecked' }
       const project = typeof input.jiraProject === 'string' ? input.jiraProject.trim() : ''
       if (!jira.goodProjectKey(project)) return { problem: 'pBadProject' }
       const labels = textList(input.labels, LABEL_MAX)
@@ -459,7 +499,7 @@ export function createWatches(d) {
       const minutes = input.intervalMinutes === undefined ? 5 : input.intervalMinutes
       if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > 60) return { problem: 'pBadInterval' }
       const root = input.projectRoot
-      const connectionId = input.connectionId
+      const connectionId = owner.id
       /** @param {{ jiraProject: string, labels: string[], assignee: string, types: string[], statusCategories: string[] }} x */
       const same = (x) => JSON.stringify([x.jiraProject, [...x.labels].map((l) => l.toLowerCase()).sort(), x.assignee, [...x.types].map((t) => t.toLowerCase()).sort(), [...x.statusCategories].sort()])
       const mine = same({ jiraProject: project, labels, assignee, types, statusCategories: categories })
@@ -513,7 +553,12 @@ export function createWatches(d) {
 
     /** A proposal the person hid: it goes, and its issue stays seen. @param {string} key @param {string} proposalId */
     async hide(key, proposalId) {
-      await serial(async () => d.storage.set(proposalsKey(key), (await readProposals(key)).filter((p) => p.id !== proposalId)))
+      await serial(async () => {
+        await d.storage.set(proposalsKey(key), (await readProposals(key)).filter((p) => p.id !== proposalId))
+        // No watch of the project proposes it again, one added later included
+        const hidden = strings(await d.storage.get(hiddenKey(key)))
+        if (!hidden.includes(proposalId)) await d.storage.set(hiddenKey(key), [...hidden, proposalId].slice(-SEEN_MAX))
+      })
       await updateStatus().catch(say)
       d.post({ t: 'proposals', projectKey: key })
     },

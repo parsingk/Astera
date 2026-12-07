@@ -28,6 +28,10 @@
   /** What the person typed in a report card's comment, by card id; the transitions read for it and the one picked. */
   const edits = {}
   const transitions = {}
+  /** Why a card's transitions could not be read, by card. */
+  const transitionErrors = {}
+  /** The cards whose Send was pressed and has not answered yet. */
+  const pressing = new Set()
   const picked = {}
   let pickerOpen = null
   /** The last problem said, shown once at the top of the page. */
@@ -95,7 +99,13 @@
   const parts = (s) => String(s).split(',').map((x) => x.trim()).filter((x) => x !== '')
 
   async function refresh(quiet = false) {
-    const r = await send('state')
+    let r
+    try {
+      r = await send('state')
+    } catch (e) {
+      // A state the Host could not answer (too large, the Host gone) is said, not left as an empty page
+      return say(e)
+    }
     if (r && r.ok) state = r
     if (quiet) renderQuietly()
     else render()
@@ -178,6 +188,7 @@
     const proposals = el('section', { class: 'block' }, [
       el('div', { class: 'block-head' }, [el('h2', { text: t('proposalsTitle', { n: state.proposals.length }) }), el('p', { class: 'hint', text: t('proposalsHint') })]),
       ...(list.length === 0 ? [el('p', { class: 'empty', text: t('proposalsEmpty') })] : list),
+      state.moreProposals ? el('p', { class: 'note', text: t('moreProposals', { n: state.moreProposals }) }) : null,
       other ? el('p', { class: 'note', text: other }) : null
     ])
     return [watches, proposals]
@@ -224,10 +235,22 @@
   }
 
   // ---- Reports
+  /** A card's transitions, read when its list is first opened; a failure is said in the list, and opening it again reads
+   *  them again. */
   async function loadTransitions(id) {
     if (transitions[id]) return
-    const r = await send('report.transitions', { id })
-    transitions[id] = r && r.ok ? r.transitions : []
+    delete transitionErrors[id]
+    let r
+    try {
+      r = await send('report.transitions', { id })
+    } catch (e) {
+      r = { ok: false, detail: e instanceof Error ? e.message : String(e) }
+    }
+    if (r && r.ok) transitions[id] = r.transitions
+    else {
+      transitions[id] = null
+      transitionErrors[id] = String(r?.detail ?? r?.problem ?? 'failed')
+    }
     render()
   }
 
@@ -253,7 +276,9 @@
             el('button', { type: 'button', role: 'option', ariaSelected: String(!chosen), text: t('noTransition'), onclick: () => ((picked[c.id] = undefined), (pickerOpen = null), render()) }),
             ...(list === undefined
               ? [el('span', { class: 'faint small', text: '…' })]
-              : list.map((x) =>
+              : list === null
+                ? [el('span', { class: 'err-text small', text: t('transitionsFailed', { detail: transitionErrors[c.id] ?? '' }) })]
+                : list.map((x) =>
                   el('button', { type: 'button', role: 'option', ariaSelected: String(picked[c.id] === x.id), text: jira.transitionLabel(x), onclick: () => ((picked[c.id] = x.id), (pickerOpen = null), render()) })
                 ))
           ])
@@ -282,14 +307,30 @@
         c.state === 'failed' ? el('p', { class: 'err-text', text: t('sendFailed', { detail: c.error === 'interrupted' ? t('interrupted') : view.problemText(String(c.error ?? ''), t) }) }) : null,
         c.commentSent ? el('p', { class: 'note', text: t('commentAlreadySent') }) : null,
         el('div', { class: 'actions' }, [
-          button(c.state === 'failed' ? t('sendAgain') : t('send'), async () => {
-            const r = await send('report.send', { id: c.id, comment: edits[c.id] ?? comment, ...(picked[c.id] ? { transitionId: picked[c.id] } : {}) })
-            if (r && r.ok) {
-              delete edits[c.id]
-              delete picked[c.id]
-            } else say(r?.problem ?? 'failed')
-            await refresh()
-          }, `confirm ${tone}`),
+          el('button', {
+            type: 'button',
+            class: `confirm ${tone}`,
+            text: c.state === 'failed' ? t('sendAgain') : t('send'),
+            // Pressed once, or being sent by the Host: a second press would post the comment twice
+            disabled: c.state === 'sending' || pressing.has(c.id),
+            onclick: async () => {
+              if (pressing.has(c.id)) return
+              pressing.add(c.id)
+              render()
+              try {
+                const r = await send('report.send', { id: c.id, comment: edits[c.id] ?? comment, ...(picked[c.id] ? { transitionId: picked[c.id] } : {}) })
+                if (r && r.ok) {
+                  delete edits[c.id]
+                  delete picked[c.id]
+                } else say(r?.problem ?? 'failed')
+              } catch (e) {
+                say(e)
+              } finally {
+                pressing.delete(c.id)
+                await refresh()
+              }
+            }
+          }),
           c.state === 'sending' ? null : button(t('dismiss'), () => void send('report.dismiss', { id: c.id }).then(() => refresh()), 'ghost')
         ])
       ])
@@ -297,7 +338,8 @@
     return [
       el('section', { class: 'block' }, [
         el('div', { class: 'block-head' }, [el('h2', { text: t('reportsTitle') }), el('p', { class: 'hint', text: t('reportsHint') })]),
-        ...(list.length === 0 ? [el('p', { class: 'empty', text: t('reportsEmpty') })] : list)
+        ...(list.length === 0 ? [el('p', { class: 'empty', text: t('reportsEmpty') })] : list),
+        state.moreReports ? el('p', { class: 'note', text: t('moreReports', { n: state.moreReports }) }) : null
       ])
     ]
   }
@@ -346,7 +388,7 @@
             }
           }, 'small danger')
         ]),
-        ch && !ch.ok ? el('p', { class: 'err-text', text: view.problemText(ch.problem, t) }) : null,
+        ch && !ch.ok ? el('p', { class: 'err-text', text: `${view.problemText(ch.problem, t)}${ch.detail ? ` (${ch.detail})` : ''}` }) : null,
         c.access !== 'send'
           ? el('div', { class: 'link-line' }, [
               el('span', { class: 'note', text: t('readOnlyHint') }),

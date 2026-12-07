@@ -9,10 +9,11 @@ type Req = { method: string; path: string; body?: unknown }
 const ROOT = 'F:\\work\\web-app'
 const KEY = projectKeyOf(ROOT)
 
-function rig(o: { canSend?: boolean } = {}) {
+function rig(o: { canSend?: boolean; gate?: Promise<void> } = {}) {
   const store = new Map<string, unknown>()
   const sent: Req[] = []
   const counts: number[] = []
+  let tasksCalls = 0
   /** Status to answer by the request's number (1 = the first request), instead of success. */
   const fails = new Map<number, number>()
   const state = {
@@ -36,7 +37,10 @@ function rig(o: { canSend?: boolean } = {}) {
     storage: { get: async (k: string) => store.get(k), set: async (k: string, v: unknown) => void store.set(k, v) },
     connections: {
       get: async (id: string) => (id === 'c1' ? { id: 'c1', site: 'https://acme.atlassian.net' } : undefined),
-      canSend: async () => o.canSend ?? true,
+      canSend: async () => {
+        await o.gate
+        return o.canSend ?? true
+      },
       request: async (_c: unknown, r: Req) => {
         sent.push(r)
         const f = fails.get(sent.length)
@@ -48,14 +52,14 @@ function rig(o: { canSend?: boolean } = {}) {
     astera: {
       jobs: { list: async () => ({ items: state.jobs }) },
       runs: { list: async (f: { jobId: string }) => ({ items: state.runs.filter((r) => r.jobId === f.jobId) }) },
-      tasks: { list: async (f: { runId: string }) => ({ items: state.tasks.filter((t) => t.runId === f.runId) }) }
+      tasks: { list: async (f: { runId: string }) => ((tasksCalls += 1), { items: state.tasks.filter((t) => t.runId === f.runId) }) }
     },
     pluginId: '@astera-app/jira-integration',
     onCount: (n: number) => void counts.push(n),
     post: () => {},
     now: () => Date.parse('2026-12-07T10:00:00Z')
   })
-  return { reports, store, sent, counts, state, failAt: (n: number, status: number) => void fails.set(n, status) }
+  return { reports, store, sent, counts, state, tasksCalls: () => tasksCalls, failAt: (n: number, status: number) => void fails.set(n, status) }
 }
 
 describe('report cards', () => {
@@ -211,5 +215,72 @@ describe('report cards', () => {
     const r = rig()
     await r.reports.refresh()
     expect(await r.reports.send('report:r1:completed', { comment: '   ' })).toEqual({ ok: false, problem: 'pEmpty' })
+  })
+
+  // Final review I1: the card was read outside the write queue and claimed later, so two Sends both posted
+  it('posts once when Send is pressed twice at the same time', async () => {
+    let open: () => void = () => {}
+    const r = rig({ gate: new Promise<void>((x) => (open = x)) })
+    await r.reports.refresh()
+    const a = r.reports.send('report:r1:completed', { comment: 'once' })
+    const b = r.reports.send('report:r1:completed', { comment: 'once' })
+    open()
+    const answers = await Promise.all([a, b])
+    expect(answers).toContainEqual({ ok: true })
+    expect(answers).toContainEqual({ ok: false, problem: 'pGone' })
+    expect(r.sent.filter((q) => q.method === 'POST')).toHaveLength(1)
+  })
+
+  it('posts nothing for a card dismissed while its Send was on its way', async () => {
+    let open: () => void = () => {}
+    const r = rig({ gate: new Promise<void>((x) => (open = x)) })
+    await r.reports.refresh()
+    const sending = r.reports.send('report:r1:completed', { comment: 'late' })
+    await r.reports.dismiss('report:r1:completed')
+    open()
+    expect(await sending).toEqual({ ok: false, problem: 'pGone' })
+    expect(r.sent).toEqual([])
+  })
+
+  // Final review I6: every ended Run's Tasks were read on every refresh, sent and dismissed endings too
+  it('reads the Tasks only of an ending that gets a new card', async () => {
+    const r = rig()
+    await r.reports.refresh()
+    expect(r.tasksCalls()).toBe(1)
+    await r.reports.refresh()
+    await r.reports.dismiss('report:r1:completed')
+    await r.reports.refresh()
+    expect(r.tasksCalls()).toBe(1)
+  })
+
+  // Final review M2: storage that grows with history, and old endings offered again
+  it('forgets a sent or dismissed ending once its Run is gone, so the list stays the size of the Runs there are', async () => {
+    const r = rig()
+    await r.reports.refresh()
+    await r.reports.dismiss('report:r1:completed')
+    expect(r.store.get('reports:done')).toEqual(['r1:completed'])
+    r.state.runs = []
+    await r.reports.refresh()
+    expect(r.store.get('reports:done')).toEqual([])
+  })
+
+  it('keeps at most 100 cards, the newest', async () => {
+    const r = rig()
+    r.state.runs = Array.from({ length: 130 }, (_, i) => ({ id: `r${i}`, jobId: 'j1', ordinal: i + 1, outcome: 'completed' }))
+    await r.reports.refresh()
+    const cards = await r.reports.cardsFor(KEY)
+    expect(cards).toHaveLength(100)
+    expect(cards.at(-1).runId).toBe('r129')
+    expect(r.counts.at(-1)).toBe(100)
+  })
+
+  it('offers no card for a Run made before the plugin first looked, as after a reinstall', async () => {
+    const r = rig()
+    r.state.runs = [
+      { id: 'old', jobId: 'j1', ordinal: 1, outcome: 'completed', createdAt: '2026-12-01T00:00:00Z' },
+      { id: 'new', jobId: 'j1', ordinal: 2, outcome: 'completed', createdAt: '2026-12-07T10:00:01Z' }
+    ]
+    await r.reports.refresh()
+    expect((await r.reports.cardsFor(KEY)).map((c: { runId: string }) => c.runId)).toEqual(['new'])
   })
 })

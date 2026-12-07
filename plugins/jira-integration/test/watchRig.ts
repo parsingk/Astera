@@ -19,7 +19,8 @@ export const issue = (n: number, minutes: number, over: Partial<Issue> = {}): Is
   ...over
 })
 
-const CATEGORY: Record<string, Issue['category']> = { 'To Do': 'new', 'In Progress': 'indeterminate', Done: 'done' }
+/** Jira's fixed status category ids, as the plugin writes them. */
+const CATEGORY: Record<string, Issue['category']> = { '2': 'new', '4': 'indeterminate', '3': 'done' }
 
 /** The issues a JQL the plugin built selects. */
 function select(all: Issue[], jql: string): Issue[] {
@@ -31,7 +32,7 @@ function select(all: Issue[], jql: string): Issue[] {
   }
   const cats = /statusCategory in \(([^)]*)\)/.exec(jql)
   if (cats) {
-    const want = [...cats[1].matchAll(/"([^"]*)"/g)].map((m) => CATEGORY[m[1]])
+    const want = cats[1].split(',').map((s) => CATEGORY[s.trim()])
     list = list.filter((i) => want.includes(i.category))
   }
   const ids = /id in \(([^)]*)\)/.exec(jql)
@@ -47,7 +48,7 @@ function select(all: Issue[], jql: string): Issue[] {
   return [...list].sort((a, b) => Date.parse(b.updated.replace('+0000', 'Z')) - Date.parse(a.updated.replace('+0000', 'Z')))
 }
 
-export function rig(o: { issues?: Issue[]; conns?: string[]; repeatToken?: boolean } = {}) {
+export function rig(o: { issues?: Issue[]; conns?: string[]; repeatToken?: boolean; strictIds?: boolean } = {}) {
   const store = new Map<string, unknown>()
   let issues: Issue[] = o.issues ?? []
   const asked: Req[] = []
@@ -64,7 +65,17 @@ export function rig(o: { issues?: Issue[]; conns?: string[]; repeatToken?: boole
     const jql = String(r.query?.jql ?? '')
     const f = fail.get(/id in \(/.test(jql) ? 'recheck' : 'search')
     if (f) return { status: f.status, headers: f.headers ?? {}, text: '' }
+    // One issue read by its id: there or not
+    const one = /^\/issue\/(\d+)$/.exec(r.path)
+    if (one) {
+      const i = issues.find((x) => x.id === one[1])
+      return i ? { status: 200, headers: {}, text: '', json: { id: i.id, key: i.key, fields: { status: { name: i.category } } } } : { status: 404, headers: {}, text: '' }
+    }
     if (r.path !== '/search/jql') return { status: 404, headers: {}, text: '' }
+    // As Jira's issue key field does, a listed id that is not there (deleted, or not visible) fails the whole search
+    const listed = /id in \(([^)]*)\)/.exec(jql)
+    if (o.strictIds && listed && listed[1].split(',').some((x) => !issues.some((i) => i.id === x.trim())))
+      return { status: 400, headers: {}, text: '', json: { errorMessages: ['An issue with key does not exist for field id.'] } }
     const list = select(issues, jql)
     const max = Number(r.query?.maxResults ?? 50)
     const at = Number(r.query?.nextPageToken ?? 0)

@@ -17,10 +17,13 @@ happens only after you press Send.
   panel, never typed JQL: labels (any of them; `astera` by default), the assignee (anyone, you, or nobody), the issue
   types, and the status categories (To Do and In Progress when none is picked). A watch is checked every 5 minutes (1 to
   60), at most 20 watches in all. A new matching issue becomes a proposal in that project's panel and in the status bar
-  (`Jira 3`, with the report cards waiting). The same issue is never proposed twice, also after it is edited or Astera
-  restarts. The first check of a new watch proposes the newest 50 matching issues. **Make a Job** opens Astera's own
-  window for making a Job from that issue, where you make it; **Hide** removes the proposal. A proposal also goes when the
-  issue no longer matches the watch, is gone, or a Job was made from it (within about 20 seconds).
+  (`Jira 3`, with the report cards waiting). The same issue is never proposed twice in a project, also after it is
+  edited or Astera restarts. The first check of a new watch proposes the newest 50 matching issues. **Make a Job** opens
+  Astera's own window for making a Job from that issue, where you make it; **Hide** removes the proposal, and no watch of
+  the project proposes that issue again. A proposal also goes when the issue no longer matches the watch, is gone, or a
+  Job was made from it (within about 20 seconds); when Jira cannot be asked about the proposals, they stay and the
+  watch's row says so. A watch needs a connection whose check passed. When the account names no time zone, a check
+  reads from 14 hours before the last issue it saw, so no issue is missed.
 - **Job source.** In the Jobs view, Jira is a source: search the open issues of the watched projects and make a Job from
   one. Astera lists an issue by its key (`ENG-12`). The issue's description and latest comments reach the Job as quoted
   evidence, never as an instruction.
@@ -28,7 +31,8 @@ happens only after you press Send.
   for it: a comment written from what Astera kept (the Job's name, the Run's number and outcome, its Tasks, the commit its
   work ended on, the pull request), in your language, which you can edit, and a status transition you may pick (none is
   picked). Nothing goes to Jira until you press **Send**. An ending sent or dismissed is never offered again; a card
-  whose comment went but whose move failed retries only the move.
+  whose comment went but whose move failed retries only the move. Runs made before the plugin was installed are not
+  offered, and at most 100 cards wait.
 - **Agent tools**, only through a connection with **Allow AI agents** on (off by default): `connections`,
   `search_issues` (by the same structured filters), `issue` (its description and latest 10 comments) and `transitions`
   to read, and `comment_issue` and `transition_issue`, which wait for your Send on a card in the panel showing the exact
@@ -61,19 +65,21 @@ token, in every form it is sent, out of every answer.
 ## What agents can do
 
 Read what the token can read on a connection with Allow AI agents on, and ask to comment on or move an issue, which only
-happens after your Send. What an agent reads goes to its model provider. A connection whose sending is turned off turns
-its agents off too.
+happens after your Send. What an agent reads goes to its model provider. Agents are allowed only on a connection whose
+check passed; a connection whose token has scopes allows them only while its own Allow sending is on, and turning that
+off turns its agents off too. The switch turns off by itself when the site is allowed again.
 
 ## Data it keeps
 
 In the plugin's own storage: the connections (site, email, name, the token's secret name, whether it may write, the agent
 switch), the watches, each watch's checkpoint and the issue ids it has seen (5,000 at most), the proposals (200 a project
-at most), the report cards waiting and the endings already sent or dismissed (2,000 at most). The token is a panel secret
-Astera keeps. Removing a connection removes its watches and cards; removing the plugin removes everything.
+at most), the issues hidden in a project (5,000 at most), the report cards waiting (100 at most), the endings already
+sent or dismissed while their Runs exist (2,000 at most), and when the plugin first looked for endings. The token is a
+panel secret Astera keeps. Removing a connection removes its watches and cards; removing the plugin removes everything.
 
 ## What was verified, and against what
 
-- Unit tests with a mocked Jira API (116).
+- Unit tests with a mocked Jira API (139).
 - A screen check on 2026-12-07 against a local fake of the Jira Cloud REST v3 endpoints the plugin uses, on this computer,
   through a scratch Astera Host and the panel on a hidden desktop, Umbra and Sirius, Korean and English:
   - adding the connection: Astera's address prompt with Allow sending too, the token prompt, and the fake receiving

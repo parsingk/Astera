@@ -34,7 +34,8 @@ const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)
 /** @param {unknown} x @returns {Account | undefined} */
 function accountOf(x) {
   if (!isObject(x) || typeof x.accountId !== 'string') return undefined
-  return { accountId: x.accountId, displayName: typeof x.displayName === 'string' ? x.displayName : '', timeZone: typeof x.timeZone === 'string' ? x.timeZone : 'UTC' }
+  // No zone is kept as none: reading JQL dates as UTC for it would skip hours of issues west of UTC
+  return { accountId: x.accountId, displayName: typeof x.displayName === 'string' ? x.displayName : '', timeZone: typeof x.timeZone === 'string' ? x.timeZone : '' }
 }
 
 /** @param {unknown} x @returns {Connection | null} */
@@ -64,9 +65,9 @@ function connectionOf(x) {
 /** The origin a connection's API requests go to. @param {{ scoped: boolean, site: string }} c */
 export const requestOrigin = (c) => (c.scoped ? ATLASSIAN_API : c.site)
 
-/** Whether a connection's agent switch still holds under the site's grant held now. @param {Connection} c @param {Held[]} grants */
+/** Whether a connection's agent switch still holds under the site's grant held now (and a check passed). @param {Connection} c @param {Held[]} grants */
 function agentsHold(c, grants) {
-  if (!c.agents.on) return false
+  if (!c.agents.on || c.account === undefined) return false
   if (c.scoped && !c.mayWrite) return false
   const g = grants.find((x) => x.origin === c.site)
   return g !== undefined && g.grantedAt === c.agents.grantedAt && !(g.private && !c.agents.private)
@@ -92,15 +93,27 @@ export function createConnections(d) {
   /** @param {Connection[]} list */
   const write = (list) => d.storage.set(CONNECTIONS_KEY, list)
 
-  /** @param {string} id @param {(c: Connection) => void} change @returns {Promise<Connection | null>} */
-  async function update(id, change) {
-    const list = await read()
-    const c = list.find((x) => x.id === id)
-    if (!c) return null
-    change(c)
-    await write(list)
-    return c
+  /** Every write goes through one queue: two checks at once, or a check ending after Remove, never lose a write or
+   *  bring a connection back. */
+  /** @type {Promise<unknown>} */
+  let chain = Promise.resolve()
+  /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+  const serial = (fn) => {
+    const r = chain.then(fn)
+    chain = r.catch(() => {})
+    return r
   }
+
+  /** A change to a connection still there. @param {string} id @param {(c: Connection) => void} change @returns {Promise<Connection | null>} */
+  const update = (id, change) =>
+    serial(async () => {
+      const list = await read()
+      const c = list.find((x) => x.id === id)
+      if (!c) return null
+      change(c)
+      await write(list)
+      return c
+    })
 
   /** @param {Connection} c @returns {Promise<'read' | 'send' | null>} */
   async function access(c) {
@@ -116,6 +129,7 @@ export function createConnections(d) {
    * @returns {Promise<Answer>}
    */
   async function request(c, r, signal) {
+    if (c.scoped && c.cloudId === undefined) throw new Error('the connection has no cloud id yet: check it again')
     /** @type {Record<string, string>} */
     const headers = { Authorization: `Basic {{basic:${c.tokenSecret}:${encodeURIComponent(c.email)}}}`, Accept: 'application/json' }
     if (r.body !== undefined) headers['Content-Type'] = 'application/json'
@@ -180,16 +194,21 @@ export function createConnections(d) {
       if (!site.ok) return { problem: site.problem }
       const email = typeof input.email === 'string' ? input.email.trim() : ''
       if (email.length > 254 || !EMAIL.test(email)) return { problem: 'pBadEmail' }
+      // The broker's Basic reference carries a user of at most 320 characters, percent-encoded
+      if (encodeURIComponent(email).length > 320) return { problem: 'pEmailTooLong' }
       const typed = typeof input.label === 'string' ? input.label.trim() : ''
       const label = typed === '' ? new URL(site.site).host : typed
       if (label.length > LABEL_MAX) return { problem: 'pBadLabel' }
       if (typeof input.tokenSecret !== 'string' || !SECRET_NAME.test(input.tokenSecret)) return { problem: 'pBadSecret' }
-      const list = await read()
-      if (list.length >= CONNECTIONS_MAX) return { problem: 'pTooMany' }
-      /** @type {Connection} */
-      const c = { id: d.newId(), label, site: site.site, email, scoped: input.scoped === true, tokenSecret: input.tokenSecret, mayWrite: false, agents: { on: false } }
-      await write([...list, c])
-      return c
+      const secret = input.tokenSecret
+      return serial(async () => {
+        const list = await read()
+        if (list.length >= CONNECTIONS_MAX) return { problem: 'pTooMany' }
+        /** @type {Connection} */
+        const c = { id: d.newId(), label, site: site.site, email, scoped: input.scoped === true, tokenSecret: secret, mayWrite: false, agents: { on: false } }
+        await write([...list, c])
+        return c
+      })
     },
 
     /**
@@ -207,7 +226,7 @@ export function createConnections(d) {
           const cloudId = isObject(t.json) && typeof t.json.cloudId === 'string' ? t.json.cloudId : null
           if (t.status !== 200 || cloudId === null) return { ok: false, problem: 'pNoCloudId' }
           c.cloudId = cloudId
-          await update(id, (x) => (x.cloudId = cloudId))
+          if (!(await update(id, (x) => (x.cloudId = cloudId)))) return { ok: false, problem: 'pNoConnection' }
         }
         const me = await request(c, { method: 'GET', path: '/myself' })
         if (me.status === 401 || me.status === 403)
@@ -217,7 +236,7 @@ export function createConnections(d) {
         const info = await request(c, { method: 'GET', path: '/serverInfo' })
         const deploymentType = isObject(info.json) && typeof info.json.deploymentType === 'string' ? info.json.deploymentType : ''
         if (deploymentType !== 'Cloud') return { ok: false, problem: 'pNotCloud' }
-        await update(id, (x) => (x.account = account))
+        if (!(await update(id, (x) => (x.account = account)))) return { ok: false, problem: 'pNoConnection' }
         return { ok: true, account, deploymentType }
       } catch (e) {
         return { ok: false, problem: 'pUnreachable', detail: e instanceof Error ? e.message : String(e) }
@@ -226,7 +245,7 @@ export function createConnections(d) {
 
     /** @param {string} id */
     async remove(id) {
-      await write((await read()).filter((c) => c.id !== id))
+      await serial(async () => write((await read()).filter((c) => c.id !== id)))
     },
 
     /**
@@ -246,16 +265,22 @@ export function createConnections(d) {
      * @param {string} id @param {boolean} on @returns {Promise<Connection | { problem: string }>}
      */
     async setAgents(id, on) {
-      const list = await read()
-      const c = list.find((x) => x.id === id)
-      if (!c) return { problem: 'pNoConnection' }
-      if (on) {
-        const g = (await d.net.origins()).find((x) => x.origin === c.site)
-        if (!g) return { problem: 'pNotGranted' }
-        c.agents = { on: true, grantedAt: g.grantedAt, private: g.private }
-      } else c.agents = { on: false }
-      await write(list)
-      return c
+      const grants = on ? await d.net.origins() : []
+      return serial(async () => {
+        const list = await read()
+        const c = list.find((x) => x.id === id)
+        if (!c) return { problem: 'pNoConnection' }
+        if (on) {
+          // Agents use a connection a check passed, and a scoped one only with its own "may send" on
+          if (c.account === undefined) return { problem: 'pNotChecked' }
+          if (c.scoped && !c.mayWrite) return { problem: 'pAgentsNeedSending' }
+          const g = grants.find((x) => x.origin === c.site)
+          if (!g) return { problem: 'pNotGranted' }
+          c.agents = { on: true, grantedAt: g.grantedAt, private: g.private }
+        } else c.agents = { on: false }
+        await write(list)
+        return c
+      })
     },
 
     /** The connections agents may use now. @returns {Promise<Connection[]>} */

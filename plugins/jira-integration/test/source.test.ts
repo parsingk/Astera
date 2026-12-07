@@ -64,7 +64,7 @@ describe('the job source', () => {
   it('lists a watched project’s open issues with a quoted text search, then the next project', async () => {
     const r = rig({ pages: { 'ENG:': { issues: [hit(1), hit(2)] }, 'OPS:': { issues: [hit(3)] } } })
     const first = await r.source.listItems({ query: 'login "fails"' })
-    expect(String(r.asked[0].query?.jql)).toBe('project = "ENG" AND statusCategory in ("To Do", "In Progress") AND text ~ "login \\"fails\\"" ORDER BY updated DESC')
+    expect(String(r.asked[0].query?.jql)).toBe('project = "ENG" AND statusCategory in (2, 4) AND text ~ "login fails" ORDER BY updated DESC')
     expect(first.items).toEqual([
       { id: 'c1:10001', key: 'ENG-1', title: 'Issue 1', status: 'To Do', url: 'https://acme.atlassian.net/browse/ENG-1', summary: 'ENG-1 · Bug · astera' },
       { id: 'c1:10002', key: 'ENG-2', title: 'Issue 2', status: 'To Do', url: 'https://acme.atlassian.net/browse/ENG-2', summary: 'ENG-2 · Bug · astera' }

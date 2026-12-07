@@ -40,19 +40,26 @@
   const list = (xs) => `(${xs.map(quote).join(', ')})`
 
   /** The JQL of a watch, a search or a job source page, from structured filters only, newest updated first. */
+  /** Jira's status categories by their fixed ids, the same on a site in any language (a name may be translated). */
+  const CATEGORY_IDS = { 'To Do': 2, 'In Progress': 4, Done: 3 }
+  /** Lucene's syntax characters: Jira reads the inside of a text search as Lucene, and answers 400 on a stray one. */
+  const LUCENE = /[+\-&|!(){}[\]^"~*?:\\/]/g
+
   function buildJql(f) {
     const parts = [`project = ${quote(f.project)}`]
     if (Array.isArray(f.labels) && f.labels.length > 0) parts.push(`labels in ${list(f.labels)}`)
     if (f.assignee === 'me') parts.push('assignee = currentUser()')
     else if (f.assignee === 'unassigned') parts.push('assignee is EMPTY')
     if (Array.isArray(f.types) && f.types.length > 0) parts.push(`issuetype in ${list(f.types)}`)
-    if (Array.isArray(f.statusCategories) && f.statusCategories.length > 0) parts.push(`statusCategory in ${list(f.statusCategories)}`)
+    if (Array.isArray(f.statusCategories) && f.statusCategories.length > 0)
+      parts.push(`statusCategory in (${f.statusCategories.map((c) => CATEGORY_IDS[c] ?? quote(c)).join(', ')})`)
     if (Array.isArray(f.ids) && f.ids.length > 0) {
       if (!f.ids.every((x) => /^\d{1,18}$/.test(String(x)))) throw new Error('an issue id is a number')
       parts.push(`id in (${f.ids.join(', ')})`)
     }
     if (typeof f.updatedSince === 'string' && f.updatedSince !== '') parts.push(`updated >= ${quote(f.updatedSince)}`)
-    if (typeof f.text === 'string' && f.text.trim() !== '') parts.push(`text ~ ${quote(f.text.trim())}`)
+    const words = typeof f.text === 'string' ? f.text.replace(LUCENE, ' ').replace(/\s+/g, ' ').trim() : ''
+    if (words !== '') parts.push(`text ~ ${quote(words)}`)
     return `${parts.join(' AND ')} ORDER BY updated DESC`
   }
 
@@ -90,6 +97,17 @@
     }
     const get = (t) => p.find((x) => x.type === t)?.value ?? '00'
     return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`
+  }
+
+  /** Whether this runtime can write a date in `zone`. */
+  function knownZone(zone) {
+    if (typeof zone !== 'string' || zone === '') return false
+    try {
+      new Intl.DateTimeFormat('en-CA', { timeZone: zone })
+      return true
+    } catch {
+      return false
+    }
   }
 
   /** The text of an inline node: a link's address after its words, a mention's name, a card's address. */
@@ -191,5 +209,5 @@
     return to === '' || to === name ? name : `${name} → ${to}`
   }
 
-  Object.assign((globalThis.jira ??= {}), { normalizeSite, apiBase, goodProjectKey, quote, buildJql, classify, jqlDate, adfToText, textToAdf, transitionLabel })
+  Object.assign((globalThis.jira ??= {}), { normalizeSite, apiBase, goodProjectKey, quote, buildJql, classify, jqlDate, adfToText, textToAdf, transitionLabel, knownZone })
 })()

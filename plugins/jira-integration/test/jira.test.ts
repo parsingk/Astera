@@ -19,7 +19,7 @@ describe('buildJql', () => {
     expect(
       jira.buildJql({ project: 'ENG', labels: ['astera', 'needs "review"'], assignee: 'me', types: ['Bug'], statusCategories: ['To Do'] })
     ).toBe(
-      'project = "ENG" AND labels in ("astera", "needs \\"review\\"") AND assignee = currentUser() AND issuetype in ("Bug") AND statusCategory in ("To Do") ORDER BY updated DESC'
+      'project = "ENG" AND labels in ("astera", "needs \\"review\\"") AND assignee = currentUser() AND issuetype in ("Bug") AND statusCategory in (2) ORDER BY updated DESC'
     )
   })
   it('says unassigned and anyone as JQL does', () => {
@@ -28,7 +28,16 @@ describe('buildJql', () => {
   })
   it('adds the checkpoint and a text search, each quoted', () => {
     expect(jira.buildJql({ project: 'ENG', updatedSince: '2026-12-07 10:00' })).toBe('project = "ENG" AND updated >= "2026-12-07 10:00" ORDER BY updated DESC')
-    expect(jira.buildJql({ project: 'ENG', text: 'login "fails"' })).toBe('project = "ENG" AND text ~ "login \\"fails\\"" ORDER BY updated DESC')
+    expect(jira.buildJql({ project: 'ENG', text: 'login "fails"' })).toBe('project = "ENG" AND text ~ "login fails" ORDER BY updated DESC')
+  })
+  // Final review M4: Jira reads the inside of a text search as Lucene, where these characters are syntax and answer 400
+  it('takes the Lucene syntax characters out of a text search, and leaves out a search with nothing else', () => {
+    expect(jira.buildJql({ project: 'ENG', text: 'login (fails' + '\\' })).toBe('project = "ENG" AND text ~ "login fails" ORDER BY updated DESC')
+    expect(jira.buildJql({ project: 'ENG', text: 'a+b && c:d [x]~ ^y* /z!' })).toBe('project = "ENG" AND text ~ "a b c d x y z" ORDER BY updated DESC')
+    expect(jira.buildJql({ project: 'ENG', text: '()?' })).toBe('project = "ENG" ORDER BY updated DESC')
+  })
+  it('writes status categories by their fixed ids, which a site in any language reads the same', () => {
+    expect(jira.buildJql({ project: 'ENG', statusCategories: ['To Do', 'In Progress', 'Done'] })).toBe('project = "ENG" AND statusCategory in (2, 4, 3) ORDER BY updated DESC')
   })
   it('keeps a value that looks like JQL a value', () => {
     expect(jira.buildJql({ project: 'ENG', labels: ['x") OR project = "OPS'] })).toBe('project = "ENG" AND labels in ("x\\") OR project = \\"OPS") ORDER BY updated DESC')
@@ -67,6 +76,11 @@ describe('jqlDate', () => {
   })
   it('falls back to UTC for a zone it does not know', () => {
     expect(jira.jqlDate(Date.UTC(2026, 11, 7, 1, 5), 'Not/AZone')).toBe('2026-12-07 01:05')
+  })
+  it('knows which zones it can write a date in', () => {
+    expect(jira.knownZone('Asia/Seoul')).toBe(true)
+    expect(jira.knownZone('Not/AZone')).toBe(false)
+    expect(jira.knownZone('')).toBe(false)
   })
 })
 

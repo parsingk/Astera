@@ -12,7 +12,7 @@ export const UI_SCRIPTS = ['lib/jira.js']
 
 const UI_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 
-/** @typedef {{ normalizeSite: (s: unknown) => any, apiBase: (c: any) => string, goodProjectKey: (k: string) => boolean, quote: (v: string) => string, buildJql: (f: any) => string, classify: (status: number, headers: Record<string, string>, now: number) => { kind: string, waitMs?: number }, jqlDate: (ms: number, zone: string) => string, adfToText: (doc: unknown, max?: number) => string, textToAdf: (text: string) => object, transitionLabel: (x: { name: string, to?: string }) => string }} Jira */
+/** @typedef {{ normalizeSite: (s: unknown) => any, apiBase: (c: any) => string, goodProjectKey: (k: string) => boolean, quote: (v: string) => string, buildJql: (f: any) => string, classify: (status: number, headers: Record<string, string>, now: number) => { kind: string, waitMs?: number }, jqlDate: (ms: number, zone: string) => string, adfToText: (doc: unknown, max?: number) => string, textToAdf: (text: string) => object, transitionLabel: (x: { name: string, to?: string }) => string, knownZone: (zone: unknown) => boolean }} Jira */
 
 /** @type {Jira | null} */
 let loaded = null

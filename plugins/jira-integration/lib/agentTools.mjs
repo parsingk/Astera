@@ -11,6 +11,9 @@ const TEXT_MAX = 20_000
 const COMMENT_TEXT_MAX = 5_000
 const COMMENT_MAX = 10_000
 const COMMENTS = 10
+/** What the comments of one issue answer take in all, newest first, so the answer stays within the 48,000 characters
+ *  Astera keeps of a tool's data with a description of up to TEXT_MAX. */
+const COMMENTS_TOTAL_MAX = 20_000
 const PER_PAGE = 20
 const PAGE_SIZE = 100
 const LIST_MAX = 10
@@ -178,7 +181,7 @@ export function createAgentTools(d) {
           reporter: textAt(f.reporter, 'displayName') || null,
           url: browse(c, key),
           description: jira.adfToText(f.description, TEXT_MAX),
-          comments: comments.slice(0, COMMENTS).map((m) => ({ author: textAt(m.author, 'displayName') || null, created: textAt(m, 'created'), text: jira.adfToText(m.body, COMMENT_TEXT_MAX) }))
+          ...commentsWithin(comments.slice(0, COMMENTS))
         }
       }
     },
@@ -187,6 +190,20 @@ export function createAgentTools(d) {
       const data = await transitionsOf(c, issue, signal)
       return { summary: `${data.length} transitions of ${issue}`, data }
     }
+  }
+
+  /** An issue's comments, newest first, as long as they fit COMMENTS_TOTAL_MAX, and how many did not. @param {Record<string, any>[]} list */
+  function commentsWithin(list) {
+    /** @type {{ author: string | null, created: string, text: string }[]} */
+    const out = []
+    let left = COMMENTS_TOTAL_MAX
+    for (const m of list) {
+      const text = jira.adfToText(m.body, Math.min(COMMENT_TEXT_MAX, left))
+      if (text.length > left || left <= 0) break
+      out.push({ author: textAt(m.author, 'displayName') || null, created: textAt(m, 'created'), text })
+      left -= text.length
+    }
+    return { comments: out, ...(out.length < list.length ? { commentsLeftOut: list.length - out.length } : {}) }
   }
 
   /** @param {string} id @param {Result} r */
@@ -252,6 +269,9 @@ export function createAgentTools(d) {
       const issue = issueOf(i.issue)
       const transition = str(i.transition, 'transition')
       if (!/^\d{1,12}$/.test(transition)) throw new BadInput('transition is a transition id, from transitions')
+      // A connection that may not send is refused before Jira is asked anything
+      if (!(await d.connections.canSend(c)))
+        throw new Refusal('read-only', `Jira Integration may only read from ${c.label}: ask the person to allow sending on the connection in Jira Integration's panel`)
       const t = (await transitionsOf(c, issue)).find((x) => x.id === transition)
       if (!t) throw new BadInput(`Jira does not offer transition ${transition} for ${issue} now: call transitions`)
       return waitForPerson(

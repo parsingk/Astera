@@ -8,6 +8,7 @@
     forbidden: 'errForbidden',
     'not-found': 'errNotFound',
     rate: 'errRate',
+    recheck: 'errRecheck',
     server: 'errServer',
     network: 'errNetwork',
     'no-connection': 'errNoConnection'
@@ -43,7 +44,7 @@
   const PROBLEMS = [
     'pNotHttps', 'pCredentials', 'pQueryOrHash', 'pNotAUrl', 'pBadEmail', 'pBadLabel', 'pBadSecret', 'pTooMany', 'pNoConnection', 'pNoCloudId', 'pNotCloud',
     'pCustomDomain', 'pAuth', 'pUnexpected', 'pUnreachable', 'pNoProject', 'pBadProject', 'pBadFilter', 'pBadInterval', 'pExists', 'pNotGranted', 'pReadOnly',
-    'pGone', 'pEmpty', 'pTooLong', 'pFailed'
+    'pGone', 'pEmpty', 'pTooLong', 'pFailed', 'pAgentsNeedSending', 'pNotChecked', 'pEmailTooLong'
   ]
 
   /** A refusal's code in the panel's words, or the code as it came when the panel has none for it. */

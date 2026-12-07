@@ -9,7 +9,7 @@ const ROOT = 'F:\\work\\web'
 const KEY = projectKeyOf(ROOT)
 const conn = { id: 'c1', label: 'Acme', site: 'https://acme.atlassian.net', email: 'k@a.io', scoped: false, tokenSecret: 's', mayWrite: false, agents: { on: false } }
 
-function rig(o: { check?: unknown } = {}) {
+function rig(o: { check?: unknown; proposals?: unknown[]; reports?: unknown[] } = {}) {
   const calls: unknown[][] = []
   const server = createServer({
     connections: {
@@ -22,7 +22,7 @@ function rig(o: { check?: unknown } = {}) {
     } as never,
     watches: {
       list: async () => [{ id: 'w1', projectKey: KEY }, { id: 'w2', projectKey: 'other' }],
-      proposalsFor: async () => ({ proposals: [{ id: 'c1:10001' }], elsewhere: [] }),
+      proposalsFor: async () => ({ proposals: o.proposals ?? [{ id: 'c1:10001' }], elsewhere: [] }),
       add: async (i: Record<string, unknown>) => (calls.push(['watch.add', i]), i.jiraProject === 'bad' ? { problem: 'pBadProject' } : { id: 'w3' }),
       remove: async (id: string) => void calls.push(['watch.remove', id]),
       pollNow: async (id: string) => void calls.push(['poll', id]),
@@ -31,7 +31,7 @@ function rig(o: { check?: unknown } = {}) {
       removeByConnection: async (id: string) => void calls.push(['watches.removeByConnection', id])
     } as never,
     reports: {
-      cardsFor: async (key: string) => (key === KEY ? [{ id: 'report:r1:completed' }] : []),
+      cardsFor: async (key: string) => (key === KEY ? (o.reports ?? [{ id: 'report:r1:completed' }]) : []),
       refresh: async () => void calls.push(['reports.refresh']),
       transitions: async (id: string) => (calls.push(['transitions', id]), [{ id: '31', name: 'Done', to: 'Done' }]),
       send: async (id: string, i: Record<string, unknown>) => (calls.push(['send', id, i]), id === 'report:r1:completed' ? { ok: true } : { ok: false, problem: 'pGone' }),
@@ -61,6 +61,20 @@ describe('the panel’s Host side', () => {
       elsewhere: [],
       reports: [{ id: 'report:r1:completed' }]
     })
+  })
+
+  // Final review I4: 200 proposals with Korean titles came to more than a panel message's 64 KiB, and the panel stayed empty
+  it('answers a state that fits a panel message, saying how many proposals and cards it left out', async () => {
+    const title = '가'.repeat(60)
+    const proposals = Array.from({ length: 200 }, (_, i) => ({ id: `c1:${10000 + i}`, watchId: 'w1', issueId: String(10000 + i), key: `ENG-${i}`, title, url: `https://acme.atlassian.net/browse/ENG-${i}`, createdAt: '2026-12-07T10:00:00.000Z' }))
+    const reports = Array.from({ length: 100 }, (_, i) => ({ id: `report:r${i}:completed`, evidence: { jobTitle: title, tasks: Array.from({ length: 30 }, () => ({ title, status: 'completed' })) } }))
+    const r = rig({ proposals, reports })
+    const a = (await r.send('state')) as { proposals: unknown[]; reports: unknown[]; moreProposals?: number; moreReports?: number }
+    expect(Buffer.byteLength(JSON.stringify(a))).toBeLessThan(64 * 1024)
+    expect(a.proposals.length).toBeGreaterThan(0)
+    expect(a.reports.length).toBeGreaterThan(0)
+    expect(a.proposals.length + (a.moreProposals ?? 0)).toBe(200)
+    expect(a.reports.length + (a.moreReports ?? 0)).toBe(100)
   })
 
   it('adds a connection and names a refusal by its code', async () => {

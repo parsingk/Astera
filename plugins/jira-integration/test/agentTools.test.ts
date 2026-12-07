@@ -62,7 +62,7 @@ describe('read tools', () => {
   it('search_issues builds the JQL from its fields and answers the issues as data', async () => {
     const { tools, asked } = rig({ routes: { 'GET /search/jql': { issues: [hit(1)] } } })
     const r = await tools.callTool('search_issues', { connection: 'c1', project: 'ENG', labels: ['a"b'], statusCategories: ['Done'], text: 'x' }, call('k2'))
-    expect(asked[0].query?.jql).toBe('project = "ENG" AND labels in ("a\\"b") AND statusCategory in ("Done") AND text ~ "x" ORDER BY updated DESC')
+    expect(asked[0].query?.jql).toBe('project = "ENG" AND labels in ("a\\"b") AND statusCategory in (3) AND text ~ "x" ORDER BY updated DESC')
     expect(r.data).toEqual([{ id: '10001', key: 'ENG-1', summary: 'Issue 1', status: 'To Do', type: 'Bug', labels: ['astera'], assignee: null, updated: '2026-12-07T10:00:00.000+0000', url: 'https://acme.atlassian.net/browse/ENG-1' }])
   })
 
@@ -82,6 +82,23 @@ describe('read tools', () => {
     const r = await tools.callTool('issue', { connection: 'c1', issue: 'ENG-7' }, call('k4'))
     expect(r.data).toMatchObject({ key: 'ENG-7', description: 'Steps', assignee: 'Kim', reporter: 'Lee', comments: [{ author: 'Park', created: '2026-12-07T10:00:00.000+0000', text: 'Seen' }] })
     expect(asked[1].query).toEqual({ orderBy: '-created', maxResults: 10 })
+  })
+
+  // Final review M8: a long description and ten long comments came to more than Astera keeps of a tool's data
+  it('issue keeps its answer within what Astera keeps of tool data, saying how many comments it left out', async () => {
+    const long = (c: string, n: number) => adf(c.repeat(n))
+    const { tools } = rig({
+      routes: {
+        'GET /issue/ENG-7': { id: '10007', key: 'ENG-7', fields: { summary: 'Login', description: long('d', 20_000) } },
+        'GET /issue/ENG-7/comment': { comments: Array.from({ length: 10 }, (_, i) => ({ author: { displayName: `P${i}` }, created: 'x', body: long('c', 5_000) })) }
+      }
+    })
+    const r = await tools.callTool('issue', { connection: 'c1', issue: 'ENG-7' }, call('k4b'))
+    const data = r.data as { comments: { text: string }[]; commentsLeftOut?: number }
+    expect(JSON.stringify(data).length).toBeLessThan(48_000)
+    expect(data.comments.reduce((n, m) => n + m.text.length, 0)).toBeLessThanOrEqual(20_000)
+    expect(data.comments.length + (data.commentsLeftOut ?? 0)).toBe(10)
+    expect(data.commentsLeftOut).toBeGreaterThan(0)
   })
 
   it('transitions lists what Jira allows now', async () => {
@@ -126,6 +143,13 @@ describe('change tools', () => {
     const r = rig({ canSend: false })
     expect((await r.tools.callTool('comment_issue', { connection: 'c1', issue: 'ENG-7', body: 'x' }, call('k10', 'change'))).refused?.problem).toBe('read-only')
     expect(r.tools.pending()).toEqual([])
+  })
+
+  // Final review M10: a move on a read-only connection read the issue's transitions before it was refused
+  it('refuses a move on a connection that may not send before asking Jira anything', async () => {
+    const r = rig({ canSend: false })
+    expect((await r.tools.callTool('transition_issue', { connection: 'c1', issue: 'ENG-7', transition: '31' }, call('k10b', 'change'))).refused?.problem).toBe('read-only')
+    expect(r.asked).toEqual([])
   })
 
   it('transition_issue names the transition on its card and moves the issue on Send', async () => {

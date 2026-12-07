@@ -15,6 +15,9 @@ import { projectKeyOf } from './watches.mjs'
 export const CARDS_KEY = 'reports:cards'
 export const DONE_KEY = 'reports:done'
 export const DONE_MAX = 2000
+/** When the plugin first looked for endings (epoch ms): a Run made before it is not offered. */
+export const SINCE_KEY = 'reports:since'
+export const CARDS_MAX = 100
 const COMMENT_MAX = 10_000
 const TASKS_MAX = 30
 const ITEM = /^([A-Za-z0-9_-]{1,64}):(\d{1,18})$/
@@ -94,17 +97,34 @@ export function createReports(d) {
     }
   }
 
-  /** The cards of every ending now: new ones for endings not offered before, unsent ones following their Run. */
+  /** The cards of every ending now: new ones for endings not offered before, unsent ones following their Run. A Run made
+   *  before the plugin first looked (the history an install finds, or a reinstall that wiped storage) is not offered,
+   *  and only an ending that gets a new card has its Tasks read. */
   async function refresh() {
+    const stored = await d.storage.get(SINCE_KEY)
+    const since = typeof stored === 'number' ? stored : d.now()
+    if (typeof stored !== 'number') await d.storage.set(SINCE_KEY, since)
     const jobs = (await d.astera.jobs.list()).items.filter((j) => isObject(j) && isObject(j.source) && j.source.id === d.pluginId && typeof j.source.itemId === 'string')
     /** @type {Map<string, { job: any, run: any }>} */
     const runs = new Map()
     for (const job of jobs) for (const run of (await d.astera.runs.list({ jobId: job.id })).items) if (isObject(run) && typeof run.id === 'string') runs.set(run.id, { job, run })
+    const doneBefore = new Set(await readDone())
+    const cardedBefore = new Set((await readCards()).map((c) => c.id))
+    /** @param {any} run */
+    const wanted = (run) =>
+      ENDINGS.includes(run.outcome) &&
+      !doneBefore.has(`${run.id}:${run.outcome}`) &&
+      !cardedBefore.has(`report:${run.id}:${run.outcome}`) &&
+      !(typeof run.createdAt === 'string' && Date.parse(run.createdAt) < since)
     /** @type {Map<string, Evidence>} */
     const evidence = new Map()
-    for (const { job, run } of runs.values()) if (ENDINGS.includes(run.outcome)) evidence.set(run.id, await evidenceOf(job, run))
+    for (const { job, run } of runs.values()) if (wanted(run)) evidence.set(run.id, await evidenceOf(job, run))
     await serial(async () => {
-      const done = new Set(await readDone())
+      // An ending whose Run is gone is forgotten, so the list stays the size of the Runs there are
+      const doneList = await readDone()
+      const doneKept = doneList.filter((e) => runs.has(e.slice(0, e.lastIndexOf(':'))))
+      if (doneKept.length !== doneList.length) await d.storage.set(DONE_KEY, doneKept)
+      const done = new Set(doneKept)
       const before = await readCards()
       /** @type {Card[]} */
       const cards = []
@@ -120,7 +140,8 @@ export function createReports(d) {
         const id = `report:${run.id}:${run.outcome}`
         if (done.has(`${run.id}:${run.outcome}`) || cards.some((c) => c.id === id)) continue
         const m = ITEM.exec(job.source.itemId)
-        if (!m) continue
+        const ev = evidence.get(run.id)
+        if (!m || !ev) continue
         const label = typeof job.source.label === 'string' ? job.source.label.replace(/^Jira /, '') : m[2]
         cards.push({
           id,
@@ -131,9 +152,15 @@ export function createReports(d) {
           jobId: job.id,
           runId: run.id,
           outcome: run.outcome,
-          evidence: /** @type {Evidence} */ (evidence.get(run.id)),
+          evidence: ev,
           state: 'open'
         })
+      }
+      // At most CARDS_MAX, the newest; a card being sent is never dropped
+      while (cards.length > CARDS_MAX) {
+        const i = cards.findIndex((c) => c.state !== 'sending')
+        if (i < 0) break
+        cards.splice(i, 1)
       }
       if (JSON.stringify(cards) !== JSON.stringify(before)) await d.storage.set(CARDS_KEY, cards)
       await count(cards)
@@ -193,16 +220,24 @@ export function createReports(d) {
       if (comment === '') return { ok: false, problem: 'pEmpty' }
       if (comment.length > COMMENT_MAX) return { ok: false, problem: 'pTooLong' }
       const transitionId = typeof input.transitionId === 'string' && /^\d{1,12}$/.test(input.transitionId) ? input.transitionId : null
-      const card = await cardOf(id)
-      if (!card || card.state === 'sending') return { ok: false, problem: 'pGone' }
-      const c = await d.connections.get(card.connectionId)
+      const seen = await cardOf(id)
+      if (!seen || seen.state === 'sending') return { ok: false, problem: 'pGone' }
+      const c = await d.connections.get(seen.connectionId)
       if (!c) return { ok: false, problem: 'pNoConnection' }
       if (!(await d.connections.canSend(c))) return { ok: false, problem: 'pReadOnly' }
-      await updateCard(id, (x) => {
+      // The card is read again and claimed in one step of the write queue: a second Send, a dismiss or a refresh that
+      // withdrew it in the meantime leaves nothing to post
+      const card = await serial(async () => {
+        const cards = await readCards()
+        const x = cards.find((y) => y.id === id)
+        if (!x || x.state === 'sending' || sendingNow.has(id)) return null
         x.state = 'sending'
         delete x.error
+        sendingNow.add(id)
+        await d.storage.set(CARDS_KEY, cards)
+        return x
       })
-      sendingNow.add(id)
+      if (!card) return { ok: false, problem: 'pGone' }
       let commentSent = card.commentSent === true
       try {
         if (!commentSent) {

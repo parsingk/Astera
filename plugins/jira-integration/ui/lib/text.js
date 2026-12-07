@@ -55,6 +55,7 @@
       errNetwork: 'Jira could not be reached',
       errNoConnection: 'The connection is gone',
       errOther: 'Jira answered something unexpected',
+      errRecheck: 'Checked, but its proposals could not be checked again',
       proposalsTitle: 'Proposals {n}',
       proposalsHint: 'Make a Job opens Astera’s window, where you make the Job.',
       proposalsEmpty: 'No new issue to propose.',
@@ -145,7 +146,7 @@
       pNoConnection: 'That connection is gone.',
       pNoCloudId: 'The site did not say its cloud id. Check the address.',
       pNotCloud: 'This is not Jira Cloud. Jira Data Center is not supported yet.',
-      pCustomDomain: 'The site refused the token. On a custom domain, use the acme.atlassian.net address instead.',
+      pCustomDomain: 'The site refused the token. On a custom domain, connect with your site\'s address ending in .atlassian.net (such as acme.atlassian.net).',
       pAuth: 'Jira refused the token. Check the email and the token.',
       pUnexpected: 'Jira answered something unexpected.',
       pUnreachable: 'Jira could not be reached.',
@@ -159,7 +160,13 @@
       pGone: 'That is no longer waiting.',
       pEmpty: 'Write a comment first.',
       pTooLong: 'A comment is at most 10,000 characters.',
-      pFailed: 'Jira did not take it.'
+      pFailed: 'Jira did not take it.',
+      pAgentsNeedSending: 'A token with scopes lets AI agents in only once Allow sending is on for this connection.',
+      pNotChecked: 'Check the connection first: no check has passed yet.',
+      pEmailTooLong: 'This email is too long to send as Basic auth (at most 320 characters once encoded).',
+      transitionsFailed: 'The transitions could not be read: {detail}. Open the list again to try again.',
+      moreProposals: '{n} more proposals are not shown here. Make Jobs from the ones above or hide them to see the rest.',
+      moreReports: '{n} more cards are not shown here. Send or dismiss the ones above to see the rest.'
     },
     ko: {
       tabWatch: '지켜보기·제안',
@@ -210,6 +217,7 @@
       errNetwork: 'Jira 에 연결하지 못했습니다',
       errNoConnection: '연결이 없어졌습니다',
       errOther: 'Jira 가 예상하지 못한 답을 했습니다',
+      errRecheck: '확인했지만 제안을 다시 확인하지 못했습니다',
       proposalsTitle: '제안 {n}',
       proposalsHint: '작업 만들기를 누르면 Astera 의 창이 열리고, 거기서 작업을 만듭니다.',
       proposalsEmpty: '새로 제안할 이슈가 없습니다.',
@@ -300,7 +308,7 @@
       pNoConnection: '그 연결이 없어졌습니다.',
       pNoCloudId: '사이트가 cloud id 를 알려 주지 않았습니다. 주소를 확인해 주세요.',
       pNotCloud: 'Jira Cloud 가 아닙니다. Jira Data Center 는 아직 지원하지 않습니다.',
-      pCustomDomain: '사이트가 토큰을 거절했습니다. 회사 도메인을 쓰고 있다면 acme.atlassian.net 주소로 연결해 주세요.',
+      pCustomDomain: '사이트가 토큰을 거절했습니다. 회사 도메인을 쓰고 있다면 .atlassian.net 으로 끝나는 사이트 주소(예: acme.atlassian.net)로 연결해 주세요.',
       pAuth: 'Jira 가 토큰을 거절했습니다. 이메일과 토큰을 확인해 주세요.',
       pUnexpected: 'Jira 가 예상하지 못한 답을 했습니다.',
       pUnreachable: 'Jira 에 연결하지 못했습니다.',
@@ -314,7 +322,13 @@
       pGone: '그것은 이제 기다리고 있지 않습니다.',
       pEmpty: '먼저 댓글을 써 주세요.',
       pTooLong: '댓글은 10,000자까지입니다.',
-      pFailed: 'Jira 가 받아 주지 않았습니다.'
+      pFailed: 'Jira 가 받아 주지 않았습니다.',
+      pAgentsNeedSending: '범위를 정한 토큰은 이 연결의 보내기 허락을 켜야 AI 에이전트를 허용할 수 있습니다.',
+      pNotChecked: '먼저 연결을 확인해 주세요. 아직 확인을 통과하지 못했습니다.',
+      pEmailTooLong: '이 이메일은 Basic 인증으로 보내기에 너무 깁니다(인코딩한 뒤 320자까지).',
+      transitionsFailed: '상태 전환 목록을 읽지 못했습니다: {detail}. 목록을 다시 열면 다시 읽습니다.',
+      moreProposals: '제안 {n}개는 여기에 보이지 않습니다. 위의 제안으로 작업을 만들거나 숨기면 나머지가 보입니다.',
+      moreReports: '카드 {n}개는 여기에 보이지 않습니다. 위의 카드를 보내거나 닫으면 나머지가 보입니다.'
     },
     ja: {
       tabWatch: '監視と提案',
@@ -365,6 +379,7 @@
       errNetwork: 'Jira に接続できませんでした',
       errNoConnection: '接続がなくなりました',
       errOther: 'Jira が想定外の応答をしました',
+      errRecheck: '確認しましたが、提案を確認し直せませんでした',
       proposalsTitle: '提案 {n}',
       proposalsHint: '「ジョブを作成」を押すと Astera のウィンドウが開き、そこでジョブを作ります。',
       proposalsEmpty: '提案する新しい課題はありません。',
@@ -455,7 +470,7 @@
       pNoConnection: 'その接続はなくなりました。',
       pNoCloudId: 'サイトが cloud id を返しませんでした。アドレスを確認してください。',
       pNotCloud: 'Jira Cloud ではありません。Jira Data Center にはまだ対応していません。',
-      pCustomDomain: 'サイトがトークンを拒否しました。独自ドメインなら acme.atlassian.net のアドレスで接続してください。',
+      pCustomDomain: 'サイトがトークンを拒否しました。独自ドメインなら、.atlassian.net で終わるサイトのアドレス（例: acme.atlassian.net）で接続してください。',
       pAuth: 'Jira がトークンを拒否しました。メールとトークンを確認してください。',
       pUnexpected: 'Jira が想定外の応答をしました。',
       pUnreachable: 'Jira に接続できませんでした。',
@@ -469,7 +484,13 @@
       pGone: 'それはもう待っていません。',
       pEmpty: '先にコメントを書いてください。',
       pTooLong: 'コメントは 10,000 文字までです。',
-      pFailed: 'Jira が受け付けませんでした。'
+      pFailed: 'Jira が受け付けませんでした。',
+      pAgentsNeedSending: 'スコープ付きトークンでは、この接続の送信の許可をオンにしてから AI エージェントを許可できます。',
+      pNotChecked: '先に接続を確認してください。まだ確認に通っていません。',
+      pEmailTooLong: 'このメールは Basic 認証で送るには長すぎます（エンコード後 320 文字まで）。',
+      transitionsFailed: '遷移の一覧を読めませんでした: {detail}。一覧を開き直すともう一度読みます。',
+      moreProposals: 'ほかに {n} 件の提案がここに表示されていません。上の提案から作業を作るか隠すと残りが表示されます。',
+      moreReports: 'ほかに {n} 枚のカードがここに表示されていません。上のカードを送信するか閉じると残りが表示されます。'
     },
     es: {
       tabWatch: 'Vigilancias y propuestas',
@@ -520,6 +541,7 @@
       errNetwork: 'No se pudo llegar a Jira',
       errNoConnection: 'La conexión ya no existe',
       errOther: 'Jira respondió algo inesperado',
+      errRecheck: 'Revisado, pero sus propuestas no se pudieron volver a revisar',
       proposalsTitle: 'Propuestas {n}',
       proposalsHint: 'Crear un Job abre la ventana de Astera, donde creas el Job.',
       proposalsEmpty: 'No hay incidencias nuevas que proponer.',
@@ -610,7 +632,7 @@
       pNoConnection: 'Esa conexión ya no existe.',
       pNoCloudId: 'El sitio no dijo su cloud id. Comprueba la dirección.',
       pNotCloud: 'No es Jira Cloud. Jira Data Center todavía no está soportado.',
-      pCustomDomain: 'El sitio rechazó el token. Con un dominio propio, usa la dirección acme.atlassian.net.',
+      pCustomDomain: 'El sitio rechazó el token. Con un dominio propio, conecta con la dirección de tu sitio que termina en .atlassian.net (por ejemplo acme.atlassian.net).',
       pAuth: 'Jira rechazó el token. Revisa el email y el token.',
       pUnexpected: 'Jira respondió algo inesperado.',
       pUnreachable: 'No se pudo llegar a Jira.',
@@ -624,7 +646,13 @@
       pGone: 'Eso ya no está esperando.',
       pEmpty: 'Primero escribe un comentario.',
       pTooLong: 'Un comentario tiene como mucho 10.000 caracteres.',
-      pFailed: 'Jira no lo aceptó.'
+      pFailed: 'Jira no lo aceptó.',
+      pAgentsNeedSending: 'Con un token con scopes, activa antes Permitir envío en esta conexión para permitir agentes de IA.',
+      pNotChecked: 'Comprueba antes la conexión: todavía no ha pasado ninguna comprobación.',
+      pEmailTooLong: 'Este email es demasiado largo para enviarlo como Basic auth (320 caracteres como mucho una vez codificado).',
+      transitionsFailed: 'No se pudieron leer las transiciones: {detail}. Abre la lista otra vez para reintentar.',
+      moreProposals: 'Hay {n} propuestas más que no se muestran aquí. Crea trabajos desde las de arriba u ocúltalas para ver el resto.',
+      moreReports: 'Hay {n} tarjetas más que no se muestran aquí. Envía o descarta las de arriba para ver el resto.'
     }
   }
 

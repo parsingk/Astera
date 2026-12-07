@@ -56,6 +56,8 @@ describe('watches under concurrency', () => {
     r.advance(60_000)
     await r.w.poll(w.id)
     expect(ids(r).sort()).toEqual(['c1:10001', 'c1:10002'])
+    // Final review I2: the watch row says the proposals could not be checked again
+    expect((await r.w.list())[0].error?.kind).toBe('recheck')
   })
 
   it('a listing that fails changes neither the seen set nor the checkpoint', async () => {
