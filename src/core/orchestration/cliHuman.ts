@@ -1226,9 +1226,12 @@ export function humanFor(
       return `wrote ${str(data.signature)} (key ${str(data.keyId)}, index sha256 ${str(data.sha256)})`
     case 'plugins-registry-validate': {
       const review = Array.isArray(data.review) ? data.review.map(str) : []
+      const warnings = Array.isArray(data.warnings) ? data.warnings.map(str) : []
       return [
         `index ${str(data.sequence)}: ${str(data.plugins)} plugins, ${str(data.artifactsChecked)} packages checked, no problem found`,
-        ...(review.length > 0 ? ['for a maintainer to review:', ...review.map((r) => `  ${r}`)] : [])
+        ...(review.length > 0 ? ['for a maintainer to review:', ...review.map((r) => `  ${r}`)] : []),
+        // PE-J: a warning in the body reached only a JSON reader before
+        ...(warnings.length > 0 ? ['warnings:', ...warnings.map((w) => `  ${w}`)] : [])
       ].join('\n')
     }
     default:

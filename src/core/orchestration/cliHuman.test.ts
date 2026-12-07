@@ -1412,6 +1412,13 @@ describe('humanFor and the catalog', () => {
     )
   })
 
+  // PE-J: a warning (an SDK copy nothing imports, a version asking for more) reaches the maintainer reading the output
+  it('prints registry-validate warnings under their own heading', () => {
+    expect(humanFor('plugins-registry-validate', { sequence: 5, plugins: 2, artifactsChecked: 1, warnings: ['w1', 'w2'] })).toBe(
+      'index 5: 2 plugins, 1 packages checked, no problem found\nwarnings:\n  w1\n  w2'
+    )
+  })
+
   // PE-E part 2: the snapshot astera.run is built from
   it('plugins registry-snapshot reads as a person reads it', () => {
     expect(humanFor('plugins-registry-snapshot', { out: '/w/content/plugins/snapshot.json', official: true, sequence: 2, plugins: 3, screenshots: 4, expires: '2027-03-01T00:00:00.000Z' })).toBe(

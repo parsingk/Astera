@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { execFile } from 'node:child_process'
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { promises as fs } from 'node:fs'
+import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -103,7 +103,8 @@ describe('plugins registry-validate, docs and screenshots', () => {
   let published: Record<string, unknown> | null = null
   /** A good registry entry with two screenshots beside its index, and the index as written with `over` merged into it. */
   async function registryWith(over: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (published === null) {
+    // Each test has its own folder: the package is made again in one that does not hold it (PE-J, a second test here)
+    if (published === null || !existsSync(path.join(dir, 'registry', 'artifacts', 'astera-hello-panel-0.1.0.tgz'))) {
       await copyPluginFolder(path.join(examples, 'hello-panel'), path.join(dir, 'hello'))
       published = (await okBody('plugins-publish', { path: 'hello', artifactUrl: 'artifacts/astera-hello-panel-0.1.0.tgz', publisher: 'example', category: 'development', out: 'registry/artifacts/astera-hello-panel-0.1.0.tgz' })).entry as Record<string, unknown>
     }
@@ -156,6 +157,23 @@ describe('plugins registry-validate, docs and screenshots', () => {
     await registryWith({ screenshots: [{ path: 'shots/a.png', sha256: sha(big), alt: 'x' }] })
     await fs.writeFile(path.join(dir, 'registry', 'shots', 'a.png'), big)
     expect(await problemsOf()).toContain('astera-hello-panel: screenshot shots/a.png is larger than 1 MiB')
+  })
+
+  // PE-J design §2: what Astera would drop of a deprecation, validate names
+  it('refuses a deprecated value Astera would drop, naming the entry', async () => {
+    await registryWith({ deprecated: { reason: 'No longer maintained' } })
+    expect(await problemsOf()).toBe('')
+    const cases: [Record<string, unknown>, string][] = [
+      [{ deprecated: { reason: '' } }, 'astera-hello-panel: deprecated.reason must be text of 1 to 200 characters, with no line break or control character'],
+      [{ deprecated: { reason: 'x'.repeat(201) } }, 'astera-hello-panel: deprecated.reason must be text of 1 to 200 characters, with no line break or control character'],
+      [{ deprecated: 'old' }, 'astera-hello-panel: deprecated must be an object with a reason'],
+      [{ deprecated: { reason: 'Use b', replacement: 'zzz' } }, 'astera-hello-panel: deprecated.replacement zzz is not an entry of this index'],
+      [{ deprecated: { reason: 'Use b', replacement: 'astera-hello-panel' } }, 'astera-hello-panel: deprecated.replacement names the entry itself']
+    ]
+    for (const [over, want] of cases) {
+      await registryWith(over)
+      expect(await problemsOf(), JSON.stringify(over)).toContain(want)
+    }
   })
 })
 
@@ -317,6 +335,21 @@ describe('PE-C registry tools', () => {
     expect((await okAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json' }, { official })).valid).toBe(true)
     await signed('deployed/keys.json', keys, 'root-a', generateCatalogKey().privateKeyPem)
     expect(message(await runAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json' }, { official }))).toContain('the key list')
+  })
+
+  // PE-J design §2: setting, changing or clearing a deprecation is for a maintainer to read
+  it('lists a deprecation set, changed or cleared since the deployed index for a maintainer', async () => {
+    const cases: [Record<string, unknown>, Record<string, unknown>, string][] = [
+      [{}, { deprecated: { reason: 'Use b', replacement: 'acme-b' } }, 'acme-a: deprecated (Use b)'],
+      [{ deprecated: { reason: 'Use b' } }, { deprecated: { reason: 'Use c' } }, 'acme-a: deprecation changed'],
+      [{ deprecated: { reason: 'Use b' } }, {}, 'acme-a: deprecation cleared']
+    ]
+    for (const [was, now, want] of cases) {
+      await signed('deployed/index.json', idx({ sequence: 4, plugins: [entry('acme-a', was), entry('acme-b')] }))
+      await write('index.json', idx({ sequence: 5, plugins: [entry('acme-a', now), entry('acme-b')] }))
+      const b = await okAt('plugins-registry-validate', { path: 'index.json', previous: 'deployed/index.json', ...ownTrust })
+      expect(b.review, JSON.stringify(now)).toEqual([want])
+    }
   })
 
   it('registry-validate --same-stamp refuses a pull request that changes sequence, generatedAt or expires', async () => {

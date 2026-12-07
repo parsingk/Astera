@@ -15,7 +15,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CliError } from '../core/orchestration/cliOutput'
-import { CATALOG_CATEGORIES, CATALOG_EXPIRES_CEILING_DAYS, CATALOG_SCREENSHOT_ALT_MAX, CATALOG_SCREENSHOT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX, catalogText, entryMismatch, generatedAtProblem, isBesideIndex, officialProblems, parseCatalog, type Catalog } from '../core/plugins/catalog'
+import { CATALOG_CATEGORIES, CATALOG_DEPRECATED_REASON_MAX, CATALOG_EXPIRES_CEILING_DAYS, CATALOG_SCREENSHOT_ALT_MAX, CATALOG_SCREENSHOT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX, catalogText, entryMismatch, generatedAtProblem, isBesideIndex, officialProblems, parseCatalog, type Catalog } from '../core/plugins/catalog'
 import { parseKeyList } from '../core/plugins/keyList'
 import { parseManifest } from '../core/plugins/manifest'
 import { parseStrictJson } from '../core/plugins/strictJson'
@@ -306,6 +306,10 @@ function reviewItems(prev: Catalog, next: Catalog): string[] {
     if (was.publisher !== e.publisher) out.push(`${e.id}: publisher changed from ${was.publisher} to ${e.publisher}`)
     if (was.trustLevel !== e.trustLevel) out.push(`${e.id}: trust level changed from ${was.trustLevel} to ${e.trustLevel}`)
     if ((was.official === true) !== (e.official === true)) out.push(`${e.id}: official changed from ${was.official === true} to ${e.official === true}`)
+    // PE-J: a deprecation is a maintainer's word about a publisher's plugin, so each change of one is read by hand
+    if (was.deprecated === undefined && e.deprecated !== undefined) out.push(`${e.id}: deprecated (${e.deprecated.reason})`)
+    else if (was.deprecated !== undefined && e.deprecated === undefined) out.push(`${e.id}: deprecation cleared`)
+    else if (JSON.stringify(was.deprecated) !== JSON.stringify(e.deprecated)) out.push(`${e.id}: deprecation changed`)
     const before = new Set(was.versions.flatMap((v) => v.permissions))
     for (const v of e.versions) {
       // A published version's bytes never change under it: new bytes are a new version
@@ -366,11 +370,27 @@ async function keyListProblem(a: Ctx): Promise<string | null> {
 async function presentationProblems(text: string, base: string): Promise<string[]> {
   const out: string[] = []
   const raw = JSON.parse(text) as { plugins?: unknown }
-  for (const p of Array.isArray(raw.plugins) ? raw.plugins : []) {
+  const listed = Array.isArray(raw.plugins) ? raw.plugins : []
+  const ids = new Set(listed.map((p) => (typeof p === 'object' && p !== null ? String((p as Record<string, unknown>).id) : '')))
+  for (const p of listed) {
     if (typeof p !== 'object' || p === null) continue
     const e = p as Record<string, unknown>
     const id = String(e.id)
     if (e.docsUrl !== undefined && !(typeof e.docsUrl === 'string' && isHttps(e.docsUrl))) out.push(`${id}: docsUrl must be an https address`)
+    // PE-J: what the parser would drop of a deprecation
+    if (e.deprecated !== undefined) {
+      const d = e.deprecated
+      if (typeof d !== 'object' || d === null || Array.isArray(d)) out.push(`${id}: deprecated must be an object with a reason`)
+      else {
+        const r = d as Record<string, unknown>
+        if (catalogText(r.reason, CATALOG_DEPRECATED_REASON_MAX) === null)
+          out.push(`${id}: deprecated.reason must be text of 1 to ${CATALOG_DEPRECATED_REASON_MAX} characters, with no line break or control character`)
+        if (r.replacement !== undefined) {
+          if (r.replacement === id) out.push(`${id}: deprecated.replacement names the entry itself`)
+          else if (typeof r.replacement !== 'string' || !ids.has(r.replacement)) out.push(`${id}: deprecated.replacement ${String(r.replacement)} is not an entry of this index`)
+        }
+      }
+    }
     if (e.screenshots === undefined) continue
     if (!Array.isArray(e.screenshots)) {
       out.push(`${id}: screenshots must be a list`)
