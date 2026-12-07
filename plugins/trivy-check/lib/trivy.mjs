@@ -7,17 +7,20 @@ import path from 'node:path'
 
 /** The Trivy release whose binaries were replaced with malicious ones on 2026-03-19 (GHSA-69fq-xp46-6x23). */
 export const COMPROMISED = ['0.69.4']
-/** The oldest Trivy this plugin runs: the version its real run used (set by batch D Task 15). */
-export const TRIVY_MIN = '0.70.0'
+/** The oldest Trivy this plugin runs: the version its real run used (batch D Task 15, 2026-12-07). */
+export const TRIVY_MIN = '0.77.0'
 
 /** The advisory a refusal of the compromised release names. */
 export const ADVISORY = 'GHSA-69fq-xp46-6x23'
 
-/** Where Trivy downloads its vulnerability database from by default, as the panel says before an update (checked
- *  against the real run, batch D Task 15). */
-export const DB_SOURCE = 'mirror.gcr.io/aquasec/trivy-db (ghcr.io/aquasecurity/trivy-db when that fails)'
-/** About how many megabytes an update downloads (measured by the real run, batch D Task 15). */
-export const DB_SIZE_MB = 80
+/** Where Trivy downloads its vulnerability database from by default, and where when that fails, as the panel says
+ *  before an update: addresses only, the panel words the rest (the real run saw Trivy 0.77.0 reach mirror.gcr.io). */
+export const DB_SOURCE = 'mirror.gcr.io/aquasec/trivy-db'
+export const DB_FALLBACK = 'ghcr.io/aquasecurity/trivy-db'
+/** What an update downloads and what the database takes once unpacked (the real run: 150,701,730 bytes down, a
+ *  1,929,953,280 byte trivy.db). */
+export const DB_SIZE_MB = 151
+export const DB_DISK_GB = 2
 
 /** @param {unknown} x @returns {x is Record<string, unknown>} */
 const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)

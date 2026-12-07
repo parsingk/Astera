@@ -13,7 +13,7 @@ import { fakeRunner } from './fakeRunner'
 const ROOT = 'C:\\work\\my shop'
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
 const NOW = Date.parse('2026-12-07T10:00:00Z')
-const version = (v = '0.70.0', updatedAt = '2026-12-06T00:00:00Z') => JSON.stringify({ Version: v, VulnerabilityDB: { Version: 2, UpdatedAt: updatedAt } })
+const version = (v = '0.77.0', updatedAt = '2026-12-06T00:00:00Z') => JSON.stringify({ Version: v, VulnerabilityDB: { Version: 2, UpdatedAt: updatedAt } })
 const report = (ids: Array<[string, string]>) =>
   JSON.stringify({ SchemaVersion: 2, Results: [{ Target: 'package-lock.json', Vulnerabilities: ids.map(([id, sev]) => ({ VulnerabilityID: id, PkgName: 'lodash', InstalledVersion: '1.0.0', Severity: sev })) }] })
 
@@ -36,8 +36,12 @@ function slowTrivy(o: { version?: string; head?: Array<[string, string]>; base?:
       const target = args[args.length - 1]
       return { code: 0, stdout: report(target === ROOT ? (o.head ?? []) : (o.base ?? [])), stderr: '' }
     },
-    stream() {
-      throw new Error('not used')
+    stream(args: string[], opts: { timeoutMs: number; onOutput: (text: string, from: 'out' | 'err') => void }) {
+      const done = this.run(args, opts).then((x: Record<string, unknown>) => {
+        if (typeof x.stdout === 'string' && x.stdout) opts.onOutput(x.stdout, 'out')
+        return { ...x, stdout: '' }
+      })
+      return { done, stop() {}, tail: () => '' }
     }
   }
 }
@@ -87,20 +91,20 @@ describe('the Trivy panel’s Host side', () => {
   it('answers Trivy, its version and its database’s age', async () => {
     const r = rig()
     const s = await r.send('state')
-    expect(s).toMatchObject({ ok: true, trivy: { found: true, path: 'C:\\tools\\trivy.exe', version: '0.70.0', problem: null }, db: { version: 2, updatedAt: '2026-12-06T00:00:00Z', stale: false }, threshold: 'HIGH', staleDays: 7 })
-    expect(s.dbSource).toMatch(/trivy-db/)
+    expect(s).toMatchObject({ ok: true, trivy: { found: true, path: 'C:\\tools\\trivy.exe', version: '0.77.0', problem: null }, db: { version: 2, updatedAt: '2026-12-06T00:00:00Z', stale: false }, threshold: 'HIGH', staleDays: 7 })
+    expect(s).toMatchObject({ dbSource: 'mirror.gcr.io/aquasec/trivy-db', dbFallback: 'ghcr.io/aquasecurity/trivy-db', dbSizeMb: 151, dbDiskGb: 2 })
   })
 
   it('says why Trivy is not run: not found, the compromised release, no database', async () => {
     expect((await rig({ found: false }).send('state')).trivy).toMatchObject({ found: false, problem: 'missing' })
     expect((await rig({ version: version('0.69.4') }).send('state')).trivy).toMatchObject({ version: '0.69.4', problem: 'compromised' })
-    const none = await rig({ version: JSON.stringify({ Version: '0.70.0' }) }).send('state')
+    const none = await rig({ version: JSON.stringify({ Version: '0.77.0' }) }).send('state')
     expect(none.trivy.problem).toBeNull()
     expect(none.db).toBeNull()
   })
 
   it('updates the database once at a time, says when it ends, and is cancelled on asking', async () => {
-    const r = rig({ version: version('0.70.0', '2026-11-01T00:00:00Z') })
+    const r = rig({ version: version('0.77.0', '2026-11-01T00:00:00Z') })
     expect(await r.send('db.update')).toMatchObject({ ok: true, started: true })
     expect(await r.send('db.update')).toMatchObject({ ok: false, problem: 'busy' })
     expect((await r.send('state')).update).toMatchObject({ running: true })
@@ -143,7 +147,7 @@ describe('the Trivy panel’s Host side', () => {
   })
 
   it('refuses a scan with a database older than the limit, saying so', async () => {
-    expect(await rig({ version: version('0.70.0', '2026-11-01T00:00:00Z') }).send('scan')).toMatchObject({ ok: false, problem: 'stale' })
+    expect(await rig({ version: version('0.77.0', '2026-11-01T00:00:00Z') }).send('scan')).toMatchObject({ ok: false, problem: 'stale' })
   })
 
   it('refuses a message it does not know', async () => {

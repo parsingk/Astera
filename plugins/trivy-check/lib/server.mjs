@@ -6,7 +6,7 @@
 // is the check's (server and check share prepare and scanWithBase), compared with the folder's last commit when the
 // folder has changes in no commit. Every answer is `{ v: 1, ok: true, ... }` or `{ v: 1, ok: false, problem, detail }`.
 import { SEVERITIES } from './report.mjs'
-import { DB_SIZE_MB, DB_SOURCE } from './trivy.mjs'
+import { DB_DISK_GB, DB_FALLBACK, DB_SIZE_MB, DB_SOURCE } from './trivy.mjs'
 import { Stop, prepare, scanWithBase, settingsOf } from './check.mjs'
 import { dbStale } from './report.mjs'
 
@@ -57,7 +57,9 @@ export function createServer(d) {
       threshold: s.threshold,
       staleDays: s.staleDays,
       dbSource: DB_SOURCE,
+      dbFallback: DB_FALLBACK,
       dbSizeMb: DB_SIZE_MB,
+      dbDiskGb: DB_DISK_GB,
       update: { running: update.running !== null, ...(update.result ? { result: update.result } : {}), ...(update.detail ? { detail: update.detail } : {}), ...(update.at ? { at: update.at } : {}) },
       scanning: scanning.has(root),
       scan: scans.get(root) ?? null,

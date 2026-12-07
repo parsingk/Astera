@@ -2,7 +2,7 @@
 // compromised release and versions below the minimum refused, Trivy found by the setting or on PATH, and every run an
 // argument list with no shell and none of Astera's own variables.
 import { describe, it, expect } from 'vitest'
-import { COMPROMISED, TRIVY_MIN, findTrivy, parseVersion, versionProblem } from '../lib/trivy.mjs'
+import { COMPROMISED, DB_DISK_GB, DB_FALLBACK, DB_SIZE_MB, DB_SOURCE, TRIVY_MIN, findTrivy, parseVersion, versionProblem } from '../lib/trivy.mjs'
 import { childEnv, createRunner } from '../lib/process.mjs'
 
 /** `trivy version --format json` as Trivy prints it, with a database downloaded. */
@@ -44,6 +44,20 @@ describe('versionProblem', () => {
     expect(versionProblem(TRIVY_MIN, TRIVY_MIN)).toBeNull()
     expect(versionProblem('1.0.0', '0.60.0')).toBeNull()
     expect(versionProblem('0.60.10', '0.60.9')).toBeNull()
+  })
+})
+
+// Measured by the real run with Trivy 0.77.0 (batch D Task 15)
+describe('what the real run measured', () => {
+  it('runs Trivy 0.77.0 and newer, the version run', () => {
+    expect(TRIVY_MIN).toBe('0.77.0')
+    expect(versionProblem('0.76.2', TRIVY_MIN)).toBe('tooOld')
+    expect(versionProblem('0.77.0', TRIVY_MIN)).toBeNull()
+  })
+  it('says where the database comes from as addresses only, and its size: 151 MB down, about 2 GB unpacked', () => {
+    expect(DB_SOURCE).toBe('mirror.gcr.io/aquasec/trivy-db')
+    expect(DB_FALLBACK).toBe('ghcr.io/aquasecurity/trivy-db')
+    expect([DB_SIZE_MB, DB_DISK_GB]).toEqual([151, 2])
   })
 })
 

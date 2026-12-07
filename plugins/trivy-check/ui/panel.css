@@ -773,10 +773,7 @@ ol.steps {
   .rowx,
   .rowx.pipes,
   .rowx.jobs,
-  .rowx.calls,
-  .rowx.findings,
-  .rowx.findings.since,
-  .rowx.ignore {
+  .rowx.calls {
     grid-template-columns: minmax(0, 1fr);
   }
   .rowx.head {
@@ -893,4 +890,11 @@ ol.steps {
 }
 .rowx.ignore {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 100px minmax(0, 1fr);
+}
+@media (max-width: 640px) {
+  .rowx.findings,
+  .rowx.findings.since,
+  .rowx.ignore {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

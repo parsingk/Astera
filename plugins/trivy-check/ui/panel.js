@@ -91,7 +91,7 @@
         ? el('div', { class: 'actions' }, [el('span', { class: 'dim', text: t('updating') }), button(t('cancel'), () => void press('cancel', { what: 'update' }), 'small ghost')])
         : confirmingUpdate
           ? el('div', { class: 'confirm-update' }, [
-              el('p', { class: 'note', text: t('updateNote', { size: state.dbSizeMb, source: state.dbSource }) }),
+              el('p', { class: 'note', text: t('updateNote', { size: state.dbSizeMb, source: state.dbSource, fallback: state.dbFallback, disk: state.dbDiskGb }) }),
               el('div', { class: 'actions' }, [
                 button(t('updateConfirm'), () => ((confirmingUpdate = false), void press('db.update')), 'primary small'),
                 button(t('cancel'), () => ((confirmingUpdate = false), render()), 'small ghost')

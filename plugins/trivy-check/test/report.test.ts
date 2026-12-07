@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SEVERITIES, atOrAbove, dbStale, newSince, parseReport } from '../lib/report.mjs'
+import { SEVERITIES, atOrAbove, dbStale, newSince, parseReport, walkErrorOf } from '../lib/report.mjs'
 
 const fixture = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'report.json'), 'utf8')
 const DAY = 24 * 60 * 60 * 1000
@@ -50,6 +50,17 @@ describe('newSince', () => {
     // A newer installed version of the same vulnerable package is still the base's finding
     const bumped = { ...a, installed: '4.17.19' }
     expect(newSince([a, b, sameElsewhere], [bumped])).toEqual({ counted: [b, sameElsewhere], already: [a] })
+  })
+})
+
+// Trivy skips a file it cannot read and says so only in a --debug line (seen with Trivy 0.77.0, batch D Task 15)
+describe('walkErrorOf', () => {
+  it('reads the file and the reason from Trivy\u2019s debug line about a file it could not read', () => {
+    const line = '2026-12-07T17:01:32+09:00\tDEBUG\tWalk error\tfile_path="package-lock.json" err="parse error: failed to parse package-lock.json: decode error: jsontext: invalid character \'o\' in literal null (expecting \'u\') within \\"/packages\\" after offset 39"'
+    expect(walkErrorOf(line)).toEqual({ file: 'package-lock.json', why: expect.stringContaining('failed to parse package-lock.json') })
+  })
+  it('reads nothing from any other line', () => {
+    expect(walkErrorOf('2026-12-07T17:00:58+09:00\tINFO\tNumber of language-specific files\tnum=1')).toBeNull()
   })
 })
 

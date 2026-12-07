@@ -56,6 +56,19 @@ export function parseReport(json) {
   return { ok: true, findings }
 }
 
+/**
+ * A file Trivy could not read, from its --debug output: Trivy skips such a file (a lockfile that does not parse) and the
+ * scan passes, so this line is the only sign of it (seen with Trivy 0.77.0). Null for any other line.
+ * @param {string} line
+ * @returns {{ file: string, why: string } | null}
+ */
+export function walkErrorOf(line) {
+  const m = /\tWalk error\t.*?file_path="((?:[^"\\]|\\.)*)"(?:.*?\berr="((?:[^"\\]|\\.)*)")?/.exec(line)
+  if (!m) return null
+  const unquote = (/** @type {string} */ s) => s.replace(/\\(.)/g, '$1')
+  return { file: unquote(m[1]), why: unquote(m[2] ?? '') }
+}
+
 /** Whether a finding is at or above the threshold; UNKNOWN is below every threshold. @param {Finding} f @param {string} threshold */
 export function atOrAbove(f, threshold) {
   const t = SEVERITIES.indexOf(threshold)

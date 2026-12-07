@@ -13,7 +13,7 @@
 // last commit instead of a Task's base.
 import path from 'node:path'
 import { ADVISORY, TRIVY_MIN, parseVersion, versionProblem } from './trivy.mjs'
-import { SEVERITIES, atOrAbove, dbStale, newSince, parseReport } from './report.mjs'
+import { SEVERITIES, atOrAbove, dbStale, newSince, parseReport, walkErrorOf } from './report.mjs'
 import { judgeIgnores, parseIgnoreYaml, writeIgnoreYaml } from './ignore.mjs'
 import { dirtyOf, exportCommit, fileAtCommit, headOf } from './git.mjs'
 
@@ -114,15 +114,47 @@ export async function prepare(d, s) {
  * @returns {Promise<Finding[]>}
  */
 async function scan(trivy, folder, ignorefile, which, signal) {
-  const args = ['fs', '--scanners', 'vuln', '--format', 'json', '--skip-db-update', '--skip-java-db-update', '--offline-scan', '--quiet', '--ignorefile', ignorefile, folder]
-  const r = await trivy.run(args, { timeoutMs: SCAN_TIMEOUT_MS, ...(signal ? { signal } : {}) })
+  // --debug, not --quiet: a file Trivy cannot read is skipped and said only in a debug line, read here as it comes (the
+  // whole of stderr, not its tail); the report alone is stdout
+  const args = ['fs', '--scanners', 'vuln', '--format', 'json', '--skip-db-update', '--skip-java-db-update', '--offline-scan', '--debug', '--ignorefile', ignorefile, folder]
+  /** @type {string[]} */
+  const out = []
+  /** @type {Array<{ file: string, why: string }>} */
+  const unread = []
+  let line = ''
+  const call = trivy.stream(args, {
+    timeoutMs: SCAN_TIMEOUT_MS,
+    onOutput: (text, from) => {
+      if (from === 'out') return void out.push(text)
+      line += text
+      let i
+      while ((i = line.indexOf('\n')) !== -1) {
+        const w = walkErrorOf(line.slice(0, i))
+        if (w && unread.length < 10) unread.push(w)
+        line = line.slice(i + 1)
+      }
+    }
+  })
+  const stop = () => call.stop()
+  signal?.addEventListener('abort', stop, { once: true })
+  const r = await call.done.finally(() => signal?.removeEventListener('abort', stop))
+  const last = walkErrorOf(line)
+  if (last && unread.length < 10) unread.push(last)
   if (r.failure === 'cancelled' || signal?.aborted) throw new Stop(unknown('The check was cancelled.'), 'cancelled')
   if (r.failure === 'timeout') throw new Stop(unknown(`Trivy's scan of ${which} timed out after ${SCAN_TIMEOUT_MS / 60_000} minutes and was stopped.`), 'timeout')
   if (r.code !== 0) {
-    const why = (r.detail ?? r.stderr).trim().split('\n').slice(-3).join(' ').slice(0, 400)
+    const why = (r.detail ?? r.stderr)
+      .trim()
+      .split('\n')
+      .filter((l) => !/\tDEBUG\t/.test(l))
+      .slice(-3)
+      .join(' ')
+      .slice(0, 400)
     throw new Stop(unknown(`Trivy's scan of ${which} failed${why ? `: ${why}` : ` (exit ${r.code})`}.`))
   }
-  const report = parseReport(r.stdout)
+  if (unread.length > 0)
+    throw new Stop(unknown(`Trivy could not read ${unread.map((u) => `${u.file} (${u.why.slice(0, 160)})`).join(', ')} in ${which}, so its dependencies were not checked.`))
+  const report = parseReport(out.join(''))
   if (!report.ok) throw new Stop(unknown(`Trivy's scan of ${which} gave no report this check can read.`))
   return report.findings
 }
