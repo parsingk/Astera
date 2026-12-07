@@ -38,6 +38,12 @@ const cutText = (v, max) => {
   return Array.from(s).slice(0, max - 1).join('') + '…'
 }
 
+/** GitLab's job log markers (`section_start:<time>:<name>`) and terminal escapes (colours, line clears), which say nothing
+ *  to an agent. */
+const LOG_NOISE = /section_(?:start|end):\d+:[^\r\n]*\r?(?:\u001b\[0K)?\n?|\u001b\[[0-9;?]*[A-Za-z]/g
+/** @param {string} log */
+const plainLog = (log) => log.replace(LOG_NOISE, '').replace(/\r(?=\n)/g, '')
+
 /** The last `max` bytes of a log, never halving a character. @param {string} text @param {number} max */
 function tail(text, max) {
   const bytes = new TextEncoder().encode(text)
@@ -190,7 +196,7 @@ export function createAgentTools(d) {
     async job_log(c, i) {
       const job = int(i.job, 'job')
       const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/jobs/${job}/trace` })
-      const t = tail(a.text, LOG_MAX)
+      const t = tail(plainLog(a.text), LOG_MAX)
       return { summary: `the last ${t.cut ? '16 KB' : 'part'} of job ${job}'s log`, data: t }
     }
   }

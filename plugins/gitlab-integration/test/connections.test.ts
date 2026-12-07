@@ -105,6 +105,14 @@ describe('connections', () => {
     expect(r).toMatchObject({ status: 200, json: { version: '19.6.2' } })
   })
 
+  // Real run D1: a CI log holds terminal escapes, so the broker hands it over base64, and it is still read as text
+  it('reads a base64 body the broker sent for text holding control characters', async () => {
+    const { c, answer } = rig()
+    answer({ status: 200, headers: { 'content-type': 'text/plain' }, body: Buffer.from('a\u001b[0Kb\n').toString('base64'), bodyEncoding: 'base64', ms: 1 })
+    const a = await c.add({ url: 'https://gitlab.example.com', label: 'A', tokenSecret: 'gitlab.a' })
+    expect((await c.request(a, { method: 'GET', path: '/projects/7/jobs/1/trace' })).text).toBe('a\u001b[0Kb\n')
+  })
+
   it('answers a body that is not JSON as text, and no json', async () => {
     const { c, answer } = rig()
     answer({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'log line', bodyEncoding: 'text', ms: 1 })

@@ -136,7 +136,8 @@ export function createConnections(d) {
         { method: r.method, url: api.apiUrl(c, r.path, r.query), headers, ...(r.body !== undefined ? { body: JSON.stringify(r.body) } : {}) },
         { ...(signal ? { signal } : {}), origins: [c.origin] }
       )
-      const text = a.bodyEncoding === 'text' ? a.body : ''
+      // The broker hands text holding control characters (a CI log's terminal escapes) over as base64: still text
+      const text = a.bodyEncoding === 'text' ? a.body : Buffer.from(a.body, 'base64').toString('utf8')
       const type = Object.entries(a.headers ?? {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
       /** @type {unknown} */
       let json

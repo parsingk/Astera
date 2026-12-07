@@ -97,6 +97,14 @@ describe('read tools', () => {
     expect(r.data.cut).toBe(true)
   })
 
+  // Real run D1: GitLab's job log carries colour escapes and section markers an agent has no use for
+  it('job_log takes terminal escapes and GitLab section markers out', async () => {
+    const log = 'section_start:1765:step_script\r\u001b[0K\u001b[32;1mRunning\u001b[0;m tests\nexpected 2, got 3\nsection_end:1766:step_script\r\u001b[0K\n'
+    const { tools } = rig({ routes: { 'GET /projects/7/jobs/6/trace': log } })
+    const r = await tools.callTool('job_log', { connection: 'c1', project: '7', job: 6 }, call('k4b'))
+    expect(r.data.log).toBe('Running tests\nexpected 2, got 3\n')
+  })
+
   it('a token GitLab refuses or a project it does not show is refused with its reason', async () => {
     const { tools } = rig({ status: { 'GET /projects/7/issues/1': 401 } })
     expect(await tools.callTool('issue', { connection: 'c1', project: '7', iid: 1 }, call('k5'))).toEqual({ refused: { problem: 'token-refused', detail: expect.any(String) } })
