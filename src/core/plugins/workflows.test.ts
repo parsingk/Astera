@@ -141,6 +141,9 @@ describe('the official plugin release (PE-F batch A)', () => {
     const ci = workflow('.github/workflows/ci.yml')
     expect(ci.jobs['plugin-compat']?.uses).toBe('./.github/workflows/plugin-compat.yml')
     expect(Object.keys(ci.jobs)).toEqual(['build', 'plugin-compat'])
+    // Final review I4: only in a CI run started by hand, never on a pull request or a push to main (the design: it does
+    // not run on every push; before a release its tag cells are red by design)
+    expect(ci.jobs['plugin-compat']?.if).toBe("github.event_name == 'workflow_dispatch'")
     const w = workflow('.github/workflows/plugin-compat.yml')
     const on = w.on as { workflow_call?: { inputs?: Record<string, unknown> }; workflow_dispatch?: { inputs?: Record<string, unknown> } }
     expect(Object.keys(on.workflow_call?.inputs ?? {})).toEqual(['plugin'])
@@ -148,6 +151,8 @@ describe('the official plugin release (PE-F batch A)', () => {
     expect(w.permissions).toEqual({ contents: 'read' })
     for (const [name, job] of Object.entries(w.jobs)) expect(job.permissions, name).toEqual({ contents: 'read' })
     expect(text('.github/workflows/plugin-compat.yml')).not.toMatch(/secrets\.|github\.token/)
+    // Final review M2: neither job can hold a runner for GitHub's six hours
+    for (const name of ['pack', 'smoke']) expect((w.jobs[name] as Job & { 'timeout-minutes'?: number })['timeout-minutes'], name).toBeGreaterThan(0)
     const steps = (w.jobs.smoke?.steps ?? []).map((s) => s.run ?? '').join('\n')
     expect(steps).toMatch(/plugin-smoke\.mjs" --cli out\/main\/cli\.js --packages/)
     expect(steps).toMatch(/npm version "\$MIN" --no-git-tag-version/)
@@ -159,6 +164,9 @@ describe('the official plugin release (PE-F batch A)', () => {
     const exists = (smoke?.steps ?? []).find((s) => (s.run ?? '').includes('ls-remote'))
     expect(exists?.run).toMatch(/not run: \$TAG is not released/)
     expect(exists?.run).toMatch(/exit 1/)
+    // Final review M7: only ls-remote's exit 2 says the tag is missing; another failure says the check could not be made
+    expect(exists?.run).toMatch(/-eq 2/)
+    expect(exists?.run).toMatch(/could not check whether \$TAG exists/)
     expect(JSON.stringify(smoke)).not.toMatch(/continue-on-error/)
   })
 

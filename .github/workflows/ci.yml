@@ -140,7 +140,9 @@ jobs:
           node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/e2e.json" "$E2E_EXPECT"
 
   # PE-J design §3: each official plugin installed, started, tested and removed on a scratch Host, on three OS, in this
-  # commit's build and in the release its minimum names (plugin-compat.yml). Not one of develop's required checks: before
-  # a release its tag cells fail by design, "not run".
+  # commit's build and in the release its minimum names (plugin-compat.yml). Only in a run started by hand, never on a
+  # pull request or a push to main, and not one of develop's required checks: before a release its tag cells fail by
+  # design, "not run".
   plugin-compat:
+    if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/plugin-compat.yml

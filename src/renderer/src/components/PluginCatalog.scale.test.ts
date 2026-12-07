@@ -37,7 +37,8 @@ function bigIndex(n: number): string {
   return JSON.stringify({ schemaVersion: 1, sequence: 1, expires: '2099-01-01T00:00:00Z', plugins })
 }
 
-const p95 = (times: number[]): number => [...times].sort((a, b) => a - b)[Math.floor(times.length * 0.95)]
+/** The 95th percentile: of 20 runs the second slowest, not the slowest (final review M5). */
+const p95 = (times: number[]): number => [...times].sort((a, b) => a - b)[Math.ceil(times.length * 0.95) - 1]
 const timed = (f: () => unknown): number => {
   const t0 = performance.now()
   f()
@@ -58,6 +59,8 @@ describe('the catalog at 1,000 entries (PE-J design §5)', () => {
       { ...DEFAULT_CATALOG_FILTER, category: 'devops', trust: 'trusted' as const },
       { ...DEFAULT_CATALOG_FILTER, source: 'official' as const, query: 'lint' }
     ]
+    // One run first, not counted: the cold start (final review M5)
+    filterCatalog(rows, filters[0])
     const times = filters.flatMap((f) => Array.from({ length: 50 }, () => timed(() => filterCatalog(rows, f))))
     console.log(`search, 1,000 rows: p95 ${p95(times).toFixed(2)} ms over ${times.length} runs`)
     expect(filterCatalog(rows, filters[1]).length).toBeGreaterThan(0)

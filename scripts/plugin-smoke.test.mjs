@@ -92,6 +92,10 @@ describe('smokeOne', () => {
         { dir: 'b', id: '@x/b', tgz: path.join(dir, 'b.tgz'), folder: path.join(dir, 'b'), fixtures: path.join(dir, 'b.fixtures.json'), settings: { serverUrl: 'https://s.invalid' } }
       ])
       expect(packagesIn(dir, ['b']).map((p) => p.dir)).toEqual(['b'])
+      expect(packagesIn(dir, ['b', 'zzz']).map((p) => [p.dir, p.missing === true])).toEqual([
+        ['b', false],
+        ['zzz', true]
+      ])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -101,13 +105,61 @@ describe('smokeOne', () => {
     const crashed = fakeCli([[['plugins', 'audit'], { code: 0, data: { entries: [{ plugin: PLUGIN.id, event: 'exited', detail: 'code 1' }] } }]])
     expect(await smokeOne(PLUGIN, crashed.run, quick)).toMatchObject({ ok: false, why: 'the Host recorded exited (code 1)' })
     expect(crashed.calls.at(-1)?.slice(0, 2)).toEqual(['plugins', 'remove'])
-    const failing = fakeCli([[['plugins', 'test'], { code: 1, data: { checks: [{ name: 'starts', ok: true }, { name: 'crash', ok: false, detail: 'no restart' }] } }]])
+    // The CLI's own shape on a failed check: exit 1, the checks in the error's details (final review M4)
+    const failing = fakeCli([[['plugins', 'test'], { code: 1, error: '@astera-app/trivy-check failed a check: crash: no restart', details: { checks: [{ name: 'starts', ok: true }, { name: 'crash', ok: false, detail: 'no restart' }] } }]])
     expect(await smokeOne(PLUGIN, failing.run, quick)).toMatchObject({ ok: false, why: 'plugins test failed: crash (no restart)' })
     expect(failing.calls.at(-1)?.slice(0, 2)).toEqual(['plugins', 'remove'])
   })
 })
 
+// Branch 2's final review: a step the smoke could not do, or a crash after the first look, is never a pass
+describe('what fails a plugin', () => {
+  it('reads the Host audit after plugins test, so a crash during the test is seen (I1)', async () => {
+    let tested = false
+    const { run } = fakeCli([
+      [['plugins', 'test'], () => ((tested = true), { code: 0, data: {} })],
+      [['plugins', 'audit'], () => ({ code: 0, data: { entries: tested ? [{ plugin: PLUGIN.id, event: 'exited', detail: 'code 1' }] : [] } })]
+    ])
+    expect(await smokeOne(PLUGIN, run, quick)).toMatchObject({ ok: false, why: 'the Host recorded exited (code 1)' })
+  })
+
+  it('fails on an audit it could not read, and on a remove that failed (I2)', async () => {
+    const noAudit = fakeCli([[['plugins', 'audit'], { code: 3, error: 'no Host is running' }]])
+    expect(await smokeOne(PLUGIN, noAudit.run, quick)).toMatchObject({ ok: false, why: 'audit: no Host is running' })
+    const noRemove = fakeCli([[['plugins', 'remove'], { code: 1, error: 'the plugin did not stop' }]])
+    expect(await smokeOne(PLUGIN, noRemove.run, quick)).toMatchObject({ ok: false, why: 'remove: the plugin did not stop' })
+    // An earlier failure keeps its why, the remove's added
+    const both = fakeCli([
+      [['plugins', 'install'], { code: 0, data: {} }],
+      [['plugins', 'list'], { code: 0, data: { plugins: [{ id: PLUGIN.id, status: 'failed', reason: 'exited 3 times' }] } }],
+      [['plugins', 'remove'], { code: 1, error: 'the plugin did not stop' }]
+    ])
+    expect(await smokeOne(PLUGIN, both.run, quick)).toMatchObject({ ok: false, why: 'failed: exited 3 times; remove: the plugin did not stop' })
+  })
+
+  it('names a plugin asked for that is not in the packages folder, and runs nothing for it (M3)', async () => {
+    const { run, calls } = fakeCli()
+    expect(await smokeOne({ dir: 'zzz', missing: true }, run, quick)).toEqual({ dir: 'zzz', ok: false, why: 'not in the packages folder' })
+    expect(calls).toEqual([])
+  })
+})
+
 describe('smokeAll', () => {
+  it('fails the run when the scratch Host does not stop, saying why (I3)', async () => {
+    const { run } = fakeCli([[['host', 'stop'], { code: 7, error: 'retire was sent; the Host may still be running' }]])
+    expect(await smokeAll([PLUGIN], run, quick)).toEqual([
+      expect.objectContaining({ dir: 'trivy-check', ok: true }),
+      { dir: 'scratch Host', ok: false, why: 'host stop: retire was sent; the Host may still be running' }
+    ])
+  })
+
+  it('fails every plugin when the catalog check cannot be turned off, and stops the Host (M1)', async () => {
+    const { run, calls } = fakeCli([[['plugins', 'catalog-configure'], { code: 1, error: 'refused' }]])
+    expect(await smokeAll([PLUGIN], run, quick)).toEqual([{ dir: 'trivy-check', ok: false, why: 'the catalog check could not be turned off: refused' }])
+    expect(calls.some((c) => c[1] === 'install')).toBe(false)
+    expect(calls.at(-1)).toEqual(['host', 'stop'])
+  })
+
   // Review Focus 5: no Host outlives a run, whatever step failed
   it('stops the scratch Host when a step fails', async () => {
     const refused = fakeCli([[['plugins', 'install'], { code: 1, error: 'the package is not one' }]])

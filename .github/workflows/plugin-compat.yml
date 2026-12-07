@@ -8,8 +8,9 @@ name: Plugin compatibility
 # release does not exist fails, saying "not run": it is never counted as passed, so before a release its tag cells are
 # red and the develop cells are what is read.
 #
-# Reads only and uses no secret: a plugin reaches no service (placeholders and fixtures only). Called by CI (ci.yml) and
-# before a plugin release (plugin-release.yml); started by hand once this file is on the default branch.
+# Reads only and uses no secret: a plugin reaches no service (placeholders and fixtures only). Called by CI runs started
+# by hand (ci.yml) and before a plugin release (plugin-release.yml); started by hand itself once this file is on the
+# default branch.
 on:
   workflow_call:
     inputs:
@@ -30,6 +31,7 @@ permissions:
 jobs:
   pack:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -96,6 +98,7 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
         cell: ${{ fromJSON(needs.pack.outputs.cells) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -106,12 +109,17 @@ jobs:
         env:
           TAG: ${{ matrix.cell.astera }}
           REPO: ${{ github.server_url }}/${{ github.repository }}
+        # ls-remote --exit-code answers 2 for no such ref; anything else is a check that could not be made
         run: |
-          if ! git ls-remote --exit-code --tags "$REPO" "refs/tags/$TAG" > /dev/null; then
+          if git ls-remote --exit-code --tags "$REPO" "refs/tags/$TAG" > /dev/null; then exit 0; else code=$?; fi
+          if [ "$code" -eq 2 ]; then
             echo "not run: $TAG is not released, so the plugins could not be installed into it" >> "$GITHUB_STEP_SUMMARY"
             echo "::error::not run: $TAG is not released, so the plugins could not be installed into it"
-            exit 1
+          else
+            echo "not run: could not check whether $TAG exists (git ls-remote exit $code)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::not run: could not check whether $TAG exists (git ls-remote exit $code)"
           fi
+          exit 1
 
       - uses: actions/checkout@v7
         with:

@@ -229,15 +229,18 @@ extracted package (with `plugins/<folder>/test/smoke-fixtures.json` when it need
 `plugins remove`; the scratch Host is stopped whatever failed. It reads only and uses no secret, and no plugin reaches a
 service.
 
-Each OS runs two cells. **develop** is the commit's own build; when its `package.json` names a lower version than the
+Each OS runs a **develop** cell and one cell per release a plugin names as its minimum (one while they all share it).
+**develop** is the commit's own build; when its `package.json` names a lower version than the
 plugins' highest `minAsteraVersion` (it names the last release until the next is cut), the cell builds it as that
 version and its summary says `develop built as X.Y.Z`. **vX.Y.Z** is the release a minimum names, checked out and built,
-its CLI installing the packages the commit made. A release that does not exist yet fails its cell, "not run: vX.Y.Z is
-not released", rather than skipping it: a cell that did not run is never counted as passed. So before a release the
+its CLI installing the packages the commit made, for the plugins that name that release or an older one. A release
+that does not exist yet fails its cell, "not run: vX.Y.Z is not released", rather than skipping it: a cell that did not
+run is never counted as passed. So before a release the
 tag cells are red by design, and the develop cells are what tells.
 
 It runs inside every CI run started by hand (`ci.yml` calls it, beside the six build jobs develop's ruleset requires;
-its jobs are not required), and before each plugin release (`plugin-release.yml` waits for it). GitHub starts a
+its jobs are not required), never on a pull request or a push to main, so main's CI before an app release is the six
+build jobs alone; and before each plugin release (`plugin-release.yml` waits for it). GitHub starts a
 workflow by hand only from the default branch, so `plugin-compat.yml` gets its own **Run workflow** button once it
 reaches main.
 

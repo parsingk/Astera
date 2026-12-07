@@ -71,66 +71,85 @@ export function judgeRow(row) {
 
 const message = (r) => (typeof r.error === 'string' ? r.error : `exit ${r.code}`)
 
-/** One plugin: install the package, wait for it to run, read what the Host recorded of it, test the extracted package,
- *  then remove it whatever happened once it was installed. `run(args)` is one CLI call answering `{ code, data, error }`. */
+/** One plugin: install the package, give it its settings, wait for it to run, test the extracted package, read what the
+ *  Host recorded of it (after the test, so a crash during it counts), then remove it whatever happened once it was
+ *  installed. A step it could not do fails it, the remove included. `run(args)` is one CLI call answering
+ *  `{ code, data, error, details }`. */
 export async function smokeOne(plugin, run, o = {}) {
+  if (plugin.missing) return { dir: plugin.dir, ok: false, why: 'not in the packages folder' }
   const waitMs = o.waitMs ?? WAIT_MS
   const pollMs = o.pollMs ?? POLL_MS
   const sleep = o.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-  const fail = (why) => ({ dir: plugin.dir, ok: false, why })
   let installed = false
+  let why = null
   try {
-    const install = await run(['plugins', 'install', '--file', plugin.tgz, '--yes'])
-    if (install.code !== 0) return fail(`install: ${message(install)}`)
-    installed = true
-    // A plugin that needs a setting is held back until it has one (SonarQube's server): the placeholders it starts with
-    const sets = Object.entries(plugin.settings ?? {}).flatMap(([k, v]) => ['--set', `${k}=${v}`])
-    if (sets.length > 0) {
-      const configured = await run(['plugins', 'configure', '--id', plugin.id, ...sets])
-      if (configured.code !== 0) return fail(`configure: ${message(configured)}`)
-    }
-    const until = Date.now() + waitMs
-    let last = null
-    for (;;) {
-      const list = await run(['plugins', 'list'])
-      last = (list.data?.plugins ?? []).find((p) => p.id === plugin.id)
-      const judged = judgeRow(last)
-      if (judged.ok === true) break
-      if (judged.ok === false) return fail(judged.why)
-      if (Date.now() >= until) return fail(`did not run within ${Math.round(waitMs / 1000)} s; last ${last ? last.status : 'not listed'}`)
-      await sleep(pollMs)
-    }
-    const audit = await run(['plugins', 'audit', '--id', plugin.id])
-    const crash = (audit.data?.entries ?? []).find((e) => e.plugin === plugin.id && (e.event === 'exited' || e.event === 'failed'))
-    if (crash) return fail(`the Host recorded ${crash.event}${typeof crash.detail === 'string' ? ` (${crash.detail})` : ''}`)
-    const test = await run(['plugins', 'test', '--path', plugin.folder, ...(plugin.fixtures ? ['--fixtures', plugin.fixtures] : []), ...sets])
-    if (test.code !== 0) {
-      const failed = (test.data?.checks ?? []).filter((c) => c.ok !== true).map((c) => `${c.name}${c.detail ? ` (${c.detail})` : ''}`)
-      return fail(`plugins test failed: ${failed.length > 0 ? failed.join(', ') : message(test)}`)
-    }
-    return { dir: plugin.dir, ok: true }
+    why = await (async () => {
+      const install = await run(['plugins', 'install', '--file', plugin.tgz, '--yes'])
+      if (install.code !== 0) return `install: ${message(install)}`
+      installed = true
+      // A plugin that needs a setting is held back until it has one (SonarQube's server): the placeholders it starts with
+      const sets = Object.entries(plugin.settings ?? {}).flatMap(([k, v]) => ['--set', `${k}=${v}`])
+      if (sets.length > 0) {
+        const configured = await run(['plugins', 'configure', '--id', plugin.id, ...sets])
+        if (configured.code !== 0) return `configure: ${message(configured)}`
+      }
+      const until = Date.now() + waitMs
+      for (;;) {
+        const list = await run(['plugins', 'list'])
+        if (list.code !== 0) return `list: ${message(list)}`
+        const last = (list.data?.plugins ?? []).find((p) => p.id === plugin.id)
+        const judged = judgeRow(last)
+        if (judged.ok === true) break
+        if (judged.ok === false) return judged.why
+        if (Date.now() >= until) return `did not run within ${Math.round(waitMs / 1000)} s; last ${last ? last.status : 'not listed'}`
+        await sleep(pollMs)
+      }
+      const test = await run(['plugins', 'test', '--path', plugin.folder, ...(plugin.fixtures ? ['--fixtures', plugin.fixtures] : []), ...sets])
+      if (test.code !== 0) {
+        // A failed check is exit 1 with the checks in the error's details
+        const checks = test.details?.checks ?? test.data?.checks ?? []
+        const failed = checks.filter((c) => c.ok !== true).map((c) => `${c.name}${c.detail ? ` (${c.detail})` : ''}`)
+        return `plugins test failed: ${failed.length > 0 ? failed.join(', ') : message(test)}`
+      }
+      const audit = await run(['plugins', 'audit', '--id', plugin.id])
+      if (audit.code !== 0) return `audit: ${message(audit)}`
+      const crash = (audit.data?.entries ?? []).find((e) => e.plugin === plugin.id && (e.event === 'exited' || e.event === 'failed'))
+      if (crash) return `the Host recorded ${crash.event}${typeof crash.detail === 'string' ? ` (${crash.detail})` : ''}`
+      return null
+    })()
   } catch (e) {
-    return fail(e instanceof Error ? e.message : String(e))
-  } finally {
-    if (installed) await run(['plugins', 'remove', '--id', plugin.id, '--delete-data']).catch(() => {})
+    why = e instanceof Error ? e.message : String(e)
   }
+  if (installed) {
+    const removed = await run(['plugins', 'remove', '--id', plugin.id, '--delete-data']).catch((e) => ({ code: 1, error: e instanceof Error ? e.message : String(e) }))
+    if (removed.code !== 0) why = [why, `remove: ${message(removed)}`].filter((w) => w !== null).join('; ')
+  }
+  return why === null ? { dir: plugin.dir, ok: true } : { dir: plugin.dir, ok: false, why }
 }
 
-/** Every plugin in turn on one scratch Host, its catalog check off (no network), the Host stopped at the end whatever
- *  happened. A Host that does not start fails every plugin with why. */
+/** Every plugin in turn on one scratch Host, its catalog check off (no network, nothing from the live catalog), the Host
+ *  stopped at the end whatever happened. A Host that does not start, or a check that cannot be turned off, fails every
+ *  plugin with why; a Host that does not stop fails the run as one more line. */
 export async function smokeAll(plugins, run, o = {}) {
+  const all = (why) => plugins.map((p) => ({ dir: p.dir, ok: false, why }))
+  let results
   try {
     const start = await run(['host', 'start'])
-    if (start.code !== 0) return plugins.map((p) => ({ dir: p.dir, ok: false, why: `the scratch Host did not start: ${message(start)}` }))
-    await run(['plugins', 'catalog-configure', '--auto-check', 'off'])
-    const results = []
-    for (const p of plugins) results.push(await smokeOne(p, run, o))
-    return results
+    if (start.code !== 0) results = all(`the scratch Host did not start: ${message(start)}`)
+    else {
+      const off = await run(['plugins', 'catalog-configure', '--auto-check', 'off'])
+      if (off.code !== 0) results = all(`the catalog check could not be turned off: ${message(off)}`)
+      else {
+        results = []
+        for (const p of plugins) results.push(await smokeOne(p, run, o))
+      }
+    }
   } catch (e) {
-    return plugins.map((p) => ({ dir: p.dir, ok: false, why: e instanceof Error ? e.message : String(e) }))
-  } finally {
-    await run(['host', 'stop']).catch(() => {})
+    results = all(e instanceof Error ? e.message : String(e))
   }
+  const stop = await run(['host', 'stop']).catch((e) => ({ code: 1, error: e instanceof Error ? e.message : String(e) }))
+  if (stop.code !== 0) results.push({ dir: 'scratch Host', ok: false, why: `host stop: ${message(stop)}` })
+  return results
 }
 
 /** One Markdown line per plugin, the failed ones first. */
@@ -139,9 +158,10 @@ export function summaryLines(results) {
 }
 
 /** The plugins in a packages folder: each <dir>/ with a package.json beside <dir>.tgz, with its fixtures and settings
- *  when present. */
+ *  when present. A plugin `only` names that is not there comes back marked missing, so it fails rather than being
+ *  skipped. */
 export function packagesIn(folder, only) {
-  return readdirSync(folder)
+  const found = readdirSync(folder)
     .filter((dir) => statSync(path.join(folder, dir)).isDirectory() && existsSync(path.join(folder, dir, 'package.json')) && existsSync(path.join(folder, `${dir}.tgz`)))
     .filter((dir) => !only || only.includes(dir))
     .sort()
@@ -157,6 +177,8 @@ export function packagesIn(folder, only) {
         ...(existsSync(settings) ? { settings: JSON.parse(readFileSync(settings, 'utf8')) } : {})
       }
     })
+  const missing = (only ?? []).filter((dir) => !found.some((p) => p.dir === dir)).map((dir) => ({ dir, missing: true }))
+  return [...found, ...missing]
 }
 
 /** One call of the CLI at `cli` for the profile `profileDir`, with none of the caller's Astera, Claude or Codex
@@ -181,7 +203,12 @@ function cliRunner(cli, profileDir) {
         } catch {
           read = null
         }
-        resolve({ code: code ?? 1, data: read?.data, error: read?.error?.message ?? (code === 0 ? undefined : (err.trim().split('\n').at(-1) || undefined)) })
+        resolve({
+          code: code ?? 1,
+          data: read?.data,
+          error: read?.error?.message ?? (code === 0 ? undefined : err.trim().split('\n').at(-1) || undefined),
+          details: read?.error?.details
+        })
       })
     })
 }

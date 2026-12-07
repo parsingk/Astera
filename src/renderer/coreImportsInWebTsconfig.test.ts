@@ -51,7 +51,9 @@ function findViolations(webInclude: readonly string[]): string[] {
     const rel = path.relative(REPO_ROOT, file).replace(/\\/g, '/')
     for (const m of readFileSync(file, 'utf8').matchAll(IMPORT_RE)) {
       const resolved = resolveImport(m[1], dir)
-      if (!resolved || !resolved.startsWith('src/core/')) continue // not a core module
+      // The renderer's own files are globbed; anything else it imports (core, and since PE-J's final review M8 host,
+      // main or a package's source too, which a test once did) must be named, or typecheck fails far from the cause
+      if (!resolved || resolved.startsWith('src/renderer/')) continue
       if (!included.has(resolved)) violations.push(`${rel} imports ${resolved}, missing from tsconfig.web.json's include`)
     }
   }
