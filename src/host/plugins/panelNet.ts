@@ -12,6 +12,7 @@ import {
   BROKER_LIMITS,
   BROKER_METHODS,
   SECRET_REF,
+  BASIC_REF,
   accessFor,
   addressClass,
   headerRefusal,
@@ -99,6 +100,8 @@ interface Prepared {
   body: string | undefined
   timeoutMs: number
   carriesSecret: boolean
+  /** The `user:secret` pairs basic references were built from, redacted with the plugin's secrets (batch D 1). */
+  redact: string[]
 }
 
 /** A request as the panel wrote it, checked for what it may carry: everything but its secrets. */
@@ -154,6 +157,8 @@ function shapeOf(req: PanelNetRequest): Shape {
   const hash = hashAt >= 0 ? raw.slice(hashAt) : ''
   if (before.includes('{{secret:') || hash.includes('{{secret:'))
     throw refused('BAD_REQUEST', 'a secret reference goes in a header value, a query value or the body')
+  if (raw.includes('{{basic:') || (req.body !== undefined && req.body.includes('{{basic:')))
+    throw refused('BAD_REQUEST', 'a basic reference goes in a header value only')
 
   let probe: URL
   try {
@@ -174,7 +179,10 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
   const scan = (text: string): void => {
     for (const m of text.matchAll(new RegExp(SECRET_REF.source, 'g'))) named.add(m[1].toLowerCase())
   }
-  for (const v of Object.values(headersIn)) scan(v)
+  for (const v of Object.values(headersIn)) {
+    scan(v)
+    for (const m of v.matchAll(new RegExp(BASIC_REF.source, 'g'))) named.add(m[1].toLowerCase())
+  }
   scan(query)
   if (req.body !== undefined) scan(req.body)
   const valueOf = new Map<string, string>()
@@ -189,6 +197,20 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
       const v = valueOf.get(n.toLowerCase()) as string
       return encode ? encodeURIComponent(v) : v
     })
+  const pairs: string[] = []
+  /** A basic reference as the server reads it: base64 of the decoded user, a colon and the secret. */
+  const putBasic = (text: string): string =>
+    text.replace(new RegExp(BASIC_REF.source, 'g'), (_m, n: string, user: string) => {
+      let name: string
+      try {
+        name = decodeURIComponent(user)
+      } catch {
+        throw refused('BAD_REQUEST', 'the user of a basic reference is not percent-encoded text')
+      }
+      const pair = `${name}:${valueOf.get(n.toLowerCase()) as string}`
+      pairs.push(pair)
+      return Buffer.from(pair).toString('base64')
+    })
   const carriesSecret = named.size > 0
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(headersIn)) {
@@ -196,7 +218,9 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
     if (carriesSecret && SECRET_UNSAFE_HEADERS.has(lower)) throw refused('BAD_REQUEST', `a request carrying a secret sets no ${name} header`)
     // A request carrying a secret asks for its answer as it is: redaction reads the bytes that come back
     if (carriesSecret && lower === 'accept-encoding') continue
-    const v = put(value, false)
+    const v = putBasic(put(value, false))
+    // One that did not match the form would go as written: refused, so the person learns the form
+    if (v.includes('{{basic:')) throw refused('BAD_REQUEST', 'a basic reference is {{basic:<secret name>:<percent-encoded user>}}')
     const why = headerRefusal(name, v)
     if (why !== null) throw refused('BAD_REQUEST', why)
     headers[name] = v
@@ -205,7 +229,7 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
   const body = req.body !== undefined ? put(req.body, false) : undefined
   if (body !== undefined && Buffer.byteLength(body) > BROKER_LIMITS.requestBodyBytes)
     throw refused('BAD_REQUEST', `a request body is at most ${BROKER_LIMITS.requestBodyBytes / 1024 / 1024} MiB`)
-  return { url: new URL(before + put(query, true)), method, headers, body, timeoutMs, carriesSecret }
+  return { url: new URL(before + put(query, true)), method, headers, body, timeoutMs, carriesSecret, redact: pairs }
 }
 
 /** What takes a plugin's secret values out of what comes back, in text or in bytes. */
@@ -500,7 +524,7 @@ export function createPanelNet(d: {
         ctl.abort()
       }
       mine.set(a.key, stop)
-      const redactor = createRedactor(a.redact)
+      const redactor = createRedactor([...a.redact, ...p.redact])
       const timer = setTimeout(() => stop('TIMEOUT'), p.timeoutMs)
       const started = now()
       try {

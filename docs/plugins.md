@@ -1100,8 +1100,9 @@ those, and new files the person names). The manifest may add:
   30 seconds, or `timeoutMs` up to 120; at most 6 run at once for a plugin. The audit records each request's method,
   origin, status, size and time, never its path, query or body.
 - **Secrets.** `secrets.request` shows a prompt with a password field and the origins the secret may go to, each one the
-  plugin already holds. A request names it as `{{secret:<name>}}` in a header value, a query value or the body; Astera
-  puts the value in just before sending, and only to an origin it was bound to, and never follows a redirect to another
+  plugin already holds. A request names it as `{{secret:<name>}}` in a header value, a query value or the body, or, for
+  Basic auth, as `{{basic:<name>:<user>}}` in a header value (the user percent-encoded and not secret, sent as
+  `base64(user:secret)`); Astera puts the value in just before sending, and only to an origin it was bound to, and never follows a redirect to another
   origin while carrying one. Such a request sets no `Range`, `If-Range` or `Accept-Charset` header and asks for its
   answer unencoded; a compressed answer is unpacked before the secret is looked for. The panel never reads a value: every secret of the plugin is replaced with `[redacted]` in
   what comes back: as it is; as a JSON string or a URL writes it, in any mix of escapes (`\u` escapes in either case,

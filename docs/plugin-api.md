@@ -176,7 +176,9 @@ origins the plugin holds, with the access the method needs (`read` for GET and H
 checked and connected to as checked; at most 5 redirects; TLS always verified; a body up to 10 MiB, an answer up to
 20 MiB, a wait up to 120 seconds; at most 6 requests at once for the plugin, its panels' included. A panel secret named
 `{{secret:<name>}}` in a header value, a query value or the body is filled in by Astera, for the origins it is bound to,
-and taken out of what comes back: the plugin never gets its value. Nothing asks the person, and no key press is needed:
+and taken out of what comes back: the plugin never gets its value. For Basic auth, a header value may carry
+`{{basic:<name>:<user>}}`, the user percent-encoded and not secret: Astera sends `base64(user:secret)` and takes both
+the pair and the secret out of what comes back. Nothing asks the person, and no key press is needed:
 an origin, or sending to it, is granted with the install (`astera.network.origins`) or from one of the plugin's panels
 first. A request cancelled, or left when the plugin's process ends, is cancelled in the broker too. A refusal rejects with an `Error` whose
 message is `CODE: sentence`, the codes a panel gets ([`PANEL_ERROR_CODES`](#panel_error_codes)) and `ORIGIN_NOT_LISTED`.
@@ -597,7 +599,8 @@ panel has no text for, and when an Astera that does not send it leaves `lang` ou
 `method`, `url`, and optional `headers`, `body` (text, at most 10 MiB), `timeoutMs` (up to 120,000; 30,000 without it)
 and `id` (at most 64 characters, what `net.cancel` takes; Astera makes one when it is left out). A header value, a query
 value or the body may name a secret as `{{secret:<name>}}`, which Astera fills in just before sending, and only to an
-origin the secret is bound to.
+origin the secret is bound to. A header value may also carry `{{basic:<name>:<user>}}` (the user percent-encoded), which
+Astera sends as `base64(user:secret)` for Basic auth; anywhere else it is refused.
 
 ### `PanelNetResponse`
 

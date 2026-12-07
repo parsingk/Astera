@@ -5,6 +5,8 @@ is the guide.
 
 ## 0.4.0
 
+- `{{basic:<name>:<user>}}` in a request's header value: Basic auth built from a panel secret and a plain user name
+  (percent-encoded), sent as `base64(user:secret)`, both forms redacted from what comes back.
 - `PANEL_THEME_VARIABLES`: the CSS variables Astera sets on a panel page, from the theme the person picked, before the
   page's first paint and again when they pick another (`window` then gets an `astera:themechange` event). A panel draws
   from them to look like the app in every theme; write each with a fallback.

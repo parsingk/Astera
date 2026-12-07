@@ -94,6 +94,8 @@ describe('the request rules', () => {
   it('finds the secret names a text refers to', () => {
     expect(secretNamesIn('Bearer {{secret:token}} and {{secret:other.key}}')).toEqual(['token', 'other.key'])
     expect(secretNamesIn('{{secret:}} {{ secret:x }}')).toEqual([])
+    // A basic reference names its secret too (batch D 1)
+    expect(secretNamesIn('Basic {{basic:tok:a%40b.c}}')).toEqual(['tok'])
   })
 })
 

@@ -416,6 +416,100 @@ describe('the Host fetching for a panel', () => {
       expect(seen).toEqual({ token: 'Bearer s3cr et&x', url: '/q?k=s3cr%20et%26x&z=1', body: 'v=s3cr et&x' })
     })
 
+    describe('basic references', () => {
+      /** A server that answers with the Authorization header it got, and the bare secret too. */
+      const echo = async (bare = ''): Promise<{ origin: string; seen: () => string | undefined }> => {
+        let auth: string | undefined
+        const s = await serve((req, res) => {
+          auth = req.headers.authorization
+          res.setHeader('x-echo', `got ${req.headers.authorization ?? ''}`)
+          res.end(`auth ${req.headers.authorization ?? ''} bare ${bare}`)
+        })
+        return { origin: `http://api.test:${s.port}`, seen: () => auth }
+      }
+      const b64 = (s: string): string => Buffer.from(s).toString('base64')
+
+      it('fills a basic reference with base64 of the user and the secret', async () => {
+        const e = await echo()
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const r = await run(
+          net,
+          { method: 'GET', url: `${e.origin}/`, headers: { Authorization: 'Basic {{basic:tok:alice%40example.com}}' } },
+          { grants: [grant(e.origin)], secrets: [{ name: 'tok', value: 's3cr3t-value', origins: [e.origin] }], redact: ['s3cr3t-value'] }
+        )
+        expect(r.status).toBe(200)
+        expect(e.seen()).toBe(`Basic ${b64('alice@example.com:s3cr3t-value')}`)
+      })
+
+      it('decodes a user with + and @', async () => {
+        const e = await echo()
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        await run(
+          net,
+          { method: 'GET', url: `${e.origin}/`, headers: { Authorization: 'Basic {{basic:tok:a%2Bb%40x.io}}' } },
+          { grants: [grant(e.origin)], secrets: [{ name: 'tok', value: 'v-123456', origins: [e.origin] }] }
+        )
+        expect(e.seen()).toBe(`Basic ${b64('a+b@x.io:v-123456')}`)
+      })
+
+      it('refuses a basic reference outside a header value', async () => {
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const g = [grant('http://api.test')]
+        const secrets = [{ name: 'tok', value: 'v-123456', origins: ['http://api.test'] }]
+        for (const req of [
+          { method: 'GET', url: 'http://api.test/?a={{basic:tok:u}}' },
+          { method: 'POST', url: 'http://api.test/', body: 'x={{basic:tok:u}}' },
+          { method: 'GET', url: 'http://api.test/{{basic:tok:u}}' }
+        ] as PanelNetRequest[]) {
+          const e = await run(net, req, { grants: g, secrets }).then(
+            () => null,
+            (x: unknown) => x
+          )
+          expect(e).toBeInstanceOf(PanelNetRefused)
+          expect((e as PanelNetRefused).code).toBe('BAD_REQUEST')
+          expect((e as Error).message).toContain('a basic reference goes in a header value')
+        }
+      })
+
+      it('refuses a basic reference to a secret not bound to the origin, and an unknown one', async () => {
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const g = [grant('http://api.test')]
+        const headers = { Authorization: 'Basic {{basic:tok:u%40x}}' }
+        expect(await refusal(run(net, { method: 'GET', url: 'http://api.test/', headers }, { grants: g, secrets: [{ name: 'tok', value: 'v-123456', origins: ['http://other.test'] }] }))).toBe('SECRET_NOT_BOUND')
+        expect(await refusal(run(net, { method: 'GET', url: 'http://api.test/', headers }, { grants: g, secrets: [] }))).toBe('SECRET_UNKNOWN')
+      })
+
+      it('redacts the encoded pair and the secret from the answer and its headers', async () => {
+        const value = 'pa55-word-xyz'
+        const e = await echo(value)
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const r = await run(
+          net,
+          { method: 'GET', url: `${e.origin}/`, headers: { Authorization: 'Basic {{basic:tok:alice%40example.com}}' } },
+          { grants: [grant(e.origin)], secrets: [{ name: 'tok', value, origins: [e.origin] }], redact: [value] }
+        )
+        expect(r.body).toBe('auth Basic [redacted] bare [redacted]')
+        expect(r.headers['x-echo']).toBe('got Basic [redacted]')
+        expect(r.body).not.toContain(b64(`alice@example.com:${value}`))
+      })
+
+      it('refuses a header holding a basic reference it cannot read, rather than send it as written', async () => {
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const o = { grants: [grant('http://api.test')], secrets: [{ name: 'tok', value: 'v-123456', origins: ['http://api.test'] }] }
+        for (const value of ['Basic {{basic:tok:a:b}}', 'Basic {{basic:tok}}', 'Basic {{basic:t o k:u}}'])
+          expect(await refusal(run(net, { method: 'GET', url: 'http://api.test/', headers: { Authorization: value } }, o))).toBe('BAD_REQUEST')
+      })
+
+      it('a user that cannot be decoded is refused', async () => {
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const r = run(net, { method: 'GET', url: 'http://api.test/', headers: { Authorization: 'Basic {{basic:tok:%E0%A4%A}}' } }, {
+          grants: [grant('http://api.test')],
+          secrets: [{ name: 'tok', value: 'v-123456', origins: ['http://api.test'] }]
+        })
+        expect(await refusal(r)).toBe('BAD_REQUEST')
+      })
+    })
+
     it('refuses an unknown secret and one not bound to the origin', async () => {
       const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
       const g = [grant('http://api.test'), grant('http://other.test')]

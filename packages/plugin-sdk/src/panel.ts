@@ -150,7 +150,8 @@ export interface PanelContext {
 }
 
 /** A request to the network. `body` is text, at most 10 MiB; `timeoutMs` up to 120,000 (30 seconds without it). A
- *  header value, a query value or the body may name a secret as `{{secret:<name>}}`. `id`, at most 64 characters, is
+ *  header value, a query value or the body may name a secret as `{{secret:<name>}}`, and a header value may carry
+ *  `{{basic:<name>:<user>}}` (the user percent-encoded), sent as `base64(user:secret)`. `id`, at most 64 characters, is
  *  what `net.cancel` takes; Astera makes one when it is left out. */
 export interface PanelNetRequest {
   method: string

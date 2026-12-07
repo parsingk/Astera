@@ -183,8 +183,12 @@ export function isPrivateLiteral(origin: string): boolean {
 /** A reference to a panel-entered secret in a header value, a query value or a body. */
 export const SECRET_REF = /\{\{secret:([A-Za-z0-9_.-]{1,73})\}\}/g
 
+/** Basic auth built from a secret, in a header value only (batch D 1): `{{basic:<secret>:<user>}}`, the user
+ *  percent-encoded and not secret, sent as `base64(user + ":" + secret)`. */
+export const BASIC_REF = /\{\{basic:([A-Za-z0-9_.-]{1,73}):([^{}:\s]{1,320})\}\}/g
+
 export function secretNamesIn(text: string): string[] {
-  return [...text.matchAll(new RegExp(SECRET_REF.source, 'g'))].map((m) => m[1])
+  return [...text.matchAll(new RegExp(SECRET_REF.source, 'g')), ...text.matchAll(new RegExp(BASIC_REF.source, 'g'))].map((m) => m[1])
 }
 
 /** The grant that lets a request reach `origin` with `need`, or null: a send grant covers reading. */
