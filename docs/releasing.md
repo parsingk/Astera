@@ -183,7 +183,8 @@ time as GitHub releases of this repository, each with the plugin's packed tarbal
 is on develop and that the version is the one the plugin's `package.json` holds, runs the plugin's own tests, validates
 and packs it with the CLI of the same build, and creates the release with the tarball and its sha256. The install,
 build, tests and pack run in a job that can only read; a second job, which checks out and installs nothing, takes the
-tarball and alone may write, so no dependency's install script ever runs beside a token that can make releases. The tag
+tarball and alone may write, so no dependency's install script ever runs beside a token that can make releases. Between
+them the plugin's [compatibility smoke](#plugin-compatibility) runs, and the release waits for it. The tag
 `plugin-sdk-vX.Y.Z` is the SDK's npm publish (below), never a plugin release.
 
 A plugin release is **never marked latest**. Installed apps read this repository's latest release for their updates
@@ -194,7 +195,9 @@ that ever happens, mark the newest app release latest again at once: `gh release
 1. Bump `version` in `plugins/<folder>/package.json` (and its `package-lock.json`), and put the new version's entry at
    the top of `plugins/<folder>/CHANGELOG.md`, under a heading that is the version alone (`## X.Y.Z`): the section
    becomes the release notes, and a version without one stops the run.
-2. Merge to develop, then tag that commit and push the tag:
+2. Merge to develop. When the version needs an Astera that is not released yet (its `minAsteraVersion` is the next
+   app version), release the app first: the smoke installs the plugin into that release, and fails, "not run", while
+   its tag is not there. Then tag the plugin's commit and push the tag:
    ```bash
    git tag plugin-sonarqube-check-v0.1.0
    git push origin plugin-sonarqube-check-v0.1.0
@@ -213,6 +216,37 @@ that ever happens, mark the newest app release latest again at once: `gh release
 Run the workflow by hand (**Actions**, **Release an official plugin**, **Run workflow**) to try every step for one
 plugin at the version it holds: it uploads the tarball and the notes as an artifact and releases nothing. GitHub offers
 that for a workflow on the default branch, main, only, so it becomes available once the workflow reaches main.
+
+## Plugin compatibility
+
+[plugin-compat.yml](../.github/workflows/plugin-compat.yml) shows that each official plugin installs and runs on the
+Astera versions it claims. It packs every plugin once from the commit, then on Windows, macOS and Ubuntu runs
+[scripts/plugin-smoke.mjs](../scripts/plugin-smoke.mjs) with the shipped CLI on a scratch profile: `host start`, the
+catalog's automatic check off, then per plugin `plugins install --file`, its placeholder settings when it needs them
+(`plugins/<folder>/test/smoke-settings.json`, never a secret), a wait of up to 60 seconds until it runs (a plugin held
+back, for a setting or a permission, fails at once with why), the Host's audit for a crash, `plugins test` on the
+extracted package (with `plugins/<folder>/test/smoke-fixtures.json` when it needs a Host's answers), and
+`plugins remove`; the scratch Host is stopped whatever failed. It reads only and uses no secret, and no plugin reaches a
+service.
+
+Each OS runs two cells. **develop** is the commit's own build; when its `package.json` names a lower version than the
+plugins' highest `minAsteraVersion` (it names the last release until the next is cut), the cell builds it as that
+version and its summary says `develop built as X.Y.Z`. **vX.Y.Z** is the release a minimum names, checked out and built,
+its CLI installing the packages the commit made. A release that does not exist yet fails its cell, "not run: vX.Y.Z is
+not released", rather than skipping it: a cell that did not run is never counted as passed. So before a release the
+tag cells are red by design, and the develop cells are what tells.
+
+It runs inside every CI run started by hand (`ci.yml` calls it, beside the six build jobs develop's ruleset requires;
+its jobs are not required), and before each plugin release (`plugin-release.yml` waits for it). GitHub starts a
+workflow by hand only from the default branch, so `plugin-compat.yml` gets its own **Run workflow** button once it
+reaches main.
+
+- **Pass rate:** `gh run list --workflow ci.yml --limit 30 --json databaseId,conclusion` lists the runs, and
+  `gh run view <id> --json jobs --jq '.jobs[] | select(.name | test("plugin-compat / smoke .*develop")) | .conclusion'`
+  each develop cell's result; count those, not the run's conclusion, which the tag cells turn red before a release.
+- **Install and update failures** stay on each computer: `astera plugins audit` lists what the Host recorded for each
+  plugin (`installed`, `updated`, `rolled-back`, `activation-failed`, `exited`, `failed`), and Settings, Plugins shows
+  the same per plugin. Nothing is sent anywhere.
 
 ## Publishing the SDK packages
 

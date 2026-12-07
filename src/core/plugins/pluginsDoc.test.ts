@@ -9,7 +9,7 @@ import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { PLUGIN_CAPABILITIES, PLUGIN_CONTRIBUTION_LIMITS, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
+import { PLUGIN_API_VERSIONS, PLUGIN_CAPABILITIES, PLUGIN_CONTRIBUTION_LIMITS, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
 import { STATUS_ITEMS_MAX } from './pluginRows'
 import { CATALOG_ARTIFACT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX } from './catalog'
 import { BRIGHTEST_SURFACE, THEME_CONTRAST_CHECKS } from '../theme/contrastChecks'
@@ -63,6 +63,14 @@ const methods = Object.entries(createNamespaces(() => Promise.reject(new Error('
 )
 
 describe('docs/plugins.md', () => {
+  // PE-J design §7 (spec §8: docs and API versions checked automatically): every Plugin API this Astera reads is named
+  // where the guide says which one a manifest gives
+  it('names every Plugin API version this Astera reads, in the manifest table and the compatibility section', () => {
+    const row = guide.split(String.fromCharCode(10)).find((l) => l.startsWith('| `astera.apiVersion` |')) ?? ''
+    for (const v of PLUGIN_API_VERSIONS) expect(row, v).toContain(`\`"${v}"\``)
+    expect(guide).toContain(`(\`apiVersion\`, ${PLUGIN_API_VERSIONS.join(' or ')})`)
+  })
+
   it('says plainly that a plugin is trusted code and its permissions are not a sandbox', () => {
     expect(guide).toContain(`**${PLUGIN_TRUST_WARNING}**`)
     const trust = prose(section(guide, '## Plugins are trusted code'))
