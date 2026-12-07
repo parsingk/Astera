@@ -33,7 +33,7 @@ const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)
  * @param {{
  *   storage: Storage,
  *   connections: { get(id: string): Promise<Conn | undefined>, canSend(c: Conn): Promise<boolean>, request(c: Conn, r: { method: string, path: string, body?: unknown }): Promise<Answer> },
- *   astera: { jobs: { list(): Promise<{ items: any[] }> }, runs: { list(f: { jobId: string }): Promise<{ items: any[] }> }, tasks: { list(f: { runId: string, brief?: boolean }): Promise<{ items: any[] }> } },
+ *   astera: { jobs: { list(): Promise<{ items: readonly any[] }> }, runs: { list(f: { jobId: string }): Promise<{ items: readonly any[] }> }, tasks: { list(f: { runId: string, brief?: boolean }): Promise<{ items: readonly any[] }> } },
  *   pluginId: string,
  *   onCount: (open: number) => void,
  *   post: (message: unknown) => void,
