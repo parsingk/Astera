@@ -252,6 +252,7 @@ const STATUS_TEXT_MAX = PLUGIN_CONTRIBUTION_LIMITS.statusText
  *  manifest text, at most STATUS_TEXT_MAX characters with no control, invisible or direction-changing character. */
 export function statusTextProblem(text: string): string | null {
   if (text.length > STATUS_TEXT_MAX) return `a status bar text is at most ${STATUS_TEXT_MAX} characters`
+  if (text !== '' && text.trim() === '') return "a status bar text needs a visible character; an empty text shows the manifest's"
   if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(text) || INVISIBLE.test(text)) return 'a status bar text is one line of plain text'
   return null
 }

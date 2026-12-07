@@ -57,6 +57,14 @@ describe('the app’s completion check plugins', () => {
     expect(r.diagnosticsTotal).toBe(150)
   })
 
+  // Batch C final review m4: the Host judged the revision; the app keeps what it said, never what a plugin claims itself
+  it('keeps the Host’s revisionNotHead on an unknown answer that names a revision', async () => {
+    const call: Call = async () => ({ status: 200, body: { name: 'G', status: 'unknown', summary: 'other commit', revision: 'fff0000', revisionNotHead: true } })
+    expect(await createAppCompletionChecks({ call }).run('g', INPUT)).toEqual({ name: 'G', status: 'unknown', summary: 'other commit', revision: 'fff0000', revisionNotHead: true })
+    const passed: Call = async () => ({ status: 200, body: { name: 'G', status: 'passed', summary: 'ok', revision: 'fff0000', revisionNotHead: true } })
+    expect(await createAppCompletionChecks({ call: passed }).run('g', INPUT)).not.toHaveProperty('revisionNotHead')
+  })
+
   it('names a check by its plugin id when the Host’s answer has no name', async () => {
     const r = await createAppCompletionChecks({ call: async () => ({ status: 200, body: { status: 'passed' } }) }).run('d', INPUT)
     expect(r).toEqual({ name: 'd', status: 'passed', summary: 'passed' })

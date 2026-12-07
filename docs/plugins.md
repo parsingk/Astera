@@ -661,7 +661,7 @@ when there is one, who made the change (`app` or `cli`), the version and a detai
   that was not the one Astera prepared;
 - what its panels were allowed and did through the broker: `access-granted` and `access-removed` for an origin or a
   panel secret, `network` for each request answered (its method, origin, status, size and time, never its path, query
-  or body), `network-refused` for one refused, `file-saved` for a file a panel saved, and `clipboard-written` for
+  or body), `network-refused` for one refused, `file-saved` for a file a panel saved, `clipboard-written` for
   text a panel put on the clipboard (its size in characters, never the text), and `source-job-opened` when a panel
   opened Astera's window for making a Job from one of its plugin's items;
 - its installs: `activated` when a new copy passed its health check, `activation-failed` when it did not, with the
@@ -1142,7 +1142,7 @@ direction-changing character. At most 2 a plugin, and they need `commands.regist
 session count, in plugin id order, at most 6 in all, while the plugin can open its panel. A plugin with Host code can
 change the text while it runs with `ctx.statusBar.set(id, text)` (a count, say), under the same rules; an empty text
 shows the manifest's again. The first change shows at once, then at most one a second per item, and what it set goes
-when the plugin stops.
+when its process ends (a stop, a crash or a restart) until it sets it again.
 
 ### Themes
 

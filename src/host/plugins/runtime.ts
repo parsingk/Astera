@@ -863,6 +863,7 @@ export function createPluginRuntime(d: {
           say(s, 'was given up on after the kill')
           if (s.proc === proc) {
             s.proc = undefined
+            clearBar(s)
             s.state = 'stopped'
             tell(s, 'stopped')
           }

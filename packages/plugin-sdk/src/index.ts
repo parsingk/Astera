@@ -82,7 +82,8 @@ export interface PluginContext {
   panels: { post(message: unknown, options?: { panel?: string }): Promise<void> }
   /** The plugin's own status bar items (`astera.contributes.statusBar`): `set` shows `text` in the item with that id, one
    *  line of at most 24 characters; an empty text shows the manifest's text again. The first change shows at once, then
-   *  at most one a second per item (the latest wins). What it set goes when the plugin stops. */
+   *  at most one a second per item (the latest wins). What it set goes when its process ends (a stop, a crash or a
+   *  restart) until it sets it again. */
   statusBar: { set(id: string, text: string): Promise<void> }
   /** Present when the person granted `network.request`. */
   net?: PluginNet

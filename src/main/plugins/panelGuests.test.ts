@@ -962,12 +962,38 @@ describe('the panel broker in main', () => {
     expect(opened).toEqual([{ projectPath: path.resolve('/work/proj'), source: 'hello-panel', item: 'c1:g/p#7' }])
   })
 
-  it('refuses an item id that is not text of 1 to 500 characters', async () => {
+  it('refuses an item id the job sources would refuse: not text of 1 to 200 characters, or holding a control character', async () => {
     const opened: unknown[] = []
     const { m, g } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
     press(g)
-    for (const itemId of ['', 'x'.repeat(501), 7]) await expect(m.guests.call(1, 'jobs.fromSource', { itemId })).rejects.toThrow(/^BAD_VALUE/)
+    for (const itemId of ['', 'x'.repeat(201), 7, 'a\u0007b']) await expect(m.guests.call(1, 'jobs.fromSource', { itemId })).rejects.toThrow(/^BAD_VALUE/)
+    expect(await m.guests.call(1, 'jobs.fromSource', { itemId: 'x'.repeat(200) })).toEqual({ opened: true })
+    expect(opened).toHaveLength(1)
+  })
+
+  it('refuses jobs.fromSource for a plugin named github, which the sources list hides behind the built-in one', async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ id: 'github', permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    press(g)
+    await expect(m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:7' })).rejects.toThrow(/^NOT_A_SOURCE/)
     expect(opened).toEqual([])
+  })
+
+  it('audits each window opened, naming the panel and never the item', async () => {
+    const recs: unknown[] = []
+    const opened: unknown[] = []
+    const m = make([row({ permissions: ['panels.register'], capabilities: ['job-source'] })], { now: () => clock, audit: { record: (e) => void recs.push(e), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
+    m.guests.brokerFrom({ host: (async () => ({ ok: true, body: {} })) as never, grantOrigin: (async () => ({ ok: true, body: {} })) as never, ask: (async () => null) as never, openSourceJob: (a: unknown) => void opened.push(a) })
+    const p = await m.guests.prepare('hello-panel', 'main', path.resolve('/work/proj'))
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(72, p.partition)
+    m.guests.attached(g as never)
+    press(g)
+    await m.guests.call(72, 'jobs.fromSource', { itemId: 'c1:secret-item-7' })
+    const said = recs.filter((e) => (e as { event: string }).event === 'source-job-opened')
+    expect(said).toEqual([{ plugin: 'hello-panel', event: 'source-job-opened', detail: 'panel main' }])
+    expect(JSON.stringify(recs)).not.toContain('secret-item-7')
   })
 
   it('refuses jobs.fromSource from a panel opened in no project', async () => {

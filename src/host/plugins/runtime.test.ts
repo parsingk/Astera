@@ -1387,7 +1387,7 @@ describe('status bar text through the runtime', () => {
       barPlugin(
         'bar2',
         `export default { async activate(ctx) {
-          const tries = ['x'.repeat(25), 'a\\nb', 42]
+          const tries = ['x'.repeat(25), 'a\\nb', 42, '   ']
           for (const t of tries) await ctx.statusBar.set('count', t).then(() => console.error('set'), (e) => console.error('refused ' + e.message))
           console.error('done')
         } }`
@@ -1398,6 +1398,7 @@ describe('status bar text through the runtime', () => {
     expect(log).toContain('refused a status bar text is at most 24 characters')
     expect(log).toContain('refused a status bar text is one line of plain text')
     expect(log).toContain('refused statusBar.set needs { id, text }')
+    expect(log).toContain("refused a status bar text needs a visible character; an empty text shows the manifest's")
     expect(log).not.toContain('set\n')
     expect(w.sent).toEqual([])
   })
@@ -1417,6 +1418,23 @@ describe('status bar text through the runtime', () => {
     await until(() => expect(logOf(r, 'bar3')).toContain('set'))
     expect(w.sent).toEqual([['bar3', 'count', 'GitLab 1']])
     await until(() => expect(w.sent).toEqual([['bar3', 'count', 'GitLab 1'], ['bar3', 'count', 'GitLab 3']]), 5_000)
+  })
+
+  it('drops a held change when the process ends, sending the manifest text once and nothing after', async () => {
+    const w = watch()
+    const { r } = runtime({ failAfter: 1 }, { statusText: w.statusText })
+    r.start(
+      barPlugin(
+        'bar6',
+        `export default { async activate(ctx) {
+          await ctx.statusBar.set('count', 'GitLab 1'); await ctx.statusBar.set('count', 'GitLab 2')
+          console.error('set'); setTimeout(() => process.exit(3), 50)
+        } }`
+      )
+    )
+    await until(() => expect(w.sent).toEqual([['bar6', 'count', 'GitLab 1'], ['bar6', 'count', '']]))
+    await new Promise((x) => setTimeout(x, 1500))
+    expect(w.sent.filter((s) => s[2] === 'GitLab 2')).toEqual([])
   })
 
   it('keeps the last text for status() and drops it when the plugin stops', async () => {

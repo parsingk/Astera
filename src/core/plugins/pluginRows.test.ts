@@ -209,6 +209,7 @@ describe('statusItemsOf', () => {
     })
     expect(rows[0].statusText).toBeUndefined()
     expect(statusItemsOf([withItem()], new Map([['hello-panel:hi', 'a\nb']])).map((i) => i.text)).toEqual(['Hello'])
+    expect(statusItemsOf([withItem()], new Map([['hello-panel:hi', '   ']])).map((i) => i.text)).toEqual(['Hello'])
   })
 })
 

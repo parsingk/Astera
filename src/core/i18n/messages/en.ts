@@ -2938,6 +2938,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.new.failed': 'Could not create the job',
   'jobs.source.open': 'From a source',
   'jobs.source.title': 'Make a job from a source',
+  'jobs.source.alreadyOpen': 'The window for making a job from a source is already open. Finish or close it first.',
   'jobs.source.source': 'Source',
   'jobs.source.sourcePick': 'Pick a source',
   'jobs.source.sourcesLoading': 'Loading the sources…',

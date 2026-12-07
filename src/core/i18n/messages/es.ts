@@ -3054,6 +3054,7 @@ export const es: Catalog = {
   'jobs.new.failed': 'No se pudo crear el trabajo',
   'jobs.source.open': 'Desde una fuente',
   'jobs.source.title': 'Crear un trabajo desde una fuente',
+  'jobs.source.alreadyOpen': 'La ventana para crear un trabajo desde una fuente ya está abierta. Termínala o ciérrala primero.',
   'jobs.source.source': 'Fuente',
   'jobs.source.sourcePick': 'Elige una fuente',
   'jobs.source.sourcesLoading': 'Cargando las fuentes…',

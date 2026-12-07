@@ -249,7 +249,7 @@ export interface AsteraPanelBridge {
   agentCalls(): Promise<{ calls: PanelAgentCall[] }>
   jobs: {
     /** Key press or click; for a plugin with the `job-source` capability. Opens Astera's own window for making a Job from
-     *  the plugin's item `itemId` (1 to 500 characters), in this panel's project: the person makes the Job there, or not.
+     *  the plugin's item `itemId` (1 to 200 characters, no control character), in this panel's project: the person makes the Job there, or not.
      *  Answers `{ opened: true }` once the window is asked to open; `NOT_A_SOURCE` for a plugin with no job source and
      *  `NO_PROJECT` for a panel opened in no project. */
     fromSource(itemId: string): Promise<{ opened: true }>

@@ -26,7 +26,8 @@ is the guide.
   one line; an empty text shows the manifest's again), shown at once and then at most once a second per item.
 
 Needs Astera 1.5.7 for all of them; on an older Astera the variables are missing (the fallbacks draw), the clipboard and
-`agentCalls` calls are refused, `ctx.storage` and `ctx.net` are absent and an `agent-tool` plugin does not install. Give such a plugin
+`agentCalls` calls are refused, `window.astera.jobs` is missing, `ctx.storage`, `ctx.net` and `ctx.statusBar` are absent and
+an `agent-tool` plugin does not install. Give such a plugin
 `astera.minAsteraVersion` 1.5.7, so the catalog says why.
 
 ## 0.3.2

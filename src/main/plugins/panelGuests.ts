@@ -22,6 +22,8 @@ import { INVISIBLE, contributionKey, pluginSchemeHost } from '../../core/plugins
 import { BROKER_LIMITS, type OriginAccess, type PanelAnswer, type PanelAsk } from '../../core/plugins/broker'
 import type { PluginsCallAnswer } from '../../core/types'
 import type { PanelAsker } from './panelAsk'
+import { SOURCE_ID_MAX, isItemId } from '../../core/sources/answers'
+import { GITHUB_SOURCE_ID } from '../../core/github/issueSource'
 import type { PanelFileGuest, PanelFiles } from './panelFiles'
 import { shownName, unusablePlugin, type PanelRefusalCode, type PluginRow } from '../../core/plugins/pluginRows'
 import type { PluginAudit } from '../../core/plugins/pluginAudit'
@@ -102,9 +104,6 @@ const DEAD_PROXY = { proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loop
 
 /** What the broker reads of the plugin a page was prepared for (PE-B part 1): its grant, whether it has Host code, how
  *  people know it and the panel, and the project the tab gave, whatever `workspace.read` says. */
-/** The longest source item id a panel may name (batch C design §1b). */
-const JOB_SOURCE_ITEM_MAX = 500
-
 type BrokerFacts = { granted: string[]; hasHost: boolean; pluginName: string; panelTitle: string; projectRoot?: string; source?: boolean }
 /** `installedAt` is the copy a page was prepared from: a reinstall since makes it stale (Phase 2 step 4b). */
 type Prepared = PreparedPanel & BrokerFacts & { host: string; project?: { root: string; name: string }; at: number; installedAt?: number }
@@ -526,9 +525,11 @@ export function createPanelGuests(d: {
       // Astera's own window for making a Job from one of this plugin's items (batch C design §1b): the plugin's own source,
       // in the project this tab was prepared in, never a source or a project the payload names; the person makes the Job
       case 'jobs.fromSource': {
-        if (s.source !== true) throw new Error(`NOT_A_SOURCE: ${s.pluginName} has no job source`)
+        // A plugin named github is hidden behind the built-in GitHub issues source, which the window would pick instead
+        if (s.source !== true || plugin === GITHUB_SOURCE_ID) throw new Error(`NOT_A_SOURCE: ${s.pluginName} has no job source`)
         const item = p.itemId
-        if (typeof item !== 'string' || item === '' || item.length > JOB_SOURCE_ITEM_MAX) throw new Error(`BAD_VALUE: an item id is text of 1 to ${JOB_SOURCE_ITEM_MAX} characters`)
+        // The job sources' own rule for an item id (sources/answers.ts): a source never lists another
+        if (typeof item !== 'string' || !isItemId(item)) throw new Error(`BAD_VALUE: an item id is text of 1 to ${SOURCE_ID_MAX} characters with no control character`)
         if (s.projectRoot === undefined) throw new Error('NO_PROJECT: this panel was opened in no project')
         if (!broker?.openSourceJob) throw new Error('NOT_SUPPORTED: this window cannot make Jobs')
         broker.openSourceJob({ projectPath: s.projectRoot, source: plugin, item })

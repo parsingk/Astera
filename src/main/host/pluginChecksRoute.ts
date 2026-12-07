@@ -54,7 +54,11 @@ export function createAppCompletionChecks(d: { call: Call }): CompletionChecksDe
       if (r.status !== 200)
         return { name: plugin, ...unavailable(typeof body.error === 'string' ? body.error : `the Host answered ${r.status}`) }
       const name = typeof body.name === 'string' && body.name !== '' ? body.name : plugin
-      return { name, ...checkAnswerOf(body) }
+      const answer = checkAnswerOf(body)
+      // The Host judged the revision (judgeRevision) and said whether it was another commit than the folder's; checkAnswerOf
+      // reads what a plugin may say and so never takes that, and only an unknown answer naming a revision can carry it
+      const notHead = body.revisionNotHead === true && answer.status === 'unknown' && answer.revision !== undefined
+      return { name, ...answer, ...(notHead ? { revisionNotHead: true as const } : {}) }
     }
   }
 }

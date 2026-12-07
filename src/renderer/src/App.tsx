@@ -3539,11 +3539,18 @@ export default function App(): React.JSX.Element {
    *  The project is kept rather than read live, so a tab change while it is open does not move the Job elsewhere (4c
    *  final review M17). */
   const [sourceJobOpen, setSourceJobOpen] = useState<string | null>(null)
-  // The source and item a plugin's panel opened that window on (batch C design §1b)
+  // The source and item a plugin's panel opened that window on (batch C design §1b). A second request while the window is
+  // open is turned away, saying so: replacing the window would drop what the person picked and a make under way
   const [sourceJobStart, setSourceJobStart] = useState<{ source: string; item: string } | undefined>(undefined)
+  const sourceJobOpenRef = useRef<string | null>(null)
+  sourceJobOpenRef.current = sourceJobOpen
   useEffect(
     () =>
       window.api.on('plugins:source-job', (m) => {
+        if (sourceJobOpenRef.current !== null) {
+          toast.info(tRef.current('jobs.source.alreadyOpen'))
+          return
+        }
         setSourceJobStart({ source: m.source, item: m.item })
         setSourceJobOpen(m.projectPath)
       }),
@@ -4261,13 +4268,10 @@ export default function App(): React.JSX.Element {
       }),
     []
   )
+  // A new list carries the Host's current texts, and a text change makes main read the list again within its poll, so the
+  // live ones start over: one heard before a Host restart, or missed while the connection was down, never outlives it
   useEffect(() => {
-    if (pluginRows === null) return
-    const running = new Set(pluginRows.filter((p) => p.status === 'running').map((p) => p.id))
-    setLiveStatusText((was) => {
-      const kept = new Map([...was].filter(([key]) => running.has(key.slice(0, key.lastIndexOf(':')))))
-      return kept.size === was.size ? was : kept
-    })
+    setLiveStatusText(new Map())
   }, [pluginRows])
   // A plugin's status items (Phase 2 remaining): text that runs one of its commands, at most six in all
   const statusItems = useMemo(() => (pluginRows === null ? [] : statusItemsOf(pluginRows, liveStatusText)), [pluginRows, liveStatusText])
@@ -7554,7 +7558,7 @@ export default function App(): React.JSX.Element {
       )}
       {sourceJobOpen !== null && (
         <SourceJobModal
-          key={sourceJobStart ? `${sourceJobStart.source}|${sourceJobStart.item}` : 'jobs'}
+          key={sourceJobStart ? `${sourceJobOpen}|${sourceJobStart.source}|${sourceJobStart.item}` : 'jobs'}
           projectPath={sourceJobOpen}
           accounts={accounts}
           {...(sourceJobStart ? { start: sourceJobStart } : {})}
