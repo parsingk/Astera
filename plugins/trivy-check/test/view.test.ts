@@ -26,6 +26,18 @@ describe('the findings', () => {
       ['UNKNOWN', 1]
     ])
   })
+  // Final review M: the pills and the verdict counted only the findings shown; the Host sends every finding's counts
+  it('counts from the Host’s totals when a scan carries them', () => {
+    const f = (severity: string, isNew?: boolean) => ({ id: 'x', pkg: 'p', installed: '1', severity, target: 't', ...(isNew === undefined ? {} : { isNew }) })
+    expect(view.severityCounts([f('HIGH')], { LOW: 5, CRITICAL: 2, HIGH: 300 })).toEqual([
+      ['CRITICAL', 2],
+      ['HIGH', 300],
+      ['LOW', 5]
+    ])
+    expect(view.verdict({ compared: 'abc', threshold: 'HIGH', findings: [f('HIGH', true)], newAtOrAbove: 120 }, en)).toBe(en('verdictNew', { n: 120, threshold: 'HIGH' }))
+    expect(view.verdict({ compared: null, threshold: 'HIGH', findings: [], atOrAbove: 7 }, en)).toBe(en('verdictWhole', { n: 7, threshold: 'HIGH' }))
+  })
+
   it('says what the scan means for a completion check', () => {
     const f = (severity: string, isNew?: boolean) => ({ id: 'x', pkg: 'p', installed: '1', severity, target: 't', ...(isNew === undefined ? {} : { isNew }) })
     expect(view.verdict({ compared: 'abc', threshold: 'HIGH', findings: [f('CRITICAL', true), f('HIGH', false)] }, en)).toBe(en('verdictNew', { n: 1, threshold: 'HIGH' }))
@@ -49,6 +61,7 @@ describe('refusals', () => {
     expect(view.problemText('missing', {}, en)).toBe(en('pMissing'))
     expect(view.problemText('compromised', { version: '0.69.4' }, en)).toBe(en('pCompromised', { version: '0.69.4', advisory: 'GHSA-69fq-xp46-6x23' }))
     expect(view.problemText('stale', {}, ko)).toBe(ko('pStale'))
+    expect(view.problemText('folder', {}, en)).toBe(en('pFolder'))
     expect(view.problemText('NETWORK: down', {}, en)).toBe(en('problem', { detail: 'NETWORK: down' }))
   })
 })

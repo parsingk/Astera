@@ -15,11 +15,13 @@
     return { text: days <= 0 ? t('dbToday') : t('dbDaysAgo', { n: days }), tone: db.stale ? 'warn' : 'ok' }
   }
 
-  /** How many findings of each severity, the worst first, a severity with none left out. */
-  function severityCounts(findings) {
+  /** How many findings of each severity, the worst first, a severity with none left out: from the Host's totals of every
+   *  finding when given (an answer carries only the worst that fit), else from the findings. */
+  function severityCounts(findings, totals) {
     const counts = new Map()
-    for (const f of findings) counts.set(f.severity, (counts.get(f.severity) ?? 0) + 1)
-    return SEVERITIES.filter((s) => counts.has(s)).map((s) => [s, counts.get(s)])
+    if (totals) for (const [s, n] of Object.entries(totals)) counts.set(s, n)
+    else for (const f of findings) counts.set(f.severity, (counts.get(f.severity) ?? 0) + 1)
+    return SEVERITIES.filter((s) => counts.get(s) > 0).map((s) => [s, counts.get(s)])
   }
 
   /** Whether a finding is at or above the threshold; UNKNOWN is below every one. */
@@ -29,17 +31,18 @@
    *  whole folder's count at or above the threshold. */
   function verdict(scan, t) {
     if (scan.compared) {
-      const n = scan.findings.filter((f) => f.isNew && atOrAbove(f, scan.threshold)).length
+      const n = typeof scan.newAtOrAbove === 'number' ? scan.newAtOrAbove : scan.findings.filter((f) => f.isNew && atOrAbove(f, scan.threshold)).length
       return n > 0 ? t('verdictNew', { n, threshold: scan.threshold }) : t('verdictNoneNew', { threshold: scan.threshold })
     }
-    return t('verdictWhole', { n: scan.findings.filter((f) => atOrAbove(f, scan.threshold)).length, threshold: scan.threshold })
+    const n = typeof scan.atOrAbove === 'number' ? scan.atOrAbove : scan.findings.filter((f) => atOrAbove(f, scan.threshold)).length
+    return t('verdictWhole', { n, threshold: scan.threshold })
   }
 
   const IGNORE_KEYS = { honoured: 'igHonoured', unjustified: 'igUnjustified', expired: 'igExpired', added: 'igAdded', noBase: 'igNoBase' }
   /** Why an ignore entry is or is not honoured. */
   const ignoreReason = (status, t) => t(IGNORE_KEYS[status] ?? 'igUnjustified')
 
-  const PROBLEM_KEYS = { missing: 'pMissing', compromised: 'pCompromised', tooOld: 'pTooOld', unreadable: 'pUnreadable', busy: 'pBusy', stale: 'pStale', noDb: 'pNoDb', 'no-project': 'noProject' }
+  const PROBLEM_KEYS = { missing: 'pMissing', compromised: 'pCompromised', tooOld: 'pTooOld', unreadable: 'pUnreadable', busy: 'pBusy', stale: 'pStale', noDb: 'pNoDb', 'no-project': 'noProject', folder: 'pFolder' }
   /** A refusal code in the panel's words, anything else as it came. */
   function problemText(code, params, t) {
     const key = PROBLEM_KEYS[code]

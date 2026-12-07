@@ -248,3 +248,24 @@ export function childEnv(env) {
   for (const [k, v] of Object.entries(env)) if (v !== undefined && !/^astera_/i.test(k)) out[k] = v
   return out
 }
+
+/** Trivy's own variables a run keeps: a scan only where the cache is; an update also where the database comes from and
+ *  how to log in there. Any other TRIVY_ variable (a severity, skipped folders, a VEX, a config file) would narrow what a
+ *  scan reports, past what its arguments say. */
+const TRIVY_KEEP = {
+  scan: ['TRIVY_CACHE_DIR'],
+  update: ['TRIVY_CACHE_DIR', 'TRIVY_DB_REPOSITORY', 'TRIVY_JAVA_DB_REPOSITORY', 'TRIVY_USERNAME', 'TRIVY_PASSWORD', 'TRIVY_REGISTRY_TOKEN', 'TRIVY_INSECURE']
+}
+
+/**
+ * The environment a Trivy run gets: `env` without its TRIVY_ variables (in any case) but those `purpose` keeps.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {'scan' | 'update'} purpose
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function trivyEnv(env, purpose) {
+  /** @type {NodeJS.ProcessEnv} */
+  const out = {}
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && (!/^trivy_/i.test(k) || TRIVY_KEEP[purpose].includes(k.toUpperCase()))) out[k] = v
+  return out
+}

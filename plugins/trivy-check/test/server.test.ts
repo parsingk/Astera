@@ -14,11 +14,14 @@ const ROOT = 'C:\\work\\my shop'
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
 const NOW = Date.parse('2026-12-07T10:00:00Z')
 const version = (v = '0.77.0', updatedAt = '2026-12-06T00:00:00Z') => JSON.stringify({ Version: v, VulnerabilityDB: { Version: 2, UpdatedAt: updatedAt } })
-const report = (ids: Array<[string, string]>) =>
-  JSON.stringify({ SchemaVersion: 2, Results: [{ Target: 'package-lock.json', Vulnerabilities: ids.map(([id, sev]) => ({ VulnerabilityID: id, PkgName: 'lodash', InstalledVersion: '1.0.0', Severity: sev })) }] })
+const report = (ids: Array<[string, string]>, o: { title?: string; target?: string } = {}) =>
+  JSON.stringify({
+    SchemaVersion: 2,
+    Results: [{ Target: o.target ?? 'package-lock.json', Vulnerabilities: ids.map(([id, sev]) => ({ VulnerabilityID: id, PkgName: 'lodash', InstalledVersion: '1.0.0', Severity: sev, ...(o.title ? { Title: o.title } : {}) })) }]
+  })
 
 /** A Trivy whose long calls (the update, a scan) wait until the test ends them, or until they are cancelled. */
-function slowTrivy(o: { version?: string; head?: Array<[string, string]>; base?: Array<[string, string]> }) {
+function slowTrivy(o: { version?: string; head?: Array<[string, string]>; base?: Array<[string, string]>; title?: string; target?: string }) {
   const pending: Array<{ args: string[]; end: (r: Record<string, unknown>) => void }> = []
   const calls: string[][] = []
   return {
@@ -34,7 +37,7 @@ function slowTrivy(o: { version?: string; head?: Array<[string, string]>; base?:
           opts.signal?.addEventListener('abort', () => end({ code: null, failure: 'cancelled' }), { once: true })
         })
       const target = args[args.length - 1]
-      return { code: 0, stdout: report(target === ROOT ? (o.head ?? []) : (o.base ?? [])), stderr: '' }
+      return { code: 0, stdout: report(target === ROOT ? (o.head ?? []) : (o.base ?? []), { title: o.title, target: o.target }), stderr: '' }
     },
     stream(args: string[], opts: { timeoutMs: number; onOutput: (text: string, from: 'out' | 'err') => void }) {
       const done = this.run(args, opts).then((x: Record<string, unknown>) => {
@@ -46,29 +49,27 @@ function slowTrivy(o: { version?: string; head?: Array<[string, string]>; base?:
   }
 }
 
-function rig(o: { version?: string; head?: Array<[string, string]>; base?: Array<[string, string]>; dirty?: boolean; found?: boolean } = {}) {
+function rig(o: { version?: string; head?: Array<[string, string]>; base?: Array<[string, string]>; dirty?: boolean; found?: boolean; readable?: boolean; title?: string; target?: string } = {}) {
   const posts: unknown[] = []
   const trivy = slowTrivy(o)
   const git = fakeRunner([
     [/^rev-parse HEAD$/, { stdout: `${HEAD}\n` }],
     [/status --porcelain/, { stdout: o.dirty ? ' M package-lock.json\n' : '' }],
     [/^cat-file blob/, { code: 128, stderr: 'fatal: path does not exist' }],
-    [/archive/, { stdout: '' }]
+    [/ls-tree/, { stdout: '' }]
   ])
-  const tar = fakeRunner([[/^-x/, { stdout: '' }]])
   const server = createServer({
     deps: (signal?: AbortSignal) => ({
       settings: {},
       findTrivy: () => (o.found === false ? null : 'C:\\tools\\trivy.exe'),
       trivy: () => trivy as never,
       git,
-      tar,
       now: () => NOW,
       tmpdir: async () => mkdtempSync(path.join(os.tmpdir(), 'trivy-server-test-')),
       rm: (d: string) => rm(d, { recursive: true, force: true }),
       writeFile: (p: string, text: string) => writeFile(p, text),
-      readFile: async () => null,
-      isFolder: async () => true,
+      readIgnore: async () => ({ ok: false as const, why: 'missing' }),
+      isFolder: async () => o.readable !== false,
       ...(signal ? { signal } : {})
     }),
     post: (m: unknown) => void posts.push(m),
@@ -108,7 +109,7 @@ describe('the Trivy panel’s Host side', () => {
     expect(await r.send('db.update')).toMatchObject({ ok: true, started: true })
     expect(await r.send('db.update')).toMatchObject({ ok: false, problem: 'busy' })
     expect((await r.send('state')).update).toMatchObject({ running: true })
-    expect(r.trivy.pending[0].args).toEqual(['fs', '--download-db-only', '--no-progress'])
+    expect(r.trivy.pending[0].args).toEqual(['fs', '--download-db-only', '--no-progress', '--disable-telemetry', '--skip-version-check', '--config='])
     r.trivy.pending[0].end({ code: 0 })
     await r.posted('db')
     expect(r.posts).toContainEqual({ t: 'db' })
@@ -148,6 +149,27 @@ describe('the Trivy panel’s Host side', () => {
 
   it('refuses a scan with a database older than the limit, saying so', async () => {
     expect(await rig({ version: version('0.77.0', '2026-11-01T00:00:00Z') }).send('scan')).toMatchObject({ ok: false, problem: 'stale' })
+  })
+
+  // Final review I3: 250 findings with long titles and paths came to more than a panel message's 64 KiB, and the panel
+  // stayed broken for that project
+  it('answers a scan that fits a panel message, with the counts of every finding', async () => {
+    const many = Array.from({ length: 400 }, (_, i): [string, string] => [`CVE-2026-${10000 + i}`, i % 3 === 0 ? 'CRITICAL' : 'HIGH'])
+    const r = rig({ dirty: true, head: many, base: [], title: 'x'.repeat(400), target: `apps/${'deep/'.repeat(10)}package-lock.json` })
+    await r.send('scan')
+    await r.posted('scan')
+    const s = await r.send('state')
+    expect(Buffer.byteLength(JSON.stringify(s))).toBeLessThan(64 * 1024)
+    expect(s.scan.findings.length).toBeGreaterThan(0)
+    expect(s.scan.findings.length + s.scan.more).toBe(400)
+    expect(s.scan.counts).toEqual({ CRITICAL: 134, HIGH: 266 })
+    expect(s.scan.newAtOrAbove).toBe(400)
+  })
+
+  it('refuses a project folder that is not absolute, and says when the folder cannot be read', async () => {
+    const r = rig()
+    expect(await r.server.handle({ v: 1, type: 'scan', projectRoot: 'relative\\shop' })).toMatchObject({ ok: false, problem: 'no-project' })
+    expect(await rig({ readable: false }).send('scan')).toMatchObject({ ok: false, problem: 'folder' })
   })
 
   it('refuses a message it does not know', async () => {

@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SEVERITIES, atOrAbove, dbStale, newSince, parseReport, walkErrorOf } from '../lib/report.mjs'
+import { SEVERITIES, atOrAbove, dbStale, newSince, parseReport, unreadOf } from '../lib/report.mjs'
 
 const fixture = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'report.json'), 'utf8')
 const DAY = 24 * 60 * 60 * 1000
@@ -53,14 +53,25 @@ describe('newSince', () => {
   })
 })
 
-// Trivy skips a file it cannot read and says so only in a --debug line (seen with Trivy 0.77.0, batch D Task 15)
-describe('walkErrorOf', () => {
-  it('reads the file and the reason from Trivy\u2019s debug line about a file it could not read', () => {
+// Trivy skips a file it cannot read and says so only in a --debug line (seen with Trivy 0.77.0, batch D Task 15 and its
+// final review's measurements): a "Walk error" naming the file, or an "Analysis error" naming it in its reason
+describe('unreadOf', () => {
+  it('reads the file and the reason from a Walk error', () => {
     const line = '2026-12-07T17:01:32+09:00\tDEBUG\tWalk error\tfile_path="package-lock.json" err="parse error: failed to parse package-lock.json: decode error: jsontext: invalid character \'o\' in literal null (expecting \'u\') within \\"/packages\\" after offset 39"'
-    expect(walkErrorOf(line)).toEqual({ file: 'package-lock.json', why: expect.stringContaining('failed to parse package-lock.json') })
+    expect(unreadOf(line)).toEqual({ file: 'package-lock.json', why: expect.stringContaining('failed to parse package-lock.json') })
+  })
+  it('reads an Analysis error, which names the file only in its reason', () => {
+    const line = '2026-12-07T17:31:02+09:00\tDEBUG\t[analyzer] Analysis error\terr="unable to parse Pipfile.lock: failed to parse Pipfile.lock: failed to decode Pipenv.lock: json: cannot unmarshal"'
+    expect(unreadOf(line)).toEqual({ file: 'Pipfile.lock', why: expect.stringContaining('cannot unmarshal') })
+  })
+  // Final review I4: the npm analyzer reads node_modules' package.json files for licences only, and one that does not
+  // parse is no dependency file left unread
+  it('leaves out a package.json under node_modules', () => {
+    expect(unreadOf('2026-12-07T17:31:01+09:00\tDEBUG\tWalk error\tfile_path="node_modules/x/package.json" err="unable to parse"')).toBeNull()
+    expect(unreadOf('2026-12-07T17:31:01+09:00\tDEBUG\tWalk error\tfile_path="web/node_modules/@a/b/package.json" err="unable to parse"')).toBeNull()
   })
   it('reads nothing from any other line', () => {
-    expect(walkErrorOf('2026-12-07T17:00:58+09:00\tINFO\tNumber of language-specific files\tnum=1')).toBeNull()
+    expect(unreadOf('2026-12-07T17:00:58+09:00\tINFO\tNumber of language-specific files\tnum=1')).toBeNull()
   })
 })
 

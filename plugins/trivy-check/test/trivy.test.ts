@@ -3,7 +3,7 @@
 // argument list with no shell and none of Astera's own variables.
 import { describe, it, expect } from 'vitest'
 import { COMPROMISED, DB_DISK_GB, DB_FALLBACK, DB_SIZE_MB, DB_SOURCE, TRIVY_MIN, findTrivy, parseVersion, versionProblem } from '../lib/trivy.mjs'
-import { childEnv, createRunner } from '../lib/process.mjs'
+import { childEnv, createRunner, trivyEnv } from '../lib/process.mjs'
 
 /** `trivy version --format json` as Trivy prints it, with a database downloaded. */
 const WITH_DB = JSON.stringify({
@@ -79,6 +79,13 @@ describe('findTrivy', () => {
 })
 
 describe('running Trivy', () => {
+  // Final review I5: the person's TRIVY_ variables (a severity, skipped folders, a VEX, a config) narrowed the scan
+  it('gives a scan only TRIVY_CACHE_DIR of Trivy’s variables, and an update also the database’s address and login', () => {
+    const env = { PATH: '/usr/bin', TRIVY_CACHE_DIR: '/c', TRIVY_SEVERITY: 'CRITICAL', trivy_skip_dirs: 'src', TRIVY_DB_REPOSITORY: 'r', TRIVY_USERNAME: 'u' }
+    expect(trivyEnv(env, 'scan')).toEqual({ PATH: '/usr/bin', TRIVY_CACHE_DIR: '/c' })
+    expect(trivyEnv(env, 'update')).toEqual({ PATH: '/usr/bin', TRIVY_CACHE_DIR: '/c', TRIVY_DB_REPOSITORY: 'r', TRIVY_USERNAME: 'u' })
+  })
+
   it('leaves Astera’s own variables out of a child’s environment', () => {
     expect(childEnv({ ASTERA_INFO: 'x', astera_session: 'y', PATH: '/usr/bin', TRIVY_CACHE_DIR: '/c' })).toEqual({ PATH: '/usr/bin', TRIVY_CACHE_DIR: '/c' })
   })

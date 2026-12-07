@@ -127,7 +127,7 @@
     if (!s) body.push(el('p', { class: 'empty', text: t('noScan') }))
     else if (s.findings.length === 0) body.push(el('p', { class: 'empty', text: t('noFindings') }))
     else {
-      body.push(el('div', { class: 'sev-pills' }, view.severityCounts(s.findings).map(([sev, n]) => el('span', { class: `sev ${SEV_CLASS[sev]}`, text: `${sev} ${n}` }))))
+      body.push(el('div', { class: 'sev-pills' }, view.severityCounts(s.findings, s.counts).map(([sev, n]) => el('span', { class: `sev ${SEV_CLASS[sev]}`, text: `${sev} ${n}` }))))
       const compared = s.compared !== null
       const rows = s.findings.map((f) =>
         el('div', { class: `rowx findings${compared ? ' since' : ''}` }, [
@@ -159,7 +159,8 @@
     )
     return el('section', { class: 'block' }, [
       el('div', { class: 'block-head' }, [el('h2', { text: t('ignoreTitle') }), el('p', { class: 'hint', text: t('ignoreHint') })]),
-      rows.length === 0 ? el('p', { class: 'empty', text: t('ignoreEmpty') }) : el('div', { class: 'box' }, rows)
+      rows.length === 0 ? el('p', { class: 'empty', text: t('ignoreEmpty') }) : el('div', { class: 'box' }, rows),
+      s.moreIgnore > 0 ? el('p', { class: 'note', text: t('more', { n: s.moreIgnore }) }) : null
     ])
   }
 

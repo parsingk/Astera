@@ -63,6 +63,7 @@
       pStale: 'The database is older than the limit. Update it first.',
       pNoDb: 'There is no database yet. Update it first.',
       noProject: 'Open a project to scan it.',
+      pFolder: 'This project\'s folder cannot be read.',
       scanFailed: 'The scan did not finish: {detail}'
     },
     ko: {
@@ -122,6 +123,7 @@
       pStale: 'DB 가 기한보다 오래됐습니다. 먼저 업데이트해 주세요.',
       pNoDb: '아직 DB 가 없습니다. 먼저 업데이트해 주세요.',
       noProject: '스캔하려면 프로젝트를 여세요.',
+      pFolder: '이 프로젝트의 폴더를 읽을 수 없습니다.',
       scanFailed: '스캔을 마치지 못했습니다: {detail}'
     },
     ja: {
@@ -181,6 +183,7 @@
       pStale: 'DB が期限より古くなっています。先に更新してください。',
       pNoDb: 'まだ DB がありません。先に更新してください。',
       noProject: 'スキャンするにはプロジェクトを開いてください。',
+      pFolder: 'このプロジェクトのフォルダーを読めません。',
       scanFailed: 'スキャンを完了できませんでした: {detail}'
     },
     es: {
@@ -240,6 +243,7 @@
       pStale: 'La base es más antigua que el límite. Actualízala primero.',
       pNoDb: 'Todavía no hay base. Actualízala primero.',
       noProject: 'Abre un proyecto para escanearlo.',
+      pFolder: 'No se puede leer la carpeta de este proyecto.',
       scanFailed: 'El escaneo no terminó: {detail}'
     }
   }

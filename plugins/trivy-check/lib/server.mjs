@@ -5,19 +5,43 @@
 // One update at a time, by the Trivy the check would run (a refused one never downloads), with Trivy's own cache; a scan
 // is the check's (server and check share prepare and scanWithBase), compared with the folder's last commit when the
 // folder has changes in no commit. Every answer is `{ v: 1, ok: true, ... }` or `{ v: 1, ok: false, problem, detail }`.
-import { SEVERITIES } from './report.mjs'
+import path from 'node:path'
+import { SEVERITIES, atOrAbove, dbStale } from './report.mjs'
 import { DB_DISK_GB, DB_FALLBACK, DB_SIZE_MB, DB_SOURCE } from './trivy.mjs'
 import { Stop, prepare, scanWithBase, settingsOf } from './check.mjs'
-import { dbStale } from './report.mjs'
 
 /** An update of the vulnerability database: about the size DB_SIZE_MB says, from DB_SOURCE. */
 export const UPDATE_TIMEOUT_MS = 15 * 60_000
-/** The findings a scan's answer carries, the worst first, under a panel message's 64 KiB. */
-export const FINDINGS_MAX = 250
+/** What a scan's findings take of a state answer, as JSON, the worst first: with the rest of it, well under a panel
+ *  message's 64 KiB, whatever the titles and paths. */
+export const FINDINGS_BYTES = 40_000
+/** What a scan's ignore entries take of it. */
+export const IGNORE_BYTES = 6_000
+const TITLE_MAX = 160
+const TARGET_MAX = 300
+const STATEMENT_MAX = 300
 
 /** @typedef {import('./check.mjs').CheckDeps} CheckDeps */
 /** @typedef {import('./report.mjs').Finding} Finding */
-/** @typedef {{ at: string, head: string | null, dirty: boolean | null, compared: string | null, threshold: string, findings: Array<Finding & { isNew?: boolean }>, more: number, ignore: import('./check.mjs').IgnoreView[], notes: string[] }} ScanView */
+/** @typedef {{ at: string, head: string | null, dirty: boolean | null, compared: string | null, threshold: string, findings: Array<Finding & { isNew?: boolean }>, more: number, counts: Record<string, number>, atOrAbove: number, newAtOrAbove?: number, ignore: import('./check.mjs').IgnoreView[], moreIgnore: number, notes: string[] }} ScanView */
+
+/** The items of `list` that fit in `budget` bytes of JSON, in order. @template T @param {T[]} list @param {number} budget */
+function fitting(list, budget) {
+  /** @type {T[]} */
+  const fit = []
+  let used = 0
+  for (const x of list) {
+    const n = Buffer.byteLength(JSON.stringify(x)) + 1
+    if (used + n > budget) break
+    fit.push(x)
+    used += n
+  }
+  return fit
+}
+/** @param {string} s @param {number} max */
+const short = (s, max) => (s.length <= max ? s : `${s.slice(0, max - 1)}…`)
+/** Whether a panel's project folder is an absolute path (a relative one would be read against the plugin's own folder). @param {string} root */
+const absolute = (root) => path.win32.isAbsolute(root) || path.posix.isAbsolute(root)
 
 /** @param {unknown} x @returns {x is Record<string, unknown>} */
 const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -78,9 +102,9 @@ export function createServer(d) {
     update.running = ac
     delete update.result
     delete update.detail
-    const trivy = deps.trivy(program)
+    const trivy = deps.trivy(program, 'update')
     void trivy
-      .run(['fs', '--download-db-only', '--no-progress'], { timeoutMs: UPDATE_TIMEOUT_MS, signal: ac.signal })
+      .run(['fs', '--download-db-only', '--no-progress', '--disable-telemetry', '--skip-version-check', '--config='], { timeoutMs: UPDATE_TIMEOUT_MS, signal: ac.signal })
       .then((r) => {
         if (r.failure === 'cancelled' || ac.signal.aborted) update.result = 'cancelled'
         else if (r.code === 0) update.result = 'done'
@@ -103,23 +127,42 @@ export function createServer(d) {
 
   /** Scan now of the panel's project, in the background. @param {string} root */
   async function startScan(root) {
-    if (root === '') return no('no-project', 'the panel has no project')
+    if (root === '' || !absolute(root)) return no('no-project', 'the panel has no project folder')
     if (scanning.has(root)) return no('busy', 'the project is being scanned')
     const ac = new AbortController()
     const deps = d.deps(ac.signal)
     const s = settingsOf(deps.settings)
     const p = await prepare(deps, s)
     if (!p.ok) return no(p.kind, p.result.summary ?? 'Trivy is not run')
-    if (!(await deps.isFolder(root))) return no('unreadable', `${root} cannot be read`)
+    if (!(await deps.isFolder(root))) return no('folder', `${root} cannot be read`)
     scanning.set(root, ac)
     scanErrors.delete(root)
     void scanWithBase(root, ({ head, dirty }) => ({ ignoreCommit: head, compareCommit: dirty === true ? head : null }), deps, p.trivy)
       .then((r) => {
-        const newIds = new Set(r.counted)
+        const newOnes = new Set(r.counted)
         const all = r.found
-          .map((f) => (r.compared !== null ? { ...f, isNew: newIds.has(f) } : f))
+          .map((f) => ({ ...f, ...(f.title ? { title: short(f.title, TITLE_MAX) } : {}), target: short(f.target, TARGET_MAX), ...(r.compared !== null ? { isNew: newOnes.has(f) } : {}) }))
           .sort((a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity))
-        scans.set(root, { at: new Date(d.now()).toISOString(), head: r.head, dirty: r.dirty, compared: r.compared, threshold: s.threshold, findings: all.slice(0, FINDINGS_MAX), more: Math.max(0, all.length - FINDINGS_MAX), ignore: r.ignore, notes: r.notes })
+        const findings = fitting(all, FINDINGS_BYTES)
+        /** @type {Record<string, number>} */
+        const counts = {}
+        for (const f of r.found) counts[f.severity] = (counts[f.severity] ?? 0) + 1
+        const ignore = fitting(r.ignore.map((e) => (e.statement ? { ...e, statement: short(e.statement, STATEMENT_MAX) } : e)), IGNORE_BYTES)
+        scans.set(root, {
+          at: new Date(d.now()).toISOString(),
+          head: r.head,
+          dirty: r.dirty,
+          compared: r.compared,
+          threshold: s.threshold,
+          findings,
+          more: all.length - findings.length,
+          counts,
+          atOrAbove: r.found.filter((f) => atOrAbove(f, s.threshold)).length,
+          ...(r.compared !== null ? { newAtOrAbove: r.counted.filter((f) => atOrAbove(f, s.threshold)).length } : {}),
+          ignore,
+          moreIgnore: r.ignore.length - ignore.length,
+          notes: r.notes
+        })
       })
       .catch((e) => {
         if (!(e instanceof Stop && e.why === 'cancelled')) scanErrors.set(root, e instanceof Stop ? String(e.result.summary) : e instanceof Error ? e.message : String(e))

@@ -8,12 +8,11 @@
 // returned.
 
 import { statSync } from 'node:fs'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { runTrivyCheck } from './lib/check.mjs'
-import { tarProgram } from './lib/git.mjs'
-import { childEnv, createRunner } from './lib/process.mjs'
+import { IGNORE_MAX_BYTES, runTrivyCheck } from './lib/check.mjs'
+import { childEnv, createRunner, trivyEnv } from './lib/process.mjs'
 import { createServer } from './lib/server.mjs'
 import { findTrivy } from './lib/trivy.mjs'
 
@@ -22,7 +21,33 @@ import { findTrivy } from './lib/trivy.mjs'
 
 const env = childEnv(process.env)
 const git = createRunner({ program: 'git', env })
-const tar = createRunner({ program: tarProgram(process.platform, process.env), env })
+const TMP_PREFIX = 'astera-trivy-'
+/** Removes a temporary folder, a few times over a busy file (Windows). @param {string} dir */
+const removeDir = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+
+/** The folder's own ignore file, only a regular file of at most IGNORE_MAX_BYTES (a link, a pipe or a huge file is not
+ *  read). @param {string} p @returns {Promise<{ ok: true, text: string } | { ok: false, why: string }>} */
+async function readIgnore(p) {
+  try {
+    const st = await lstat(p)
+    if (!st.isFile()) return { ok: false, why: 'not-a-file' }
+    if (st.size > IGNORE_MAX_BYTES) return { ok: false, why: 'too-large' }
+    return { ok: true, text: await readFile(p, 'utf8') }
+  } catch (e) {
+    return { ok: false, why: /** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT' ? 'missing' : 'failed' }
+  }
+}
+
+/** Temporary folders a check or a scan left when the plugin stopped mid-way, a day old or more. */
+async function sweepOld() {
+  const dir = os.tmpdir()
+  for (const name of await readdir(dir).catch(() => [])) {
+    if (!name.startsWith(TMP_PREFIX)) continue
+    const p = path.join(dir, name)
+    const st = await stat(p).catch(() => null)
+    if (st?.isDirectory() && Date.now() - st.mtimeMs > 24 * 60 * 60 * 1000) await removeDir(p).catch(() => {})
+  }
+}
 
 /** Whether `p` is a file this computer can run. @param {string} p */
 function isExecutable(p) {
@@ -42,14 +67,13 @@ const findTheTrivy = (setting) => findTrivy(setting, { platform: process.platfor
 const depsOf = (settings, signal) => ({
   settings,
   findTrivy: findTheTrivy,
-  trivy: (program) => createRunner({ program, env }),
+  trivy: (program, purpose) => createRunner({ program, env: trivyEnv(env, purpose) }),
   git,
-  tar,
   now: Date.now,
-  tmpdir: () => mkdtemp(path.join(os.tmpdir(), 'astera-trivy-')),
-  rm: (dir) => rm(dir, { recursive: true, force: true }),
+  tmpdir: () => mkdtemp(path.join(os.tmpdir(), TMP_PREFIX)),
+  rm: removeDir,
   writeFile: (p, text) => writeFile(p, text, 'utf8'),
-  readFile: (p) => readFile(p, 'utf8').catch(() => null),
+  readIgnore,
   isFolder: (p) =>
     stat(p)
       .then((s) => s.isDirectory())
@@ -70,6 +94,7 @@ export default {
       log: (line) => ctx.log.warn(line)
     })
     ctx.signal.addEventListener('abort', () => server?.stopAll(), { once: true })
+    void sweepOld()
   },
   deactivate() {
     server?.stopAll()

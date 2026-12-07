@@ -57,16 +57,27 @@ export function parseReport(json) {
 }
 
 /**
- * A file Trivy could not read, from its --debug output: Trivy skips such a file (a lockfile that does not parse) and the
- * scan passes, so this line is the only sign of it (seen with Trivy 0.77.0). Null for any other line.
+ * A dependency file Trivy could not read, from its --debug output: Trivy skips such a file (a lockfile that does not
+ * parse) and the scan passes, so this line is the only sign of it (measured with Trivy 0.77.0). A "Walk error" names the
+ * file; an "Analysis error" (a Pipfile.lock, say) names it only in its reason. A package.json under node_modules is left
+ * out: the npm analyzer reads those for licences only. Null for any other line. Trivy reads some files leniently (a
+ * Gemfile.lock of garbage read as no gems, said nowhere): those this cannot see.
  * @param {string} line
  * @returns {{ file: string, why: string } | null}
  */
-export function walkErrorOf(line) {
-  const m = /\tWalk error\t.*?file_path="((?:[^"\\]|\\.)*)"(?:.*?\berr="((?:[^"\\]|\\.)*)")?/.exec(line)
-  if (!m) return null
+export function unreadOf(line) {
   const unquote = (/** @type {string} */ s) => s.replace(/\\(.)/g, '$1')
-  return { file: unquote(m[1]), why: unquote(m[2] ?? '') }
+  const walk = /\tWalk error\t.*?file_path="((?:[^"\\]|\\.)*)"(?:.*?\berr="((?:[^"\\]|\\.)*)")?/.exec(line)
+  if (walk) {
+    const file = unquote(walk[1])
+    if (/(^|[\\/])node_modules[\\/]/.test(file)) return null
+    return { file, why: unquote(walk[2] ?? '') }
+  }
+  const analysis = /\bAnalysis error\t.*?\berr="((?:[^"\\]|\\.)*)"/.exec(line)
+  if (!analysis) return null
+  const why = unquote(analysis[1])
+  const named = /\b(?:unable to parse|failed to parse) "?([^\s":]+)"?/.exec(why)
+  return { file: named ? named[1] : 'a dependency file', why }
 }
 
 /** Whether a finding is at or above the threshold; UNKNOWN is below every threshold. @param {Finding} f @param {string} threshold */

@@ -37,13 +37,13 @@ function streaming<R extends { run: (args: string[], o: any) => Promise<any> }>(
 
 const BASE_IGNORE = 'vulnerabilities:\n  - id: CVE-OK\n    statement: "Build time only"\n    expired_at: 2027-01-31\n  - id: CVE-NOWHY\n'
 
-function rig(o: { head?: V[]; base?: V[] | null; trivy?: Array<[RegExp, FakeAnswer]>; version?: string; found?: boolean; folderIgnore?: string; settings?: Record<string, unknown>; readable?: boolean } = {}) {
+function rig(o: { head?: V[]; base?: V[] | null; trivy?: Array<[RegExp, FakeAnswer]>; git?: Array<[RegExp, FakeAnswer]>; version?: string; found?: boolean; folderIgnore?: string | { ok: false; why: string }; settings?: Record<string, unknown>; readable?: boolean } = {}) {
   const made: string[] = []
   const scans: string[][] = []
   const ignoreFiles: string[] = []
   const trivy = streaming(fakeRunner([
-    [/^version --format json$/, { stdout: o.version ?? version() }],
     ...(o.trivy ?? []),
+    [/^version --format json$/, { stdout: o.version ?? version() }],
     [
       /^fs /,
       (args) => {
@@ -54,18 +54,18 @@ function rig(o: { head?: V[]; base?: V[] | null; trivy?: Array<[RegExp, FakeAnsw
     ]
   ]))
   const git = fakeRunner([
+    ...(o.git ?? []),
     [/^rev-parse HEAD$/, { stdout: `${HEAD}\n` }],
     [/status --porcelain/, { stdout: '' }],
     [/^cat-file blob/, (args) => (args[2].startsWith(BASE) ? { stdout: BASE_IGNORE } : { code: 128, stderr: 'fatal: path does not exist' })],
-    [/archive/, { stdout: '' }]
+    // The base's tree: empty here, so no blob is read (the export writes an empty folder)
+    [/ls-tree/, { stdout: '' }]
   ])
-  const tar = fakeRunner([[/^-x/, { stdout: '' }]])
   const deps = {
     settings: o.settings ?? {},
     findTrivy: () => (o.found === false ? null : 'C:\\tools\\trivy.exe'),
     trivy: () => trivy,
     git,
-    tar,
     now: () => NOW,
     tmpdir: async () => {
       const d = mkdtempSync(path.join(os.tmpdir(), 'trivy-check-test-'))
@@ -77,12 +77,13 @@ function rig(o: { head?: V[]; base?: V[] | null; trivy?: Array<[RegExp, FakeAnsw
       ignoreFiles.push(text)
       await writeFile(p, text)
     },
-    readFile: async (p: string) => (p === path.join(ROOT, '.trivyignore.yaml') && o.folderIgnore !== undefined ? o.folderIgnore : null),
+    readIgnore: async (p: string) =>
+      p === path.join(ROOT, '.trivyignore.yaml') && o.folderIgnore !== undefined ? (typeof o.folderIgnore === 'string' ? { ok: true as const, text: o.folderIgnore } : o.folderIgnore) : { ok: false as const, why: 'missing' },
     isFolder: async () => o.readable !== false
   }
   const input = (base: string | null = BASE) => ({ jobId: 'j', runId: 'r', taskId: 't', task: { title: 'x' }, workspace: { root: ROOT, ...(base ? { base } : {}) } })
   const gone = () => made.every((d) => !existsSync(d))
-  return { deps, input, trivy, git, tar, scans, made, gone, ignoreFiles }
+  return { deps, input, trivy, git, scans, made, gone, ignoreFiles }
 }
 
 describe('the Trivy check', () => {
@@ -91,7 +92,12 @@ describe('the Trivy check', () => {
     const a = await runTrivyCheck(r.input(), r.deps)
     expect(a.status).toBe('passed')
     expect(r.scans).toHaveLength(2)
-    expect(r.scans[0].slice(0, -2)).toEqual(['fs', '--scanners', 'vuln', '--format', 'json', '--skip-db-update', '--skip-java-db-update', '--offline-scan', '--debug', '--ignorefile'])
+    // Every severity asked for (a TRIVY_SEVERITY the person set never narrows it), no config file read (a trivy.yaml in the
+    // folder narrowed the scan when measured), no telemetry, no version check
+    expect(r.scans[0].slice(0, -2)).toEqual([
+      'fs', '--scanners', 'vuln', '--format', 'json', '--severity', 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL', '--config=', '--skip-db-update',
+      '--skip-java-db-update', '--offline-scan', '--disable-telemetry', '--skip-version-check', '--debug', '--ignorefile'
+    ])
     expect(r.scans[0].at(-1)).toBe(ROOT)
     expect(a.summary).toMatch(/Trivy 0.77.0/)
     expect(a.summary).toMatch(/a1b2c3d/)
@@ -111,11 +117,41 @@ describe('the Trivy check', () => {
     ])
   })
 
-  it('never fails on a finding the base already had, and says it is there', async () => {
+  it('never fails on a finding the base already had, and names it', async () => {
     const r = rig({ head: [{ id: 'CVE-H', sev: 'HIGH' }], base: [{ id: 'CVE-H', sev: 'HIGH' }] })
     const a = await runTrivyCheck(r.input(), r.deps)
     expect(a.status).toBe('passed')
-    expect(a.summary).toMatch(/1 already in the base/)
+    expect(a.summary).toMatch(/1 already in the base \(not counted\): CVE-H/)
+  })
+
+  // Final review M: a file the base cannot read made the whole check unknown; its findings now count as the Task's
+  it('counts as the Task\u2019s the findings of a base file Trivy could not read, and says so', async () => {
+    const r = rig({
+      head: [{ id: 'CVE-H', sev: 'HIGH' }],
+      trivy: [[/^fs .* (?!C:)\S*base$/, { stdout: report([]), stderr: '2026-12-07T17:01:32+09:00\tDEBUG\tWalk error\tfile_path="package-lock.json" err="parse error"\n' }]]
+    })
+    const a = await runTrivyCheck(r.input(), r.deps)
+    expect(a.status).toBe('failed')
+    expect(a.summary).toMatch(/the base's package-lock\.json could not be read/)
+  })
+
+  it('says it cannot tell when the base cannot be exported, naming the commit', async () => {
+    const r = rig({ git: [[/ls-tree/, { code: 128, stderr: 'fatal: not a tree object' }]] })
+    const a = await runTrivyCheck(r.input(), r.deps)
+    expect(a.status).toBe('unknown')
+    expect(a.summary).toMatch(/b1b2c3d could not be exported/)
+    expect(r.gone()).toBe(true)
+  })
+
+  it('names the folder\u2019s own ignore file when it cannot be read', async () => {
+    const r = rig({ folderIgnore: { ok: false, why: 'too-large' } })
+    expect((await runTrivyCheck(r.input(), r.deps)).summary).toMatch(/the folder's \.trivyignore\.yaml could not be read/)
+  })
+
+  it('says a check cancelled while Trivy says its version was cancelled', async () => {
+    const ac = new AbortController()
+    const r = rig({ trivy: [[/^version/, () => (ac.abort(), { code: null, failure: 'cancelled' })]] })
+    expect((await runTrivyCheck(r.input(), { ...r.deps, signal: ac.signal })).summary).toMatch(/cancelled/)
   })
 
   it('judges the whole folder without a base, says so, and honours no ignore entry', async () => {

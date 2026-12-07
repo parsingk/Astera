@@ -5,21 +5,25 @@
 // temporary folder and scanned the same way, and a finding counts only when the base had no finding of the same
 // vulnerability, package and file. Passed when nothing counted is at or above the threshold; failed with up to 20 findings
 // when something is; unknown whenever it cannot tell (no Trivy, a refused one, an old or missing database, a scan that
-// failed, timed out or was cancelled); error when the folder cannot be read. Ignore entries count only from the base's
-// committed .trivyignore.yaml, with a statement and an expiry not passed, handed to both scans as a temporary file.
-// The temporary folders are removed in any case. No `revision`: the scan is of the folder as it is.
+// failed, timed out or was cancelled, a file Trivy could not read); error when the folder cannot be read. Ignore entries
+// count only from the base's committed .trivyignore.yaml, with a statement and an expiry not passed, handed to both scans
+// as a temporary file. Every scan asks for every severity, reads no config file and none of the person's TRIVY_
+// variables but the cache's, so nothing narrows what it reports past its arguments. The temporary folders are removed in
+// any case. No `revision`: the scan is of the folder as it is.
 //
 // `prepare` and `scanWithBase` are shared with the panel's Scan now (server.mjs), which compares the folder with its
 // last commit instead of a Task's base.
 import path from 'node:path'
 import { ADVISORY, TRIVY_MIN, parseVersion, versionProblem } from './trivy.mjs'
-import { SEVERITIES, atOrAbove, dbStale, newSince, parseReport, walkErrorOf } from './report.mjs'
+import { SEVERITIES, atOrAbove, dbStale, newSince, parseReport, unreadOf } from './report.mjs'
 import { judgeIgnores, parseIgnoreYaml, writeIgnoreYaml } from './ignore.mjs'
 import { dirtyOf, exportCommit, fileAtCommit, headOf } from './git.mjs'
+/** The most of an ignore file read, the folder's own as the base's; a larger one is not read. */
+export { IGNORE_MAX_BYTES } from './git.mjs'
 
 export const VERSION_TIMEOUT_MS = 30_000
-/** One scan: two of them fit a check round's 30 minutes with the export beside them. */
-export const SCAN_TIMEOUT_MS = 12 * 60_000
+/** One scan: two of them and the export (5 minutes at most) fit a check round's 30 minutes. */
+export const SCAN_TIMEOUT_MS = 10 * 60_000
 export const DIAGNOSTICS_MAX = 20
 const SUMMARY_MAX = 1000
 export const IGNORE_FILE = '.trivyignore.yaml'
@@ -36,14 +40,13 @@ const THRESHOLDS = SEVERITIES.slice(1)
  * @typedef {{
  *   settings: Record<string, unknown>,
  *   findTrivy: (setting: string | undefined) => string | null,
- *   trivy: (program: string) => Runner,
+ *   trivy: (program: string, purpose: 'scan' | 'update') => Runner,
  *   git: Runner,
- *   tar: Runner,
  *   now: () => number,
  *   tmpdir: () => Promise<string>,
  *   rm: (dir: string) => Promise<void>,
  *   writeFile: (p: string, text: string) => Promise<void>,
- *   readFile: (p: string) => Promise<string | null>,
+ *   readIgnore: (p: string) => Promise<{ ok: true, text: string } | { ok: false, why: string }>,
  *   isFolder: (p: string) => Promise<boolean>,
  *   signal?: AbortSignal
  * }} CheckDeps
@@ -78,7 +81,7 @@ export class Stop extends Error {
  * failed, for the panel.
  * @param {CheckDeps} d
  * @param {ReturnType<typeof settingsOf>} s
- * @returns {Promise<{ ok: true, program: string, trivy: Runner, info: TrivyInfo } | { ok: false, kind: 'missing' | 'compromised' | 'tooOld' | 'unreadable' | 'noDb' | 'stale', program: string | null, version: string | null, db: TrivyInfo['db'] | null, result: CompletionCheckResult }>}
+ * @returns {Promise<{ ok: true, program: string, trivy: Runner, info: TrivyInfo } | { ok: false, kind: 'missing' | 'compromised' | 'tooOld' | 'unreadable' | 'noDb' | 'stale' | 'cancelled', program: string | null, version: string | null, db: TrivyInfo['db'] | null, result: CompletionCheckResult }>}
  */
 export async function prepare(d, s) {
   const program = d.findTrivy(s.trivyPath)
@@ -91,8 +94,9 @@ export async function prepare(d, s) {
       db: null,
       result: unknown(s.trivyPath ? `Trivy was not found at ${s.trivyPath} (the plugin's Trivy setting): set the path of the trivy program, or clear it to use trivy on PATH.` : "Trivy was not found on PATH: install Trivy, or set its path in the plugin's Trivy setting.")
     }
-  const trivy = d.trivy(program)
+  const trivy = d.trivy(program, 'scan')
   const v = await trivy.run(['version', '--format', 'json'], { timeoutMs: VERSION_TIMEOUT_MS, ...(d.signal ? { signal: d.signal } : {}) })
+  if (v.failure === 'cancelled' || d.signal?.aborted) return { ok: false, kind: 'cancelled', program, version: null, db: null, result: unknown('The check was cancelled.') }
   const info = v.code === 0 ? parseVersion(v.stdout) : null
   const version = info?.version ?? null
   const db = info?.db ?? null
@@ -109,14 +113,20 @@ export async function prepare(d, s) {
 }
 
 /**
- * One scan of `folder` with the honoured ignore entries in `ignorefile`.
- * @param {Runner} trivy @param {string} folder @param {string} ignorefile @param {string} which @param {AbortSignal | undefined} signal
- * @returns {Promise<Finding[]>}
+ * One scan of `folder` with the honoured ignore entries in `ignorefile`: its findings, and the files Trivy could not
+ * read. The folder's scan stops at such a file (`strict`); the base's goes on, and the caller counts those files'
+ * findings as the Task's.
+ * @param {Runner} trivy @param {string} folder @param {string} ignorefile @param {string} which @param {AbortSignal | undefined} signal @param {boolean} strict
+ * @returns {Promise<{ findings: Finding[], unread: Array<{ file: string, why: string }> }>}
  */
-async function scan(trivy, folder, ignorefile, which, signal) {
+async function scan(trivy, folder, ignorefile, which, signal, strict) {
   // --debug, not --quiet: a file Trivy cannot read is skipped and said only in a debug line, read here as it comes (the
-  // whole of stderr, not its tail); the report alone is stdout
-  const args = ['fs', '--scanners', 'vuln', '--format', 'json', '--skip-db-update', '--skip-java-db-update', '--offline-scan', '--debug', '--ignorefile', ignorefile, folder]
+  // whole of stderr, not its tail); the report alone is stdout. Every severity, no config file (a trivy.yaml in the
+  // folder narrowed the scan when measured), no telemetry, no version check.
+  const args = [
+    'fs', '--scanners', 'vuln', '--format', 'json', '--severity', 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL', '--config=', '--skip-db-update',
+    '--skip-java-db-update', '--offline-scan', '--disable-telemetry', '--skip-version-check', '--debug', '--ignorefile', ignorefile, folder
+  ]
   /** @type {string[]} */
   const out = []
   /** @type {Array<{ file: string, why: string }>} */
@@ -129,7 +139,7 @@ async function scan(trivy, folder, ignorefile, which, signal) {
       line += text
       let i
       while ((i = line.indexOf('\n')) !== -1) {
-        const w = walkErrorOf(line.slice(0, i))
+        const w = unreadOf(line.slice(0, i))
         if (w && unread.length < 10) unread.push(w)
         line = line.slice(i + 1)
       }
@@ -138,7 +148,7 @@ async function scan(trivy, folder, ignorefile, which, signal) {
   const stop = () => call.stop()
   signal?.addEventListener('abort', stop, { once: true })
   const r = await call.done.finally(() => signal?.removeEventListener('abort', stop))
-  const last = walkErrorOf(line)
+  const last = unreadOf(line)
   if (last && unread.length < 10) unread.push(last)
   if (r.failure === 'cancelled' || signal?.aborted) throw new Stop(unknown('The check was cancelled.'), 'cancelled')
   if (r.failure === 'timeout') throw new Stop(unknown(`Trivy's scan of ${which} timed out after ${SCAN_TIMEOUT_MS / 60_000} minutes and was stopped.`), 'timeout')
@@ -152,11 +162,11 @@ async function scan(trivy, folder, ignorefile, which, signal) {
       .slice(0, 400)
     throw new Stop(unknown(`Trivy's scan of ${which} failed${why ? `: ${why}` : ` (exit ${r.code})`}.`))
   }
-  if (unread.length > 0)
+  if (unread.length > 0 && strict)
     throw new Stop(unknown(`Trivy could not read ${unread.map((u) => `${u.file} (${u.why.slice(0, 160)})`).join(', ')} in ${which}, so its dependencies were not checked.`))
   const report = parseReport(out.join(''))
   if (!report.ok) throw new Stop(unknown(`Trivy's scan of ${which} gave no report this check can read.`))
-  return report.findings
+  return { findings: report.findings, unread }
 }
 
 /**
@@ -180,12 +190,13 @@ export async function scanWithBase(root, pick, d, trivy) {
   const views = []
   /** @type {import('./ignore.mjs').IgnoreEntry[]} */
   let honoured = []
-  const own = await d.readFile(path.join(root, IGNORE_FILE))
-  const ownParsed = own === null ? null : parseIgnoreYaml(own)
+  const own = await d.readIgnore(path.join(root, IGNORE_FILE))
+  const ownParsed = own.ok ? parseIgnoreYaml(own.text) : null
   const ownEntries = ownParsed?.ok ? ownParsed.entries : []
+  if ((!own.ok && own.why !== 'missing') || (ownParsed && !ownParsed.ok)) notes.push(`the folder's ${IGNORE_FILE} could not be read`)
   if (ignoreCommit !== null) {
     const committed = await fileAtCommit(root, ignoreCommit, IGNORE_FILE, d.git)
-    const parsed = committed === null ? { ok: /** @type {const} */ (true), entries: [] } : parseIgnoreYaml(committed)
+    const parsed = committed.ok ? parseIgnoreYaml(committed.text) : committed.why === 'missing' ? { ok: /** @type {const} */ (true), entries: [] } : { ok: /** @type {const} */ (false) }
     if (!parsed.ok) notes.push(`the base's ${IGNORE_FILE} could not be read, so no entry of it counts`)
     else {
       const j = judgeIgnores(parsed.entries, ownEntries, new Date(d.now()).toISOString().slice(0, 10))
@@ -208,7 +219,7 @@ export async function scanWithBase(root, pick, d, trivy) {
   try {
     const ignorefile = path.join(tmp, 'ignore.yaml')
     await d.writeFile(ignorefile, writeIgnoreYaml(honoured))
-    const found = await scan(trivy, root, ignorefile, 'the folder', d.signal)
+    const found = (await scan(trivy, root, ignorefile, 'the folder', d.signal, true)).findings
     /** @type {Finding[]} */
     let counted = found
     /** @type {Finding[]} */
@@ -216,12 +227,15 @@ export async function scanWithBase(root, pick, d, trivy) {
     if (compareCommit !== null) {
       const baseDir = path.join(tmp, 'base')
       try {
-        await exportCommit(root, compareCommit, baseDir, { git: d.git, tar: d.tar }, d.signal)
+        await exportCommit(root, compareCommit, baseDir, d.git, d.signal)
       } catch (e) {
         if (d.signal?.aborted) throw new Stop(unknown('The check was cancelled.'), 'cancelled')
         throw new Stop(unknown(`The base commit ${compareCommit.slice(0, 7)} could not be exported for its own scan: ${e instanceof Error ? e.message : String(e)}`))
       }
-      const n = newSince(found, await scan(trivy, baseDir, ignorefile, `the base ${compareCommit.slice(0, 7)}`, d.signal))
+      const b = await scan(trivy, baseDir, ignorefile, `the base ${compareCommit.slice(0, 7)}`, d.signal, false)
+      // A base file Trivy could not read has no findings to compare with: its findings count as the Task's
+      if (b.unread.length > 0) notes.push(`the base's ${b.unread.map((u) => u.file).join(', ')} could not be read, so findings in it count as the Task's`)
+      const n = newSince(found, b.findings)
       counted = n.counted
       already = n.already
     }
@@ -261,7 +275,7 @@ export async function runTrivyCheck(input, d) {
     `Trivy ${info.version}, database v${info.db.version} updated ${utc(info.db.updatedAt)}, ${where}, threshold ${s.threshold}.`,
     base === null
       ? 'No base commit was recorded: the whole folder was judged.'
-      : `${failing.length} at or above ${s.threshold} brought by the Task${r.already.length > 0 ? `, ${r.already.length} already in the base (not counted)` : ''}.`,
+      : `${failing.length} at or above ${s.threshold} brought by the Task${r.already.length > 0 ? `, ${r.already.length} already in the base (not counted): ${[...new Set(r.already.map((f) => f.id))].slice(0, 5).join(', ')}${new Set(r.already.map((f) => f.id)).size > 5 ? ' and more' : ''}` : ''}.`,
     ...(base === null && failing.length > 0 ? [`${failing.length} at or above ${s.threshold}.`] : []),
     ...(r.notes.length > 0 ? [`Ignore: ${r.notes.join('; ')}.`] : [])
   ]

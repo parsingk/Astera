@@ -17,7 +17,7 @@ function scalar(raw) {
   const s = raw.trim()
   if (s.startsWith('"')) {
     const end = s.lastIndexOf('"')
-    if (end <= 0 || s.slice(end + 1).replace(/\s+#.*$/, '').trim() !== '') return null
+    if (end <= 0 || withoutComment(s.slice(end + 1)) !== '') return null
     try {
       const v = JSON.parse(s.slice(0, end + 1))
       return typeof v === 'string' ? v : null
@@ -30,9 +30,19 @@ function scalar(raw) {
     return m ? m[1].replaceAll("''", "'") : null
   }
   if (s === '' || /^[&*!|>{[%@`]/.test(s)) return null
-  const plain = s.replace(/\s+#.*$/, '').trim()
+  const plain = withoutComment(s)
   return plain === '' ? null : plain
 }
+
+/** Text without a trailing ` # comment`, trimmed; a scan for the first blank before `#`, linear in the line's length
+ *  (a pattern like /\s+#.*$/ takes quadratic time on a long run of blanks). @param {string} s */
+function withoutComment(s) {
+  const at = s.search(/\s#/)
+  return (at < 0 ? s : s.slice(0, at)).trim()
+}
+
+/** The top-level sections Trivy's ignore file may have beside vulnerabilities, which this reader leaves aside. */
+const OTHER_SECTIONS = ['misconfigurations', 'secrets', 'licenses']
 
 /**
  * The vulnerabilities entries of a `.trivyignore.yaml`, or `ok: false` for a file this reader does not take.
@@ -40,16 +50,32 @@ function scalar(raw) {
  * @returns {{ ok: true, entries: IgnoreEntry[] } | { ok: false }}
  */
 export function parseIgnoreYaml(text) {
-  const lines = String(text)
+  const all = String(text)
     .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((l) => l.replace(/\s+$/, ''))
+    .map((l) => l.trimEnd())
     .filter((l) => l !== '' && !/^\s*#/.test(l))
-  if (lines.length === 0) return { ok: true, entries: [] }
-  const head = /^vulnerabilities:\s*(.*)$/.exec(lines[0])
-  if (!head) return { ok: false }
-  if (head[1] === '[]') return lines.length === 1 ? { ok: true, entries: [] } : { ok: false }
-  if (head[1] !== '') return { ok: false }
+  // The file's top-level sections: the vulnerabilities' lines are read, the other known sections' left aside
+  /** @type {string[] | null} */
+  let lines = null
+  let section = ''
+  for (const l of all) {
+    const top = /^([a-z_]+):(.*)$/.exec(l)
+    if (top) {
+      section = top[1]
+      const value = top[2].trim()
+      if (section === 'vulnerabilities') {
+        if (lines !== null || (value !== '' && value !== '[]')) return { ok: false }
+        lines = value === '[]' ? [] : ['vulnerabilities:']
+      } else if (!OTHER_SECTIONS.includes(section)) return { ok: false }
+      continue
+    }
+    if (section === '') return { ok: false }
+    if (section !== 'vulnerabilities') continue
+    if (lines === null || (lines.length === 0 && l.trim() !== '')) return { ok: false }
+    lines.push(l)
+  }
+  if (lines === null || lines.length <= 1) return { ok: true, entries: [] }
   /** @type {IgnoreEntry[]} */
   const entries = []
   /** @type {Record<string, unknown> | null} */
@@ -139,7 +165,8 @@ export function judgeIgnores(base, head, today) {
   const expired = []
   for (const e of base) {
     if (!e.statement || !e.expiredAt) unjustified.push(e.id)
-    else if (e.expiredAt.slice(0, 10) < today) expired.push(e.id)
+    // Trivy counts an expiry date as passed from its first moment (midnight UTC): not honoured on the day itself
+    else if (e.expiredAt.slice(0, 10) <= today) expired.push(e.id)
     else honoured.push(e)
   }
   const kept = new Set(base.map(shapeOf))
