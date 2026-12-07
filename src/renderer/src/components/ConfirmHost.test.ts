@@ -87,6 +87,22 @@ describe('ConfirmView', () => {
     expect(styles).toMatch(/\.confirm-modal \.confirm-choices\s*\{[^}]*overflow-y:\s*auto/)
   })
 
+  // A plugin's secret came in a white box with its name in the dialog's body type: the dialog's field is a label holding a
+  // span and a password input, which neither `.field label` nor `.field input[type="text"]` reaches
+  it('draws a secret’s field as the app’s forms draw theirs', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: { title: 'T', body: 'B', input: { label: 'jira.1 value', maxLength: 100, secret: true }, resolve: () => {} },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    expect(html).toMatch(/<label class="field"><span>jira\.1 value<\/span><input class="confirm-input" type="password"/)
+    const styles = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+    expect(styles).toMatch(/\.confirm-input\s*\{[^}]*background:\s*var\(--bg\)[^}]*border:\s*1px solid var\(--line-soft\)/)
+    expect(styles).toMatch(/label\.field > span:first-child\s*\{[^}]*font-size:\s*12px[^}]*color:\s*var\(--text-dim\)/)
+  })
+
   it('draws no footer when there is none', () => {
     const html = renderToStaticMarkup(
       React.createElement(ConfirmView, { pending: { title: 'T', body: 'B', resolve: () => {} }, checked: [], onChecked: () => {} })

@@ -1043,7 +1043,10 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .worktree-progress-count { font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .worktree-create-status button { margin-left: 6px; }
 .field label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
-.field input[type="text"], .field textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line-soft); padding: 6px; border-radius: var(--radius); }
+/* A dialog's field (a plugin's secret, a new file's name) is a label holding its name and its input */
+label.field > span:first-child { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
+/* .confirm-input: a dialog's own text input, a password or one with no type among them, drawn as the forms' are */
+.field input[type="text"], .field textarea, .confirm-input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line-soft); padding: 6px; border-radius: var(--radius); }
 /* A field entered line by line, like environment variables — monospaced so the values line up visibly, and resizable in height by the user */
 .field textarea { font-family: var(--mono); font-size: 12px; resize: vertical; }
 /* The session-kind toggle (터미널/대화, Task 7) — two labelled buttons, not the icon pair
@@ -3678,12 +3681,14 @@ kbd.shortcut-conflict { color: var(--fi-red); border-color: var(--fi-red); }
    여기서 높이를 따로 키우면 밀도를 정하는 곳이 두 군데가 된다.
    포커스 링도 2px 그대로다 — 원본은 1px 지만 포커스 가시성을 낮출 이유가 없다. */
 [data-theme='sirius'] .field input[type='text'],
-[data-theme='sirius'] .field textarea {
+[data-theme='sirius'] .field textarea,
+[data-theme='sirius'] .confirm-input {
   background: var(--elevated);
   border-color: transparent;
 }
 [data-theme='sirius'] .field input[type='text']:focus,
-[data-theme='sirius'] .field textarea:focus {
+[data-theme='sirius'] .field textarea:focus,
+[data-theme='sirius'] .confirm-input:focus {
   background: var(--bg);
   border-color: var(--accent);
 }
