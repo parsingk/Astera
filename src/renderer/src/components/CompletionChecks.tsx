@@ -39,6 +39,8 @@ export function CompletionChecks({
               {/* Claude Code on Windows whose workers had no shell route into Codex's sandbox: its checks ran outside one
                   (Task K, the person's Q1) */}
               {c.outsideSandbox === true && ` · ${t('jobs.checks.outsideSandbox')}`}
+              {/* The commit a plugin check judged (batch C design §1c), and that it was not this Task's */}
+              {c.revision !== undefined && ` · ${t(c.revisionNotHead ? 'jobs.checks.revisionNotHead' : 'jobs.checks.revision', { commit: c.revision.slice(0, 7).toLowerCase() })}`}
             </span>
             {link !== undefined && (
               <button className="detail-completion-more" title={link} onClick={() => onOpenLink(link)}>

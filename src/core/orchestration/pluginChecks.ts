@@ -55,6 +55,8 @@ export interface PluginCheckAnswer {
   externalUrl?: string
   /** The commit the result is about, as the plugin gave it (7 to 64 hex digits) */
   revision?: string
+  /** judgeRevision turned it `unknown` because `revision` is not the folder's commit (batch C design §1c) */
+  revisionNotHead?: true
   /** For `pending`: when to ask again, in seconds, within CHECK_RETRY_AFTER_MIN_S..CHECK_RETRY_AFTER_MAX_S */
   retryAfterSeconds?: number
   /** For `pending`: handed back on the next ask, at most CHECK_STATE_MAX characters */
@@ -195,6 +197,7 @@ export function judgeRevision(answer: Omit<PluginCheckAnswer, 'name'>, folder: {
     status: 'unknown',
     summary: clip(`${why} (the plugin said: ${answer.summary})`, CHECK_SUMMARY_MAX),
     revision: rev,
+    ...(folder.head !== null && !matches ? { revisionNotHead: true as const } : {}),
     ...(answer.externalUrl !== undefined ? { externalUrl: answer.externalUrl } : {})
   }
 }

@@ -2797,6 +2797,8 @@ export const es: Catalog = {
   'jobs.checks.sandbox.failed': 'El sandbox se detuvo antes de que empezara la comprobación ({detail}), así que no es un fallo del código, y la comprobación no se ejecutó fuera de él. Vuelve a ejecutar las comprobaciones; si se repite, la salida guardada con esta comprobación y el log de Astera dicen por qué.',
   'jobs.checks.sandbox.failedNoReason': 'El sandbox se detuvo antes de que empezara la comprobación, así que no es un fallo del código, y la comprobación no se ejecutó fuera de él. Vuelve a ejecutar las comprobaciones; si se repite, la salida guardada con esta comprobación y el log de Astera dicen por qué.',
   'jobs.checks.outsideSandbox': 'validado fuera del sandbox',
+  'jobs.checks.revision': 'comprobado en {commit}',
+  'jobs.checks.revisionNotHead': 'comprobado en {commit}, que no es el commit de esta tarea',
   'jobs.checks.hiddenEnv': 'Empezó sin lo que Credentials oculta aquí: {names}',
   'jobs.gate.checkUnavailable.retry': 'Volver a comprobar',
   'jobs.gate.checkUnavailable.retryHint': 'Vuelve a ejecutar las comprobaciones de esta tarea desde la primera.',

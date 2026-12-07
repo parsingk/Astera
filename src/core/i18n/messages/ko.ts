@@ -2965,6 +2965,8 @@ export const ko = {
   'jobs.checks.sandbox.failed': '검사가 시작되기 전에 sandbox 가 멈췄습니다({detail}). 코드의 실패가 아니고, 검사를 sandbox 밖에서 돌리지도 않았습니다. 검사를 다시 돌리세요. 되풀이되면 이 검사에 남긴 출력과 Astera 로그에 이유가 있습니다.',
   'jobs.checks.sandbox.failedNoReason': '검사가 시작되기 전에 sandbox 가 멈췄습니다. 코드의 실패가 아니고, 검사를 sandbox 밖에서 돌리지도 않았습니다. 검사를 다시 돌리세요. 되풀이되면 이 검사에 남긴 출력과 Astera 로그에 이유가 있습니다.',
   'jobs.checks.outsideSandbox': 'sandbox 밖에서 검증함',
+  'jobs.checks.revision': '검사한 커밋 {commit}',
+  'jobs.checks.revisionNotHead': '검사한 커밋 {commit} (이 작업의 커밋이 아님)',
   'jobs.checks.hiddenEnv': 'Credentials 가 여기서 숨기는 변수 없이 시작했습니다: {names}',
   'jobs.gate.checkUnavailable.retry': '검사 다시 돌리기',
   'jobs.gate.checkUnavailable.retryHint': '이 Task 의 검사를 처음부터 다시 돌립니다.',

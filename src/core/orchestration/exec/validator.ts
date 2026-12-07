@@ -615,6 +615,9 @@ export class TaskValidator {
       ...(answer.diagnostics !== undefined ? { diagnostics: answer.diagnostics } : {}),
       ...(answer.diagnosticsTotal !== undefined ? { diagnosticsTotal: answer.diagnosticsTotal } : {}),
       ...(answer.externalUrl !== undefined ? { externalUrl: answer.externalUrl } : {}),
+      // The commit the result was judged against (batch C design §1c)
+      ...(answer.revision !== undefined ? { revision: answer.revision } : {}),
+      ...(answer.revisionNotHead ? { revisionNotHead: true as const } : {}),
       startedAt: head.startedAt ?? new Date().toISOString(),
       endedAt: new Date().toISOString()
     })

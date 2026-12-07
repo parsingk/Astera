@@ -2748,6 +2748,8 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.checks.sandbox.failed': "The sandbox stopped before the check started ({detail}), so this is not the code's failure, and the check was not run outside it. Run the checks again; if it repeats, the output kept with this check and Astera's log say why.",
   'jobs.checks.sandbox.failedNoReason': "The sandbox stopped before the check started, so this is not the code's failure, and the check was not run outside it. Run the checks again; if it repeats, the output kept with this check and Astera's log say why.",
   'jobs.checks.outsideSandbox': 'validated outside the sandbox',
+  'jobs.checks.revision': 'checked {commit}',
+  'jobs.checks.revisionNotHead': "checked {commit}, not this Task's commit",
   'jobs.checks.hiddenEnv': 'Started without what Credentials hides here: {names}',
   'jobs.gate.checkUnavailable.retry': 'Run the checks again',
   'jobs.gate.checkUnavailable.retryHint': "Runs this Task's checks again from the first.",

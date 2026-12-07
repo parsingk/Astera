@@ -76,6 +76,25 @@ const strip = (r: CheckResult): Partial<CheckResult> => {
 }
 
 describe('a plugin check in the check runner', () => {
+  // Batch C design §1c: the commit a result was judged against stays with it
+  it('records the revision a passed plugin check named', async () => {
+    const plugins = fakePlugins({ 'plugin:a': [{ status: 'passed', summary: 'ok', revision: 'abc1234def' }] })
+    const { v, settled } = make(plugins)
+    v.enqueue({ taskId: 't1', cwd: absPath('w1'), configIds: ['plugin:a'] })
+    await vi.waitFor(() => expect(settled).toHaveLength(1))
+    expect(settled[0].results.map(strip)).toEqual([{ configId: 'plugin:a', name: 'PLUGIN:A', status: 'passed', summary: 'ok', revision: 'abc1234def' }])
+  })
+
+  it('keeps the named revision when it was not HEAD and the result became unknown', async () => {
+    const plugins = fakePlugins({ 'plugin:a': [{ status: 'unknown', summary: 'other commit', revision: 'fff0000', revisionNotHead: true }] })
+    const { v, settled } = make(plugins)
+    v.enqueue({ taskId: 't1', cwd: absPath('w1'), configIds: ['plugin:a'] })
+    await vi.waitFor(() => expect(settled).toHaveLength(1))
+    expect(settled[0].results.map(strip)).toEqual([
+      { configId: 'plugin:a', name: 'PLUGIN:A', status: 'error', unknown: true, summary: 'other commit', revision: 'fff0000', revisionNotHead: true }
+    ])
+  })
+
   it('asks the plugin and records its answer', async () => {
     const plugins = fakePlugins({ 'plugin:a': [{ status: 'passed', summary: 'ok' }] })
     const { v, settled } = make(plugins)

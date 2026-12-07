@@ -29,6 +29,9 @@ export interface CompletionCheckDetail {
   skipped?: true
   /** Ran but could not tell whether the work passes (CheckResult.unknown, PE-B part 2) */
   unknown?: true
+  /** The commit a plugin check's result named, and that it was not the Task's (CheckResult.revision, batch C §1c) */
+  revision?: string
+  revisionNotHead?: true
   /** Ran outside any sandbox though the Task's workers were sandboxed (CheckResult.outsideSandbox, Task K) */
   outsideSandbox?: true
   /** The variables the Credentials list kept from it, by name (CheckResult.hiddenEnv, Task K fix round 2) */
@@ -70,6 +73,8 @@ export function completionDetailOf(task: Task): CompletionDetail | null {
     ...(c.externalUrl !== undefined ? { externalUrl: c.externalUrl } : {}),
     ...(c.skipped ? { skipped: true as const } : {}),
     ...(c.unknown ? { unknown: true as const } : {}),
+    ...(c.revision !== undefined ? { revision: c.revision } : {}),
+    ...(c.revisionNotHead ? { revisionNotHead: true as const } : {}),
     ...(c.outsideSandbox ? { outsideSandbox: true as const } : {}),
     ...(c.hiddenEnv !== undefined && c.hiddenEnv.length > 0 ? { hiddenEnv: c.hiddenEnv } : {})
   }))

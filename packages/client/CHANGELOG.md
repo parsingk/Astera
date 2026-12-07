@@ -3,6 +3,15 @@
 `@astera-app/client` is versioned apart from the Astera app. [docs/sdk.md](https://github.com/parsingk/Astera/blob/main/docs/sdk.md)
 is the guide.
 
+## 0.8.0
+
+- `CheckResult.revision`, `CheckResult.revisionNotHead`, `CompletionCheckDetail.revision` and
+  `CompletionCheckDetail.revisionNotHead` (the Astera that ships them or later; an
+  older one never sends them): the commit a completion check plugin's result named, as Astera judged it, and
+  `revisionNotHead: true` when that was another commit than the Task's, which made the result `unknown`.
+
+Migration: nothing to change. The fields are optional.
+
 ## 0.7.0
 
 - `CheckResult.unknown` and `CompletionCheckDetail.unknown` (the Astera that ships them or later; an older one never

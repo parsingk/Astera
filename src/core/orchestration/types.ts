@@ -94,6 +94,10 @@ export interface CheckResult {
    *  commit or for a folder holding changes in no commit, or it was still pending when its 30 minutes ran out. Its
    *  status is `error`, so it is put to a person as one that could not be made is, in its own words */
   unknown?: true
+  /** The commit a plugin check's result named, as Astera judged it (batch C design §1c), and whether that was another
+   *  commit than the Task's folder's, which made the result `unknown` */
+  revision?: string
+  revisionNotHead?: true
   /** The check ran outside any sandbox although the Task's workers were sandboxed: they were Claude Code on Windows
    *  without its shell route into Codex's sandbox (claude shell sandbox design D5), with only deny rules for its file
    *  tools, so its workers' shells, and with them this check, run as the person (Task K, the person's Q1). Shown beside

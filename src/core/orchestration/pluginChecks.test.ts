@@ -295,13 +295,19 @@ describe('pending, unknown and revision (PE-B part 2)', () => {
       expect(judgeRevision({ status: 'passed', summary: 'passed', revision: R }, clean)).toEqual({
         status: 'unknown',
         summary: "the result is for abc1234, and this Task's work is at def5678 (the plugin said: passed)",
-        revision: R
+        revision: R,
+        revisionNotHead: true
       })
       const failed = judgeRevision(
         { status: 'failed', summary: '3 issues', revision: R, diagnostics: [{ message: 'm' }], diagnosticsTotal: 3, externalUrl: 'https://sonar.example/1' },
         clean
       )
-      expect(failed).toEqual({ status: 'unknown', summary: "the result is for abc1234, and this Task's work is at def5678 (the plugin said: 3 issues)", revision: R, externalUrl: 'https://sonar.example/1' })
+      expect(failed).toEqual({ status: 'unknown', summary: "the result is for abc1234, and this Task's work is at def5678 (the plugin said: 3 issues)", revision: R, revisionNotHead: true, externalUrl: 'https://sonar.example/1' })
+    })
+
+    it('marks not-HEAD only for another commit, not for a folder it could not read or one with changes in no commit', () => {
+      expect(judgeRevision({ status: 'passed', summary: 'passed', revision: H }, { head: H, clean: false })).not.toHaveProperty('revisionNotHead')
+      expect(judgeRevision({ status: 'passed', summary: 'passed', revision: R }, { head: null, clean: null })).not.toHaveProperty('revisionNotHead')
     })
 
     it('makes a pass for the folder’s commit unknown while the folder holds changes in no commit', () => {

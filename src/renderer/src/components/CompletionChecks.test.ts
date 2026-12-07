@@ -15,6 +15,18 @@ const render = (checks: CompletionCheckDetail[], tails: string[] = []): string =
   renderToStaticMarkup(React.createElement(CompletionChecks, { checks, tails: new Set(tails), onToggleTail: () => {}, onOpenLink: () => {} }))
 
 describe('CompletionChecks', () => {
+  // Batch C design §1c: which commit a plugin check judged, and that it was not HEAD
+  it('says which commit a check judged, and when it was not HEAD', () => {
+    const html = render([
+      { configId: 'plugin:g', name: 'GitLab', status: 'passed', summary: 'ok', revision: 'abc1234def' },
+      { configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'x', revision: 'FFF0000aa', revisionNotHead: true },
+      { configId: 'c', name: 'Tests', status: 'passed' }
+    ])
+    expect(html).toContain('jobs.checks.revision {&quot;commit&quot;:&quot;abc1234&quot;}')
+    expect(html).toContain('jobs.checks.revisionNotHead {&quot;commit&quot;:&quot;fff0000&quot;}')
+    expect(html.match(/jobs\.checks\.revision/g)).toHaveLength(2)
+  })
+
   // Task K (the person's Q1): beside its verdict, where the Task shows its check result
   it('says beside its verdict that a check ran outside the sandbox, and nothing for one that did not', () => {
     const html = render([

@@ -2774,6 +2774,8 @@ export const ja: Catalog = {
   'jobs.checks.sandbox.failed': 'チェックが始まる前にサンドボックスが止まりました({detail})。コードの失敗ではなく、チェックをサンドボックスの外でも実行していません。チェックをやり直してください。繰り返す場合は、このチェックに残した出力と Astera のログに理由があります。',
   'jobs.checks.sandbox.failedNoReason': 'チェックが始まる前にサンドボックスが止まりました。コードの失敗ではなく、チェックをサンドボックスの外でも実行していません。チェックをやり直してください。繰り返す場合は、このチェックに残した出力と Astera のログに理由があります。',
   'jobs.checks.outsideSandbox': 'サンドボックスの外で検証',
+  'jobs.checks.revision': '検査したコミット {commit}',
+  'jobs.checks.revisionNotHead': '検査したコミット {commit} (このタスクのコミットではない)',
   'jobs.checks.hiddenEnv': 'Credentials がここで隠す変数なしで開始しました: {names}',
   'jobs.gate.checkUnavailable.retry': 'チェックを再実行',
   'jobs.gate.checkUnavailable.retryHint': 'この Task のチェックを最初からもう一度実行します。',

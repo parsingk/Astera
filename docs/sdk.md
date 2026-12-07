@@ -368,7 +368,8 @@ A Task's `detail.checks` are its last round, each a check's `status` (`passed`, 
 `error` for a plugin's check that could not be made, or, with `unknown: true`, that could not tell whether the work
 passes) with its `exitCode` and output. A plugin's check, `configId`
 `plugin:<id>`, carries its `summary`, its findings as `diagnostics` (`file?`, `line?`, `message`, `severity?`; the first
-20, and none for a passed check), `diagnosticsTotal` when the plugin gave more, and a link as `externalUrl`; one a person
+20, and none for a passed check), `diagnosticsTotal` when the plugin gave more, a link as `externalUrl`, and the commit
+its result named as `revision` (with `revisionNotHead: true` when that was another commit than the Task's); one a person
 let the round go on without is `not-run` with `skipped: true`.
 
 ### Any other command
