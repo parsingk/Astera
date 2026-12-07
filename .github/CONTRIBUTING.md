@@ -77,6 +77,22 @@ account rolling.
 **A security problem is not a bug report.** Please report it privately instead, as
 [SECURITY.md](SECURITY.md) describes.
 
+## Plugins
+
+- **Writing a plugin** starts at [docs/plugins.md](../docs/plugins.md): `astera plugins init`, `validate`, `test`,
+  `pack` and `install --file` are the whole loop, with no Astera build needed.
+- **Astera's official plugins** live in `plugins/`, one folder each, with their own tests (run with the app's, `npm
+  test`). Each is released by its own tag, `plugin-<folder>-vX.Y.Z`, through `plugin-release.yml`, after its
+  compatibility smoke on three OS ([docs/releasing.md](../docs/releasing.md#plugin-compatibility)). A plugin that needs
+  a setting to start keeps placeholders in `test/smoke-settings.json`, never a secret.
+- **Listing a plugin in the catalog** is a pull request to
+  [parsingk/astera-plugins](https://github.com/parsingk/astera-plugins): its CONTRIBUTING.md says how to submit, and its
+  PUBLISHERS.md how names, transfers and deprecation work. A maintainer gives a first reply within 7 days, best effort.
+- **A plugin's support** belongs to its publisher: official plugins to Astera's maintainers (issues here), community
+  plugins to their publisher (the catalog entry's `issuesUrl`).
+- **A harmful plugin** is reported privately to the catalog ([its SECURITY.md](https://github.com/parsingk/astera-plugins/blob/main/SECURITY.md)),
+  a weakness in Astera's plugin runtime here ([SECURITY.md](SECURITY.md)).
+
 ## Rules worth knowing
 
 A couple of things worth knowing before you change code:

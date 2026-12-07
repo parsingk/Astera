@@ -217,7 +217,9 @@ new key's indexes continue from the same `sequence`.
 - **A root key stolen:** the other root key signs key lists meanwhile. An Astera release removes the stolen root key and
   raises `rootEpoch`, which also undoes a key-list `version` the thief pushed up. Until people update, the thief could
   sign a key list; that is why root keys stay offline, and why two are compiled in.
-- **A bad package published:** add it to `revoked` with a reason and run the signing workflow. Astera turns installed
+- **A bad package published:** add it to `revoked` with a reason and run the signing workflow. When it is actively
+  harmful (it steals data, runs code it should not, or tricks people into permissions), revoke first and review after:
+  the reason goes in `revoked`, the publisher is told, and a fixed version is reviewed like a first submission. Astera turns installed
   copies off on its next check and never offers it again: a Host checks at its start and every 6 hours while a plugin is
   installed, so a revocation reaches running installs within 6 hours, unless the person turned the automatic check off.
 - **The key of a catalog you run stolen:** sign an index with your next key that revokes what the stolen key published,
@@ -231,6 +233,24 @@ new key's indexes continue from the same `sequence`.
 Automatic checks never make a package safe. A maintainer reads every first submission and every version that asks
 for a new permission or another trust level, and looks harder at `trusted` plugins, which run native code with the
 person's rights. Packages are installed without running any install script.
+
+The official catalog promises a first reply within 7 days, best effort, to a submission, a version that asks for more,
+a publisher change and a deprecation; a security report within a week. Official plugins are supported by Astera's
+maintainers, community plugins by their publisher at the entry's `issuesUrl`. Its pages say the rest:
+[CONTRIBUTING.md](https://github.com/parsingk/astera-plugins/blob/main/CONTRIBUTING.md) (submitting, review, support),
+[PUBLISHERS.md](https://github.com/parsingk/astera-plugins/blob/main/PUBLISHERS.md) (registering, names, transfers,
+deprecation) and [SECURITY.md](https://github.com/parsingk/astera-plugins/blob/main/SECURITY.md) (reporting, the
+emergency path).
+
+**Moving a plugin to another publisher:** its current publisher agrees in the pull request, or, for an abandoned plugin
+(below), a maintainer hands it on after reading what the new publisher will maintain. A transfer is always reviewed by
+hand, and `registry-validate --previous` lists the publisher change. Auto-update never installs a version from another
+publisher: each person approves the first one.
+
+**Abandoned plugins:** when a publisher has not answered for 60 days an issue that breaks the plugin on the current
+Astera, or a security report, a maintainer may set `deprecated` on its entry (above). It is marked, not turned off; a
+harmful plugin is revoked instead. A publisher who comes back can ask for the mark to be cleared with a version that
+fixes what was reported.
 
 People can let a plugin installed from your catalog update by itself. A version that asks for a new permission or a new
 or wider network address, changes the trust level, or comes from another publisher is not installed by auto-update: it
