@@ -53,7 +53,8 @@ export interface PluginNetOrigin {
  *  hand, each hop checked; TLS always verified; a panel secret named `{{secret:<name>}}` in a header value, a query value
  *  or the body filled in by Astera for the origins it is bound to, and taken out of the answer; in a header value,
  *  `{{basic:<name>:<user>}}` (the user percent-encoded, not secret) becomes `base64(user:secret)` for Basic auth, and
- *  both forms are taken out of the answer. The plugin never gets a secret's value. Nothing asks the person: an origin is granted from a panel first. A refusal rejects with an Error whose
+ *  both forms are taken out of the answer. The plugin never gets a secret's value. Nothing asks the person: an origin
+ *  is granted from a panel first. A refusal rejects with an Error whose
  *  message is `CODE: sentence` (`NOT_GRANTED`, `PRIVATE_ADDRESS`, `ORIGIN_NOT_LISTED`, `SECRET_NOT_BOUND`, `TIMEOUT`...). */
 export interface PluginNet {
   /** `origins`: the only origins this request may reach, its own and every redirect hop; a redirect elsewhere stops it

@@ -207,7 +207,11 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
       } catch {
         throw refused('BAD_REQUEST', 'the user of a basic reference is not percent-encoded text')
       }
-      const pair = `${name}:${valueOf.get(n.toLowerCase()) as string}`
+      // RFC 7617: a user-id holds no colon (the server splits at the first one) and no control character
+      if (/[:\x00-\x1f\x7f]/.test(name)) throw refused('BAD_REQUEST', 'the user of a basic reference holds no colon and no control character')
+      const secret = valueOf.get(n.toLowerCase())
+      if (secret === undefined) throw refused('SECRET_UNKNOWN', `the panel has no secret ${n}`)
+      const pair = `${name}:${secret}`
       pairs.push(pair)
       return Buffer.from(pair).toString('base64')
     })
@@ -218,9 +222,11 @@ function prepare(req: PanelNetRequest, secrets: readonly PanelSecret[]): Prepare
     if (carriesSecret && SECRET_UNSAFE_HEADERS.has(lower)) throw refused('BAD_REQUEST', `a request carrying a secret sets no ${name} header`)
     // A request carrying a secret asks for its answer as it is: redaction reads the bytes that come back
     if (carriesSecret && lower === 'accept-encoding') continue
-    const v = putBasic(put(value, false))
-    // One that did not match the form would go as written: refused, so the person learns the form
-    if (v.includes('{{basic:')) throw refused('BAD_REQUEST', 'a basic reference is {{basic:<secret name>:<percent-encoded user>}}')
+    // Basic references first, on the text as the plugin wrote it: a secret's value never becomes one, and one that did
+    // not match the form (it would go as written) is refused so the person learns the form
+    const withBasic = putBasic(value)
+    if (withBasic.includes('{{basic:')) throw refused('BAD_REQUEST', 'a basic reference is {{basic:<secret name>:<percent-encoded user>}}')
+    const v = put(withBasic, false)
     const why = headerRefusal(name, v)
     if (why !== null) throw refused('BAD_REQUEST', why)
     headers[name] = v
@@ -276,18 +282,38 @@ function createRedactor(values: readonly string[]): Redactor {
     const b64 = raw.toString('base64')
     const url = raw.toString('base64url')
     for (const f of [b64, b64.replace(/=+$/, ''), url, `${url}${'='.repeat((4 - (url.length % 4)) % 4)}`]) encoded.add(f)
+    for (const run of base64Runs(raw)) encoded.add(run)
   }
-  const literals = [...encoded].sort((a, b) => b.length - a.length)
-  const pattern = (inBytes: boolean): RegExp => new RegExp(kept.map((v) => [...v].map((c) => charPattern(c, inBytes)).join('')).join('|'), 'g')
+  // Every form, base64 ones included, as an answer may escape it (JSON writes `/` as `\/`, `+` as `+`; a URL
+  // percent-encodes both): a base64 form found only as written was echoed back escaped (batch D 1 final review)
+  const forms = [...kept, ...encoded].sort((a, b) => b.length - a.length)
+  const pattern = (inBytes: boolean): RegExp => new RegExp(forms.map((v) => [...v].map((c) => charPattern(c, inBytes)).join('')).join('|'), 'g')
   const inText = pattern(false)
   const inBytes = pattern(true)
-  const swap = (s: string, re: RegExp): string => literals.reduce((acc, l) => acc.split(l).join(REDACTED), s).replace(re, REDACTED)
   return {
-    text: (s) => swap(s, inText),
-    bytes: (b) => Buffer.from(swap(b.toString('latin1'), inBytes), 'latin1'),
+    text: (s) => s.replace(inText, REDACTED),
+    bytes: (b) => Buffer.from(b.toString('latin1').replace(inBytes, REDACTED), 'latin1'),
     // A UTF-16 unit is at most six characters escaped (`\uXXXX`, or two percent-encoded bytes of three)
-    tail: Math.max(...kept.map((v) => v.length)) * 6 - 1
+    tail: Math.max(...forms.map((v) => v.length)) * 6 - 1
   }
+}
+
+/** The shortest base64 run kept apart from a value's whole forms: shorter runs would match unrelated text too often. */
+const BASE64_RUN_MIN = 8
+
+/** The base64 characters of `raw` that stay the same whatever comes before and after it in a longer base64 text, for
+ *  each of the three byte offsets it may start at, in base64 and base64url: a value encoded after something else (a
+ *  Basic auth pair a server stored and gives back to another request, `user:secret`) is found by one of them. */
+function base64Runs(raw: Buffer): string[] {
+  const runs: string[] = []
+  for (let k = 0; k < 3; k++) {
+    const enc = Buffer.concat([Buffer.alloc(k), raw]).toString('base64')
+    // The first character made of the value's bits only, and the last one fully made of bits before the value's end
+    const run = enc.slice([0, 2, 3][k], Math.floor(((k + raw.length) * 8) / 6))
+    if (run.length < BASE64_RUN_MIN) continue
+    runs.push(run, run.replace(/\+/g, '-').replace(/\//g, '_'))
+  }
+  return runs
 }
 
 /** Headers with every secret taken out. Node reads a header's bytes one a character, as `bytes` reads them. */

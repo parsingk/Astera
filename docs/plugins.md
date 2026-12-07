@@ -1101,15 +1101,17 @@ those, and new files the person names). The manifest may add:
   origin, status, size and time, never its path, query or body.
 - **Secrets.** `secrets.request` shows a prompt with a password field and the origins the secret may go to, each one the
   plugin already holds. A request names it as `{{secret:<name>}}` in a header value, a query value or the body, or, for
-  Basic auth, as `{{basic:<name>:<user>}}` in a header value (the user percent-encoded and not secret, sent as
-  `base64(user:secret)`); Astera puts the value in just before sending, and only to an origin it was bound to, and never follows a redirect to another
-  origin while carrying one. Such a request sets no `Range`, `If-Range` or `Accept-Charset` header and asks for its
-  answer unencoded; a compressed answer is unpacked before the secret is looked for. The panel never reads a value: every secret of the plugin is replaced with `[redacted]` in
-  what comes back: as it is; as a JSON string or a URL writes it, in any mix of escapes (`\u` escapes in either case,
-  `\/` and the other short escapes, percent-encoding in either case, `+` for a space); and base64 or base64url, with or
-  without padding. An answer cut at 20 MiB loses the last bytes that could hold the start of one. A value echoed back
-  another way (split, hashed, cut down, or encoded with something before it) is not found: keep a secret for addresses
-  you trust with it.
+  Basic auth, as `{{basic:<name>:<user>}}` in a header value (the user percent-encoded and not secret, holding no
+  colon, sent as `base64(user:secret)`); Astera puts the value in just before sending, and only to an origin it was
+  bound to, and never follows a redirect to another origin while carrying one. Such a request sets no `Range`,
+  `If-Range` or `Accept-Charset` header and asks for its answer unencoded; a compressed answer is unpacked before the
+  secret is looked for. The panel never reads a value: every secret of the plugin, and the `user:secret` pair a request
+  sent, is replaced with `[redacted]` in what comes back: as it is; as a JSON string or a URL writes it, in any mix of
+  escapes (`\u` escapes in either case, `\/` and the other short escapes, percent-encoding in either case, `+` for a
+  space); and base64 or base64url, with or without padding, escaped the same ways, including the part of a secret's
+  base64 that stays the same after something else (a stored Basic pair given back to a later request). An answer cut at
+  20 MiB loses the last bytes that could hold the start of one. A value echoed back another way (split, hashed, cut
+  down) is not found: keep a secret for addresses you trust with it.
 - **Files.** A file comes as a handle, never a path, for a file in the project the panel was opened in. `files.read`
   answers UTF-8 text, at most 5 MiB, and its `revision`. `files.save` needs the revision the panel last read or saved
   (`CONFLICT` otherwise). A file open in an editor tab with unsaved changes is refused; one open with none takes the text

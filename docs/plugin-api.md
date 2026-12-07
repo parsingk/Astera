@@ -606,7 +606,8 @@ Astera sends as `base64(user:secret)` for Basic auth; anywhere else it is refuse
 
 `status`, `headers`, `body`, `bodyEncoding` (`text`, or `base64` for anything else), `ms`, and `truncated` (the body
 passed 20 MiB and was cut) and `redirectedTo` (the origin a redirect pointed at that the plugin may not reach: the
-request stopped there) when they apply. Every secret of the plugin in it reads `[redacted]`.
+request stopped there) when they apply. Every secret of the plugin in it reads `[redacted]`, and so does the Basic pair
+a `{{basic:}}` reference sent.
 
 ### `PanelSecretInfo`
 

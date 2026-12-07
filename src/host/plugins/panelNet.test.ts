@@ -493,6 +493,85 @@ describe('the Host fetching for a panel', () => {
         expect(r.body).not.toContain(b64(`alice@example.com:${value}`))
       })
 
+      it('redacts the pair a server echoes JSON-escaped or URL-encoded', async () => {
+        // A value whose pair's base64 holds both / and +, which JSON and URL encoders escape
+        const value = 'tok-???->>>-end'
+        const pair = b64(`alice@example.com:${value}`)
+        expect(/[/+]/.test(pair)).toBe(true)
+        const s = await serve((req, res) => {
+          const a = req.headers.authorization ?? ''
+          res.setHeader('x-json', JSON.stringify(a).replace(/\//g, '\\/'))
+          res.end(`json ${JSON.stringify(a).replace(/\//g, '\\/').replace(/\+/g, '\\u002B')} url ${encodeURIComponent(a)}`)
+        })
+        const origin = `http://api.test:${s.port}`
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const r = await run(
+          net,
+          { method: 'GET', url: `${origin}/`, headers: { Authorization: 'Basic {{basic:tok:alice%40example.com}}' } },
+          { grants: [grant(origin)], secrets: [{ name: 'tok', value, origins: [origin] }], redact: [value] }
+        )
+        expect(r.body).toBe('json "Basic [redacted]" url Basic%20[redacted]')
+        expect(r.headers['x-json']).toBe('"Basic [redacted]"')
+      })
+
+      it('redacts a stored pair a later request gets back, whatever the length of the user before the secret', async () => {
+        const value = 'Zq9-stored-token-77'
+        for (const user of ['a', 'ab', 'abc']) {
+          let stored = ''
+          const s = await serve((req, res) => {
+            if (req.url === '/store') stored = (req.headers.authorization ?? '').replace(/^Basic /, '')
+            res.end(req.url === '/give' ? stored : 'ok')
+          })
+          const origin = `http://api.test:${s.port}`
+          const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+          const o = { grants: [grant(origin)], secrets: [{ name: 'tok', value, origins: [origin] }], redact: [value] }
+          await run(net, { method: 'GET', url: `${origin}/store`, headers: { Authorization: `Basic {{basic:tok:${user}}}` } }, o)
+          const r = await run(net, { method: 'GET', url: `${origin}/give` }, { ...o, key: 'k2' })
+          expect(r.body).not.toBe(b64(`${user}:${value}`))
+          expect(r.body).toContain('[redacted]')
+          // What is left encodes the user and at most a few bits of the secret's ends, never the secret
+          expect(r.body.replace('[redacted]', '').length).toBeLessThanOrEqual(Math.ceil(((user.length + 1) * 4) / 3) + 3)
+        }
+      })
+
+      it('a header carrying only a basic reference follows the rules of a request carrying a secret', async () => {
+        let seen: string | undefined
+        const s = await serve((req, res) => {
+          seen = String(req.headers['accept-encoding'])
+          res.end('ok')
+        })
+        const origin = `http://api.test:${s.port}`
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const o = { grants: [grant(origin)], secrets: [{ name: 'tok', value: 'v-123456', origins: [origin] }] }
+        await run(net, { method: 'GET', url: `${origin}/`, headers: { Authorization: 'Basic {{basic:tok:u}}', 'Accept-Encoding': 'gzip' } }, o)
+        expect(seen).toBe('identity')
+        expect(await refusal(run(net, { method: 'GET', url: `${origin}/`, headers: { Authorization: 'Basic {{basic:tok:u}}', Range: 'bytes=0-1' } }, { ...o, key: 'k3' }))).toBe('BAD_REQUEST')
+      })
+
+      it('refuses a user holding a colon or a control character, as Basic auth cannot carry them', async () => {
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const o = { grants: [grant('http://api.test')], secrets: [{ name: 'tok', value: 'v-123456', origins: ['http://api.test'] }] }
+        for (const user of ['a%3Ab', 'a%0D%0Ab'])
+          expect(await refusal(run(net, { method: 'GET', url: 'http://api.test/', headers: { Authorization: `Basic {{basic:tok:${user}}}` } }, o))).toBe('BAD_REQUEST')
+      })
+
+      it('reads a basic reference before secret references, so a secret value never becomes one', async () => {
+        let seen: string | undefined
+        const s = await serve((req, res) => {
+          seen = String(req.headers['x-t'])
+          res.end('ok')
+        })
+        const origin = `http://api.test:${s.port}`
+        const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
+        const o = { grants: [grant(origin)], secrets: [{ name: 'odd', value: 'has {{basic:x:y}} inside', origins: [origin] }, { name: 'usr', value: 'bob1', origins: [origin] }] }
+        // A secret whose value happens to hold the form is sent as its value, as before this form existed
+        const r = await run(net, { method: 'GET', url: `${origin}/`, headers: { 'X-T': '{{secret:odd}}' } }, o)
+        expect(r.status).toBe(200)
+        expect(seen).toBe('has {{basic:x:y}} inside')
+        // A basic reference built around a secret reference is not one: refused, and nothing is looked up for it
+        expect(await refusal(run(net, { method: 'GET', url: `${origin}/`, headers: { Authorization: 'Basic {{basic:other:{{secret:usr}}}}' } }, { ...o, key: 'k4' }))).toBe('BAD_REQUEST')
+      })
+
       it('refuses a header holding a basic reference it cannot read, rather than send it as written', async () => {
         const net = createPanelNet({ lookup: names({ 'api.test': '127.0.0.1' }).lookup })
         const o = { grants: [grant('http://api.test')], secrets: [{ name: 'tok', value: 'v-123456', origins: ['http://api.test'] }] }
