@@ -97,6 +97,13 @@ repository, named by exact version and pinned by their sha256.
 - `revoked` names a version, or `*` for all, with a reason. A revoked version is never offered; one installed from the
   catalog is turned off when a verified index names it, cannot be turned on, and is not deleted.
 - `publishers` says who may publish which package names: an exact name, or `@scope/*` for a whole scope.
+- `deprecated`, optional, says the plugin is no longer maintained: `{ "reason": "...", "replacement": "<id>" }`, a reason
+  of at most 200 characters and, optionally, the id of another entry of the same index that replaces it. A maintainer
+  sets it when the publisher asks, or when the publisher has not answered for 60 days an issue that breaks the plugin on
+  the current Astera, or a security report. Astera marks the plugin in the catalog and on an installed copy's row, lists
+  it after the others, and offers its replacement; nothing is turned off, and it can still be installed after its reason
+  is shown. A plugin that is harmful is revoked, not deprecated. An Astera from before this field ignores it. Setting,
+  changing or clearing it is a change `registry-validate` lists for review.
 
 **Read one way, by every Astera.** An index that names a key twice in one object is refused, so the app, the CLI and a
 website build cannot read one text two ways. A value only a newer Astera knows (a category, trust level, platform or
