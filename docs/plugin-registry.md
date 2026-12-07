@@ -100,8 +100,9 @@ repository, named by exact version and pinned by their sha256.
 - `deprecated`, optional, says the plugin is no longer maintained: `{ "reason": "...", "replacement": "<id>" }`, a reason
   of at most 200 characters and, optionally, the id of another entry of the same index that replaces it. A maintainer
   sets it when the publisher asks, or when the publisher has not answered for 60 days an issue that breaks the plugin on
-  the current Astera, or a security report. Astera marks the plugin in the catalog and on an installed copy's row, lists
-  it after the others, and offers its replacement; nothing is turned off, and it can still be installed after its reason
+  the current Astera, or a security report. Astera marks the plugin in the catalog and on a copy installed from this
+  catalog (its row, and the Settings dot), says so before an install is approved, lists it after the others, and
+  offers its replacement; nothing is turned off, and it can still be installed after its reason
   is shown. A plugin that is harmful is revoked, not deprecated. An Astera from before this field ignores it. Setting,
   changing or clearing it is a change `registry-validate` lists for review.
 
@@ -191,7 +192,9 @@ is trusted for its sha256 in a signed index, never for where it was downloaded f
   [--same-stamp] [--fetch-artifacts]`: `--official` holds the official rules and needs a `license` on every plugin.
   `--previous` checks the deployed index's signature (with the key list beside it, checked with the root keys, or with
   `--key` for a catalog signed directly), requires `sequence` to grow, and lists for a maintainer every new plugin or
-  publisher, publisher, trust level or `official` change, and permission a version asks for beyond the previous index.
+  publisher, publisher, trust level or `official` change, permission a version asks for beyond the previous index, and
+  deprecation set, changed or cleared. A package that carries `@astera-app/plugin-sdk` with no script of it loading it
+  is a warning (`SDK_UNUSED`).
   `--same-stamp` instead requires `sequence`, `generatedAt` and `expires` to be unchanged, as a pull request leaves
   them. `--key-list <keys.json>` checks the key list that will be deployed: signed by a root key, readable, unexpired,
   and, beside `--previous`, not behind the deployed one (a rotation brings a higher `version`).

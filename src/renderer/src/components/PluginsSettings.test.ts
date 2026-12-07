@@ -55,6 +55,8 @@ describe('PluginCard and updates', () => {
     expect(html).toContain(`<span class="plugin-trust is-deprecated">${en('settings.plugins.catalog.deprecatedBadge')}</span>`)
     expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Moved' }))
     expect(card(PLUGIN)).not.toContain('is-deprecated')
+    // PE-J final review M6: the same rule as the notices and Discover, a reason that is text
+    expect(card({ ...PLUGIN, deprecated: {} })).not.toContain('is-deprecated')
   })
 
   it('a row with an update shows Update to, and a catalog row shows the auto-update switch', () => {

@@ -158,6 +158,13 @@ describe('deprecated entries (PE-J)', () => {
     expect(ok(two({ deprecated: { reason: 'Use b', replacement: 'a' } })).plugins[0].deprecated).toEqual({ reason: 'Use b' })
   })
 
+  // PE-J final review M7: how an Astera from before a field reads an index that has it (v1.5.6 has no key list either)
+  it('leaves alone an entry field this Astera does not know, keeping the entry', () => {
+    const e = ok(index({ plugins: [plugin({ id: 'a', laterField: { anything: [1, 2] } })] })).plugins[0]
+    expect(e.id).toBe('a')
+    expect('laterField' in e).toBe(false)
+  })
+
   // Review Focus 1: an index from a later Astera with a shape this one cannot read
   it('drops a deprecated value it cannot read and keeps the entry installable', () => {
     for (const deprecated of [{ reason: { text: 'x' } }, ['x'], { reason: '' }, { reason: 'x'.repeat(201) }, { reason: `bad${String.fromCharCode(7)}` }, 'x']) {

@@ -105,6 +105,14 @@ describe('the approval for a catalog install', () => {
   it('says who published it and the sha256 of what installs', () => {
     expect(approvalMessage(INSPECTION)).toContain(`From the catalog, published by example, sha256 ${'a'.repeat(64)}.`)
   })
+
+  // PE-J final review I2: a deprecated plugin is approved knowing it
+  it('says the catalog no longer maintains it, and what replaces it, before it is approved', () => {
+    const catalog = { ...(INSPECTION.catalog as Record<string, unknown>), deprecated: { reason: 'Moved', replacement: 'next', replacementName: 'Next Panel' } }
+    expect(approvalMessage({ ...INSPECTION, catalog })).toContain(' The catalog says it is no longer maintained: Moved. Next Panel replaces it.')
+    expect(approvalMessage({ ...INSPECTION, catalog: { ...catalog, deprecated: { reason: 'Gone' } } })).toContain(' The catalog says it is no longer maintained: Gone.')
+    expect(approvalMessage(INSPECTION)).not.toContain('no longer maintained')
+  })
 })
 
 describe('safeModeArgs', () => {

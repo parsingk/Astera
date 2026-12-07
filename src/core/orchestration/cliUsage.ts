@@ -414,7 +414,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-registry-validate': {
     summary: "check a catalog index the way Astera reads it, and every package beside it against its sha256 and size",
     detail:
-      'Starts no Host. Exits 1 naming each problem. With --previous it checks the deployed index\'s signature, that sequence grows (or, with --same-stamp, that sequence, generatedAt and expires are unchanged, as a pull request leaves them), and lists for a maintainer every new plugin or publisher, publisher, trust level or official change, and permission a version asks for beyond the previous index.',
+      'Starts no Host. Exits 1 naming each problem. With --previous it checks the deployed index\'s signature, that sequence grows (or, with --same-stamp, that sequence, generatedAt and expires are unchanged, as a pull request leaves them), and lists for a maintainer every new plugin or publisher, publisher, trust level or official change, permission a version asks for beyond the previous index, and deprecation set, changed or cleared. A package that carries @astera-app/plugin-sdk with no script of it loading it is a warning.',
     flags: [
       { name: 'path', value: '<index.json>', about: 'the index', required: true },
       { name: 'official', about: 'hold the official catalog\'s rules: publishers own their ids, every plugin has a license, expires at most 180 days after generatedAt' },
@@ -517,7 +517,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-validate': {
     summary: 'check a plugin folder the way an install would, naming each problem by its code',
     detail:
-      'Starts no Host and changes nothing: it reads the folder, checks its package.json, its links and node_modules layout, and that its entry and ui are files in it. Exits 0 when it would install, with a warning for what an install still takes: this Astera would not run it, no license or one it does not know, no LICENSE file, a name kept for Astera\'s own plugins. Exits 1 naming each problem (code, the manifest field it is about, the sentence) with the problems in the details, 2 when the folder is not there.',
+      'Starts no Host and changes nothing: it reads the folder, checks its package.json, its links and node_modules layout, and that its entry and ui are files in it. Exits 0 when it would install, with a warning for what an install still takes: this Astera would not run it, no license or one it does not know, no LICENSE file, a name kept for Astera\'s own plugins, @astera-app/plugin-sdk carried in bundleDependencies with no script of the folder loading it (SDK_UNUSED). Exits 1 naming each problem (code, the manifest field it is about, the sentence) with the problems in the details, 2 when the folder is not there.',
     flags: [{ name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true }]
   },
   'plugins-init': {

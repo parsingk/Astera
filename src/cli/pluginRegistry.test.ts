@@ -101,7 +101,7 @@ describe('plugins registry-validate', () => {
     const b = await okBody('plugins-publish', { path: 'hello', artifactUrl: 'artifacts/astera-hello-panel-0.1.0.tgz', publisher: 'example', category: 'development', out: 'registry/artifacts/astera-hello-panel-0.1.0.tgz' })
     await fs.writeFile(path.join(dir, 'registry', 'index.json'), JSON.stringify({ schemaVersion: 1, sequence: 1, expires: '2099-01-01T00:00:00Z', plugins: [b.entry] }))
     const v = await okBody('plugins-registry-validate', { path: 'registry/index.json' })
-    expect(v.warnings).toEqual([expect.stringMatching(/^astera-hello-panel 0\.1\.0: the package carries @astera-app\/plugin-sdk, and no script it ships imports it/)])
+    expect(v.warnings).toEqual([expect.stringMatching(/^astera-hello-panel 0\.1\.0: the package carries @astera-app\/plugin-sdk, and no script it ships seems to load it/)])
   })
 
   it('names each problem of an index it cannot read', async () => {

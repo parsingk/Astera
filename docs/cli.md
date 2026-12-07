@@ -723,8 +723,10 @@ while a plugin is installed, turning off what the catalog that is set revokes ([
 says what else it does and never does). `plugins catalog-configure --auto-check off` stops the network checks and
 `--auto-check on` checks at once; `plugins catalog` says when revocations are not checked automatically. `plugins list`
 and `plugins get` say what the catalog says about each plugin: `update available: <version>`, `revoked: <reason>` with
-`install <version> instead` when a newer version is there, and `the catalog revoked this version: <reason>` for an
-install from somewhere else, which keeps running.
+`install <version> instead` when a newer version is there, `the catalog revoked this version: <reason>` for an
+install from somewhere else, which keeps running, and `deprecated: <reason> (replaced by <name>)` for an install from
+this catalog that its catalog no longer maintains. `plugins catalog-install` says the same before it is approved, and
+`plugins catalog` names the deprecation in a plugin's last column.
 
 An update's approval says what the new version newly asks for (`New: ...`), what it no longer asks for, and a trust
 level or publisher it changes. On an update, `--yes` grants only what the installed copy was granted and the new

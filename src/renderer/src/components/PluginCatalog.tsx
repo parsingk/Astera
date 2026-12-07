@@ -33,7 +33,7 @@ const isDeprecated = (p: Row): boolean => isRow(p.deprecated) && str(p.deprecate
 
 /** The filter that finds a deprecated plugin's replacement (PE-J): its id, with every other filter cleared and whatever
  *  this Astera runs or not, so the replacement shows even when it needs a newer Astera. */
-export const replacementFilter = (_f: CatalogFilter, id: string): CatalogFilter => ({ query: id, category: '', source: 'all', trust: '', shows: 'all' })
+export const replacementFilter = (id: string): CatalogFilter => ({ query: id, category: '', source: 'all', trust: '', shows: 'all' })
 
 /** The plugins `f` finds: the query over id, name, publisher, description and tags, case folded, then the category,
  *  source, trust level and what runs here; a deprecated one after the others (PE-J), each group in its given order. */
@@ -223,7 +223,7 @@ export function PluginCatalogView({
             {str(p.description) !== '' && <p className="plugin-catalog-desc">{str(p.description)}</p>}
             {deprecated && <p className="settings-hint is-warning">{t('settings.plugins.deprecated', { reason: str(deprecated.reason) })}</p>}
             {replacement !== '' && (
-              <button className="settings-gen-refresh plugin-catalog-replacement" onClick={() => onFilter(replacementFilter(filter, replacement))}>
+              <button className="settings-gen-refresh plugin-catalog-replacement" onClick={() => onFilter(replacementFilter(replacement))}>
                 {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
               </button>
             )}

@@ -1207,6 +1207,11 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   the last good index stays, and the catalog's answer says why the check failed. `astera plugins catalog-configure --auto-check off` (or the switch in
   Settings, Plugins, Catalog) stops the checks after the start's offline one, and the catalog then says that
   revocations are not checked automatically; `--auto-check on` checks at once.
+- An entry the catalog no longer maintains (`deprecated`) carries a "Not maintained" badge and its reason on its card,
+  is listed after the others, and has a button that finds the plugin replacing it, even one that needs a newer
+  Astera. An install from that catalog shows the badge and the reason on its row in Settings and lights the Settings
+  dot, `plugins list` and `get` say it, and `plugins catalog-install` names it before you approve. Nothing is turned
+  off: it still installs and runs.
 - Catalog installs are told apart from folder, npm and package-file installs, which stay as they were.
 - A version that names `platforms` runs only there: Astera never offers or installs another platform's version, and
   refuses one named by `--version`, saying where it runs.

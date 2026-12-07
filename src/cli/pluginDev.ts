@@ -17,7 +17,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import type { CliError } from '../core/orchestration/cliOutput'
 import { PLUGIN_SERVED_CAPABILITIES, parseManifest } from '../core/plugins/manifest'
-import { checkPluginFolder, type FolderCheck, type FolderProblem } from '../host/plugins/folderCheck'
+import { checkPluginFolder, sdkCopyWarning, type FolderCheck, type FolderProblem } from '../host/plugins/folderCheck'
 import { moveRetrying } from '../host/plugins/moves'
 import { packFolder } from '../host/plugins/pack'
 import { PackageRefused, extractPackage } from '../host/plugins/tarball'
@@ -202,8 +202,11 @@ async function pack(a: { args: Record<string, unknown>; cwd: string; version: st
     }
     // The top-level .git the copier never copies is left out too, and said so
     const git = await fs.stat(path.join(folder, '.git')).then(() => ['.git'], () => [])
+    // PE-J final review M1: the SDK copy is judged in the package as written, whose files are what ships, not the folder
+    const sdk = await sdkCopyWarning(back)
     const warnings: FolderProblem[] = [
-      ...r.warnings,
+      ...r.warnings.filter((w) => w.code !== 'SDK_UNUSED'),
+      ...(sdk !== null ? [sdk] : []),
       ...(packed.lockfileMissing
         ? [{ code: 'LOCKFILE_MISSING' as const, message: 'the package bundles dependencies, and no package-lock.json records which versions they are: run npm install to write one, then pack again' }]
         : [])

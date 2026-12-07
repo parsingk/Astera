@@ -568,6 +568,8 @@ describe('the catalog that is set', () => {
     expect(await rowOf(manager)).toMatchObject({ deprecated: { reason: 'No longer maintained', replacement: 'astera-next-panel', replacementName: 'Next Panel' } })
     const listed = (body(await manager.catalog({})).plugins as Record<string, unknown>[]).find((p) => p.id === ID)
     expect(listed?.deprecated).toEqual({ reason: 'No longer maintained', replacement: 'astera-next-panel' })
+    // PE-J final review I2: what an install is approved from names it too
+    expect(body(await manager.catalogInspect({ id: ID })).catalog).toMatchObject({ deprecated: { reason: 'No longer maintained', replacement: 'astera-next-panel', replacementName: 'Next Panel' } })
   })
 
   it('a row says update available, and install X instead when revoked, never an older version', async () => {

@@ -1515,6 +1515,13 @@ describe('plugins list and the catalog', () => {
     }) as string
     expect(catalog).toMatch(/\ba\s+0\.2\.0\s+-\s+.*example\s+deprecated: Use b/)
     expect(catalog).toMatch(/\bc\s+.*installed version revoked: leaks/)
+    // PE-J final review M5: a deprecation does not hide what an update asks for
+    const both = humanFor('plugins-catalog', {
+      configured: true,
+      url: 'u',
+      plugins: [{ id: 'e', publisher: 'example', trustLevel: 'trusted', latest: { version: '0.2.0' }, installed: { version: '0.1.0' }, deprecated: { reason: 'Use f' }, newPermissions: ['jobs.read'] }]
+    }) as string
+    expect(both).toMatch(/deprecated: Use f; update asks for jobs\.read/)
   })
 
   // PE-D part 2b: auto-update and the backups

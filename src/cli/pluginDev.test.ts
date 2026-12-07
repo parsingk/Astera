@@ -257,6 +257,24 @@ describe('astera plugins pack and dependencies', () => {
     expect((await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))).toEqual(['sdkcopy-0.1.0.tgz'])
   })
 
+  // PE-J final review M1: pack judges the package it made, so a test that imports the SDK and does not ship hides nothing
+  it('warns of the SDK copy in the package even when a file it leaves out imports the SDK', async () => {
+    const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'sdkleft', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!init.ok) throw new Error(init.error.message)
+    const SDK = '@astera-app/plugin-sdk'
+    const pkgFile = path.join(dir, 'sdkleft', 'package.json')
+    const pkg = JSON.parse(await fs.readFile(pkgFile, 'utf8'))
+    await fs.writeFile(pkgFile, JSON.stringify({ ...pkg, files: [pkg.astera.entry], dependencies: { [SDK]: '0.4.0' }, bundleDependencies: [SDK] }))
+    await fs.mkdir(path.join(dir, 'sdkleft', 'node_modules', '@astera-app', 'plugin-sdk'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'sdkleft', 'node_modules', '@astera-app', 'plugin-sdk', 'package.json'), JSON.stringify({ name: SDK, version: '0.4.0' }))
+    await fs.writeFile(path.join(dir, 'sdkleft', 'node_modules', '@astera-app', 'plugin-sdk', 'index.js'), 'export {}')
+    await fs.writeFile(path.join(dir, 'sdkleft', 'package-lock.json'), JSON.stringify({ name: 'sdkleft', lockfileVersion: 3, packages: {} }))
+    await fs.mkdir(path.join(dir, 'sdkleft', 'test'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'sdkleft', 'test', 'def.test.mjs'), `import { definePlugin } from '${SDK}'\n`)
+    const r = await pluginDevCommand({ cmd: 'plugins-pack', args: { path: 'sdkleft' }, cwd: dir, version: '1.6.0' })
+    expect(r.ok && (r.body.warnings as { code: string }[]).map((w) => w.code)).toContain('SDK_UNUSED')
+  })
+
   // PE-B part 3 (spec pack): bundled dependencies with nothing recording their versions are packed, and said so
   it('pack answers LOCKFILE_MISSING as a warning and still writes the package', async () => {
     const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'bundled', template: 'host' }, cwd: dir, version: '1.6.0' })

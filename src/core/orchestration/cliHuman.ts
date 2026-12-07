@@ -182,7 +182,7 @@ function catalogMarks(p: Record<string, unknown>): string[] {
     ...(instead !== null ? [`install ${instead} instead`] : []),
     ...(update !== null ? [`update available: ${update}`] : []),
     ...(typeof p.catalogRevoked === 'string' ? [`the catalog revoked this version: ${p.catalogRevoked}`] : []),
-    ...(deprecatedWords(p.deprecated) !== null ? [deprecatedWords(p.deprecated) as string] : []),
+    ...[deprecatedWords(p.deprecated)].filter((w): w is string => w !== null),
     ...autoUpdateMarks(p)
   ]
 }
@@ -1179,7 +1179,8 @@ export function humanFor(
         const revoked = typeof p.installedRevoked === 'string' ? `installed version revoked: ${p.installedRevoked}` : ''
         // PE-J: after a revocation, before what an update asks for
         const deprecated = deprecatedWords(p.deprecated) ?? ''
-        return [str(p.id), latest ? str(latest.version) : '-', installed ? str(installed.version) : '-', trustWords(p.trustLevel), str(p.publisher), revoked || deprecated || asks].filter((c, i) => i < 5 || c !== '')
+        // Final review M5: a deprecation beside what an update asks, never hiding it
+        return [str(p.id), latest ? str(latest.version) : '-', installed ? str(installed.version) : '-', trustWords(p.trustLevel), str(p.publisher), revoked || [deprecated, asks].filter((c) => c !== '').join('; ')].filter((c, i) => i < 5 || c !== '')
       })
       return [
         head,

@@ -214,6 +214,16 @@ function versionOf(v: unknown, at: string, problems: string[]): { read: CatalogV
 
 type EntryRead = { kind: 'entry'; entry: CatalogEntry; unavailable: CatalogUnavailable[] } | { kind: 'unavailable'; id: string; reason: string }
 
+/** An entry's deprecation as this Astera reads it (PE-J), or undefined for one it cannot read: a reason of 1 to
+ *  CATALOG_DEPRECATED_REASON_MAX characters and an optional replacement that is a package name. Whether the replacement
+ *  is an entry of the index is settled once every entry is read. */
+function deprecatedOf(v: unknown): CatalogDeprecation | undefined {
+  if (!isObject(v)) return undefined
+  const reason = text(v.reason, CATALOG_DEPRECATED_REASON_MAX)
+  if (reason === null) return undefined
+  return { reason, ...(typeof v.replacement === 'string' && npmNameProblem(v.replacement) === null ? { replacement: v.replacement } : {}) }
+}
+
 /** An entry's screenshots as this Astera reads them (PE-E), or undefined for a list it cannot read: at most
  *  CATALOG_SCREENSHOTS_MAX, each a PNG or WebP beside the index, a sha256, and alt text of 1 to CATALOG_SCREENSHOT_ALT_MAX
  *  characters. */
@@ -339,16 +349,6 @@ function publishersOf(v: unknown, problems: string[]): CatalogPublisher[] | unde
 }
 
 /** The index `source` holds, or every problem with it. */
-/** An entry's deprecation as this Astera reads it (PE-J), or undefined for one it cannot read: a reason of 1 to
- *  CATALOG_DEPRECATED_REASON_MAX characters and an optional replacement that is a package name. Whether the replacement
- *  is an entry of the index is settled once every entry is read. */
-function deprecatedOf(v: unknown): CatalogDeprecation | undefined {
-  if (!isObject(v)) return undefined
-  const reason = text(v.reason, CATALOG_DEPRECATED_REASON_MAX)
-  if (reason === null) return undefined
-  return { reason, ...(typeof v.replacement === 'string' && npmNameProblem(v.replacement) === null ? { replacement: v.replacement } : {}) }
-}
-
 export function parseCatalog(source: string): { ok: true; catalog: Catalog } | { ok: false; problems: string[] } {
   const read = parseStrictJson(source)
   if (!read.ok) return { ok: false, problems: [read.problem === 'not JSON' ? 'the index is not JSON' : `the index is not read one way only: ${read.problem}`] }

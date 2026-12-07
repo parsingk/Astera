@@ -75,6 +75,29 @@ describe('checkPluginFolder', () => {
       expect(await sdkCopyWarning(await folder(uiPlugin({ dependencies: { [SDK]: '0.4.0' } }), base))).toBeNull()
     })
 
+    // PE-J final review M2: a // or /* inside a string is not a comment; a panel page and a TypeScript entry count
+    it('finds an import a string with // or /* sits before, in a page script by a node_modules path, and in a .ts file', async () => {
+      const cases: Record<string, string>[] = [
+        { 'ui/app.js': `"use strict";var r="a//b",s=require("${SDK}")\n` },
+        { 'ui/app.js': `const g = "a/*"; import { definePlugin } from '${SDK}' // */\n` },
+        { 'ui/index.html': `<!doctype html><script type="module">import { bridge } from '../node_modules/${SDK}/panel.js'</script>` },
+        { 'ui/index.html': `<!doctype html><script src="../node_modules/${SDK}/panel.js"></script>` },
+        { 'index.ts': `import { definePlugin } from '${SDK}'\nexport default definePlugin({})\n` }
+      ]
+      for (const files of cases) {
+        const f = await folder(uiPlugin(carried), { ...base, ...sdkFiles, ...files })
+        expect(await sdkCopyWarning(f), JSON.stringify(files)).toBeNull()
+      }
+    })
+
+    // PE-J final review: the comment scan was quadratic on many unclosed /*
+    it('reads a script of many unclosed /* at once', async () => {
+      const f = await folder(uiPlugin(carried), { ...base, ...sdkFiles, 'ui/app.js': '/*'.repeat(40_000) })
+      const t0 = Date.now()
+      expect(await sdkCopyWarning(f)).toMatchObject({ code: 'SDK_UNUSED' })
+      expect(Date.now() - t0).toBeLessThan(1_000)
+    })
+
     it('counts bundleDependencies: true as carrying a listed SDK', async () => {
       const f = await folder(uiPlugin({ dependencies: { [SDK]: '0.4.0' }, bundleDependencies: true }), { ...base, ...sdkFiles, 'ui/app.js': 'export default {}\n' })
       expect(await sdkCopyWarning(f)).toMatchObject({ code: 'SDK_UNUSED' })

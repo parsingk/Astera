@@ -566,7 +566,9 @@ export function PluginCard({
         {/* PE-B part 3: an install astera plugins dev made, beside its trust level */}
         {dev && <span className="plugin-trust plugin-dev">{t('settings.plugins.dev')}</span>}
         {/* PE-J: its catalog says it is no longer maintained; the reason is among the notices below */}
-        {typeof plugin.deprecated === 'object' && plugin.deprecated !== null && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
+        {typeof plugin.deprecated === 'object' && plugin.deprecated !== null && typeof (plugin.deprecated as { reason?: unknown }).reason === 'string' && (
+          <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>
+        )}
         <span className={`plugin-status is-${status}`}>{statusLabel(status, t)}</span>
         {/* PE-D part 1: a new copy under its check, beside its status */}
         {checking !== null && <span className="plugin-status is-checking">{checking}</span>}

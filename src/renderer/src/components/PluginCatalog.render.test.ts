@@ -286,7 +286,7 @@ describe('PluginCatalogView, final review fixes', () => {
       expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Unmaintained' }))
       // One button: the plugin with no replacement has none
       expect(html.split('plugin-catalog-replacement').length).toBe(2)
-      expect(replacementFilter({ ...ALL, category: 'themes', query: 'x' }, 'astera-next')).toEqual({ ...ALL, category: '', source: 'all', trust: '', shows: 'all', query: 'astera-next' })
+      expect(replacementFilter('astera-next')).toEqual({ ...ALL, category: '', source: 'all', trust: '', shows: 'all', query: 'astera-next' })
     })
 
     it('still offers to install a deprecated plugin', () => {

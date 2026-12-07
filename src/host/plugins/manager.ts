@@ -2171,6 +2171,9 @@ export function createPluginManager(d: {
   async function catalogInspect(a: { id?: unknown; version?: unknown; older?: unknown }): Promise<PluginsAnswer> {
     const { entry, version } = await catalogPick('plugins-catalog-inspect', a)
     const file = await catalogFile(entry, version)
+    // PE-J final review I2: the deprecation the approval names, with the replacement's name when the index lists it
+    const named = entry.deprecated?.replacement !== undefined ? (await catalogStore.current()).catalog?.plugins.find((e) => e.id === entry.deprecated?.replacement)?.name : undefined
+    const deprecated = entry.deprecated ? { deprecated: { ...entry.deprecated, ...(named !== undefined ? { replacementName: named } : {}) } } : {}
     return fromFile(file, async (folder, sha256) => {
       await catalogMatch(folder, entry, version)
       const shown = await inspection(folder, `${entry.id} ${version.version} from the catalog`, await catalogSourceOf(entry, version, sha256))
@@ -2185,7 +2188,8 @@ export function createPluginManager(d: {
             publisher: entry.publisher,
             ...(entry.license !== undefined ? { license: entry.license } : {}),
             ...(entry.sourceUrl !== undefined ? { sourceUrl: entry.sourceUrl } : {}),
-            ...(version.releaseNotes !== undefined ? { releaseNotes: version.releaseNotes } : {})
+            ...(version.releaseNotes !== undefined ? { releaseNotes: version.releaseNotes } : {}),
+            ...deprecated
           }
         }
       }

@@ -44,6 +44,11 @@ export function approvalMessage(inspection: Record<string, unknown>, o: { agent?
       : typeof catalog.publisher === 'string' && typeof catalog.sha256 === 'string'
         ? ` From the catalog, published by ${catalog.publisher}, sha256 ${catalog.sha256}.`
         : ''
+  // PE-J final review I2: a plugin its catalog no longer maintains is approved knowing it, and what replaces it
+  const dep = (typeof catalog.deprecated === 'object' && catalog.deprecated !== null ? catalog.deprecated : null) as { reason?: unknown; replacement?: unknown; replacementName?: unknown } | null
+  const by = dep && typeof dep.replacementName === 'string' ? dep.replacementName : dep && typeof dep.replacement === 'string' ? dep.replacement : null
+  const deprecatedWords =
+    dep && typeof dep.reason === 'string' ? ` The catalog says it is no longer maintained: ${dep.reason.replace(/[.!?]$/, '')}.${by !== null ? ` ${by} replaces it.` : ''}` : ''
   // PE-D part 2b: what an update changes, and on going back what happens to the data
   const change = (installed as { change?: UpdateChange } | undefined)?.change
   const changed = change ? changeWords(change, inspection, installed?.version) : ''
@@ -68,7 +73,7 @@ export function approvalMessage(inspection: Record<string, unknown>, o: { agent?
       ? ` Agents may call its tools: ${tools.map((t) => String(t.name)).join(', ')}${changing.length > 0 ? ` (${changing.join(', ')} ${changing.length === 1 ? 'changes' : 'change'} things, each time with your approval in its panel)` : ''}.`
       : ''
   return (
-    `${String(inspection.displayName)} ${String(inspection.version)} (${String(inspection.id)}) asks for: ${asks}.${toolWords}${from}${replaces}${keptWords}${changed} ` +
+    `${String(inspection.displayName)} ${String(inspection.version)} (${String(inspection.id)}) asks for: ${asks}.${toolWords}${from}${deprecatedWords}${replaces}${keptWords}${changed} ` +
     `${trust}${wontRun}${how}`
   )
 }

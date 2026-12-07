@@ -42,6 +42,12 @@ describe('a row carries its notices', () => {
     expect(rows.map((r) => r.notices)).toEqual([['update:a@1.3.0'], ['revoked:b@1.0.0'], ['catalogRevoked:c@1.0.0'], undefined])
   })
 
+  // PE-J final review I1: a deprecation lights the Settings dot as an update does
+  it('a deprecated row carries its notice', () => {
+    const rows = pluginRowsOf({ plugins: [{ id: 'a', dir: '/a', status: 'running', enabled: true, version: '1.0.0', deprecated: { reason: 'Moved' } }] })
+    expect(rows[0].notices).toEqual(['deprecated:a'])
+  })
+
   // PE-D part 2b: what auto-update installed shows the dot too, once per version it installed
   it('a row auto-updated carries its notice', () => {
     const rows = pluginRowsOf({ plugins: [{ id: 'a', dir: '/a', status: 'running', enabled: true, version: '1.3.0', autoUpdated: { from: '1.2.0', to: '1.3.0', at: 1 } }] })

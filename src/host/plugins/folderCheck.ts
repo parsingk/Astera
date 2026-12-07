@@ -34,7 +34,7 @@ export type FolderProblemCode =
   | 'NAME_RESERVED'
   /** `plugins pack` only, a warning: it bundles dependencies with no package-lock.json to record their versions. */
   | 'LOCKFILE_MISSING'
-  /** A warning (PE-J design §4): the package carries @astera-app/plugin-sdk and no script it ships imports it. */
+  /** A warning (PE-J design §4): the package carries @astera-app/plugin-sdk and no script it ships seems to load it. */
   | 'SDK_UNUSED'
 
 export interface FolderProblem {
@@ -112,18 +112,46 @@ export async function checkPluginFolder(
 }
 
 const SDK_NAME = '@astera-app/plugin-sdk'
-/** An import of the SDK or one of its parts: `from '…'`, `import('…')`, `require('…')` or a bare `import '…'`. */
-const SDK_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"`])@astera-app\/plugin-sdk(?:\/[^'"`]*)?\1/
-const SCRIPT = /\.(?:js|mjs|cjs)$/i
-/** A script with its comments taken out, near enough for finding an import: block comments, then a line's `//` comment
- *  unless it follows a colon (an address). A `//` inside a quoted string can take a real import with it, which errs
- *  toward the warning. */
-const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\])\/\/[^\n]*/gm, '$1')
+/** A load of the SDK or one of its parts: `from '…'`, `import('…')`, `require('…')`, a bare `import '…'`, or a page's
+ *  `src="…"`, by its name or by a path through node_modules (a panel page loads it so; final review M2). */
+const SDK_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+|\bsrc\s*=\s*)(['"`])(?:[^'"`\n]*node_modules\/)?@astera-app\/plugin-sdk(?:\/[^'"`]*)?\1/
+/** What may load it: scripts, TypeScript an entry may be, and pages with their inline scripts. */
+const SCRIPT = /\.(?:js|mjs|cjs|ts|mts|cts|html?)$/i
+
+/** A script with its comments taken out, in one pass (final review M2: a `//` or `/*` inside a string is not a comment,
+ *  and an unclosed `/*` costs one scan): strings are kept as they are, since an import's name is one. A regular
+ *  expression literal holding `//` can still read as a comment, which errs toward the warning. */
+function withoutComments(src: string): string {
+  let out = ''
+  let i = 0
+  while (i < src.length) {
+    const c = src[i]
+    const d = src[i + 1]
+    if (c === '/' && d === '/') {
+      const end = src.indexOf('\n', i)
+      i = end === -1 ? src.length : end
+    } else if (c === '/' && d === '*') {
+      const end = src.indexOf('*/', i + 2)
+      out += ' '
+      i = end === -1 ? src.length : end + 2
+    } else if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1
+      while (j < src.length && src[j] !== c && !(c !== '`' && src[j] === '\n')) j += src[j] === '\\' ? 2 : 1
+      out += src.slice(i, j + 1)
+      i = j + 1
+    } else {
+      out += c
+      i += 1
+    }
+  }
+  return out
+}
 
 /** The SDK copy nothing runs (PE-J design §4): when the package at `root` carries @astera-app/plugin-sdk (its
- *  bundleDependencies name it, or are `true` while its dependencies list it) and no script it ships outside node_modules
- *  imports or requires it, a warning: the SDK's types are for an editor, and its runtime code only for a script that
- *  imports it. Null otherwise, and for a package.json that does not read. */
+ *  bundleDependencies name it, or are `true` while its dependencies list it) and no script or page it ships outside
+ *  node_modules loads it, a warning: the SDK's types are for an editor, and its runtime code only for a script that
+ *  imports it. Null otherwise, and for a package.json that does not read. `plugins pack` and `registry-validate` run it
+ *  on the package; `validate`, which has none, on the folder. */
 export async function sdkCopyWarning(root: string): Promise<FolderProblem | null> {
   let pkg: Record<string, unknown>
   try {
@@ -152,7 +180,7 @@ export async function sdkCopyWarning(root: string): Promise<FolderProblem | null
   }
   return {
     code: 'SDK_UNUSED',
-    message: `the package carries ${SDK_NAME}, and no script it ships imports it: list it in devDependencies instead, or drop it from bundleDependencies`
+    message: `the package carries ${SDK_NAME}, and no script it ships seems to load it: if nothing loads it at run time, list it in devDependencies instead, or drop it from bundleDependencies`
   }
 }
 
