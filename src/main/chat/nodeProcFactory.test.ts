@@ -50,10 +50,11 @@ const alive = (pid: number): boolean => {
     return false
   }
 }
-/** Starts `sleep 60` (ignoring SIGTERM when asked, as an inherited ignore survives exec) and prints its pid. */
+/** Starts a child that waits a minute and prints its pid; with `ignoreTerm`, the parent and the child both ignore SIGTERM
+ *  by their own handler (a shell's `trap "" TERM` before `exec` is not kept by every sh: macOS's bash resets it). */
 const parentOfSleep = (ignoreTerm: boolean): string =>
   ignoreTerm
-    ? "process.on('SIGTERM', () => {}); const c = require('child_process').spawn('sh', ['-c', 'trap \"\" TERM; exec sleep 60'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000)"
+    ? "process.on('SIGTERM', () => {}); const c = require('child_process').spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)\"], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000)"
     : "const c = require('child_process').spawn('sleep', ['60'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000)"
 
 describe('nodeProcFactory with a process group', () => {
