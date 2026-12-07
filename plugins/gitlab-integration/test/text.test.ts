@@ -1,6 +1,9 @@
 // The panel's own text (batch C design §7): every key in all four languages, the same placeholders in each, and no dash
 // used as sentence punctuation (the person's rule for everything people read).
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { loadUi } from './loadUi'
 
 const { text } = loadUi(['lib/text.js'])
@@ -21,6 +24,13 @@ describe('the panel text', () => {
         expect(v, `${lang}.${k}`).not.toMatch(/[–—]/)
         expect(v, `${lang}.${k}`).not.toMatch(/\s-\s/)
       }
+  })
+
+  // Final review M13: no string the panel never shows
+  it('has only strings the panel or its models use', () => {
+    const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
+    const src = ['panel.js', 'lib/view.js'].map((f) => readFileSync(path.join(ui, f), 'utf8')).join('\n')
+    for (const k of Object.keys(text.STRINGS.en)) expect(src.includes(`'${k}'`), k).toBe(true)
   })
 
   it('speaks the app language by its base, English otherwise', () => {

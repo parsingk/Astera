@@ -7,7 +7,7 @@ import { projectKeyOf } from '../lib/watches.mjs'
 const ROOT = 'F:\\work\\web'
 const conn = { id: 'c1', origin: 'https://gitlab.example.com', basePath: '', tokenSecret: 'gitlab.a', label: 'GitLab', agents: { on: false } }
 
-function rig(routes: Record<string, { status?: number; json?: unknown }> = {}) {
+function rig(routes: Record<string, { status?: number; json?: unknown }> = {}, remote: string | null = 'https://gitlab.example.com/g/web.git') {
   const store = new Map<string, unknown>()
   const calls: unknown[][] = []
   const server = createServer({
@@ -29,15 +29,21 @@ function rig(routes: Record<string, { status?: number; json?: unknown }> = {}) {
       remove: async (id: string) => void calls.push(['watch.remove', id]),
       pollNow: async (id: string) => void calls.push(['poll', id]),
       hide: async (key: string, id: string) => void calls.push(['hide', key, id]),
-      onTokenChanged: (id: string) => void calls.push(['token', id])
+      onTokenChanged: (id: string) => void calls.push(['token', id]),
+      removeByConnection: async (id: string) => void calls.push(['watches.removeByConnection', id])
     } as never,
     tools: {
       pending: () => [{ id: 'card1', tool: 'comment_merge_request' }],
       approve: (id: unknown) => ({ claimed: id === 'card1', done: Promise.resolve() }),
       decline: (id: unknown) => id === 'card1'
     } as never,
-    storage: { get: async (k: string) => store.get(k), set: async (k: string, v: unknown) => void store.set(k, v) },
-    git: { remote: async () => 'https://gitlab.example.com/g/web.git', branch: async () => 'fix', head: async () => 'abc' },
+    storage: {
+      get: async (k: string) => store.get(k),
+      set: async (k: string, v: unknown) => void store.set(k, v),
+      delete: async (k: string) => void store.delete(k),
+      keys: async () => [...store.keys()]
+    },
+    git: { remote: async () => remote, branch: async () => 'fix', head: async () => 'abc' },
     log: () => {}
   })
   return { server, store, calls }
@@ -97,6 +103,35 @@ describe('the panel’s messages', () => {
       failedJobs: [{ id: 5, name: 'test' }],
       pipelines: [{ id: 9, status: 'failed' }]
     })
+  })
+
+  // Final review I4: the panel's folder and git's spelling of it are one project
+  it('finds a link by any spelling of the folder', async () => {
+    const { server } = rig()
+    await server.handle({ v: 1, type: 'map.set', projectRoot: 'D:\\work\\web', connectionId: 'c1', projectPath: 'team/web' })
+    expect(await server.mapping('d:/work/web/')).toEqual({ connectionId: 'c1', projectPath: 'team/web' })
+  })
+
+  // Final review M1: a check that finds the token good again resumes the connection's watches
+  it('resumes a connection’s watches when a check finds its token good', async () => {
+    const { server, calls } = rig({ '/version': { json: { version: '19.6.2' } } })
+    await server.handle({ v: 1, type: 'connection.check', id: 'c1' })
+    expect(calls).toContainEqual(['token', 'c1'])
+  })
+
+  // Final review M5: a removed connection takes its watches and the links to it along
+  it('removes a connection with its watches and the projects linked to it', async () => {
+    const { server, calls, store } = rig()
+    await server.handle({ v: 1, type: 'map.set', projectRoot: ROOT, connectionId: 'c1', projectPath: 'team/web' })
+    await server.handle({ v: 1, type: 'connection.remove', id: 'c1' })
+    expect(calls).toContainEqual(['watches.removeByConnection', 'c1'])
+    expect([...store.keys()].filter((k) => k.startsWith(MAP_PREFIX))).toEqual([])
+  })
+
+  // Final review I6
+  it('shows the remote without its user and token when nothing matches it', async () => {
+    const { server } = rig({}, 'https://oauth2:glpat-x1@github.com/g/web.git')
+    expect(await server.handle({ v: 1, type: 'mr.view', projectRoot: ROOT })).toMatchObject({ match: null, remote: 'https://github.com/g/web.git' })
   })
 
   it('links a project by hand and unlinks it', async () => {

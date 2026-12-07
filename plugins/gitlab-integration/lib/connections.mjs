@@ -66,8 +66,13 @@ export function createConnections(d) {
       const [list, grants] = await Promise.all([read(), d.net.origins()])
       return list.map((c) => {
         const holds = agentsHold(c, grants)
-        return { ...c, agents: holds ? c.agents : { on: false }, agentsDropped: c.agents.on && !holds }
+        return { ...c, agents: holds ? c.agents : { on: false }, agentsDropped: c.agents.on && !holds, access: grants.find((g) => g.origin === c.origin)?.access ?? null }
       })
+    },
+
+    /** What Astera lets the plugin do at a connection's address now: send, read, or nothing. @param {{ origin: string }} c */
+    async access(c) {
+      return (await d.net.origins()).find((g) => g.origin === c.origin)?.access ?? null
     },
 
     /** @param {string} id @returns {Promise<Connection | undefined>} */

@@ -7,11 +7,12 @@ job logs, and open or comment on a merge request only after you press Send.
 ## What it does
 
 - **Connections.** Add a GitLab by its address (`https://gitlab.com`, or a server of your own, at its root or under a path
-  such as `https://example.com/gitlab`). Astera first asks whether the plugin may reach that address, then asks you for a
-  token bound to it. The panel shows the GitLab version and the token's scopes (GitLab 16.0 or later says them):
+  such as `https://example.com/gitlab`). Astera first asks whether the plugin may reach that address (tick **Allow
+  sending too** there to open and comment on merge requests, or press **Allow sending** on the connection later), then
+  asks you for a token bound to it. The panel shows the GitLab version and the token's scopes (GitLab 16.0 or later says them):
   `read_api` is enough to read, `api` is needed to open and comment on merge requests.
 - **Watches and proposals.** In a project's panel, watch a GitLab project for issues carrying a label (`astera` by
-  default), checked every 5 minutes (1 to 60). A new issue with the label becomes a proposal in that project's panel and
+  default), checked every 5 minutes (1 to 60), at most 20 watches in all. A new issue with the label becomes a proposal in that project's panel and
   in the status bar (`GitLab 3`). The same issue is never proposed twice, also after it is edited or Astera restarts. The
   first check of a new watch proposes the newest 50 open issues with the label. **Make a job** opens Astera's own window
   for making a job from that issue, where you make it; **Hide** removes the proposal. A proposal also goes when the issue

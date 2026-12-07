@@ -31,7 +31,7 @@
         "name": "connections",
         "title": "List the GitLab connections agents may use",
         "effect": "read",
-        "description": "Lists the GitLab connections the person allowed AI agents to use in GitLab Integration: each with its id, its name, its address and whether its token may create and comment on merge requests (the api scope). Pass a connection's id as `connection` to the other tools. When the GitLab you need is missing, ask the person to turn on Allow AI agents for it in GitLab Integration.",
+        "description": "Lists the GitLab connections the person allowed AI agents to use in GitLab Integration: each with its id, its name, its address, whether Astera lets the plugin send to it (canSend) and the token's scopes when GitLab says them; opening and commenting on merge requests needs canSend and the api scope. Pass a connection's id as `connection` to the other tools. When the GitLab you need is missing, ask the person to turn on Allow AI agents for it in GitLab Integration.",
         "input": { "type": "object", "properties": {} }
       },
       {

@@ -12,7 +12,9 @@ describe('watchStatus', () => {
   it('says the last check, an error in the person’s words, and whether its connection is paused', () => {
     expect(view.watchStatus({ lastPollAt: '10:00' }, t, when)).toEqual({ tone: 'ok', text: 'Checked at 10:00', paused: false })
     expect(view.watchStatus({}, t, when)).toEqual({ tone: 'idle', text: 'Not checked yet', paused: false })
-    expect(view.watchStatus({ error: { kind: 'auth' }, paused: true }, t, when)).toMatchObject({ tone: 'err', paused: true, text: expect.stringContaining('refused the token') })
+    expect(view.watchStatus({ error: { kind: 'auth', at: '10:05' }, paused: true }, t, when)).toMatchObject({ tone: 'err', paused: true, text: expect.stringContaining('refused the token') })
+    // Final review M12: an error says when it happened
+    expect(view.watchStatus({ error: { kind: 'auth', at: '10:05' } }, t, when).text).toContain('at 10:05')
     expect(view.watchStatus({ error: { kind: 'rate' } }, t, when).text).toContain('asked to wait')
     expect(view.watchStatus({ error: { kind: 'something new' } }, t, when).text).toBe(t('errOther'))
   })
@@ -32,6 +34,15 @@ describe('elsewhereLine', () => {
       'Other projects have proposals too: billing 2, api 1. Open this panel there to see them.'
     )
     expect(view.elsewhereLine([], t)).toBeNull()
+  })
+})
+
+// Final review M6: a refusal's code reads as words in the panel's language
+describe('problemText', () => {
+  it('words a known code, and keeps an unknown one as it came', () => {
+    expect(view.problemText('not-https', t)).toBe(t('pNotHttps'))
+    expect(view.problemText('read-only', t)).toBe(t('pReadOnly'))
+    expect(view.problemText('something else', t)).toBe('something else')
   })
 })
 

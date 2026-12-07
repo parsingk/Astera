@@ -47,6 +47,15 @@ describe('the completion check', () => {
     expect(await none.check.runCheck(input())).toMatchObject({ status: 'unknown', summary: expect.stringContaining('no origin remote') })
   })
 
+  // Final review I6: a remote that carries a user and a token is shown without them
+  it('names a remote without the user and token it may carry', async () => {
+    const { check } = rig({ remote: 'https://oauth2:glpat-secret123@github.com/g/web.git' })
+    const r = await check.runCheck(input())
+    expect(r.summary).toContain('https://github.com/g/web.git')
+    expect(r.summary).not.toContain('glpat-secret123')
+    expect(r.summary).not.toContain('oauth2')
+  })
+
   it('commit not on GitLab (404) -> unknown asking to push', async () => {
     const { check } = rig({ routes: { ...PROJECT } })
     expect(await check.runCheck(input())).toMatchObject({ status: 'unknown', summary: expect.stringContaining('push the branch') })

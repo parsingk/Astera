@@ -90,7 +90,7 @@ export default {
     const server = createServer({ connections, watches, tools, storage: ctx.storage, git: gitDeps, log: (line) => ctx.log.error(line) })
     const check = createCheck({ connections, mapping: server.mapping, git: gitDeps, now: Date.now })
     parts = { watches, source, check, tools, server }
-    void watches.start()
+    void watches.start().catch((e) => ctx.log.error(`watches could not start: ${e instanceof Error ? e.message : String(e)}`))
     ctx.signal.addEventListener(
       'abort',
       () => {
@@ -121,9 +121,9 @@ export default {
     if (parts === null) return { status: 'error', summary: NOT_RUNNING }
     return parts.check.runCheck(input)
   },
-  async callTool(name, input, call) {
+  async callTool(name, input, call, ctx) {
     if (parts === null) return { refused: { problem: 'not-running', detail: NOT_RUNNING } }
-    return parts.tools.callTool(name, input, call)
+    return parts.tools.callTool(name, input, call, ctx.signal)
   },
   async onPanelMessage(message) {
     if (parts === null) return { v: 1, ok: false, problem: 'not-running', detail: NOT_RUNNING }

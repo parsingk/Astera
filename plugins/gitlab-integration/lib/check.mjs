@@ -6,7 +6,7 @@
 // skipped or manual one goes to a person as unknown. Merged results pipelines (GitLab Premium) run on a merge commit, not
 // the branch head, so they are not found here and end as unknown.
 import { loadUi } from './ui.mjs'
-import { matchConnection, parseRemote } from './remote.mjs'
+import { displayRemote, matchConnection, parseRemote } from './remote.mjs'
 
 const NO_PIPELINE_WAIT_MS = 10 * 60_000
 const DIAGNOSTICS_MAX = 20
@@ -64,7 +64,7 @@ export function createCheck(d) {
             summary:
               remoteUrl === null
                 ? 'the folder has no origin remote: map the project to a GitLab project in GitLab Integration\'s panel'
-                : `no GitLab connection matches the origin remote ${remoteUrl}: add the GitLab in GitLab Integration's panel, or map the project`
+                : `no GitLab connection matches the origin remote ${displayRemote(remoteUrl)}: add the GitLab in GitLab Integration's panel, or map the project`
           }
         }
         const c = found.connection

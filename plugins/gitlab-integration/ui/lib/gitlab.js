@@ -25,7 +25,8 @@
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && LOOPBACK.has(u.hostname))) return { ok: false, problem: 'not-https' }
     if (u.username !== '' || u.password !== '') return { ok: false, problem: 'credentials' }
     if (u.search !== '' || u.hash !== '' || String(input).includes('?') || String(input).includes('#')) return { ok: false, problem: 'query-or-hash' }
-    return { ok: true, origin: u.origin, basePath: u.pathname.replace(/\/+$/, '') }
+    // An address pasted with GitLab's API path is the GitLab under it
+    return { ok: true, origin: u.origin, basePath: u.pathname.replace(/\/+$/, '').replace(/\/api\/v4$/, '') }
   }
 
   /** A project's path (group/name, nested groups allowed) or numeric id, as one path segment. */

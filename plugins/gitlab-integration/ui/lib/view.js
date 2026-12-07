@@ -15,7 +15,7 @@
 
   /** A watch row's last check: `tone` ok, err or idle, and its words. `when` formats an ISO time for the person. */
   function watchStatus(row, t, when) {
-    if (row.error) return { tone: 'err', text: t(ERROR_KEYS[row.error.kind] ?? 'errOther'), paused: row.paused === true }
+    if (row.error) return { tone: 'err', text: `${t(ERROR_KEYS[row.error.kind] ?? 'errOther')}${row.error.at ? ` (${when(row.error.at)})` : ''}`, paused: row.paused === true }
     if (row.lastPollAt) return { tone: 'ok', text: t('checkedAt', { time: when(row.lastPollAt) }), paused: false }
     return { tone: 'idle', text: t('neverChecked'), paused: false }
   }
@@ -42,8 +42,29 @@
     return 'idle'
   }
 
+  const PROBLEM_KEYS = {
+    'not-https': 'pNotHttps',
+    credentials: 'pCredentials',
+    'query-or-hash': 'pQueryOrHash',
+    'not-a-url': 'pNotAUrl',
+    'bad-label': 'pBadLabel',
+    'bad-secret': 'pBadSecret',
+    'no-project': 'pNoProject',
+    'no-connection': 'pNoConnection',
+    'bad-project': 'pBadProject',
+    'bad-interval': 'pBadInterval',
+    'too-many': 'pTooMany',
+    exists: 'pExists',
+    'not-granted': 'pNotGranted',
+    'read-only': 'pReadOnly',
+    gone: 'pGone'
+  }
+
+  /** A refusal's code in the panel's words, or the code as it came when the panel has none for it. */
+  const problemText = (code, t) => (PROBLEM_KEYS[code] ? t(PROBLEM_KEYS[code]) : String(code))
+
   /** Whole minutes a card has left, at least 0. */
   const minutesLeft = (expiresAt, now) => Math.max(0, Math.ceil((expiresAt - now) / 60_000))
 
-  ;(globalThis.gitlab ??= {}).view = { watchStatus, scopeLine, elsewhereLine, pipelineTone, minutesLeft }
+  ;(globalThis.gitlab ??= {}).view = { watchStatus, scopeLine, elsewhereLine, pipelineTone, minutesLeft, problemText }
 })()

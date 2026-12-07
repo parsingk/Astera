@@ -38,7 +38,7 @@ describe('connections', () => {
     const { c, store } = rig()
     const added = await c.add({ url: 'https://gitlab.example.com/gitlab/', label: 'Company GitLab', tokenSecret: 'gitlab.ab12cd34' })
     expect(added).toEqual({ id: 'id1', origin: 'https://gitlab.example.com', basePath: '/gitlab', tokenSecret: 'gitlab.ab12cd34', label: 'Company GitLab', agents: { on: false } })
-    expect(await c.list()).toEqual([{ ...added, agentsDropped: false }])
+    expect(await c.list()).toEqual([{ ...added, agentsDropped: false, access: 'send' }])
     expect(store.get(CONNECTIONS_KEY)).toEqual([added])
   })
 
@@ -56,6 +56,17 @@ describe('connections', () => {
     await c.add({ url: 'https://gitlab.example.com/a', label: 'A', tokenSecret: 'gitlab.a' })
     await c.add({ url: 'https://gitlab.example.com/b', label: 'B', tokenSecret: 'gitlab.b' })
     expect((await c.list()).map((x: { basePath: string }) => x.basePath)).toEqual(['/a', '/b'])
+  })
+
+  // Final review I5: whether Astera lets the plugin send to the address, so a change is refused before its card
+  it('says the access its address is granted: send, read, or none', async () => {
+    const { c, grants } = rig()
+    const a = await c.add({ url: 'https://gitlab.example.com', label: 'A', tokenSecret: 'gitlab.a' })
+    expect(await c.access(a)).toBe('send')
+    grants[0] = { ...grants[0], access: 'read' }
+    expect(await c.access(a)).toBe('read')
+    grants.length = 0
+    expect(await c.access(a)).toBeNull()
   })
 
   it('removes a connection', async () => {

@@ -4,7 +4,7 @@
 // request and pipelines of the project's branch, the project linked to a GitLab project by hand, and the agent cards. Every
 // answer is `{ v: 1, ok: true, ... }` or `{ v: 1, ok: false, problem, detail }`.
 import { loadUi } from './ui.mjs'
-import { matchConnection, parseRemote } from './remote.mjs'
+import { displayRemote, matchConnection, parseRemote } from './remote.mjs'
 import { projectKeyOf } from './watches.mjs'
 
 export const MAP_PREFIX = 'map:'
@@ -23,13 +23,16 @@ const no = (problem, detail) => ({ v: 1, ok: false, problem, detail })
  *   connections: ReturnType<typeof import('./connections.mjs').createConnections>,
  *   watches: ReturnType<typeof import('./watches.mjs').createWatches>,
  *   tools: ReturnType<typeof import('./agentTools.mjs').createAgentTools>,
- *   storage: { get(key: string): Promise<unknown>, set(key: string, value: unknown): Promise<void> },
+ *   storage: { get(key: string): Promise<unknown>, set(key: string, value: unknown): Promise<void>, delete?(key: string): Promise<void>, keys?(): Promise<string[]> },
  *   git: { remote(root: string): Promise<string | null>, branch(root: string): Promise<string | null>, head(root: string): Promise<string | null> },
  *   log: (line: string) => void
  * }} d
  */
 export function createServer(d) {
   const { api } = loadUi()
+
+  /** @param {string} key */
+  const drop = (key) => (d.storage.delete ? d.storage.delete(key) : d.storage.set(key, null))
 
   /** The mapping the person set for a project, or null. @param {string} root */
   async function mapping(root) {
@@ -48,7 +51,7 @@ export function createServer(d) {
   async function mrView(root) {
     const remoteUrl = await d.git.remote(root)
     const found = matchConnection(remoteUrl ? parseRemote(remoteUrl) : null, await d.connections.list(), await mapping(root))
-    if (!found) return reply({ match: null, remote: remoteUrl })
+    if (!found) return reply({ match: null, remote: remoteUrl === null ? null : displayRemote(remoteUrl) })
     const c = found.connection
     const ask = async (/** @type {{ method: string, path: string, query?: Record<string, unknown> }} */ r) => {
       const a = await d.connections.request(c, r)
@@ -89,6 +92,8 @@ export function createServer(d) {
     const version = isObject(v.json) && typeof v.json.version === 'string' ? v.json.version : null
     const s = await d.connections.request(c, { method: 'GET', path: '/personal_access_tokens/self' }).catch(() => null)
     const scopes = s && s.status === 200 && isObject(s.json) && Array.isArray(s.json.scopes) ? s.json.scopes.filter((x) => typeof x === 'string') : null
+    // The token is good: a connection paused by a refused token is asked again
+    d.watches.onTokenChanged(id)
     return reply({ id, tokenRefused: false, version, scopes })
   }
 
@@ -108,9 +113,18 @@ export function createServer(d) {
           const r = await d.connections.add({ url: m.url, label: m.label, tokenSecret: m.tokenSecret })
           return 'problem' in r ? no(r.problem, 'the connection was not added') : reply({ connection: r })
         }
-        case 'connection.remove':
-          await d.connections.remove(String(m.id))
+        case 'connection.remove': {
+          const id = String(m.id)
+          await d.watches.removeByConnection(id)
+          // The projects linked to it by hand are linked to nothing now
+          for (const k of (await d.storage.keys?.()) ?? []) {
+            if (!k.startsWith(MAP_PREFIX)) continue
+            const v = await d.storage.get(k)
+            if (isObject(v) && v.connectionId === id) await drop(k)
+          }
+          await d.connections.remove(id)
           return reply({})
+        }
         case 'connection.agents': {
           if (typeof m.on !== 'boolean') return no('bad-message', 'connection.agents takes { id, on }')
           const r = await d.connections.setAgents(String(m.id), m.on)
@@ -129,7 +143,7 @@ export function createServer(d) {
           await d.watches.remove(String(m.id))
           return reply({})
         case 'watch.poll':
-          void d.watches.pollNow(String(m.id))
+          void d.watches.pollNow(String(m.id)).catch((e) => d.log(`a poll failed: ${e instanceof Error ? e.message : String(e)}`))
           return reply({})
         case 'proposal.hide':
           await d.watches.hide(projectKeyOf(root), String(m.id))
@@ -142,7 +156,7 @@ export function createServer(d) {
           return reply({})
         }
         case 'map.clear':
-          await d.storage.set(MAP_PREFIX + projectKeyOf(root), null)
+          await drop(MAP_PREFIX + projectKeyOf(root))
           return reply({})
         case 'agent.pending': {
           const all = d.tools.pending()

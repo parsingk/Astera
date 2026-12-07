@@ -12,6 +12,12 @@ describe('normalizeBase', () => {
     expect(api.normalizeBase('  https://h:8443/a/b  ')).toEqual({ ok: true, origin: 'https://h:8443', basePath: '/a/b' })
   })
 
+  // Final review M13
+  it('takes an address pasted with /api/v4 as the GitLab under it', () => {
+    expect(api.normalizeBase('https://h/gitlab/api/v4/')).toEqual({ ok: true, origin: 'https://h', basePath: '/gitlab' })
+    expect(api.normalizeBase('https://gitlab.com/api/v4')).toEqual({ ok: true, origin: 'https://gitlab.com', basePath: '' })
+  })
+
   it('refuses http except on this computer, credentials in the address, a query or a hash, and what is not an address', () => {
     expect(api.normalizeBase('http://gitlab.example.com')).toEqual({ ok: false, problem: 'not-https' })
     expect(api.normalizeBase('http://localhost:8080')).toEqual({ ok: true, origin: 'http://localhost:8080', basePath: '' })

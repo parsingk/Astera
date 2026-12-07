@@ -34,6 +34,20 @@ export function parseRemote(url) {
   return { host: u.hostname.toLowerCase(), ...(u.port !== '' ? { port: Number(u.port) } : {}), path }
 }
 
+/** A remote as a person may read it: an address's user and password (a token, often) taken out. @param {string} url */
+export function displayRemote(url) {
+  const s = String(url ?? '').trim()
+  try {
+    const u = new URL(s)
+    if (u.username === '' && u.password === '') return s
+    u.username = ''
+    u.password = ''
+    return u.toString()
+  } catch {
+    return s
+  }
+}
+
 /**
  * The connection and project path of a remote, or null. A mapping `{ connectionId, projectPath }` the person set wins
  * while its connection exists.

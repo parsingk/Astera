@@ -5,6 +5,7 @@
 // (`call.approveBy`), and the same call asked again waits on the same card, so nothing is posted twice. What agents asked
 // is recorded by Astera itself, which the panel reads with `window.astera.agentCalls()`.
 import { loadUi } from './ui.mjs'
+import { goodProjectPath } from './watches.mjs'
 
 /** The most of a job's log a tool answers, in bytes: its end, where a failure is. */
 export const LOG_MAX = 16_384
@@ -12,6 +13,10 @@ const TEXT_MAX = 20_000
 const COMMENT_MAX = 10_000
 const PER_PAGE = 20
 const APPROVAL_MS = 600_000
+/** The broker's refusals that come before anything is sent: a change refused so never reached GitLab. */
+const BEFORE_SENDING = new Set(['NOT_GRANTED', 'PRIVATE_ADDRESS', 'BLOCKED_ADDRESS', 'ORIGIN_NOT_LISTED', 'SECRET_UNKNOWN', 'SECRET_NOT_BOUND', 'BAD_REQUEST', 'TOO_MANY_REQUESTS', 'TLS'])
+/** The code of a broker refusal (`CODE: sentence`), or null. @param {unknown} e */
+const codeOf = (e) => /^([A-Z_]+): /.exec(e instanceof Error ? e.message : String(e))?.[1] ?? null
 
 /** @typedef {{ id: string, origin: string, basePath: string, label: string }} Conn */
 /** @typedef {{ status: number, headers: Record<string, string>, text: string, json?: unknown }} Answer */
@@ -55,7 +60,7 @@ function tail(text, max) {
 
 /**
  * @param {{
- *   connections: { get(id: string): Promise<Conn | undefined>, allowedForAgents(): Promise<Conn[]>, request(c: Conn, r: { method: string, path: string, query?: Record<string, unknown>, body?: unknown }): Promise<Answer> },
+ *   connections: { get(id: string): Promise<Conn | undefined>, allowedForAgents(): Promise<Conn[]>, access(c: Conn): Promise<'read' | 'send' | null>, request(c: Conn, r: { method: string, path: string, query?: Record<string, unknown>, body?: unknown }, signal?: AbortSignal): Promise<Answer & { truncated?: true }> },
  *   post(message: object): Promise<void>,
  *   now(): number,
  *   newId(): string,
@@ -65,7 +70,7 @@ function tail(text, max) {
  */
 export function createAgentTools(d) {
   const { api } = loadUi()
-  /** Cards waiting, by card id. @type {Map<string, { card: Card, send: () => Promise<Result>, resolve(r: Result): void, timer: unknown, claimed: boolean }>} */
+  /** Cards waiting, by card id. @type {Map<string, { card: Card, connectionId: string, send: () => Promise<Result>, resolve(r: Result): void, timer: unknown, claimed: boolean }>} */
   const open = new Map()
   /** A change call's answer, by call id: the same call again waits on it. @type {Map<string, Promise<Result>>} */
   const byCall = new Map()
@@ -89,9 +94,9 @@ export function createAgentTools(d) {
     return c
   }
 
-  /** @param {Conn} c @param {{ method: string, path: string, query?: Record<string, unknown>, body?: unknown }} r */
-  async function ask(c, r) {
-    const a = await d.connections.request(c, r)
+  /** @param {Conn} c @param {{ method: string, path: string, query?: Record<string, unknown>, body?: unknown }} r @param {AbortSignal} [signal] */
+  async function ask(c, r, signal) {
+    const a = await d.connections.request(c, r, signal)
     const k = api.classify(a.status, a.headers, d.now())
     if (k.kind === 'ok') return a
     if (k.kind === 'auth') throw new Refusal('token-refused', `GitLab refused the token of ${c.label}: the person can change it in GitLab Integration`)
@@ -101,17 +106,21 @@ export function createAgentTools(d) {
     throw new Refusal('failed', `GitLab answered ${a.status}`)
   }
 
-  /** @param {Record<string, unknown>} i */
-  const project = (i) => api.projectId(str(i.project, 'project'))
+  /** A project's path or numeric id, never one with an empty, `.` or `..` segment. @param {Record<string, unknown>} i */
+  const project = (i) => {
+    const p = str(i.project, 'project')
+    if (!/^\d+$/.test(p) && !goodProjectPath(p)) throw new BadInput('project is a path such as group/name, with no empty, . or .. part, or a numeric id')
+    return api.projectId(p)
+  }
 
-  /** @type {Record<string, (c: Conn, i: Record<string, unknown>) => Promise<Result>>} */
+  /** @type {Record<string, (c: Conn, i: Record<string, unknown>, signal?: AbortSignal) => Promise<Result>>} */
   const READS = {
-    async issues(c, i) {
+    async issues(c, i, signal) {
       const a = await ask(c, {
         method: 'GET',
         path: `/projects/${project(i)}/issues`,
         query: { state: i.state ?? 'opened', labels: i.labels, search: i.search, page: i.page ?? 1, per_page: PER_PAGE, order_by: 'updated_at', sort: 'desc' }
-      })
+      }, signal)
       const data = (Array.isArray(a.json) ? a.json : []).filter(isObject).map((x) => ({
         iid: x.iid,
         title: x.title,
@@ -124,8 +133,8 @@ export function createAgentTools(d) {
       }))
       return { summary: `${data.length} issues`, data }
     },
-    async issue(c, i) {
-      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/issues/${int(i.iid, 'iid')}` })
+    async issue(c, i, signal) {
+      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/issues/${int(i.iid, 'iid')}` }, signal)
       const x = isObject(a.json) ? a.json : {}
       return {
         summary: `issue #${String(x.iid)}: ${cutText(x.title, 200)}`,
@@ -142,12 +151,12 @@ export function createAgentTools(d) {
         }
       }
     },
-    async merge_requests(c, i) {
+    async merge_requests(c, i, signal) {
       const a = await ask(c, {
         method: 'GET',
         path: `/projects/${project(i)}/merge_requests`,
         query: { state: i.state ?? 'opened', source_branch: i.source_branch, page: i.page ?? 1, per_page: PER_PAGE, order_by: 'updated_at', sort: 'desc' }
-      })
+      }, signal)
       const data = (Array.isArray(a.json) ? a.json : []).filter(isObject).map((x) => ({
         iid: x.iid,
         title: x.title,
@@ -161,8 +170,8 @@ export function createAgentTools(d) {
       }))
       return { summary: `${data.length} merge requests`, data }
     },
-    async merge_request(c, i) {
-      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/merge_requests/${int(i.iid, 'iid')}` })
+    async merge_request(c, i, signal) {
+      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/merge_requests/${int(i.iid, 'iid')}` }, signal)
       const x = isObject(a.json) ? a.json : {}
       const p = isObject(x.head_pipeline) ? x.head_pipeline : null
       return {
@@ -181,37 +190,43 @@ export function createAgentTools(d) {
         }
       }
     },
-    async pipelines(c, i) {
-      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/pipelines`, query: { sha: i.sha, ref: i.ref, page: i.page ?? 1, per_page: PER_PAGE, order_by: 'id', sort: 'desc' } })
+    async pipelines(c, i, signal) {
+      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/pipelines`, query: { sha: i.sha, ref: i.ref, page: i.page ?? 1, per_page: PER_PAGE, order_by: 'id', sort: 'desc' } }, signal)
       const data = (Array.isArray(a.json) ? a.json : []).filter(isObject).map((x) => ({ id: x.id, status: x.status, commit: x.sha, ref: x.ref, createdAt: x.created_at, url: x.web_url }))
       return { summary: `${data.length} pipelines`, data }
     },
-    async pipeline_jobs(c, i) {
-      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/pipelines/${int(i.pipeline, 'pipeline')}/jobs`, query: { per_page: 100 } })
+    async pipeline_jobs(c, i, signal) {
+      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/pipelines/${int(i.pipeline, 'pipeline')}/jobs`, query: { per_page: 100 } }, signal)
       const data = (Array.isArray(a.json) ? a.json : [])
         .filter(isObject)
         .map((x) => ({ id: x.id, name: x.name, stage: x.stage, status: x.status, allowFailure: x.allow_failure === true, seconds: x.duration ?? null, url: x.web_url }))
       return { summary: `${data.length} jobs`, data }
     },
-    async job_log(c, i) {
+    async job_log(c, i, signal) {
       const job = int(i.job, 'job')
-      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/jobs/${job}/trace` })
+      const a = await ask(c, { method: 'GET', path: `/projects/${project(i)}/jobs/${job}/trace` }, signal)
       const t = tail(plainLog(a.text), LOG_MAX)
+      // The broker reads at most 20 MiB: past that, the end it holds is not the log's end
+      if (a.truncated) return { summary: `the end of the first 20 MiB of job ${job}'s log: the log is longer, and Astera read no further`, data: { ...t, cut: true, brokerCut: true } }
       return { summary: `the last ${t.cut ? '16 KB' : 'part'} of job ${job}'s log`, data: t }
     }
   }
 
   /**
    * A card for a change, waiting for the person: resolves with what the send answered, or why nothing went out.
-   * @param {Omit<Card, 'id' | 'expiresAt'>} card @param {() => Promise<Result>} send @param {Call} call @returns {Promise<Result>}
+   * @param {Conn} c @param {Omit<Card, 'id' | 'expiresAt'>} card @param {() => Promise<Result>} send @param {Call} call @returns {Promise<Result>}
    */
-  function waitForPerson(card, send, call) {
+  async function waitForPerson(c, card, send, call) {
+    // Astera lets the plugin only read from the address: a card would offer a change that cannot go out
+    if ((await d.connections.access(c)) !== 'send')
+      throw new Refusal('read-only', `Astera lets GitLab Integration only read from ${c.origin}: ask the person to allow sending to it with Allow sending on the connection in GitLab Integration's panel`)
     const expiresAt = call.approveBy !== null && !Number.isNaN(Date.parse(call.approveBy)) ? Date.parse(call.approveBy) : d.now() + APPROVAL_MS
     /** @type {Card} */
     const full = { id: d.newId(), ...card, expiresAt }
     return new Promise((resolve) => {
       const o = {
         card: full,
+        connectionId: c.id,
         send,
         resolve,
         claimed: false,
@@ -252,6 +267,7 @@ export function createAgentTools(d) {
       if (found) return found
       const payload = { source_branch: source, target_branch: target, title, ...(description !== '' ? { description } : {}) }
       return waitForPerson(
+        c,
         {
           callId: call.id,
           tool: 'create_merge_request',
@@ -281,6 +297,7 @@ export function createAgentTools(d) {
       if (i.body.length > COMMENT_MAX) throw new BadInput('body is at most 10,000 characters')
       const body = i.body
       return waitForPerson(
+        c,
         {
           callId: call.id,
           tool: 'comment_merge_request',
@@ -306,16 +323,23 @@ export function createAgentTools(d) {
 
   return {
     /**
-     * @param {string} name @param {Record<string, unknown>} input @param {Call} call @returns {Promise<Result>}
+     * @param {string} name @param {Record<string, unknown>} input @param {Call} call @param {AbortSignal} [signal] the call's: Astera stopped waiting
+     * @returns {Promise<Result>}
      */
-    async callTool(name, input, call) {
+    async callTool(name, input, call, signal) {
       try {
         if (name === 'connections') {
           const list = await d.connections.allowedForAgents()
-          return { summary: `${list.length} GitLab connections`, data: list.map((c) => ({ id: c.id, label: c.label, address: `${c.origin}${c.basePath}` })) }
+          const data = []
+          for (const c of list) {
+            const s = await d.connections.request(c, { method: 'GET', path: '/personal_access_tokens/self' }, signal).catch(() => null)
+            const scopes = s && s.status === 200 && isObject(s.json) && Array.isArray(s.json.scopes) ? s.json.scopes.filter((x) => typeof x === 'string') : null
+            data.push({ id: c.id, label: c.label, address: `${c.origin}${c.basePath}`, canSend: (await d.connections.access(c)) === 'send', scopes })
+          }
+          return { summary: `${data.length} GitLab connections`, data }
         }
         const read = READS[name]
-        if (read) return await read(await allowed(input.connection), input)
+        if (read) return await read(await allowed(input.connection), input, signal)
         const change = CHANGES[name]
         if (!change) return refuse('unknown-tool', `GitLab Integration has no tool ${name.slice(0, 60)}`)
         const known = byCall.get(call.id)
@@ -342,9 +366,17 @@ export function createAgentTools(d) {
       const o = typeof id === 'string' ? open.get(id) : undefined
       if (!o || o.claimed) return { claimed: false, done: Promise.resolve() }
       o.claimed = true
-      const done = o
-        .send()
-        .catch((e) => refuse('failed', `the request may not have reached GitLab: ${e instanceof Error ? e.message : String(e)}`))
+      const done = (async () => {
+        // The agent switch is asked again: one turned off while the card waited sends nothing
+        if (!(await d.connections.allowedForAgents()).some((c) => c.id === o.connectionId))
+          return refuse('not-allowed', 'Allow AI agents was turned off for this connection before Send: nothing was sent')
+        return o.send()
+      })()
+        .catch((e) =>
+          BEFORE_SENDING.has(codeOf(e) ?? '')
+            ? refuse('not-sent', `nothing reached GitLab: ${e instanceof Error ? e.message : String(e)}`)
+            : refuse('failed', `the request may have reached GitLab: ${e instanceof Error ? e.message : String(e)}`)
+        )
         .then((r) => end(o.card.id, r))
       return { claimed: true, done }
     },

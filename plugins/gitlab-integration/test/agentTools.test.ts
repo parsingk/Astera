@@ -14,21 +14,24 @@ const call = (id: string, effect: 'read' | 'change' = 'read') => ({
   agent: { session: 's1', name: 'web', vendor: 'claude' }
 })
 
-function rig(o: { allowed?: boolean; routes?: Record<string, unknown>; status?: Record<string, number> } = {}) {
-  const asked: Req[] = []
+function rig(o: { allowed?: boolean; routes?: Record<string, unknown>; status?: Record<string, number>; access?: 'read' | 'send' | null; throwOn?: string; truncated?: boolean } = {}) {
+  const asked: (Req & { signal?: unknown })[] = []
+  let allowed = o.allowed !== false
   const posts: { type: string; request?: Record<string, unknown>; id?: string }[] = []
   const timers: (() => void)[] = []
   let n = 0
   const tools = createAgentTools({
     connections: {
       get: async (id: string) => (id === 'c1' ? conn : undefined),
-      allowedForAgents: async () => (o.allowed === false ? [] : [conn]),
-      request: async (_c: unknown, r: Req) => {
-        asked.push(r)
+      allowedForAgents: async () => (allowed ? [conn] : []),
+      access: async () => (o.access === undefined ? 'send' : o.access),
+      request: async (_c: unknown, r: Req, signal?: unknown) => {
+        asked.push(signal !== undefined ? { ...r, signal } : r)
+        if (o.throwOn && `${r.method} ${r.path}` === o.throwOn) throw new Error('NOT_GRANTED: gitlab.example.com was allowed for reading only')
         const key = `${r.method} ${r.path}`
         const status = o.status?.[key] ?? (key in (o.routes ?? {}) ? 200 : 404)
         const v = (o.routes ?? {})[key]
-        return { status, headers: {}, text: typeof v === 'string' ? v : '', ...(status < 300 && typeof v !== 'string' ? { json: v } : {}) }
+        return { status, headers: {}, text: typeof v === 'string' ? v : '', ...(status < 300 && typeof v !== 'string' ? { json: v } : {}), ...(o.truncated ? { truncated: true } : {}) }
       }
     },
     post: async (m: { type: string }) => void posts.push(m as never),
@@ -40,7 +43,7 @@ function rig(o: { allowed?: boolean; routes?: Record<string, unknown>; status?: 
     }) as never,
     clearTimeout: (() => {}) as never
   })
-  return { tools, asked, posts, timers }
+  return { tools, asked, posts, timers, switchOff: () => void (allowed = false) }
 }
 
 describe('read tools', () => {
@@ -51,10 +54,10 @@ describe('read tools', () => {
     expect(asked).toEqual([])
   })
 
-  it('connections lists the allowed ones, no secret', async () => {
-    const { tools } = rig()
+  it('connections lists the allowed ones, whether they may send and the token scopes, no secret', async () => {
+    const { tools } = rig({ routes: { 'GET /personal_access_tokens/self': { scopes: ['api', 'read_api'] } } })
     const r = await tools.callTool('connections', {}, call('k0'))
-    expect(r.data).toEqual([{ id: 'c1', label: 'Company GitLab', address: 'https://gitlab.example.com' }])
+    expect(r.data).toEqual([{ id: 'c1', label: 'Company GitLab', address: 'https://gitlab.example.com', canSend: true, scopes: ['api', 'read_api'] }])
     expect(JSON.stringify(r)).not.toContain('gitlab.a')
   })
 
@@ -103,6 +106,23 @@ describe('read tools', () => {
     const { tools } = rig({ routes: { 'GET /projects/7/jobs/6/trace': log } })
     const r = await tools.callTool('job_log', { connection: 'c1', project: '7', job: 6 }, call('k4b'))
     expect(r.data.log).toBe('Running tests\nexpected 2, got 3\n')
+  })
+
+  // Final review M8: a log the broker cut at its 20 MiB says so, rather than calling the part before the cut the end
+  it('job_log says when the broker cut the log', async () => {
+    const { tools } = rig({ routes: { 'GET /projects/7/jobs/5/trace': 'start of a huge log' }, truncated: true })
+    const r = await tools.callTool('job_log', { connection: 'c1', project: '7', job: 5 }, call('k4c'))
+    expect(r.data).toMatchObject({ cut: true, brokerCut: true })
+    expect(r.summary).toContain('20 MiB')
+  })
+
+  // Final review M10, M11: the call's own signal reaches GitLab requests; a path of . or .. is never one
+  it('passes the call’s signal on, and refuses a project path with . or ..', async () => {
+    const { tools, asked } = rig({ routes: { 'GET /projects/7/issues/1': { iid: 1 } } })
+    const ac = new AbortController()
+    await tools.callTool('issue', { connection: 'c1', project: '7', iid: 1 }, call('k12'), ac.signal)
+    expect(asked[0].signal).toBe(ac.signal)
+    for (const project of ['..', 'g/../x', '.']) expect(await tools.callTool('issues', { connection: 'c1', project }, call(`k13${project}`))).toEqual({ refused: { problem: 'bad-input', detail: expect.any(String) } })
   })
 
   it('a token GitLab refuses or a project it does not show is refused with its reason', async () => {
@@ -167,6 +187,33 @@ describe('change tools', () => {
     await tools.approve((cards[0].request as Record<string, unknown>).id).done
     await Promise.all([a, b])
     expect(asked.filter((q) => q.method === 'POST')).toHaveLength(1)
+  })
+
+  // Final review I5: Astera lets the plugin only read from the address, so no card is shown for a change that cannot go out
+  it('refuses a change before any card when the address may only be read', async () => {
+    const { tools, posts } = rig({ access: 'read' })
+    expect(await tools.callTool('comment_merge_request', { connection: 'c1', project: '7', iid: 42, body: 'x' }, call('k14', 'change'))).toEqual({
+      refused: { problem: 'read-only', detail: expect.stringContaining('allow sending') }
+    })
+    expect(posts).toEqual([])
+  })
+
+  it('a send the broker refuses before sending answers that nothing went out', async () => {
+    const { tools, posts } = rig({ throwOn: 'POST /projects/7/merge_requests/42/notes' })
+    const pending = tools.callTool('comment_merge_request', { connection: 'c1', project: '7', iid: 42, body: 'x' }, call('k15', 'change'))
+    await new Promise((x) => setTimeout(x, 0))
+    await tools.approve((posts.find((p) => p.type === 'agent.request')?.request as Record<string, unknown>).id).done
+    expect(await pending).toEqual({ refused: { problem: 'not-sent', detail: expect.stringContaining('nothing reached GitLab') } })
+  })
+
+  it('a Send after the connection’s agent switch went off sends nothing', async () => {
+    const { tools, posts, asked, switchOff } = rig({ routes: { 'POST /projects/7/merge_requests/42/notes': { id: 1 } } })
+    const pending = tools.callTool('comment_merge_request', { connection: 'c1', project: '7', iid: 42, body: 'x' }, call('k16', 'change'))
+    await new Promise((x) => setTimeout(x, 0))
+    switchOff()
+    await tools.approve((posts.find((p) => p.type === 'agent.request')?.request as Record<string, unknown>).id).done
+    expect(await pending).toEqual({ refused: { problem: 'not-allowed', detail: expect.any(String) } })
+    expect(asked.filter((q) => q.method === 'POST')).toEqual([])
   })
 
   it('refuses a comment over 10,000 characters before any card', async () => {

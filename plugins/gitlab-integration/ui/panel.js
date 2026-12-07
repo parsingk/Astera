@@ -41,14 +41,35 @@
     return e
   }
   const button = (label, onclick, cls = '') => el('button', { type: 'button', class: cls, text: label, onclick })
+  /** A problem said at the top: a refusal code in the panel's words, anything else as it came. */
   const say = (e) => {
-    problem = t('problem', { detail: e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e) })
+    const text = typeof e === 'string' ? view.problemText(e, t) : null
+    problem = text !== null && text !== e ? text : t('problem', { detail: e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e) })
     render()
   }
+  /** Something the person types into: a background refresh waits until they leave it, so their caret stays. */
+  const typing = () => {
+    const a = document.activeElement
+    return a !== null && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')
+  }
+  let renderHeld = false
+  const renderQuietly = () => {
+    if (typing()) renderHeld = true
+    else render()
+  }
+  document.addEventListener('focusout', () => {
+    if (!renderHeld) return
+    renderHeld = false
+    setTimeout(() => !typing() && render(), 0)
+  })
+  /** A connection whose Remove was pressed once, waiting for the second press. */
+  let confirming = null
   const send = async (type, body = {}) => bridge.host.send({ v: 1, type, projectRoot: project?.root ?? '', ...body })
   const when = (iso) => {
     const d = new Date(iso)
-    return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+    if (Number.isNaN(d.getTime())) return iso
+    const time = d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+    return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString(lang)} ${time}`
   }
   const copyable = (url) =>
     el('span', { class: 'link-line' }, [
@@ -63,10 +84,11 @@
       }, 'small ghost')
     ])
 
-  async function refresh() {
+  async function refresh(quiet = false) {
     const r = await send('state')
     if (r && r.ok) state = r
-    render()
+    if (quiet) renderQuietly()
+    else render()
   }
   async function refreshMr() {
     if (!project) return
@@ -74,7 +96,7 @@
     mr = r && r.ok ? r : { error: r?.detail ?? '' }
     render()
   }
-  async function refreshAgents() {
+  async function refreshAgents(quiet = false) {
     const r = await send('agent.pending')
     cards = r && r.ok ? r.requests : []
     try {
@@ -82,7 +104,8 @@
     } catch {
       calls = []
     }
-    render()
+    if (quiet) renderQuietly()
+    else render()
   }
   async function checkConnection(id) {
     const r = await send('connection.check', { id })
@@ -123,6 +146,8 @@
           button(t('makeJob'), async () => {
             try {
               await bridge.jobs.fromSource(p.id)
+              // Made or not, the window is the person's: the list is read again once they are likely done
+              setTimeout(() => void refresh(true), 4000)
             } catch (e) {
               say(e)
             }
@@ -261,7 +286,19 @@
               say(e)
             }
           }, 'small'),
-          button(t('removeConn'), async () => {
+          button(confirming === c.id ? t('confirmRemove') : t('removeConn'), async () => {
+            if (confirming !== c.id) {
+              confirming = c.id
+              render()
+              setTimeout(() => {
+                if (confirming === c.id) {
+                  confirming = null
+                  render()
+                }
+              }, 5000)
+              return
+            }
+            confirming = null
             try {
               await bridge.secrets.delete(c.tokenSecret).catch(() => {})
               await send('connection.remove', { id: c.id })
@@ -272,6 +309,20 @@
           }, 'small danger')
         ]),
         ch && ch.tokenRefused ? el('p', { class: 'err-text', text: t('errAuth') }) : null,
+        c.access !== 'send'
+          ? el('div', { class: 'link-line' }, [
+              el('span', { class: 'note', text: t('readOnlyHint') }),
+              button(t('allowSend'), async () => {
+                try {
+                  // No token: this only makes Astera ask whether the plugin may send to the address
+                  await bridge.net.request({ method: 'POST', url: api.apiUrl(c, '/markdown'), headers: { 'Content-Type': 'application/json' }, body: '{"text":""}' })
+                } catch (e) {
+                  say(e)
+                }
+                await refresh()
+              }, 'small')
+            ])
+          : null,
         el('div', { class: 'facts' }, [
           el('div', { class: 'stack' }, [el('span', { class: 'k', text: t('version') }), el('span', { text: ch?.version ?? t('unknown') })]),
           el('div', { class: 'stack' }, [el('span', { class: 'k', text: t('scopes') }), el('span', { class: 'mono', text: sc.scopes })]),
@@ -422,12 +473,16 @@
       project = null
     }
     bridge.host.onMessage((m) => {
-      if (m && m.t === 'proposals') void refresh()
-      if (m && (m.type === 'agent.request' || m.type === 'agent.request-end')) void refreshAgents()
+      if (m && m.t === 'proposals') void refresh(true)
+      if (m && (m.type === 'agent.request' || m.type === 'agent.request-end')) void refreshAgents(true)
     })
     await refresh()
     await refreshAgents()
     for (const c of state.connections) void checkConnection(c.id)
+    // Back to this panel: what changed meanwhile (a job made from a proposal, a poll) shows
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void refresh(true)
+    })
     // A card's minutes left
     setInterval(() => tab === 'agents' && render(), 30_000)
   }
