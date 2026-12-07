@@ -159,7 +159,7 @@ describe('watches and proposals', () => {
   })
 
   it('keeps at most 200 proposals per project, oldest first out', async () => {
-    const r = rig()
+    const r = rig({ issues: [issue(999, 0)] })
     const watch = await r.w.add({ projectRoot: ROOT_A, connectionId: 'c1', projectPath: 'g/p' })
     await r.w.pollNow(watch.id)
     r.setIssues(Array.from({ length: 250 }, (_, i) => issue(i + 1, 10 + i)))
