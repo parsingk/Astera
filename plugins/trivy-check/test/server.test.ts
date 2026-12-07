@@ -72,8 +72,15 @@ function rig(o: { version?: string; head?: Array<[string, string]>; base?: Array
     log: () => {}
   })
   const send = (type: string, body: Record<string, unknown> = {}) => server.handle({ v: 1, type, projectRoot: ROOT, ...body }) as Promise<Record<string, any>>
-  const settle = () => new Promise((r) => setTimeout(r, 20))
-  return { server, send, posts, trivy, settle }
+  /** Until the Host has posted `t` as many times as asked: the end of an update or a scan, however long it takes. */
+  const posted = async (t: string, times = 1) => {
+    const t0 = Date.now()
+    while (posts.filter((p) => (p as { t?: string }).t === t).length < times) {
+      if (Date.now() - t0 > 5000) throw new Error(`no ${t} posted`)
+      await new Promise((r) => setTimeout(r, 5))
+    }
+  }
+  return { server, send, posts, trivy, posted }
 }
 
 describe('the Trivy panel’s Host side', () => {
@@ -99,12 +106,12 @@ describe('the Trivy panel’s Host side', () => {
     expect((await r.send('state')).update).toMatchObject({ running: true })
     expect(r.trivy.pending[0].args).toEqual(['fs', '--download-db-only', '--no-progress'])
     r.trivy.pending[0].end({ code: 0 })
-    await r.settle()
+    await r.posted('db')
     expect(r.posts).toContainEqual({ t: 'db' })
     expect((await r.send('state')).update).toMatchObject({ running: false, result: 'done' })
     expect(await r.send('db.update')).toMatchObject({ ok: true })
     expect(await r.send('cancel', { what: 'update' })).toMatchObject({ ok: true })
-    await r.settle()
+    await r.posted('db', 2)
     expect((await r.send('state')).update).toMatchObject({ running: false, result: 'cancelled' })
   })
 
@@ -116,7 +123,7 @@ describe('the Trivy panel’s Host side', () => {
   it('scans the project, and with changes in no commit marks what is new since the last commit', async () => {
     const r = rig({ dirty: true, head: [['CVE-NEW', 'CRITICAL'], ['CVE-OLD', 'HIGH']], base: [['CVE-OLD', 'HIGH']] })
     expect(await r.send('scan')).toMatchObject({ ok: true, started: true })
-    await r.settle()
+    await r.posted('scan')
     expect(r.posts).toContainEqual({ t: 'scan', projectRoot: ROOT })
     const s = await r.send('state')
     expect(s.scan).toMatchObject({ head: HEAD, dirty: true, compared: HEAD, threshold: 'HIGH' })
@@ -129,7 +136,7 @@ describe('the Trivy panel’s Host side', () => {
   it('scans a clean folder alone, every finding plain', async () => {
     const r = rig({ head: [['CVE-H', 'HIGH']] })
     await r.send('scan')
-    await r.settle()
+    await r.posted('scan')
     const s = await r.send('state')
     expect(s.scan.compared).toBeNull()
     expect(s.scan.findings[0].isNew).toBeUndefined()
