@@ -6,6 +6,7 @@ import {
   lineOfArgs,
   probeText,
   reviewerChipName,
+  showsOpencodeHint,
   externalNameOf,
   withReviewerAdded,
   withReviewerEdited,
@@ -218,6 +219,21 @@ describe('probeText', () => {
     ['protocol', 'settings.reviewer.test.failed {"message":"m"}']
   ] as const)('words %s', (kind, text) => {
     expect(probeText({ ok: false, kind, message: 'm' }, t as never)).toBe(text)
+  })
+})
+
+describe('showsOpencodeHint', () => {
+  const settings = (reviewers: ExternalReviewer[]): ReviewerSettings => ({ reviewers, reviewBy: null })
+  it('shows while an OpenCode is registered, by its key or by its command line', () => {
+    expect(showsOpencodeHint(settings([rv(1, { command: 'opencode', args: ['acp'], preset: 'opencode' })]), 'custom')).toBe(true)
+    expect(showsOpencodeHint(settings([rv(1, { command: 'opencode', args: ['acp'] })]), 'custom')).toBe(true)
+  })
+  it('shows while OpenCode is picked in the add form', () => {
+    expect(showsOpencodeHint(settings([]), 'opencode')).toBe(true)
+  })
+  it('stays hidden for other agents', () => {
+    expect(showsOpencodeHint(settings([rv(1, { command: 'gemini', args: ['--acp'] })]), 'gemini')).toBe(false)
+    expect(showsOpencodeHint(null, 'custom')).toBe(false)
   })
 })
 

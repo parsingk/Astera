@@ -128,6 +128,9 @@ describe('helpers', () => {
       { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
     ])
   })
+  it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {
+    expect(OPENCODE_MIN_VERSION).toBe('1.19.6')
+  })
   it('keeps the preset an agent was added from, and drops a key no preset has', () => {
     expect(of([entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })]).reviewers[0].preset).toBe('opencode')
     expect(of([entry({ preset: 'cursor' })]).reviewers[0]).not.toHaveProperty('preset')

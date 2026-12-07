@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, type PresetKey, type ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
+import { MAX_EXTERNAL_REVIEWERS, OPENCODE_MIN_VERSION, REVIEWER_PRESETS, type PresetKey, type ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
 import { capabilityGaps, EXTERNAL_AGENT_CAPABILITIES } from '../../../core/providers/capabilities'
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
@@ -7,6 +7,7 @@ import {
   fieldsOfLine,
   lineOfReviewer,
   probeText,
+  showsOpencodeHint,
   withReviewerAdded,
   withReviewerEdited,
   withReviewerRemoved,
@@ -162,6 +163,9 @@ export function ReviewerSettings(): React.JSX.Element {
             .join(', ')
         })}
       </span>
+      {showsOpencodeHint(settings, preset) && (
+        <span className="settings-hint">{t('settings.reviewer.opencodeHint', { min: OPENCODE_MIN_VERSION })}</span>
+      )}
       <div className="settings-reviewer-list">
         {(settings?.reviewers ?? []).map((r) =>
           editing === r.id ? (

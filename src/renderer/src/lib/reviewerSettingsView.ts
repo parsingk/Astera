@@ -7,6 +7,7 @@ import {
   MAX_EXTERNAL_REVIEWERS,
   isRelativeCommandPath,
   newExternalReviewerId,
+  presetOf,
   type ExternalReviewer,
   type ReviewerSettings
 } from '../../../core/settings/externalReviewers'
@@ -107,6 +108,12 @@ export function lineOfArgs(args: string[]): string {
   return args
     .map((a) => (a === '' || /[\s"]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a))
     .join(' ')
+}
+
+/** Whether the OpenCode hint shows (its minimum version, what it reads and where it sends work with no provider set):
+ *  while an OpenCode is registered or picked in the add form. */
+export function showsOpencodeHint(s: ReviewerSettings | null, picked: string): boolean {
+  return picked === 'opencode' || (s?.reviewers.some((r) => presetOf(r) === 'opencode') ?? false)
 }
 
 /** The name a row or a chip shows in place of the provider: an external reviewer's, or an external agent's working the

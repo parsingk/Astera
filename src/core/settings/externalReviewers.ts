@@ -18,8 +18,9 @@ const LINE_BREAK = /[\r\n]/
 
 export const EMPTY_REVIEWER_SETTINGS: ReviewerSettings = { reviewers: [], reviewBy: null }
 
-/** The oldest OpenCode Astera starts (batch C 9): the first version with `opencode acp` that passed the start check. */
-export const OPENCODE_MIN_VERSION = '1.0.0'
+/** The oldest OpenCode Astera starts (batch C 9): the version the real start check passed (Test, a failed turn, a cancel
+ *  mid turn), the only one tried, measured 2026-12-07. */
+export const OPENCODE_MIN_VERSION = '1.19.6'
 
 /** `version`: how to ask the agent's version, and the oldest Astera starts where one is known (acp/version.ts). */
 export interface ReviewerPreset { key: PresetKey; name: string; command: string; args: string[]; version?: { args: string[]; min?: string } }

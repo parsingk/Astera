@@ -1390,6 +1390,7 @@ export const ja: Catalog = {
   'settings.reviewer.auto': '自動（反対側のモデル）',
   'settings.reviewer.externalHint': '外部レビュアーは ACP を話す別のエージェントです。Astera は読むことだけを求めます。それ以外の許可を求められても拒否し、ファイルを変更した場合はレビューを止めます。レビューを終えられないときは Task を止めて確認します。',
   'settings.reviewer.workerHint': '登録したエージェントは Task を担当することもできます(新しい Task のフォーム、または tasks add --external-agent)。Run のフォルダで作業し、権限の確認は「権限確認なしでエージェントを実行」に従います。オフなら Run の詳細画面で答えます。Claude や Codex と違ってないもの: {missing}。',
+  'settings.reviewer.opencodeHint': 'プリセットから追加した OpenCode は、テストと毎回の開始でバージョンを確認し、{min} より古いバージョンは開始しません。OpenCode はホームの ~/.claude/CLAUDE.md と Claude のスキルも読み、モデルのプロバイダーを設定していなければ作業を OpenCode の無料モデルに送ります。望まない場合は OpenCode の設定でオフにしてください。',
   'settings.reviewer.gap.resume': '再起動後の再開',
   'settings.reviewer.gap.structuredStream': '進行状況のストリーム',
   'settings.reviewer.gap.limits': '使用上限の検出',

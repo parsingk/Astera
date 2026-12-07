@@ -1402,6 +1402,7 @@ export const es: Catalog = {
   'settings.reviewer.auto': 'Automático (el otro proveedor)',
   'settings.reviewer.externalHint': 'Un revisor externo es otro agente que habla ACP. Astera le pide que solo lea: cualquier otro permiso que pida se rechaza, y la revisión se detiene si cambia un archivo. Si no logra terminar una revisión, detiene la Task y te pregunta.',
   'settings.reviewer.workerHint': 'Un agente registrado también puede trabajar una Task (el formulario de nueva Task, o tasks add --external-agent). Trabaja en la carpeta del Run y sus solicitudes de permiso siguen «Ejecutar agentes sin comprobar permisos»; si está desactivado, las respondes en el detalle del Run. A diferencia de Claude o Codex, no tiene: {missing}.',
+  'settings.reviewer.opencodeHint': 'OpenCode añadido desde su preajuste se comprueba al probarlo y en cada inicio, y una versión anterior a la {min} no se inicia. OpenCode también lee tu ~/.claude/CLAUDE.md y las skills de Claude, y si no configuras un proveedor de modelos envía el trabajo a su propio modelo gratuito. Desactívalo en la configuración de OpenCode si no lo quieres.',
   'settings.reviewer.gap.resume': 'reanudar tras un reinicio',
   'settings.reviewer.gap.structuredStream': 'flujo de progreso',
   'settings.reviewer.gap.limits': 'detección de límites de uso',
