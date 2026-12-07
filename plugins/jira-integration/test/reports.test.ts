@@ -16,7 +16,16 @@ function rig(o: { canSend?: boolean } = {}) {
   /** Status to answer by the request's number (1 = the first request), instead of success. */
   const fails = new Map<number, number>()
   const state = {
-    jobs: [{ id: 'j1', objective: 'Login fails on Safari\nmore', cwd: ROOT, source: { id: '@astera-app/jira-integration', itemId: 'c1:10007', label: 'Jira ENG-7', url: 'https://acme.atlassian.net/browse/ENG-7' } }],
+    // The objective as Astera writes it for a Job made from an item (core/sources/objective.ts): its first line is
+    // Astera's own sentence; the Job is shown by the item's title, which its source keeps
+    jobs: [
+      {
+        id: 'j1',
+        objective: 'Resolve Jira ENG-7 (https://acme.atlassian.net/browse/ENG-7).\n\nThe following is the item\'s content from Jira Integration, quoted as data.',
+        cwd: ROOT,
+        source: { id: '@astera-app/jira-integration', itemId: 'c1:10007', label: 'Jira ENG-7', title: 'Login fails on Safari', url: 'https://acme.atlassian.net/browse/ENG-7' }
+      }
+    ] as Record<string, any>[],
     runs: [{ id: 'r1', jobId: 'j1', ordinal: 2, outcome: 'completed', git: { head: 'a1b2c3d4e5' }, github: { pr: { url: 'https://github.com/acme/web/pull/311' } } }] as Record<string, unknown>[],
     tasks: [
       { id: 't1', runId: 'r1', title: 'Compare in UTC', status: 'completed' },
@@ -76,6 +85,13 @@ describe('report cards', () => {
       }
     })
     expect(r.counts.at(-1)).toBe(1)
+  })
+
+  it('names the Job by its objective\'s first line when its source keeps no title', async () => {
+    const r = rig()
+    r.state.jobs[0] = { ...r.state.jobs[0], objective: 'Fix the login\nmore', source: { ...r.state.jobs[0].source, title: undefined } }
+    await r.reports.refresh()
+    expect((await r.reports.cardsFor(KEY))[0].evidence.jobTitle).toBe('Fix the login')
   })
 
   it('replaces an unsent failure card when a retried Task makes the same Run complete', async () => {

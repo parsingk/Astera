@@ -77,9 +77,12 @@ export function createReports(d) {
   /** The evidence of a Run's ending, from what the read permissions give. @param {any} job @param {any} run */
   async function evidenceOf(job, run) {
     const tasks = await d.astera.tasks.list({ runId: run.id, brief: true }).catch(() => ({ items: [] }))
+    // The name Astera shows the Job by: the item's title its source keeps (the objective's first line is Astera's own
+    // "Resolve Jira ENG-7 (address)." sentence), else that first line
     const objective = typeof job.objective === 'string' ? job.objective : ''
+    const title = isObject(job.source) && typeof job.source.title === 'string' && job.source.title.trim() !== '' ? job.source.title : objective.split('\n', 1)[0]
     return {
-      jobTitle: objective.split('\n', 1)[0].slice(0, 300),
+      jobTitle: title.slice(0, 300),
       ordinal: typeof run.ordinal === 'number' ? run.ordinal : 1,
       outcome: String(run.outcome),
       tasks: (Array.isArray(tasks.items) ? tasks.items : [])

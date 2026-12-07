@@ -35,7 +35,8 @@ const OPEN = ['To Do', 'In Progress']
 const ASSIGNEES = ['me', 'unassigned', 'anyone']
 const FIELDS = 'summary,status,labels,updated,created,issuetype,assignee'
 const JOBS_CACHE_MS = 5000
-const STATUS_EVERY_MS = 60_000
+/** How often the count is read again: a Job made in Astera's window from a proposal tells this code nothing. */
+const STATUS_EVERY_MS = 15_000
 
 /** A folder as one key: one separator, no trailing one, a Windows drive's path in lower case (it ignores case). @param {string} root */
 function normalRoot(root) {
@@ -198,7 +199,8 @@ export function createWatches(d) {
     return items
   }
 
-  /** The count of proposals in all projects, without those a Job was made from; said only when it changes. */
+  /** The count of proposals in all projects, without those a Job was made from; said only when it changes, and then an
+   *  open panel reads its proposals again (a Job made in Astera's window takes one away). */
   async function updateStatus() {
     const keys = new Set((await readWatches()).map((w) => w.projectKey))
     const made = await withJobs()
@@ -208,8 +210,10 @@ export function createWatches(d) {
       shownTotal = total
       return
     }
+    const before = shownTotal
     shownTotal = total
     d.onCount(total)
+    if (before !== null) d.post({ t: 'proposals' })
   }
 
   /** @param {Conn} c @param {{ method: string, path: string, query?: Record<string, unknown> }} r */

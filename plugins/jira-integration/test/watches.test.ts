@@ -107,8 +107,14 @@ describe('watches', () => {
     expect(r.counts.at(-1)).toBe(2)
     r.withJobs.add('c1:10002')
     r.advance(10_000)
+    r.posts.length = 0
     await r.w.refreshStatus()
     expect(r.counts.at(-1)).toBe(1)
+    // An open panel reads its proposals again: the one a Job was just made from leaves it
+    expect(r.posts).toEqual([{ t: 'proposals' }])
+    r.posts.length = 0
+    await r.w.refreshStatus()
+    expect(r.posts).toEqual([])
   })
 
   it('a 401 pauses that connection until the token changes or the person polls; others go on', async () => {

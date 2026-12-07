@@ -256,7 +256,7 @@ export function createAgentTools(d) {
       if (!t) throw new BadInput(`Jira does not offer transition ${transition} for ${issue} now: call transitions`)
       return waitForPerson(
         c,
-        { callId: call.id, tool: 'transition_issue', connection: c.label, issue, method: 'POST', url: `${jira.apiBase(c)}/issue/${issue}/transitions`, body: `${t.name}${t.to !== '' ? ` → ${t.to}` : ''}`, ...whoOf(call) },
+        { callId: call.id, tool: 'transition_issue', connection: c.label, issue, method: 'POST', url: `${jira.apiBase(c)}/issue/${issue}/transitions`, body: jira.transitionLabel(t), ...whoOf(call) },
         async () => {
           const a = await d.connections.request(c, { method: 'POST', path: `/issue/${issue}/transitions`, body: { transition: { id: transition } } })
           const k = jira.classify(a.status, a.headers, d.now())

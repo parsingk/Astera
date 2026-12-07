@@ -134,6 +134,14 @@ describe('adfToText', () => {
   })
 })
 
+describe('transitionLabel', () => {
+  it('names a transition by its name, and the status it moves to only when that is another word', () => {
+    expect(jira.transitionLabel({ name: 'Done', to: 'Done' })).toBe('Done')
+    expect(jira.transitionLabel({ name: 'Start progress', to: 'In Progress' })).toBe('Start progress → In Progress')
+    expect(jira.transitionLabel({ name: 'Reopen', to: '' })).toBe('Reopen')
+  })
+})
+
 describe('textToAdf', () => {
   it('makes a paragraph per block and links of the addresses in it', () => {
     expect(jira.textToAdf('a\nb\n\nsee https://x.y/z now')).toEqual({

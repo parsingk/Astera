@@ -101,6 +101,7 @@ export function createSource(d) {
           const type = textAt(f.issuetype, 'name')
           return {
             id: `${c.id}:${i.id}`,
+            key,
             title: typeof f.summary === 'string' ? f.summary : key,
             status: textAt(f.status, 'name') || 'open',
             url: browse(c, key),
@@ -125,6 +126,7 @@ export function createSource(d) {
       }
       return {
         id,
+        key,
         title: typeof f.summary === 'string' ? f.summary : key,
         status: fields.Status || 'open',
         url: browse(c, key),

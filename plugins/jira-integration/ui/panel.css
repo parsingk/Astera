@@ -1,4 +1,4 @@
-/* GitLab Integration's page draws only from the theme Astera hands a panel (the --astera-* variables, plugin panel theme
+/* Jira Integration's page draws only from the theme Astera hands a panel (the --astera-* variables, plugin panel theme
    design), each with Umbra's value as the fallback for where Astera is not. Every Astera theme is dark. */
 :root {
   color-scheme: dark;
@@ -778,6 +778,23 @@ ol.steps {
   }
   .rowx.head {
     display: none;
+  }
+  /* With the heading row hidden, a cell names itself */
+  .rowx [data-col]::before {
+    content: attr(data-col);
+    margin-right: 6px;
+    color: var(--astera-text-faint, #7c7c7c);
+    font-size: 11.5px;
+  }
+  /* An agent call: when, the tool and who on one line, what came of it on the next */
+  .rowx.calls {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+  .rowx.calls > span:last-child {
+    flex-basis: 100%;
   }
   .facts {
     grid-template-columns: minmax(0, 1fr);

@@ -132,7 +132,7 @@ describe('change tools', () => {
     const r = rig({ routes: { 'GET /issue/ENG-7/transitions': { transitions: [{ id: '31', name: 'Done', to: { name: 'Done' } }] }, 'POST /issue/ENG-7/transitions': {} }, status: { 'POST /issue/ENG-7/transitions': 204 } })
     const pending = r.tools.callTool('transition_issue', { connection: 'c1', issue: 'ENG-7', transition: '31' }, call('k11', 'change'))
     await new Promise((x) => setTimeout(x, 0))
-    expect(r.tools.pending()[0]).toMatchObject({ tool: 'transition_issue', body: 'Done → Done' })
+    expect(r.tools.pending()[0]).toMatchObject({ tool: 'transition_issue', body: 'Done' })
     await r.tools.approve('card1').done
     expect(await pending).toEqual({ summary: 'moved ENG-7 through Done', data: { transition: '31' } })
   })

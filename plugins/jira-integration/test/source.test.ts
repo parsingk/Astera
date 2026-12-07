@@ -66,8 +66,8 @@ describe('the job source', () => {
     const first = await r.source.listItems({ query: 'login "fails"' })
     expect(String(r.asked[0].query?.jql)).toBe('project = "ENG" AND statusCategory in ("To Do", "In Progress") AND text ~ "login \\"fails\\"" ORDER BY updated DESC')
     expect(first.items).toEqual([
-      { id: 'c1:10001', title: 'Issue 1', status: 'To Do', url: 'https://acme.atlassian.net/browse/ENG-1', summary: 'ENG-1 · Bug · astera' },
-      { id: 'c1:10002', title: 'Issue 2', status: 'To Do', url: 'https://acme.atlassian.net/browse/ENG-2', summary: 'ENG-2 · Bug · astera' }
+      { id: 'c1:10001', key: 'ENG-1', title: 'Issue 1', status: 'To Do', url: 'https://acme.atlassian.net/browse/ENG-1', summary: 'ENG-1 · Bug · astera' },
+      { id: 'c1:10002', key: 'ENG-2', title: 'Issue 2', status: 'To Do', url: 'https://acme.atlassian.net/browse/ENG-2', summary: 'ENG-2 · Bug · astera' }
     ])
     const second = await r.source.listItems({ query: 'login "fails"', cursor: first.nextCursor })
     expect(second.items.map((i: { id: string }) => i.id)).toEqual(['c1:10003'])
@@ -93,6 +93,7 @@ describe('the job source', () => {
     const r = rig()
     expect(await r.source.getItem('c1:10007')).toEqual({
       id: 'c1:10007',
+      key: 'ENG-7',
       title: 'Login fails on Safari',
       status: 'In Progress',
       url: 'https://acme.atlassian.net/browse/ENG-7',

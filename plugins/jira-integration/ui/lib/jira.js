@@ -183,5 +183,13 @@
     }
   }
 
-  Object.assign((globalThis.jira ??= {}), { normalizeSite, apiBase, goodProjectKey, quote, buildJql, classify, jqlDate, adfToText, textToAdf })
+  /** A transition as a person reads it: its name, and the status it moves to when that is another word ("Done" moves
+   *  to Done; "Start progress" moves to In Progress). */
+  function transitionLabel(x) {
+    const name = String(x.name)
+    const to = String(x.to ?? '')
+    return to === '' || to === name ? name : `${name} → ${to}`
+  }
+
+  Object.assign((globalThis.jira ??= {}), { normalizeSite, apiBase, goodProjectKey, quote, buildJql, classify, jqlDate, adfToText, textToAdf, transitionLabel })
 })()
