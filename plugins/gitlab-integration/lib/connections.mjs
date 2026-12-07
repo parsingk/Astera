@@ -16,8 +16,7 @@ const SECRET_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,72}$/
 /** @typedef {{ on: boolean, grantedAt?: number, private?: boolean }} Agents */
 /** @typedef {{ id: string, origin: string, basePath: string, tokenSecret: string, label: string, agents: Agents }} Connection */
 /** @typedef {{ get(key: string): Promise<unknown>, set(key: string, value: unknown): Promise<void> }} Storage */
-/** @typedef {{ status: number, headers: Record<string, string>, body: string, bodyEncoding: 'text' | 'base64', ms: number, truncated?: true }} NetAnswer */
-/** @typedef {{ request(req: Record<string, unknown>, options?: { signal?: AbortSignal, origins?: string[] }): Promise<NetAnswer>, origins(): Promise<Held[]> }} Net */
+/** @typedef {Pick<import('@astera-app/plugin-sdk').PluginNet, 'request' | 'origins'>} Net */
 /** @typedef {{ status: number, headers: Record<string, string>, text: string, json?: unknown, truncated?: true }} Answer */
 
 /** @param {unknown} x @returns {x is Record<string, unknown>} */

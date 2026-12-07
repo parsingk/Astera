@@ -1,0 +1,44 @@
+// The panel's models (batch C design §7): a watch row's words, what a token's scopes allow, the other projects with
+// proposals, how a pipeline status is drawn and how long a card has left.
+import { describe, it, expect } from 'vitest'
+import { loadUi } from './loadUi'
+
+const ui = loadUi(['lib/text.js', 'lib/view.js'])
+const t = ui.text.translator('en')
+const { view } = ui
+
+describe('watchStatus', () => {
+  const when = (s: string) => `at ${s}`
+  it('says the last check, an error in the person’s words, and whether its connection is paused', () => {
+    expect(view.watchStatus({ lastPollAt: '10:00' }, t, when)).toEqual({ tone: 'ok', text: 'Checked at 10:00', paused: false })
+    expect(view.watchStatus({}, t, when)).toEqual({ tone: 'idle', text: 'Not checked yet', paused: false })
+    expect(view.watchStatus({ error: { kind: 'auth' }, paused: true }, t, when)).toMatchObject({ tone: 'err', paused: true, text: expect.stringContaining('refused the token') })
+    expect(view.watchStatus({ error: { kind: 'rate' } }, t, when).text).toContain('asked to wait')
+    expect(view.watchStatus({ error: { kind: 'something new' } }, t, when).text).toBe(t('errOther'))
+  })
+})
+
+describe('scopeLine', () => {
+  it('says which features need the api scope', () => {
+    expect(view.scopeLine(['api', 'read_api'], t)).toEqual({ scopes: 'api, read_api', can: t('canAll') })
+    expect(view.scopeLine(['read_api'], t)).toEqual({ scopes: 'read_api', can: t('canRead') })
+    expect(view.scopeLine(null, t)).toEqual({ scopes: 'Unknown', can: t('canUnknown') })
+  })
+})
+
+describe('elsewhereLine', () => {
+  it('names the other projects with proposals by folder name, and nothing when there are none', () => {
+    expect(view.elsewhereLine([{ projectRoot: 'F:\\work\\billing', count: 2 }, { projectRoot: '/home/k/api/', count: 1 }], t)).toBe(
+      'Other projects have proposals too: billing 2, api 1. Open this panel there to see them.'
+    )
+    expect(view.elsewhereLine([], t)).toBeNull()
+  })
+})
+
+describe('pipelineTone and minutesLeft', () => {
+  it('draws a status and counts whole minutes left', () => {
+    expect(['success', 'failed', 'running', 'manual', 'canceled'].map(view.pipelineTone)).toEqual(['ok', 'err', 'run', 'idle', 'idle'])
+    expect(view.minutesLeft(1_000_000 + 9 * 60_000 + 1, 1_000_000)).toBe(10)
+    expect(view.minutesLeft(0, 1_000_000)).toBe(0)
+  })
+})

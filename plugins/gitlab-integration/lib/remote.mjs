@@ -37,8 +37,9 @@ export function parseRemote(url) {
 /**
  * The connection and project path of a remote, or null. A mapping `{ connectionId, projectPath }` the person set wins
  * while its connection exists.
- * @param {Remote | null} remote @param {Conn[]} connections @param {{ connectionId: string, projectPath: string } | null} mapping
- * @returns {{ connection: Conn, projectPath: string } | null}
+ * @template {Conn} C
+ * @param {Remote | null} remote @param {C[]} connections @param {{ connectionId: string, projectPath: string } | null} mapping
+ * @returns {{ connection: C, projectPath: string } | null}
  */
 export function matchConnection(remote, connections, mapping) {
   if (mapping) {
