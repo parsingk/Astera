@@ -1941,8 +1941,25 @@ export function createPluginManager(d: {
     // What the check could not do (a turn-off the registry or the runtime refused) is said in the log, as nobody asked
     if (applied.status !== 200) d.log?.(`plugins: the catalog check could not be applied: ${(applied.body as { error?: string }).error ?? applied.status}`)
   }
-  const checkSoon = (): void =>
-    void checkCatalog().catch((e: unknown) => d.log?.(`plugins: the catalog could not be checked: ${e instanceof Error ? e.message : String(e)}`))
+  /** One check at a time: a check asked for while one runs (a tick, the switch turned on) runs once after it, so two never
+   *  write and read the registry and the catalog's copy together (found by PE-J's CI on Windows, where a second check's
+   *  registry read failed while the first wrote it, and it then checked nothing). */
+  let checking = false
+  let checkAgain = false
+  const checkSoon = (): void => {
+    if (checking) {
+      checkAgain = true
+      return
+    }
+    checking = true
+    void (async () => {
+      do {
+        checkAgain = false
+        await checkCatalog().catch((e: unknown) => d.log?.(`plugins: the catalog could not be checked: ${e instanceof Error ? e.message : String(e)}`))
+      } while (checkAgain)
+      checking = false
+    })()
+  }
   /** Arms the timer once, and checks now. */
   function watchCatalog(): void {
     if (!d.watchCatalog || watching) return

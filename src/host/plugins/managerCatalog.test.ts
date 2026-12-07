@@ -663,6 +663,42 @@ describe('the catalog that is set', () => {
     })
 
     // Review Focus 1
+    // Found by PE-J's CI (Windows, "it waits on a new or wider origin seen only in the package"): a tick during the
+    // start's check ran a second check beside it, whose read of the registry could fail while the first wrote it, and
+    // then it checked nothing at all. One check at a time; a tick during one checks again after it
+    it('runs one check at a time, and checks again after it when a tick came meanwhile', async () => {
+      await installed()
+      const index = await fs.readFile(path.join(registry, 'index.json'))
+      const sig = await fs.readFile(path.join(registry, 'index.json.sig'))
+      let calls = 0
+      let inFlight = 0
+      let most = 0
+      let release: () => void = () => {}
+      const held = new Promise<void>((r) => (release = r))
+      const fetch = (async (url: string | URL) => {
+        calls++
+        inFlight++
+        most = Math.max(most, inFlight)
+        try {
+          if (calls === 1) await held
+          return new Response(String(url).endsWith('.sig') ? sig : index)
+        } finally {
+          inFlight--
+        }
+      }) as unknown as typeof globalThis.fetch
+      const { m, tick } = watching({ fetch })
+      expect((await m.catalogConfigure({ url: 'https://catalog.example/index.json', keys: [{ id: 'main', publicKey: key.publicKey }] })).status).toBe(200)
+      await m.startAll()
+      await eventually(() => expect(calls).toBe(1))
+      tick()
+      await new Promise((r) => setTimeout(r, 200))
+      expect(most).toBe(1)
+      release()
+      // The start's check (index and signature), then the tick's, after it
+      await eventually(() => expect(calls).toBe(4))
+      expect(most).toBe(1)
+    })
+
     it('a check that cannot read the catalog changes nothing, keeps the problem and logs one line', async () => {
       await installed()
       const { m, tick, logs } = watching()
