@@ -46,7 +46,8 @@ describe('GitSidebar', () => {
   })
 
   it('folds the tags and counts them, and lists the stash', () => {
-    expect(html).toContain('git.sidebar.tagCount{&quot;count&quot;:1}')
+    // One tag reads in the singular ("1 tag", not "1 tags")
+    expect(html).toContain('git.sidebar.tagCountOne')
     expect(html).toContain('WIP on main: experiment')
   })
 

@@ -47,6 +47,7 @@ describe('CommitDetails', () => {
 
   it('says how many more files a cut list leaves out', () => {
     expect(render(detail({ total: 2502 }))).toContain('git.details.more{&quot;count&quot;:2500}')
+    expect(render(detail({ total: 3 }))).toContain('git.details.moreOne')
     expect(render(detail())).not.toContain('git.details.more')
   })
 })

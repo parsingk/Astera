@@ -4,7 +4,7 @@
 import type { ChangedFile } from '../../../../core/git/changedFile'
 import type { GitCommitDetail } from '../../../../core/git/panelTypes'
 import { useI18n } from '../../i18n/I18nProvider'
-import { FileRow, type FileLetter } from './fileRow'
+import { FileRow, moreFiles, type FileLetter } from './fileRow'
 
 const LETTER: Record<ChangedFile['status'], FileLetter> = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R' }
 const two = (n: number): string => String(n).padStart(2, '0')
@@ -61,7 +61,7 @@ export function CommitDetails({
         {detail.files.map((f) => (
           <FileRow key={f.id} letter={LETTER[f.status]} path={f.path} oldPath={f.oldPath} additions={f.binary ? undefined : f.additions} deletions={f.binary ? undefined : f.deletions} onOpen={() => onOpenFile(f)} />
         ))}
-        {detail.total > detail.files.length && <p className="git-note">{t('git.details.more', { count: detail.total - detail.files.length })}</p>}
+        {detail.total > detail.files.length && <p className="git-note">{moreFiles(detail.total - detail.files.length, t)}</p>}
       </div>
       <div className="git-hint">{t('git.details.hint')}</div>
     </div>

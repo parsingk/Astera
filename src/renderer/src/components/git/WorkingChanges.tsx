@@ -3,7 +3,7 @@
 // staging comes with G2.
 import type { GitFileState, GitStatusEntry, GitStatusSummary } from '../../../../core/git/panelTypes'
 import { useI18n } from '../../i18n/I18nProvider'
-import { FileRow, type FileLetter } from './fileRow'
+import { FileRow, moreFiles, type FileLetter } from './fileRow'
 
 const LETTER: Record<GitFileState, FileLetter> = {
   modified: 'M',
@@ -43,7 +43,7 @@ export function WorkingChanges({
         {group('git.working.staged', staged, 'staged', (e) => e.index ?? 'modified')}
         {group('git.working.unstaged', unstaged, 'working', (e) => e.worktree ?? 'modified')}
         {group('git.working.conflicted', conflicted, 'working', () => 'conflicted')}
-        {status.total > status.entries.length && <p className="git-note">{t('git.details.more', { count: status.total - status.entries.length })}</p>}
+        {status.total > status.entries.length && <p className="git-note">{moreFiles(status.total - status.entries.length, t)}</p>}
       </div>
       <div className="git-hint">{t('git.details.hint')}</div>
     </div>

@@ -1,6 +1,12 @@
 // One file in the Git panel's right column (git panel design §5): a coloured status letter, the name, its folder dim
 // after it, and the line counts at the right. A button: Enter or a click opens its diff tab.
+import type { MessageKey, MessageParams } from '../../../../core/i18n'
+
 export type FileLetter = 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '?'
+
+/** The line under a cut file list: how many files it leaves out, "1 more file" in the singular. */
+export const moreFiles = (n: number, t: (key: MessageKey, params?: MessageParams) => string): string =>
+  n === 1 ? t('git.details.moreOne') : t('git.details.more', { count: n })
 
 export function splitPath(path: string): { name: string; dir: string } {
   const slash = path.lastIndexOf('/')

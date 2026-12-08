@@ -23,7 +23,8 @@ export function branchStatusText(s: GitStatusSummary, t: TFn): string {
       : s.upstream !== null && s.ahead !== null && s.behind !== null
         ? t('git.status.branch', { branch: s.branch, ahead: s.ahead, behind: s.behind })
         : s.branch
-  return s.total > 0 ? `${head} · ${t('git.status.changes', { count: s.total })}` : head
+  if (s.total === 0) return head
+  return `${head} · ${s.total === 1 ? t('git.status.changesOne') : t('git.status.changes', { count: s.total })}`
 }
 
 /** Nothing unless the project is in a repository. Reads again when the work tree changes and on window focus. */

@@ -64,7 +64,7 @@ export function GitSidebar({
           <span className="git-side-caret" aria-hidden="true">
             {tagsOpen ? '▾' : '▸'}
           </span>
-          {t('git.sidebar.tagCount', { count: refs.tags.length })}
+          {refs.tags.length === 1 ? t('git.sidebar.tagCountOne') : t('git.sidebar.tagCount', { count: refs.tags.length })}
         </button>
       )}
       {tagsOpen &&

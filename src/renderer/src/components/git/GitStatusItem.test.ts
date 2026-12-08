@@ -31,6 +31,7 @@ describe('branchStatusText', () => {
 
   it('adds the uncommitted changes when there are any', () => {
     expect(branchStatusText(summary({ upstream: null, ahead: null, behind: null, total: 3 }), t)).toBe('main · git.status.changes{"count":3}')
+    expect(branchStatusText(summary({ upstream: null, ahead: null, behind: null, total: 1 }), t)).toBe('main · git.status.changesOne')
   })
 })
 
