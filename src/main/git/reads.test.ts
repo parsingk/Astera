@@ -45,6 +45,14 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect(await readRefs(repo)).toEqual({ branches: [], remotes: [], tags: [], stashes: [] })
   })
 
+  it('reads all branches from an orphan branch, which has no commit of its own yet', async () => {
+    const repo = await makeRepo('astera-gp-')
+    gitSync(repo, ['checkout', '-q', '--orphan', 'fresh'])
+    const all = (await readLogPage(repo, { skip: 0, scope: 'all' }))!
+    expect(all.rows.map((r) => r.subject)).toEqual(['init'])
+    expect(await readLogPage(repo, { skip: 0, scope: 'current' })).toEqual({ rows: [], more: false })
+  })
+
   it('shows a Korean, spaced, quoted path as written', async () => {
     const repo = await makeRepo('astera-gp-')
     // Windows refuses a double quote in a file name; a single quote there, the double quote elsewhere.

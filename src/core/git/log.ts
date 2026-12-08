@@ -18,11 +18,12 @@ export const EMPTY_TREE: Record<'sha1' | 'sha256', string> = {
 
 /** One page of history, in topological order. One row past the page is read, so `more` is known without another
  *  call. A person's `log.showSignature` or `color.ui` cannot change the output. */
-export function logArgs(o: { skip: number; scope: 'all' | 'current' }): string[] {
+export function logArgs(o: { skip: number; scope: 'all' | 'current'; head?: boolean }): string[] {
+  const head = o.head === false ? [] : ['HEAD']
   return [
     '-c', 'log.showSignature=false', 'log', '--no-color', '--topo-order', '--decorate=full', '-z',
     `--format=${LOG_FORMAT}`, `--skip=${o.skip}`, '-n', String(GIT_LOG_PAGE + 1),
-    ...(o.scope === 'all' ? ['--branches', '--remotes', '--tags', 'HEAD'] : ['HEAD']),
+    ...(o.scope === 'all' ? ['--branches', '--remotes', '--tags', ...head] : ['HEAD']),
     '--',
   ]
 }

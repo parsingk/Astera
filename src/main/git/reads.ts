@@ -44,7 +44,13 @@ export async function readLogPage(root: string, o: { skip: number; scope: 'all' 
   if (r.ok) return parseLog(r.stdout)
   // git log names HEAD, which an unborn branch does not have: rev-parse says so with exit 1 (not a repository: 128).
   const head = await run(['rev-parse', '--verify', '-q', 'HEAD'], opts(root))
-  return head.exitCode === 1 ? { rows: [], more: false } : null
+  if (head.exitCode !== 1) return null
+  const none = { rows: [], more: false }
+  if (o.scope === 'current') return none
+  // An orphan branch in a repository with history: all branches is what the other refs reach. With no ref at all, git
+  // log falls back on HEAD and fails again.
+  const rest = await run(logArgs({ ...o, head: false }), opts(root))
+  return rest.ok ? parseLog(rest.stdout) : none
 }
 
 export async function readRefs(root: string, run: Run = git): Promise<GitSidebarRefs | null> {
