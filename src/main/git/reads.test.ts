@@ -100,6 +100,15 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect(out.diff).toContain('+' + path.join(outside, 'secret.txt'))
   })
 
+  it('never reads an ignored file or a file inside .git as an untracked one', async () => {
+    const repo = await makeRepo('astera-gp-')
+    await write(repo, '.gitignore', '.env\n')
+    await write(repo, '.env', 'TOKEN=secret\n')
+    const empty = { diff: '', truncated: false, binary: false }
+    expect(await readDiff({ root: repo, side: 'working', path: '.env' })).toEqual(empty)
+    expect(await readDiff({ root: repo, side: 'working', path: '.git/config' })).toEqual(empty)
+  })
+
   it('says a working file that no longer differs has an empty diff', async () => {
     const repo = await makeRepo('astera-gp-')
     expect(await readDiff({ root: repo, side: 'working', path: 'f.txt' })).toEqual({ diff: '', truncated: false, binary: false })

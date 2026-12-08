@@ -89,9 +89,11 @@ export async function readDiff(t: GitDiffTarget, run?: Run): Promise<GitDiffRepl
   const r = await boundedDiff(args, t.root, { run })
   if (!r) return null
   if (r.diff !== '' || t.side === 'staged') return withBinary(r)
-  const listed = await (run ?? git)([...QUOTEPATH_OFF, 'ls-files', '-z', '--', t.path], opts(t.root))
+  // `H` tracked (so nothing differs), `?` untracked and not ignored. Anything else, an ignored file or a path inside
+  // .git, answers nothing: the panel never reads a file git does not show.
+  const listed = await (run ?? git)([...QUOTEPATH_OFF, 'ls-files', '-z', '-t', '--cached', '--others', '--exclude-standard', '--', t.path], opts(t.root))
   if (!listed.ok) return null
-  if (listed.stdout !== '') return { diff: '', truncated: false, binary: false }
+  if (!listed.stdout.startsWith('? ')) return { diff: '', truncated: false, binary: false }
   return untrackedDiff(path.join(t.root, t.path))
 }
 
