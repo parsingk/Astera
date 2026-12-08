@@ -15,6 +15,7 @@ import { onFileChanges } from '../../lib/fileChanges'
 import { toast } from '../../lib/toast'
 import { useI18n } from '../../i18n/I18nProvider'
 import { CommitBox } from './CommitBox'
+import { GitAgentBar } from './GitAgentBar'
 import { CommitDetails } from './CommitDetails'
 import { GitGraph } from './GitGraph'
 import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
@@ -49,7 +50,9 @@ export function GitPanel({
   projectRepo,
   visible,
   onOpenDiff,
-  onRoot
+  onRoot,
+  agents,
+  onOpenSession
 }: {
   projectRoot: string | null
   projectRepo: ProjectRepo
@@ -58,6 +61,9 @@ export function GitPanel({
   visible: boolean
   onOpenDiff: (t: GitDiffTarget) => void
   onRoot: (root: string | null) => void
+  /** The agent sessions working in the shown repository's folder (git panel design §11.2). */
+  agents: GitAgent[]
+  onOpenSession: (id: string) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [opened, setOpened] = useState<OpenedRepo[] | null>(null)
@@ -145,8 +151,9 @@ export function GitPanel({
         </button>
         {running !== null && <span className="git-toolbar-running">{t(RUNNING[running])}</span>}
       </div>
+      {root !== null && <GitAgentBar agents={agents} onOpen={onOpenSession} />}
       {root !== null ? (
-        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setUnstaged} agents={[]} running={running} />
+        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setUnstaged} agents={agents} running={running} />
       ) : target === null ? null : (
         <div className="git-empty">
           <p className="git-note">{t(target.kind === 'notRepo' ? 'git.empty.notRepo' : 'git.empty.noRepos')}</p>

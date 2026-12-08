@@ -4011,5 +4011,8 @@ export const en: Record<keyof typeof ko, string> = {
   'git.write.running.stage': 'Staging…',
   'git.write.running.unstage': 'Unstaging…',
   'git.write.running.discard': 'Discarding…',
-  'git.write.running.commit': 'Committing…'
+  'git.write.running.commit': 'Committing…',
+  'git.agent.working': 'An agent session is working in this folder: {name}',
+  'git.agent.open': 'An agent session is open in this folder: {name}',
+  'git.agent.openSession': 'Open session'
 }

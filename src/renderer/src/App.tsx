@@ -223,6 +223,7 @@ import { gitRailClick } from './lib/gitRail'
 import { useProjectRepo } from './hooks/useProjectRepo'
 import { GitStatusItem } from './components/git/GitStatusItem'
 import { GitPanel } from './components/git/GitPanel'
+import { agentsInFolder } from './lib/gitAgents'
 import { kubeTabCloseNeedsAsk } from './lib/kubeEditTabs'
 import { compareAtClick, type KubeTabHost } from './components/kube/cluster/KubeObjectTab'
 import { closeLogTab, newLogTabId, openPodLogs, setLogTabContainer, type KubeLogTab } from './lib/kubeLogTabs'
@@ -6491,7 +6492,7 @@ export default function App(): React.JSX.Element {
                 dirtyFileIds={dirtyIds}
                 kubeKinds={kubeKinds}
                 kubeHost={kubeHost}
-                gitAgentsIn={() => []}
+                gitAgentsIn={(root) => agentsInFolder(root, sessions, accounts, busy)}
                 recordTabs={recordTabs}
                 recordStatuses={recordStatuses}
                 browserTabs={browserTabs}
@@ -6747,6 +6748,8 @@ export default function App(): React.JSX.Element {
                       visible={gitTabShown}
                       onOpenDiff={openGitDiff}
                       onRoot={setGitPanelRoot}
+                      agents={gitPanelRoot === null ? [] : agentsInFolder(gitPanelRoot, sessions, accounts, busy)}
+                      onOpenSession={(id) => selectWorkbenchTab(sessionTab(id))}
                     />,
                     gitHostEl(),
                     'git-panel'

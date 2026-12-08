@@ -4036,5 +4036,8 @@ export const ja: Catalog = {
   'git.write.running.stage': 'ステージ中…',
   'git.write.running.unstage': 'ステージから外しています…',
   'git.write.running.discard': '破棄しています…',
-  'git.write.running.commit': 'コミットしています…'
+  'git.write.running.commit': 'コミットしています…',
+  'git.agent.working': 'エージェントセッションがこのフォルダで作業中です: {name}',
+  'git.agent.open': 'エージェントセッションがこのフォルダで開いています: {name}',
+  'git.agent.openSession': 'セッションを開く'
 }

@@ -1,5 +1,9 @@
-// Agent sessions in the Git panel's folder (git panel design §11.2): the questions that ask anyway name them.
+// Agent sessions in the Git panel's folder (git panel design §11.2): a bar under the toolbar names them, and the
+// questions that rewrite working files (discard) name them again. Staging, unstaging and committing do not ask.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
+import type { Account, SessionInfo } from '../../../core/types'
+import { foldPathCase } from '../../../core/files/paths'
+import { metaOf } from '../../../core/providers/meta'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
@@ -9,6 +13,21 @@ export interface GitAgent {
   name: string
   /** Its working signal is trusted and on (Claude). Otherwise it is only open in the folder. */
   working: boolean
+}
+
+const comparable = (p: string, platform?: string): string => foldPathCase(p.replace(/\\/g, '/').replace(/\/+$/, ''), platform)
+
+/** Running sessions whose folder is the work tree or inside it. working: the session's busy signal is trusted
+ *  (PROVIDER_META busyTitleReliable) and on. name: the session's title, or the provider's displayName when blank. */
+export function agentsInFolder(root: string, sessions: readonly SessionInfo[], accounts: readonly Account[], busy: Readonly<Record<string, boolean>>, platform?: string): GitAgent[] {
+  const top = comparable(root, platform)
+  return sessions.flatMap((s) => {
+    if (s.status !== 'running') return []
+    const cwd = comparable(s.cwd, platform)
+    if (cwd !== top && !cwd.startsWith(`${top}/`)) return []
+    const meta = metaOf(accounts.find((a) => a.id === s.accountId) ?? {})
+    return [{ id: s.id, name: s.title.trim() || meta.displayName, working: meta.busyTitleReliable && busy[s.id] === true }]
+  })
 }
 
 /** One line per agent session for a discard question's footer; undefined when there is none. */

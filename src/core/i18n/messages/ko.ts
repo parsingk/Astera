@@ -4267,5 +4267,8 @@ export const ko = {
   'git.write.running.stage': '스테이징하는 중…',
   'git.write.running.unstage': '스테이징에서 빼는 중…',
   'git.write.running.discard': '버리는 중…',
-  'git.write.running.commit': '커밋하는 중…'
+  'git.write.running.commit': '커밋하는 중…',
+  'git.agent.working': '에이전트 세션이 이 폴더에서 일하는 중입니다: {name}',
+  'git.agent.open': '에이전트 세션이 이 폴더에 열려 있습니다: {name}',
+  'git.agent.openSession': '세션 열기'
 } as const

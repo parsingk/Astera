@@ -4066,5 +4066,8 @@ export const es: Catalog = {
   'git.write.running.stage': 'Preparando…',
   'git.write.running.unstage': 'Quitando de preparados…',
   'git.write.running.discard': 'Descartando…',
-  'git.write.running.commit': 'Haciendo commit…'
+  'git.write.running.commit': 'Haciendo commit…',
+  'git.agent.working': 'Una sesión de agente está trabajando en esta carpeta: {name}',
+  'git.agent.open': 'Una sesión de agente está abierta en esta carpeta: {name}',
+  'git.agent.openSession': 'Abrir sesión'
 }
