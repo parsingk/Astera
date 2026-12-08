@@ -49,26 +49,30 @@ export function GitPickerMenu({
         </li>
       ))}
       {workTrees.length > 0 && opened.length > 0 && <li role="separator" className="git-picker-sep" />}
-      {opened.map((o) => (
-        <li key={o.root} role="none" className={o.missing ? 'git-picker-row missing' : 'git-picker-row'}>
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={sameRoot(o.root, current)}
-            className="git-picker-item"
-            disabled={o.missing}
-            title={o.missing ? `${o.root}\n${t('git.picker.missing')}` : o.root}
-            onClick={() => onChoose(o.root, 'opened')}
-          >
-            <Folder />
-            <span className="git-picker-name">{repoName(o.root)}</span>
-            <span className="git-picker-meta">{o.missing ? t('git.picker.missing') : o.root}</span>
-          </button>
-          <button type="button" className="git-picker-forget" title={t('git.picker.forget')} aria-label={t('git.picker.forget')} onClick={() => onForget(o.root)}>
-            <X size={12} />
-          </button>
-        </li>
-      ))}
+      {opened.map((o) => {
+        // A gone folder, or one that does not answer now (a sleeping network share), cannot be chosen
+        const why = o.missing ? t('git.picker.missing') : o.unreachable ? t('git.picker.unreachable') : null
+        return (
+          <li key={o.root} role="none" className={why !== null ? 'git-picker-row missing' : 'git-picker-row'}>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={sameRoot(o.root, current)}
+              className="git-picker-item"
+              disabled={why !== null}
+              title={why !== null ? `${o.root}\n${why}` : o.root}
+              onClick={() => onChoose(o.root, 'opened')}
+            >
+              <Folder />
+              <span className="git-picker-name">{repoName(o.root)}</span>
+              <span className="git-picker-meta">{why ?? o.root}</span>
+            </button>
+            <button type="button" className="git-picker-forget" title={t('git.picker.forget')} aria-label={t('git.picker.forget')} onClick={() => onForget(o.root)}>
+              <X size={12} />
+            </button>
+          </li>
+        )
+      })}
       {openOther && <li role="separator" className="git-picker-sep" />}
       {openOther && (
         <li role="none" className="git-picker-row">

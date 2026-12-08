@@ -4005,6 +4005,7 @@ export const es: Catalog = {
   'git.picker.openOther': 'Abrir otro repositorio…',
   'git.picker.forget': 'Quitar de la lista',
   'git.picker.missing': 'No se encuentra la carpeta',
+  'git.picker.unreachable': 'No se puede acceder ahora',
   'git.picker.notRepo': 'La carpeta elegida no es un repositorio git.',
   'git.empty.notRepo': 'Este proyecto no es un repositorio git.',
   'git.empty.noRepos': 'Todavía no se abrió ningún repositorio.',

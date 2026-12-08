@@ -4206,6 +4206,7 @@ export const ko = {
   'git.picker.openOther': '다른 저장소 열기…',
   'git.picker.forget': '목록에서 빼기',
   'git.picker.missing': '폴더가 없습니다',
+  'git.picker.unreachable': '지금 연결할 수 없습니다',
   'git.picker.notRepo': '고른 폴더는 git 저장소가 아닙니다.',
   'git.empty.notRepo': '이 프로젝트는 git 저장소가 아닙니다.',
   'git.empty.noRepos': '연 저장소가 없습니다.',

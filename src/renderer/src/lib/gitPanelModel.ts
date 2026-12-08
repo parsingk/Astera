@@ -75,7 +75,7 @@ export type PanelTarget = { kind: 'repo'; root: string; source: 'project' | 'ope
  *  opened repository whose folder is still there; a project that is not a repository says so. */
 export function initialTarget(a: { projectRepo: ProjectRepo; opened: OpenedRepo[] }): PanelTarget {
   if (a.projectRepo !== null) return 'root' in a.projectRepo ? { kind: 'repo', root: a.projectRepo.root, source: 'project' } : { kind: 'notRepo' }
-  const first = a.opened.find((r) => !r.missing)
+  const first = a.opened.find((r) => !r.missing && !r.unreachable)
   return first ? { kind: 'repo', root: first.root, source: 'opened' } : { kind: 'none' }
 }
 

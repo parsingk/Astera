@@ -20,8 +20,9 @@ const html = renderToStaticMarkup(
       { path: '/work/astera-wt', branch: 'feat/git', main: false }
     ],
     opened: [
-      { root: '/elsewhere/tools', missing: false },
-      { root: '/elsewhere/gone', missing: true }
+      { root: '/elsewhere/tools', missing: false, unreachable: false },
+      { root: '/elsewhere/gone', missing: true, unreachable: false },
+      { root: '/elsewhere/nas', missing: false, unreachable: true }
     ],
     onChoose: noop,
     onForget: noop,
@@ -32,9 +33,13 @@ const html = renderToStaticMarkup(
 describe('GitPickerMenu', () => {
   it('lists the work trees, then the opened repositories with a forget button each, then opening another last', () => {
     for (const s of ['astera-wt', 'feat/git', 'tools']) expect(html).toContain(s)
-    expect((html.match(/git\.picker\.forget/g) ?? []).length).toBe(2 * 2) // title and aria-label on each
+    expect((html.match(/git\.picker\.forget/g) ?? []).length).toBe(3 * 2) // title and aria-label on each
     expect(html.lastIndexOf('git.picker.openOther')).toBeGreaterThan(html.lastIndexOf('gone'))
     expect(html.indexOf('astera-wt')).toBeLessThan(html.indexOf('tools'))
+  })
+
+  it('dims an opened repository that cannot be reached now and says so', () => {
+    expect(html).toContain('git.picker.unreachable')
   })
 
   it('dims a missing opened repository and says its folder is gone', () => {

@@ -6224,7 +6224,7 @@ export function registerIpc(
     reads: gitPanelReads,
     // Only "git could not be started" means it is missing; any answer from git, even a failure, means it is there.
     gitInstalled: async () => (await git(['--version'], { timeoutMs: 10_000 })).errorCode !== 'ENOENT',
-    exists: (p) => fs.stat(p).then(() => true, () => false)
+    presence: (p) => worktreePresence.refresh(p)
   })
   onNewDocument.push(() => void gitPanelWatcher.unwatch())
 

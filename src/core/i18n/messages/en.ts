@@ -3950,6 +3950,7 @@ export const en: Record<keyof typeof ko, string> = {
   'git.picker.openOther': 'Open another repository…',
   'git.picker.forget': 'Remove from the list',
   'git.picker.missing': 'Folder not found',
+  'git.picker.unreachable': 'Cannot be reached right now',
   'git.picker.notRepo': 'The chosen folder is not a git repository.',
   'git.empty.notRepo': 'This project is not a git repository.',
   'git.empty.noRepos': 'No repository opened yet.',

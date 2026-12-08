@@ -115,6 +115,8 @@ export interface OpenedRepo {
   root: string
   /** Its folder is gone. */
   missing: boolean
+  /** Its folder did not answer in time (a sleeping network share): no git runs there until it does. */
+  unreachable: boolean
 }
 
 /** Commits read per page of the history. */

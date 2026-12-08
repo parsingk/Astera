@@ -16,7 +16,9 @@ export interface GitPanelIpcDeps {
   watcher: { watch(root: string): Promise<void>; unwatch(): Promise<void> }
   reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readDiff' | 'readWorkTrees'>
   gitInstalled(): Promise<boolean>
-  exists(p: string): Promise<boolean>
+  /** Whether a folder is there, asked off the main thread with a time limit (core/worktrees/presence.ts): a raw stat or
+   *  a git spawn on a dead network share holds the process for tens of seconds. */
+  presence(p: string): Promise<'present' | 'missing' | 'unreachable'>
 }
 
 type Handle = (channel: string, fn: (e: unknown, ...a: unknown[]) => unknown) => void
@@ -61,6 +63,8 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
 
   const checkRoot = async (v: unknown): Promise<string> => {
     const root = path.resolve(str(v, 'root'))
+    // An opened repository may sit on a share that has gone to sleep: ask first, every time, and run no git there
+    if (opened.has(root) && (await deps.presence(root)) !== 'present') throw new Error('gitPanel: repository cannot be reached')
     if (grants.some((g) => isSamePath(g, root))) return root
     if (!opened.has(root)) {
       try {
@@ -91,7 +95,12 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
   })
 
   ipcMain.handle('gitPanel.opened', async (): Promise<OpenedRepo[]> =>
-    Promise.all(opened.list().map(async (root) => ({ root, missing: !(await deps.exists(root)) }))),
+    Promise.all(
+      opened.list().map(async (root) => {
+        const p = await deps.presence(root)
+        return { root, missing: p === 'missing', unreachable: p === 'unreachable' }
+      })
+    ),
   )
 
   // Takes no argument: the folder is the one the person chose in main's dialog.

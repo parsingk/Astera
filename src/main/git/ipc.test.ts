@@ -46,7 +46,7 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     watcher,
     reads,
     gitInstalled: vi.fn(async () => true),
-    exists: vi.fn(async (p: string) => p !== P('/gone')),
+    presence: vi.fn(async (p: string) => (p === P('/gone') ? 'missing' : p === P('/nas') ? 'unreachable' : 'present')),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
@@ -90,9 +90,21 @@ describe('Git panel IPC', () => {
     await expect(call('gitPanel.status', P('/opened'))).resolves.toBeTruthy()
   })
 
-  it('lists the opened repositories and says which folders are gone', async () => {
-    const { call } = setup({ opened: ['/a', '/gone'] })
-    expect(await call('gitPanel.opened')).toEqual([{ root: P('/a'), missing: false }, { root: P('/gone'), missing: true }])
+  it('lists the opened repositories and says which folders are gone or cannot be reached', async () => {
+    const { call } = setup({ opened: ['/a', '/gone', '/nas'] })
+    expect(await call('gitPanel.opened')).toEqual([
+      { root: P('/a'), missing: false, unreachable: false },
+      { root: P('/gone'), missing: true, unreachable: false },
+      { root: P('/nas'), missing: false, unreachable: true },
+    ])
+  })
+
+  it('runs no git in an opened repository whose folder cannot be reached (a sleeping network share)', async () => {
+    const { call, reads, watcher } = setup({ opened: ['/nas'] })
+    await expect(call('gitPanel.status', P('/nas'))).rejects.toThrow('gitPanel: repository cannot be reached')
+    await expect(call('gitPanel.watch', P('/nas'))).rejects.toThrow('gitPanel: repository cannot be reached')
+    expect(reads.readStatus).not.toHaveBeenCalled()
+    expect(watcher.watch).not.toHaveBeenCalled()
   })
 
   it('openRepo adds only what the folder dialog chose', async () => {

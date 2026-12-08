@@ -15,6 +15,8 @@ describe('Git panel wiring', () => {
     expect(ipc).toContain('registerGitPanelIpc(ipcMain, {')
     expect(ipc).toContain("const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined), undefined, { refs: true })")
     expect(ipc).toContain('opened: core.gitOpenedRepos,')
+    // An opened repository's folder is asked through the presence cache, never a raw stat (a dead share holds main)
+    expect(ipc).toContain('presence: (p) => worktreePresence.refresh(p)')
     expect(ipc).toContain('onNewDocument.push(() => void gitPanelWatcher.unwatch())')
   })
 

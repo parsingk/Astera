@@ -74,9 +74,9 @@ describe('scopeForTip', () => {
 
 describe('initialTarget', () => {
   const opened = [
-    { root: '/gone', missing: true },
-    { root: '/other', missing: false },
-    { root: '/third', missing: false }
+    { root: '/gone', missing: true, unreachable: false },
+    { root: '/other', missing: false, unreachable: false },
+    { root: '/third', missing: false, unreachable: false }
   ]
   it('shows the project repository first', () => {
     expect(initialTarget({ projectRepo: { root: '/p' }, opened })).toEqual({ kind: 'repo', root: '/p', source: 'project' })
@@ -86,7 +86,8 @@ describe('initialTarget', () => {
   })
   it('without anything to show, shows none', () => {
     expect(initialTarget({ projectRepo: null, opened: [] })).toEqual({ kind: 'none' })
-    expect(initialTarget({ projectRepo: null, opened: [{ root: '/gone', missing: true }] })).toEqual({ kind: 'none' })
+    expect(initialTarget({ projectRepo: null, opened: [{ root: '/gone', missing: true, unreachable: false }] })).toEqual({ kind: 'none' })
+    expect(initialTarget({ projectRepo: null, opened: [{ root: '/nas', missing: false, unreachable: true }, { root: '/ok', missing: false, unreachable: false }] })).toEqual({ kind: 'repo', root: '/ok', source: 'opened' })
   })
   it('says so for a project that is not a repository', () => {
     expect(initialTarget({ projectRepo: { notRepo: true }, opened })).toEqual({ kind: 'notRepo' })

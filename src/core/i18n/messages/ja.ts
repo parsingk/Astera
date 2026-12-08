@@ -3975,6 +3975,7 @@ export const ja: Catalog = {
   'git.picker.openOther': '別のリポジトリを開く…',
   'git.picker.forget': '一覧から外す',
   'git.picker.missing': 'フォルダーがありません',
+  'git.picker.unreachable': '今は接続できません',
   'git.picker.notRepo': '選んだフォルダーは git リポジトリではありません。',
   'git.empty.notRepo': 'このプロジェクトは git リポジトリではありません。',
   'git.empty.noRepos': '開いたリポジトリはまだありません。',
