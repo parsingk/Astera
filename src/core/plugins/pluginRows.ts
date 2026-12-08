@@ -4,6 +4,7 @@
 import { INVISIBLE, contributionKey, statusTextProblem, type ContributionKey, type PluginContributions } from './manifest'
 import { pluginThemeOf, pluginThemeProblem, type PluginTheme, type PluginThemeDecl } from './pluginThemes'
 import { isSidebarIcon, type SidebarIconName } from './sidebarIcons'
+import { reorder } from '../reorder'
 
 /** One installed plugin as the Host lists it, the fields a panel needs. */
 export interface PluginRow {
@@ -239,6 +240,33 @@ export function sidebarViewsOf(rows: readonly PluginRow[]): SidebarViewEntry[] {
       .filter((v) => panels.has(v.panel))
       .map((v) => ({ key: contributionKey(p.id, v.id), pluginId: p.id, viewId: v.id, panelId: v.panel, title: v.title, pluginName: shownName(p), ...(v.icon ? { icon: v.icon } : {}) }))
   })
+}
+
+/** Which sidebar views the rail draws and which go to its More menu (the person, 2026-12-08): the views not hidden, in
+ *  order, as many as `capacity` places hold; when any is hidden or does not fit, the More button takes one of those
+ *  places, and the menu lists what did not fit, then the hidden ones. `capacity` is Infinity before the rail is measured. */
+export function railViews(views: readonly SidebarViewEntry[], hidden: readonly string[], capacity: number): { rail: SidebarViewEntry[]; more: SidebarViewEntry[] } {
+  const shown = views.filter((v) => !hidden.includes(v.key))
+  const away = views.filter((v) => hidden.includes(v.key))
+  if (away.length === 0 && shown.length <= capacity) return { rail: [...shown], more: [] }
+  const slots = Math.max(0, capacity - 1)
+  return { rail: shown.slice(0, slots), more: [...shown.slice(slots), ...away] }
+}
+
+/** The sidebar views in the order the person dragged them to (the person, 2026-12-08): those `order` names, in its
+ *  order, then the others as given (a plugin installed since comes last). An ordered key whose view is gone is passed over. */
+export function orderedViews<V extends { key: string }>(views: readonly V[], order: readonly string[]): V[] {
+  const at = new Map(order.map((k, i) => [k, i]))
+  const named = views.filter((v) => at.has(v.key)).sort((a, b) => (at.get(a.key) ?? 0) - (at.get(b.key) ?? 0))
+  return [...named, ...views.filter((v) => !at.has(v.key))]
+}
+
+/** The order to store after a view is dragged: the view at `from` in front of `insertBefore`, both counted in
+ *  orderedViews(views, order), every view then named, and a stored key whose view is gone kept after them, so a plugin
+ *  removed and installed again keeps a place. */
+export function movedOrder(views: readonly { key: string }[], order: readonly string[], from: number, insertBefore: number): string[] {
+  const shown = orderedViews(views, order).map((v) => v.key)
+  return [...reorder(shown, from, insertBefore), ...order.filter((k) => !shown.includes(k))]
 }
 
 /** The icon a plugin's panel tab wears (plugin rail icons): that of the sidebar view showing the panel, else the plugin's

@@ -1277,6 +1277,44 @@ describe('kubectl settings', () => {
   })
 })
 
+// How the person arranged the left rail's plugins: their order and those left to its More menu
+// (core/settings/pluginRail.ts, the person 2026-12-08)
+describe('pluginRail', () => {
+  it('arranges nothing in a profile that never chose, and keeps an arrangement across a reload', async () => {
+    const f = file()
+    const a = new AppSettingsStore(f)
+    await a.load()
+    expect(a.getPluginRail()).toEqual({ order: [], hidden: [] })
+    await a.setPluginRail({ order: ['b:side', 'a:side', 'b:side'], hidden: ['@astera-app/http-client:side'] })
+    const b = new AppSettingsStore(f)
+    await b.load()
+    expect(b.getPluginRail()).toEqual({ order: ['b:side', 'a:side'], hidden: ['@astera-app/http-client:side'] })
+  })
+
+  it('leaves the key out of the file while nothing is arranged, and reads anything else in the file as nothing arranged', async () => {
+    const f = file()
+    const s = new AppSettingsStore(f)
+    await s.load()
+    await s.setPluginRail({ order: [], hidden: [] })
+    expect((JSON.parse(await fs.readFile(f, 'utf8')) as Record<string, unknown>).pluginRail).toBeUndefined()
+    for (const raw of ['[]', '"x"', 'null', '3', '{"order": 1}']) {
+      const g = file()
+      await fs.writeFile(g, `{"pluginRail": ${raw}}`, 'utf8')
+      const t = new AppSettingsStore(g)
+      await t.load()
+      expect(t.getPluginRail(), raw).toEqual({ order: [], hidden: [] })
+    }
+  })
+
+  it('hands out a copy, so changing what it gave changes nothing stored', async () => {
+    const s = new AppSettingsStore(file())
+    await s.load()
+    await s.setPluginRail({ order: ['a:side'], hidden: [] })
+    s.getPluginRail().order.push('b:side')
+    expect(s.getPluginRail()).toEqual({ order: ['a:side'], hidden: [] })
+  })
+})
+
 // The Phase 1 gate's switches (core/settings/workspaceFeatures.ts): stored as one object like desktopNotify.
 describe('workspaceFeatures', () => {
   it('reads every switch on in a profile that never saved one', async () => {

@@ -14,7 +14,7 @@ describe('Settings as a dialog for the keyboard', () => {
   it('takes the focus to the section shown as it opens, keeps Tab in it, closes on Escape and gives the focus back', () => {
     expect(app).toMatch(/const settingsRef = useRef<HTMLDivElement \| null>\(null\)/)
     expect(app).toMatch(
-      /useDialogFocus\(settingsRef, showSettings, \{\s*first: \(dialog\) => dialog\.querySelector<HTMLElement>\('\.settings-nav-item\.active'\),\s*onClose: \(\) => setShowSettings\(false\)\s*\}\)/
+      /useDialogFocus\(settingsRef, showSettings, \{[^}]*first: \(dialog\) =>[^}]*\?\? dialog\.querySelector<HTMLElement>\('\.settings-nav-item\.active'\),\s*onClose: \(\) => setShowSettings\(false\)\s*\}\)/
     )
     expect(app).toMatch(/<div\s+ref=\{settingsRef\}\s+className="modal settings"\s+role="dialog"\s+aria-modal="true"\s+aria-labelledby="settings-title"/)
     expect(app).toContain('<h2 id="settings-title">{t(\'settings.title\')}</h2>')

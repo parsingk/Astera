@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PluginsCallAnswer } from '../../../core/types'
-import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
+import { createPluginsPoller, filterInstalled, installBlocked, installHolds, keepOnly } from './pluginsList'
 
 // 2d final review I1: the Host's plugin calls run one at a time, so a list read sent during a long change waits behind
 // it and passes the app's 15 s deadline; the tab does not poll while a change of its own is in flight.
@@ -100,5 +100,24 @@ describe('installBlocked', () => {
     expect(installBlocked('NOT_SUPPORTED')).toBe(true)
     expect(installBlocked('TIMEOUT')).toBe(false)
     expect(installBlocked(null)).toBe(false)
+  })
+})
+
+// The person, 2026-12-08 (Settings › Plugins split into tabs): the Installed tab's search box
+describe('filterInstalled', () => {
+  const jira = { id: '@acme/astera-jira', displayName: 'Jira Integration', description: 'Issues as Job proposals' }
+  const db = { id: '@astera-app/database-explorer', displayName: 'Database Explorer', description: 'Browse MySQL and Redis' }
+  const bare = { id: 'bare-plugin' }
+
+  it('finds by name, id or description, case folded, and keeps the list order', () => {
+    expect(filterInstalled([jira, db, bare], 'JIRA')).toEqual([jira])
+    expect(filterInstalled([jira, db, bare], 'astera-app/')).toEqual([db])
+    expect(filterInstalled([jira, db, bare], 'redis')).toEqual([db])
+    expect(filterInstalled([jira, db, bare], 'bare')).toEqual([bare])
+  })
+
+  it('finds everything for an empty or blank query, and nothing for a miss', () => {
+    expect(filterInstalled([jira, db, bare], '  ')).toEqual([jira, db, bare])
+    expect(filterInstalled([jira, db], 'docker')).toEqual([])
   })
 })

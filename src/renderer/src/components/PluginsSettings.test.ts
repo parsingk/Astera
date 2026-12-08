@@ -8,29 +8,180 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
 
-const { KeptDataList, NewInstalls, PluginCard, PluginLogs, PluginSettingsForm, ProgressAnnouncer } = await import('./PluginsSettings')
+const { InstalledRow, KeptDataList, NewInstalls, PluginLogs, PluginSettingsForm, PluginsSettings, ProgressAnnouncer, installedMenu } = await import('./PluginsSettings')
+const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 
 const PLUGIN = {
   id: '@acme/astera-jira',
   name: '@acme/astera-jira',
   displayName: 'Jira',
+  description: 'Jira issues as Job proposals',
   version: '1.0.0',
   enabled: true,
   status: 'running',
+  trust: 'trusted',
   capabilities: [],
   permissions: ['jobs.read', 'jobs.create'],
   requested: ['jobs.read', 'jobs.create', 'events.subscribe']
 }
 const noop = (): void => {}
-const card = (plugin: Record<string, unknown>): string =>
-  renderToStaticMarkup(
-    React.createElement(PluginCard, { plugin, busy: false, onConfigure: noop, onToggle: noop, onStartAgain: noop, onRemove: noop, onLogs: noop })
-  )
+const row = (plugin: Record<string, unknown>, over: Record<string, unknown> = {}): string =>
+  renderToStaticMarkup(React.createElement(InstalledRow, { plugin, busy: false, onConfigure: noop, onToggle: noop, onStartAgain: noop, onRemove: noop, onLogs: noop, ...over }))
 const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])
+const tag = (html: string, marker: string): string => {
+  const at = html.indexOf(marker)
+  expect(at, marker).toBeGreaterThan(-1)
+  return html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1)
+}
 
-// PE-D part 3: the kept data of removed plugins, under the installed ones
+// The person, 2026-12-08: Settings › Plugins split into four tabs, as the B mockup they chose drew it
+describe('PluginsSettings tabs', () => {
+  const rail = { views: [{ key: 'db:side' as const, pluginId: 'db', viewId: 'side', panelId: 'main', title: 'Database', pluginName: 'Database Explorer', icon: 'database' as const }], hidden: [], onToggle: noop, onMove: noop }
+  const tabs = (html: string): string[] => [...html.matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(true|false)"[^>]*>(.*?)<\/button>/g)].map((m) => `${m[2].replace(/<[^>]+>/g, '')}${m[1] === 'true' ? '*' : ''}`)
+
+  it('opens on Installed, under a one line intro, with the four tabs and the Add plugin button', () => {
+    const html = renderToStaticMarkup(React.createElement(PluginsSettings, { rail }))
+    expect(html).toContain('role="tablist"')
+    expect(tabs(html)).toEqual(['Installed*', 'Catalog', 'Left rail', 'Advanced'])
+    expect(html).toContain(en('settings.plugins.intro'))
+    // The long text about the kinds is folded under its link, not spread over the top of the tab
+    expect(html).toMatch(/<details class="plugins-kinds"><summary>About the kinds<\/summary>/)
+    expect(html).toMatch(/<button[^>]*class="primary plugins-add"[^>]*aria-haspopup="menu"[^>]*>(?:(?!<\/button>).)*Add plugin/)
+    // The rail list is on its own tab
+    expect(html).not.toContain(en('settings.plugins.rail.hint'))
+  })
+
+  it('opens on Left rail when the rail’s More plugins menu sent the person there', () => {
+    const html = renderToStaticMarkup(React.createElement(PluginsSettings, { rail: { ...rail, focus: true } }))
+    expect(tabs(html)).toEqual(['Installed', 'Catalog', 'Left rail*', 'Advanced'])
+    expect(html).toContain(en('settings.plugins.rail.hint'))
+    expect(html).not.toContain('>Add plugin')
+  })
+})
+
+describe('InstalledRow (the Installed tab)', () => {
+  it('shows the icon, name, description, status and version on one row, with its switch, Configure and More', () => {
+    const html = row(PLUGIN, { icon: 'database' })
+    for (const text of ['Jira', 'Jira issues as Job proposals', 'Running', '>1.0.0<']) expect(html, text).toContain(text)
+    expect(html).toContain('lucide-database')
+    expect(row(PLUGIN)).toContain('lucide-puzzle')
+    const sw = tag(html, 'role="switch"')
+    expect(sw).toContain('type="checkbox"')
+    expect(sw).toContain('aria-label="Jira on"')
+    expect(sw).toContain('checked=""')
+    expect(tag(html, 'aria-label="Configure Jira"')).toContain('<button')
+    expect(tag(html, 'aria-label="More for Jira"')).toContain('aria-haspopup="menu"')
+    // The permissions, trust level and id are in Inspect, so the row reads at a glance
+    for (const text of ['Read Jobs', 'Trusted code', 'Capabilities']) expect(html, text).not.toContain(text)
+    expect(buttons(html)).toEqual([])
+  })
+
+  it('shows the switch off for a disabled plugin, and Start again for a failed one with why', () => {
+    expect(tag(row({ ...PLUGIN, enabled: false, status: 'disabled' }), 'role="switch"')).not.toContain('checked')
+    const failed = row({ ...PLUGIN, status: 'failed', reason: 'activate threw: x' })
+    expect(buttons(failed)).toEqual(['Start again'])
+    expect(failed).toContain('is-warning')
+  })
+
+  it('says why a plugin does not run', () => {
+    const html = row({ ...PLUGIN, status: 'stopped', reason: 'needs settings: token; set them with astera plugins configure --id x' })
+    expect(html).toContain('Stopped')
+    expect(html).toContain('Needs settings: token. Set them with Configure.')
+  })
+
+  // 2d final review I1: while a change runs (an install included), every control of the row waits: a read would wait
+  // behind the change in the Host
+  it('makes every control wait while a change is in flight', () => {
+    const html = row({ ...PLUGIN, status: 'failed', reason: 'x' }, { busy: true })
+    expect(tag(html, 'role="switch"')).toContain('disabled=""')
+    const all = [...html.matchAll(/<button[^>]*>/g)].map((m) => m[0])
+    expect(all).toHaveLength(3)
+    for (const b of all) expect(b).toContain('disabled=""')
+  })
+
+  it('a row with an update shows Update to, and what auto-update did, with no switch of its own for it', () => {
+    const html = row({ ...PLUGIN, update: { version: '1.1.0' }, autoUpdate: false, autoUpdated: { from: '0.9.0', to: '1.0.0', at: 1 } }, { onUpdate: noop, onAutoUpdate: noop })
+    expect(buttons(html)).toContain('Update to 1.1.0')
+    expect(html).toContain('Updated by itself from 0.9.0 to 1.0.0')
+    expect(html).not.toContain('Update by itself')
+    expect(buttons(row(PLUGIN)).some((b) => b.startsWith('Update to'))).toBe(false)
+  })
+
+  // PE-E part 1: an update or auto-update in flight shows on its row, with Cancel until it is being placed
+  it('a row being installed shows its stage and Cancel', () => {
+    const being = (progress: Record<string, unknown> | undefined): string => row(PLUGIN, { busy: true, progress, onCancel: noop })
+    const copying = being({ id: PLUGIN.id, stage: 'copying', startedAt: 1, cancellable: true })
+    expect(copying).toContain('Copying')
+    expect(buttons(copying)).toContain('Cancel')
+    // Cancel is the one button that does not wait on the change
+    expect(copying).toMatch(/<button(?![^>]*disabled)[^>]*>Cancel</)
+    const placing = being({ id: PLUGIN.id, stage: 'committing', startedAt: 1, cancellable: false })
+    expect(placing).toContain('Placing it, can no longer be cancelled')
+    expect(buttons(placing)).not.toContain('Cancel')
+    expect(buttons(being(undefined))).not.toContain('Cancel')
+  })
+
+  // PE-J design §2 (found on screen): an installed plugin its catalog deprecated carries the badge, not only the lines
+  it('a deprecated row carries the badge beside its name, and the reason', () => {
+    const html = row({ ...PLUGIN, deprecated: { reason: 'Moved', replacement: 'next', replacementName: 'Next' } })
+    expect(html).toContain(`<span class="plugin-trust is-deprecated">${en('settings.plugins.catalog.deprecatedBadge')}</span>`)
+    expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Moved' }))
+    expect(row(PLUGIN)).not.toContain('is-deprecated')
+    // PE-J final review M6: the same rule as the notices and Discover, a reason that is text
+    expect(row({ ...PLUGIN, deprecated: {} })).not.toContain('is-deprecated')
+  })
+
+  // PE-B part 3: an install plugins dev made is shown as in development, with the folder it comes from
+  it('shows the in development badge and the folder for a dev install', () => {
+    const html = row({ ...PLUGIN, dev: true, source: { kind: 'folder', path: 'F:\\work\\jira' } })
+    expect(html).toContain('In development')
+    expect(html).toContain('Installed by astera plugins dev from F:\\work\\jira')
+    expect(html).toMatch(/class="plugin-trust plugin-dev"/)
+    for (const other of [PLUGIN, { ...PLUGIN, dev: 'yes' }, { ...PLUGIN, source: { kind: 'folder', path: 'F:\\work\\jira' } }]) expect(row(other)).not.toContain('In development')
+  })
+
+  // Phase 4 final review I6: whether the catalog revoked the installed version
+  it('warns of a version the catalog revoked, with its reason', () => {
+    expect(row({ ...PLUGIN, revoked: 'leaks a token' })).toContain('The catalog revoked the installed version: leaks a token. Update or remove it.')
+  })
+
+  it('says a UI-only plugin is ready', () => {
+    expect(row({ ...PLUGIN, status: 'ready', trust: 'restricted-ui' })).toContain('Ready')
+  })
+})
+
+describe('installedMenu (a row’s More)', () => {
+  const labels = (items: ReturnType<typeof installedMenu>): string[] => items.map((it) => (it === 'separator' ? '|' : 'label' in it ? it.label : ''))
+  const t = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
+
+  it('lists Logs, Inspect and Access for a plugin with panels, then Remove apart and marked', () => {
+    const items = installedMenu(PLUGIN, { onLogs: noop, onRemove: noop, onInspect: noop, onAccess: noop }, t)
+    expect(labels(items)).toEqual(['Logs', 'Inspect', 'Access', '|', 'Remove'])
+    const remove = items[items.length - 1]
+    expect(remove !== 'separator' && 'danger' in remove && remove.danger).toBe(true)
+    expect(labels(installedMenu(PLUGIN, { onLogs: noop, onRemove: noop }, t))).toEqual(['Logs', '|', 'Remove'])
+  })
+
+  it('turns auto-update on or off for a row that can have it', () => {
+    const turned: boolean[] = []
+    const onAutoUpdate = (on: boolean): void => void turned.push(on)
+    const off = installedMenu({ ...PLUGIN, autoUpdate: false }, { onLogs: noop, onRemove: noop, onAutoUpdate }, t)
+    expect(labels(off)).toEqual(['Logs', 'Turn on auto-update', '|', 'Remove'])
+    const on = installedMenu({ ...PLUGIN, autoUpdate: true }, { onLogs: noop, onRemove: noop, onAutoUpdate }, t)
+    expect(labels(on)).toEqual(['Logs', 'Turn off auto-update', '|', 'Remove'])
+    for (const items of [off, on]) {
+      const it = items[1]
+      if (it !== 'separator' && 'onSelect' in it) it.onSelect()
+    }
+    expect(turned).toEqual([true, false])
+    // Not from the catalog that is set: nothing to turn
+    expect(labels(installedMenu(PLUGIN, { onLogs: noop, onRemove: noop, onAutoUpdate }, t))).toEqual(['Logs', '|', 'Remove'])
+  })
+})
+
+// PE-D part 3: the kept data of removed plugins, on the Advanced tab
 describe('KeptDataList', () => {
-  it('the kept data list shows each removed plugin with Delete', () => {
+  it('the kept data list shows each removed plugin with Delete, and says when nothing is kept', () => {
     const at = new Date(2026, 11, 4, 9, 30).getTime()
     const kept = [
       { id: 'gone', keptAt: at, settings: 3, storageBytes: 2048, backups: 2, from: null },
@@ -42,64 +193,13 @@ describe('KeptDataList', () => {
     expect(html).toContain('old: kept on')
     expect(buttons(html)).toEqual(['Delete', 'Delete'])
     expect(renderToStaticMarkup(React.createElement(KeptDataList, { kept, busy: true, onDelete: noop }))).toContain('disabled')
-    expect(renderToStaticMarkup(React.createElement(KeptDataList, { kept: [], busy: false, onDelete: noop }))).toBe('')
+    const none = renderToStaticMarkup(React.createElement(KeptDataList, { kept: [], busy: false, onDelete: noop }))
+    expect(none).toContain('Kept data of removed plugins')
+    expect(none).toContain(en('settings.plugins.kept.none'))
   })
 })
 
-// PE-D part 2b: an update from the row, and the auto-update switch for an install from the catalog that is set
-describe('PluginCard and updates', () => {
-  // PE-J design §2 (found on screen): an installed plugin its catalog deprecated carries the badge, not only the lines
-  it('a deprecated row carries the badge beside its trust level, and the reason', () => {
-    const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
-    const html = card({ ...PLUGIN, deprecated: { reason: 'Moved', replacement: 'next', replacementName: 'Next' } })
-    expect(html).toContain(`<span class="plugin-trust is-deprecated">${en('settings.plugins.catalog.deprecatedBadge')}</span>`)
-    expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Moved' }))
-    expect(card(PLUGIN)).not.toContain('is-deprecated')
-    // PE-J final review M6: the same rule as the notices and Discover, a reason that is text
-    expect(card({ ...PLUGIN, deprecated: {} })).not.toContain('is-deprecated')
-  })
-
-  it('a row with an update shows Update to, and a catalog row shows the auto-update switch', () => {
-    const html = renderToStaticMarkup(
-      React.createElement(PluginCard, {
-        plugin: { ...PLUGIN, update: { version: '1.1.0' }, autoUpdate: false, autoUpdated: { from: '0.9.0', to: '1.0.0', at: 1 } },
-        busy: false,
-        onConfigure: noop,
-        onToggle: noop,
-        onStartAgain: noop,
-        onRemove: noop,
-        onLogs: noop,
-        onUpdate: noop,
-        onAutoUpdate: noop
-      })
-    )
-    expect(buttons(html)).toContain('Update to 1.1.0')
-    expect(html).toContain('Update by itself')
-    expect(html).toMatch(/<input type="checkbox"/)
-    expect(html).toContain('Updated by itself from 0.9.0 to 1.0.0')
-    // A row with no switch to offer (not from the catalog that is set) has none, and no update button
-    const plain = card(PLUGIN)
-    expect(plain).not.toContain('Update by itself')
-    expect(buttons(plain).some((b) => b.startsWith('Update to'))).toBe(false)
-  })
-
-  // PE-E part 1: an update or auto-update in flight shows on its row, with Cancel until it is being placed
-  it('a row being installed shows its stage and Cancel', () => {
-    const row = (progress: Record<string, unknown> | undefined): string =>
-      renderToStaticMarkup(
-        React.createElement(PluginCard, { plugin: PLUGIN, busy: true, onConfigure: noop, onToggle: noop, onStartAgain: noop, onRemove: noop, onLogs: noop, progress, onCancel: noop })
-      )
-    const copying = row({ id: PLUGIN.id, stage: 'copying', startedAt: 1, cancellable: true })
-    expect(copying).toContain('Copying')
-    expect(buttons(copying)).toContain('Cancel')
-    // Cancel is the one button that does not wait on the change
-    expect(copying).toMatch(/<button(?![^>]*disabled)[^>]*>Cancel</)
-    const placing = row({ id: PLUGIN.id, stage: 'committing', startedAt: 1, cancellable: false })
-    expect(placing).toContain('Placing it, can no longer be cancelled')
-    expect(buttons(placing)).not.toContain('Cancel')
-    expect(buttons(row(undefined))).not.toContain('Cancel')
-  })
-
+describe('installs in flight', () => {
   // Final review I3: a new install from npm, a folder or a package file (or one the CLI started) has no row yet, so it
   // shows under the install buttons, with Cancel
   it('a new install with no row yet shows its stage and Cancel under the install buttons', () => {
@@ -130,45 +230,6 @@ describe('PluginCard and updates', () => {
     expect(html).toMatch(/<p class="sr-only" role="alert">Could not install a: the package is altered<\/p>/)
     // The byte count is not part of what is said, so the text changes only with the stage
     expect(html).not.toContain('100B')
-  })
-})
-
-describe('PluginCard (spec §30)', () => {
-  it('shows the name, status, id and version, and the permissions granted in words', () => {
-    const html = card(PLUGIN)
-    for (const text of ['Jira', 'Running', '@acme/astera-jira', 'Version 1.0.0', 'Read Jobs', 'Create Jobs']) expect(html, text).toContain(text)
-    // What the manifest asked for and was not granted is not listed as granted.
-    expect(html).not.toContain('Subscribe to events')
-    expect(html).not.toContain('Capabilities')
-    expect(buttons(html)).toEqual(['Configure', 'Disable', 'Logs', 'Remove'])
-  })
-
-  it('says why a plugin does not run, and what it serves', () => {
-    const html = card({ ...PLUGIN, status: 'stopped', reason: 'needs settings: token; set them with astera plugins configure --id x', capabilities: ['job-source'] })
-    expect(html).toContain('Stopped')
-    expect(html).toContain('Needs settings: token. Set them with Configure.')
-    expect(html).toContain('Capabilities')
-    expect(html).toContain('job-source')
-  })
-
-  it('offers Enable for a disabled plugin, and Start again for a failed one', () => {
-    expect(buttons(card({ ...PLUGIN, enabled: false, status: 'disabled' }))).toEqual(['Configure', 'Enable', 'Logs', 'Remove'])
-    expect(buttons(card({ ...PLUGIN, status: 'failed', reason: 'activate threw: x' }))).toEqual(['Configure', 'Start again', 'Disable', 'Logs', 'Remove'])
-  })
-
-  // 2d final review I1: while a change runs (an install included), every button of the card waits, Logs too: its read
-  // would wait behind the change in the Host.
-  it('makes every button wait while a change is in flight', () => {
-    const html = renderToStaticMarkup(
-      React.createElement(PluginCard, { plugin: PLUGIN, busy: true, onConfigure: noop, onToggle: noop, onStartAgain: noop, onRemove: noop, onLogs: noop })
-    )
-    const all = [...html.matchAll(/<button[^>]*>/g)].map((m) => m[0])
-    expect(all).toHaveLength(4)
-    for (const b of all) expect(b).toContain('disabled=""')
-  })
-
-  it('says a plugin was granted nothing', () => {
-    expect(card({ ...PLUGIN, permissions: [] })).toContain('No permissions')
   })
 })
 
@@ -253,40 +314,5 @@ describe('PluginLogs', () => {
     const html = renderToStaticMarkup(React.createElement(PluginLogs, { lines: ['first line', 'second <line>'], onRefresh: noop }))
     expect(html.indexOf('first line')).toBeLessThan(html.indexOf('second &lt;line&gt;'))
     expect(renderToStaticMarkup(React.createElement(PluginLogs, { lines: [], onRefresh: noop }))).toContain('No log yet.')
-  })
-})
-
-// Phase 4 final review I6: an installed plugin says where it came from and whether the catalog revoked it
-describe('PluginCard and the catalog', () => {
-  it('marks a catalog install, and a revoked version with its reason', () => {
-    const fromCatalog = card({ ...PLUGIN, source: { kind: 'catalog', id: 'x', version: '1.0.0', sha256: 'a', url: 'u' } })
-    expect(fromCatalog).toContain('From the catalog')
-    expect(card(PLUGIN)).not.toContain('From the catalog')
-    expect(card({ ...PLUGIN, revoked: 'leaks a token' })).toContain('The catalog revoked the installed version: leaks a token. Update or remove it.')
-  })
-})
-
-// PE-B part 3: an install plugins dev made is shown as in development, with the folder it comes from
-describe('PluginCard and plugins dev', () => {
-  it('shows the in development badge and the folder for a dev install', () => {
-    const html = card({ ...PLUGIN, dev: true, source: { kind: 'folder', path: 'F:\\work\\jira' } })
-    expect(html).toContain('In development')
-    expect(html).toContain('Installed by astera plugins dev from F:\\work\\jira')
-    expect(html).toMatch(/class="plugin-trust plugin-dev"/)
-    for (const other of [PLUGIN, { ...PLUGIN, dev: 'yes' }, { ...PLUGIN, source: { kind: 'folder', path: 'F:\\work\\jira' } }]) expect(card(other)).not.toContain('In development')
-  })
-})
-
-describe('PluginCard trust level (ADR-008)', () => {
-  it('says a UI-only plugin is restricted UI, ready, and a plugin with code is trusted code', () => {
-    const ui = card({ ...PLUGIN, status: 'ready', trust: 'restricted-ui' })
-    expect(ui).toContain('Restricted UI')
-    expect(ui).toContain('Ready')
-    expect(ui).toContain('plugin-trust is-restricted-ui')
-    expect(card({ ...PLUGIN, trust: 'trusted' })).toContain('Trusted code')
-    expect(card(PLUGIN)).toContain('Trusted code')
-    const themes = card({ ...PLUGIN, status: 'ready', trust: 'declarative' })
-    expect(themes).toContain('Themes only')
-    expect(themes).toContain('plugin-trust is-declarative')
   })
 })

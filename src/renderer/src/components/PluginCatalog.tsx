@@ -8,6 +8,7 @@ import { CATALOG_CATEGORIES, compareVersions } from '../../../core/plugins/catal
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { Select } from './Select'
+import { SidebarIcon } from './SidebarIcon'
 import { changelogOf, failureLine, permissionLabel, progressLine, trustClass, trustLabel, unusableLine } from './pluginsText'
 import { installFromCatalog } from './installFlow'
 
@@ -77,9 +78,7 @@ export function PluginCatalogView({
   onCancel,
   onRefresh,
   onInstall,
-  onConfigure,
-  onClear,
-  onAutoCheck,
+  iconOf,
   failure,
   onRetry
 }: {
@@ -98,19 +97,19 @@ export function PluginCatalogView({
   onCancel: (id: string) => void
   onRefresh: () => void
   onInstall: (id: string, version: string) => void
-  onConfigure: (url: string, keys: string) => void
-  onClear: () => void
-  /** Turns the Host's automatic catalog check on or off (PE-D part 2a); absent, the switch is shown and not usable. */
-  onAutoCheck?: (on: boolean) => void
+  /** The rail icon of an installed plugin (plugin rail icons); absent, or none, the card draws the puzzle. */
+  iconOf?: (id: string) => string | undefined
 }): React.JSX.Element {
   const { t } = useI18n()
-  const [url, setUrl] = useState('')
-  const [keys, setKeys] = useState('')
   const [page, setPage] = useState(0)
   const list = useRef<HTMLDivElement>(null)
-  // A page from its top
+  // Another page from its top: the list has no scroll of its own since the tab took the whole page (the person,
+  // 2026-12-08), so the page scrolls back to it; the first page as the tab opens moves nothing
+  const pageShown = useRef(page)
   useEffect(() => {
-    if (list.current) list.current.scrollTop = 0
+    if (pageShown.current === page) return
+    pageShown.current = page
+    list.current?.scrollIntoView({ block: 'start' })
   }, [page])
   // Not read: why, and a way to read it again, never a reading line that never ends (final review I5)
   if (catalog === null && failure !== undefined)
@@ -151,45 +150,24 @@ export function PluginCatalogView({
   const notRead = typeof catalog.sequence !== 'number' && plugins.length === 0
   return (
     <div className="plugin-catalog">
-      <div className="settings-row plugin-catalog-head">
-        {official && <strong className="plugin-catalog-official">{t('settings.plugins.catalog.official')}</strong>}
-        <span className="plugin-catalog-from">
-          {read !== null && typeof catalog.sequence === 'number'
-            ? t('settings.plugins.catalog.from', { url: str(catalog.url), sequence: catalog.sequence, when: read })
-            : `${str(catalog.url)} · ${t('settings.plugins.catalog.notRead')}`}
-        </span>
+      {/* Which catalog, when its index was read and until when it installs, and Refresh; one's own catalog and the
+          automatic check are set on the Advanced tab */}
+      <div className="plugins-box plugin-catalog-head">
+        <div className="plugins-box-text">
+          <strong className="plugin-catalog-official">{official ? t('settings.plugins.catalog.official') : str(catalog.url)}</strong>
+          <span className="plugin-catalog-from">
+            {read !== null && typeof catalog.sequence === 'number'
+              ? t('settings.plugins.catalog.from', { url: str(catalog.url), sequence: catalog.sequence, when: read })
+              : `${str(catalog.url)} · ${t('settings.plugins.catalog.notRead')}`}
+          </span>
+          {typeof catalog.expires === 'number' && <span className="plugin-catalog-from">{t('settings.plugins.catalog.expires', { when: new Date(catalog.expires).toLocaleDateString() })}</span>}
+        </div>
         <button className="settings-gen-refresh" disabled={busy !== null} onClick={onRefresh}>
           {busy === 'refresh' ? t('settings.plugins.catalog.refreshing') : t('settings.plugins.catalog.refresh')}
         </button>
-        {!official && (
-          <button className="ghost" disabled={busy !== null} onClick={onClear}>
-            {t('settings.plugins.catalog.backToOfficial')}
-          </button>
-        )}
       </div>
-      {official && (
-        <details className="plugin-catalog-own">
-          <summary>{t('settings.plugins.catalog.useOwn')}</summary>
-          <p className="settings-hint">{t('settings.plugins.catalog.ownHint')}</p>
-          <div className="settings-row plugin-catalog-source">
-            <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.urlPlaceholder')} aria-label={t('settings.plugins.catalog.url')} value={url} onChange={(e) => setUrl(e.target.value)} />
-            <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.keysPlaceholder')} aria-label={t('settings.plugins.catalog.keys')} value={keys} onChange={(e) => setKeys(e.target.value)} />
-            <button className="settings-gen-refresh" disabled={url.trim() === '' || keys.trim() === ''} onClick={() => onConfigure(url.trim(), keys.trim())}>
-              {t('settings.plugins.catalog.save')}
-            </button>
-          </div>
-        </details>
-      )}
-      {typeof catalog.expires === 'number' && <p className="settings-hint">{t('settings.plugins.catalog.expires', { when: new Date(catalog.expires).toLocaleDateString() })}</p>}
       {expired && <p className="settings-hint is-warning">{t('settings.plugins.catalog.expired')}</p>}
       {typeof catalog.problem === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.problem', { problem: catalog.problem })}</p>}
-      {/* PE-D part 2a: the Host's automatic check, and what turning it off costs */}
-      <label className="settings-row">
-        <span>{t('settings.plugins.catalog.autoCheck')}</span>
-        <input type="checkbox" checked={catalog.autoCheck !== false} disabled={onAutoCheck === undefined} onChange={(e) => onAutoCheck?.(e.target.checked)} />
-      </label>
-      <p className="settings-hint">{t('settings.plugins.catalog.autoCheckHint')}</p>
-      {catalog.autoCheck === false && <p className="settings-hint is-warning">{t('settings.plugins.catalog.autoCheckOff')}</p>}
       {unavailable > 0 && <p className="settings-hint">{t('settings.plugins.catalog.unavailable', { count: unavailable })}</p>}
       <div className="settings-row plugin-catalog-filter">
         <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.search')} aria-label={t('settings.plugins.catalog.search')} value={filter.query} onChange={(e) => set({ query: e.target.value })} />
@@ -257,54 +235,72 @@ export function PluginCatalogView({
           return (
             <div key={id} className="plugin-catalog-card">
               <div className="plugin-catalog-title">
+                <span className="plugin-tile" aria-hidden="true">
+                  <SidebarIcon name={iconOf?.(id)} size={16} />
+                </span>
                 <strong>{str(p.name) || id}</strong>
-                <span className="plugin-inspector-dim">{id}</span>
                 {p.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
                 {deprecated && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
                 <span className={`plugin-trust is-${str(p.trustLevel) === 'restricted-ui' || str(p.trustLevel) === 'declarative' ? str(p.trustLevel) : 'trusted'}`}>{trustLabel(p.trustLevel, t)}</span>
               </div>
-              {str(p.description) !== '' && <p className="plugin-catalog-desc">{str(p.description)}</p>}
+              {str(p.description) !== '' && (
+                <p className="plugin-catalog-desc" title={str(p.description)}>
+                  {str(p.description)}
+                </p>
+              )}
+              {/* What the person must see before choosing: no longer maintained and its replacement, a revoked install,
+                  why there is no version for this Astera */}
               {deprecated && <p className="settings-hint is-warning">{t('settings.plugins.deprecated', { reason: str(deprecated.reason) })}</p>}
               {replacement !== '' && (
                 <button className="settings-gen-refresh plugin-catalog-replacement" onClick={() => filterTo(replacementFilter(replacement))}>
                   {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
                 </button>
               )}
-              <div className="plugin-catalog-facts">
-                <span>{latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')}</span>
-                {/* Final review I2: and why, from its newest version not revoked */}
-                {!latest && whyNot !== null && <span className="is-warning">{whyNot}</span>}
-                {installed && <span>{t('settings.plugins.catalog.installedVersion', { version: str(installed.version) })}</span>}
-                <span>{t('settings.plugins.catalog.publisher', { publisher: publisherName !== '' ? `${publisherName} (${str(p.publisher)})` : str(p.publisher) })}</span>
-                {str(p.license) !== '' && <span>{t('settings.plugins.catalog.license', { license: str(p.license) })}</span>}
-              </div>
-              {latest && strings(latest.permissions).length > 0 && (
-                <p className="plugin-catalog-perms">{t('settings.plugins.catalog.permissions', { list: strings(latest.permissions).map((x) => permissionLabel(x, t)).join(', ') })}</p>
-              )}
-              {latest && str(latest.releaseNotes) !== '' && <p className="plugin-catalog-notes">{str(latest.releaseNotes)}</p>}
-              {str(p.sourceUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.source', { url: str(p.sourceUrl) })}</p>}
-              {str(p.issuesUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.report', { url: str(p.issuesUrl) })}</p>}
+              {/* Final review I2: and why, from its newest version not revoked */}
+              {!latest && whyNot !== null && <p className="settings-hint is-warning">{whyNot}</p>}
               {typeof p.installedRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: p.installedRevoked })}</p>}
               {/* PE-D part 2a: an install from elsewhere gets the softer warning the plugin's row gives */}
               {typeof p.installedCatalogRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked })}</p>}
               {/* PE-D part 2a: the newer version to install instead, beside the revoked line */}
               {typeof p.installedRevoked === 'string' && canInstall && latest && installed && <p className="settings-hint">{t('settings.plugins.replacement', { version: str(latest.version) })}</p>}
-              {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}
-              {fresh.length > 0 && <p className="settings-hint">{t('settings.plugins.catalog.newPermissions', { list: fresh.map((x) => permissionLabel(x, t)).join(', ') })}</p>}
-              {canInstall && latest && (
-                <button className="settings-gen-refresh" disabled={busy !== null} onClick={() => onInstall(id, str(latest.version))}>
-                  {busy === id
-                    ? t('settings.plugins.installing')
-                    : installed
-                      ? t('settings.plugins.catalog.update', { version: str(latest.version) })
-                      : t('settings.plugins.catalog.install')}
-                </button>
-              )}
+              <div className="plugin-catalog-foot">
+                <span className="plugin-catalog-versions">
+                  {installed ? t('settings.plugins.catalog.installedVersion', { version: str(installed.version) }) : null}
+                  {installed && latest ? ' · ' : null}
+                  {latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')}
+                </span>
+                {canInstall && latest && (
+                  <button className={installed ? 'settings-gen-refresh' : 'primary'} disabled={busy !== null} onClick={() => onInstall(id, str(latest.version))}>
+                    {busy === id
+                      ? t('settings.plugins.installing')
+                      : installed
+                        ? t('settings.plugins.catalog.update', { version: str(latest.version) })
+                        : t('settings.plugins.catalog.install')}
+                  </button>
+                )}
+              </div>
               {/* PE-E part 1: what the install is doing, and Cancel until it is being placed */}
               {doing && <InstallProgress record={doing} onCancel={() => onCancel(id)} />}
-              {/* PE-D part 2b: going back to an older version of an install from this catalog, through the same approval */}
-              {installed && !expired && strings(p.older).length > 0 && <GoBack versions={strings(p.older)} disabled={busy !== null} onGoBack={(v) => onInstall(id, v)} />}
-              <CatalogDetails entry={p} sequence={typeof catalog.sequence === 'number' ? catalog.sequence : null} verifiedAt={read} />
+              {/* What a person judges a plugin by (PE-E part 1, spec §6.1 Details), folded; open, the card takes the row */}
+              <details className="plugin-catalog-details">
+                <summary>{t('settings.plugins.catalog.details')}</summary>
+                <p className="plugin-inspector-dim plugin-catalog-id">{id}</p>
+                <div className="plugin-catalog-facts">
+                  <span>{t('settings.plugins.catalog.publisher', { publisher: publisherName !== '' ? `${publisherName} (${str(p.publisher)})` : str(p.publisher) })}</span>
+                  {str(p.license) !== '' && <span>{t('settings.plugins.catalog.license', { license: str(p.license) })}</span>}
+                </div>
+                {latest && strings(latest.permissions).length > 0 && (
+                  <p className="plugin-catalog-perms">{t('settings.plugins.catalog.permissions', { list: strings(latest.permissions).map((x) => permissionLabel(x, t)).join(', ') })}</p>
+                )}
+                {fresh.length > 0 && <p className="settings-hint">{t('settings.plugins.catalog.newPermissions', { list: fresh.map((x) => permissionLabel(x, t)).join(', ') })}</p>}
+                {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}
+                {latest && str(latest.releaseNotes) !== '' && <p className="plugin-catalog-notes">{str(latest.releaseNotes)}</p>}
+                {str(p.sourceUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.source', { url: str(p.sourceUrl) })}</p>}
+                {str(p.issuesUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.report', { url: str(p.issuesUrl) })}</p>}
+                {/* PE-D part 2b: going back to an older version of an install from this catalog, through the same approval */}
+                {installed && !expired && strings(p.older).length > 0 && <GoBack versions={strings(p.older)} disabled={busy !== null} onGoBack={(v) => onInstall(id, v)} />}
+                <CatalogDetails entry={p} sequence={typeof catalog.sequence === 'number' ? catalog.sequence : null} verifiedAt={read} />
+              </details>
             </div>
           )
         })}
@@ -364,8 +360,7 @@ function CatalogDetails({ entry, sequence, verifiedAt }: { entry: Row; sequence:
   const changelog = changelogOf(entry)
   const platforms = latest && Array.isArray(latest.platforms) ? latest.platforms.filter(isRow).map((x) => `${str(x.os)}/${str(x.arch)}`) : []
   return (
-    <details className="plugin-catalog-details">
-      <summary>{t('settings.plugins.catalog.details')}</summary>
+    <>
       {sequence !== null && verifiedAt !== null && <p className="settings-hint">{t('settings.plugins.catalog.verified', { sequence, when: verifiedAt })}</p>}
       {latest && str(latest.sha256) !== '' && <p className="settings-hint plugin-catalog-sha">{t('settings.plugins.catalog.package', { sha: str(latest.sha256) })}</p>}
       {latest && str(latest.asteraRange) !== '' && (
@@ -390,7 +385,7 @@ function CatalogDetails({ entry, sequence, verifiedAt }: { entry: Row; sequence:
           </ul>
         </>
       )}
-    </details>
+    </>
   )
 }
 
@@ -427,7 +422,8 @@ export function PluginCatalog({
   progress,
   onCancel,
   during,
-  onFailed
+  onFailed,
+  iconOf
 }: {
   installed: Row[] | null
   onChanged: () => void
@@ -438,15 +434,16 @@ export function PluginCatalog({
   during: <R>(work: () => Promise<R>) => Promise<R>
   /** A failed install's line, for the tab's alert (PE-E part 1). */
   onFailed: (line: string) => void
+  /** The rail icon of an installed plugin, for its card. */
+  iconOf?: (id: string) => string | undefined
 }): React.JSX.Element {
   const { t } = useI18n()
   const [catalog, setCatalog] = useState<Row | null>(null)
   const [filter, setFilter] = useState<CatalogFilter>(DEFAULT_CATALOG_FILTER)
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | undefined>(undefined)
-  const failed = (e: unknown) => ({ ok: false as const, code: 'HOST_LOST', message: e instanceof Error ? e.message : String(e) })
   const read = async (refresh: boolean): Promise<void> => {
-    const r = await window.api.plugins.catalog(refresh).catch(failed)
+    const r = await window.api.plugins.catalog(refresh).catch(hostLost)
     if (!r.ok) {
       // Kept on screen with a way to read again (final review I5); a catalog shown before stays shown
       setFailure(failureLine(r, t, { read: true }))
@@ -458,8 +455,8 @@ export function PluginCatalog({
   const installedNow = installedKey(installed)
   useEffect(() => {
     void read(false)
-    // read is this render's; the catalog is read when the section opens and again when what is installed changes, from
-    // the index the Host kept (no network)
+    // read is this render's; the catalog is read when the tab opens and again when what is installed changes, from the
+    // index the Host kept (no network)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [installedNow])
   // The person, 2026-12-08: when the Host holds no verified index yet, or one past its date, the tab reads the catalog
@@ -483,21 +480,6 @@ export function PluginCatalog({
       setBusy(null)
     }
   }
-  const configure = async (url: string, keysText: string): Promise<void> => {
-    const keys = keysText
-      .split(',')
-      .map((k) => k.trim())
-      .filter((k) => k !== '')
-      .map((k) => ({ id: k.slice(0, Math.max(0, k.indexOf('='))), publicKey: k.slice(k.indexOf('=') + 1) }))
-    const r = await window.api.plugins.catalogConfigure({ url, keys }).catch(failed)
-    if (!r.ok) return void toast.error(failureLine(r, t))
-    setBusy('refresh')
-    try {
-      await read(true)
-    } finally {
-      setBusy(null)
-    }
-  }
   return (
     <PluginCatalogView
       catalog={catalog}
@@ -513,25 +495,121 @@ export function PluginCatalog({
         void read(true).finally(() => setBusy(null))
       }}
       onInstall={(id, version) => void install(id, version)}
-      onConfigure={(url, keys) => void configure(url, keys)}
-      onAutoCheck={(on) => {
-        void window.api.plugins
-          .catalogConfigure({ autoCheck: on })
-          .catch(failed)
-          .then(async (r) => {
-            if (r.ok) await read(false)
-            else toast.error(failureLine(r, t))
-          })
+      iconOf={iconOf}
+    />
+  )
+}
+
+/** A call that threw (main gone) answers like the Host lost, so every path says why. */
+const hostLost = (e: unknown) => ({ ok: false as const, code: 'HOST_LOST', message: e instanceof Error ? e.message : String(e) })
+
+/** The Advanced tab's catalog settings (the person, 2026-12-08, the B mockup): the Host's automatic check (PE-D part 2a),
+ *  and one's own catalog in place of the official one until the person goes back (PE-C). Nothing until the catalog is
+ *  read: a switch drawn before would say off when it is on. */
+export function CatalogSourceView({
+  catalog,
+  failure,
+  busy,
+  onAutoCheck,
+  onConfigure,
+  onClear
+}: {
+  /** The Host's `plugins-catalog` answer, from the index it kept; null until read. */
+  catalog: Row | null
+  failure?: string
+  /** A change is in flight. */
+  busy: boolean
+  onAutoCheck: (on: boolean) => void
+  onConfigure: (url: string, keys: string) => void
+  onClear: () => void
+}): React.JSX.Element | null {
+  const { t } = useI18n()
+  const [url, setUrl] = useState('')
+  const [keys, setKeys] = useState('')
+  if (catalog === null) return failure !== undefined ? <p className="settings-hint is-warning">{failure}</p> : null
+  const official = catalog.official === true
+  return (
+    <>
+      <section className="plugins-box">
+        <div className="plugins-box-line">
+          <div className="plugins-box-text">
+            <h3 className="settings-subhead">{t('settings.plugins.catalog.autoCheck')}</h3>
+            <p className="settings-hint">{t('settings.plugins.catalog.autoCheckHint')}</p>
+            {catalog.autoCheck === false && <p className="settings-hint is-warning">{t('settings.plugins.catalog.autoCheckOff')}</p>}
+          </div>
+          <input type="checkbox" role="switch" className="plugin-switch" aria-label={t('settings.plugins.catalog.autoCheck')} checked={catalog.autoCheck !== false} disabled={busy} onChange={(e) => onAutoCheck(e.target.checked)} />
+        </div>
+      </section>
+      <section className="plugins-box">
+        <h3 className="settings-subhead">{t('settings.plugins.catalog.ownTitle')}</h3>
+        {official ? (
+          <details className="plugin-catalog-own">
+            <summary>{t('settings.plugins.catalog.useOwn')}</summary>
+            <p className="settings-hint">{t('settings.plugins.catalog.ownHint')}</p>
+            <div className="settings-row plugin-catalog-source">
+              <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.urlPlaceholder')} aria-label={t('settings.plugins.catalog.url')} value={url} onChange={(e) => setUrl(e.target.value)} />
+              <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.keysPlaceholder')} aria-label={t('settings.plugins.catalog.keys')} value={keys} onChange={(e) => setKeys(e.target.value)} />
+              <button className="settings-gen-refresh" disabled={busy || url.trim() === '' || keys.trim() === ''} onClick={() => onConfigure(url.trim(), keys.trim())}>
+                {t('settings.plugins.catalog.save')}
+              </button>
+            </div>
+          </details>
+        ) : (
+          <div className="plugins-box-line">
+            <p className="settings-hint plugins-box-text">{t('settings.plugins.catalog.ownInUse', { url: str(catalog.url) })}</p>
+            <button className="settings-gen-refresh" disabled={busy} onClick={onClear}>
+              {t('settings.plugins.catalog.backToOfficial')}
+            </button>
+          </div>
+        )}
+      </section>
+    </>
+  )
+}
+
+/** The catalog settings on the Advanced tab: read from the index the Host kept (no network) as the tab opens and after
+ *  each change; one's own catalog is read from the network once set, as Refresh would. */
+export function CatalogSource(): React.JSX.Element | null {
+  const { t } = useI18n()
+  const [catalog, setCatalog] = useState<Row | null>(null)
+  const [failure, setFailure] = useState<string | undefined>(undefined)
+  const [busy, setBusy] = useState(false)
+  const read = async (refresh: boolean): Promise<void> => {
+    const r = await window.api.plugins.catalog(refresh).catch(hostLost)
+    if (!r.ok) return setFailure(failureLine(r, t, { read: true }))
+    setFailure(undefined)
+    setCatalog(r.body)
+  }
+  useEffect(() => {
+    void read(false)
+    // read is this render's; once as the tab opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const set = async (change: Parameters<typeof window.api.plugins.catalogConfigure>[0], refresh: boolean): Promise<void> => {
+    setBusy(true)
+    try {
+      const r = await window.api.plugins.catalogConfigure(change).catch(hostLost)
+      if (!r.ok) return void toast.error(failureLine(r, t))
+      await read(refresh)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <CatalogSourceView
+      catalog={catalog}
+      failure={failure}
+      busy={busy}
+      onAutoCheck={(on) => void set({ autoCheck: on }, false)}
+      onConfigure={(url, keysText) => {
+        const keys = keysText
+          .split(',')
+          .map((k) => k.trim())
+          .filter((k) => k !== '')
+          .map((k) => ({ id: k.slice(0, Math.max(0, k.indexOf('='))), publicKey: k.slice(k.indexOf('=') + 1) }))
+        void set({ url, keys }, true)
       }}
-      onClear={() => {
-        void window.api.plugins
-          .catalogConfigure({ clear: true })
-          .catch(failed)
-          .then(async (r) => {
-            if (r.ok) await read(false)
-            else toast.error(failureLine(r, t))
-          })
-      }}
+      onClear={() => void set({ clear: true }, false)}
     />
   )
 }

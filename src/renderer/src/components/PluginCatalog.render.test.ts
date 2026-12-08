@@ -6,7 +6,7 @@ import { t as translate, type MessageKey, type MessageParams } from '../../../co
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
-const { PluginCatalogView, filterCatalog, installedKey, replacementFilter, catalogPage, CATALOG_PAGE_SIZE, needsFirstRead } = await import('./PluginCatalog')
+const { CatalogSourceView, PluginCatalogView, filterCatalog, installedKey, replacementFilter, catalogPage, CATALOG_PAGE_SIZE, needsFirstRead } = await import('./PluginCatalog')
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 
 const HELLO = {
@@ -28,7 +28,7 @@ const noop = (): void => {}
 const ALL = { query: '', category: '', source: 'all', trust: '', shows: 'all' } as const
 const render = (catalog: Record<string, unknown> | null, over: Record<string, unknown> = {}): string =>
   renderToStaticMarkup(
-    React.createElement(PluginCatalogView, { catalog, filter: ALL, onFilter: noop, progress: [], onCancel: noop, busy: null, onRefresh: noop, onInstall: noop, onConfigure: noop, onClear: noop, ...over })
+    React.createElement(PluginCatalogView, { catalog, filter: ALL, onFilter: noop, progress: [], onCancel: noop, busy: null, onRefresh: noop, onInstall: noop, ...over })
   )
 
 // Found by the PE-D part 3 real run: the catalog was read once when the tab opened, so a plugin removed in the tab (or by
@@ -46,21 +46,23 @@ describe('installedKey', () => {
 
 // Phase 4 (spec M3): the catalog in Settings, Plugins
 describe('PluginCatalogView', () => {
-  // PE-C: the official catalog is shown with no setup, and the form for one's own catalog stays reachable
-  it('names the official catalog and keeps the form for one’s own catalog reachable', () => {
+  // PE-C: the official catalog is shown with no setup; one's own is named by its address. The form for one's own catalog
+  // and the automatic check are on the Advanced tab since the person chose the B mockup (2026-12-08)
+  it('names the official catalog, or one’s own by its address, with no settings of the catalog on this tab', () => {
     const html = render({ configured: true, official: true, url: 'https://o.invalid/index.json', sequence: 1, plugins: [] })
     expect(html).toContain(en('settings.plugins.catalog.official'))
-    expect(html).toContain(en('settings.plugins.catalog.useOwn'))
-    expect(html).toContain(`aria-label="${en('settings.plugins.catalog.url')}"`)
-    expect(html).toContain(en('settings.plugins.catalog.save'))
-    expect(html).not.toContain(en('settings.plugins.catalog.backToOfficial'))
+    const own = render({ configured: true, official: false, url: 'https://x.invalid/index.json', sequence: 1, plugins: [] })
+    expect(own).not.toContain(en('settings.plugins.catalog.official'))
+    expect(own).toContain('https://x.invalid/index.json')
+    for (const html2 of [html, own])
+      for (const key of ['settings.plugins.catalog.useOwn', 'settings.plugins.catalog.backToOfficial', 'settings.plugins.catalog.autoCheck'] as const) expect(html2, key).not.toContain(en(key))
   })
 
-  it('offers to go back to the official catalog while one’s own is in use', () => {
-    const html = render({ configured: true, official: false, url: 'https://x.invalid/index.json', sequence: 1, plugins: [] })
-    expect(html).toContain(en('settings.plugins.catalog.backToOfficial'))
-    expect(html).not.toContain(en('settings.plugins.catalog.useOwn'))
-    expect(html).not.toContain(en('settings.plugins.catalog.official'))
+  it('draws each card with its rail icon when the plugin is installed and has one, the puzzle otherwise', () => {
+    const html = render({ configured: true, url: 'u', sequence: 1, plugins: [HELLO, DUSK] }, { iconOf: (id: string) => (id === HELLO.id ? 'database' : undefined) })
+    expect(html.match(/class="plugin-tile"/g)).toHaveLength(2)
+    expect(html).toContain('lucide-database')
+    expect(html).toContain('lucide-puzzle')
   })
 
   it('marks an official plugin and counts entries that need a newer Astera', () => {
@@ -252,12 +254,8 @@ describe('PluginCatalogView, final review fixes', () => {
     expect(html).toContain(en('settings.plugins.catalog.newerInstalled'))
   })
 
-  // PE-D part 2a: the Host's automatic check, and what to install instead of a revoked version
-  it('shows the automatic check switch, says when it is off, and what to install instead of a revoked version', () => {
-    const on = render({ configured: true, url: 'u', sequence: 1, plugins: [], autoCheck: true })
-    expect(on).toContain(en('settings.plugins.catalog.autoCheck'))
-    expect(on).not.toContain(en('settings.plugins.catalog.autoCheckOff'))
-    expect(render({ configured: true, url: 'u', sequence: 1, plugins: [], autoCheck: false })).toContain(en('settings.plugins.catalog.autoCheckOff'))
+  // PE-D part 2a: what to install instead of a revoked version
+  it('says what to install instead of a revoked version', () => {
     const revoked = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installedRevoked: 'leaks a token' }] })
     expect(revoked).toContain(en('settings.plugins.replacement', { version: '0.2.0' }))
     // Final review minor 15: an install from elsewhere gets the softer warning, and no advice to install instead
@@ -298,6 +296,42 @@ describe('PluginCatalogView, final review fixes', () => {
   it('shows when the index stops being good to install from', () => {
     const html = render({ configured: true, url: 'u', sequence: 1, fetchedAt: Date.UTC(2026, 10, 27), expires: Date.UTC(2027, 0, 1), plugins: [] })
     expect(html).toContain(en('settings.plugins.catalog.expires', { when: new Date(Date.UTC(2027, 0, 1)).toLocaleDateString() }))
+  })
+})
+
+// The Advanced tab's catalog settings (the person, 2026-12-08, the B mockup): the Host's automatic check (PE-D part 2a),
+// and one's own catalog in place of the official one (PE-C)
+describe('CatalogSourceView', () => {
+  const source = (catalog: Record<string, unknown> | null): string =>
+    renderToStaticMarkup(React.createElement(CatalogSourceView, { catalog, busy: false, onAutoCheck: noop, onConfigure: noop, onClear: noop }))
+
+  it('shows the automatic check switch, and says when it is off', () => {
+    const on = source({ official: true, url: 'u', sequence: 1, plugins: [], autoCheck: true })
+    expect(on).toContain(en('settings.plugins.catalog.autoCheck'))
+    expect(on).toMatch(/<input type="checkbox"[^>]*checked=""/)
+    expect(on).not.toContain(en('settings.plugins.catalog.autoCheckOff'))
+    expect(source({ official: true, url: 'u', sequence: 1, plugins: [], autoCheck: false })).toContain(en('settings.plugins.catalog.autoCheckOff'))
+  })
+
+  it('keeps the form for one’s own catalog reachable while the official one is in use', () => {
+    const html = source({ configured: true, official: true, url: 'https://o.invalid/index.json', sequence: 1, plugins: [] })
+    expect(html).toContain(en('settings.plugins.catalog.ownTitle'))
+    expect(html).toContain(en('settings.plugins.catalog.useOwn'))
+    expect(html).toContain(`aria-label="${en('settings.plugins.catalog.url')}"`)
+    expect(html).toContain(en('settings.plugins.catalog.save'))
+    expect(html).not.toContain(en('settings.plugins.catalog.backToOfficial'))
+  })
+
+  it('names one’s own catalog and offers to go back to the official one while it is in use', () => {
+    const html = source({ configured: true, official: false, url: 'https://x.invalid/index.json', sequence: 1, plugins: [] })
+    expect(html).toContain(en('settings.plugins.catalog.ownInUse', { url: 'https://x.invalid/index.json' }))
+    expect(html).toContain(en('settings.plugins.catalog.backToOfficial'))
+    expect(html).not.toContain(en('settings.plugins.catalog.useOwn'))
+  })
+
+  it('draws nothing until the catalog is read, and says why when it could not be', () => {
+    expect(source(null)).toBe('')
+    expect(renderToStaticMarkup(React.createElement(CatalogSourceView, { catalog: null, failure: 'The Host is not running.', busy: false, onAutoCheck: noop, onConfigure: noop, onClear: noop }))).toContain('The Host is not running.')
   })
 })
 

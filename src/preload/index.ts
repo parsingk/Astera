@@ -269,6 +269,8 @@ const api = {
     setDesktopNotify: invoke('settings.setDesktopNotify'),
     getWorkspaceFeatures: invoke('settings.getWorkspaceFeatures'),
     setWorkspaceFeatures: invoke('settings.setWorkspaceFeatures'),
+    getPluginRail: invoke('settings.getPluginRail'),
+    setPluginRail: invoke('settings.setPluginRail'),
     getLanguageServers: invoke('settings.getLanguageServers'),
     setLanguageServers: invoke('settings.setLanguageServers'),
     getGenerator: invoke('settings.getGenerator'),

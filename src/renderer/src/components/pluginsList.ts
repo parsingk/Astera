@@ -74,3 +74,11 @@ export const installHolds = (phase: 'idle' | 'reading' | 'installing'): boolean 
 
 /** Whether the last list said there is nothing to install into: no Host, or one that runs no plugins (M5). */
 export const installBlocked = (code: string | null): boolean => code === 'HOST_NOT_RUNNING' || code === 'NOT_SUPPORTED'
+
+/** The installed plugins the Installed tab's search finds (the person, 2026-12-08): the query over the name, id and
+ *  description, case folded, in the list's order; a blank query finds them all. */
+export function filterInstalled<T extends Record<string, unknown>>(plugins: readonly T[], query: string): T[] {
+  const q = query.trim().toLowerCase()
+  if (q === '') return [...plugins]
+  return plugins.filter((p) => [p.displayName, p.id, p.description].some((v) => typeof v === 'string' && v.toLowerCase().includes(q)))
+}

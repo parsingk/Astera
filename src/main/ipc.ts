@@ -4686,6 +4686,17 @@ export function registerIpc(
       if (typeof o[k] !== 'boolean') throw new Error(`INVALID_DESKTOP_NOTIFY: ${k}=${String(o[k])}`)
     await core.appSettings.setDesktopNotify(next as DesktopNotifySettings)
   })
+  // How the person arranged the rail's plugins, their order and those left to its More menu
+  // (core/settings/pluginRail.ts), read and written whole
+  ipcMain.handle('settings.getPluginRail', () => core.appSettings.getPluginRail())
+  ipcMain.handle('settings.setPluginRail', async (_e, next: unknown) => {
+    if (next === null || typeof next !== 'object' || Array.isArray(next))
+      throw new Error(`INVALID_PLUGIN_RAIL: ${String(next)}`)
+    const o = next as Record<string, unknown>
+    for (const k of ['order', 'hidden'])
+      if (!Array.isArray(o[k])) throw new Error(`INVALID_PLUGIN_RAIL: ${k}=${String(o[k])}`)
+    await core.appSettings.setPluginRail(next)
+  })
   // The Phase 1 gate's switches (core/settings/workspaceFeatures.ts), read and written as one record
   ipcMain.handle('settings.getWorkspaceFeatures', () => core.appSettings.getWorkspaceFeatures())
   ipcMain.handle('settings.setWorkspaceFeatures', async (_e, next: unknown) => {
