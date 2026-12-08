@@ -18,6 +18,12 @@ describe('GitPanel', () => {
     expect(src).toMatch(/if \(refreshWaiting\.current\) return/)
   })
 
+  it('shows the history when the status or the refs cannot be read (a status that times out on a huge work tree)', () => {
+    const load = src.slice(src.indexOf('const load = (): void =>'), src.indexOf('const loadMore'))
+    expect(load).not.toMatch(/s === null \|\| r === null/)
+    expect(load).toMatch(/lastKey\.current = s !== null && r !== null \? refsKey\(s, r\) : null/)
+  })
+
   it('reads nothing while hidden and reads again when shown', () => {
     expect(src).toMatch(/const soon = \(\): void => \{\s*if \(!visibleRef\.current\) return/)
   })

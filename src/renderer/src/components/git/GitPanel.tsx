@@ -190,8 +190,8 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
     return h
   }
 
-  const firstSelection = (s: GitStatusSummary, h: HistoryState): GitSelection | null =>
-    s.total > 0 ? { kind: 'working' } : h.rows.length > 0 ? { kind: 'commit', hash: h.rows[0].hash } : null
+  const firstSelection = (s: GitStatusSummary | null, h: HistoryState): GitSelection | null =>
+    s !== null && s.total > 0 ? { kind: 'working' } : h.rows.length > 0 ? { kind: 'commit', hash: h.rows[0].hash } : null
 
   const load = (): void => {
     gen.current++
@@ -201,13 +201,11 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
     enqueue(async (g) => {
       const [s, r] = await Promise.all([window.api.gitPanel.status(root).catch(() => null), window.api.gitPanel.refs(root).catch(() => null)])
       if (g !== gen.current) return
-      if (s === null || r === null) {
-        setFailed(true)
-        return
-      }
+      // The history needs neither: a status that times out on a huge work tree still leaves the graph to read, and the
+      // next refresh asks again (a null key never matches)
       setStatus(s)
       setRefs(r)
-      lastKey.current = refsKey(s, r)
+      lastKey.current = s !== null && r !== null ? refsKey(s, r) : null
       const h = await readFromTop(g, 1)
       if (h === null) return
       put(h)
