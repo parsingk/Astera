@@ -13,6 +13,7 @@ import { SourceRefused, catalogSourceProblem, createCatalogStore } from './catal
 import type { CatalogKey } from './catalogVerify'
 import type { OfficialCatalog } from './trustRoot'
 import { parseNpmSpec } from '../../core/plugins/npmSpec'
+import { SAFE_MODE_REASON, SAFE_MODE_STILL_RUNNING } from '../../core/plugins/safeModeReasons'
 import { NpmFailed, NpmMissing, createNpm, installDependencies, packAndExtract, type NpmRun, type NpmRunner } from './npm'
 import { NpmUnavailable } from './ownNpm'
 import { PackageRefused, extractPackage } from './tarball'
@@ -128,10 +129,8 @@ export interface PluginManager {
   revoke(a: { id: unknown; origin?: unknown; secret?: unknown; storage?: unknown }): Promise<PluginsAnswer>
 }
 
-const SAFE_MODE_REASON = 'Safe Mode is on: no plugin runs'
 /** What the Host says and records when a crash loop turned Safe Mode on (PE-D part 3). */
 const CRASH_LOOP_DETAIL = `Safe Mode on: the Host stopped ${CRASH_LOOP_STARTS} times within ${CRASH_LOOP_WINDOW_MS / 60_000} minutes while starting plugins`
-const SAFE_MODE_STILL_RUNNING = 'Safe Mode is on, but this plugin was already running: turn Safe Mode off and on again, or restart the Host, to stop it'
 
 /** A plugin's settings as stored, read against its installed schema (manager's settingsState). */
 type SettingsState =

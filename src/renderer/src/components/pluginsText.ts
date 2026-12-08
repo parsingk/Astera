@@ -4,6 +4,7 @@
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SettingField } from '../../../core/plugins/settings'
 import { compareVersions } from '../../../core/plugins/catalog'
+import { SAFE_MODE_REASON, SAFE_MODE_STILL_RUNNING } from '../../../core/plugins/safeModeReasons'
 import type { ConfirmRequest } from '../lib/confirm'
 import { formatBytes } from './WorktreeCreateStatus'
 
@@ -544,6 +545,8 @@ const neededSettings = (reason: string): string | null => /^needs settings: ([^;
  *  points at the CLI; beside a Configure button it says that instead. Any other reason is the Host's, or the plugin's
  *  own words, as they came. */
 export function reasonLine(reason: string, t: T): string {
+  if (reason === SAFE_MODE_REASON) return t('settings.plugins.safeMode.banner')
+  if (reason === SAFE_MODE_STILL_RUNNING) return t('settings.plugins.safeMode.stillRunning')
   const keys = neededSettings(reason)
   return keys !== null ? t('settings.plugins.needsSettings', { keys }) : reason
 }

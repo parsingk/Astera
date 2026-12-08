@@ -571,6 +571,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.safeMode.turnOn': 'Turn Safe Mode on',
   'settings.plugins.safeMode.turnOff': 'Turn Safe Mode off',
   'settings.plugins.safeMode.banner': 'Safe Mode is on: no plugin runs.',
+  'settings.plugins.safeMode.stillRunning': 'Safe Mode is on, but this plugin was already running. To stop it, turn Safe Mode off and on again, or restart the Host.',
   'settings.plugins.safeMode.crashLoop': 'Astera turned Safe Mode on at {when}: the Host stopped 3 times within 10 minutes while starting plugins. Turn off or remove the plugin at fault, then turn Safe Mode off.',
   'settings.plugins.installNpm': 'Install by package name',
   'settings.plugins.npmHint': 'Fetches a plugin published on npm.',

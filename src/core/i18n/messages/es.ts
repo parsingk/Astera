@@ -565,6 +565,7 @@ export const es: Catalog = {
   'settings.plugins.safeMode.turnOn': 'Activar Safe Mode',
   'settings.plugins.safeMode.turnOff': 'Desactivar Safe Mode',
   'settings.plugins.safeMode.banner': 'Safe Mode está activado: no se ejecuta ningún plugin.',
+  'settings.plugins.safeMode.stillRunning': 'Safe Mode está activado, pero este plugin ya se estaba ejecutando. Para detenerlo, desactiva y vuelve a activar Safe Mode, o reinicia el Host.',
   'settings.plugins.safeMode.crashLoop': 'Astera activó Safe Mode el {when}: el Host se detuvo 3 veces en 10 minutos mientras iniciaba plugins. Desactiva o quita el plugin culpable y luego desactiva Safe Mode.',
   'settings.plugins.installNpm': 'Instalar por nombre de paquete',
   'settings.plugins.npmHint': 'Descarga un plugin publicado en npm.',

@@ -561,6 +561,7 @@ export const ja: Catalog = {
   'settings.plugins.safeMode.turnOn': 'Safe Mode をオン',
   'settings.plugins.safeMode.turnOff': 'Safe Mode をオフ',
   'settings.plugins.safeMode.banner': 'Safe Mode がオンのため、どのプラグインも実行されません。',
+  'settings.plugins.safeMode.stillRunning': 'Safe Mode がオンですが、このプラグインはすでに実行中でした。止めるには Safe Mode をオフにしてからオンに戻すか、Host を再起動してください。',
   'settings.plugins.safeMode.crashLoop': 'Astera が {when} に Safe Mode をオンにしました。プラグインの起動中に Host が 10 分以内に 3 回停止しました。原因のプラグインを無効にするか削除してから、Safe Mode をオフにしてください。',
   'settings.plugins.installNpm': 'パッケージ名でインストール',
   'settings.plugins.npmHint': 'npm で公開されているプラグインを取得します。',

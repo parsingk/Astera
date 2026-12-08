@@ -534,6 +534,15 @@ describe('reasonLine', () => {
     )
   })
 
+  // The 2026-12-08 Mac check: every row said "Safe Mode is on: no plugin runs" in English on a Korean screen
+  it('says in the app’s words that Safe Mode keeps a plugin from running, or did not stop one already running', () => {
+    expect(reasonLine('Safe Mode is on: no plugin runs', ko)).toBe('Safe Mode 가 켜져 있어 어떤 플러그인도 실행되지 않습니다.')
+    expect(reasonLine('Safe Mode is on: no plugin runs', en)).toBe('Safe Mode is on: no plugin runs.')
+    const still = 'Safe Mode is on, but this plugin was already running: turn Safe Mode off and on again, or restart the Host, to stop it'
+    expect(reasonLine(still, ko)).toBe('Safe Mode 가 켜졌지만 이 플러그인은 이미 실행 중이었습니다. 멈추려면 Safe Mode 를 껐다가 다시 켜거나 Host 를 다시 시작하세요.')
+    expect(reasonLine(still, ja)).toBe('Safe Mode がオンですが、このプラグインはすでに実行中でした。止めるには Safe Mode をオフにしてからオンに戻すか、Host を再起動してください。')
+  })
+
   it('gives any other reason as the Host said it', () => {
     expect(reasonLine('activate threw: 401 for [redacted] (3 times in a row, each within 30 s of starting)', en)).toBe(
       'activate threw: 401 for [redacted] (3 times in a row, each within 30 s of starting)'

@@ -576,6 +576,7 @@ export const ko = {
   'settings.plugins.safeMode.turnOn': 'Safe Mode 켜기',
   'settings.plugins.safeMode.turnOff': 'Safe Mode 끄기',
   'settings.plugins.safeMode.banner': 'Safe Mode 가 켜져 있어 어떤 플러그인도 실행되지 않습니다.',
+  'settings.plugins.safeMode.stillRunning': 'Safe Mode 가 켜졌지만 이 플러그인은 이미 실행 중이었습니다. 멈추려면 Safe Mode 를 껐다가 다시 켜거나 Host 를 다시 시작하세요.',
   'settings.plugins.safeMode.crashLoop': 'Astera 가 {when}에 Safe Mode 를 켰습니다. 플러그인을 시작하는 동안 Host 가 10분 안에 3번 멈췄습니다. 문제를 일으킨 플러그인을 끄거나 제거한 뒤 Safe Mode 를 끄세요.',
   'settings.plugins.installNpm': '패키지 이름으로 설치',
   'settings.plugins.npmHint': 'npm 에 공개된 플러그인을 받습니다.',
