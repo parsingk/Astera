@@ -29,6 +29,7 @@ import { RollConfigStore } from '../core/rolling/config'
 import { SchedulerConfigStore } from '../core/scheduler/config'
 import { RunConfigStore } from './runConfigStore'
 import { KubeTargetStore } from './kube/targetStore'
+import { OpenedReposStore } from './git/openedRepos'
 import { RunManager } from '../core/run/runManager'
 import { TerminalManager } from './terminalManager'
 import { WorktreeRegistry, defaultWorktreeRoot } from '../core/worktrees/registry'
@@ -142,6 +143,7 @@ export interface Core {
   profileConversations: ProfileConversations
   runConfig: RunConfigStore // User run config persistence
   kubeTargets: KubeTargetStore // Remembered kube target per folder, overlay per kustomize file
+  gitOpenedRepos: OpenedReposStore // Repositories opened in the Git panel without a session (main's folder dialog only)
   run: RunManager // Project run management
   terminal: TerminalManager // Project terminal management
   worktrees: WorktreeRegistry // git worktree registry for sessions
@@ -491,6 +493,8 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   await runConfig.load()
   const kubeTargets = new KubeTargetStore(path.join(userDataDir, 'kube-targets.json'))
   await kubeTargets.load()
+  const gitOpenedRepos = new OpenedReposStore(path.join(userDataDir, 'git-opened-repos.json'))
+  await gitOpenedRepos.load()
   const worktrees = new WorktreeRegistry(
     path.join(userDataDir, 'worktrees.json'),
     // The default root carries the app name. It only steers new worktrees — a root saved in
@@ -668,6 +672,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     profileConversations: conversationProfiles,
     runConfig,
     kubeTargets,
+    gitOpenedRepos,
     run,
     terminal,
     worktrees,
