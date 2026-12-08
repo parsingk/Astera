@@ -145,8 +145,22 @@ describe('the plugin catalog in the manager', () => {
     expect(body(tampered).error).toMatch(/is not the package the catalog names: its sha256 differs$/)
   })
 
-  it('installs nothing from an expired index, nor before the catalog has a verified index', async () => {
-    expect(body(await manager.catalogInstall({ id: 'astera-hello-panel', version: '0.1.0', grant: [], expect: {} })).error).toBe('the catalog has no verified index yet; refresh it')
+  // The 2026-12-08 Mac check: `catalog-configure` and then `catalog-install` answered "no verified index yet; refresh it"
+  it('reads a catalog just set before inspecting or installing from it', async () => {
+    const p = await pack('0.1.0')
+    await publish(1, [versionEntry('0.1.0', p)])
+    await configure()
+    const shown = await manager.catalogInspect({ id: 'astera-hello-panel', version: '0.1.0' })
+    expect(shown.status).toBe(200)
+    expect(body(shown)).toMatchObject({ version: '0.1.0', catalog: expect.objectContaining({ sha256: p.sha256 }) })
+    expect(body(await manager.catalog({}))).toMatchObject({ official: false, sequence: 1 })
+    const r = await manager.catalogInstall({ id: 'astera-hello-panel', version: '0.1.0', grant: ['commands.register', 'panels.register'], expect: await expectOf('0.1.0') })
+    expect(r.status).toBe(200)
+  })
+
+  it('installs nothing from an expired index, nor from a catalog whose index cannot be read, saying why', async () => {
+    const none = body(await manager.catalogInstall({ id: 'astera-hello-panel', version: '0.1.0', grant: [], expect: {} }))
+    expect(none.error).toMatch(/^the catalog has no verified index yet \(.+\); refresh it$/)
     const p = await pack('0.1.0')
     await publish(1, [versionEntry('0.1.0', p)], { expires: '2020-01-01T00:00:00Z' })
     clock = Date.parse('2030-01-01T00:00:00Z')

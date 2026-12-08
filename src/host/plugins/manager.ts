@@ -1904,9 +1904,21 @@ export function createPluginManager(d: {
     }
   }
 
+  /** An inspect or install from a catalog with no verified index yet (one just set, or never read) reads it first, as a
+   *  refresh does, revocations included: the person asked for something from it, so it is contacted (2026-12-08 Mac
+   *  check: `catalog-configure` then `catalog-install` answered "refresh it"). Setting a catalog alone still contacts
+   *  nobody. What could not be read is the refusal's reason. */
+  async function readCatalogIfNone(): Promise<void> {
+    if ((await catalogStore.current()).catalog) return
+    const fetched = await catalogStore.refresh()
+    await serial(() => catalogRead(fetched))
+    if (!fetched.ok) throw new Refused(409, `the catalog has no verified index yet (${fetched.problem}); refresh it`)
+  }
+
   /** Downloads the package an inspect or install names before it waits in the queue; the queued step finds it in
    *  `.downloads` by its sha256 and checks it again. */
   async function catalogPrefetch(cmd: string, a: { id?: unknown; version?: unknown; older?: unknown }): Promise<{ ready: true }> {
+    await readCatalogIfNone()
     const { entry, version } = await catalogPick(cmd, a)
     // PE-E part 1: the download a catalog inspect or install starts with, its bytes shown and a person able to cancel it
     await tracked(entry.id, 'downloading', undefined, (t) => catalogFile(entry, version, t))

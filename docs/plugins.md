@@ -1187,12 +1187,13 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   the last one it verified: an older index, or another index of the same number, is refused, and a network failure
   keeps the copy it had and says so. An index past its expiry is shown and installs nothing. An entry that needs a
   newer Astera is counted, listed with why under All in Settings, and not offered.
-- `astera plugins catalog [--refresh]` lists each plugin with the newest version this Astera runs and the one
-  installed. `astera plugins catalog-install --id <id> [--version <v>]` downloads that version (https, or a path beside
-  a local index; at most the size the index names and never over 50 MiB), checks its sha256 and size, checks that the
-  package is the one listed (the same id, version and trust level, asking for no more permissions than the index
-  lists), then shows it for your approval as any install does. A failed download or install keeps the installed
-  version. An update asking for a permission it was not granted asks you again.
+- `astera plugins catalog [--refresh]` lists each plugin with the newest version this Astera runs and the one installed.
+  `astera plugins catalog-install --id <id> [--version <v>]` reads the catalog first when it has no verified index yet
+  (one just set, say), then downloads that version (https, or a path beside a local index; at most the size the index
+  names and never over 50 MiB), checks its sha256 and size, checks that the package is the one listed (the same id,
+  version and trust level, asking for no more permissions than the index lists), then shows it for your approval as any
+  install does. A failed download or install keeps the installed version. An update asking for a permission it was not
+  granted asks you again.
 - A version the catalog revokes is never offered; one installed from the catalog that is set is turned off when a
   verified index names it, cannot be turned on, and is not deleted. A plugin updates by itself only when you let it
   (see [Updates and going back](#updates-and-going-back)).

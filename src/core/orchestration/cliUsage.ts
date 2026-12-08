@@ -346,7 +346,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-catalog-install': {
     summary: 'install or update a plugin from the catalog: one exact version, the bytes its signed index names, after you approve what it asks for',
     detail:
-      'Downloads the version (the newest this Astera runs, or --version) to this profile, checks its size and sha256 against the verified index and that its package is the one listed (the same id, version and trust level, asking for no more than the index lists), then shows it and installs nothing until you approve: --yes or --grant, or exit 2. A failed download or install keeps the installed version. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Downloads the version (the newest this Astera runs, or --version) to this profile, checks its size and sha256 against the verified index (read first when the catalog has none yet, as one just set) and that its package is the one listed (the same id, version and trust level, asking for no more than the index lists), then shows it and installs nothing until you approve: --yes or --grant, or exit 2. A failed download or install keeps the installed version. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
     flags: [
       { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins catalog`)', required: true },
       { name: 'version', value: '<version>', about: 'an exact version (default: the newest this Astera runs)' },
