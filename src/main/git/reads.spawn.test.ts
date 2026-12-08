@@ -1,0 +1,73 @@
+// The flags every Git panel read passes to git (design §11.1): none may write the index, take .git/index.lock, colour
+// its output, run an external diff tool or a text conversion filter, or print a signature. A recording `run` answers.
+import { describe, it, expect } from 'vitest'
+import type { GitResult } from '../../core/worktrees/git'
+import { logArgs } from '../../core/git/log'
+import { readStatus, readLogPage, readRefs, readCommitDetail, readDiff } from './reads'
+
+function recorder(stdout = ''): { run: (args: string[]) => Promise<GitResult>; calls: string[][] } {
+  const calls: string[][] = []
+  return {
+    calls,
+    run: async (args: string[]) => {
+      calls.push(args)
+      return { ok: true, stdout, stderr: '' }
+    },
+  }
+}
+
+const HASH = 'a'.repeat(40)
+
+describe('the git the Git panel reads with', () => {
+  it('reads status without taking the index lock', async () => {
+    const r = recorder()
+    await readStatus('C:/repo', r.run)
+    expect(r.calls[0]).toEqual(['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'])
+  })
+
+  it('reads a log page with the pinned flags', async () => {
+    const r = recorder()
+    await readLogPage('C:/repo', { skip: 500, scope: 'all' }, r.run)
+    expect(r.calls[0]).toEqual(logArgs({ skip: 500, scope: 'all' }))
+  })
+
+  it('reads refs and stashes without a signature or colour', async () => {
+    const r = recorder()
+    await readRefs('C:/repo', r.run)
+    const stash = r.calls.find((c) => c.includes('stash'))!
+    expect(stash.slice(0, 2)).toEqual(['-c', 'log.showSignature=false'])
+    expect(stash).toContain('--no-color')
+    expect(r.calls.find((c) => c.includes('for-each-ref'))).toBeDefined()
+  })
+
+  it('reads a commit with the hash after --end-of-options', async () => {
+    const r = recorder()
+    await readCommitDetail('C:/repo', HASH, r.run)
+    const show = r.calls.find((c) => c.includes('show'))!
+    expect(show.slice(0, 2)).toEqual(['-c', 'log.showSignature=false'])
+    expect(show).toContain('--no-color')
+    expect(show.indexOf('--end-of-options')).toBe(show.indexOf(HASH) - 1)
+  })
+
+  for (const side of ['working', 'staged'] as const) {
+    it(`reads the ${side} diff without writing the index`, async () => {
+      const r = recorder('diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n')
+      await readDiff({ root: 'C:/repo', side, path: 'x' }, r.run)
+      const diff = r.calls.find((c) => c.includes('diff'))!
+      for (const flag of ['--literal-pathspecs', 'diff.autoRefreshIndex=false', '--no-color', '--no-ext-diff', '--no-textconv']) {
+        expect(diff).toContain(flag)
+      }
+      expect(diff.includes('--cached')).toBe(side === 'staged')
+      expect(diff.slice(diff.indexOf('--'))).toEqual(['--', 'x'])
+    })
+  }
+
+  it('reads a commit diff against its first parent without writing the index', async () => {
+    const r = recorder(`${HASH} ${'b'.repeat(40)}\n`)
+    await readDiff({ root: 'C:/repo', side: { commit: HASH }, path: 'x' }, r.run)
+    const diff = r.calls.find((c) => c.includes('diff'))!
+    expect(diff).toContain('diff.autoRefreshIndex=false')
+    expect(diff).toContain('--no-ext-diff')
+    expect(diff).toEqual(expect.arrayContaining(['--end-of-options', 'b'.repeat(40), HASH]))
+  })
+})

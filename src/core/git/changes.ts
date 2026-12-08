@@ -15,15 +15,15 @@ export type { ChangedFile } from './changedFile'
 export const DIFF_MAX_BYTES = 1024 * 1024
 const TIMEOUT_MS = 30_000
 /** Every read: paths as written, never a glob (`[id].tsx` is that file, not `d.tsx`), and names unescaped. */
-const QUOTEPATH_OFF = ['--literal-pathspecs', '-c', 'core.quotePath=false']
+export const QUOTEPATH_OFF = ['--literal-pathspecs', '-c', 'core.quotePath=false']
 /** A diff that never rewrites the index: a live Job's changes are read from the folder its agent works in, and a refresh
  *  there holds .git/index.lock, so the agent's `git add` at that moment fails. git diff ignores --no-optional-locks (git
  *  2.45, measured) and stops only on this; the answer is the same, as both compare contents (trackedTreeState below). */
-const NO_INDEX_WRITE = ['-c', 'diff.autoRefreshIndex=false']
+export const NO_INDEX_WRITE = ['-c', 'diff.autoRefreshIndex=false']
 export { CHANGES_MAX_FILES } from './changedFile'
 /** The diff a person gets from plain `git diff`, whatever their config adds: no colour, no external diff tool, no text
  *  conversion filters. */
-const PLAIN = ['--no-color', '--no-ext-diff', '--no-textconv']
+export const PLAIN = ['--no-color', '--no-ext-diff', '--no-textconv']
 
 const defaultRun: GitRun = (args, opts) => git(args, opts)
 
@@ -184,9 +184,18 @@ export async function readFileDiff(
   f: ChangedFile,
   o: { maxBytes?: number; run?: GitRun } = {}
 ): Promise<{ diff: string; truncated: boolean } | null> {
-  const maxBytes = o.maxBytes ?? DIFF_MAX_BYTES
   const paths = f.oldPath !== undefined ? [f.oldPath, f.path] : [f.path]
-  const args = [...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, '-M', ...range(base, head), '--', ...paths]
+  return boundedDiff([...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, '-M', ...range(base, head), '--', ...paths], repo, o)
+}
+
+/** A diff git prints for `args`, cut at a line past `maxBytes`: read up to the bound, or through `run` when one is given
+ *  (tests). Null when git fails. */
+export async function boundedDiff(
+  args: string[],
+  repo: string,
+  o: { maxBytes?: number; run?: GitRun } = {}
+): Promise<{ diff: string; truncated: boolean } | null> {
+  const maxBytes = o.maxBytes ?? DIFF_MAX_BYTES
   let out: Buffer
   if (o.run) {
     const r = await o.run(args, { cwd: repo, timeoutMs: TIMEOUT_MS, trim: false })
