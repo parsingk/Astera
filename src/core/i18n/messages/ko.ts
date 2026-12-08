@@ -4219,5 +4219,6 @@ export const ko = {
   'git.error.retry': '다시 읽기',
   'git.resizeSidebar': '사이드바 너비',
   'git.resizeDetail': '오른쪽 칸 너비',
+  'git.resizeGraph': '그래프 칸 너비',
   'git.graph.scope': '보여 줄 브랜치'
 } as const

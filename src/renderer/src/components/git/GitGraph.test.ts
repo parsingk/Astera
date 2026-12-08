@@ -82,6 +82,26 @@ describe('GitGraph', () => {
     expect(desc).toContain('git.graph.col.description')
     expect(desc).toContain('git.graph.scope.all')
   })
+
+  // The final review: past about 16 lanes the 220px column clipped the graph. As in Sourcetree, the person drags the
+  // graph heading's edge wider.
+  it('puts a handle on the graph heading that widens the column', () => {
+    const html = render(commits(1), 0)
+    const head = html.slice(html.indexOf('git-graph-head'), html.indexOf('git-cell-desc'))
+    expect(head).toContain('role="separator"')
+    expect(head).toContain('aria-label="git.resizeGraph"')
+    expect(head).toContain('aria-valuemax="640"')
+  })
+})
+
+// The screen check: dragged to 380px in a 714px table, the graph took the description's room down to a sliver. The
+// description keeps 160px; the graph column gives way first.
+describe('GitGraph column room', () => {
+  const css = readFileSync(path.join(__dirname, '../../styles.css'), 'utf8')
+  it('keeps the description at 160px and lets the graph column give way down to 56px', () => {
+    expect(css).toMatch(/\.git-cell-graph \{ flex: 0 1 auto; min-width: 56px;/)
+    expect(css).toMatch(/\.git-cell-desc \{ flex: 1 1 0; min-width: 160px;/)
+  })
 })
 
 describe('GitGraph scroll', () => {

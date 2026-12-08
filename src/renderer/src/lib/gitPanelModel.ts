@@ -69,6 +69,15 @@ export function scopeForTip(scope: 'all' | 'current', rows: GitCommitRow[], hash
   return scope === 'current' && !rows.some((r) => r.hash === hash) ? 'all' : scope
 }
 
+/** The graph column's width bounds: on its own it fits its lanes up to `autoMax`; dragged, it goes up to `max`. */
+export const GRAPH_W = { min: 56, autoMax: 220, max: 640 } as const
+
+/** The graph column's width: the one the person dragged, else what the lanes need (`needed`), each within its bounds. */
+export function graphColumnWidth(needed: number, chosen: number | null): number {
+  const clamp = (w: number, hi: number): number => Math.max(GRAPH_W.min, Math.min(hi, Math.round(w)))
+  return chosen !== null ? clamp(chosen, GRAPH_W.max) : clamp(needed, GRAPH_W.autoMax)
+}
+
 export type PanelTarget = { kind: 'repo'; root: string; source: 'project' | 'opened' } | { kind: 'notRepo' } | { kind: 'none' }
 
 /** What the panel shows before the person picks: the project's repository; with no project, the most recently used

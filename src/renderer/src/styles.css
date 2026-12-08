@@ -4363,7 +4363,7 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
    padding is the body's scrollbar gutter, so the headings stay over their cells. */
 .git-graph-head { flex: none; display: flex; align-items: center; height: 28px; padding-right: 10px; font-size: 11px; color: var(--text-faint); border-bottom: 1px solid var(--line-soft); }
 .git-graph-head .git-cell-desc { overflow: visible; }
-.git-graph-head .git-cell-graph { padding-left: 10px; box-sizing: border-box; }
+.git-graph-head .git-cell-graph { padding-left: 10px; box-sizing: border-box; position: relative; overflow: visible; }
 .git-graph-scope { flex: none; margin-left: auto; padding: 0 6px; }
 .git-graph-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; outline: none; }
 .git-graph-body:focus-visible { box-shadow: inset 0 0 0 1px var(--ring); }
@@ -4372,8 +4372,10 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-row.on { background: var(--elevated); box-shadow: inset 2px 0 0 var(--accent); }
 .git-row.working .git-cell-desc { color: var(--text-dim); }
 .git-row.loading .git-cell-desc { color: var(--text-faint); }
-.git-cell-graph { flex: none; height: 26px; overflow: hidden; }
-.git-cell-desc { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; }
+/* The graph column takes the width it needs or the person dragged, and gives way first (down to 56px) when the
+   description would drop under 160px: commit messages are what the table is read for. */
+.git-cell-graph { flex: 0 1 auto; min-width: 56px; height: 26px; overflow: hidden; }
+.git-cell-desc { flex: 1 1 0; min-width: 160px; display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; }
 .git-cell-date { flex: none; width: 112px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .git-cell-author { flex: none; width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
 .git-cell-hash { flex: none; width: 78px; color: var(--text-faint); font-family: var(--mono); font-size: 11.5px; }

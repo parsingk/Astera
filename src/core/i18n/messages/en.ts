@@ -3963,5 +3963,6 @@ export const en: Record<keyof typeof ko, string> = {
   'git.error.retry': 'Read again',
   'git.resizeSidebar': 'Sidebar width',
   'git.resizeDetail': 'Right column width',
+  'git.resizeGraph': 'Graph column width',
   'git.graph.scope': 'Branches shown'
 }

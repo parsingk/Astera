@@ -17,6 +17,48 @@ const saved = (key: string, def: number, min: number, max: number): number => {
   }
 }
 
+/** Follows a drag that started on a column's handle: `onWidth` on each frame while the pointer moves, `onEnd` once on
+ *  release. Returns what ends it early (an unmount). */
+export function dragWidth(
+  e: React.PointerEvent,
+  o: { startW: number; sign: 1 | -1; min: number; max: number; onWidth: (w: number) => void; onEnd: (w: number) => void }
+): () => void {
+  const startId = e.pointerId
+  const startX = e.clientX
+  let latestX = startX
+  let rafId = 0
+  const target = (): number => clamp(o.startW + o.sign * (latestX - startX), o.min, o.max)
+  const apply = (): void => {
+    rafId = 0
+    o.onWidth(target())
+  }
+  const cleanup = (): void => {
+    if (rafId) cancelAnimationFrame(rafId)
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+    document.body.classList.remove('resizing')
+  }
+  // A move with no button held means the release was missed: end the drag there.
+  const onMove = (ev: PointerEvent): void => {
+    if (ev.pointerId !== startId) return
+    if ((ev.buttons & 1) === 0) return onUp(ev)
+    latestX = ev.clientX
+    if (!rafId) rafId = requestAnimationFrame(apply)
+  }
+  const onUp = (ev: PointerEvent): void => {
+    if (ev.pointerId !== startId) return
+    const w = target()
+    cleanup()
+    o.onEnd(w)
+  }
+  document.body.classList.add('resizing')
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+  return cleanup
+}
+
 export function ResizableColumn({
   edge,
   storageKey,
@@ -57,42 +99,19 @@ export function ResizableColumn({
     if (e.button !== 0) return
     e.preventDefault()
     if (dragCleanup.current) return
-    const startId = e.pointerId
-    const startX = e.clientX
-    const startW = colRef.current?.getBoundingClientRect().width ?? width
-    let latestX = startX
-    let rafId = 0
-    const target = (): number => clamp(startW + sign * (latestX - startX), min, max)
-    const apply = (): void => {
-      rafId = 0
-      if (colRef.current) colRef.current.style.width = `${target()}px`
-    }
-    const cleanup = (): void => {
-      if (rafId) cancelAnimationFrame(rafId)
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-      document.body.classList.remove('resizing')
-      dragCleanup.current = null
-    }
-    // A move with no button held means the release was missed: end the drag there.
-    const onMove = (ev: PointerEvent): void => {
-      if (ev.pointerId !== startId) return
-      if ((ev.buttons & 1) === 0) return onUp(ev)
-      latestX = ev.clientX
-      if (!rafId) rafId = requestAnimationFrame(apply)
-    }
-    const onUp = (ev: PointerEvent): void => {
-      if (ev.pointerId !== startId) return
-      const w = target()
-      cleanup()
-      commit(w)
-    }
-    dragCleanup.current = cleanup
-    document.body.classList.add('resizing')
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
+    dragCleanup.current = dragWidth(e, {
+      startW: colRef.current?.getBoundingClientRect().width ?? width,
+      sign,
+      min,
+      max,
+      onWidth: (w) => {
+        if (colRef.current) colRef.current.style.width = `${w}px`
+      },
+      onEnd: (w) => {
+        dragCleanup.current = null
+        commit(w)
+      }
+    })
   }
 
   const onKeyDown = (e: React.KeyboardEvent): void => {

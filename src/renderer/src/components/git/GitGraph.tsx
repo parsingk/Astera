@@ -5,15 +5,27 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { GraphRow } from '../../../../core/git/graph'
 import { laneColor } from '../../../../core/git/laneColors'
 import type { GitCommitRow, GitRefChip } from '../../../../core/git/panelTypes'
-import { GIT_ROW_H, commitDate, scrollToShow, visibleRange, workingLane, type GitSelection } from '../../lib/gitPanelModel'
+import { GIT_ROW_H, GRAPH_W, commitDate, graphColumnWidth, scrollToShow, visibleRange, workingLane, type GitSelection } from '../../lib/gitPanelModel'
 import { useI18n } from '../../i18n/I18nProvider'
 import { Select } from '../Select'
+import { dragWidth } from './ResizableColumn'
 
 const LANE_W = 12
 const MID = GIT_ROW_H / 2
 const laneX = (lane: number): number => 8 + lane * LANE_W
 /** The next page is asked for this many rows before the end. */
 const NEAR_END = 50
+/** The graph column's width as the person dragged it; none until they do (it fits its lanes then). */
+const GRAPH_W_KEY = 'astera.git.graphW'
+const RESIZE_STEP = 16
+const savedGraphW = (): number | null => {
+  try {
+    const v = localStorage.getItem(GRAPH_W_KEY)
+    return v !== null && Number.isFinite(Number(v)) ? Number(v) : null
+  } catch {
+    return null
+  }
+}
 
 /** A line from lane `a` at height `y1` to lane `b` at `y2`: straight in one lane, a curve between two. */
 const seg = (a: number, y1: number, b: number, y2: number): string => {
@@ -111,12 +123,47 @@ export function GitGraph({
   const range = visibleRange(scrollTop, viewH, total)
   const headIndex = head === null ? -1 : rows.findIndex((r) => r.hash === head)
   const wLane = workingLane(graph, headIndex)
-  // One width for the whole column, so the description does not move as rows scroll by
-  const width = useMemo(() => {
+  // One width for the whole column, so the description does not move as rows scroll by: what the lanes need, unless
+  // the person dragged the heading's edge
+  const needed = useMemo(() => {
     let lanes = offset > 0 ? wLane + 1 : 1
     for (const g of graph) lanes = Math.max(lanes, g.width)
-    return Math.min(220, Math.max(56, laneX(lanes - 1) + 10))
+    return laneX(lanes - 1) + 10
   }, [graph, offset, wLane])
+  const [chosenW, setChosenW] = useState<number | null>(savedGraphW)
+  const width = graphColumnWidth(needed, chosenW)
+  const dragCleanup = useRef<(() => void) | null>(null)
+  useEffect(() => () => dragCleanup.current?.(), [])
+  const chooseWidth = (w: number): void => {
+    setChosenW(w)
+    try {
+      localStorage.setItem(GRAPH_W_KEY, String(w))
+    } catch {
+      // the width just is not remembered
+    }
+  }
+  const onResizeDown = (e: React.PointerEvent): void => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    if (dragCleanup.current) return
+    dragCleanup.current = dragWidth(e, {
+      startW: width,
+      sign: 1,
+      min: GRAPH_W.min,
+      max: GRAPH_W.max,
+      onWidth: setChosenW,
+      onEnd: (w) => {
+        dragCleanup.current = null
+        chooseWidth(w)
+      }
+    })
+  }
+  const onResizeKey = (e: React.KeyboardEvent): void => {
+    const delta = e.key === 'ArrowLeft' ? -RESIZE_STEP : e.key === 'ArrowRight' ? RESIZE_STEP : 0
+    if (delta === 0) return
+    e.preventDefault()
+    chooseWidth(graphColumnWidth(needed, width + delta))
+  }
 
   useEffect(() => {
     if (more && !loading && range.end >= offset + rows.length - NEAR_END) onNearEnd()
@@ -209,6 +256,18 @@ export function GitGraph({
       <div className="git-graph-head">
         <span className="git-cell-graph" style={{ width }}>
           {t('git.graph.col.graph')}
+          <span
+            className="git-col-resizer right"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('git.resizeGraph')}
+            aria-valuemin={GRAPH_W.min}
+            aria-valuemax={GRAPH_W.max}
+            aria-valuenow={width}
+            tabIndex={0}
+            onPointerDown={onResizeDown}
+            onKeyDown={onResizeKey}
+          />
         </span>
         {/* The scope sits at the description heading's end: it takes room from that column only, so the headings
             after it stay over their cells */}

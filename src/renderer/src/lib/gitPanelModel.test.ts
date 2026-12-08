@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, scrollToShow, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
+import { GIT_ROW_H, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, scrollToShow, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -101,6 +101,20 @@ describe('workingLane', () => {
     expect(workingLane(g, 0)).toBe(g[0].lane)
     expect(workingLane(g, 1)).toBe(g[0].width)
     expect(workingLane(g, -1)).toBe(0)
+  })
+})
+
+describe('graphColumnWidth', () => {
+  it('fits the lanes on its own, from 56 to 220px', () => {
+    expect(graphColumnWidth(30, null)).toBe(56)
+    expect(graphColumnWidth(140, null)).toBe(140)
+    expect(graphColumnWidth(400, null)).toBe(220)
+  })
+  it('takes the width the person dragged, from 56 to 640px, whatever the lanes need', () => {
+    expect(graphColumnWidth(30, 400)).toBe(400)
+    expect(graphColumnWidth(400, 300)).toBe(300)
+    expect(graphColumnWidth(30, 9000)).toBe(640)
+    expect(graphColumnWidth(30, 10)).toBe(56)
   })
 })
 

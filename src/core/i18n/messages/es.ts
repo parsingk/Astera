@@ -4018,5 +4018,6 @@ export const es: Catalog = {
   'git.error.retry': 'Leer de nuevo',
   'git.resizeSidebar': 'Ancho de la barra lateral',
   'git.resizeDetail': 'Ancho de la columna derecha',
+  'git.resizeGraph': 'Ancho de la columna del gráfico',
   'git.graph.scope': 'Ramas que se muestran'
 }

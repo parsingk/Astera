@@ -3988,5 +3988,6 @@ export const ja: Catalog = {
   'git.error.retry': '再読み込み',
   'git.resizeSidebar': 'サイドバーの幅',
   'git.resizeDetail': '右の列の幅',
+  'git.resizeGraph': 'グラフ列の幅',
   'git.graph.scope': '表示するブランチ'
 }
