@@ -2,11 +2,14 @@
 // plugin with the newest version this Astera runs and the one installed, its trust level, publisher, license, source and
 // report address, and install or update through the same approval as any install. No download count or rating is
 // shown: none is measured. The Host fetches, verifies and installs; this only shows and asks.
-import { RefreshCw } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import type { MessageKey } from '../../../core/i18n'
+import { Check, Copy, RefreshCw, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { CATALOG_CATEGORIES, compareVersions } from '../../../core/plugins/catalog'
 import { useI18n } from '../i18n/I18nProvider'
+import { arrowStep } from '../lib/arrowStep'
+import { backdropProps } from '../lib/backdrop'
+import { useDialogFocus } from '../lib/dialogFocus'
 import { toast } from '../lib/toast'
 import { Select } from './Select'
 import { SidebarIcon } from './SidebarIcon'
@@ -14,6 +17,7 @@ import { changelogOf, failureLine, permissionLabel, progressLine, trustClass, tr
 import { installFromCatalog } from './installFlow'
 
 type Row = Record<string, unknown>
+type Translate = (key: MessageKey, params?: MessageParams) => string
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -52,6 +56,44 @@ export function catalogPage<T>(rows: readonly T[], page: number): { rows: T[]; p
 /** Whether the tab reads the catalog on its own as it opens (the person, 2026-12-08): the Host holds no verified index
  *  yet, or one past its date. Opening the tab is the person's asking; setting a catalog alone still reaches nothing. */
 export const needsFirstRead = (catalog: Row | null): boolean => catalog !== null && (typeof catalog.sequence !== 'number' || catalog.expired === true)
+
+/** Whether a press on a card opens its plugin's dialog (the person, 2026-12-08): anywhere on it but a control of its own,
+ *  its Install and its replacement link; its name, the button a keyboard reaches, opens it. */
+export function cardPressOpens(target: { closest: (selectors: string) => { classList: { contains: (name: string) => boolean } } | null }): boolean {
+  const control = target.closest('button, a, input, select, textarea')
+  return control === null || control.classList.contains('plugin-catalog-open')
+}
+
+/** What a card and its plugin's dialog both say of a catalog entry: its name, versions, whether it can be installed or
+ *  updated here, the notices a person must see before choosing, and a deprecated one's replacement. */
+function entryShown(p: Row, plugins: readonly Row[], expired: boolean, t: Translate) {
+  const id = str(p.id)
+  const latest = isRow(p.latest) ? p.latest : null
+  const installed = isRow(p.installed) ? p.installed : null
+  // An update only to a newer version: a newer one installed by hand is not offered an older one (final review m14)
+  const newer = latest !== null && installed !== null && compareVersions(str(installed.version), str(latest.version)) > 0
+  const canInstall = latest !== null && !expired && (installed === null || compareVersions(str(latest.version), str(installed.version)) > 0)
+  const newestUsable = changelogOf(p).find((v) => v.revoked === undefined)
+  const whyNot = newestUsable ? unusableLine(newestUsable, t) : null
+  // PE-J: no longer maintained, why, and the plugin that replaces it by its name in this catalog (else its id)
+  const deprecated = isRow(p.deprecated) && str(p.deprecated.reason) !== '' ? p.deprecated : null
+  const replacement = deprecated ? str(deprecated.replacement) : ''
+  const replacementName = replacement !== '' ? str(plugins.find((x) => str(x.id) === replacement)?.name) || replacement : ''
+  const versions = `${installed ? t('settings.plugins.catalog.installedVersion', { version: str(installed.version) }) : ''}${installed && latest ? ' · ' : ''}${
+    latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')
+  }`
+  // What the person must see before choosing, a line each ahead of the description: no longer maintained, why there is no
+  // version for this Astera (final review I2, from its newest version not revoked), a revoked install (an install from
+  // elsewhere gets the softer warning its row gives, PE-D part 2a) and the newer version to install instead
+  const notices: { text: string; warning: boolean }[] = [
+    ...(deprecated ? [{ text: t('settings.plugins.deprecated', { reason: str(deprecated.reason) }), warning: true }] : []),
+    ...(!latest && whyNot !== null ? [{ text: whyNot, warning: true }] : []),
+    ...(typeof p.installedRevoked === 'string' ? [{ text: t('settings.plugins.catalog.revoked', { reason: p.installedRevoked }), warning: true }] : []),
+    ...(typeof p.installedCatalogRevoked === 'string' ? [{ text: t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked }), warning: true }] : []),
+    ...(typeof p.installedRevoked === 'string' && canInstall && latest && installed ? [{ text: t('settings.plugins.replacement', { version: str(latest.version) }), warning: false }] : [])
+  ]
+  return { id, name: str(p.name) || id, latest, installed, newer, canInstall, deprecated, replacement, replacementName, versions, notices }
+}
 
 /** The plugins `f` finds: the query over id, name, publisher, description and tags, case folded, then the category,
  *  source, trust level and what runs here; the official ones first (the person, 2026-12-08), then the others, and a
@@ -103,6 +145,8 @@ export function PluginCatalogView({
 }): React.JSX.Element {
   const { t } = useI18n()
   const [page, setPage] = useState(0)
+  /** The plugin whose dialog is open, by id, so it shows the catalog as it is read again (the person, 2026-12-08). */
+  const [openId, setOpenId] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
   // Another page from its top: the list has no scroll of its own since the tab took the whole page (the person,
   // 2026-12-08), so the page scrolls back to it; the first page as the tab opens moves nothing
@@ -150,6 +194,7 @@ export function PluginCatalogView({
   const set = (change: Partial<CatalogFilter>): void => filterTo({ ...filter, ...change })
   const current = catalogPage(shown, page)
   const notRead = typeof catalog.sequence !== 'number' && plugins.length === 0
+  const opened = openId === null ? undefined : plugins.find((p) => str(p.id) === openId)
   return (
     <div className="plugin-catalog">
       {/* Which catalog, and Refresh; its index's address, number, read time and expiry are not shown (the person,
@@ -222,54 +267,34 @@ export function PluginCatalogView({
           <p className="settings-hint">{official && plugins.length === 0 && unavailable === 0 ? t('settings.plugins.catalog.officialEmpty') : t('settings.plugins.catalog.empty')}</p>
         )}
         {current.rows.map((p) => {
-          const id = str(p.id)
-          const latest = isRow(p.latest) ? p.latest : null
-          const installed = isRow(p.installed) ? p.installed : null
-          // An update only to a newer version: a newer one installed by hand is not offered an older one (final review m14)
-          const newer = latest !== null && installed !== null && compareVersions(str(installed.version), str(latest.version)) > 0
-          const canInstall = latest !== null && !expired && (installed === null || compareVersions(str(latest.version), str(installed.version)) > 0)
-          const fresh = strings(p.newPermissions)
+          const { id, name, latest, installed, canInstall, replacement, replacementName, versions, notices } = entryShown(p, plugins, expired, t)
           const doing = progress.find((r) => str(r.id) === id)
-          const publisherName = str(p.publisherName)
-          const newestUsable = changelogOf(p).find((v) => v.revoked === undefined)
-          const whyNot = newestUsable ? unusableLine(newestUsable, t) : null
-          // PE-J: no longer maintained, why, and the plugin that replaces it by its name in this catalog (else its id)
-          const deprecated = isRow(p.deprecated) && str(p.deprecated.reason) !== '' ? p.deprecated : null
-          const replacement = deprecated ? str(deprecated.replacement) : ''
-          const replacementName = replacement !== '' ? str(plugins.find((x) => str(x.id) === replacement)?.name) || replacement : ''
-          const name = str(p.name) || id
-          const versions = `${installed ? t('settings.plugins.catalog.installedVersion', { version: str(installed.version) }) : ''}${installed && latest ? ' · ' : ''}${
-            latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')
-          }`
-          // What the person must see before choosing, a line each ahead of the description: no longer maintained, why there
-          // is no version for this Astera (final review I2, from its newest version not revoked), a revoked install (an
-          // install from elsewhere gets the softer warning its row gives, PE-D part 2a) and the newer version to install
-          // instead
-          const notices: { text: string; warning: boolean }[] = [
-            ...(deprecated ? [{ text: t('settings.plugins.deprecated', { reason: str(deprecated.reason) }), warning: true }] : []),
-            ...(!latest && whyNot !== null ? [{ text: whyNot, warning: true }] : []),
-            ...(typeof p.installedRevoked === 'string' ? [{ text: t('settings.plugins.catalog.revoked', { reason: p.installedRevoked }), warning: true }] : []),
-            ...(typeof p.installedCatalogRevoked === 'string' ? [{ text: t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked }), warning: true }] : []),
-            ...(typeof p.installedRevoked === 'string' && canInstall && latest && installed ? [{ text: t('settings.plugins.replacement', { version: str(latest.version) }), warning: false }] : [])
-          ]
-          // The body holds two lines: the description has those the notices and the replacement leave, and shows whole once
-          // the details are open
+          // The body holds two lines: the description has those the notices and the replacement leave, and shows whole in
+          // the plugin's dialog
           const lines = notices.length + (replacement !== '' ? 1 : 0)
           const descClass = lines === 0 ? 'plugin-catalog-desc' : lines === 1 ? 'plugin-catalog-desc is-one-line' : 'plugin-catalog-desc is-folded'
           return (
-            <div key={id} className="plugin-catalog-card">
+            // Pressed anywhere but its Install and replacement link, the card opens its plugin's dialog (the person,
+            // 2026-12-08); the focus goes to its name first, so it comes back there as the dialog closes
+            <div
+              key={id}
+              className="plugin-catalog-card"
+              onClick={(e) => {
+                if (!(e.target instanceof Element) || !cardPressOpens(e.target)) return
+                e.currentTarget.querySelector<HTMLElement>('.plugin-catalog-open')?.focus({ preventScroll: true })
+                setOpenId(id)
+              }}
+            >
               {/* Its own rail icon once installed, else the one its catalog entry names (the person, 2026-12-08) */}
               <div className="plugin-catalog-title">
                 <span className="plugin-tile" aria-hidden="true">
                   <SidebarIcon name={iconOf?.(id) ?? (str(p.icon) || undefined)} size={16} />
                 </span>
-                <strong title={name}>{name}</strong>
+                <button className="plugin-catalog-open" aria-haspopup="dialog">
+                  <strong title={name}>{name}</strong>
+                </button>
               </div>
-              <div className="plugin-catalog-badges">
-                {p.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
-                {deprecated && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
-                <span className={`plugin-trust is-${str(p.trustLevel) === 'restricted-ui' || str(p.trustLevel) === 'declarative' ? str(p.trustLevel) : 'trusted'}`}>{trustLabel(p.trustLevel, t)}</span>
-              </div>
+              <CatalogBadges entry={p} />
               <div className="plugin-catalog-body">
                 {/* PE-E part 1: what the install is doing, and Cancel until it is being placed */}
                 {doing && <InstallProgress record={doing} onCancel={() => onCancel(id)} />}
@@ -294,36 +319,8 @@ export function PluginCatalogView({
                 <span className="plugin-catalog-versions" title={versions}>
                   {versions}
                 </span>
-                {canInstall && latest && (
-                  <button className={installed ? 'settings-gen-refresh' : 'primary'} disabled={busy !== null} onClick={() => onInstall(id, str(latest.version))}>
-                    {busy === id
-                      ? t('settings.plugins.installing')
-                      : installed
-                        ? t('settings.plugins.catalog.update', { version: str(latest.version) })
-                        : t('settings.plugins.catalog.install')}
-                  </button>
-                )}
+                {canInstall && latest && <InstallButton id={id} version={str(latest.version)} update={installed !== null} busy={busy} onInstall={onInstall} />}
               </div>
-              {/* What a person judges a plugin by (PE-E part 1, spec §6.1 Details), folded; open, the card takes the row */}
-              <details className="plugin-catalog-details">
-                <summary>{t('settings.plugins.catalog.details')}</summary>
-                <p className="plugin-inspector-dim plugin-catalog-id">{id}</p>
-                <div className="plugin-catalog-facts">
-                  <span>{t('settings.plugins.catalog.publisher', { publisher: publisherName !== '' ? `${publisherName} (${str(p.publisher)})` : str(p.publisher) })}</span>
-                  {str(p.license) !== '' && <span>{t('settings.plugins.catalog.license', { license: str(p.license) })}</span>}
-                </div>
-                {latest && strings(latest.permissions).length > 0 && (
-                  <p className="plugin-catalog-perms">{t('settings.plugins.catalog.permissions', { list: strings(latest.permissions).map((x) => permissionLabel(x, t)).join(', ') })}</p>
-                )}
-                {fresh.length > 0 && <p className="settings-hint">{t('settings.plugins.catalog.newPermissions', { list: fresh.map((x) => permissionLabel(x, t)).join(', ') })}</p>}
-                {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}
-                {latest && str(latest.releaseNotes) !== '' && <p className="plugin-catalog-notes">{str(latest.releaseNotes)}</p>}
-                {str(p.sourceUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.source', { url: str(p.sourceUrl) })}</p>}
-                {str(p.issuesUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.report', { url: str(p.issuesUrl) })}</p>}
-                {/* PE-D part 2b: going back to an older version of an install from this catalog, through the same approval */}
-                {installed && !expired && strings(p.older).length > 0 && <GoBack versions={strings(p.older)} disabled={busy !== null} onGoBack={(v) => onInstall(id, v)} />}
-                <CatalogDetails entry={p} sequence={typeof catalog.sequence === 'number' ? catalog.sequence : null} verifiedAt={read} />
-              </details>
             </div>
           )
         })}
@@ -353,6 +350,26 @@ export function PluginCatalogView({
           </button>
         </div>
       )}
+      {/* Drawn apart from the cards, so a press in it never reaches the card that opened it */}
+      {opened && (
+        <CatalogPluginDialog
+          entry={opened}
+          plugins={plugins}
+          expired={expired}
+          sequence={typeof catalog.sequence === 'number' ? catalog.sequence : null}
+          verifiedAt={read}
+          busy={busy}
+          progress={progress.find((r) => str(r.id) === openId)}
+          iconOf={iconOf}
+          onInstall={onInstall}
+          onCancel={onCancel}
+          onShowReplacement={(id) => {
+            setOpenId(null)
+            filterTo(replacementFilter(id))
+          }}
+          onClose={() => setOpenId(null)}
+        />
+      )}
     </div>
   )
 }
@@ -364,6 +381,320 @@ function Reading({ text }: { text: string }): React.JSX.Element {
       <span className="loading-spinner small" aria-hidden="true" />
       {text}
     </p>
+  )
+}
+
+/** A catalog plugin's badges, on its card and in its dialog: official, no longer maintained (PE-J), and its trust level. */
+function CatalogBadges({ entry }: { entry: Row }): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <div className="plugin-catalog-badges">
+      {entry.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
+      {isDeprecated(entry) && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
+      <span className={`plugin-trust is-${str(entry.trustLevel) === 'restricted-ui' || str(entry.trustLevel) === 'declarative' ? str(entry.trustLevel) : 'trusted'}`}>{trustLabel(entry.trustLevel, t)}</span>
+    </div>
+  )
+}
+
+/** Install, or Update to a newer version, through the approval every install has; waiting while any install runs. */
+function InstallButton({ id, version, update, busy, onInstall }: { id: string; version: string; update: boolean; busy: string | null; onInstall: (id: string, version: string) => void }): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <button className={update ? 'settings-gen-refresh' : 'primary'} disabled={busy !== null} onClick={() => onInstall(id, version)}>
+      {busy === id ? t('settings.plugins.installing') : update ? t('settings.plugins.catalog.update', { version }) : t('settings.plugins.catalog.install')}
+    </button>
+  )
+}
+
+/** The tabs of a plugin's dialog (the person chose the C mockup, 2026-12-08). */
+type DetailTab = 'overview' | 'permissions' | 'verification' | 'changelog'
+
+/** A sha256 shortened to its first and last 8 characters, whole on hover and in what Copy takes. */
+const shortSha = (sha: string): string => (sha.length > 16 ? `${sha.slice(0, 8)}…${sha.slice(-8)}` : sha)
+
+/**
+ * A catalog plugin in a dialog, as its card opens it (the person, 2026-12-08): its icon and name, its badges, the notices
+ * in full, its description, versions and Install, then what a person judges it by (PE-E part 1, spec §6.1 Details) in
+ * tabs: who publishes it and where its source is, the permissions it asks for, what it was verified by and what it runs
+ * on, and its changelog. A tab with nothing in it is left out. Drawn in Settings, it keeps the keyboard while open: Tab
+ * goes round in it, the arrows move between its tabs, Escape closes it, and the focus goes back to the card's name.
+ */
+export function CatalogPluginDialog({
+  entry,
+  plugins,
+  expired,
+  sequence,
+  verifiedAt,
+  busy,
+  progress,
+  iconOf,
+  onInstall,
+  onCancel,
+  onShowReplacement,
+  onClose
+}: {
+  entry: Row
+  /** The catalog's plugins, to name a deprecated one's replacement. */
+  plugins: readonly Row[]
+  expired: boolean
+  /** The signed index the catalog was verified in, and when. */
+  sequence: number | null
+  verifiedAt: string | null
+  busy: string | null
+  /** The Host's record of this plugin's install, while one is under way. */
+  progress?: Row
+  iconOf?: (id: string) => string | undefined
+  onInstall: (id: string, version: string) => void
+  onCancel: (id: string) => void
+  /** Closes the dialog and finds the plugin that replaces a deprecated one. */
+  onShowReplacement: (id: string) => void
+  onClose: () => void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const box = useRef<HTMLDivElement>(null)
+  const heading = useId()
+  // The focus goes to the dialog itself as it opens (found on screen: on Close, a press with the mouse ringed it)
+  useDialogFocus(box, true, { first: () => null, onClose })
+  const { id, name, latest, installed, newer, canInstall, replacement, replacementName, versions, notices } = entryShown(entry, plugins, expired, t)
+  const fresh = strings(entry.newPermissions)
+  const publisherName = str(entry.publisherName)
+  const permissions = latest ? strings(latest.permissions) : []
+  const changelog = changelogOf(entry)
+  const platforms = latest && Array.isArray(latest.platforms) ? latest.platforms.filter(isRow).map((x) => `${str(x.os)}/${str(x.arch)}`) : []
+  const sha = latest ? str(latest.sha256) : ''
+  const range = latest ? str(latest.asteraRange) : ''
+  const api = latest ? str(latest.apiVersion) : ''
+  const verified = sequence !== null && verifiedAt !== null
+  const tabs: { which: DetailTab; count?: number }[] = [
+    { which: 'overview' },
+    ...(permissions.length > 0 ? [{ which: 'permissions' as const, count: permissions.length }] : []),
+    ...(verified || sha !== '' || range !== '' || api !== '' ? [{ which: 'verification' as const }] : []),
+    ...(changelog.length > 0 ? [{ which: 'changelog' as const, count: changelog.length }] : [])
+  ]
+  const [tab, setTab] = useState<DetailTab>('overview')
+  const tabsId = useId()
+  const tabLabel = (which: DetailTab): string =>
+    which === 'overview'
+      ? t('settings.plugins.catalog.tab.overview')
+      : which === 'permissions'
+        ? t('settings.plugins.catalog.tab.permissions')
+        : which === 'verification'
+          ? t('settings.plugins.catalog.tab.verification')
+          : t('settings.plugins.catalog.changelog')
+  // Every tab's panel is drawn, the others hidden, so the dialog keeps the height of its tallest (styles.css)
+  const panel = (which: DetailTab, body: React.ReactNode): React.JSX.Element | null =>
+    tabs.some((x) => x.which === which) ? (
+      <div id={`${tabsId}-panel-${which}`} role="tabpanel" aria-labelledby={`${tabsId}-tab-${which}`} hidden={tab !== which}>
+        {body}
+      </div>
+    ) : null
+  return (
+    <div className="modal-backdrop" {...backdropProps(onClose)}>
+      <div ref={box} className="modal plugin-catalog-dialog" role="dialog" aria-modal="true" aria-labelledby={heading} tabIndex={-1}>
+        <div className="plugin-catalog-dialog-head">
+          <span className="plugin-tile" aria-hidden="true">
+            <SidebarIcon name={iconOf?.(id) ?? (str(entry.icon) || undefined)} size={20} />
+          </span>
+          <h2 id={heading}>{name}</h2>
+          <button className="plugin-icon-btn" aria-label={t('common.close')} title={t('common.close')} onClick={onClose}>
+            <X size={14} />
+          </button>
+        </div>
+        <CatalogBadges entry={entry} />
+        {progress && <InstallProgress record={progress} onCancel={() => onCancel(id)} />}
+        {notices.map((n) => (
+          <p key={n.text} className={n.warning ? 'settings-hint is-warning' : 'settings-hint'}>
+            {n.text}
+          </p>
+        ))}
+        {replacement !== '' && (
+          <button className="plugin-catalog-replacement" onClick={() => onShowReplacement(replacement)}>
+            {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
+          </button>
+        )}
+        {str(entry.description) !== '' && <p className="plugin-catalog-dialog-desc">{str(entry.description)}</p>}
+        <div className="plugin-catalog-foot">
+          <span className="plugin-catalog-versions">{versions}</span>
+          {canInstall && latest && <InstallButton id={id} version={str(latest.version)} update={installed !== null} busy={busy} onInstall={onInstall} />}
+        </div>
+        {/* ARIA's tabs pattern, as Settings › Plugins draws its own: the arrows move between the tabs */}
+        <div className="plugins-tabs" role="tablist" aria-label={t('settings.plugins.catalog.detailTabs')}>
+          {tabs.map(({ which, count }) => (
+            <button
+              key={which}
+              id={`${tabsId}-tab-${which}`}
+              type="button"
+              role="tab"
+              aria-selected={which === tab}
+              aria-controls={`${tabsId}-panel-${which}`}
+              tabIndex={which === tab ? 0 : -1}
+              className={'plugins-tab' + (which === tab ? ' active' : '')}
+              onClick={() => setTab(which)}
+              onKeyDown={(e) => {
+                const to = arrowStep(
+                  tabs.map((x) => x.which),
+                  tab,
+                  e.key
+                )
+                if (to === null) return
+                e.preventDefault()
+                setTab(to)
+                document.getElementById(`${tabsId}-tab-${to}`)?.focus()
+              }}
+            >
+              {tabLabel(which)}
+              {count !== undefined && <span className="plugins-tab-count">{count}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="plugin-catalog-dialog-panels">
+          {panel(
+            'overview',
+            <>
+              <dl className="plugin-catalog-fields">
+                <dt>{t('settings.plugins.catalog.field.publisher')}</dt>
+                <dd>
+                  {publisherName !== '' ? (
+                    <>
+                      {publisherName} <span className="plugin-catalog-dim">({str(entry.publisher)})</span>
+                    </>
+                  ) : (
+                    str(entry.publisher)
+                  )}
+                </dd>
+                {str(entry.license) !== '' && (
+                  <>
+                    <dt>{t('settings.plugins.catalog.field.license')}</dt>
+                    <dd>{str(entry.license)}</dd>
+                  </>
+                )}
+                <dt>{t('settings.plugins.catalog.field.id')}</dt>
+                <dd>
+                  <span className="plugin-catalog-id">{id}</span>
+                </dd>
+                {str(entry.sourceUrl) !== '' && <Address label={t('settings.plugins.catalog.field.source')} url={str(entry.sourceUrl)} />}
+                {str(entry.issuesUrl) !== '' && <Address label={t('settings.plugins.catalog.field.report')} url={str(entry.issuesUrl)} />}
+                {str(entry.docsUrl) !== '' && <Address label={t('settings.plugins.catalog.field.docs')} url={str(entry.docsUrl)} />}
+              </dl>
+              {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}
+              {/* PE-D part 2b: going back to an older version of an install from this catalog, through the same approval */}
+              {installed && !expired && strings(entry.older).length > 0 && <GoBack versions={strings(entry.older)} disabled={busy !== null} onGoBack={(v) => onInstall(id, v)} />}
+            </>
+          )}
+          {panel(
+            'permissions',
+            <>
+              {fresh.length > 0 && <p className="settings-hint">{t('settings.plugins.catalog.newPermissions', { list: fresh.map((x) => permissionLabel(x, t)).join(', ') })}</p>}
+              <ul className="plugin-catalog-perms">
+                {permissions.map((x) => (
+                  <li key={x} className={fresh.includes(x) ? 'plugin-catalog-perm is-new' : 'plugin-catalog-perm'}>
+                    {permissionLabel(x, t)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {panel(
+            'verification',
+            <dl className="plugin-catalog-fields">
+              {verified && (
+                <>
+                  <dt>{t('settings.plugins.catalog.field.signature')}</dt>
+                  <dd>
+                    <span className="plugin-catalog-signed">
+                      <Check size={13} aria-hidden="true" />
+                      {t('settings.plugins.catalog.signedIndex', { sequence, when: verifiedAt })}
+                    </span>
+                  </dd>
+                </>
+              )}
+              {sha !== '' && (
+                <>
+                  <dt>{t('settings.plugins.catalog.field.package')}</dt>
+                  <dd>
+                    <span className="plugin-catalog-value plugin-catalog-sha" title={sha}>{`sha256 ${shortSha(sha)}`}</span>
+                    <CopyButton text={sha} name={t('settings.plugins.catalog.field.package')} />
+                  </dd>
+                </>
+              )}
+              {range !== '' && (
+                <>
+                  <dt>{t('settings.plugins.catalog.field.runsOn')}</dt>
+                  <dd>{`Astera ${range} · ${platforms.length > 0 ? platforms.join(', ') : t('settings.plugins.catalog.everyPlatform')}`}</dd>
+                </>
+              )}
+              {api !== '' && (
+                <>
+                  <dt>{t('settings.plugins.catalog.field.apiVersion')}</dt>
+                  <dd>{api}</dd>
+                </>
+              )}
+            </dl>
+          )}
+          {panel(
+            'changelog',
+            // Every version newest first with its notes, the latest marked, a revoked one warned, and why this Astera cannot
+            // use one (final review I2)
+            <ul className="plugin-catalog-changelog">
+              {changelog.map((v) => (
+                <li key={v.version}>
+                  <div className="plugin-catalog-version-head">
+                    <span className="plugin-catalog-version">{v.version}</span>
+                    {latest && v.version === str(latest.version) && <span className="plugin-catalog-latest">{t('settings.plugins.catalog.latestTag')}</span>}
+                    {v.platforms !== undefined && <span className="plugin-inspector-dim">{v.platforms}</span>}
+                  </div>
+                  {v.notes !== '' && <p className="plugin-catalog-notes">{v.notes}</p>}
+                  {v.revoked !== undefined && <p className="is-warning">{t('settings.plugins.catalog.revokedVersion', { version: v.version, reason: v.revoked })}</p>}
+                  {unusableLine(v, t) !== null && <p className="plugin-inspector-dim">{unusableLine(v, t)}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** An address in a plugin's dialog: shown without its https://, whole on hover, and a button that copies it. It stays text,
+ *  as the card's others: nothing in the dialog opens a browser. */
+function Address({ label, url }: { label: string; url: string }): React.JSX.Element {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>
+        <span className="plugin-catalog-value" title={url}>
+          {url.startsWith('https://') ? url.slice('https://'.length) : url}
+        </span>
+        <CopyButton text={url} name={label} />
+      </dd>
+    </>
+  )
+}
+
+/** Copies `text`, and says so on itself for a moment: a toast as well would be two notices for one click (BrowserPane's
+ *  Copy does the same). */
+function CopyButton({ text, name }: { text: string; name: string }): React.JSX.Element {
+  const { t } = useI18n()
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const label = copied ? t('settings.plugins.catalog.copied') : t('settings.plugins.catalog.copy', { name })
+  return (
+    <button
+      type="button"
+      className="plugin-icon-btn plugin-catalog-copy"
+      aria-label={label}
+      title={label}
+      onClick={() => {
+        window.api.clipboard.writeText(text)
+        window.clearTimeout(timer.current)
+        setCopied(true)
+        timer.current = window.setTimeout(() => setCopied(false), 1400)
+      }}
+    >
+      {copied ? <Check size={13} /> : <Copy size={13} />}
+    </button>
   )
 }
 
@@ -381,44 +712,6 @@ export function InstallProgress({ record, onCancel, named = false }: { record: R
         </button>
       )}
     </div>
-  )
-}
-
-/** What a person judges a plugin by before installing it (PE-E part 1, spec §6.1 Details): the signed index it was
- *  verified in, the package's sha256, what Astera and platforms the newest version runs on and the Plugin API it speaks,
- *  its documentation, and every version's notes with a revoked one marked. Addresses stay text, as the card's others. */
-function CatalogDetails({ entry, sequence, verifiedAt }: { entry: Row; sequence: number | null; verifiedAt: string | null }): React.JSX.Element {
-  const { t } = useI18n()
-  const latest = isRow(entry.latest) ? entry.latest : null
-  const changelog = changelogOf(entry)
-  const platforms = latest && Array.isArray(latest.platforms) ? latest.platforms.filter(isRow).map((x) => `${str(x.os)}/${str(x.arch)}`) : []
-  return (
-    <>
-      {sequence !== null && verifiedAt !== null && <p className="settings-hint">{t('settings.plugins.catalog.verified', { sequence, when: verifiedAt })}</p>}
-      {latest && str(latest.sha256) !== '' && <p className="settings-hint plugin-catalog-sha">{t('settings.plugins.catalog.package', { sha: str(latest.sha256) })}</p>}
-      {latest && str(latest.asteraRange) !== '' && (
-        <p className="settings-hint">{t('settings.plugins.catalog.runsOn', { range: str(latest.asteraRange), platforms: platforms.length > 0 ? platforms.join(', ') : t('settings.plugins.catalog.everyPlatform') })}</p>
-      )}
-      {latest && str(latest.apiVersion) !== '' && <p className="settings-hint">{t('settings.plugins.catalog.apiVersion', { version: str(latest.apiVersion) })}</p>}
-      {str(entry.docsUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.docs', { url: str(entry.docsUrl) })}</p>}
-      {changelog.length > 0 && (
-        <>
-          <p className="settings-field-label">{t('settings.plugins.catalog.changelog')}</p>
-          <ul className="plugin-catalog-changelog">
-            {changelog.map((v) => (
-              <li key={v.version}>
-                <strong>{v.version}</strong>
-                {v.platforms !== undefined && <span className="plugin-inspector-dim"> ({v.platforms})</span>}
-                {v.notes !== '' && <span> {v.notes}</span>}
-                {v.revoked !== undefined && <span className="is-warning"> {t('settings.plugins.catalog.revokedVersion', { version: v.version, reason: v.revoked })}</span>}
-                {/* Final review I2: why this Astera cannot use it */}
-                {unusableLine(v, t) !== null && <span className="plugin-inspector-dim"> {unusableLine(v, t)}</span>}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </>
   )
 }
 

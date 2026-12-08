@@ -6,7 +6,9 @@ import { t as translate, type MessageKey, type MessageParams } from '../../../co
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
-const { CatalogSourceView, PluginCatalogView, filterCatalog, installedKey, replacementFilter, catalogPage, CATALOG_PAGE_SIZE, needsFirstRead } = await import('./PluginCatalog')
+const { CatalogSourceView, PluginCatalogView, CatalogPluginDialog, cardPressOpens, filterCatalog, installedKey, replacementFilter, catalogPage, CATALOG_PAGE_SIZE, needsFirstRead } = await import(
+  './PluginCatalog'
+)
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 
 const HELLO = {
@@ -29,6 +31,23 @@ const ALL = { query: '', category: '', source: 'all', trust: '', shows: 'all' } 
 const render = (catalog: Record<string, unknown> | null, over: Record<string, unknown> = {}): string =>
   renderToStaticMarkup(
     React.createElement(PluginCatalogView, { catalog, filter: ALL, onFilter: noop, progress: [], onCancel: noop, busy: null, onRefresh: noop, onInstall: noop, ...over })
+  )
+/** A plugin's dialog, as its card opens it (the person, 2026-12-08). */
+const dialog = (entry: Record<string, unknown>, over: Record<string, unknown> = {}): string =>
+  renderToStaticMarkup(
+    React.createElement(CatalogPluginDialog, {
+      entry,
+      plugins: [entry],
+      expired: false,
+      sequence: 1,
+      verifiedAt: null,
+      busy: null,
+      onInstall: noop,
+      onCancel: noop,
+      onShowReplacement: noop,
+      onClose: noop,
+      ...over
+    })
   )
 
 // Found by the PE-D part 3 real run: the catalog was read once when the tab opened, so a plugin removed in the tab (or by
@@ -78,19 +97,27 @@ describe('PluginCatalogView', () => {
     expect(html).toContain(en('settings.plugins.catalog.unavailable', { count: 2 }))
   })
 
-  it('shows where the index is from, each plugin’s versions, trust, publisher, license, source and report address', () => {
+  it('shows where the index is from, and each plugin’s versions and trust on its card', () => {
     const html = render({ configured: true, url: 'https://x.invalid/index.json', sequence: 3, fetchedAt: Date.UTC(2026, 10, 27), expired: false, plugins: [HELLO, DUSK] })
     expect(html).toContain('https://x.invalid/index.json')
     expect(html).toContain(en('settings.plugins.catalog.latest', { version: '0.2.0' }))
     expect(html).toContain(en('settings.plugins.catalog.installedVersion', { version: '0.1.0' }))
     expect(html).toContain(en('settings.plugins.trust.restrictedUi'))
-    expect(html).toContain(en('settings.plugins.catalog.publisher', { publisher: 'example' }))
-    expect(html).toContain('Apache-2.0')
-    expect(html).toContain('https://example.invalid/hello/issues')
-    expect(html).toContain('A sidebar view')
     expect(html).toContain(en('settings.plugins.catalog.update', { version: '0.2.0' }))
-    expect(html).toContain(en('settings.plugins.catalog.newPermissions', { list: en('settings.plugins.perm.workspace.read') }))
     expect(html).toContain(en('settings.plugins.catalog.noVersion'))
+  })
+
+  it('shows a plugin’s publisher, license, id, source and report address in its dialog’s overview, its permissions and notes in their tabs', () => {
+    const html = dialog({ ...HELLO, versions: [{ version: '0.2.0', releaseNotes: 'A sidebar view' }] })
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.publisher')}</dt><dd>example</dd>`)
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.license')}</dt><dd>Apache-2.0</dd>`)
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.id')}</dt><dd><span class="plugin-catalog-id">astera-hello-panel</span></dd>`)
+    // An address is shown without its https://, whole on hover
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.source')}</dt><dd><span class="plugin-catalog-value" title="https://example.invalid/hello">example.invalid/hello</span>`)
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.report')}</dt><dd><span class="plugin-catalog-value" title="https://example.invalid/hello/issues">example.invalid/hello/issues</span>`)
+    expect(html).toContain('A sidebar view')
+    for (const p of ['commands.register', 'panels.register'] as const) expect(html).toContain(`<li class="plugin-catalog-perm">${en(`settings.plugins.perm.${p}`)}</li>`)
+    expect(html).toContain(en('settings.plugins.catalog.newPermissions', { list: en('settings.plugins.perm.workspace.read') }))
   })
 
   it('shows no download count or rating', () => {
@@ -182,7 +209,7 @@ describe('PluginCatalogView, discover and details', () => {
       expect(render(catalog, { filter: { ...ALL, ...f } }), JSON.stringify(f)).not.toContain(row)
   })
 
-  it('the details show verification, what it runs on, docs and the changelog with a revoked version marked', () => {
+  it('the dialog shows verification, what it runs on, docs and the changelog with a revoked version marked', () => {
     const sha = 'ab'.repeat(32)
     const entry = {
       ...HELLO,
@@ -199,24 +226,29 @@ describe('PluginCatalogView, discover and details', () => {
       ]
     }
     const fetchedAt = Date.UTC(2026, 11, 4)
-    const html = render({ configured: true, url: 'u', sequence: 7, fetchedAt, plugins: [entry] })
-    expect(html).toContain(`<summary>${en('settings.plugins.catalog.details')}</summary>`)
-    expect(html).toContain('Example Org')
-    expect(html).toContain(en('settings.plugins.catalog.verified', { sequence: 7, when: new Date(fetchedAt).toLocaleString() }))
-    expect(html).toContain(en('settings.plugins.catalog.package', { sha }))
-    expect(html).toContain(en('settings.plugins.catalog.runsOn', { range: '&gt;=1.5.0', platforms: 'win32/x64, darwin/arm64' }))
-    expect(html).toContain(en('settings.plugins.catalog.apiVersion', { version: '2' }))
-    expect(html).toContain(en('settings.plugins.catalog.docs', { url: 'https://example.invalid/hello/docs' }))
-    expect(html).toContain(en('settings.plugins.catalog.changelog'))
+    const when = new Date(fetchedAt).toLocaleString()
+    const html = dialog(entry, { sequence: 7, verifiedAt: when })
+    // The name first, the id after it in the labels' colour (the C mockup, the person 2026-12-08)
+    expect(html).toContain(`<dd>Example Org <span class="plugin-catalog-dim">(example)</span></dd>`)
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.signature')}</dt><dd>`)
+    expect(html).toContain(en('settings.plugins.catalog.signedIndex', { sequence: 7, when }))
+    // The sha256 shortened to its ends, whole on hover
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.package')}</dt><dd><span class="plugin-catalog-value plugin-catalog-sha" title="${sha}">sha256 ${'ab'.repeat(4)}…${'ab'.repeat(4)}</span>`)
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.runsOn')}</dt><dd>Astera &gt;=1.5.0 · win32/x64, darwin/arm64</dd>`)
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.apiVersion')}</dt><dd>2</dd>`)
+    expect(html).toContain(`<dt>${en('settings.plugins.catalog.field.docs')}</dt><dd><span class="plugin-catalog-value" title="https://example.invalid/hello/docs">example.invalid/hello/docs</span>`)
+    expect(html).toContain(`>${en('settings.plugins.catalog.changelog')}<`)
     expect(html).toContain(en('settings.plugins.catalog.revokedVersion', { version: '0.0.9', reason: 'leaks a token' }))
-    // A version for another platform says where it runs (PE-E part 1 real run)
-    expect(html).toContain(`>0.3.0</strong><span class="plugin-inspector-dim"> (linux/x64)</span>`)
+    // A version for another platform says where it runs (PE-E part 1 real run); the latest is marked
+    expect(html).toContain(`>0.3.0</span><span class="plugin-inspector-dim">linux/x64</span>`)
+    expect(html).toContain(`>0.2.0</span><span class="plugin-catalog-latest">${en('settings.plugins.catalog.latestTag')}</span>`)
+    expect(html.split('plugin-catalog-latest').length - 1).toBe(1)
     expect(html).toContain(en('settings.plugins.catalog.notThisPlatform'))
     const order = ['0.3.0', '0.2.0', '0.1.0', '0.0.9'].map((v) => html.indexOf(`>${v}<`))
     expect(order.every((i) => i > 0)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
-    const anywhere = render({ configured: true, url: 'u', sequence: 7, plugins: [{ ...entry, latest: { ...entry.latest, platforms: undefined } }] })
-    expect(anywhere).toContain(en('settings.plugins.catalog.runsOn', { range: '&gt;=1.5.0', platforms: en('settings.plugins.catalog.everyPlatform') }))
+    const anywhere = dialog({ ...entry, latest: { ...entry.latest, platforms: undefined } })
+    expect(anywhere).toContain(`<dd>Astera &gt;=1.5.0 · ${en('settings.plugins.catalog.everyPlatform')}</dd>`)
   })
 
   it('a card being installed shows its stage and Cancel, and no Cancel once it is placing', () => {
@@ -249,7 +281,9 @@ describe('PluginCatalogView, final review fixes', () => {
   })
 
   it('offers no update to an older version than the one installed (m14)', () => {
-    const html = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, latest: { version: '1.0.0', permissions: [] }, installed: { version: '2.0.0', enabled: true, fromCatalog: false }, newPermissions: [] }] })
+    const entry = { ...HELLO, latest: { version: '1.0.0', permissions: [] }, installed: { version: '2.0.0', enabled: true, fromCatalog: false }, newPermissions: [] }
+    expect(render({ configured: true, url: 'u', sequence: 1, plugins: [entry] })).not.toContain(en('settings.plugins.catalog.update', { version: '1.0.0' }))
+    const html = dialog(entry)
     expect(html).not.toContain(en('settings.plugins.catalog.update', { version: '1.0.0' }))
     expect(html).toContain(en('settings.plugins.catalog.newerInstalled'))
   })
@@ -356,13 +390,13 @@ describe('the catalog while it is read, and its cards', () => {
     expect(html).not.toMatch(/class="plugin-catalog-title">(?:(?!class="plugin-catalog-badges").)*class="plugin-trust/)
     // A deprecated plugin is listed last
     const old = html.slice(html.lastIndexOf('class="plugin-catalog-card"'))
-    expect(old).toContain('astera-old')
+    expect(old).toContain('<strong title="Old">Old</strong>')
     const notice = en('settings.plugins.deprecated', { reason: 'Moved to Next' })
-    // A notice is one line, cut short with its whole text on hover and in full once the details are open
+    // A notice is one line, cut short with its whole text on hover and in full in the plugin's dialog
     expect(old).toContain(`title="${notice}"`)
     expect(old.indexOf(notice)).toBeLessThan(old.indexOf('The old one'))
     // The replacement is a line of the body under its notice, leaving the foot to the versions and Install; the two lines
-    // leave no room for the description on the card, which shows once the details are open
+    // leave no room for the description on the card, which the plugin's dialog shows
     expect(old).toMatch(/class="plugin-catalog-body">(?:(?!class="plugin-catalog-foot").)*plugin-catalog-replacement(?:(?!class="plugin-catalog-foot").)*class="plugin-catalog-desc is-folded"/)
     expect(old.indexOf(notice)).toBeLessThan(old.indexOf('plugin-catalog-replacement'))
   })
@@ -383,7 +417,7 @@ describe('the catalog while it is read, and its cards', () => {
     expect(html).toMatch(/class="plugin-catalog-body">(?:(?!class="plugin-catalog-foot").)*plugin-progress/)
   })
 
-  it('holds a card to one height, gives the body what is left, and lets a card with its details open grow and take the row', async () => {
+  it('holds a card to one height, gives the body what is left, and shows the card can be pressed', async () => {
     const { readFileSync } = await import('node:fs')
     const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
     // The rule whose selector starts its line: `.x {`, never the `.y .x {` of another
@@ -392,15 +426,27 @@ describe('the catalog while it is read, and its cards', () => {
       expect(at, selector).toBeGreaterThan(-1)
       return css.slice(at, css.indexOf('}', at))
     }
-    expect(rule('.plugin-catalog-card')).toMatch(/(?:^|[;{\s])height:\s*\d+px/)
-    const open = rule('.plugin-catalog-card:has(> .plugin-catalog-details[open])')
-    expect(open).toMatch(/grid-column:\s*1 \/ -1/)
-    expect(open).toMatch(/height:\s*auto/)
-    // Open, the card is as tall as what it says: a body still sized from 0 would be 0 tall in it, and its lines would lie
-    // over the foot and the details (found on screen, 2026-12-08)
-    const openBody = rule('.plugin-catalog-card:has(> .plugin-catalog-details[open]) .plugin-catalog-body')
-    expect(openBody).toMatch(/flex:\s*none/)
-    expect(openBody).toMatch(/overflow:\s*visible/)
+    const card = rule('.plugin-catalog-card')
+    expect(card).toMatch(/(?:^|[;{\s])height:\s*\d+px/)
+    expect(card).toMatch(/cursor:\s*pointer/)
+    // The card has no details of its own to open any more: its plugin's dialog shows them (the person, 2026-12-08)
+    expect(css).not.toContain('plugin-catalog-details')
+    // Under the pointer its border stands out, and the keyboard's place on its name rings the whole card
+    // The colour the filter row's lists take under the pointer: --line is --line-soft in Umbra, and showed nothing (found on
+    // screen, 2026-12-08)
+    expect(rule('.plugin-catalog-card:hover')).toMatch(/border-color:\s*var\(--text-faint\)/)
+    expect(rule('.plugin-catalog-card:has(.plugin-catalog-open:focus-visible)')).toMatch(/box-shadow:\s*0 0 0 2px var\(--ring\)/)
+    // One ring: the name itself draws none of every button's (found on screen, 2026-12-08)
+    const name = rule('.plugin-catalog-open:focus-visible')
+    expect(name).toMatch(/outline:\s*none/)
+    expect(name).toMatch(/box-shadow:\s*none/)
+    // The dialog scrolls inside itself when what it says is taller than the window
+    const box = rule('.modal.plugin-catalog-dialog')
+    expect(box).toMatch(/max-height:\s*calc\(100vh - \d+px\)/)
+    expect(box).toMatch(/overflow-y:\s*auto/)
+    // Opened, the focus is on the dialog itself, which draws no ring: a press with the mouse ringed its Close (found on
+    // screen, 2026-12-08)
+    expect(rule('.modal.plugin-catalog-dialog:focus')).toMatch(/outline:\s*none/)
     const body = rule('.plugin-catalog-body')
     expect(body).toMatch(/flex:\s*1 1 0/)
     expect(body).toMatch(/min-height:\s*0/)
@@ -411,6 +457,145 @@ describe('the catalog while it is read, and its cards', () => {
     expect(rule('.plugin-catalog-foot')).toMatch(/(?:^|[;{\s])height:\s*\d+px/)
     expect(rule('.plugin-catalog-desc.is-one-line')).toMatch(/-webkit-line-clamp:\s*1/)
     expect(rule('.plugin-catalog-desc.is-folded')).toMatch(/display:\s*none/)
+  })
+})
+
+// The person, 2026-12-08: a card is pressed as a whole, not a details line in it, and opens its plugin in a dialog that
+// says everything, from its icon and name down
+describe('a card opens its plugin in a dialog', () => {
+  it('has no details line; its name is the button a keyboard reaches, saying it opens a dialog', () => {
+    const html = render({ configured: true, url: 'u', sequence: 1, plugins: [HELLO] })
+    expect(html).not.toContain('<details class="plugin-catalog-details"')
+    expect(html).not.toContain('<summary')
+    expect(html).toMatch(/<button class="plugin-catalog-open" aria-haspopup="dialog"><strong title="Hello Panel">Hello Panel<\/strong><\/button>/)
+    // Nothing of the dialog is drawn until a card is pressed
+    expect(html).not.toContain('role="dialog"')
+    expect(html).not.toContain('plugin-catalog-dialog-panels')
+  })
+
+  it('opens for a press anywhere on the card but its install button and its replacement link', () => {
+    const at = (pressed: { className: string } | null) => ({ closest: () => (pressed === null ? null : { classList: { contains: (c: string) => pressed.className.split(' ').includes(c) } }) })
+    expect(cardPressOpens(at(null))).toBe(true)
+    expect(cardPressOpens(at({ className: 'plugin-catalog-open' }))).toBe(true)
+    expect(cardPressOpens(at({ className: 'primary' }))).toBe(false)
+    expect(cardPressOpens(at({ className: 'plugin-catalog-replacement' }))).toBe(false)
+  })
+
+  it('is a modal dialog named by the plugin, its icon and name first, then badges, notices in full, description, versions and Install', () => {
+    const OLD = { ...HELLO, official: true, installed: null, newPermissions: undefined, description: 'What it does', icon: 'database', deprecated: { reason: 'Moved to Next', replacement: 'astera-next' } }
+    const NEXT = { ...HELLO, id: 'astera-next', name: 'Next Panel', installed: null }
+    const html = dialog(OLD, { plugins: [OLD, NEXT] })
+    expect(html).toMatch(/^<div class="modal-backdrop"><div class="modal plugin-catalog-dialog" role="dialog" aria-modal="true" aria-labelledby="([^"]+)" tabindex="-1">/)
+    const labelled = /aria-labelledby="([^"]+)"/.exec(html)?.[1]
+    expect(html).toContain(`<h2 id="${labelled}">Hello Panel</h2>`)
+    expect(html).toContain('lucide-database')
+    expect(html).toMatch(new RegExp(`<button class="plugin-icon-btn" aria-label="${en('common.close')}" title="${en('common.close')}"`))
+    const notice = en('settings.plugins.deprecated', { reason: 'Moved to Next' })
+    const order = ['lucide-database', '<h2', en('settings.plugins.catalog.officialBadge'), notice, en('settings.plugins.catalog.showReplacement', { name: 'Next Panel' }), 'What it does', en('settings.plugins.catalog.latest', { version: '0.2.0' }), `>${en('settings.plugins.catalog.install')}<`, 'role="tablist"', `<dt>${en('settings.plugins.catalog.field.publisher')}</dt>`, 'astera-hello-panel</span>'].map((s) => html.indexOf(s))
+    expect(order.every((i) => i > 0), JSON.stringify(order)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    // A notice is not cut short in the dialog
+    expect(html).not.toContain('plugin-catalog-notice')
+  })
+
+  it('draws an installed plugin with its own rail icon, and offers going back to an older version', () => {
+    const html = dialog({ ...HELLO, icon: 'database', older: ['0.0.9'] }, { iconOf: () => 'server' })
+    expect(html).toContain('lucide-server')
+    expect(html).not.toContain('lucide-database')
+    expect(html).toContain(en('settings.plugins.catalog.goBack'))
+    // An expired index offers neither Update nor going back
+    const expired = dialog({ ...HELLO, older: ['0.0.9'] }, { expired: true })
+    expect(expired).not.toContain(en('settings.plugins.catalog.update', { version: '0.2.0' }))
+    expect(expired).not.toContain(en('settings.plugins.catalog.goBack'))
+  })
+
+  it('shows the install under way with its Cancel, and the buttons waiting on it', () => {
+    const html = dialog({ ...HELLO, installed: null }, { busy: 'astera-hello-panel', progress: { id: 'astera-hello-panel', stage: 'copying', startedAt: 1, cancellable: true } })
+    expect(html).toContain('plugin-progress')
+    expect(html).toContain(`>${en('settings.plugins.progress.cancel')}<`)
+    expect(html).toMatch(new RegExp(`<button class="primary" disabled="">${en('settings.plugins.installing')}<`))
+  })
+})
+
+// The person, 2026-12-08: the dialog's details were lines of every size one under another; they chose the C mockup, the
+// details in tabs under the description and Install
+describe('a plugin’s dialog keeps its details in tabs', () => {
+  const sha = 'cd'.repeat(32)
+  const FULL = { ...HELLO, docsUrl: 'https://example.invalid/hello/docs', latest: { ...HELLO.latest, sha256: sha }, versions: [{ version: '0.2.0' }, { version: '0.1.0' }] }
+  const tabsOf = (html: string) =>
+    [...html.matchAll(/<button id="([^"]+)" type="button" role="tab" aria-selected="(true|false)" aria-controls="([^"]+)" tabindex="(0|-1)" class="([^"]+)">(.*?)<\/button>/g)].map((m) => ({
+      id: m[1],
+      selected: m[2] === 'true',
+      panel: m[3],
+      tabindex: m[4],
+      className: m[5],
+      text: m[6].replace(/<[^>]+>/g, '|')
+    }))
+
+  it('in ARIA’s tabs pattern: the overview shown, the permissions and the changelog counted, every other panel drawn but hidden', () => {
+    const html = dialog(FULL, { sequence: 7, verifiedAt: 'then' })
+    expect(html).toContain(`<div class="plugins-tabs" role="tablist" aria-label="${en('settings.plugins.catalog.detailTabs')}">`)
+    const tabs = tabsOf(html)
+    expect(tabs.map((x) => x.text)).toEqual([
+      en('settings.plugins.catalog.tab.overview'),
+      `${en('settings.plugins.catalog.tab.permissions')}|2|`,
+      en('settings.plugins.catalog.tab.verification'),
+      `${en('settings.plugins.catalog.changelog')}|2|`
+    ])
+    expect(tabs.map((x) => x.selected)).toEqual([true, false, false, false])
+    expect(tabs.map((x) => x.tabindex)).toEqual(['0', '-1', '-1', '-1'])
+    expect(tabs.map((x) => x.className)).toEqual(['plugins-tab active', 'plugins-tab', 'plugins-tab', 'plugins-tab'])
+    for (const tab of tabs) {
+      const panel = `<div id="${tab.panel}" role="tabpanel" aria-labelledby="${tab.id}"`
+      expect(html, tab.text).toContain(tab.selected ? `${panel}>` : `${panel} hidden="">`)
+    }
+  })
+
+  it('leaves out a tab with nothing in it; the overview is always there', () => {
+    const bare = { id: 'x', publisher: 'p', name: 'X', trustLevel: 'declarative', latest: { version: '1.0.0', permissions: [] }, installed: null }
+    expect(tabsOf(dialog(bare, { sequence: null })).map((x) => x.text)).toEqual([en('settings.plugins.catalog.tab.overview')])
+    // The signed index alone is something to verify by
+    expect(tabsOf(dialog(bare, { sequence: 3, verifiedAt: 'then' })).map((x) => x.text)).toEqual([en('settings.plugins.catalog.tab.overview'), en('settings.plugins.catalog.tab.verification')])
+  })
+
+  it('marks the permissions an update newly asks for, and names them in words too', () => {
+    const html = dialog({ ...HELLO, latest: { ...HELLO.latest, permissions: ['commands.register', 'workspace.read'] }, newPermissions: ['workspace.read'] })
+    expect(html).toContain(`<li class="plugin-catalog-perm">${en('settings.plugins.perm.commands.register')}</li>`)
+    expect(html).toContain(`<li class="plugin-catalog-perm is-new">${en('settings.plugins.perm.workspace.read')}</li>`)
+    expect(html).toContain(en('settings.plugins.catalog.newPermissions', { list: en('settings.plugins.perm.workspace.read') }))
+  })
+
+  it('offers to copy each address and the package sha256, each button named for what it copies; an address not https keeps its scheme', () => {
+    const html = dialog({ ...FULL, issuesUrl: 'http://example.invalid/issues' }, { sequence: 7, verifiedAt: 'then' })
+    for (const field of ['source', 'report', 'docs', 'package'] as const)
+      expect(html, field).toContain(`aria-label="${en('settings.plugins.catalog.copy', { name: en(`settings.plugins.catalog.field.${field}`) })}"`)
+    expect(html.match(/class="plugin-icon-btn plugin-catalog-copy"/g)).toHaveLength(4)
+    expect(html).toContain('title="http://example.invalid/issues">http://example.invalid/issues<')
+    // A sha256 too short to shorten is shown whole
+    expect(dialog({ ...FULL, latest: { ...FULL.latest, sha256: 'abc' } }, { sequence: 7, verifiedAt: 'then' })).toContain('title="abc">sha256 abc<')
+  })
+
+  it('holds the dialog to the height of its tallest tab, so a tab chosen never moves the tabs; long values end in an ellipsis', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
+    const rule = (selector: string): string => {
+      const at = css.indexOf(`\n${selector} {`)
+      expect(at, selector).toBeGreaterThan(-1)
+      return css.slice(at, css.indexOf('}', at))
+    }
+    expect(rule('.plugin-catalog-dialog-panels')).toMatch(/display:\s*grid/)
+    expect(rule('.plugin-catalog-dialog-panels > [role="tabpanel"]')).toMatch(/grid-area:\s*1 \/ 1/)
+    // A hidden panel keeps the layout it has when shown, so its height is the same either way
+    expect(rule('.plugin-catalog-dialog-panels > [role="tabpanel"]')).toMatch(/display:\s*flex/)
+    const hidden = rule('.plugin-catalog-dialog-panels > [hidden]')
+    expect(hidden).toMatch(/display:\s*flex/)
+    expect(hidden).toMatch(/visibility:\s*hidden/)
+    const value = rule('.plugin-catalog-value')
+    expect(value).toMatch(/text-overflow:\s*ellipsis/)
+    expect(value).toMatch(/white-space:\s*nowrap/)
+    // A hint in the dialog is the labels' size, not the 13px the plugins page gives its own (found on screen, 2026-12-08)
+    expect(rule('.modal.plugin-catalog-dialog .settings-hint')).toMatch(/font-size:\s*12px/)
+    expect(rule('.plugin-catalog-dim')).toMatch(/color:\s*var\(--text-dim\)/)
   })
 })
 

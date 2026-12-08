@@ -1238,13 +1238,19 @@ own catalog instead" in Settings, Plugins, Advanced; `astera plugins catalog-con
   what this Astera can install or has installed, and All adds each entry that needs a newer Astera or another platform,
   with why and no install. The official plugins come first, then the others, then those no longer maintained, 10 to a
   page. Every card is one size: its name, its badges, the notices it has a line each and its description cut to what
-  fits, hovering a cut line shows all of it, and opening its Details shows it whole. A card draws the plugin's own rail
+  fits, and hovering a cut line shows all of it. Pressing a card anywhere but its Install opens the plugin in a dialog
+  that says it all, from its icon and name down; on the keyboard, Tab reaches a card's name and Enter opens it, and
+  Escape closes it. A card draws the plugin's own rail
   icon once installed, before that the `icon` its entry names, else the puzzle. When the Host holds no verified index yet, or one past its date, the tab reads the
   catalog once as it opens, as Refresh does. An official catalog with no plugins yet says so, once its index was read. Each plugin's
-  Details show the signed index it was verified in and when, the package's sha256, the Astera versions and platforms its
-  newest version runs on, the Plugin API it speaks, its documentation, and a changelog of every version: the platforms
-  it names, a revoked one marked with why, and why this Astera cannot use one (it needs a newer Astera, or it is for
-  another platform). A card with no version this Astera runs says why its newest cannot be used.
+  dialog keeps its details in tabs under its description and Install, and leaves out a tab with nothing in it: Overview
+  (its publisher, license, id, and its source, report and documentation addresses, each with a button that copies it),
+  Permissions (what its newest version asks for, the ones an update newly asks for marked), Verification (the signed
+  index it was verified in and when, the package's sha256 with a copy button, the Astera versions and platforms its
+  newest version runs on, the Plugin API it speaks), and Changelog (every version, newest first, the latest marked: the
+  platforms it names, a revoked one marked with why, and why this Astera cannot use one, as it needs a newer Astera or is
+  for another platform). The arrow keys move between the tabs. A card with no version this Astera runs says why its
+  newest cannot be used.
 - While a plugin installs, its card and its row say what the install is doing: downloading (how much of how much,
   when the size is known), installing dependencies, copying, then placing it. A new install from a folder, npm or a
   package file, which has no row yet, shows under the install buttons, and so does one the CLI started. Cancel stops

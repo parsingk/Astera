@@ -37,9 +37,10 @@ export function escapeCloses(
 }
 
 /** Whether a dialog other than this one is open, drawn beside it or inside it (Settings draws an account's removal and a
- *  sync in itself): its keys are that dialog's then, Escape and Tab alike. */
-export function otherDialogOpen<T>(backdrops: readonly T[], own: T | null): boolean {
-  return backdrops.some((b) => b !== own)
+ *  sync in itself): its keys are that dialog's then, Escape and Tab alike. One that `holds` this one, the Settings a
+ *  plugin's dialog is drawn in (the person, 2026-12-08), is not: the dialog inside keeps its keys. */
+export function otherDialogOpen<T>(backdrops: readonly T[], own: T | null, holds: (outer: T, inner: T) => boolean = () => false): boolean {
+  return backdrops.some((b) => b !== own && !(own !== null && holds(b, own)))
 }
 
 /** The Tab stops among `els` as the browser takes them: of a radio group only the chosen one, or the first when none is. */
@@ -103,7 +104,7 @@ export function useDialogFocus(
     const onKey = (e: KeyboardEvent): void => {
       const d = ref.current
       if (!d || e.defaultPrevented || isConfirmOpen()) return
-      if (otherDialogOpen([...document.querySelectorAll('.modal-backdrop')], d.closest('.modal-backdrop'))) return
+      if (otherDialogOpen([...document.querySelectorAll('.modal-backdrop')], d.closest('.modal-backdrop'), (outer, inner) => outer.contains(inner))) return
       const now = document.activeElement instanceof HTMLElement ? document.activeElement : null
       if (e.key === 'Tab') {
         // Ctrl+Tab and Alt+Tab are no step through the dialog

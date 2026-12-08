@@ -4175,15 +4175,15 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-catalog-list > .settings-hint { grid-column: 1 / -1; }
 .plugin-catalog-pages { justify-content: flex-end; gap: 8px; }
 .plugin-catalog-range { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-/* The person, 2026-12-08: every card one size, whatever it says and however many there are. The title, the badges, the
-   foot and the details line are one line each; the body (an install's stage, then the notices a line each, then the
-   description) takes what is left and is cut there, a notice's whole text on hover */
-.plugin-catalog-card { display: flex; flex-direction: column; gap: 6px; height: 200px; padding: 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12.5px; }
-/* Open, a card's details take the whole row rather than stretch one column, and the card shows all it says */
-.plugin-catalog-card:has(> .plugin-catalog-details[open]) { grid-column: 1 / -1; height: auto; }
-.plugin-catalog-card:has(> .plugin-catalog-details[open]) .plugin-catalog-body { flex: none; overflow: visible; }
-.plugin-catalog-card:has(> .plugin-catalog-details[open]) .plugin-catalog-notice { white-space: normal; }
-.plugin-catalog-card:has(> .plugin-catalog-details[open]) .plugin-catalog-desc { display: block; }
+/* The person, 2026-12-08: every card one size, whatever it says and however many there are. The title, the badges and
+   the foot are one line each; the body (an install's stage, then the notices a line each, then the description) takes
+   what is left and is cut there, a notice's whole text on hover. Pressed, a card opens its plugin's dialog, which says
+   all of it: under the pointer its border stands out, and the keyboard's place on its name rings the whole card */
+.plugin-catalog-card { display: flex; flex-direction: column; gap: 6px; height: 176px; padding: 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12.5px; cursor: pointer; }
+.plugin-catalog-card:hover { border-color: var(--text-faint); }
+.plugin-catalog-card:has(.plugin-catalog-open:focus-visible) { box-shadow: 0 0 0 2px var(--ring); }
+.plugin-catalog-open { display: flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.plugin-catalog-open:focus-visible { outline: none; box-shadow: none; }
 .plugin-catalog-title { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
 .plugin-catalog-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--text); }
 .plugin-catalog-title > .plugin-tile { width: 32px; height: 32px; }
@@ -4192,7 +4192,7 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-catalog-body > * { flex: none; }
 .plugin-catalog-notice { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-catalog-desc { color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* The two lines of the body, less the notices' and the replacement's: one, or none until the details are open */
+/* The two lines of the body, less the notices' and the replacement's: one, or none (the dialog shows it) */
 .plugin-catalog-desc.is-one-line { -webkit-line-clamp: 1; }
 .plugin-catalog-desc.is-folded { display: none; }
 .plugin-catalog-replacement { align-self: flex-start; max-width: 100%; background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4205,10 +4205,8 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugins-box.plugin-catalog-head > .plugins-box-text { flex: 1; }
 /* PE-D part 2b: the older version to go back to and its button, side by side */
 .plugin-catalog-goback { justify-content: flex-start; gap: 8px; margin-top: 4px; }
-.plugin-catalog-facts { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-dim); }
-.plugin-catalog-desc, .plugin-catalog-perms, .plugin-catalog-notes, .plugin-catalog-link { margin: 0; overflow-wrap: anywhere; }
+.plugin-catalog-desc { margin: 0; overflow-wrap: anywhere; }
 .plugin-catalog-notes { color: var(--text-dim); white-space: pre-wrap; }
-.plugin-catalog-link { color: var(--text-faint); }
 /* PE-C: the official catalog, and the form for one's own behind a disclosure */
 .plugin-catalog-official { font-size: 13.5px; font-weight: 600; color: var(--text); }
 .plugin-catalog-own > summary { cursor: pointer; font-size: 12px; color: var(--text-dim); }
@@ -4216,14 +4214,48 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-trust.is-official { color: var(--accent); border-color: var(--accent); }
 /* PE-J: a plugin its catalog says is no longer maintained */
 .plugin-trust.is-deprecated { color: var(--warn); border-color: var(--warn); }
-/* PE-E part 1: a plugin's details, an install's stage with Cancel, what this Astera cannot use, and what a screen reader
-   alone hears */
-.plugin-catalog-details { flex: none; }
-.plugin-catalog-details > summary { cursor: pointer; color: var(--text-dim); }
-.plugin-catalog-details[open] { display: flex; flex-direction: column; gap: 4px; }
-.plugin-catalog-details > p { margin: 0; overflow-wrap: anywhere; }
-.plugin-catalog-changelog { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; color: var(--text-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
-.plugin-catalog-changelog strong { color: var(--text); }
+/* The person, 2026-12-08: a catalog plugin's dialog, from its icon and name down; what a person judges it by (PE-E part
+   1) in tabs under it. It scrolls inside itself when it is taller than the window */
+.modal.plugin-catalog-dialog { width: 560px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); overflow-y: auto; gap: 10px; font-size: 12.5px; }
+/* Opened, the focus is on the dialog itself, so a press with the mouse rings nothing; Tab goes on to Close */
+.modal.plugin-catalog-dialog:focus { outline: none; }
+.plugin-catalog-dialog p { margin: 0; overflow-wrap: anywhere; }
+/* The labels' size, over the 13px the plugins page gives its hints (found on screen, 2026-12-08) */
+.modal.plugin-catalog-dialog .settings-hint { font-size: 12px; }
+.plugin-catalog-dialog-head { display: flex; align-items: center; gap: 10px; }
+.plugin-catalog-dialog-head > .plugin-tile { width: 40px; height: 40px; }
+.plugin-catalog-dialog-head > h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.plugin-catalog-dialog-desc { color: var(--text-dim); white-space: pre-wrap; }
+/* The person chose the C mockup, 2026-12-08: the details in tabs as Settings › Plugins draws its own, a size smaller. Every
+   panel sits in one grid cell, the others hidden but keeping their room, so the dialog is as tall as its tallest tab and
+   choosing one never moves the tabs under the pointer */
+.plugin-catalog-dialog button.plugins-tab { padding: 6px 10px; font-size: 12.5px; }
+.plugin-catalog-dialog-panels { display: grid; min-width: 0; padding-top: 2px; }
+.plugin-catalog-dialog-panels > [role="tabpanel"] { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.plugin-catalog-dialog-panels > [hidden] { display: flex; visibility: hidden; }
+/* A label and its value a row, the labels one column as wide as the widest */
+.plugin-catalog-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; row-gap: 2px; align-items: center; margin: 0; }
+.plugin-catalog-fields > dt { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.plugin-catalog-fields > dd { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 24px; margin: 0; overflow-wrap: anywhere; }
+.plugin-catalog-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.plugin-catalog-sha { font-family: var(--mono); font-size: 12px; color: var(--text); }
+.plugin-catalog-dim { color: var(--text-dim); }
+button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24px; }
+.plugin-catalog-signed { display: inline-flex; align-items: center; gap: 6px; }
+.plugin-catalog-signed > svg { flex: none; color: var(--ok); }
+/* The permissions a plugin asks for, one chip each; one an update newly asks for wears the accent, and the line above names it */
+.plugin-catalog-perms { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.plugin-catalog-perm { padding: 2px 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--elevated); font-size: 12px; }
+.plugin-catalog-perm.is-new { border-color: var(--accent); }
+/* PE-E part 1: a plugin's changelog, newest first, a dot a version and the latest's in the accent; an install's stage with
+   Cancel, what this Astera cannot use, and what a screen reader alone hears */
+.plugin-catalog-changelog { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.plugin-catalog-version-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.plugin-catalog-version-head::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+.plugin-catalog-version-head:has(.plugin-catalog-latest)::before { background: var(--accent); }
+.plugin-catalog-changelog > li > p { padding-left: 15px; }
+.plugin-catalog-version { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.plugin-catalog-latest { padding: 0 6px; border-radius: 999px; background: var(--elevated); color: var(--text-dim); font-size: 11px; }
 .plugin-progress { justify-content: flex-start; gap: 8px; font-size: 12px; color: var(--text-dim); }
 .plugin-new-installs { display: flex; flex-direction: column; gap: 4px; }
 .plugin-catalog-unavailable { margin: 0; overflow-wrap: anywhere; }

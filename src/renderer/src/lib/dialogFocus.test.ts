@@ -63,6 +63,18 @@ describe('otherDialogOpen', () => {
     expect(otherDialogOpen([own, { id: 'remove account' }], own)).toBe(true)
     expect(otherDialogOpen([], own)).toBe(false)
   })
+
+  // The person, 2026-12-08: a catalog card opens its plugin in a dialog drawn in Settings. Settings gives that dialog its
+  // keys, and the dialog does not give them back to the Settings it is drawn in
+  it('gives a dialog drawn inside another its own keys, and the one around it none', () => {
+    const settings = { id: 'settings' }
+    const details = { id: 'plugin details' }
+    const holds = (outer: { id: string }, inner: { id: string }): boolean => outer === settings && inner === details
+    expect(otherDialogOpen([settings, details], details, holds)).toBe(false)
+    expect(otherDialogOpen([settings, details], settings, holds)).toBe(true)
+    // One drawn beside it still takes its keys
+    expect(otherDialogOpen([settings, details, { id: 'confirm' }], details, holds)).toBe(true)
+  })
 })
 
 // Review of the fix: of a radio group only the chosen one is a Tab stop, so a group at either end let one Tab out
