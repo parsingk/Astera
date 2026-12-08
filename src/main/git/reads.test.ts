@@ -156,6 +156,51 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect(detail.files[0]).toMatchObject({ status: 'renamed', path: 'b.txt', oldPath: 'a.txt' })
   })
 
+  it('reads a detached HEAD from real git: no branch in the status, HEAD alone on its row', async () => {
+    const repo = await makeRepo('astera-gp-')
+    await write(repo, 'a.txt', '1' + LF)
+    commit(repo, 'second')
+    const first = gitSync(repo, ['rev-parse', 'HEAD~1'])
+    gitSync(repo, ['checkout', '-q', '--detach', first])
+    const status = (await readStatus(repo))!
+    expect(status.branch).toBeNull()
+    expect(status.head).toBe(first)
+    const page = (await readLogPage(repo, { skip: 0, scope: 'current' }))!
+    expect(page.rows.map((r) => r.subject)).toEqual(['init'])
+    expect(page.rows[0].refs).toContainEqual({ kind: 'head', name: 'HEAD' })
+    const all = (await readLogPage(repo, { skip: 0, scope: 'all' }))!
+    expect(all.rows.map((r) => r.subject)).toEqual(['second', 'init'])
+  })
+
+  it('reads an octopus merge from real git with all three parents', async () => {
+    const repo = await makeRepo('astera-gp-')
+    for (const b of ['b1', 'b2']) {
+      gitSync(repo, ['checkout', '-q', '-b', b, 'main'])
+      await write(repo, `${b}.txt`, b + LF)
+      commit(repo, b)
+    }
+    gitSync(repo, ['checkout', '-q', 'main'])
+    // main moves on too, or git leaves it out of the parents as an ancestor of both
+    await write(repo, 'm.txt', 'm' + LF)
+    commit(repo, 'main moves')
+    gitSync(repo, ['merge', '-q', '--no-edit', 'b1', 'b2'])
+    const top = (await readLogPage(repo, { skip: 0, scope: 'current' }))!.rows[0]
+    expect(top.parents).toHaveLength(3)
+    const detail = (await readCommitDetail(repo, top.hash))!
+    expect(detail.parents).toHaveLength(3)
+  })
+
+  it('reads a CRLF file\'s working diff with its carriage returns kept', async () => {
+    const repo = await makeRepo('astera-gp-')
+    gitSync(repo, ['config', 'core.autocrlf', 'false'])
+    await write(repo, 'w.txt', 'a' + CR + LF + 'b' + CR + LF)
+    commit(repo, 'crlf')
+    await write(repo, 'w.txt', 'a' + CR + LF + 'c' + CR + LF)
+    const out = (await readDiff({ root: repo, side: 'working', path: 'w.txt' }))!
+    expect(out.diff.split(LF)).toContain('-b' + CR)
+    expect(out.diff.split(LF)).toContain('+c' + CR)
+  })
+
   it('reads branches, remotes, tags and stashes', async () => {
     const repo = await makeRepo('astera-gp-')
     await addOrigin(repo)
