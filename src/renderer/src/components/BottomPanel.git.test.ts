@@ -51,7 +51,7 @@ const render = (gitAvailable: boolean, activeTab = 'git'): string =>
       kubeForwardCount: 0,
       kubeForward: () => null,
       gitAvailable,
-      gitPanel: () => React.createElement('div', { className: 'git-panel-marker' }),
+      gitHost: { id: 'git-host' } as unknown as HTMLElement,
       logTabs: [],
       onCloseLogTab: noop,
       logHost: (id: string) => ({ id }) as unknown as HTMLElement,
@@ -66,11 +66,11 @@ describe('BottomPanel Git tab', () => {
   it('the Git tab shows only when git is available', () => {
     expect(render(true)).toContain('data-tab-id="git"')
     expect(render(false)).not.toContain('data-tab-id="git"')
-    expect(render(false)).not.toContain('git-panel-marker')
+    expect(render(false)).not.toContain('git-body')
   })
 
-  it('draws the panel only while the Git tab is shown', () => {
-    expect(render(true, 'git')).toContain('git-panel-marker')
-    expect(render(true, 'run')).not.toContain('git-panel-marker')
+  it('keeps the Git body while another tab shows, hidden, so the panel keeps its selection and scroll', () => {
+    expect(render(true, 'git')).toMatch(/class="bottom-body git-body" style="display:flex"/)
+    expect(render(true, 'run')).toMatch(/class="bottom-body git-body" style="display:none"/)
   })
 })

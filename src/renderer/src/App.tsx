@@ -3591,8 +3591,8 @@ export default function App(): React.JSX.Element {
   }, [])
   /** The project's repository, for the status bar's branch item and the Git panel's default. */
   const projectRepo = useProjectRepo(currentProject)
-  /** The repository the Git panel shows, as it reports it; kept while the tab is not drawn, so the panel comes back on
-   *  it, and dropped when the project changes (the panel goes back to the project's own work tree then). */
+  /** The repository the Git panel shows, as it reports it (the watcher follows it while the Git tab shows); dropped
+   *  when the project changes (the panel goes back to the project's own work tree then). */
   const [gitPanelRoot, setGitPanelRoot] = useState<string | null>(null)
   // Not at mount: a panel drawn at startup may already have reported its repository (child effects run first)
   const gitPanelProject = useRef(currentProject)
@@ -4444,6 +4444,22 @@ export default function App(): React.JSX.Element {
   /** One git watcher for the panel and the status bar (git panel design §12): the panel's repository while the Git tab
    *  shows, else the project's, so the branch item and open working diff tabs follow the work tree with the panel shut. */
   const gitTabShown = runPanelOpen && bottomTabShown === 'git'
+  /** The Git panel's own element, which the panel renders into (the portal after BottomPanel), as `logHosts` are for the
+   *  logs views. The panel is drawn from the first time its tab shows and stays mounted, so a tab switch or a collapse
+   *  keeps its selection, scroll and the history pages it has read. */
+  const gitHost = useRef<HTMLElement | null>(null)
+  const gitHostEl = (): HTMLElement => {
+    if (gitHost.current === null) {
+      gitHost.current = document.createElement('div')
+      gitHost.current.className = 'git-host'
+    }
+    return gitHost.current
+  }
+  const [gitShownOnce, setGitShownOnce] = useState(false)
+  const gitMounted = gitShownOnce || gitTabShown
+  useEffect(() => {
+    if (gitTabShown) setGitShownOnce(true)
+  }, [gitTabShown])
   const gitWatchRoot = !gitInstalled
     ? null
     : gitTabShown && gitPanelRoot !== null
@@ -6644,16 +6660,7 @@ export default function App(): React.JSX.Element {
                     kubeSegment={kubeSegment}
                     onKubeSegment={setKubeSegment}
                     gitAvailable={gitInstalled}
-                    gitPanel={() => (
-                      <GitPanel
-                        projectRoot={currentProject}
-                        projectRepo={projectRepo}
-                        rememberedRoot={gitPanelRoot}
-                        visible={runPanelOpen}
-                        onOpenDiff={openGitDiff}
-                        onRoot={setGitPanelRoot}
-                      />
-                    )}
+                    gitHost={gitHostEl()}
                     kubeForwardCount={forwards.forwards.length}
                     kubeForward={(switcher) => (
                       <KubeForwardPanel
@@ -6729,6 +6736,20 @@ export default function App(): React.JSX.Element {
                     tab.id
                   )
                 )}
+                {/* The Git panel lives here for the same reason: from the first time its tab shows, it lasts as long as
+                    the app. */}
+                {gitInstalled && gitMounted &&
+                  createPortal(
+                    <GitPanel
+                      projectRoot={currentProject}
+                      projectRepo={projectRepo}
+                      visible={gitTabShown}
+                      onOpenDiff={openGitDiff}
+                      onRoot={setGitPanelRoot}
+                    />,
+                    gitHostEl(),
+                    'git-panel'
+                  )}
                 {/* The shell views live here for the same reason; each shell lasts as long as its tab. */}
                 {shellTabs.map((tab) =>
                   createPortal(

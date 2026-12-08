@@ -103,7 +103,7 @@ const render = ({
       kubeForwardCount,
       kubeForward: (switcher: React.ReactNode) => React.createElement('div', { className: 'forward-marker' }, switcher),
       gitAvailable: false,
-      gitPanel: () => null,
+      gitHost: {} as HTMLElement,
       logTabs,
       onCloseLogTab: noop,
       // A static render attaches no refs: the host only has to be there.

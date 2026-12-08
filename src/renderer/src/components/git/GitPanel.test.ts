@@ -17,4 +17,8 @@ describe('GitPanel', () => {
     expect(src).toMatch(/onFileChanges\(\(b\) => \{\s*if \(batchTouches\(root, b\)\) soon\(\)/)
     expect(src).toMatch(/if \(refreshWaiting\.current\) return/)
   })
+
+  it('reads nothing while hidden and reads again when shown', () => {
+    expect(src).toMatch(/const soon = \(\): void => \{\s*if \(!visibleRef\.current\) return/)
+  })
 })

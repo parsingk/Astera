@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { layoutGraph } from '../../../../core/git/graph'
@@ -30,6 +32,7 @@ const render = (rows: GitCommitRow[], statusTotal: number): string =>
       more: false,
       onNearEnd: noop,
       reveal: null,
+      shown: true,
       scope: 'all',
       onScope: noop
     })
@@ -78,5 +81,12 @@ describe('GitGraph', () => {
     const desc = head.slice(head.indexOf('git-cell-desc'), head.indexOf('git-cell-date'))
     expect(desc).toContain('git.graph.col.description')
     expect(desc).toContain('git.graph.scope.all')
+  })
+})
+
+describe('GitGraph scroll', () => {
+  const src = readFileSync(path.join(__dirname, 'GitGraph.tsx'), 'utf8')
+  it('puts the list back where it was when shown again (a body moved out and back loses its scroll)', () => {
+    expect(src).toMatch(/if \(shown && body\) body\.scrollTop = lastTop\.current/)
   })
 })

@@ -33,16 +33,14 @@ const refsKey = (s: GitStatusSummary, r: GitSidebarRefs): string =>
 export function GitPanel({
   projectRoot,
   projectRepo,
-  rememberedRoot,
   visible,
   onOpenDiff,
   onRoot
 }: {
   projectRoot: string | null
   projectRepo: ProjectRepo
-  /** The repository the panel showed when it was last drawn (App keeps it while the tab is not shown). */
-  rememberedRoot: string | null
-  /** The bottom panel is open: it reads again when shown. */
+  /** The bottom panel is open on the Git tab. The panel stays mounted while hidden (App draws it into its own element),
+   *  reads nothing then, and reads again when shown. */
   visible: boolean
   onOpenDiff: (t: GitDiffTarget) => void
   onRoot: (root: string | null) => void
@@ -51,9 +49,7 @@ export function GitPanel({
   const [opened, setOpened] = useState<OpenedRepo[] | null>(null)
   const [workTrees, setWorkTrees] = useState<GitWorkTree[]>([])
   const projectTop = projectRepo !== null && 'root' in projectRepo ? projectRepo.root : null
-  const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(() =>
-    rememberedRoot !== null && !sameRoot(rememberedRoot, projectTop) ? { root: rememberedRoot, source: 'opened' } : null
-  )
+  const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(null)
 
   const loadOpened = useCallback((): void => {
     void window.api.gitPanel.opened().then(setOpened, () => setOpened([]))
@@ -149,6 +145,8 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
   const [detail, setDetail] = useState<Detail | null>(null)
   const [failed, setFailed] = useState(false)
   const [reveal, setReveal] = useState<{ index: number; n: number } | null>(null)
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
 
   // History reads run one after another, from the latest state, and a read for an older scope or a later reset lands
   // nowhere.
@@ -263,7 +261,9 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
+    // Hidden, it reads nothing: it reads again when shown (below)
     const soon = (): void => {
+      if (!visibleRef.current) return
       clearTimeout(timer)
       timer = setTimeout(refresh, REFRESH_DELAY)
     }
@@ -403,6 +403,7 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
         more={hist.more}
         onNearEnd={loadMore}
         reveal={reveal}
+        shown={visible}
         scope={scope}
         onScope={chooseScope}
       />

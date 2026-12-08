@@ -1,7 +1,7 @@
 // The Git panel's history table (git panel design §4): graph, description with ref chips, date, author and short hash,
 // 26px rows drawn only while in view, the uncommitted row first when the work tree has changes, and the next page read
 // as the person nears the end. Each row draws its own graph cell, so no single drawing grows with the history.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { GraphRow } from '../../../../core/git/graph'
 import { laneColor } from '../../../../core/git/laneColors'
 import type { GitCommitRow, GitRefChip } from '../../../../core/git/panelTypes'
@@ -67,6 +67,7 @@ export function GitGraph({
   more,
   onNearEnd,
   reveal,
+  shown,
   scope,
   onScope
 }: {
@@ -83,12 +84,19 @@ export function GitGraph({
   onNearEnd: () => void
   /** Scroll the commit at `index` into view; `n` changes for each ask. */
   reveal: { index: number; n: number } | null
+  /** The panel shows: the list goes back to where it was (a body moved out of the page and back loses its scroll). */
+  shown: boolean
   scope: 'all' | 'current'
   onScope: (s: 'all' | 'current') => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const bodyRef = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(0)
+  const lastTop = useRef(0)
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (shown && body) body.scrollTop = lastTop.current
+  }, [shown])
   const [viewH, setViewH] = useState(400)
   useEffect(() => {
     const body = bodyRef.current
@@ -231,7 +239,12 @@ export function GitGraph({
         aria-label={t('git.graph.label')}
         tabIndex={0}
         onKeyDown={onKeyDown}
-        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onScroll={(e) => {
+          // A hidden list's scroll is the browser's doing, not the person's: keep the last one they made
+          if (!shown) return
+          lastTop.current = e.currentTarget.scrollTop
+          setScrollTop(e.currentTarget.scrollTop)
+        }}
       >
         <div style={{ height: range.start * GIT_ROW_H }} />
         {drawn}
