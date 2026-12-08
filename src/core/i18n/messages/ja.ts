@@ -3924,5 +3924,14 @@ export const ja: Catalog = {
   'kube.edit.discardTitle': '編集を破棄しますか?',
   'kube.edit.discardBody': '{name} の編集は適用されていません。',
   'kube.edit.compare': 'プロジェクトのファイルと比較',
-  'kube.edit.compareElsewhere': '{file} の対象はこのオブジェクトのクラスターではなく {target} です'
+  'kube.edit.compareElsewhere': '{file} の対象はこのオブジェクトのクラスターではなく {target} です',
+  'git.diff.side.working': '作業中',
+  'git.diff.side.staged': 'ステージ済み',
+  'git.diff.unified': '1列表示',
+  'git.diff.split': '左右に並べる',
+  'git.diff.prev': '前の変更',
+  'git.diff.next': '次の変更',
+  'git.diff.gone': 'このファイルにはもう変更がありません。',
+  'git.diff.loading': 'diff を読み込み中…',
+  'git.diff.failed': 'diff を読み込めませんでした。'
 }

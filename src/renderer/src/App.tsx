@@ -182,7 +182,7 @@ import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from 
 import { useTheme } from './lib/theme'
 import { canStartSession, followAction, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
-import { mediaTabsUnder, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
+import { mediaTabsUnder, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
@@ -216,6 +216,7 @@ import { KubeLogView } from './components/kube/logs/KubeLogView'
 import { KubeShellView } from './components/kube/shell/KubeShellView'
 import { useClusterView } from './hooks/useClusterView'
 import type { ManifestMatch, ObjectRef } from '../../core/kube/cluster/types'
+import type { GitDiffTarget } from '../../core/git/panelTypes'
 import type { K8sObject } from '../../core/kube/objects'
 import { clusterSeen, kubeRailClick } from './lib/kubeRail'
 import { kubeTabCloseNeedsAsk } from './lib/kubeEditTabs'
@@ -1185,7 +1186,7 @@ export default function App(): React.JSX.Element {
   // 탭 트리에서 파생시킨다 — activeFileId 와 같은 이유다: 따로 상태를 두면 다른 페인의 탭을
   // 누르는 순간 트리와 갈라진다
   closableTabIdRef.current =
-    activeTab?.kind === 'file' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin'
+    activeTab?.kind === 'file' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
       ? activeTabId
       : null
   /** The close function itself. `closeWorkbenchTab` is recreated every render and its body reads
@@ -2275,6 +2276,14 @@ export default function App(): React.JSX.Element {
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
 
+  /** Opens a file's diff from the Git panel in its tab, or focuses the tab already showing it (placeGitDiffTab; git panel
+   *  design §6). The tab id is the whole record, so nothing else is kept. */
+  const openGitDiff = (target: GitDiffTarget): void => {
+    const placed = placeGitDiffTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+
   /** Opens a plugin's panel in its tab, or focuses the tab already showing it (placePluginTab; Phase 2 step 3). The
    *  tab keeps the project open now: its page may ask which project it was opened in (main/plugins/panelGuests.ts).
    *  Running the command is the person asking for it, so a held tab of it loads, a tab that says why its panel is not
@@ -2535,6 +2544,11 @@ export default function App(): React.JSX.Element {
       // The tab id is the whole record (tabId's mediaTab): dropping it, and its reload nonce, is the
       // whole close; the viewer's slot unmounts with it
       setMediaNonces(({ [tabId]: _n, ...rest }) => rest)
+      dropTabFromTree(tabId)
+      return
+    }
+    if (ref.kind === 'git') {
+      // The tab id is the whole record: dropping it unmounts its slot, which stops its reads.
       dropTabFromTree(tabId)
       return
     }

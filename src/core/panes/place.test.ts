@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { placeKubeTab, placePluginTab, placeTab } from './place'
-import { kubeTab, pluginTab } from './tabId'
+import { placeGitDiffTab, placeKubeTab, placePluginTab, placeTab } from './place'
+import { gitDiffTab, kubeTab, pluginTab } from './tabId'
 import {
   MAX_PANES,
   addTab,
@@ -322,5 +322,19 @@ describe('placePluginTab', () => {
     const { root, ids } = threePane()
     const res = placePluginTab(root, 'hello-panel', 'hello', { activePaneId: ids[1] })
     expect(leafOf(res.root, ids[1])!.tabIds).toEqual(['s2', pluginTab('hello-panel', 'hello')])
+  })
+})
+
+describe('placeGitDiffTab', () => {
+  const target = { root: '/repo', side: 'working' as const, path: 'src/a.ts' }
+
+  it('a second open of the same diff finds its tab', () => {
+    const g = createGroup('s1')
+    const once = placeGitDiffTab(g, target, { activePaneId: g.id })
+    const back = placeTab(once.root, 's2', { activePaneId: g.id })
+    const twice = placeGitDiffTab(back.root, target, { activePaneId: g.id })
+    const ids = leaves(twice.root).flatMap((l) => l.tabIds)
+    expect(ids.filter((id) => id === gitDiffTab(target))).toHaveLength(1)
+    expect(leafOf(twice.root, g.id)!.activeTabId).toBe(gitDiffTab(target))
   })
 })

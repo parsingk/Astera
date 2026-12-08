@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab } from './tabId'
+import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab } from './tabId'
+import type { GitDiffTarget } from '../git/panelTypes'
 
 describe('tabId', () => {
   it('세션 탭 id를 만들고 되읽는다', () => {
@@ -95,5 +96,37 @@ describe('tabId', () => {
     expect(parsePluginTab(':hello')).toBeNull()
     expect(parsePluginTab('hello-panel:')).toBeNull()
     expect(parsePluginTab('a:b:c')).toBeNull()
+  })
+})
+
+describe('git diff tabs', () => {
+  const BS = String.fromCharCode(92)
+  const target: GitDiffTarget = { root: `D:${BS}r`, side: { commit: 'abc1234' }, path: 'a/한 b.ts', oldPath: 'a/c.ts' }
+
+  it('a git diff tab round-trips a Windows root, a commit side and a rename', () => {
+    const id = gitDiffTab(target)
+    expect(id.startsWith('git:')).toBe(true)
+    expect(parseTab(id)).toEqual({ kind: 'git', id: id.slice(4) })
+    expect(parseGitDiffTab(id.slice(4))).toEqual(target)
+  })
+
+  it('round-trips the working and staged sides without a rename', () => {
+    for (const side of ['working', 'staged'] as const) {
+      const t: GitDiffTarget = { root: '/repo', side, path: 'x/y z.txt' }
+      expect(parseGitDiffTab(gitDiffTab(t).slice(4))).toEqual(t)
+    }
+  })
+
+  it('the same diff makes the same id and another side another id', () => {
+    expect(gitDiffTab({ root: '/r', side: 'working', path: 'a' })).toBe(gitDiffTab({ root: '/r', side: 'working', path: 'a' }))
+    expect(gitDiffTab({ root: '/r', side: 'working', path: 'a' })).not.toBe(gitDiffTab({ root: '/r', side: 'staged', path: 'a' }))
+  })
+
+  it('refuses what gitDiffTab did not make', () => {
+    expect(parseGitDiffTab('x')).toBeNull()
+    expect(parseGitDiffTab('%E0%A4%A/working/a/')).toBeNull()
+    expect(parseGitDiffTab('%2Fr/other/a/')).toBeNull()
+    expect(parseGitDiffTab('%2Fr/c%3Azz/a/')).toBeNull()
+    expect(parseGitDiffTab('/working//')).toBeNull()
   })
 })

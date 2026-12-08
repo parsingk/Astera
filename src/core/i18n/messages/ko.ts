@@ -4155,5 +4155,14 @@ export const ko = {
   'kube.forward.reconnect': '다시 연결',
   'kube.forward.remove': '목록에서 지우기',
   'kube.forward.stopAll': '모두 끄기',
-  'kube.forward.empty': '포트 포워딩이 없습니다. Pod, Service, Deployment 메뉴에서 시작하세요.'
+  'kube.forward.empty': '포트 포워딩이 없습니다. Pod, Service, Deployment 메뉴에서 시작하세요.',
+  'git.diff.side.working': '작업 중',
+  'git.diff.side.staged': '스테이징됨',
+  'git.diff.unified': '한 줄 보기',
+  'git.diff.split': '나란히 보기',
+  'git.diff.prev': '이전 변경',
+  'git.diff.next': '다음 변경',
+  'git.diff.gone': '이 파일은 더 이상 바뀐 내용이 없습니다.',
+  'git.diff.loading': 'diff 를 읽는 중…',
+  'git.diff.failed': 'diff 를 읽지 못했습니다.'
 } as const

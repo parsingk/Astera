@@ -4260,3 +4260,25 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .plugin-new-installs { display: flex; flex-direction: column; gap: 4px; }
 .plugin-catalog-unavailable { margin: 0; overflow-wrap: anywhere; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Git panel (git panel design): the diff tab in the work area */
+.git-diff-tab { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.git-diff-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 8px 2px 12px; border-bottom: 1px solid var(--line-soft); background: var(--panel); font-size: 12px; }
+.git-diff-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.git-diff-dir { color: var(--text-faint); }
+.git-diff-name { color: var(--text); }
+.git-diff-side { flex: none; color: var(--text-dim); font-family: var(--mono); font-size: 11px; }
+.git-diff-counts { flex: none; display: inline-flex; gap: 6px; font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+.git-add { color: var(--ok); }
+.git-del { color: var(--danger); }
+.git-spacer { flex: 1; }
+.git-seg { flex: none; display: inline-flex; gap: 4px; }
+.git-seg-btn { display: inline-flex; align-items: center; padding: 2px 10px; background: none; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text-dim); font-size: 11.5px; cursor: pointer; }
+.git-seg-btn:hover { color: var(--text); }
+.git-seg-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.git-seg-btn.on { color: var(--text); border-color: var(--accent); background: var(--elevated); }
+.git-diff-body { flex: 1; min-height: 0; overflow: auto; }
+.git-diff-body .diff-view { max-height: none; border: 0; border-radius: 0; overflow: visible; }
+.git-diff-split .diff-text { width: 50%; }
+.git-diff-split .diff-empty { background: var(--panel); }
+.git-note { margin: 0; padding: 12px; color: var(--text-dim); font-size: 12px; }

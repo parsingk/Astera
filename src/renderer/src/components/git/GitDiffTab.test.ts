@@ -1,0 +1,45 @@
+import { describe, it, expect, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { GitDiffTab, gitDiffTitle, nextHunkTop } from './GitDiffTab'
+
+vi.mock('../../i18n/I18nProvider', () => ({
+  useI18n: () => ({
+    lang: 'ko',
+    t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key),
+    tm: (m: unknown) => String(m)
+  })
+}))
+
+const t = (key: string): string => key
+
+describe('GitDiffTab', () => {
+  it('renders the header with both views and the change buttons while it reads', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(GitDiffTab, { target: { root: '/repo', side: 'working', path: 'src/app/a.ts' }, visible: true })
+    )
+    for (const key of ['git.diff.unified', 'git.diff.split', 'git.diff.prev', 'git.diff.next', 'git.diff.loading']) expect(html).toContain(key)
+    expect(html).toContain('src/app/')
+    expect(html).toContain('a.ts')
+  })
+})
+
+describe('gitDiffTitle', () => {
+  it('names the file and the side', () => {
+    expect(gitDiffTitle({ root: '/r', side: { commit: 'abcdef0123456789' }, path: 'dir/a.ts' }, t)).toEqual({ name: 'a.ts', side: 'abcdef01' })
+    expect(gitDiffTitle({ root: '/r', side: 'working', path: 'a.ts' }, t)).toEqual({ name: 'a.ts', side: 'git.diff.side.working' })
+    expect(gitDiffTitle({ root: '/r', side: 'staged', path: 'x/y/b.ts' }, t)).toEqual({ name: 'b.ts', side: 'git.diff.side.staged' })
+  })
+})
+
+describe('nextHunkTop', () => {
+  const tops = [0, 300, 900]
+  it('finds the next change below the top and the previous one above it', () => {
+    expect(nextHunkTop(tops, 0, 'next')).toBe(300)
+    expect(nextHunkTop(tops, 300, 'next')).toBe(900)
+    expect(nextHunkTop(tops, 900, 'next')).toBeNull()
+    expect(nextHunkTop(tops, 900, 'prev')).toBe(300)
+    expect(nextHunkTop(tops, 500, 'prev')).toBe(300)
+    expect(nextHunkTop(tops, 0, 'prev')).toBeNull()
+  })
+})

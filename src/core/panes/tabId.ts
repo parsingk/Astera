@@ -4,9 +4,10 @@
 // 도입하는 것이 아니라 흩어져 있던 형식을 한 곳으로 모으는 것이다.
 // node: import 없음 — 렌더러가 import한다.
 import type { ObjectRef } from '../kube/cluster/types'
+import type { GitDiffSide, GitDiffTarget } from '../git/panelTypes'
 import { contributionKey } from '../plugins/manifest'
 
-export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin'
+export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin' | 'git'
 export type TabRef = { kind: TabKind; id: string }
 
 export const sessionTab = (sessionId: string): string => `session:${sessionId}`
@@ -54,6 +55,34 @@ export function parseKubeTab(id: string): ObjectRef | null {
   return { context, namespace: namespace === '' ? null : namespace, resource, kind, name }
 }
 
+/** One file's diff opened from the Git panel (git panel design §6). The id is the whole record, like a kube tab's: the
+ *  work tree, the side (a commit, the index or the work tree), the path and a rename's source, each part encoded, so a
+ *  second open of the same diff finds this tab (place.ts placeGitDiffTab). */
+export const gitDiffTab = (t: GitDiffTarget): string =>
+  'git:' + [t.root, typeof t.side === 'object' ? `c:${t.side.commit}` : t.side, t.path, t.oldPath ?? ''].map(encodeURIComponent).join('/')
+const GIT_TAB_HASH = /^c:([0-9a-f]{4,64})$/
+/** The diff a git tab's id (the part after `git:`) names; null for anything gitDiffTab did not make. */
+export function parseGitDiffTab(id: string): GitDiffTarget | null {
+  const parts = id.split('/')
+  if (parts.length !== 4) return null
+  let decoded: string[]
+  try {
+    decoded = parts.map(decodeURIComponent)
+  } catch {
+    return null // a broken escape
+  }
+  const [root, sideKey, path, oldPath] = decoded
+  if (root === '' || path === '') return null
+  let side: GitDiffSide
+  if (sideKey === 'working' || sideKey === 'staged') side = sideKey
+  else {
+    const m = GIT_TAB_HASH.exec(sideKey)
+    if (!m) return null
+    side = { commit: m[1] }
+  }
+  return { root, side, path, ...(oldPath !== '' ? { oldPath } : {}) }
+}
+
 /** A plugin's panel (Phase 2 step 3, ADR-008): one tab per panel, so a second run of its command finds this tab
  *  (place.ts placePluginTab). The id is the panel's contribution key, `<plugin id>:<panel id>`; neither holds a colon
  *  (the manifest refuses one), so the part after `plugin:` splits at its one colon. */
@@ -73,7 +102,7 @@ export function parseTab(tabId: string): TabRef | null {
   const kind = tabId.slice(0, i)
   const id = tabId.slice(i + 1)
   if (id === '') return null
-  return kind === 'session' || kind === 'file' || kind === 'record' || kind === 'browser' || kind === 'app' || kind === 'media' || kind === 'kube' || kind === 'plugin'
+  return kind === 'session' || kind === 'file' || kind === 'record' || kind === 'browser' || kind === 'app' || kind === 'media' || kind === 'kube' || kind === 'plugin' || kind === 'git'
     ? { kind, id }
     : null
 }

@@ -3955,4 +3955,13 @@ export const es: Catalog = {
   'kube.settings.filesHint': 'Los archivos añadidos se leen junto con KUBECONFIG o ~/.kube/config. Astera nunca escribe un kubeconfig.',
   'kube.settings.loadFailed': 'No se pudo leer la configuración: {detail}',
   'kube.settings.saveFailed': 'No se pudo guardar: {detail}',
+  'git.diff.side.working': 'En el árbol',
+  'git.diff.side.staged': 'Preparado',
+  'git.diff.unified': 'Unificado',
+  'git.diff.split': 'Lado a lado',
+  'git.diff.prev': 'Cambio anterior',
+  'git.diff.next': 'Cambio siguiente',
+  'git.diff.gone': 'Este archivo ya no tiene cambios.',
+  'git.diff.loading': 'Leyendo el diff…',
+  'git.diff.failed': 'No se pudo leer el diff.'
 }

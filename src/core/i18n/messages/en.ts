@@ -3899,5 +3899,14 @@ export const en: Record<keyof typeof ko, string> = {
   'kube.forward.reconnect': 'Reconnect',
   'kube.forward.remove': 'Remove from list',
   'kube.forward.stopAll': 'Stop all',
-  'kube.forward.empty': 'No port forwards. Start one from the menu of a Pod, Service or Deployment.'
+  'kube.forward.empty': 'No port forwards. Start one from the menu of a Pod, Service or Deployment.',
+  'git.diff.side.working': 'Working',
+  'git.diff.side.staged': 'Staged',
+  'git.diff.unified': 'Unified',
+  'git.diff.split': 'Side by side',
+  'git.diff.prev': 'Previous change',
+  'git.diff.next': 'Next change',
+  'git.diff.gone': 'This file no longer has changes.',
+  'git.diff.loading': 'Reading the diff…',
+  'git.diff.failed': 'Could not read the diff.'
 }

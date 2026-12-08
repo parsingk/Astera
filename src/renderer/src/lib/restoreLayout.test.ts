@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import type { SavedLayout } from '../../../core/panes/savedLayout'
-import { kubeTab } from '../../../core/panes/tabId'
+import { gitDiffTab, kubeTab } from '../../../core/panes/tabId'
 import { CHECK_WAIT_MS, checkSavedTabs, keepSavedTab } from './restoreLayout'
 
 const kube = kubeTab({ context: 'c', namespace: 'ns', resource: 'pods', kind: 'Pod', name: 'web' })
@@ -130,5 +130,13 @@ describe('plugin panel tabs in a saved layout', () => {
     const keep = keepSavedTab(layout([]), new Set(['plugin:hello-panel:hello']), new Set())
     expect(keep('plugin:hello-panel:hello')).toBe(true)
     expect(keep('plugin:gone:main')).toBe(false)
+  })
+})
+
+describe('git diff tabs after a restart', () => {
+  it('a git diff tab is not brought back', () => {
+    const tab = gitDiffTab({ root: '/repo', side: { commit: 'abc1234' }, path: 'a.ts' })
+    const keep = keepSavedTab(layout([tab]), new Set([tab]), new Set())
+    expect(keep(tab)).toBe(false)
   })
 })
