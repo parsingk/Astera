@@ -126,3 +126,34 @@ export const GIT_LOG_PAGE = 500
 /** The most commits one history read returns: a refresh after a ref move reads back what was shown in reads this big,
  *  not a page at a time (about 1 MB of output; git's buffer is 64 MB). */
 export const GIT_LOG_MAX_COUNT = 5000
+
+/** What the panel writes (design §7). One write at a time per repository, queued in main (§11.4). */
+export type GitWriteKind = 'stage' | 'unstage' | 'discard' | 'commit'
+/** locked: another git holds index.lock (the panel never deletes it); identity: git does not know who commits; stale:
+ *  the file changed after the person picked lines; split: the picked lines cannot be cut apart; failed: anything else,
+ *  with git's output. */
+export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'failed'
+export type GitWriteReply = { ok: true } | { ok: false; reason: GitWriteFailure; output: string }
+
+/** Picked rows of the diff the person saw (`shown`, as the diff tab got it), by the diff's line index. main reads the
+ *  diff again, refuses when it differs, and builds the patch itself. */
+export interface GitLinesRequest {
+  path: string
+  side: 'working' | 'staged'
+  shown: string
+  rows: number[]
+  action: 'stage' | 'unstage' | 'discard'
+}
+
+/** For 마지막 커밋 수정: the last commit's message, and whether HEAD is already on its upstream. */
+export interface GitAmendInfo {
+  message: string
+  upstream: string | null
+  pushed: boolean
+}
+
+/** Sent as 'gitPanel:write': a write started (kind) or the repository's queue went idle (null). */
+export interface GitWriteEvent {
+  root: string
+  kind: GitWriteKind | null
+}
