@@ -9,6 +9,7 @@ import {
   type PythonInterpreter
 } from '../core/run/python'
 import { defaultCwdProbe, type Probe } from '../core/sessions/pathProbe'
+import { shellLine } from './shellLine'
 
 /** Python interpreter discovery. The pure decisions (candidate paths, output parsing, which `where`
  *  lines to drop) live in core/run/python.ts; this is the main-only layer that actually runs fs.access
@@ -48,7 +49,7 @@ const liveDeps: PythonScannerDeps = {
   findOnPath: (name) =>
     new Promise((resolve) => {
       const finder = process.platform === 'win32' ? 'where' : 'which'
-      execFile(finder, [name], { shell: true, timeout: 5000, windowsHide: true }, (err, stdout) =>
+      execFile(shellLine(finder, [name]), [], { shell: true, timeout: 5000, windowsHide: true }, (err, stdout) =>
         resolve(err ? '' : String(stdout))
       )
     }),

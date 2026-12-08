@@ -342,6 +342,7 @@ import { kubectlBin } from '../core/kube/kubectl'
 import { streamKubectl } from '../core/kube/stream'
 import { redactKubectlStderr } from '../core/kube/redact'
 import { createAccountUsage } from './accountUsage'
+import { shellLine } from './shellLine'
 import { createPullRequest, readCommits } from '../core/github/prCreate'
 import { fillFromCommits } from '../core/github/fill'
 
@@ -8689,7 +8690,7 @@ export function registerIpc(
             ? found === null
               ? null
               : { ...windowsSpawn(cli, ['--version'], () => found), shell: false }
-            : { file: cli, args: ['--version'], shell: true }
+            : { file: shellLine(cli, ['--version']), args: [], shell: true }
         if (spawn === null) return resolve({ ok: false })
         execFile(
           spawn.file,

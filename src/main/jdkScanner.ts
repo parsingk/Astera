@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import os from 'node:os'
 import { foldPathCase } from '../core/files/paths'
 import { jdkSearchPaths, candidateJdkHome, parseJavaVersion, type Jdk } from '../core/run/jdk'
+import { shellLine } from './shellLine'
 
 /** JDK discovery. The pure decisions (path computation, output parsing) live in core/run/jdk.ts; this is the
  *  main-only layer that actually runs fs.readdir and execFile against those results. */
@@ -42,7 +43,7 @@ async function verify(javaHome: string): Promise<Jdk | null> {
 function pathJavaHome(): Promise<string | null> {
   const finder = process.platform === 'win32' ? 'where' : 'which'
   return new Promise((resolve) => {
-    execFile(finder, ['java'], { shell: true, timeout: 5000, windowsHide: true }, (err, stdout) => {
+    execFile(shellLine(finder, ['java']), [], { shell: true, timeout: 5000, windowsHide: true }, (err, stdout) => {
       if (err) return resolve(null)
       const first = stdout
         .split(/\r\n|\r|\n/)
