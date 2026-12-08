@@ -38,6 +38,12 @@ describe('the Mermaid editor’s manifest', () => {
     expect(pkg.scripts.build).toBe('node scripts/build.mjs')
   })
 
+  // Mac check 2026-12-08: publish --registry drafted 0.2.0 with its source address removed, as the package named no
+  // repository; the other official plugins name theirs
+  it('names its source as the other official plugins do', () => {
+    expect(json('package.json').repository).toEqual({ type: 'git', url: 'https://github.com/parsingk/Astera', directory: 'plugins/mermaid-editor' })
+  })
+
   it('locks that same Mermaid', () => {
     expect(json('package-lock.json').packages['node_modules/mermaid'].version).toBe('12.3.0')
   })

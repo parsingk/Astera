@@ -5,6 +5,11 @@
   "displayName": "Mermaid Editor",
   "description": "Edit Mermaid diagrams in .mmd, .mermaid and Markdown files with a live preview, and export them as SVG.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/parsingk/Astera",
+    "directory": "plugins/mermaid-editor"
+  },
   "files": [
     "ui",
     "CHANGELOG.md"
