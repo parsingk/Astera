@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GraphRow } from '../../../../core/git/graph'
 import { laneColor } from '../../../../core/git/laneColors'
 import type { GitCommitRow, GitRefChip } from '../../../../core/git/panelTypes'
-import { GIT_ROW_H, commitDate, visibleRange, workingLane, type GitSelection } from '../../lib/gitPanelModel'
+import { GIT_ROW_H, commitDate, scrollToShow, visibleRange, workingLane, type GitSelection } from '../../lib/gitPanelModel'
 import { useI18n } from '../../i18n/I18nProvider'
 import { Select } from '../Select'
 
@@ -114,15 +114,13 @@ export function GitGraph({
     if (more && !loading && range.end >= offset + rows.length - NEAR_END) onNearEnd()
   }, [range.end, rows.length, offset, more, loading, onNearEnd])
 
-  const show = (index: number): void => {
+  const show = (index: number, mode: 'nearest' | 'center' = 'nearest'): void => {
     const body = bodyRef.current
     if (!body) return
-    const top = index * GIT_ROW_H
-    if (top < body.scrollTop) body.scrollTop = top
-    else if (top + GIT_ROW_H > body.scrollTop + body.clientHeight) body.scrollTop = top + GIT_ROW_H - body.clientHeight
+    body.scrollTop = scrollToShow(index, body.scrollTop, body.clientHeight, mode)
   }
   useEffect(() => {
-    if (reveal) show(offset + reveal.index)
+    if (reveal) show(offset + reveal.index, 'center')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.n])
 
@@ -204,23 +202,27 @@ export function GitGraph({
         <span className="git-cell-graph" style={{ width }}>
           {t('git.graph.col.graph')}
         </span>
-        <span className="git-cell-desc">{t('git.graph.col.description')}</span>
+        {/* The scope sits at the description heading's end: it takes room from that column only, so the headings
+            after it stay over their cells */}
+        <span className="git-cell-desc">
+          {t('git.graph.col.description')}
+          <span className="git-graph-scope">
+            <Select
+              className="dense git-scope"
+              ariaLabel={t('git.graph.scope')}
+              items={[
+                { value: 'all', label: t('git.graph.scope.all') },
+                { value: 'current', label: t('git.graph.scope.current') }
+              ]}
+              value={scope}
+              onChange={(v) => onScope(v === 'current' ? 'current' : 'all')}
+              noCheck
+            />
+          </span>
+        </span>
         <span className="git-cell-date">{t('git.graph.col.date')}</span>
         <span className="git-cell-author">{t('git.graph.col.author')}</span>
         <span className="git-cell-hash">{t('git.graph.col.commit')}</span>
-        <span className="git-graph-scope">
-          <Select
-            className="dense git-scope"
-            ariaLabel={t('git.graph.scope')}
-            items={[
-              { value: 'all', label: t('git.graph.scope.all') },
-              { value: 'current', label: t('git.graph.scope.current') }
-            ]}
-            value={scope}
-            onChange={(v) => onScope(v === 'current' ? 'current' : 'all')}
-            noCheck
-          />
-        </span>
       </div>
       <div
         className="git-graph-body"

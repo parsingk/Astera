@@ -14,6 +14,15 @@ export function visibleRange(scrollTop: number, viewportH: number, total: number
   return { start: Math.min(total, Math.max(0, first - overscan)), end: Math.min(total, first + count + overscan) }
 }
 
+/** The scroll position that shows row `index`: unchanged when it is in view already; else as little scrolling as the
+ *  row needs ('nearest', the arrow keys) or the row in the middle ('center', a jump to a branch, tag or parent). */
+export function scrollToShow(index: number, scrollTop: number, viewportH: number, mode: 'nearest' | 'center'): number {
+  const top = index * GIT_ROW_H
+  if (top >= scrollTop && top + GIT_ROW_H <= scrollTop + viewportH) return scrollTop
+  if (mode === 'center') return Math.max(0, top + GIT_ROW_H / 2 - viewportH / 2)
+  return top < scrollTop ? top : top + GIT_ROW_H - viewportH
+}
+
 export interface HistoryState {
   rows: GitCommitRow[]
   graph: GraphRow[]

@@ -4357,11 +4357,14 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-side-caret { flex: none; width: 10px; color: var(--text-faint); font-size: 10px; }
 
 /* The graph table */
-.git-graph { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.git-graph-head { flex: none; display: flex; align-items: center; height: 28px; font-size: 11px; color: var(--text-faint); border-bottom: 1px solid var(--line-soft); }
+.git-graph { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
+/* No overflow: hidden here: the scope's menu opens inside its ancestors and a clipping one would cut it. The right
+   padding is the body's scrollbar gutter, so the headings stay over their cells. */
+.git-graph-head { flex: none; display: flex; align-items: center; height: 28px; padding-right: 10px; font-size: 11px; color: var(--text-faint); border-bottom: 1px solid var(--line-soft); }
+.git-graph-head .git-cell-desc { overflow: visible; }
 .git-graph-head .git-cell-graph { padding-left: 10px; box-sizing: border-box; }
-.git-graph-scope { flex: none; padding: 0 6px; }
-.git-graph-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; }
+.git-graph-scope { flex: none; margin-left: auto; padding: 0 6px; }
+.git-graph-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; outline: none; }
 .git-graph-body:focus-visible { box-shadow: inset 0 0 0 1px var(--ring); }
 .git-row { display: flex; align-items: center; height: 26px; color: var(--text); cursor: default; }
 .git-row:hover { background: var(--surface-hover); }
@@ -4374,6 +4377,10 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-cell-author { flex: none; width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
 .git-cell-hash { flex: none; width: 78px; color: var(--text-faint); font-family: var(--mono); font-size: 11.5px; }
 .git-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A narrow graph keeps the description: the author goes first, then the date, then the hash */
+@container (max-width: 620px) { .git-cell-author { display: none; } }
+@container (max-width: 500px) { .git-cell-date { display: none; } }
+@container (max-width: 380px) { .git-cell-hash { display: none; } }
 .git-graph-cell path { fill: none; stroke-width: 2; }
 .git-graph-cell .git-working-line { stroke: var(--text-faint); stroke-width: 1.6; stroke-dasharray: 3 3; }
 .git-graph-cell .git-working-node { fill: var(--panel); stroke: var(--text-faint); stroke-width: 1.6; }

@@ -29,3 +29,11 @@ export function shownBottomTab(s: {
   if (wanted === 'kube' || wanted === 'git' || isLogTabId(wanted) || isShellTabId(wanted) || s.runAvailable) return wanted
   return s.terminalIds.find((id) => id === wanted) ?? s.terminalIds[0] ?? (s.kubeAvailable ? 'kube' : 'run')
 }
+
+/** The tab to keep when the project changes and its terminals are read (App's terminal list effect): a terminal of
+ *  another project falls back to Run; Run, the Kubernetes, Git, Problems and Tests tabs and the logs and shell tabs
+ *  belong to no project and stay. */
+export function tabAfterProjectChange(cur: string, terminalIds: readonly string[]): string {
+  const kept = cur === 'run' || cur === 'kube' || cur === 'git' || cur === 'problems' || cur === 'tests' || isLogTabId(cur) || isShellTabId(cur)
+  return kept || terminalIds.includes(cur) ? cur : 'run'
+}

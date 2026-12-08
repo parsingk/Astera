@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, appendPage, commitDate, emptyHistory, initialTarget, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
+import { GIT_ROW_H, appendPage, commitDate, emptyHistory, initialTarget, scrollToShow, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -10,6 +10,23 @@ describe('visibleRange', () => {
     expect(GIT_ROW_H).toBe(26)
     expect(visibleRange(26_000, 260, 10_000)).toEqual({ start: 990, end: 1020 })
     expect(visibleRange(0, 260, 5)).toEqual({ start: 0, end: 5 })
+  })
+})
+
+// The screen check: a branch clicked in the sidebar landed on the list's last visible line. A jump (a branch, a tag, a
+// parent) puts the row in the middle; the arrow keys keep scrolling only as far as the row needs.
+describe('scrollToShow', () => {
+  it('leaves the list where it is when the row is already in view', () => {
+    expect(scrollToShow(5, 0, 260, 'nearest')).toBe(0)
+    expect(scrollToShow(5, 0, 260, 'center')).toBe(0)
+  })
+  it('scrolls only as far as the row needs for the arrow keys', () => {
+    expect(scrollToShow(20, 0, 260, 'nearest')).toBe(21 * 26 - 260)
+    expect(scrollToShow(2, 26 * 10, 260, 'nearest')).toBe(2 * 26)
+  })
+  it('puts a jumped-to row in the middle of the list', () => {
+    expect(scrollToShow(100, 0, 260, 'center')).toBe(100 * 26 + 13 - 130)
+    expect(scrollToShow(3, 26 * 50, 260, 'center')).toBe(0)
   })
 })
 

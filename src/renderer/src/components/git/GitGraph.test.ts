@@ -69,4 +69,14 @@ describe('GitGraph', () => {
     const html = render(commits(1), 0)
     for (const key of ['git.graph.col.graph', 'git.graph.col.description', 'git.graph.col.date', 'git.graph.col.author', 'git.graph.col.commit', 'git.graph.scope.all']) expect(html).toContain(key)
   })
+
+  // The screen check found the date, author and commit headings sitting left of their cells: the scope took room at
+  // the row's end that the rows do not have. Inside the description heading it takes room only from that column.
+  it('keeps the scope inside the description heading, so the other headings sit over their cells', () => {
+    const html = render(commits(1), 0)
+    const head = html.slice(html.indexOf('git-graph-head'), html.indexOf('git-graph-body'))
+    const desc = head.slice(head.indexOf('git-cell-desc'), head.indexOf('git-cell-date'))
+    expect(desc).toContain('git.graph.col.description')
+    expect(desc).toContain('git.graph.scope.all')
+  })
 })

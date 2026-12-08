@@ -225,9 +225,9 @@ import { GitStatusItem } from './components/git/GitStatusItem'
 import { GitPanel } from './components/git/GitPanel'
 import { kubeTabCloseNeedsAsk } from './lib/kubeEditTabs'
 import { compareAtClick, type KubeTabHost } from './components/kube/cluster/KubeObjectTab'
-import { closeLogTab, isLogTabId, newLogTabId, openPodLogs, setLogTabContainer, type KubeLogTab } from './lib/kubeLogTabs'
-import { bumpShellTab, closeShellTab, endShellTab, isShellTabId, newShellTabId, openShellTab, type KubeShellTab } from './lib/kubeShellTabs'
-import { shownBottomTab } from './lib/bottomTab'
+import { closeLogTab, newLogTabId, openPodLogs, setLogTabContainer, type KubeLogTab } from './lib/kubeLogTabs'
+import { bumpShellTab, closeShellTab, endShellTab, newShellTabId, openShellTab, type KubeShellTab } from './lib/kubeShellTabs'
+import { shownBottomTab, tabAfterProjectChange } from './lib/bottomTab'
 import { useDocumentShown } from './hooks/useDocumentShown'
 import { sessionKindOf } from '../../core/sessions/kind'
 import { AGENT_TAB_CLOSE_DELAY_MS, AGENT_TAB_LOST_SIGHT_CLOSE_MS, closesWhenEnded } from '../../core/sessions/agentTab'
@@ -4921,9 +4921,9 @@ export default function App(): React.JSX.Element {
       (list) => {
         if (cancelled) return
         setTerminals(list)
-        // If a tab that does not belong to this project is still active, fall back to Run. The Kubernetes and logs
-        // tabs belong to none.
-        setBottomTab((cur) => (cur === 'run' || cur === 'kube' || cur === 'problems' || isLogTabId(cur) || isShellTabId(cur) || list.some((x) => x.id === cur) ? cur : 'run'))
+        // If another project's terminal is still active, fall back to Run (tabAfterProjectChange says which tabs
+        // belong to no project).
+        setBottomTab((cur) => tabAfterProjectChange(cur, list.map((x) => x.id)))
       },
       () => {
         if (!cancelled) setTerminals([])
