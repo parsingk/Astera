@@ -1,0 +1,56 @@
+// The Git panel sidebar's branches, remotes, tags and stashes, parsed from `for-each-ref` and `stash list`. Node-free.
+import type { GitBranchRow, GitSidebarRefs } from './panelTypes'
+
+const NUL = String.fromCharCode(0)
+const US = String.fromCharCode(31)
+
+/** One ref per line, fields split by NUL. `%(*objectname)` is an annotated tag's commit (empty for anything else),
+ *  so a tag's tip is the commit the graph draws, not the tag object. */
+export const REFS_FORMAT = '%(refname)%00%(objectname)%00%(*objectname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(HEAD)'
+
+/** `upstream:track,nobracket`: "ahead 2, behind 1", "behind 4", "gone", or empty when in sync. */
+function track(upstream: string, t: string): { ahead: number | null; behind: number | null } {
+  if (upstream === '' || t === 'gone') return { ahead: null, behind: null }
+  const ahead = /ahead (\d+)/.exec(t)
+  const behind = /behind (\d+)/.exec(t)
+  return { ahead: ahead ? Number(ahead[1]) : 0, behind: behind ? Number(behind[1]) : 0 }
+}
+
+export function parseRefs(stdout: string): Omit<GitSidebarRefs, 'stashes'> {
+  const branches: GitBranchRow[] = []
+  const remotes: GitSidebarRefs['remotes'] = []
+  const tags: GitSidebarRefs['tags'] = []
+  for (const line of stdout.split('\n')) {
+    const f = line.split(NUL)
+    if (f.length < 6) continue
+    const [ref, object, peeled, upstream, t, head] = f
+    const tip = peeled || object
+    if (ref.startsWith('refs/heads/')) {
+      branches.push({ name: ref.slice('refs/heads/'.length), current: head === '*', upstream: upstream || null, ...track(upstream, t), tip })
+    } else if (ref.startsWith('refs/remotes/')) {
+      const rest = ref.slice('refs/remotes/'.length)
+      const slash = rest.indexOf('/')
+      if (slash < 0) continue
+      const remote = rest.slice(0, slash)
+      const name = rest.slice(slash + 1)
+      if (name === 'HEAD') continue
+      let group = remotes.find((r) => r.name === remote)
+      if (!group) remotes.push((group = { name: remote, branches: [] }))
+      group.branches.push({ name, tip })
+    } else if (ref.startsWith('refs/tags/')) {
+      tags.push({ name: ref.slice('refs/tags/'.length), tip })
+    }
+  }
+  return { branches, remotes, tags }
+}
+
+/** `git stash list -z --format=%gd%x1f%s`. */
+export function parseStashList(stdout: string): GitSidebarRefs['stashes'] {
+  const out: GitSidebarRefs['stashes'] = []
+  for (const record of stdout.split(NUL)) {
+    const at = record.indexOf(US)
+    if (at < 0) continue
+    out.push({ ref: record.slice(0, at), message: record.slice(at + 1) })
+  }
+  return out
+}

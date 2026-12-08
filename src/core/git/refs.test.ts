@@ -1,0 +1,59 @@
+import { describe, it, expect } from 'vitest'
+import { parseRefs, parseStashList } from './refs'
+
+const NUL = String.fromCharCode(0)
+const US = String.fromCharCode(31)
+const line = (...f: string[]): string => f.join(NUL)
+
+describe('parseRefs', () => {
+  it('sorts local, remote and tag refs', () => {
+    const out = parseRefs([
+      line('refs/heads/main', 'c1', '', 'origin/main', 'ahead 2, behind 1', '*'),
+      line('refs/heads/feat/x', 'c2', '', '', '', ' '),
+      line('refs/remotes/origin/main', 'c3', '', '', '', ' '),
+      line('refs/remotes/origin/feat/y', 'c4', '', '', '', ' '),
+      line('refs/remotes/origin/HEAD', 'c3', '', '', '', ' '),
+      line('refs/remotes/upstream/main', 'c5', '', '', '', ' '),
+      line('refs/tags/v1', 'c1', '', '', '', ' '),
+    ].join('\n') + '\n')
+    expect(out).toEqual({
+      branches: [
+        { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 1, tip: 'c1' },
+        { name: 'feat/x', current: false, upstream: null, ahead: null, behind: null, tip: 'c2' },
+      ],
+      remotes: [
+        { name: 'origin', branches: [{ name: 'main', tip: 'c3' }, { name: 'feat/y', tip: 'c4' }] },
+        { name: 'upstream', branches: [{ name: 'main', tip: 'c5' }] },
+      ],
+      tags: [{ name: 'v1', tip: 'c1' }],
+    })
+  })
+
+  it('takes an annotated tag tip from the commit it points at', () => {
+    const out = parseRefs(line('refs/tags/v2', 'tagobject', 'commit9', '', '', ' ') + '\n')
+    expect(out.tags).toEqual([{ name: 'v2', tip: 'commit9' }])
+  })
+
+  it('reads ahead and behind as zero when in sync and null when the upstream is gone', () => {
+    const out = parseRefs([
+      line('refs/heads/a', 'c1', '', 'origin/a', '', ' '),
+      line('refs/heads/b', 'c2', '', 'origin/b', 'gone', ' '),
+      line('refs/heads/c', 'c3', '', 'origin/c', 'behind 4', ' '),
+    ].join('\n'))
+    expect(out.branches.map((b) => [b.name, b.ahead, b.behind])).toEqual([['a', 0, 0], ['b', null, null], ['c', 0, 4]])
+  })
+
+  it('reads nothing from empty output', () => {
+    expect(parseRefs('')).toEqual({ branches: [], remotes: [], tags: [] })
+  })
+})
+
+describe('parseStashList', () => {
+  it('reads each stash ref and message', () => {
+    const out = parseStashList(['stash@{0}' + US + 'WIP on main: abc fix', 'stash@{1}' + US + 'On feat: try'].join(NUL) + NUL)
+    expect(out).toEqual([
+      { ref: 'stash@{0}', message: 'WIP on main: abc fix' },
+      { ref: 'stash@{1}', message: 'On feat: try' },
+    ])
+  })
+})
