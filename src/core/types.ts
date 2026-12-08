@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitCommitDetail, GitDiffReply, GitDiffTarget, GitLogPage, GitSidebarRefs, GitStatusSummary, GitWorkTree, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitSidebarRefs, GitStatusSummary, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1002,6 +1002,8 @@ export interface CoreEvents {
   'git:changed': void // index/HEAD changes in the git dir, e.g. a commit from a session terminal — triggers a tree state refresh
   /** The Git panel's work tree changed (its index, HEAD or refs): the panel, the status bar item and open diff tabs read again. */
   'gitPanel:changed': void
+  /** A Git panel write started in a repository, or its writes ended (kind null). */
+  'gitPanel:write': GitWriteEvent
   /** One repository's PR snapshot was refreshed (or marked stale by the rate-limit breaker).
    *  The whole snapshot rides along — the renderer replaces, never merges. */
   'github:prs-updated': { repoRoot: string; snapshot: RepoPrSnapshot }
@@ -1888,6 +1890,16 @@ export interface CoreApi {
     /** Start or replace watching a work tree: emits 'gitPanel:changed'. */
     watch(root: string): Promise<void>
     unwatch(): Promise<void>
+    // Writes (design §7): one at a time per repository; each emits 'gitPanel:write' as it starts and when the queue ends.
+    stage(root: string, paths: string[] | 'all'): Promise<GitWriteReply>
+    unstage(root: string, paths: string[] | 'all'): Promise<GitWriteReply>
+    /** Tracked files restored, untracked ones to the system trash. Ask the person first. */
+    discard(root: string, paths: string[]): Promise<GitWriteReply>
+    /** Picked rows of the diff the person saw; `stale` when it changed since. */
+    applyLines(root: string, req: GitLinesRequest): Promise<GitWriteReply>
+    commit(root: string, req: { message: string; amend: boolean }): Promise<GitWriteReply>
+    /** null before the first commit. */
+    amendInfo(root: string): Promise<GitAmendInfo | null>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only

@@ -55,37 +55,6 @@ export interface ProviderDescriptor extends ProviderMeta {
    *  whole config.toml (no TOML parser here). The confirmation wording splits on the same line. */
   syncSettings(srcConfigDir: string, targetConfigDir: string, homeDir: string, opts: SyncOptions): Promise<SyncResult>
   history: HistoryStrategy
-  /** Can busy/idle be decided reliably from the window-title OSC (BusyScanner, core/terminal/busy.ts)
-   *  (measured on win32 and darwin).
-   *
-   *  The darwin measurement was done headlessly rather than through the packaged app: a script drove
-   *  a real claude session over node-pty, replicating the production BusyScanner algorithm exactly and
-   *  logging every busy/idle transition it produced. Over a 110s run it recorded exactly three
-   *  transitions — a spinner frame while the turn was in progress (braille at the version measured), ✳
-   *  once it went idle, and a stable idle state afterwards — with no spurious flipping in between. That
-   *  matches the win32 behaviour documented below, so the flag stays a platform-independent `true` for
-   *  claude.
-   *
-   *  claude=true: the title transitions cleanly between a spinner frame (working) and ✳ (idle) — the
-   *  BusyScanner verdict can be used as it is. Which glyphs the spinner uses has changed across CLI
-   *  versions (braille when this was first measured, ◐/◑ on 2.1.234) and is busy.ts's business, not this
-   *  flag's: re-measured on 2.1.234, the transition pattern is still the clean three above, so the
-   *  verdict stays trustworthy.
-   *
-   *  codex=false: a decorative spinner keeps streaming through the window title at 10 frames per second and
-   *  does not stop even after the turn ends, and the child processes codex launches (npm, npm exec
-   *  @playwright/mcp@latest, cmd.exe) overwrite the title. BusyScanner decides from "the first character of
-   *  the last complete title", so busy↔idle flips spuriously several times a second — trusting that value as
-   *  it is means a wait can go on forever (the decorative spinner happened to be printed last) or work that
-   *  is actually in progress can be misread as idle (a child process title matched by coincidence).
-   *
-   *  Why it lives on ProviderDescriptor (Node only): the only place that reads this value is the coordinator
-   *  wiring in core/orchestration/exec — this flag is the reason
-   *  CoordinatorDeps.isBusy(sessionId): boolean | null (core/orchestration/exec/coordinator.ts) is tri-state
-   *  (null = it cannot be decided for this provider). The renderer's session:busy display (App.tsx) does not
-   *  consult this flag and uses the raw BusyScanner value (existing behaviour) — since the renderer has no
-   *  use for it, it goes here rather than in meta.ts (which the renderer shares). */
-  busyTitleReliable: boolean
 }
 
 /** Runs security(1) and returns only the exit code. stdout/stderr are discarded (only existence matters). */
@@ -129,8 +98,7 @@ export function makeDescriptors(
       readEmail: readAccountEmail,
       detect: (o) => detectConfigDirs({ ...o, isLoggedIn: claudeIsLoggedIn }),
       syncSettings: syncClaudeSettings,
-      history: claudeHistoryStrategy,
-      busyTitleReliable: true
+      history: claudeHistoryStrategy
     },
     codex: {
       ...PROVIDER_META.codex,
@@ -151,8 +119,7 @@ export function makeDescriptors(
       // homeDir is unused here — codex keeps everything inside configDir, with no home-root sidecar
       syncSettings: (srcConfigDir, targetConfigDir, _homeDir, opts) =>
         syncCodexSettings(srcConfigDir, targetConfigDir, opts),
-      history: codexHistoryStrategy,
-      busyTitleReliable: false
+      history: codexHistoryStrategy
     }
   }
 }

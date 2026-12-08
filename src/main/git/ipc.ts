@@ -4,9 +4,11 @@
  *  guard as it is. Only main's folder dialog adds an opened repository; no channel takes a path to add. */
 import path from 'node:path'
 import { isPathWithin, isSamePath } from '../../core/files/tree'
-import { GIT_LOG_MAX_COUNT, type GitDiffSide, type GitDiffTarget, type OpenedRepo } from '../../core/git/panelTypes'
+import { GIT_LOG_MAX_COUNT, type GitDiffSide, type GitDiffTarget, type GitLinesRequest, type GitWriteEvent, type OpenedRepo } from '../../core/git/panelTypes'
 import type { OpenedReposStore } from './openedRepos'
 import type * as Reads from './reads'
+import type * as Writes from './writes'
+import { createWriteQueue } from './writeQueue'
 
 export interface GitPanelIpcDeps {
   assertAllowedPath(p: string): Promise<string>
@@ -14,7 +16,12 @@ export interface GitPanelIpcDeps {
   /** main's folder dialog; null when the person cancels. */
   pickFolder(): Promise<string | null>
   watcher: { watch(root: string): Promise<void>; unwatch(): Promise<void> }
-  reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readDiff' | 'readWorkTrees'>
+  reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readDiff' | 'readWorkTrees' | 'readAmendInfo'>
+  writes: Pick<typeof Writes, 'stage' | 'unstage' | 'discard' | 'applyLines' | 'commit'>
+  /** The system trash, for an untracked file the person discards. */
+  trash(abs: string): Promise<void>
+  /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
+  onWrite(e: GitWriteEvent): void
   gitInstalled(): Promise<boolean>
   /** Whether a folder is there, asked off the main thread with a time limit (core/worktrees/presence.ts): a raw stat or
    *  a git spawn on a dead network share holds the process for tens of seconds. */
@@ -24,6 +31,12 @@ export interface GitPanelIpcDeps {
 type Handle = (channel: string, fn: (e: unknown, ...a: unknown[]) => unknown) => void
 
 const HASH = /^[0-9a-f]{4,64}$/
+/** Paths in one write: a big change set staged by hand, well past any picked list the panel shows. */
+const PATHS_MAX = 5000
+/** The diff the person saw: a cut diff is at most DIFF_MAX_BYTES (1 MiB) of UTF-8, which is at most that many characters. */
+const SHOWN_MAX = 2 * 1024 * 1024
+const ROWS_MAX = 100_000
+const MESSAGE_MAX = 64 * 1024
 
 function str(v: unknown, what: string): string {
   if (typeof v !== 'string' || v === '') throw new Error(`gitPanel: ${what} must be a non-empty string`)
@@ -47,6 +60,42 @@ function inside(root: string, v: unknown): string {
   const abs = path.resolve(root, p)
   if (!isPathWithin(root, abs) || isSamePath(root, abs)) throw new Error('gitPanel: path must be inside the work tree')
   return p
+}
+
+function pathList(root: string, v: unknown, all: boolean): string[] | 'all' {
+  if (all && v === 'all') return 'all'
+  if (!Array.isArray(v) || v.length === 0 || v.length > PATHS_MAX || !v.every((p) => typeof p === 'string')) {
+    throw new Error(`gitPanel: paths must be ${all ? "'all' or " : ''}1 to ${PATHS_MAX} paths`)
+  }
+  return v.map((p) => inside(root, p))
+}
+
+function linesRequest(root: string, v: unknown): GitLinesRequest {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('gitPanel: lines request must be an object')
+  const r = v as { path?: unknown; side?: unknown; shown?: unknown; rows?: unknown; action?: unknown }
+  const pair = r.side === 'working' ? r.action === 'stage' || r.action === 'discard' : r.side === 'staged' && r.action === 'unstage'
+  if (!pair) throw new Error('gitPanel: action must be stage or discard on the working diff, unstage on the staged one')
+  const rows = r.rows
+  if (!Array.isArray(rows) || rows.length === 0 || rows.length > ROWS_MAX || !rows.every((n) => Number.isInteger(n) && (n as number) >= 0)) {
+    throw new Error(`gitPanel: rows must be 1 to ${ROWS_MAX} whole numbers from 0`)
+  }
+  if (typeof r.shown !== 'string' || r.shown.length > SHOWN_MAX) throw new Error('gitPanel: shown must be the diff text')
+  return {
+    path: inside(root, r.path),
+    side: r.side as GitLinesRequest['side'],
+    shown: r.shown,
+    rows: rows as number[],
+    action: r.action as GitLinesRequest['action'],
+  }
+}
+
+function commitRequest(v: unknown): { message: string; amend: boolean } {
+  const r = (v ?? {}) as { message?: unknown; amend?: unknown }
+  if (typeof r.message !== 'string' || r.message.trim() === '' || r.message.length > MESSAGE_MAX) {
+    throw new Error(`gitPanel: message must be text, not blank, at most ${MESSAGE_MAX} characters`)
+  }
+  if (typeof r.amend !== 'boolean') throw new Error('gitPanel: amend must be true or false')
+  return { message: r.message, amend: r.amend }
 }
 
 export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelIpcDeps): void {
@@ -149,6 +198,42 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const out: GitDiffTarget = { root, side: side(t.side), path: inside(root, t.path) }
     if (t.oldPath !== undefined) out.oldPath = inside(root, t.oldPath)
     return reads.readDiff(out)
+  })
+
+  ipcMain.handle('gitPanel.amendInfo', async (_e, root) => reads.readAmendInfo(await checkRoot(root)))
+
+  // Writes (design §7): one at a time per repository (§11.4), every argument checked before anything is queued.
+  const queue = createWriteQueue(deps.onWrite)
+  const { writes } = deps
+
+  ipcMain.handle('gitPanel.stage', async (_e, root, paths) => {
+    const r = await checkRoot(root)
+    const list = pathList(r, paths, true)
+    return queue.run(r, 'stage', () => writes.stage(r, list))
+  })
+
+  ipcMain.handle('gitPanel.unstage', async (_e, root, paths) => {
+    const r = await checkRoot(root)
+    const list = pathList(r, paths, true)
+    return queue.run(r, 'unstage', () => writes.unstage(r, list))
+  })
+
+  ipcMain.handle('gitPanel.discard', async (_e, root, paths) => {
+    const r = await checkRoot(root)
+    const list = pathList(r, paths, false) as string[]
+    return queue.run(r, 'discard', () => writes.discard(r, list, deps.trash))
+  })
+
+  ipcMain.handle('gitPanel.applyLines', async (_e, root, req) => {
+    const r = await checkRoot(root)
+    const lines = linesRequest(r, req)
+    return queue.run(r, lines.action, () => writes.applyLines(r, lines))
+  })
+
+  ipcMain.handle('gitPanel.commit', async (_e, root, req) => {
+    const r = await checkRoot(root)
+    const c = commitRequest(req)
+    return queue.run(r, 'commit', () => writes.commit(r, c))
   })
 
   ipcMain.handle('gitPanel.watch', async (_e, root) => watcher.watch(await checkRoot(root)))

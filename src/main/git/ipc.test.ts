@@ -2,6 +2,7 @@
 // opened repository, or main itself resolved it from one of those; and only main's folder dialog adds an opened one.
 import { describe, it, expect, vi } from 'vitest'
 import path from 'node:path'
+import type { GitWriteEvent } from '../../core/git/panelTypes'
 import { registerGitPanelIpc, type GitPanelIpcDeps } from './ipc'
 
 const P = (p: string): string => path.resolve(p)
@@ -34,7 +35,17 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
       { path: P(root), branch: 'main', main: true },
       { path: P('/elsewhere/wt'), branch: 'side', main: false },
     ]),
+    readAmendInfo: vi.fn(async () => ({ message: 'm', upstream: null, pushed: false })),
   }
+  const ok = { ok: true } as const
+  const writes = {
+    stage: vi.fn(async () => ok),
+    unstage: vi.fn(async () => ok),
+    discard: vi.fn(async () => ok),
+    applyLines: vi.fn(async () => ok),
+    commit: vi.fn(async () => ok),
+  }
+  const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
   const deps: GitPanelIpcDeps = {
     assertAllowedPath: async (p: string) => {
@@ -47,10 +58,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     reads,
     gitInstalled: vi.fn(async () => true),
     presence: vi.fn(async (p: string) => (p === P('/gone') ? 'missing' : p === P('/nas') ? 'unreachable' : 'present')),
+    writes,
+    trash: vi.fn(async () => {}),
+    onWrite: (e) => void events.push(e),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers }
+  return { call, store, reads, watcher, deps, handlers, writes, events }
 }
 
 describe('Git panel IPC', () => {
@@ -190,5 +204,92 @@ describe('Git panel IPC', () => {
   it('says whether git is installed', async () => {
     const { call } = setup()
     expect(await call('gitPanel.probe')).toEqual({ installed: true })
+  })
+})
+
+describe('Git panel write IPC', () => {
+  const root = P('/repo')
+  const lines = (o: Record<string, unknown> = {}) => ({ path: 'a.txt', side: 'working', shown: 'diff', rows: [5], action: 'stage', ...o })
+
+  it('a write on a root that is neither granted, opened nor allowed is refused and runs nothing', async () => {
+    const { call, writes } = setup()
+    await expect(call('gitPanel.stage', P('/x'), ['a.txt'])).rejects.toThrow('gitPanel: root not allowed')
+    await expect(call('gitPanel.commit', P('/x'), { message: 'm', amend: false })).rejects.toThrow('gitPanel: root not allowed')
+    await expect(call('gitPanel.applyLines', P('/x'), lines())).rejects.toThrow('gitPanel: root not allowed')
+    for (const w of Object.values(writes)) expect(w).not.toHaveBeenCalled()
+  })
+
+  it('a path outside the work tree is refused', async () => {
+    const { call, writes } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.stage', root, ['ok.txt', '../x'])).rejects.toThrow('gitPanel: path')
+    await expect(call('gitPanel.unstage', root, ['.'])).rejects.toThrow('gitPanel: path')
+    await expect(call('gitPanel.discard', root, ['../../x'])).rejects.toThrow('gitPanel: path')
+    await expect(call('gitPanel.applyLines', root, lines({ path: '../x' }))).rejects.toThrow('gitPanel: path')
+    for (const w of Object.values(writes)) expect(w).not.toHaveBeenCalled()
+  })
+
+  it('takes all or a list of 1 to 5000 paths, and discard only a list', async () => {
+    const { call, writes } = setup({ allowed: ['/repo'] })
+    for (const bad of [[], 'some', Array.from({ length: 5001 }, (_, i) => `f${i}`), [1]]) {
+      await expect(call('gitPanel.stage', root, bad)).rejects.toThrow('gitPanel: paths')
+    }
+    await expect(call('gitPanel.discard', root, 'all')).rejects.toThrow('gitPanel: paths')
+    await call('gitPanel.stage', root, 'all')
+    await call('gitPanel.unstage', root, ['a.txt', 'b c.txt'])
+    expect(writes.stage).toHaveBeenCalledWith(root, 'all')
+    expect(writes.unstage).toHaveBeenCalledWith(root, ['a.txt', 'b c.txt'])
+  })
+
+  it('discard sends the files to the trash it was given', async () => {
+    const { call, writes, deps } = setup({ allowed: ['/repo'] })
+    await call('gitPanel.discard', root, ['a.txt'])
+    expect(writes.discard).toHaveBeenCalledWith(root, ['a.txt'], deps.trash)
+  })
+
+  it('applyLines refuses an action that does not match the side', async () => {
+    const { call, writes } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.applyLines', root, lines({ action: 'unstage' }))).rejects.toThrow('gitPanel: action')
+    await expect(call('gitPanel.applyLines', root, lines({ side: 'staged', action: 'stage' }))).rejects.toThrow('gitPanel: action')
+    await expect(call('gitPanel.applyLines', root, lines({ side: 'staged', action: 'discard' }))).rejects.toThrow('gitPanel: action')
+    await expect(call('gitPanel.applyLines', root, lines({ side: { commit: 'abc1234' } }))).rejects.toThrow('gitPanel: action')
+    expect(writes.applyLines).not.toHaveBeenCalled()
+    await call('gitPanel.applyLines', root, lines({ side: 'staged', action: 'unstage' }))
+    expect(writes.applyLines).toHaveBeenCalledWith(root, { path: 'a.txt', side: 'staged', shown: 'diff', rows: [5], action: 'unstage' })
+  })
+
+  it('applyLines refuses rows that are not non-negative integers, and a shown diff that is not text', async () => {
+    const { call, writes } = setup({ allowed: ['/repo'] })
+    for (const rows of [[], [-1], [1.5], ['2'], 'x']) {
+      await expect(call('gitPanel.applyLines', root, lines({ rows }))).rejects.toThrow('gitPanel: rows')
+    }
+    await expect(call('gitPanel.applyLines', root, lines({ shown: 5 }))).rejects.toThrow('gitPanel: shown')
+    await expect(call('gitPanel.applyLines', root, lines({ shown: 'x'.repeat(2 * 1024 * 1024 + 1) }))).rejects.toThrow('gitPanel: shown')
+    expect(writes.applyLines).not.toHaveBeenCalled()
+  })
+
+  it('commit refuses a blank message and a non-boolean amend', async () => {
+    const { call, writes } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.commit', root, { message: '  \n ', amend: false })).rejects.toThrow('gitPanel: message')
+    await expect(call('gitPanel.commit', root, { message: 'x'.repeat(64 * 1024 + 1), amend: false })).rejects.toThrow('gitPanel: message')
+    await expect(call('gitPanel.commit', root, { message: 'm', amend: 'yes' })).rejects.toThrow('gitPanel: amend')
+    expect(writes.commit).not.toHaveBeenCalled()
+    await call('gitPanel.commit', root, { message: '제목\n\n본문', amend: true })
+    expect(writes.commit).toHaveBeenCalledWith(root, { message: '제목\n\n본문', amend: true })
+  })
+
+  it('writes go through the queue with their kind', async () => {
+    const { call, events } = setup({ allowed: ['/repo'] })
+    await call('gitPanel.stage', root, ['a.txt'])
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events).toEqual([
+      { root, kind: 'stage' },
+      { root, kind: null },
+    ])
+  })
+
+  it('amendInfo answers through reads.readAmendInfo', async () => {
+    const { call, reads } = setup({ allowed: ['/repo'] })
+    expect(await call('gitPanel.amendInfo', root)).toEqual({ message: 'm', upstream: null, pushed: false })
+    expect(reads.readAmendInfo).toHaveBeenCalledWith(root)
   })
 })

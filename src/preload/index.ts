@@ -56,6 +56,7 @@ const EVENT_CHANNELS = [
   'worktree:createProgress',
   'git:changed',
   'gitPanel:changed',
+  'gitPanel:write',
   'cli:install',
   'run:data',
   'run:status',
@@ -370,7 +371,13 @@ const api = {
     detail: invoke('gitPanel.detail'),
     diff: invoke('gitPanel.diff'),
     watch: invoke('gitPanel.watch'),
-    unwatch: invoke('gitPanel.unwatch')
+    unwatch: invoke('gitPanel.unwatch'),
+    stage: invoke('gitPanel.stage'),
+    unstage: invoke('gitPanel.unstage'),
+    discard: invoke('gitPanel.discard'),
+    applyLines: invoke('gitPanel.applyLines'),
+    commit: invoke('gitPanel.commit'),
+    amendInfo: invoke('gitPanel.amendInfo')
   },
   run: {
     list: invoke('run.list'),
