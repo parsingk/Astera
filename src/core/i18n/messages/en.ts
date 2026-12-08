@@ -3999,5 +3999,17 @@ export const en: Record<keyof typeof ko, string> = {
   'git.working.none': 'Nothing to commit.',
   'git.discard.files': 'The changes to these files will be gone from the working tree. This cannot be undone.',
   'git.discard.trash': 'Untracked files go to the trash.',
-  'git.discard.pick': 'Pick the files to discard.'
+  'git.discard.pick': 'Pick the files to discard.',
+  'git.commit.placeholder': 'Commit message (the first line is the subject)',
+  'git.commit.amend': 'Amend last commit',
+  'git.commit.pushed': 'This commit is already on {upstream}. Amending it means overwriting it when you push.',
+  'git.commit.button': 'Commit',
+  'git.commit.shortcut': 'Ctrl+Enter to commit',
+  'git.commit.amendTitle': 'Amend a commit you already pushed?',
+  'git.commit.amendBody': 'This changes a commit that is on {upstream}. Anyone working on top of it will be out of step with it.',
+  'git.commit.amendConfirm': 'Amend and commit',
+  'git.write.running.stage': 'Staging…',
+  'git.write.running.unstage': 'Unstaging…',
+  'git.write.running.discard': 'Discarding…',
+  'git.write.running.commit': 'Committing…'
 }

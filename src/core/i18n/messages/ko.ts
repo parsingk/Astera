@@ -4255,5 +4255,17 @@ export const ko = {
   'git.working.none': '커밋할 변경이 없습니다.',
   'git.discard.files': '다음 파일의 변경이 작업 트리에서 사라집니다. 되돌릴 수 없습니다.',
   'git.discard.trash': '추적하지 않는 파일은 휴지통으로 옮깁니다.',
-  'git.discard.pick': '버릴 파일을 고르세요.'
+  'git.discard.pick': '버릴 파일을 고르세요.',
+  'git.commit.placeholder': '커밋 메시지 (첫 줄이 제목)',
+  'git.commit.amend': '마지막 커밋 수정',
+  'git.commit.pushed': '이 커밋은 이미 {upstream} 에 있습니다. 수정하면 push 할 때 덮어써야 합니다.',
+  'git.commit.button': '커밋',
+  'git.commit.shortcut': 'Ctrl+Enter 로 커밋',
+  'git.commit.amendTitle': '이미 push 한 커밋을 수정할까요?',
+  'git.commit.amendBody': '{upstream} 에 있는 커밋을 바꿉니다. 그 커밋 위에서 일하는 사람이 있다면 그 작업과 어긋납니다.',
+  'git.commit.amendConfirm': '수정해서 커밋',
+  'git.write.running.stage': '스테이징하는 중…',
+  'git.write.running.unstage': '스테이징에서 빼는 중…',
+  'git.write.running.discard': '버리는 중…',
+  'git.write.running.commit': '커밋하는 중…'
 } as const

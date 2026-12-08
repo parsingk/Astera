@@ -5,7 +5,8 @@
 // bar).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { GitCommitHorizontal, Undo2 } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import type { MessageKey } from '../../../../core/i18n'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
 import { appendPage, batchTouches, emptyHistory, initialTarget, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
 import { discardFooter, type GitAgent } from '../../lib/gitAgents'
@@ -13,6 +14,7 @@ import { confirmModal, confirmModalWithChoices } from '../../lib/confirm'
 import { onFileChanges } from '../../lib/fileChanges'
 import { toast } from '../../lib/toast'
 import { useI18n } from '../../i18n/I18nProvider'
+import { CommitBox } from './CommitBox'
 import { CommitDetails } from './CommitDetails'
 import { GitGraph } from './GitGraph'
 import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
@@ -31,6 +33,12 @@ const savedScope = (): 'all' | 'current' => {
 }
 /** A burst of work tree events reads once. */
 const REFRESH_DELAY = 200
+const RUNNING: Record<GitWriteKind, MessageKey> = {
+  stage: 'git.write.running.stage',
+  unstage: 'git.write.running.unstage',
+  discard: 'git.write.running.discard',
+  commit: 'git.write.running.commit'
+}
 
 /** What says HEAD or a ref moved, so the history must be read again. */
 const refsKey = (s: GitStatusSummary, r: GitSidebarRefs): string =>
@@ -59,6 +67,9 @@ export function GitPanel({
   /** The toolbar's buttons reach the repository view as counters: a new value is a new press. */
   const [asks, setAsks] = useState({ commit: 0, discard: 0 })
   const [unstaged, setUnstaged] = useState(0)
+  /** The write main is running, by repository (`gitPanel:write`): from this panel or a diff tab. */
+  const [writeNow, setWriteNow] = useState<{ root: string; kind: GitWriteKind | null } | null>(null)
+  useEffect(() => window.api.on('gitPanel:write', (e) => setWriteNow({ root: e.root, kind: e.kind })), [])
 
   const loadOpened = useCallback((): void => {
     void window.api.gitPanel.opened().then(setOpened, () => setOpened([]))
@@ -95,6 +106,7 @@ export function GitPanel({
   const target: PanelTarget | null = waiting ? null : chosen ? { kind: 'repo', ...chosen } : initialTarget({ projectRepo: projectRoot === null ? null : projectRepo, opened: opened ?? [] })
   const root = target?.kind === 'repo' ? target.root : null
   useEffect(() => onRoot(root), [root, onRoot])
+  const running = writeNow !== null && root !== null && sameRoot(writeNow.root, root) ? writeNow.kind : null
 
   const choose = (r: string, source: 'project' | 'opened'): void => {
     if (source === 'opened') void window.api.gitPanel.use(r).then(loadOpened, () => undefined)
@@ -131,9 +143,10 @@ export function GitPanel({
           <Undo2 size={14} />
           {t('git.toolbar.discard')}
         </button>
+        {running !== null && <span className="git-toolbar-running">{t(RUNNING[running])}</span>}
       </div>
       {root !== null ? (
-        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setUnstaged} agents={[]} />
+        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setUnstaged} agents={[]} running={running} />
       ) : target === null ? null : (
         <div className="git-empty">
           <p className="git-note">{t(target.kind === 'notRepo' ? 'git.empty.notRepo' : 'git.empty.noRepos')}</p>
@@ -159,7 +172,8 @@ function RepoView({
   onOpenDiff,
   asks,
   onStatus,
-  agents
+  agents,
+  running
 }: {
   root: string
   visible: boolean
@@ -169,6 +183,8 @@ function RepoView({
   onStatus: (unstaged: number) => void
   /** The agent sessions working in this folder, named by a discard question. */
   agents: GitAgent[]
+  /** The write main is running for this repository, from any tab. */
+  running: GitWriteKind | null
 }): React.JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<GitStatusSummary | null>(null)
@@ -435,11 +451,16 @@ function RepoView({
     })
     if (answer.ok && answer.checked.length > 0) await write(() => window.api.gitPanel.discard(root, answer.checked))
   }
+  const [focusAsk, setFocusAsk] = useState(0)
   const seenAsks = useRef(asks)
   useEffect(() => {
     const was = seenAsks.current
     seenAsks.current = asks
-    if (asks.commit !== was.commit) setSel({ kind: 'working' })
+    if (asks.commit !== was.commit) {
+      setSel({ kind: 'working' })
+      // A frame later, so a commit box mounted by this selection sees the press
+      requestAnimationFrame(() => setFocusAsk((n) => n + 1))
+    }
     if (asks.discard !== was.discard) void discardPicked()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asks])
@@ -460,12 +481,13 @@ function RepoView({
     right = (
       <WorkingChanges
         status={status}
-        writing={writing}
+        writing={writing || running !== null}
         onOpen={(e, side) => onOpenDiff({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) })}
         onStage={(paths) => void write(() => window.api.gitPanel.stage(root, paths))}
         onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
         onDiscard={(entries) => void discardFiles(entries)}
         onPicked={onPicked}
+        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} onCommitted={refresh} />}
       />
     )
   else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>

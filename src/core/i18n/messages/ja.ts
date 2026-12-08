@@ -4024,5 +4024,17 @@ export const ja: Catalog = {
   'git.working.none': 'コミットする変更はありません。',
   'git.discard.files': '次のファイルの変更が作業ツリーから消えます。元に戻せません。',
   'git.discard.trash': '追跡していないファイルはごみ箱に移します。',
-  'git.discard.pick': '破棄するファイルを選んでください。'
+  'git.discard.pick': '破棄するファイルを選んでください。',
+  'git.commit.placeholder': 'コミットメッセージ (1 行目が件名)',
+  'git.commit.amend': '直前のコミットを修正',
+  'git.commit.pushed': 'このコミットはすでに {upstream} にあります。修正すると push のときに上書きが必要になります。',
+  'git.commit.button': 'コミット',
+  'git.commit.shortcut': 'Ctrl+Enter でコミット',
+  'git.commit.amendTitle': 'push 済みのコミットを修正しますか？',
+  'git.commit.amendBody': '{upstream} にあるコミットを変えます。そのコミットの上で作業している人がいれば、その作業とずれます。',
+  'git.commit.amendConfirm': '修正してコミット',
+  'git.write.running.stage': 'ステージ中…',
+  'git.write.running.unstage': 'ステージから外しています…',
+  'git.write.running.discard': '破棄しています…',
+  'git.write.running.commit': 'コミットしています…'
 }

@@ -4054,5 +4054,17 @@ export const es: Catalog = {
   'git.working.none': 'No hay nada para hacer commit.',
   'git.discard.files': 'Los cambios de estos archivos desaparecerán del árbol de trabajo. No se puede deshacer.',
   'git.discard.trash': 'Los archivos sin seguimiento van a la papelera.',
-  'git.discard.pick': 'Elige los archivos que quieres descartar.'
+  'git.discard.pick': 'Elige los archivos que quieres descartar.',
+  'git.commit.placeholder': 'Mensaje del commit (la primera línea es el título)',
+  'git.commit.amend': 'Modificar el último commit',
+  'git.commit.pushed': 'Este commit ya está en {upstream}. Si lo modificas, tendrás que sobrescribirlo al hacer push.',
+  'git.commit.button': 'Commit',
+  'git.commit.shortcut': 'Ctrl+Enter para hacer commit',
+  'git.commit.amendTitle': '¿Modificar un commit que ya hiciste push?',
+  'git.commit.amendBody': 'Cambia un commit que está en {upstream}. Quien trabaje encima de él quedará desfasado.',
+  'git.commit.amendConfirm': 'Modificar y hacer commit',
+  'git.write.running.stage': 'Preparando…',
+  'git.write.running.unstage': 'Quitando de preparados…',
+  'git.write.running.discard': 'Descartando…',
+  'git.write.running.commit': 'Haciendo commit…'
 }
