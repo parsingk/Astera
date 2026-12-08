@@ -18,10 +18,14 @@ export const EMPTY_TREE: Record<'sha1' | 'sha256', string> = {
 
 /** One page of history, in topological order. One row past the page is read, so `more` is known without another
  *  call. A person's `log.showSignature` or `color.ui` cannot change the output. */
+/** Messages in UTF-8 whatever the person set for their terminal (a Korean Windows set to cp949): the panel decodes
+ *  UTF-8. */
+export const UTF8_LOG = ['-c', 'i18n.logOutputEncoding=UTF-8']
+
 export function logArgs(o: { skip: number; scope: 'all' | 'current'; head?: boolean }): string[] {
   const head = o.head === false ? [] : ['HEAD']
   return [
-    '-c', 'log.showSignature=false', 'log', '--no-color', '--topo-order', '--decorate=full', '-z',
+    ...UTF8_LOG, '-c', 'log.showSignature=false', 'log', '--no-color', '--topo-order', '--decorate=full', '-z',
     `--format=${LOG_FORMAT}`, `--skip=${o.skip}`, '-n', String(GIT_LOG_PAGE + 1),
     ...(o.scope === 'all' ? ['--branches', '--remotes', '--tags', ...head] : ['HEAD']),
     '--',

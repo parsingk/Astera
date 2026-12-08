@@ -67,7 +67,7 @@ describe('parseDecorations', () => {
 describe('logArgs', () => {
   it('pins the flags', () => {
     expect(logArgs({ skip: 1000, scope: 'current' })).toEqual([
-      '-c', 'log.showSignature=false', 'log', '--no-color', '--topo-order', '--decorate=full', '-z',
+      '-c', 'i18n.logOutputEncoding=UTF-8', '-c', 'log.showSignature=false', 'log', '--no-color', '--topo-order', '--decorate=full', '-z',
       `--format=${LOG_FORMAT}`, '--skip=1000', '-n', '501', 'HEAD', '--',
     ])
   })

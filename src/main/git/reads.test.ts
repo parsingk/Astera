@@ -201,6 +201,16 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect(out.diff.split(LF)).toContain('+c' + CR)
   })
 
+  it('reads a Korean subject as written when the person set git log to another encoding', async () => {
+    const repo = await makeRepo('astera-gp-')
+    gitSync(repo, ['config', 'i18n.logOutputEncoding', 'cp949'])
+    await write(repo, 'k.txt', 'k' + LF)
+    commit(repo, '한글 제목')
+    const top = (await readLogPage(repo, { skip: 0, scope: 'current' }))!.rows[0]
+    expect(top.subject).toBe('한글 제목')
+    expect((await readCommitDetail(repo, top.hash))!.message).toBe('한글 제목')
+  })
+
   it('reads branches, remotes, tags and stashes', async () => {
     const repo = await makeRepo('astera-gp-')
     await addOrigin(repo)

@@ -35,7 +35,7 @@ describe('the git the Git panel reads with', () => {
     const r = recorder()
     await readRefs('C:/repo', r.run)
     const stash = r.calls.find((c) => c.includes('stash'))!
-    expect(stash.slice(0, 2)).toEqual(['-c', 'log.showSignature=false'])
+    expect(stash.slice(0, 4)).toEqual(['-c', 'i18n.logOutputEncoding=UTF-8', '-c', 'log.showSignature=false'])
     expect(stash).toContain('--no-color')
     expect(r.calls.find((c) => c.includes('for-each-ref'))).toBeDefined()
   })
@@ -44,7 +44,7 @@ describe('the git the Git panel reads with', () => {
     const r = recorder()
     await readCommitDetail('C:/repo', HASH, r.run)
     const show = r.calls.find((c) => c.includes('show'))!
-    expect(show.slice(0, 2)).toEqual(['-c', 'log.showSignature=false'])
+    expect(show.slice(0, 4)).toEqual(['-c', 'i18n.logOutputEncoding=UTF-8', '-c', 'log.showSignature=false'])
     expect(show).toContain('--no-color')
     expect(show.indexOf('--end-of-options')).toBe(show.indexOf(HASH) - 1)
   })

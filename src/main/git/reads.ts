@@ -6,7 +6,7 @@ import path from 'node:path'
 import { git, listGitWorktrees } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF, NO_INDEX_WRITE, PLAIN, DIFF_MAX_BYTES, boundedDiff, readChanges, readFileDiff, totalOf } from '../../core/git/changes'
 import { parseStatusV2 } from '../../core/git/statusV2'
-import { DETAIL_FORMAT, EMPTY_TREE, logArgs, parseCommitDetail, parseLog } from '../../core/git/log'
+import { DETAIL_FORMAT, EMPTY_TREE, UTF8_LOG, logArgs, parseCommitDetail, parseLog } from '../../core/git/log'
 import { REFS_FORMAT, parseRefs, parseStashList } from '../../core/git/refs'
 import type {
   GitCommitDetail,
@@ -56,7 +56,7 @@ export async function readLogPage(root: string, o: { skip: number; scope: 'all' 
 export async function readRefs(root: string, run: Run = git): Promise<GitSidebarRefs | null> {
   const [refs, stashes] = await Promise.all([
     run(['for-each-ref', `--format=${REFS_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'], opts(root)),
-    run(['-c', 'log.showSignature=false', 'stash', 'list', '--no-color', '-z', '--format=%gd%x1f%s'], opts(root)),
+    run([...UTF8_LOG, '-c', 'log.showSignature=false', 'stash', 'list', '--no-color', '-z', '--format=%gd%x1f%s'], opts(root)),
   ])
   if (!refs.ok || !stashes.ok) return null
   return { ...parseRefs(refs.stdout), stashes: parseStashList(stashes.stdout) }
@@ -65,7 +65,7 @@ export async function readRefs(root: string, run: Run = git): Promise<GitSidebar
 /** A commit's detail and its files against its first parent (a root commit against the empty tree). */
 export async function readCommitDetail(root: string, hash: string, run: Run = git): Promise<GitCommitDetail | null> {
   const r = await run(
-    ['-c', 'log.showSignature=false', 'show', '-s', '-z', '--no-color', `--format=${DETAIL_FORMAT}`, '--end-of-options', hash, '--'],
+    [...UTF8_LOG, '-c', 'log.showSignature=false', 'show', '-s', '-z', '--no-color', `--format=${DETAIL_FORMAT}`, '--end-of-options', hash, '--'],
     opts(root),
   )
   if (!r.ok) return null
