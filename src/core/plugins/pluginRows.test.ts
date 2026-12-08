@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { inSafeMode, panelCommands, panelInfo, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
+import { inSafeMode, panelCommands, panelIconOf, panelInfo, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
 
 const row = (over: Partial<PluginRow> = {}): PluginRow => ({
   id: 'hello-panel',
@@ -170,6 +170,21 @@ describe('sidebarViewsOf', () => {
     expect(sidebarViewsOf(listed('database'))[0]).toMatchObject({ key: 'hello-panel:side', icon: 'database' })
     expect(sidebarViewsOf(listed('rocket-ship'))[0]).not.toHaveProperty('icon')
     expect(sidebarViewsOf(listed(undefined))[0]).not.toHaveProperty('icon')
+  })
+
+  // Plugin rail icons: a panel tab wears the icon of the sidebar view that shows it, else its plugin's first one
+  it('names the icon a panel tab wears', () => {
+    const p = withSide({
+      contributes: {
+        commands: [],
+        panels: [{ id: 'hello', title: 'Hello' }, { id: 'other', title: 'Other' }],
+        sidebar: [{ id: 'side', title: 'Hello side', panel: 'hello', icon: 'database' }]
+      }
+    })
+    expect(panelIconOf([p], 'hello-panel', 'hello')).toBe('database')
+    expect(panelIconOf([p], 'hello-panel', 'other')).toBe('database')
+    expect(panelIconOf([withSide()], 'hello-panel', 'hello')).toBeUndefined()
+    expect(panelIconOf([p], 'gone', 'hello')).toBeUndefined()
   })
 
   it('leaves out a plugin not granted panels.register', () => {

@@ -174,7 +174,7 @@ import {
   type PaneNode
 } from '../../core/panes/tree'
 import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseTab, pluginTab, recordTab, sessionTab } from '../../core/panes/tabId'
-import { panelCommands, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
+import { panelCommands, panelIconOf, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
@@ -4259,6 +4259,15 @@ export default function App(): React.JSX.Element {
   // A plugin's view shows only while its plugin offers it (Phase 2 remaining): one turned off or removed falls back to the
   // session list, its choice kept for when it is back
   const sidebarViews = useMemo(() => (pluginRows === null ? [] : sidebarViewsOf(pluginRows)), [pluginRows])
+  // Plugin rail icons: each panel tab wears its plugin's icon, found from the plugin list as it is drawn (never saved)
+  const pluginTabsShown = useMemo(
+    () =>
+      pluginTabs.map((p) => {
+        const icon = pluginRows === null ? undefined : panelIconOf(pluginRows, p.pluginId, p.panelId)
+        return icon ? { ...p, icon } : p
+      }),
+    [pluginTabs, pluginRows]
+  )
   // What plugins' Host code set in their status items since the list was read (batch C design §1a), by item key. A plugin
   // gone from the list, or no longer running, keeps none: its process ending sets each back anyway
   const [liveStatusText, setLiveStatusText] = useState<ReadonlyMap<string, string>>(new Map())
@@ -6240,7 +6249,7 @@ export default function App(): React.JSX.Element {
                 recordTabs={recordTabs}
                 recordStatuses={recordStatuses}
                 browserTabs={browserTabs}
-                pluginTabs={pluginTabs}
+                pluginTabs={pluginTabsShown}
                 pluginNonces={pluginNonces}
                 browserLoading={browserLoading}
                 agentBusy={agentBusy}

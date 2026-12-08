@@ -5,7 +5,9 @@ import type { KubeFileKind } from '../../../core/kube/types'
 import { displayContextName } from '../../../core/kube/contextName'
 import { useI18n } from '../i18n/I18nProvider'
 import { FileIcon } from './FileIcon'
-import { Film, Globe, Image as ImageIcon, MessageSquare, Monitor, Puzzle, Repeat, Shield, Terminal } from 'lucide-react'
+import { Film, Globe, Image as ImageIcon, MessageSquare, Monitor, Repeat, Shield, Terminal } from 'lucide-react'
+import { SidebarIcon } from './SidebarIcon'
+import type { SidebarIconName } from '../../../core/plugins/sidebarIcons'
 import { SandboxMarker } from './SandboxMarker'
 import { endRenameOnce } from '../lib/renameOnce'
 import { scrollThumb, tabFloor, wheelShift } from './tabStrip'
@@ -68,6 +70,9 @@ export interface PluginPanelTabInfo {
   pluginName: string
   /** The project the panel was opened in, which its page may ask for; `''` for none. */
   projectRoot: string
+  /** The icon its tab wears, from the plugin's sidebar views (plugin rail icons); found from the plugin list each time,
+   *  never saved with the layout. */
+  icon?: SidebarIconName
 }
 
 /** The tabs shown on one pane's tab bar. Draws file tabs, session tabs and record tabs in one row.
@@ -157,6 +162,8 @@ export type WorkbenchTab =
       title: string
       /** Its plugin's name: dimmed after the title, and in the tooltip. */
       pluginName: string
+      /** The icon its plugin's sidebar view names; the puzzle without one. */
+      icon?: string
     }
   | {
       tabId: string
@@ -405,7 +412,7 @@ ${tab.profileTooltip}`
             <FileIcon id="kubernetes" tone="blue" />
           ) : tab.kind === 'plugin' ? (
             <span className="tab-glyph" aria-hidden="true">
-              <Puzzle size={11} />
+              <SidebarIcon name={tab.icon} size={11} />
             </span>
           ) : tab.kind === 'record' ? (
             // Same glyph as the sidebar row's .hiw-g — the same record must not wear two different

@@ -241,6 +241,13 @@ export function sidebarViewsOf(rows: readonly PluginRow[]): SidebarViewEntry[] {
   })
 }
 
+/** The icon a plugin's panel tab wears (plugin rail icons): that of the sidebar view showing the panel, else the plugin's
+ *  first sidebar icon; undefined, the tab draws the puzzle. */
+export function panelIconOf(rows: readonly PluginRow[], pluginId: string, panelId: string): SidebarIconName | undefined {
+  const sidebar = rows.find((p) => p.id === pluginId)?.contributes?.sidebar ?? []
+  return sidebar.find((v) => v.panel === panelId && v.icon)?.icon ?? sidebar.find((v) => v.icon)?.icon
+}
+
 /** At most this many plugin items share the status bar, so plugins never crowd out Astera's own. */
 export const STATUS_ITEMS_MAX = 6
 

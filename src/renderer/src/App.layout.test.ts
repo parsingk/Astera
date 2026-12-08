@@ -113,7 +113,9 @@ describe('plugin panel tabs across a restart', () => {
     expect(app).toMatch(/activeTab\?\.kind === 'plugin'\s*\? pluginTabs\.find\(\(t\) => t\.id === activeTabId\)\?\.projectRoot \|\| undefined/)
   })
 
+  // Plugin rail icons (2026-12-08): each with the icon its plugin names, found as they are drawn
   it('hands the plugin tabs to the pane grid', () => {
-    expect(app).toMatch(/pluginTabs=\{pluginTabs\}/)
+    expect(app).toMatch(/pluginTabs=\{pluginTabsShown\}/)
+    expect(app).toMatch(/const pluginTabsShown = useMemo\(\s*\(\) =>\s*pluginTabs\.map\(/)
   })
 })
