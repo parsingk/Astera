@@ -49,6 +49,12 @@ export function selectionAfterReload(rows: GitCommitRow[], prev: string | null):
 /** What the graph has selected: the uncommitted row or a commit. */
 export type GitSelection = { kind: 'working' } | { kind: 'commit'; hash: string }
 
+/** The scope to look for a sidebar tip in. The current branch's history holds only what that branch reaches, so a tip
+ *  it has not shown is looked for in all branches; otherwise the search pages to the end and finds nothing. */
+export function scopeForTip(scope: 'all' | 'current', rows: GitCommitRow[], hash: string): 'all' | 'current' {
+  return scope === 'current' && !rows.some((r) => r.hash === hash) ? 'all' : scope
+}
+
 export type PanelTarget = { kind: 'repo'; root: string; source: 'project' | 'opened' } | { kind: 'notRepo' } | { kind: 'none' }
 
 /** What the panel shows before the person picks: the project's repository; with no project, the most recently used

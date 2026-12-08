@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GitCommitDetail, GitDiffTarget, GitSidebarRefs, GitStatusSummary, GitWorkTree, OpenedRepo } from '../../../../core/git/panelTypes'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
-import { appendPage, emptyHistory, initialTarget, selectionAfterReload, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
+import { appendPage, emptyHistory, initialTarget, scopeForTip, selectionAfterReload, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
 import { toast } from '../../lib/toast'
 import { useI18n } from '../../i18n/I18nProvider'
 import { CommitDetails } from './CommitDetails'
@@ -157,6 +157,15 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
   const lastKey = useRef<string | null>(null)
   const scopeRef = useRef(scope)
   scopeRef.current = scope
+  /** A sidebar tip clicked while the scope switched to all branches: looked for once the new history is read. */
+  const pendingTip = useRef<string | null>(null)
+  // Queued reads end with the view (a switch of repository or tab), not after it
+  useEffect(
+    () => () => {
+      gen.current++
+    },
+    []
+  )
   const put = (h: HistoryState): void => {
     histRef.current = h
     setHist(h)
@@ -201,6 +210,9 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
       if (h === null) return
       put(h)
       setSel((cur) => (cur?.kind === 'commit' && selectionAfterReload(h.rows, cur.hash) !== null ? cur : firstSelection(s, h)))
+      const tip = pendingTip.current
+      pendingTip.current = null
+      if (tip !== null) await seek(g, tip)
     })
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -284,26 +296,36 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
     }
   }, [root, selectedHash])
 
-  /** A branch, tag or parent: select its commit, reading further pages until it shows or the history ends. */
-  const selectCommit = (hash: string): void => {
-    enqueue(async (g) => {
-      let h = histRef.current
-      while (!h.rows.some((r) => r.hash === hash) && h.more) {
-        put({ ...h, loading: true })
-        const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current }).catch(() => null)
-        if (g !== gen.current) return
-        if (page === null) {
-          put({ ...histRef.current, loading: false })
-          return
-        }
-        h = appendPage(histRef.current, page)
-        put(h)
+  /** Select a commit, reading further pages until it shows or the history ends. */
+  async function seek(g: number, hash: string): Promise<void> {
+    let h = histRef.current
+    while (!h.rows.some((r) => r.hash === hash) && h.more) {
+      put({ ...h, loading: true })
+      const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current }).catch(() => null)
+      if (g !== gen.current) return
+      if (page === null) {
+        put({ ...histRef.current, loading: false })
+        return
       }
-      const index = h.rows.findIndex((r) => r.hash === hash)
-      if (index < 0) return
-      setSel({ kind: 'commit', hash })
-      setReveal((cur) => ({ index, n: (cur?.n ?? 0) + 1 }))
-    })
+      h = appendPage(histRef.current, page)
+      put(h)
+    }
+    const index = h.rows.findIndex((r) => r.hash === hash)
+    if (index < 0) return
+    setSel({ kind: 'commit', hash })
+    setReveal((cur) => ({ index, n: (cur?.n ?? 0) + 1 }))
+  }
+  /** A parent: always in the history already read or below it. */
+  const selectCommit = (hash: string): void => enqueue((g) => seek(g, hash))
+  /** A branch, tag or remote branch from the sidebar: in the current branch's scope a tip it has not shown switches the
+   *  history to all branches first. */
+  const selectTip = (hash: string): void => {
+    if (scopeForTip(scopeRef.current, histRef.current.rows, hash) === scopeRef.current) {
+      selectCommit(hash)
+      return
+    }
+    pendingTip.current = hash
+    chooseScope('all')
   }
 
   const chooseScope = (s: 'all' | 'current'): void => {
@@ -355,7 +377,7 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
             if (total > 0) setSel({ kind: 'working' })
           }}
           onHistory={() => undefined}
-          onTip={selectCommit}
+          onTip={selectTip}
         />
       </ResizableColumn>
       <GitGraph

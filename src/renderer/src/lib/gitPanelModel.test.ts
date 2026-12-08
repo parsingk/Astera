@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, appendPage, commitDate, emptyHistory, initialTarget, scrollToShow, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
+import { GIT_ROW_H, appendPage, commitDate, emptyHistory, initialTarget, scopeForTip, scrollToShow, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -49,6 +49,15 @@ describe('selectionAfterReload', () => {
     expect(selectionAfterReload(rows, 'b')).toBe('b')
     expect(selectionAfterReload(rows, 'z')).toBeNull()
     expect(selectionAfterReload(rows, null)).toBeNull()
+  })
+})
+
+describe('scopeForTip', () => {
+  it('switches to all branches for a tip the current branch has not shown, so the click never pages the whole history for nothing', () => {
+    const rows = [row('a', []), row('b', ['a'])]
+    expect(scopeForTip('current', rows, 'b')).toBe('current')
+    expect(scopeForTip('current', rows, 'z')).toBe('all')
+    expect(scopeForTip('all', rows, 'z')).toBe('all')
   })
 })
 
