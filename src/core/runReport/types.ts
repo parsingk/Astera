@@ -14,6 +14,8 @@ export interface RunReportCheck {
   atLeast?: true
   unstable?: true
   skipped?: true
+  /** The last round's check ran but could not tell whether the work passes (CheckResult.unknown, PE-B part 2) */
+  unknown?: true
   outsideSandbox?: true
 }
 

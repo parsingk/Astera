@@ -71,6 +71,15 @@ interface EditorOwner {
 }
 const owners = new WeakMap<EditorView, EditorOwner>()
 
+/** The editor on screen for each path, so a plugin panel's save into a clean tab is one transaction on it (PE-B part
+ *  1, lib/panelEdit.ts). A path with none is in a tab that is not shown, whose state is in the cache. */
+const liveViews = new Map<string, EditorView>()
+export const liveEditorView = (path: string): EditorView | undefined => liveViews.get(path)
+const showLive = (path: string, view: EditorView): void => void liveViews.set(path, view)
+const hideLive = (path: string, view: EditorView): void => {
+  if (liveViews.get(path) === view) liveViews.delete(path)
+}
+
 /** 어느 인스턴스도 붙잡지 않는 공통 확장. 그래서 이것이 든 상태는 어느 뷰에서든 안전하다 */
 const sharedBase: Extension[] = [
   basicSetup,
@@ -139,6 +148,9 @@ const sharedBase: Extension[] = [
     }
   })
 ]
+
+/** A file's state as a tab would build it, for a plugin panel's save into a tab whose state is not cached. */
+export const buildEditorState = (path: string, content: string, readOnly: boolean): EditorState => makeState(sharedBase, content, path, readOnly)
 
 // Builds the per-file EditorState — the editable/readOnly facets are baked straight into the state so
 // each file's editability is reflected exactly (a switch replaces the whole thing via setState).
@@ -278,6 +290,7 @@ export function FileEditor({
     const view = new EditorView({ parent: hostRef.current!, state: restored.state })
     viewRef.current = view
     curPathRef.current = path
+    showLive(path, view)
     // 이 뷰의 편집이 향할 곳. 경로는 호출 시점에 읽으므로 파일을 갈아타도 따라온다
     // The text and its path are read when it goes, together: the pairing the path argument exists for holds, so App takes
     // it by its path whatever the pane shows by then.
@@ -330,6 +343,7 @@ export function FileEditor({
       closeSearchPanel(view)
       onRetireRef.current(curPathRef.current, view.state, lastScrollRef.current)
       onViewChangeRef.current?.(null)
+      hideLive(curPathRef.current, view)
       view.destroy()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -363,7 +377,9 @@ export function FileEditor({
       lastScrollRef.current = null
       const restored = restoreOrBuild(cache, sharedBase, path, content, readOnly)
       view.setState(restored.state)
+      hideLive(prev, view)
       curPathRef.current = path
+      showLive(path, view)
       if (restored.scroll) view.dispatch({ effects: restored.scroll })
       bumpStateEpoch()
       return

@@ -25,9 +25,11 @@ describe('build-packages', () => {
     try {
       const dist = buildPackage('plugin-sdk', out)
       for (const f of ['esm/index.js', 'esm/index.d.ts', 'cjs/index.js', 'cjs/index.d.ts']) expect(existsSync(path.join(dist, f)), f).toBe(true)
+      // PE-B part 4: the API reference rides in the build, so the package carries the reference of the SDK it types
+      expect(readFileSync(path.join(dist, 'plugin-api.md'), 'utf8')).toBe(readFileSync(path.join(root, 'docs', 'plugin-api.md'), 'utf8'))
       const esm = await import(pathToFileURL(path.join(dist, 'esm', 'index.js')).href)
       const cjs = createRequire(import.meta.url)(path.join(dist, 'cjs', 'index.js'))
-      const exported = ['NOTIFICATION_KINDS', 'PLUGIN_API_VERSION', 'defineCompletionCheckProvider', 'defineJobSourceProvider', 'defineNotificationProvider', 'definePlugin']
+      const exported = ['NOTIFICATION_KINDS', 'PLUGIN_API_VERSION', 'defineAgentToolProvider', 'defineCompletionCheckProvider', 'defineJobSourceProvider', 'defineNotificationProvider', 'definePlugin']
       expect(Object.keys(esm).sort()).toEqual(exported)
       expect(Object.keys(cjs).filter((k) => k !== '__esModule').sort()).toEqual(exported)
       const def = { activate() {} }
@@ -38,9 +40,28 @@ describe('build-packages', () => {
         // The client's types by name: the context's client, and the events onEvent is handed (plugin Phase 3)
         expect(dts, half).toMatch(/import type \{ AsteraClient, AsteraEvent, EventGap \} from ['"]@astera-app\/client['"]/)
         // Nothing of the client is copied in, and the run-time half requires nothing.
-        expect(readdirSync(path.join(dist, half)).filter((f) => f.endsWith('.js'))).toEqual(['index.js'])
+        expect(readdirSync(path.join(dist, half)).filter((f) => f.endsWith('.js'))).toEqual(['index.js', 'panel.js'])
       }
       expect(readFileSync(path.join(dist, 'cjs', 'index.js'), 'utf8')).not.toMatch(/\brequire\(/)
+
+      // PE-B part 2: the panel entry, its lists at run time (the theme variables since 0.4.0) and window.astera in its
+      // declarations
+      for (const f of ['esm/panel.js', 'esm/panel.d.ts', 'cjs/panel.js', 'cjs/panel.d.ts']) expect(existsSync(path.join(dist, f)), f).toBe(true)
+      const panelEsm = await import(pathToFileURL(path.join(dist, 'esm', 'panel.js')).href)
+      const panelCjs = createRequire(import.meta.url)(path.join(dist, 'cjs', 'panel.js'))
+      expect(Object.keys(panelEsm).sort()).toEqual(['PANEL_ERROR_CODES', 'PANEL_METHODS', 'PANEL_THEME_VARIABLES'])
+      expect(Object.keys(panelCjs).filter((k) => k !== '__esModule').sort()).toEqual(['PANEL_ERROR_CODES', 'PANEL_METHODS', 'PANEL_THEME_VARIABLES'])
+      expect(readFileSync(path.join(dist, 'esm', 'panel.d.ts'), 'utf8')).toMatch(/declare global/)
+      expect(readFileSync(path.join(dist, 'cjs', 'panel.js'), 'utf8')).not.toMatch(/\brequire\(/)
+      // Loaded by its name through the exports map, the way a panel's build or a test does
+      const consumer = path.join(out, 'consumer')
+      const installed = path.join(consumer, 'node_modules', '@astera-app', 'plugin-sdk')
+      mkdirSync(installed, { recursive: true })
+      cpSync(path.join(root, 'packages', 'plugin-sdk', 'package.json'), path.join(installed, 'package.json'))
+      cpSync(dist, path.join(installed, 'dist'), { recursive: true })
+      const run = (args) => execFileSync(process.execPath, args, { cwd: consumer, encoding: 'utf8' }).trim()
+      expect(run(['--input-type=module', '-e', "import('@astera-app/plugin-sdk/panel').then((m) => console.log(m.PANEL_METHODS.length))"])).toBe('20')
+      expect(run(['-e', "console.log(require('@astera-app/plugin-sdk/panel').PANEL_METHODS.length)"])).toBe('20')
     } finally {
       rmSync(out, { recursive: true, force: true })
     }
@@ -51,6 +72,7 @@ describe('build-packages', () => {
     try {
       const dist = buildPackage('client', out)
       for (const f of ['esm/index.js', 'esm/index.d.ts', 'cjs/index.js', 'cjs/index.d.ts']) expect(existsSync(path.join(dist, f)), f).toBe(true)
+      expect(existsSync(path.join(dist, 'plugin-api.md'))).toBe(false)
       const esm = await import(pathToFileURL(path.join(dist, 'esm', 'index.js')).href)
       const cjs = createRequire(import.meta.url)(path.join(dist, 'cjs', 'index.js'))
       expect(Object.keys(esm).sort()).toEqual(Object.keys(cjs).filter((k) => k !== '__esModule').sort())

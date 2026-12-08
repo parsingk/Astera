@@ -61,7 +61,7 @@ export function replyNote(r: CommandReply, t: T, fallback: string, o: { reason?:
   if (code === 'RUNTIME_PERMISSION_DENIED' && typeof error === 'string') return error
   if (code === 'RUNTIME_OFFLINE') return t('jobs.runtime.unreachable')
   if (code === 'HOST_NOT_RUNNING' && typeof error === 'string') return error
-  if (o.reason === true && typeof error === 'string' && error !== '') return `${fallback} — ${error}`
+  if (o.reason === true && typeof error === 'string' && error !== '') return `${fallback}: ${error}`
   return fallback
 }
 

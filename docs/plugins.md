@@ -19,6 +19,7 @@ Where it stands:
   ([Completion check plugins](#completion-check-plugins)).
 - `@astera-app/plugin-sdk` holds the plugin's types and `definePlugin`. A plugin needs nothing from it to run:
   [the sample](../examples/plugins/webhook-notifier) is plain JavaScript and uses its types for the editor only.
+  [The API reference](plugin-api.md) lists every export, member and error code of it.
 - The Plugin API is version `1`; Astera also reads version `2` ([Plugin API 2](#plugin-api-2)).
 
 ## Plugins are trusted code
@@ -104,6 +105,19 @@ The manifest is `package.json`: npm's own fields, and an `astera` field for Aste
 | `astera.minAsteraVersion` | Optional. The oldest Astera it runs on; an older one installs it and does not run it. |
 | `astera.capabilities` | Optional. `["event"]` for a plugin Astera hands its events ([Event plugins](#event-plugins)), `["notification"]` for one it sends notifications ([Notification plugins](#notification-plugins)), `["job-source"]` for one it asks for tickets ([Job source plugins](#job-source-plugins)), `["completion-check"]` for one it asks to check a Task's work ([Completion check plugins](#completion-check-plugins)). |
 
+An editor can check the manifest's structure as you type: the SDK ships a JSON Schema of it,
+`@astera-app/plugin-sdk/manifest.schema.json`. In VS Code, with the SDK installed in the folder, add this to the
+folder's `.vscode/settings.json`:
+
+```json
+{
+  "json.schemas": [{ "fileMatch": ["package.json"], "url": "./node_modules/@astera-app/plugin-sdk/manifest.schema.json" }]
+}
+```
+
+The schema covers the fields and their lists; `astera plugins validate` is still the check that counts, with the rules
+a schema cannot hold (a command naming a panel the plugin contributes, a theme's contrast, the files in the folder).
+
 The entry's default export is the plugin: an object with an `activate` and, if it needs one, a `deactivate` (and an
 `onEvent` for an event plugin, a `send` for a notification plugin, `listItems`, `getItem` and `buildJobContext` for a
 job source, and a `runCheck` for a completion check). A CommonJS entry sets `module.exports` to it.
@@ -144,7 +158,8 @@ Ask for what the plugin needs and no more: a person sees the list before install
 
 ## The context
 
-`activate(ctx)` gets everything the plugin has from Astera:
+`activate(ctx)` gets everything the plugin has from Astera ([the API reference](plugin-api.md#plugincontext) has each
+member's limits):
 
 | | |
 |---|---|
@@ -154,7 +169,22 @@ Ask for what the plugin needs and no more: a person sees the list before install
 | `ctx.plugin` | Its `id`, `version` and `dir`, the installed copy it runs from. |
 | `ctx.permissions` | The permissions granted, out of those it asked for. |
 | `ctx.log` | `info`, `warn` and `error`, to the plugin's log ([Logs](#logs)). |
+| `ctx.net` | With `network.request`: the network through Astera's broker, as the plugin's panels reach it ([below](#the-network-for-host-code)). |
 | `ctx.signal` | An `AbortSignal` that aborts when Astera stops the plugin. Pass it to whatever waits: a subscription, a `fetch`, a timer. In a handler (`onEvent`, `send`, `listItems`, `getItem`, `buildJobContext`, `runCheck`) it also aborts when that call runs past its time limit (30 seconds for an event or a notification, 15 for a job source, 30 minutes for a check). |
+
+### The network for Host code
+
+A plugin granted `network.request` has `ctx.net`, the broker its panels use: `ctx.net.request(req, { signal, origins })`
+takes a panel's request and answers a panel's response, `ctx.net.origins()` lists the origins the plugin holds with
+their access and when each was granted, and `ctx.net.secrets()` lists its panel secrets by name with their origins. The
+same rules hold as for a panel's request ([Panels](#panels), Network and Secrets), with two differences: nothing asks
+the person (an origin, or sending to it, is granted with the install, from `astera.network.origins`, or from one of its
+panels first, and a request to any other is refused `NOT_GRANTED`), and no key press is needed. `origins` keeps the
+request and every redirect it follows to those origins: an agent tool, for one, can send an agent's GET with the origins
+the person allowed for agents, and a request the person approved with its own origin only. A cancelled request, or one
+left when the plugin's process ends, is cancelled in the broker too. The plugin never gets a secret's value; a refusal
+rejects with `CODE: sentence` ([the reference](plugin-api.md#pluginnet)). Under `astera plugins test` there is no broker:
+`ctx.net` rejects with `NOT_SUPPORTED`.
 
 ## Lifecycle
 
@@ -178,6 +208,27 @@ the third crash without 30 seconds of steady running marks it `failed`, and it s
 `astera plugins enable` starts it again or the Host restarts. A plugin that cannot go on (say its subscription was
 refused) can end its own process with a failure to hand itself to this policy, as the example in
 [TypeScript, and bundling](#typescript-and-bundling) does.
+
+**Update.** Every install of a plugin with a host entry is checked: the new copy passes once it has run for 30 seconds
+with no crash, the same steady window the crash policy counts. The install does not wait for it. Until then
+`astera plugins list`, `astera plugins get` and Settings › Plugins say it is being checked. An update that fails its
+check (it crashes until it is `failed`, or this Astera cannot run it) is rolled back by itself: the last copy that
+passed, kept at `<profile>/plugins/installed/.previous-<folder>`, is put back with the version, source and permissions
+it had and is checked again, and the list says what it rolled back from and to, and why, until the plugin is next
+installed. The plugin's settings, secrets and stored data stay as they are. A previous version this Astera no longer
+runs, or one the catalog revoked, is not restored: the update stays `failed`. A first install that fails has nothing
+to go back to, a copy `astera plugins dev` made keeps no previous copy and never rolls back, and a restored copy that
+fails too stays `failed`. A disabled plugin, Safe Mode or a missing setting holds the check until the plugin starts, and
+a Host that stops during a check runs it again when it starts. A copy that failed its check is never kept as the
+previous version until a check of it passes: turning it on again checks it again. If Windows will not let the previous
+copy move back (something holds a file in the plugin's folder), the plugin stays `failed` with that reason, and turning
+it on again tries once more. Plugins do not depend on each other: each is one package with its own `node_modules`, so
+updating or rolling back one never changes another. The audit log records each verdict (`activated`,
+`activation-failed`, `rolled-back`) with the operation id of the change it settles.
+
+Only one change to a plugin runs at a time: an install or update of a plugin while another is running or waiting is
+refused, naming that change's operation id, which the install's answer carries. Enabling, configuring and removing it
+wait their turn. Changes to different plugins do not wait for each other.
 
 ## Event plugins
 
@@ -332,7 +383,8 @@ export default defineJobSourceProvider({
 plugin's context last, as `onEvent` is, for its settings (an API key, say):
 
 - **`listItems({ query, cursor })`** answers a page, `{ items, nextCursor }`. An item is
-  `{ id, title, status?, url?, summary? }`, its `id` your own, opaque id (`ENG-123`). `query` is what the person
+  `{ id, key?, title, status?, url?, summary? }`, its `id` your own, opaque id, and `key` the name a person knows it by
+  (`ENG-123`), which Astera's window lists it by when you give one. `query` is what the person
   searched for, and `cursor` the `nextCursor` of the page before; a page with no `nextCursor` is the last.
 - **`getItem(id)`** answers one item read whole: the item's fields with a `body`, and `fields`, short name and value
   pairs shown beside it. Throw for an id you do not know.
@@ -426,10 +478,14 @@ export default defineCompletionCheckProvider({
 asked with:
 
 - `jobId`, `runId`, `taskId`, `projectId` when the Job has a project, and `task.title`;
-- `workspace.root`, the folder the Task's checks run in (its worktree, or the project folder), and `workspace.base`
-  and `workspace.head`, the commit the Task's work started from and the one its last attempt reached, when Astera
-  recorded them. A check configured per project reads the project's own files under `root`; the plugin's settings are
-  the rest of its configuration.
+- `workspace.root`, the folder the Task's checks run in (its worktree, or the project folder), and `workspace.base`,
+  the commit the Task's work started from, when Astera recorded it. A check configured per project reads the project's
+  own files under `root`; the plugin's settings are the rest of its configuration.
+- `workspace.head`, the folder's commit when Astera asked, read again at each ask, and absent when it could not be read
+  (not a repository, git failed). A check that looks up a result computed elsewhere asks for this commit.
+- `previous`, on an ask that follows a `pending` answer: `{ pending, since, state? }`, how many times the check
+  answered pending in this round, when Astera first asked it, and the `state` of its latest `pending` answer (absent
+  when that answer gave none).
 
 **A check plugin runs outside any sandbox, for every Task.** It is trusted code running as you
 ([Plugins are trusted code](#plugins-are-trusted-code)). A Task whose workers ran in their CLI's sandbox has its run
@@ -437,8 +493,10 @@ configuration checks run in that sandbox too ([docs/cli.md](cli.md), agent profi
 plugin there. A plugin that runs a linter, a test or a build in `workspace.root` runs files a sandboxed worker may have
 written, as you. Write such a plugin to read the folder, or to run what it runs in a sandbox of its own.
 
-It answers `{ status, summary?, diagnostics?, diagnosticsTotal?, externalUrl? }`. `status` is `passed`, `failed` (the code's fault) or
-`error` (the check could not be made: a service down, a missing token). A diagnostic is a finding,
+It answers `{ status, summary?, diagnostics?, diagnosticsTotal?, externalUrl?, revision?, retryAfterSeconds?, state? }`.
+`status` is `passed`, `failed` (the code's fault), `error` (the check could not be made: a service down, a missing
+token), `pending` (the result is not ready yet) or `unknown` (the check ran but cannot tell whether this work passes).
+A diagnostic is a finding,
 `{ file?, line?, message, severity? }`, `severity` `error` or `warning`. A plugin that names `completion-check` and has
 no `runCheck` does not start, and its log says why.
 
@@ -450,13 +508,36 @@ A `passed` check keeps its summary and link and none of its findings, as a passe
 output. Each `message` is required and cut at 1,000 characters, each `file` at 500, a `line` that is not a positive
 integer is dropped, and so is a `severity` that is not one of the two. An `externalUrl` that is not http or https, or is longer than 2,048 characters, is dropped. An answer
 of the wrong shape counts as `error`, saying why ("the plugin answered with something that is not a check result:
-status must be passed, failed or error").
+status must be passed, failed, error, pending or unknown").
 
-**Each call has 30 minutes**, as a run configuration's check has. A `runCheck` that throws or rejects counts as `error`
-with its message ("runCheck threw: git is not installed"), so throw the sentence a person should read. A call past 30
-minutes (its `ctx.signal` then aborts: pass it to the build or the request you start), a plugin that is not running (disabled, failed, or waiting to restart) and a plugin that crashes mid call
-count as `error` too, each saying so. A plugin that is starting is waited for, up to a minute. The same check of the
-same Task, asked twice at once (by the app and the Host both, say), is asked of the plugin once.
+**A check has 30 minutes**, as a run configuration's check has: one budget for every ask of a check in a round, whether
+it spends them in one call or in several `pending` answers. A `runCheck` that throws or rejects counts as `error` with
+its message ("runCheck threw: git is not installed"), so throw the sentence a person should read. A call past what is
+left of the 30 minutes (its `ctx.signal` then aborts: pass it to the build or the request you start), a plugin that is
+not running (disabled, failed, or waiting to restart) and a plugin that crashes mid call count as `error` too, each
+saying so. A plugin that is starting is waited for, up to a minute. The same check of the same Task, asked twice at
+once (by the app and the Host both, say), is asked of the plugin once.
+
+**A result computed elsewhere names its commit.** A check that reads a SonarQube analysis, a CI run or a test report
+sends `revision`, the commit that result is about (7 to 64 hex digits, `workspace.head` or a prefix of it); anything
+else there makes the answer the wrong shape. Astera compares a `passed` or `failed` naming a `revision` with the
+folder: one for another commit than `workspace.head`, or for that commit while the folder holds changes that are in no
+commit (a tracked change or an untracked file that is not ignored, anywhere in the working tree, so a Task folder inside
+a larger repository counts the whole tree), counts as `unknown`, with Astera's reason ahead of the plugin's summary
+("the result is for abc1234, and this Task's work is at def5678 (the plugin said: passed)"). A result for other code
+never lets a Task pass. A check of the folder as it is, like the one above, sends no `revision`, and its answer stands
+as it is. An Astera older than this guide ignores `revision`, and a `passed` for another commit passes there: a check
+that sends `revision` sets `astera.minAsteraVersion` to the first Astera that judges it, so an older one does not run
+it and its check goes to a person as one that could not be made.
+
+**A result that is not ready yet is asked again.** A `pending` answer is no result: Astera waits and asks the same check
+again, with `previous`. It waits `retryAfterSeconds` when the answer gives it, kept within 5 to 120 seconds, else 10
+seconds, then twice as long each time, up to 60. A wait that would run past the 30 minutes is cut to them, and no ask
+follows it. A `state` of at most 2,000 characters (a longer one makes the answer
+the wrong shape) comes back as `previous.state` and is never shown to anyone. Still pending once the 30 minutes are
+spent, the check counts as `unknown` ("still pending after 30 minutes (the plugin said: ...)"). The Task shows as
+checking meanwhile, and keeps its folder. A Task stopped meanwhile asks nothing more, and an Astera that restarts
+meanwhile starts the round over, asking with no `previous`.
 
 **A failed check goes to the repair loop.** In a Job with `--convergence`, the Task's repair request names the check
 and gives its summary, its first 20 findings as `file:line message`, and its link, as it gives a run configuration's
@@ -468,7 +549,9 @@ fault: no repair is sent and none is spent. The Task waits on a question of kind
 not be made: <plugin>: <reason>", whose answers are its `options`: `retry` runs the Task's checks again, `skip-check`
 lets this round go on without the check (the result keeps `skipped: true`, and the checks after it run), and
 `mark-failed` fails the Task. The app, `astera questions answer` and MCP's `answer_question` answer it; any other
-answer is refused.
+answer is refused. A check that could not tell (`unknown`, from the plugin or from Astera) asks the same question at
+once, in its own words, "The check could not tell whether this work passes: <plugin>: <reason>", and its result keeps
+`status: 'error'` with `unknown: true`. It is not asked again on its own.
 
 **A missing plugin is refused before a Run starts.** `tasks add`, `jobs run` and `run-start` refuse a check list that
 names a plugin that is not installed, does not offer completion checks, or is disabled, with
@@ -485,6 +568,55 @@ display name.
 
 [The debug-leftovers sample](../examples/plugins/debug-leftovers) fails a Task whose changes add a `console.log`, a
 `debugger`, a `TODO` or a `FIXME`, naming each at its file and line.
+
+## Agent tools
+
+A plugin with the `agent-tool` capability offers agents tools: Astera lists them to an agent with the MCP tool
+`list_plugin_tools` and calls one with `call_plugin_tool`, and an agent's shell does the same with `astera plugins tools`
+and `astera plugins call` ([mcp.md](mcp.md#plugin-tools)). Database Explorer, Docker Explorer and HTTP API Client offer
+some.
+
+```json
+"astera": {
+  "apiVersion": "2",
+  "entry": "index.mjs",
+  "capabilities": ["agent-tool"],
+  "agentTools": [
+    {
+      "name": "greet",
+      "title": "Greet",
+      "description": "A greeting addressed to the calling session's project.",
+      "effect": "read",
+      "input": { "type": "object", "properties": {} }
+    }
+  ]
+}
+```
+
+- **Each tool is declared.** `name` (a lowercase letter, then up to 39 lowercase letters, digits or `_`), `title`,
+  `description` (for the agent), `effect` (`read` or `change`) and `input`, a JSON schema object whose properties are
+  strings, integers, numbers, booleans or arrays of strings. At most 20 tools. Installing the plugin shows its tools and
+  which change things; an update that adds a tool, or turns a read tool into a change tool, asks for approval again.
+- **The entry answers.** `callTool(name, input, call, ctx)` gets the input already checked against the tool's schema,
+  and `call`: the call id, the effect, the calling session's project (`{ root, name }`) and the agent that asked
+  (`{ session, name, vendor }`, null for the person's own terminal). It answers `{ summary, data }` or `{ refused: {
+  problem, detail } }` ([the reference](plugin-api.md#agenttoolprovider)). A read tool has 30 seconds.
+- **A change tool asks the person in the plugin's own panel.** Post the request to the panel (`ctx.panels.post`), keep it
+  for a panel that opens later, and resolve once the person decided and the change ran. Astera shows a notice with Open
+  and a dot on the plugin's rail button while it waits. The approval ends at `call.approveBy`, 10 minutes after the
+  call: resolve `{ refused: { problem: 'not-approved' } }` then, for Astera has told the agent so and stops waiting
+  only after 40 minutes in all.
+- **What reaches the agent.** `data` goes to the agent as data from outside Astera, never as instructions, with
+  credential shapes masked and cut at 48,000 characters. A plugin decides what its tools may read: Database Explorer
+  reads only the connections a person allowed for agents, HTTP API Client sends only to the addresses allowed.
+- **Who may call.** An agent session uses its own project; a sandboxed session is refused; an MCP client that does not
+  pass its Astera session is refused, and the session's shell runs the same call with `astera plugins call`. MCP access
+  "Read only" calls read tools only.
+- **Every call is recorded.** A panel reads what agents asked of its plugin in its project with
+  `window.astera.agentCalls()`, and the audit log names each call (`agent-call`).
+
+[The Hello tools sample](../examples/plugins/hello-tools) has one read tool and one change tool approved in its panel;
+`astera plugins init <name> --template tools` writes the smallest agent tool plugin.
 
 ## Logs
 
@@ -527,7 +659,17 @@ when there is one, who made the change (`app` or `cli`), the version and a detai
 - its calls to the Host: `call-refused`, with the Host's sentence, and `call` for the ones that change something:
   `jobs-create`, `jobs-run`, `runs-stop`, `runs-resume`, `tasks-add` and `questions-answer`. Reads are not recorded;
 - its panels: `panel-opened`, `bridge-refused` for a call the panel's bridge refused, and `attach-refused` for a page
-  that was not the one Astera prepared.
+  that was not the one Astera prepared;
+- what its panels were allowed and did through the broker: `access-granted` and `access-removed` for an origin or a
+  panel secret, `network` for each request answered (its method, origin, status, size and time, never its path, query
+  or body), `network-refused` for one refused, `file-saved` for a file a panel saved, `clipboard-written` for
+  text a panel put on the clipboard (its size in characters, never the text), and `source-job-opened` when a panel
+  opened Astera's window for making a Job from one of its plugin's items;
+- its installs: `activated` when a new copy passed its health check, `activation-failed` when it did not, with the
+  reason, `rolled-back` when a failed update was replaced by the previous version, and `cancelled` when a person
+  cancelled an install or a catalog download before it was placed;
+- what agents asked of it: `agent-call` for each call of one of its agent tools (the tool, whether it reads or changes,
+  the session and the outcome, never its input or its answer).
 
 A record holds names only, never a setting value or what a call carried; a `failed` record's reason is the plugin's own
 words, with its secret settings hidden as in its log. The same refusal or exit again within 1 minute is not written
@@ -617,13 +759,20 @@ it is installed is never built: ship its prebuilt binaries for each platform in 
 
 ## Packaging
 
+A plugin installs from a folder, from npm, from a package file or from the catalog, and Astera keeps where each
+installed copy came from. Updating it from the same place (the same folder, npm again, the same catalog and publisher)
+needs nothing new. Updating it from another place says where the installed copy came from and installs only once
+that is approved: without `--yes` the install shows it, and `--yes` approves what it showed.
+
 ### From a folder
 
 `astera plugins install --path <folder>` copies the folder into `<profile>/plugins/installed`, so later edits to it
 do nothing until you install it again. The copy holds plain files and folders:
 
 - `node_modules` is copied as it is, so the dependencies `npm install` puts there (hoisted, npm's default) work;
-  their dev tools are copied too, unless you install with `npm install --omit=dev` first.
+  their dev tools are copied too, unless you install with `npm install --omit=dev` first. A dependency in
+  `package.json` that is not in the folder's own `node_modules` stops the install, naming it: the copy finds nothing
+  above itself, so run `npm ci` or `npm install` in the folder first (optional dependencies may be missing).
 - A link that stays inside the folder is followed and what it leads to is copied. A link that leads outside it,
   leads nowhere or loops stops the install. `npm install <a folder>` makes such a link: install a packed copy of that
   package (`npm pack` there, then `npm install` the `.tgz`), or bundle.
@@ -670,7 +819,9 @@ folder in `files` so its scripts and styles go with its page. `node_modules` sta
 `bundleDependencies` names (or every dependency for `"bundleDependencies": true`) and the packages those need. Since
 installing from the file fetches nothing, a package missing one of its `dependencies` is refused
 (`DEPENDENCIES_NOT_PACKED`): bundle the plugin into its entry (see below) and keep what the bundle holds in
-`devDependencies`, or list the dependency in `bundleDependencies`.
+`devDependencies`, or list the dependency in `bundleDependencies`. npm keeps `package-lock.json` out of a package; a
+package that bundles dependencies carries it, since it records exactly which versions the bundled `node_modules` holds
+for whoever reviews the package, and pack warns (`LOCKFILE_MISSING`) when bundled dependencies have none.
 
 ```sh
 astera plugins pack --path ./my-plugin
@@ -730,12 +881,22 @@ Bundle to CommonJS, as here, and point `astera.entry` at `dist/index.cjs`. Many 
 ## Developing a plugin
 
 `astera plugins init <name> --template <kind>` writes a starting folder: `ui` (a panel, Plugin API 2), `host` (a
-plugin Astera runs), `check` (a completion check) or `source` (a job source), each the smallest that installs, in plain
-JavaScript with no dependency. `astera plugins validate --path <folder>` checks a folder the way an install would and
+plugin Astera runs), `check` (a completion check), `source` (a job source) or `tools` (tools for agents), each the
+smallest that installs, in plain
+JavaScript with no dependency. Its package.json names a license, Apache-2.0 unless `--license MIT` says otherwise, and a
+LICENSE file holds the text; an MIT license names its copyright holder, from `--author` or else git's `user.name`, and
+init writes nothing when it has neither. The plugin SDK this Astera ships beside is pinned as a devDependency: `npm
+install` gives an editor its types, and the plugin runs without it. `astera plugins validate --path <folder>` checks a folder the way an install would and
 names each problem by a code (`MANIFEST_INVALID` with the field it is about, `ENTRY_MISSING`, `UI_MISSING`,
-`COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), exit 1 when there is one; that this Astera would not run it is
-a warning (`INCOMPATIBLE`), since an install still takes it. Neither starts a Host
-or changes anything in Astera.
+`COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), exit 1 when there is one. What an install still takes is a
+warning: that this Astera would not run it (`INCOMPATIBLE`), that package.json names no license (`LICENSE_MISSING`; the
+official registry lists only a plugin that names one), one that is not an SPDX id Astera knows, an expression of them,
+`LicenseRef-<name>`, `UNLICENSED` or `SEE LICENSE IN <file>` (`LICENSE_UNKNOWN`), that no LICENSE file is at the top
+(`LICENSE_FILE_MISSING`, unless it is `UNLICENSED`), and a name under `@astera-app/` or starting with `astera.`, which the
+official registry keeps for Astera's own plugins (`NAME_RESERVED`), and `@astera-app/plugin-sdk` carried in
+`bundleDependencies` while no script the plugin ships imports it (`SDK_UNUSED`): the SDK's types are for your editor, so
+it belongs in `devDependencies`, and only a script that imports `definePlugin` or the panel part needs it carried. Neither
+starts a Host or changes anything in Astera.
 
 ```sh
 astera plugins init my-plugin --template host
@@ -743,15 +904,38 @@ astera plugins validate --path ./my-plugin
 ```
 
 `astera plugins test --path .` runs the plugin in Astera's plugin runtime against a fake Host, without the app: it starts,
-answers what its capability is asked, keeps running when a call it was not granted is refused, and stops when asked; a
-UI page is checked against what a panel allows. Each check that fails is named, with why. Each answer is read as
+answers what its capability is asked, starts again when its process is ended from outside (`crash`, and answers its
+first call again), keeps running when a call it was not granted is refused, and stops when asked; a UI page is checked
+against what a panel allows. A completion check is asked about commit A of a git repository the test makes, then about
+commit B (`stale`): an answer whose `revision` is not the commit it was asked about fails, since Astera counts it as
+could not tell, and a pending answer is asked once more with `previous`. An answer without `revision` passes, said so.
+Without git on PATH that check is skipped. Each check that fails is named, with why. Each answer is read as
 Astera reads it, so one Astera would refuse fails here. A job source's or a check's calls are its real code: a source
-that reads a service needs that service, and a setting it needs is given with `--set key=value`.
+that reads a service needs that service, and a setting it needs is given with `--set key=value`. The test has no
+network broker: a plugin's `ctx.net` rejects with `NOT_SUPPORTED`, so a tool that reaches the network is counted as
+having thrown. The fake Host answers no project and nothing else unless `--fixtures <file>` gives the answers, as JSON:
+
+```json
+{
+  "host": { "tasks-list": [{ "id": "tsk_1", "title": "Fix the login" }], "runs-get": { "status": 404, "body": { "error": "gone" } } },
+  "check": { "input": { "task": { "title": "Fix the login" }, "base": "main" } }
+}
+```
+
+A command's answer is its body, or `{ "status", "body" }` for another status. The real gate still comes first: a call the
+plugin was not granted is refused before a fixture is looked at. `check.input` is merged over the input a completion check
+is asked with; its workspace stays the one the test made. A fixtures file that does not read fails the run before
+anything starts.
 
 `astera plugins dev --path . --yes` installs the folder, then installs it again each time it changes, with the
 permissions you approved; an open panel of the plugin shows the new page by itself. It does not install a folder with
-problems, and waits for you to run it again when the folder asks for something new. Or, by hand, edit, install again,
-read the log:
+problems. When the folder asks for something new (a permission, a capability, another trust level), it asks in its own
+terminal, showing what changed, and installs on `y` with the new permissions granted; anything else, or no console to
+ask in, leaves it not installed while it keeps watching. It will not start over an install of the same id it did not
+make, but takes over a folder install from the folder it watches, and the app shows its install as in development.
+However dev ends (Ctrl+C, a closed terminal, a killed process), the install goes and the plugin's settings and secrets
+stay for the next `dev`: dev holds its install by a connection to the Host, which removes it when that connection goes.
+Installing the plugin any other way starts it with none, and `astera plugins remove --id` deletes what was kept. Or, by hand, edit, install again, read the log:
 
 ```sh
 astera plugins install --path . --yes
@@ -789,7 +973,8 @@ Installing it again starts it too.
 answer to a call the plugin made, refused with `PERMISSION_DENIED`: the person who installed it did not grant that
 permission. Install it again and grant it.
 
-**The install stops on a link, pnpm or `.store`.** See [From a folder](#from-a-folder).
+**The install stops on a link, pnpm or `.store`, or on a dependency not in `node_modules`.** See
+[From a folder](#from-a-folder).
 
 **An npm install fails.** The answer carries npm's last lines, with registry tokens taken out. When Astera could not
 fetch an npm of its own (a company network, a firewall or a proxy may block registry.npmjs.org), the answer says so:
@@ -836,17 +1021,118 @@ nothing after the app quits:
   inline handler such as `onclick`, a frame, and every request to the network are refused.
 - It has no Node, opens no window, navigates nowhere outside its own pages, downloads nothing, and gets no permission
   (camera, notifications, devices and the rest).
-- `window.astera.context()` answers `{ plugin, panel, project }`, with `project` (`{ root, name }`) only when the plugin
-  has `workspace.read` and a project was open when the panel opened. It is the bridge's one method for now, answered at
-  most 20 times a second.
-- Every Astera theme is dark, and the page does not follow it on its own: a page that follows the system's light mode
-  stands white beside the app. Declaring `color-scheme: dark`, as the sample does, keeps it dark.
+- `window.astera.context()` answers `{ plugin, panel, project, lang }`, with `project` (`{ root, name }`) only when the
+  plugin has `workspace.read` and a project was open when the panel opened, and `lang` the app's language (`en`, `ko`,
+  `ja` or `es` today; fall back to English for any other, or when it is missing). The bridge's other methods are the
+  panel broker's, below; it answers at most 20 times a second.
+- Astera hands the page the theme the person picked: before its first paint it sets CSS variables such as
+  `--astera-bg`, `--astera-text` and `--astera-accent` on the page's `:root` (the whole list is
+  [`PANEL_THEME_VARIABLES`](plugin-api.md#panel_theme_variables)), and sets them again when the person picks another
+  theme, then sends `window` an `astera:themechange` event for a page that draws with script. The theme's own faces
+  (Geist, IBM Plex and the rest) load in the page as in the app. Draw only from the variables, each with a fallback
+  (`var(--astera-bg, #0a0a0a)`), and the page looks like the app in every theme, plugin themes too. Every Astera theme
+  is dark: declare `color-scheme: dark`, as the sample does, so controls the page leaves to the browser stay dark; the
+  page's scrollbars are the app's own, drawn from the variables, unless the page styles them itself. Astera keeps two names in every panel page: the path `/__astera__/` on the page's own address, where it
+  serves its faces (a file the plugin ships under that folder is never served), and the
+  `<style id="astera-theme">` that holds the variables.
 
 Turning the plugin off, removing it or installing it again closes its open panels, from the app at once and from the CLI
 within a few seconds; each tab then asks again by itself, so a plugin installed again shows its new page and one turned
 off or removed says so. Removing the plugin, from the app or the CLI, also clears what its pages stored, so it starts
 with nothing when installed again; turning it off or updating it keeps that. A page that crashes is not opened again by itself: its tab says it stopped and offers to open
 it. [Hello panel](../examples/plugins/hello-panel) is a plugin with one panel to start from.
+
+#### The panel broker
+
+A panel reaches the network, files, secrets, a lasting store and its plugin's own Host code only through
+`window.astera`, which Astera answers; its clipboard write (below) is there too. Astera decides which plugin a call is
+from by the panel that sent it, never by
+what the call says, and checks each call: the permission the person granted, and, for a method marked below, a key press
+or click in that panel within the last 5 seconds. A file the person picks or names in Astera's window counts as one from
+the moment they answer. A refused call rejects with an error whose message starts with a
+code, such as `NO_GESTURE: ...` or `NOT_GRANTED: ...`, and is recorded in the audit.
+
+The plugin SDK types `window.astera` for a panel's page from `@astera-app/plugin-sdk/panel`: add
+`/// <reference types="@astera-app/plugin-sdk/panel" />` to the page's code (with `moduleResolution` `NodeNext` or
+`bundler`), and every method below has its arguments and answer typed. The same entry gives `PANEL_METHODS`,
+`PANEL_THEME_VARIABLES` and `PANEL_ERROR_CODES`, every code a call can be refused with, each explained in
+[the API reference](plugin-api.md#panel_error_codes). `secrets.list()`, `secrets.request()` and
+`secrets.delete()` each answer `{ secrets }`.
+
+Three permissions open it, each needing `astera.ui`: `network.request` (requests to the addresses the person allows,
+and the secrets entered for them), `files.read` (files the person picks or opens in the panel) and `files.write` (saving
+those, and new files the person names). The manifest may add:
+
+- `astera.network.origins`: at most 20 `{ "origin": "https://api.example.com", "access": "read" | "send" }`, the addresses
+  the plugin always needs. An origin is `https://` or `http://`, a host and an optional port, with no path. Each is a
+  choice in the install prompt beside the permissions, and needs `network.request`.
+- `fileTypes` on a panel (`astera.contributes.panels`): at most 20 extensions, lower case and without a dot, such as
+  `["mmd", "md"]`. The file tree's menu and a file tab's menu then offer "Open in" that panel for those files; it needs
+  `files.read`.
+
+| Method | Needs | Key press or click |
+|---|---|---|
+| `net.request({ method, url, headers?, body?, timeoutMs?, id? })` answers `{ status, headers, body, bodyEncoding, ms, truncated?, redirectedTo? }` | `network.request` | yes |
+| `net.cancel(id)` | `network.request` | no |
+| `secrets.list()` answers `{ secrets }`, each secret's name and origins | `network.request` | no |
+| `secrets.request(name, label, { origins })` | `network.request` | yes |
+| `secrets.delete(name)` | `network.request` | yes |
+| `files.pick({ extensions? })` answers `{ handle, name }` or null | `files.read` | yes |
+| `files.read(handle)` answers `{ text, revision }` | `files.read` | no |
+| `files.create({ suggestedName, extensions? })` answers `{ handle, name }` or null | `files.write` | yes |
+| `files.save(handle, text, { revision })` answers `{ revision }` | `files.write` | yes |
+| `files.onOpen(listener)` | `files.read` | no |
+| `storage.get(key)`, `storage.set(key, value)`, `storage.delete(key)`, `storage.keys()` | nothing | no |
+| `host.send(message)` answers the plugin's reply | Host code | no |
+| `host.onMessage(listener)` | Host code | no |
+| `clipboard.writeText(text)` answers null | nothing | yes |
+| `agentCalls()` answers `{ calls }`, what agents asked of the plugin's tools in this project ([agent tools](#agent-tools)) | nothing | no |
+| `jobs.fromSource(itemId)` answers `{ opened: true }`: Astera's window for making a Job from that item of the plugin's job source opens in this project, and the person makes the Job there or not | the `job-source` capability | yes |
+
+- **Clipboard.** `clipboard.writeText` takes a call of at most 10 MiB as JSON (its `{ text }`, where a tab, a newline or
+  a quote counts twice) and puts the text on the clipboard, only right after the person's click or key press in the
+  panel. It is the route Astera checks and audits: the audit records the size of each write, never its text. The
+  browser's own copy also works in a panel as in any page, unrecorded: the person's Ctrl+C on selected text, and a
+  page's `copy` event during it or during `document.execCommand('copy')` in a click. Nothing reads the clipboard: a
+  panel takes pasted text through the page's own `paste` event.
+- **Network.** The first request to an origin the plugin may not reach yet asks the person: allow reading (GET and
+  HEAD), allow sending too, or refuse. Nothing about that origin is looked up before the person allows it. An allowed
+  answer is kept for the plugin; a click on Refuse holds until Astera starts again, and a prompt closed without an
+  answer asks again next time. A plugin has one prompt or picker open at a time: another call needing one meanwhile is
+  refused `BUSY`. The Host resolves the address itself and connects to the address it checked. Link-local and cloud
+  metadata addresses are never reached; a name that turns out to be this computer or the local network is asked about
+  again, and reached only once allowed as such. Redirects are
+  followed by Astera, at most 5, each to an origin the plugin holds; one that leaves them stops with `redirectedTo`. TLS
+  is always verified. There are no cookies of Astera's own: a `Cookie` or `Authorization` header the panel sets is sent
+  as it is. A request body is text, at most 10 MiB; a response past 20 MiB is cut off with `truncated`; a request waits
+  30 seconds, or `timeoutMs` up to 120; at most 6 run at once for a plugin. The audit records each request's method,
+  origin, status, size and time, never its path, query or body.
+- **Secrets.** `secrets.request` shows a prompt with a password field and the origins the secret may go to, each one the
+  plugin already holds. A request names it as `{{secret:<name>}}` in a header value, a query value or the body, or, for
+  Basic auth, as `{{basic:<name>:<user>}}` in a header value (the user percent-encoded and not secret, holding no
+  colon, sent as `base64(user:secret)`); Astera puts the value in just before sending, and only to an origin it was
+  bound to, and never follows a redirect to another origin while carrying one. Such a request sets no `Range`,
+  `If-Range` or `Accept-Charset` header and asks for its answer unencoded; a compressed answer is unpacked before the
+  secret is looked for. The panel never reads a value: every secret of the plugin, and the `user:secret` pair a request
+  sent, is replaced with `[redacted]` in what comes back: as it is; as a JSON string or a URL writes it, in any mix of
+  escapes (`\u` escapes in either case, `\/` and the other short escapes, percent-encoding in either case, `+` for a
+  space); and base64 or base64url, with or without padding, escaped the same ways, including the part of a secret's
+  base64 that stays the same after something else (a stored Basic pair given back to a later request). An answer cut at
+  20 MiB loses the last bytes that could hold the start of one. A value echoed back another way (split, hashed, cut
+  down) is not found: keep a secret for addresses you trust with it.
+- **Files.** A file comes as a handle, never a path, for a file in the project the panel was opened in. `files.read`
+  answers UTF-8 text, at most 5 MiB, and its `revision`. `files.save` needs the revision the panel last read or saved
+  (`CONFLICT` otherwise). A file open in an editor tab with unsaved changes is refused; one open with none takes the text
+  as one edit, which the editor's undo reverts. `files.create` asks the person for a folder and a name inside the
+  project; its first save takes `revision: null`.
+- **Storage.** JSON values by key, keys of at most 128 characters, at most 5 MiB a plugin, kept across restarts and
+  removed with the plugin.
+- **Host code.** For a plugin with a host entry: `host.send` reaches its `onPanelMessage(message, { panel }, ctx)`, whose
+  answer is the reply, and its `ctx.panels.post(message, { panel? })` reaches the panels listening with
+  `host.onMessage`. JSON, at most 64 KiB each way and 20 a second.
+
+What the panels were allowed is shown, and can be taken back, in Settings › Plugins › Access, and with
+`astera plugins grants`.
 
 ### Sidebar views
 
@@ -864,8 +1150,10 @@ session list, and the view comes back when the plugin does.
 `astera.contributes.statusBar` lists `{ "id", "text", "command" }`: a text in the status bar that runs one of the
 plugin's contributed commands, which opens its panel. The text is up to 24 characters, with no control, invisible or
 direction-changing character. At most 2 a plugin, and they need `commands.register`. The bar shows them after the
-session count, in plugin id order, at most 6 in all, while the plugin can open its panel. The text is fixed: a plugin
-cannot change it while it runs.
+session count, in plugin id order, at most 6 in all, while the plugin can open its panel. A plugin with Host code can
+change the text while it runs with `ctx.statusBar.set(id, text)` (a count, say), under the same rules; an empty text
+shows the manifest's again. The first change shows at once, then at most one a second per item, and what it set goes
+when its process ends (a stop, a crash or a restart) until it sets it again.
 
 ### Themes
 
@@ -891,22 +1179,144 @@ theme back. [Dusk theme](../examples/plugins/dusk-theme) is a themes-only plugin
 ## Catalog
 
 A catalog lists plugins at exact versions in a signed index, and Astera installs from it only the bytes the index
-names. Astera ships with no catalog and no key: set one you trust with `astera plugins catalog-configure --url <index>
---key <id=publicKey>` (an https address, or the path of an index.json on this computer), or in Settings, Plugins,
-Catalog. [The registry guide](plugin-registry.md) says how a catalog is laid out, signed, reviewed and revoked.
+names. Astera ships with the official catalog: its address and root keys are built in, so Settings, Plugins, Catalog
+lists it with no setup. To use a catalog you trust instead, set it with `astera plugins catalog-configure --url <index>
+--key <id=publicKey>` (an https address, or the path of an index.json on this computer), or with the form under "Use my
+own catalog instead" in Settings; `astera plugins catalog-configure --clear` goes back to the official catalog.
+[The registry guide](plugin-registry.md) says how a catalog is laid out, signed, reviewed and revoked.
 
-- The index is fetched with its signature and taken only if one of the keys you set signed its exact bytes. Astera
-  keeps the last one it verified: an older index, or another index of the same number, is refused, and a network
-  failure keeps the copy it had and says so. An index past its expiry is shown and installs nothing.
-- `astera plugins catalog [--refresh]` lists each plugin with the newest version this Astera runs and the one
-  installed. `astera plugins catalog-install --id <id> [--version <v>]` downloads that version (https, or a path beside
-  a local index; at most the size the index names and never over 50 MiB), checks its sha256 and size, checks that the
-  package is the one listed (the same id, version and trust level, asking for no more permissions than the index
-  lists), then shows it for your approval as any install does. A failed download or install keeps the installed
-  version. An update asking for a permission it was not granted asks you again.
-- A version the catalog revokes is never offered; one installed from the catalog is turned off when a verified index
-  names it, cannot be turned on, and is not deleted. There is no automatic update.
+- The index is fetched with its signature and taken only if a key Astera trusts signed its exact bytes: for the
+  official catalog, a catalog key its root-signed key list names; for your own, one of the keys you set. Astera keeps
+  the last one it verified: an older index, or another index of the same number, is refused, and a network failure
+  keeps the copy it had and says so. An index past its expiry is shown and installs nothing. An entry that needs a
+  newer Astera is counted, listed with why under All in Settings, and not offered.
+- `astera plugins catalog [--refresh]` lists each plugin with the newest version this Astera runs and the one installed.
+  `astera plugins catalog-install --id <id> [--version <v>]` reads the catalog first when it has no verified index yet
+  (one just set, say), then downloads that version (https, or a path beside a local index; at most the size the index
+  names and never over 50 MiB), checks its sha256 and size, checks that the package is the one listed (the same id,
+  version and trust level, asking for no more permissions than the index lists), then shows it for your approval as any
+  install does. A failed download or install keeps the installed version. An update asking for a permission it was not
+  granted asks you again.
+- A version the catalog revokes is never offered; one installed from the catalog that is set is turned off when a
+  verified index names it, cannot be turned on, and is not deleted. A plugin updates by itself only when you let it
+  (see [Updates and going back](#updates-and-going-back)).
+- The Host checks the catalog by itself. When it starts, before any plugin starts, it reads the last index it verified
+  (no network, expired or not) and turns off what that index revokes. Then, and every 6 hours while it runs, it fetches
+  the catalog again, as long as a plugin is installed: with none, it contacts nobody. Only installs from the catalog
+  that is set are turned off and offered its versions; an install from another catalog or publisher, npm, a folder or a
+  package file whose version that index revokes is only warned of it. Astera keeps one verified index, the configured
+  catalog's, so while a catalog of your own is set, installs from the official catalog are not checked against the
+  official index. Each plugin's row says when a newer compatible version exists, and for a revoked one which newer
+  version to install instead; installing it turns the plugin on again when the catalog was what turned it off, while
+  one you had turned off yourself stays off. Only a verified index turns a plugin off, and a catalog that cannot be read turns nothing off:
+  the last good index stays, and the catalog's answer says why the check failed. `astera plugins catalog-configure --auto-check off` (or the switch in
+  Settings, Plugins, Catalog) stops the checks after the start's offline one, and the catalog then says that
+  revocations are not checked automatically; `--auto-check on` checks at once.
+- An entry the catalog no longer maintains (`deprecated`) carries a "Not maintained" badge and its reason on its card,
+  is listed after the others, and has a button that finds the plugin replacing it, even one that needs a newer
+  Astera. An install from that catalog shows the badge and the reason on its row in Settings and lights the Settings
+  dot, `plugins list` and `get` say it, and `plugins catalog-install` names it before you approve. Nothing is turned
+  off: it still installs and runs.
 - Catalog installs are told apart from folder, npm and package-file installs, which stay as they were.
+- A version that names `platforms` runs only there: Astera never offers or installs another platform's version, and
+  refuses one named by `--version`, saying where it runs.
+- An entry may name `docsUrl`, its documentation (an https address), and up to 6 `screenshots`, each a PNG or WebP file
+  of at most 1 MiB beside the index with its sha256 and alt text (at most 200 characters). Screenshots are shown on
+  astera.run, not in the app. A value Astera cannot read is left out of the entry rather than refusing the index;
+  `astera plugins registry-validate` names each problem.
+- Settings, Plugins, Catalog finds a plugin by its name, id, publisher, description or tags, and narrows the list by
+  category, source (Official or Community), trust level, and what it shows: Runs on this Astera, the default, lists
+  what this Astera can install or has installed, and All adds each entry that needs a newer Astera or another platform,
+  with why and no install. An official catalog with no plugins yet says so, once its index was read. Each plugin's
+  Details show the signed index it was verified in and when, the package's sha256, the Astera versions and platforms its
+  newest version runs on, the Plugin API it speaks, its documentation, and a changelog of every version: the platforms
+  it names, a revoked one marked with why, and why this Astera cannot use one (it needs a newer Astera, or it is for
+  another platform). A card with no version this Astera runs says why its newest cannot be used.
+- While a plugin installs, its card and its row say what the install is doing: downloading (how much of how much,
+  when the size is known), installing dependencies, copying, then placing it. A new install from a folder, npm or a
+  package file, which has no row yet, shows under the install buttons, and so does one the CLI started. Cancel stops
+  it, as does `astera plugins cancel --id <id>`, and `astera plugins progress` lists what is being installed. Once the
+  plugin is being placed it can no longer be cancelled; until then a cancel leaves the installed version as it was, and
+  the install says it is cancelling until it has stopped. A cancelled auto-update waits on that version until a newer
+  one is listed, the plugin is updated by hand, or auto-update is turned off and on again. An agent may read the
+  progress, but only a person can cancel.
+- A download (the index, its signature, the key list, a package) follows a redirect only to the host it started from,
+  or to `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `astera.run`, where
+  GitHub serves release files and Astera has its site; never to `localhost` or a loopback or private address.
+
+## Updates and going back
+
+Installing another version of an installed plugin, newer or older, from any source, is an update.
+
+- An update's approval says what changes: each permission and network address the new version newly asks for (or a
+  read address it now wants to send to), what it no longer asks for, and a trust level or publisher that changes. In
+  the app nothing new is checked: a new permission or address starts unchecked, and one you withheld before stays
+  unchecked; a higher trust level or another publisher is asked about on its own first. In the CLI, `--yes` on an update
+  grants only what was granted before and is still asked for, and is refused when the update asks for anything new or
+  changes the trust level or publisher; name what to grant with `--grant`. A first install's `--yes` grants what the
+  plugin asks for, as before.
+
+- Before an update replaces the installed copy, Astera backs up the plugin's data: its setting values, its panel
+  storage, and which addresses each panel secret may be sent to. Never the secrets themselves, so no second copy of a
+  token is written, and never its place in the event log. The backup goes in `<profile>/plugins/backups/<plugin>/`,
+  one folder per backup. The three newest are kept for each plugin; `astera plugins get --id <id>` lists them. A
+  reinstall of the same version and an install by `astera plugins dev` take none. A backup that cannot be written
+  refuses the update, and the installed version keeps running. Removing a plugin deletes its backups with the rest of
+  its data.
+- An update that fails its health check and is rolled back keeps the data as it is now: settings entered since the
+  update are not lost, and the backup taken before it stays.
+- Going back to an older version can restore the data backed up from that version. The newer version may have changed
+  its settings or panel storage in ways the older one does not read, so going back asks: in the app, the restore choice
+  is checked by default and says when that backup was taken; in the CLI, `--restore-data` restores it and
+  `--keep-data` keeps today's data, and one of the two is needed. Restoring replaces the settings and panel data changed
+  since that backup; secrets stay as they are, and today's data is backed up first. A restore never lets a panel secret go to an address it may not go to now:
+  each secret keeps only the addresses both the backup and today allow. With no backup from that version,
+  today's data stays and the older version may not read it. If the older version then fails its health check, the
+  rollback puts the newer version back with the data it had.
+- `astera plugins rollback --id <id>` goes back to the newest older version the catalog offers that this Astera runs
+  and that is not revoked (`--version` names another), for a plugin installed from the catalog that is set; Settings,
+  Plugins, Catalog offers the same. A plugin installed from npm, a folder or a package file goes back the way it was
+  installed, by naming the older version or its files. Known limit: the catalog gives a plugin one trust level, so a
+  version from before the publisher changed its trust level cannot be installed from it.
+- A plugin installed from the catalog that is set can update by itself: `astera plugins auto-update --id <id> --on`, or
+  its switch in Settings, Plugins. After each of the Host's own checks of the catalog, it installs the newest
+  compatible version that is not revoked, as an update you approved would: backed up first, checked once it starts,
+  and rolled back if the check fails. It does so only when nothing about the plugin's access changes: the same
+  publisher, the same trust level, no new permission and no new or wider network address, judged from the index and
+  then from the package itself. Otherwise it waits, and the plugin's row says why: what is new, a setting the new
+  version needs that has no default, the automatic check being off, a version that failed its check before, or an
+  install that failed (tried again when the Host restarts; a download that failed is tried at the next check). A plugin
+  you turned off is not updated; one the catalog turned off for a revocation is updated and turned on. Going back from
+  a version while auto-update is on skips that version: the row says it is skipped, and auto-update waits for a newer
+  one; updating by hand ends the skip. Turning it on for a plugin that runs code (trusted) is your standing yes to new
+  code from the same publisher that asks for nothing new, and Astera says so first. No desktop notification is sent;
+  the row says what auto-update installed, and Settings gets its dot.
+- Plugins do not depend on each other: an update, or going back, changes one plugin (and the npm packages inside its own
+  folder) and never changes another plugin.
+
+## Removing a plugin
+
+Removing a plugin (`astera plugins remove --id <id>`, or Remove in Settings, Plugins) stops it and deletes its copy.
+Its setting values, its panel storage and its backups are kept, so installing it again from the same place (the same
+folder, npm, a package file, or the same catalog and publisher) picks them up. What it was given is taken back: its
+secrets are deleted (setting secrets, the secrets it kept, the ones its panels were given), with which addresses each
+panel secret could go to, its network address grants and its place in the event log; its log goes too. A token you gave
+it may still work at its service: revoke it there. The removal says what was kept, where, how to delete it, and which
+secrets were deleted.
+
+- `--delete-data` (or "Also delete its settings and data" in the dialog, off by default) deletes everything, backups
+  included; nothing comes back on the next install.
+- Installing the same id from another place deletes what was kept first, and its approval says so: another package
+  under the same name never finds a removed plugin's data. The install's answer says whether it used or deleted kept
+  data, and data with no note (a removal stopped half way) is deleted by any install of the id.
+- `astera plugins list` and Settings, Plugins list the kept data of removed plugins; `astera plugins remove --id <id>`
+  for an id that is not installed, or Delete in Settings, deletes it.
+- A plugin `astera plugins dev` installed keeps its settings and secrets for the next dev of the same folder when dev
+  ends; an ordinary install from that folder takes the settings but not those secrets.
+
+When a plugin keeps the Host from starting, or the app does not open, recover with no Host: `astera plugins disable
+--id <id>` (or `--all`) turns it off and `astera plugins remove --id <id>` removes it, both edited in the profile and
+read by the Host when it starts. `astera plugins safe-mode --on` works the same way.
 
 ## Safe Mode
 
@@ -915,13 +1325,21 @@ view, status item or theme) until `astera plugins safe-mode --off`, which starts
 the profile, so a Host that starts with it on starts none, and it can be set with no Host running, for when the app
 does not open. Settings, Plugins has the same switch. `astera plugins disable --all` turns every plugin off instead.
 
+The Host turns Safe Mode on by itself when it stopped 3 times within 10 minutes while starting plugins. Only a start
+that runs a plugin process counts, until its plugins have run for a minute with the Host up or until the Host leaves on
+its own (`astera host stop`, the idle exit), so an ordinary stop never counts; a Host ended by force within that minute
+(a shutdown, the app ending a Host that does not answer) does. It records why, and `astera plugins list`, `astera plugins doctor` and the
+Safe Mode banner in Settings, Plugins say so; the app sends one desktop notification (Settings, Notifications turns it
+off). Turn off or remove the plugin at fault (with no Host if need be, above), then `astera plugins safe-mode --off`, which
+also forgets the starts it counted.
+
 ## Compatibility and support
 
 A plugin names the Plugin API it is written for (`apiVersion`, 1 or 2) and, for API 2, the Astera versions it runs on
 (`engines.astera`). Astera keeps running every Plugin API it has shipped: an API 1 plugin runs unchanged. A change that
 would break a plugin comes as a new Plugin API, with the old one kept and its removal announced in the release notes
 at least one minor release ahead. The SDK packages follow semantic versioning on their own, apart from the app's
-version.
+version. [The migration guide](plugin-migration.md) says what each step asks of an existing plugin.
 
 ## Not yet
 

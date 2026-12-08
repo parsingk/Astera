@@ -280,8 +280,8 @@ be made, `kind` `check-unavailable`, refuses any answer but `retry`, `skip-check
 `INVALID_ARGUMENTS`: `retry` runs the Task's checks again, `skip-check` goes on without that check this round, and
 `mark-failed` fails the Task; when that check is GitHub CI, `skip-check` is not offered. A question about a GitHub
 lifecycle round (`kind` `github-no-ci`, `github-ci-cap`, `github-external-head`, `github-pr-ambiguous`,
-`github-pr-closed`, `github-ci-outside` — also after a second failure Astera could not classify, or a repair that fixed
-nothing — or `github-carry`) takes only the `options` it lists: `wait` waits again on
+`github-pr-closed`, `github-ci-outside`, the last also after a second failure Astera could not classify or a repair that fixed
+nothing, or `github-carry`) takes only the `options` it lists: `wait` waits again on
 the same head, `no-ci` lets the round pass without CI, `continue` brings GitHub's commits in by fast-forward and
 starts the checks again, `retry` starts the round again, `rerun` reruns the failed jobs of the CI run and waits for
 its new attempt, `pr-<n>` binds pull request n, and `mark-failed` fails the Task.
@@ -365,9 +365,11 @@ repairs against `maxAttempts`, and `failureSummary` and `lastFailure` say what f
 work is done stays Astera's call.
 
 A Task's `detail.checks` are its last round, each a check's `status` (`passed`, `failed`, `timed-out`, `not-run`, or
-`error` for a plugin's check that could not be made) with its `exitCode` and output. A plugin's check, `configId`
+`error` for a plugin's check that could not be made, or, with `unknown: true`, that could not tell whether the work
+passes) with its `exitCode` and output. A plugin's check, `configId`
 `plugin:<id>`, carries its `summary`, its findings as `diagnostics` (`file?`, `line?`, `message`, `severity?`; the first
-20, and none for a passed check), `diagnosticsTotal` when the plugin gave more, and a link as `externalUrl`; one a person
+20, and none for a passed check), `diagnosticsTotal` when the plugin gave more, a link as `externalUrl`, and the commit
+its result named as `revision` (with `revisionNotHead: true` when that was another commit than the Task's); one a person
 let the round go on without is `not-run` with `skipped: true`.
 
 ### Any other command

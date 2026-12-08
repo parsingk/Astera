@@ -265,7 +265,7 @@ export function describePendingToolUse(
           const opt = (o ?? {}) as Record<string, unknown>
           const label = typeof opt.label === 'string' ? brief(opt.label, LABEL_MAX) : ''
           const desc = typeof opt.description === 'string' ? brief(opt.description, DESC_MAX) : ''
-          return desc ? `${i + 1}. ${label} — ${desc}` : `${i + 1}. ${label}`
+          return desc ? `${i + 1}. ${label}: ${desc}` : `${i + 1}. ${label}`
         })
         return [`❓ ${head}`, ...lines].join('\n')
       })

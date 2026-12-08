@@ -23,6 +23,12 @@ local pipe or socket. Of particular interest:
 - a file outside the project being written through the explorer or the editor
 - the `astera` command or the Host acting for someone other than the account that runs them
 
+Plugins: a weakness in Astera's plugin runtime, its network broker, the catalog's signature checks or the installer is
+reported here. A listed plugin that steals data, runs code it should not, or tricks people into granting it permissions
+is reported to the catalog instead, privately, as
+[its security policy](https://github.com/parsingk/astera-plugins/blob/main/SECURITY.md) says; a maintainer revokes it
+first and reviews after. Never paste a token, a secret or a whole log in a public issue.
+
 What an agent session does with the permissions you give it is up to that agent and those
 permissions, and is covered in the Security section of [docs/cli.md](../docs/cli.md).
 

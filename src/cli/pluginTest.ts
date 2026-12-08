@@ -5,16 +5,22 @@
 // the runtime's own profile and a workspace for a completion check live in a temporary folder, removed after.
 //
 // Each check is { name, ok, detail }: `starts`, the capability's contract (each answer read by the Host's own reader, so
-// what Astera would refuse fails here), `denied` (started with only what its capabilities need, it lives through its other
-// calls being refused), `stops`. A restricted UI plugin's page is checked against what its panel loads instead (`page`).
-// A source's or a check's calls are its real code: a job source that reads a service needs that service.
+// what Astera would refuse fails here), for a completion check `stale` (asked about two commits, it answers about the one
+// it was asked about), `crash` (ended from outside, it starts again and answers again), `denied` (started with only what
+// its capabilities need, it lives through its other calls being refused), `stops`. A restricted UI plugin's page is
+// checked against what its panel loads instead (`page`). A source's or a check's calls are its real code: a job source
+// that reads a service needs that service.
+import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { pluginRefusal } from '../core/host/pluginGate'
 import { createEventRing } from '../core/events/eventRing'
 import { logWriterFor } from '../core/log/logWriter'
-import { checkAnswerOf } from '../core/orchestration/pluginChecks'
+import { bodyOf } from '../core/orchestration/commandPluginTools'
+import { checkAnswerOf, judgeRevision, type CompletionCheckInput } from '../core/orchestration/pluginChecks'
+import { treeKillCommand } from '../core/run/kill'
 import { PLUGIN_SERVED_CAPABILITIES, capabilityPermissionProblem, parseManifest, pluginFolderName, type PluginManifest } from '../core/plugins/manifest'
 import { notificationOf } from '../core/plugins/notifications'
 import { coerceSetting, missingRequired, type SettingValue } from '../core/plugins/settings'
@@ -43,6 +49,32 @@ const NOT_A_CHECK_RESULT = 'the plugin answered with something that is not a che
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** Host answers and a check's input from a fixture file (`--fixtures`, PE-B part 3). A host value is the 200 body of that
+ *  command, or `{ status, body }` when it is an object with exactly those two keys and a status from 100 to 599. */
+export interface TestFixtures {
+  host?: Record<string, unknown>
+  check?: { input?: Record<string, unknown> }
+}
+
+/** A fixture file's JSON read as fixtures, or the sentence saying which field is not what it should be. */
+export function fixturesOf(v: unknown): { ok: true; fixtures: TestFixtures } | { ok: false; problem: string } {
+  if (!isObject(v)) return { ok: false, problem: 'the fixtures are an object: { "host": { "<command>": <answer> }, "check": { "input": { ... } } }' }
+  const extra = Object.keys(v).filter((k) => k !== 'host' && k !== 'check')
+  if (extra.length > 0) return { ok: false, problem: `${extra.join(', ')} ${extra.length === 1 ? 'is not a field' : 'are not fields'} of the fixtures; they hold host and check` }
+  if (v.host !== undefined && !isObject(v.host)) return { ok: false, problem: 'host is an object of answers by command name, such as { "tasks-list": [] }' }
+  if (v.check !== undefined && !isObject(v.check)) return { ok: false, problem: 'check is an object holding input' }
+  const check = v.check as Record<string, unknown> | undefined
+  if (check?.input !== undefined && !isObject(check.input)) return { ok: false, problem: 'check.input is an object merged over the input a completion check is asked with' }
+  return { ok: true, fixtures: v as TestFixtures }
+}
+
+/** A fixture's answer as the Host would give it: `{ status, body }` as written, anything else a 200 body. */
+function fixtureAnswer(v: unknown): { status: number; body: unknown } {
+  if (isObject(v) && Object.keys(v).length === 2 && Object.hasOwn(v, 'body') && Number.isInteger(v.status) && (v.status as number) >= 100 && (v.status as number) <= 599)
+    return { status: v.status as number, body: v.body }
+  return { status: 200, body: v }
+}
 
 /** A page's references to what it loads: src and href (either quote, spaces around =), and in CSS url() and @import. */
 const ATTR_REFS = /\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
@@ -149,14 +181,129 @@ async function started(r: PluginRuntime, id: string, folder: string, ms: number)
   }
 }
 
+/** A commit as a sentence names it. */
+const short = (c: string): string => c.slice(0, 7)
+
+/** git in `cwd`, with no GIT_ variable of the caller's steering it, and an author for the test's own commits. */
+function gitIn(gitPath: string, cwd: string): (...args: string[]) => Promise<string> {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
+  const id = ['-c', 'user.name=astera plugins test', '-c', 'user.email=plugins-test@astera.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false']
+  return async (...args) => (await promisify(execFile)(gitPath, [...id, ...args], { cwd, env, timeout: 15_000, windowsHide: true })).stdout.trim()
+}
+
+/**
+ * `stale` (PE-B part 3, spec test): the workspace becomes a git repository, and the check is asked with its head at
+ * commit A, then, after commit B, with its head at B. Each answer is judged as the Host judges one (judgeRevision, the
+ * folder clean): a passed or failed answer naming another commit than the one asked about is what Astera counts as could
+ * not tell. A pending answer is asked once more with `previous`, and that answer judged. Without git it is skipped.
+ */
+async function staleCheck(ask: (input: CompletionCheckInput) => Promise<unknown>, inputAt: (head: string) => CompletionCheckInput, workspace: string, gitPath: string): Promise<TestCheck> {
+  const git = gitIn(gitPath, workspace)
+  const commit = async (n: number): Promise<string> => {
+    await fs.writeFile(path.join(workspace, 'astera-plugins-test.txt'), `commit ${n}\n`)
+    // The person's global excludes and hooks have no say over the test's own commits in its own folder (final review)
+    await git('add', '-f', 'astera-plugins-test.txt')
+    await git('commit', '-q', '--no-verify', '-m', `astera plugins test ${n}`)
+    return git('rev-parse', 'HEAD')
+  }
+  let a: string
+  try {
+    await git('init', '-q')
+    a = await commit(1)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { name: 'stale', ok: true, detail: 'skipped: git is not there, and this check needs it to make two commits' }
+    return { name: 'stale', ok: false, detail: `not checked: git could not make a commit: ${e instanceof Error ? e.message : String(e)}` }
+  }
+  let askedAgain = false
+  let named = 0
+  /** The answer at `head`, a pending one asked once more; null when it stands, else why it fails. */
+  const judgeAt = async (head: string): Promise<string | null> => {
+    const input = inputAt(head)
+    const since = new Date().toISOString()
+    const answerTo = async (i: CompletionCheckInput) => {
+      try {
+        return checkAnswerOf(await ask(i))
+      } catch (e) {
+        // A check that throws is an error Astera records, as in the contract: it names no commit
+        if (e instanceof PluginRequestFailed && e.status === 502) return { status: 'error' as const, summary: e.message }
+        throw e
+      }
+    }
+    let answer = await answerTo(input)
+    if (answer.status === 'pending') {
+      askedAgain = true
+      answer = await answerTo({ ...input, previous: { pending: 1, since, ...(answer.state !== undefined ? { state: answer.state } : {}) } })
+    }
+    if (answer.summary.startsWith(NOT_A_CHECK_RESULT)) return `asked about ${short(head)}: ${answer.summary}`
+    if (answer.revision !== undefined) named++
+    const judged = judgeRevision(answer, { head, clean: true })
+    if (judged.status === 'unknown' && answer.status !== 'unknown')
+      return `asked about ${short(head)}, it answered ${answer.status} for ${short(answer.revision ?? '')}, which Astera counts as could not tell: ${judged.summary}`
+    return null
+  }
+  const first = await judgeAt(a)
+  if (first !== null) return { name: 'stale', ok: false, detail: first }
+  const b = await commit(2)
+  const second = await judgeAt(b)
+  if (second !== null) return { name: 'stale', ok: false, detail: second }
+  const how = named === 0 ? 'answered without a revision, which Astera takes as a check of the folder as it is' : `answered about ${short(a)} and then ${short(b)}, each the commit it was asked about`
+  return { name: 'stale', ok: true, detail: `${how}${askedAgain ? ' (asked again with previous after pending)' : ''}` }
+}
+
+/** Ends a running plugin from outside the way the runtime ends one: on Windows its whole tree with taskkill /T alone (a
+ *  second kill of the same id afterwards could hit the process Windows hands that id next: final review I7), elsewhere the
+ *  process group it leads, or the process when it leads none. */
+export function endFromOutside(
+  pid: number,
+  o: { platform?: NodeJS.Platform; exec?: (file: string, args: string[]) => void; kill?: (target: number) => boolean } = {}
+): void {
+  const kill =
+    o.kill ??
+    ((target: number): boolean => {
+      try {
+        process.kill(target, 'SIGKILL')
+        return true
+      } catch {
+        return false
+      }
+    })
+  const tree = treeKillCommand(o.platform ?? process.platform, pid)
+  if (tree !== null) (o.exec ?? ((file, args) => void execFile(file, args, { windowsHide: true, timeout: 10_000 }, () => {})))(tree.file, tree.args)
+  else if (!kill(-pid)) kill(pid)
+}
+
+/** `crash` (PE-B part 3, spec test): the running plugin is ended from outside; it passes when the runtime starts it again
+ *  within the start time and, for a capability with a contract, its first call answers again. */
+async function crashCheck(r: PluginRuntime, id: string, folder: string, t: TestTimings, again: (() => Promise<string | null>) | null): Promise<TestCheck> {
+  const s = r.status(id)
+  if (s?.status !== 'running' || s.pid === undefined) return { name: 'crash', ok: false, detail: `not checked: it was not running (${s?.reason ?? s?.status ?? 'gone'})` }
+  const pid = s.pid
+  endFromOutside(pid)
+  // Until the runtime has seen that process go: before that it still says running
+  const until = Date.now() + t.startMs
+  while (Date.now() < until) {
+    const now = r.status(id)
+    if (now?.status !== 'running' || now.pid !== pid) break
+    await wait(25)
+  }
+  const back = await started(r, id, folder, t.startMs)
+  if (!back.ok) return { name: 'crash', ok: false, detail: `ended from outside, it did not run again: ${back.why}` }
+  if (again === null) return { name: 'crash', ok: true, detail: 'ended from outside, it was started again and is running' }
+  const problem = await again()
+  return problem === null
+    ? { name: 'crash', ok: true, detail: 'ended from outside, it was started again and answered its first call again' }
+    : { name: 'crash', ok: false, detail: `ended from outside, it ran again but ${problem}` }
+}
+
 /** The capability's contract, asked of a running plugin; each answer read as the Host reads it. */
 async function contract(
   r: PluginRuntime,
   m: PluginManifest,
   folder: string,
   ring: ReturnType<typeof createEventRing>,
-  workspace: string,
-  t: TestTimings
+  t: TestTimings,
+  checkInput: (head?: string) => CompletionCheckInput,
+  stale: { workspace: string; gitPath: string }
 ): Promise<TestCheck[]> {
   const out: TestCheck[] = []
   const ask = (method: string, params: unknown): Promise<unknown> => r.request(m.id, method, params, REQUEST_MS)
@@ -185,7 +332,7 @@ async function contract(
             : { name: c, ok: false, detail: `buildJobContext(${id}): ${context.problem}` }
         )
       } else if (c === 'completion-check') {
-        const input = { jobId: 'job_test', runId: 'run_test', taskId: 'task_test', task: { title: 'astera plugins test' }, workspace: { root: workspace } }
+        const input = checkInput()
         try {
           const answer = checkAnswerOf(await ask('completionCheck.run', { input }))
           out.push(
@@ -198,6 +345,39 @@ async function contract(
           if (e instanceof PluginRequestFailed && e.status === 502) out.push({ name: c, ok: true, detail: `runCheck threw, which Astera records as an error: ${e.message}` })
           else throw e
         }
+        try {
+          out.push(await staleCheck((i) => ask('completionCheck.run', { input: i }), (head) => checkInput(head), stale.workspace, stale.gitPath))
+        } catch (e) {
+          out.push({ name: 'stale', ok: false, detail: e instanceof Error ? e.message : String(e) })
+        }
+      } else if (c === 'agent-tool') {
+        // Each read tool that takes no input is called as an agent's call reaches it, its answer read as the Host reads
+        // it; a change tool waits for the person and a tool that needs input has none to give, so neither is called
+        const all = m.agentTools ?? []
+        const callable = all.filter((x) => x.effect === 'read' && (x.input.required ?? []).length === 0)
+        const failed: string[] = []
+        const threw: string[] = []
+        for (const tool of callable) {
+          const id = `test-${tool.name}`
+          try {
+            const body = bodyOf(m.id, id, await ask('agentTool.call', { id, tool: tool.name, input: {}, effect: 'read', approveBy: null, project: null, agent: null }))
+            if (body.state === 'failed') failed.push(`${tool.name}: ${body.detail}`)
+          } catch (e) {
+            // A tool that throws is answered as a failure with its words, as a check's throw is: within the contract (a
+            // tool reading Docker on a computer without it, say)
+            if (e instanceof PluginRequestFailed && e.status === 502) threw.push(`${tool.name}: ${e.message}`)
+            else failed.push(`${tool.name}: ${e instanceof Error ? e.message : String(e)}`)
+          }
+        }
+        const thrown = threw.length > 0 ? `; threw, which Astera reports as a failure: ${threw.join('; ')}` : ''
+        const rest = all.length > callable.length ? `; ${all.length - callable.length} that change things or need input were not called` : ''
+        out.push(
+          failed.length > 0
+            ? { name: c, ok: false, detail: failed.join('; ') }
+            : callable.length === 0
+              ? { name: c, ok: true, detail: `no read tool takes no input, so none was called${rest}` }
+              : { name: c, ok: true, detail: `called ${callable.map((x) => x.name).join(', ')}, each answered { summary } or { refused } or threw${thrown}${rest}` }
+        )
       } else if (c === 'event' || c === 'notification') {
         const what = c === 'event' ? 'an event' : 'a notification'
         const before = (await logLines(r, folder)).length
@@ -231,8 +411,13 @@ export async function testPlugin(a: {
   launcher: string
   settings?: Record<string, string>
   timings?: Partial<TestTimings>
+  /** Host answers and a check's input (`--fixtures`), already read by fixturesOf. */
+  fixtures?: TestFixtures
+  /** The git `stale` makes its two commits with (default: git on PATH). */
+  gitPath?: string
 }): Promise<{ problems: FolderProblem[] } | { plugin: { id: string; version: string }; ok: boolean; checks: TestCheck[]; warnings?: FolderProblem[] }> {
   const t = { ...TIMINGS, ...a.timings }
+  const fixtures = a.fixtures ?? {}
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-plugin-test-'))
   let runtime: PluginRuntime | null = null
   let folder = ''
@@ -276,14 +461,17 @@ export async function testPlugin(a: {
       host: () => ({ version: a.version, pid: process.pid, startedAt: new Date().toISOString(), features: ['orch', 'requests', 'events'] }),
       orch: {
         call: (async (c: { cmd: string; from?: { plugin?: { id: string; granted: ReadonlySet<string> } } }) => {
+          // The gate first: a fixture answers only a call the grant covers
           const refusal = pluginRefusal(c.cmd, c.from?.plugin)
           if (refusal !== null) return refusal
+          if (fixtures.host !== undefined && Object.hasOwn(fixtures.host, c.cmd)) return fixtureAnswer(fixtures.host[c.cmd])
           if (c.cmd === 'projects-list') return { status: 200, body: [] }
           return { status: 404, body: { error: `${c.cmd} is not answered by plugins test` } }
         }) as never
       },
       log: () => {},
-      timings: { startMs: t.startMs, stopGraceMs: t.stopGraceMs, backoffMs: [100, 100], stableMs: 60_000, failAfter: 1 },
+      // One restart allowed, which `crash` needs to see; a plugin that fails twice running is failed
+      timings: { startMs: t.startMs, stopGraceMs: t.stopGraceMs, backoffMs: [100, 100], stableMs: 60_000, failAfter: 2 },
       events: ring,
       delivery: { retryFirstMs: 50, retryMaxMs: 50 },
       notify: (e) => notificationOf(e, { lang: 'en', objectiveOf: () => 'astera plugins test' })
@@ -307,7 +495,35 @@ export async function testPlugin(a: {
     const up = await started(r, m.id, folder, t.startMs)
     checks.push(up.ok ? { name: 'starts', ok: true, detail: `running with ${m.permissions.length > 0 ? m.permissions.join(', ') : 'no permission'} granted` } : { name: 'starts', ok: false, detail: up.why })
     if (!up.ok) return done(checks)
-    checks.push(...(await contract(r, m, folder, ring, workspace, t)))
+    // A completion check's input: the fixture's over the harness's, the workspace always the harness's own
+    const built = { jobId: 'job_test', runId: 'run_test', taskId: 'task_test', task: { title: 'astera plugins test' } }
+    const checkInput = (head?: string): CompletionCheckInput =>
+      ({ ...built, ...fixtures.check?.input, workspace: head === undefined ? { root: workspace } : { root: workspace, head } }) as CompletionCheckInput
+    checks.push(...(await contract(r, m, folder, ring, t, checkInput, { workspace, gitPath: a.gitPath ?? 'git' })))
+
+    // Ended from outside: started again, and asked its capability's first call once more
+    const ask = (method: string, params: unknown): Promise<unknown> => r.request(m.id, method, params, REQUEST_MS)
+    const firstCall: (() => Promise<string | null>) | null = m.capabilities.includes('job-source')
+      ? async () => {
+          const page = itemsPage(await ask('jobSource.list', {}))
+          return page.ok ? null : `listItems: ${page.problem}`
+        }
+      : m.capabilities.includes('completion-check')
+        ? async () => {
+            try {
+              const answer = checkAnswerOf(await ask('completionCheck.run', { input: checkInput() }))
+              return answer.summary.startsWith(NOT_A_CHECK_RESULT) ? `runCheck: ${answer.summary}` : null
+            } catch (e) {
+              if (e instanceof PluginRequestFailed && e.status === 502) return null
+              return `runCheck: ${e instanceof Error ? e.message : String(e)}`
+            }
+          }
+        : null
+    try {
+      checks.push(await crashCheck(r, m.id, folder, t, firstCall))
+    } catch (e) {
+      checks.push({ name: 'crash', ok: false, detail: e instanceof Error ? e.message : String(e) })
+    }
 
     // Calls refused: started again with only what its capabilities need
     const least = leastGrant(m)

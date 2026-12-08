@@ -344,8 +344,8 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     firstCheckpointHead: () => null,
     diffNames: (cwd, fromHead) => changedNames((args, o) => runGit(args, o), cwd, fromHead),
     // The Host's plugin runtime, through its deps (plugin Phase 5 C8)
-    pluginCheck: (plugin, input) =>
-      d.deps().completionChecks?.run(plugin, input) ?? Promise.resolve({ name: plugin, ...unavailable('this Host runs no plugin checks') }),
+    pluginCheck: (plugin, input, opts) =>
+      d.deps().completionChecks?.run(plugin, input, opts) ?? Promise.resolve({ name: plugin, ...unavailable('this Host runs no plugin checks') }),
     // GitHub CI (GitHub lifecycle §4): this Host's own command, under its own caller
     ...(d.lifecycleCiBegin ? { lifecycleCiBegin: d.lifecycleCiBegin } : {}),
     // Task K: a check starts from the Host's environment (D4, R11) without what the Credentials list hides there (Q5), and

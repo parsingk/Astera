@@ -6,6 +6,7 @@ import {
   lineOfArgs,
   probeText,
   reviewerChipName,
+  showsOpencodeHint,
   externalNameOf,
   withReviewerAdded,
   withReviewerEdited,
@@ -34,6 +35,16 @@ describe('withReviewerAdded', () => {
     expect(r.reviewers[0].id).toMatch(/^ext_[0-9a-f]{8}$/)
     expect(r.reviewBy).toBeNull()
     expect(narrowed(r)).toEqual(r)
+  })
+
+  it('keeps the preset an agent is added from, and the store keeps it too', () => {
+    const r = withReviewerAdded(empty, { name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    if ('error' in r) throw new Error('unexpected')
+    expect(r.reviewers[0].preset).toBe('opencode')
+    expect(narrowed(r)).toEqual(r)
+    const custom = withReviewerAdded(empty, { name: 'Mine', command: 'mine', args: [] })
+    if ('error' in custom) throw new Error('unexpected')
+    expect(custom.reviewers[0]).not.toHaveProperty('preset')
   })
 
   it.each([
@@ -102,6 +113,12 @@ describe('withReviewerEdited', () => {
     const s: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(2).id }
     const r = withReviewerEdited(s, { ...rv(2), name: ' New ', command: ' cmd ', args: ['a b'] })
     expect(r).toEqual({ reviewers: [rv(1), { ...rv(2), name: 'New', command: 'cmd', args: ['a b'] }], reviewBy: rv(2).id })
+    expect(narrowed(r as ReviewerSettings)).toEqual(r)
+  })
+  it('keeps the preset the agent was added from through an edit of its line', () => {
+    const oc = rv(1, { name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    const r = withReviewerEdited({ reviewers: [oc], reviewBy: null }, { id: oc.id, name: 'OpenCode', command: 'opencode', args: ['acp', '--print-logs'] })
+    expect(r).toEqual({ reviewers: [{ ...oc, args: ['acp', '--print-logs'] }], reviewBy: null })
     expect(narrowed(r as ReviewerSettings)).toEqual(r)
   })
   it.each([
@@ -183,6 +200,15 @@ describe('probeText', () => {
     expect(probeText({ ok: true, agent: { name: 'g' } }, t as never)).toBe('settings.reviewer.test.ok {"agent":"g"}')
     expect(probeText({ ok: true, agent: {} }, t as never)).toBe('settings.reviewer.test.ok {"agent":""}')
   })
+  it('falls back to the version the agent printed when its info has none', () => {
+    expect(probeText({ ok: true, agent: { name: 'OpenCode' }, cliVersion: '1.19.6' }, t as never)).toBe('settings.reviewer.test.ok {"agent":"OpenCode 1.19.6"}')
+    expect(probeText({ ok: true, agent: { name: 'OpenCode', version: '1.19.6' }, cliVersion: '1.19.6' }, t as never)).toBe('settings.reviewer.test.ok {"agent":"OpenCode 1.19.6"}')
+  })
+  it('words an agent older than its minimum with both versions', () => {
+    expect(probeText({ ok: false, kind: 'too-old', message: 'm', version: '0.9.0', min: '1.0.0' }, t as never)).toBe(
+      'settings.reviewer.test.too-old {"version":"0.9.0","min":"1.0.0"}'
+    )
+  })
   it.each([
     ['not-found', 'settings.reviewer.test.not-found {}'],
     ['timeout', 'settings.reviewer.test.timeout {}'],
@@ -193,6 +219,21 @@ describe('probeText', () => {
     ['protocol', 'settings.reviewer.test.failed {"message":"m"}']
   ] as const)('words %s', (kind, text) => {
     expect(probeText({ ok: false, kind, message: 'm' }, t as never)).toBe(text)
+  })
+})
+
+describe('showsOpencodeHint', () => {
+  const settings = (reviewers: ExternalReviewer[]): ReviewerSettings => ({ reviewers, reviewBy: null })
+  it('shows while an OpenCode is registered, by its key or by its command line', () => {
+    expect(showsOpencodeHint(settings([rv(1, { command: 'opencode', args: ['acp'], preset: 'opencode' })]), 'custom')).toBe(true)
+    expect(showsOpencodeHint(settings([rv(1, { command: 'opencode', args: ['acp'] })]), 'custom')).toBe(true)
+  })
+  it('shows while OpenCode is picked in the add form', () => {
+    expect(showsOpencodeHint(settings([]), 'opencode')).toBe(true)
+  })
+  it('stays hidden for other agents', () => {
+    expect(showsOpencodeHint(settings([rv(1, { command: 'gemini', args: ['--acp'] })]), 'gemini')).toBe(false)
+    expect(showsOpencodeHint(null, 'custom')).toBe(false)
   })
 })
 

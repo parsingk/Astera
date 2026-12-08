@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,12 +6,15 @@ import { createPluginManager, type PluginManager } from './manager'
 import { pluginsCommand } from './commands'
 import { AUDIT_FILE, createPluginAudit } from '../../core/plugins/pluginAudit'
 import type { PluginLaunch, PluginRunStatus, PluginRuntime } from './runtime'
-import { pluginsRoot, readRegistry, writeRegistry } from './registry'
-import { pluginSecrets } from './pluginData'
+import { pluginsRoot, readRegistry, writeRegistry, type PluginRecord } from './registry'
+import { sourceKey } from './installSource'
+import { withPluginsEditLock } from './offline'
+import { panelBindingsFile, pluginSecrets, pluginStorage, storageFile, writePanelBindings } from './pluginData'
 import { NpmMissing, type NpmRun } from './npm'
 import { NpmUnavailable } from './ownNpm'
 import type { PluginCallCounts } from '../../core/plugins/pluginCalls'
 import { tgzOf } from './tarballFixture'
+import { copyPluginFolder } from './copyFolder'
 
 /** A Host from before plugin Phase 5, which serves every capability but completion-check: what an unserved one does. */
 const WITHOUT_CHECKS = ['event', 'notification', 'job-source'] as const
@@ -127,6 +130,31 @@ describe('inspect', () => {
     expect(body(await manager.inspect({ path: bad })).code).toBeUndefined()
   })
 
+  // Mac check 2026-12-08: a plugin folder whose dependencies were never installed (one from the repository, before npm ci)
+  // installed and ran, then failed on its first connection. The copy is the folder, node_modules and all, so what is
+  // missing there is missing in the copy: refused before anything is copied, with a code and the names
+  it('refuses a folder whose dependencies are not in its node_modules, naming them', async () => {
+    const src = await plugin('deps', { top: { dependencies: { pg: '^8.0.0', '@redis/client': '^1.0.0', there: '^1.0.0' }, optionalDependencies: { maybe: '^1.0.0' } } })
+    const dep = async (name: string): Promise<void> => {
+      await fs.mkdir(path.join(src, 'node_modules', name), { recursive: true })
+      await fs.writeFile(path.join(src, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '1.0.0' }))
+    }
+    await dep('there')
+    const shown = await manager.inspect({ path: src })
+    expect(shown.status).toBe(400)
+    expect(body(shown)).toMatchObject({ code: 'PLUGIN_DEPENDENCIES_MISSING', reason: 'pg, @redis/client' })
+    expect(body(shown).error).toBe(`cannot install from ${src}: pg, @redis/client are not in its node_modules: run npm ci or npm install in the folder first`)
+    const r = await manager.install({ path: src, grant: ['jobs.read', 'jobs.create'] })
+    expect(r.status).toBe(400)
+    expect(body(r).code).toBe('PLUGIN_DEPENDENCIES_MISSING')
+    expect(await listed()).toEqual([])
+    // With them there, the same folder installs; an optional dependency may stay missing
+    await dep('pg')
+    await dep('@redis/client')
+    expect((await manager.inspect({ path: src })).status).toBe(200)
+    expect((await manager.install({ path: src, grant: ['jobs.read', 'jobs.create'] })).status).toBe(200)
+  })
+
   // Test matrix T17 screen check: the folder a person picks by mistake is most often some other project, one with a
   // package.json that is no plugin. Said with a code, as no package.json at all is, so the app words it.
   it('says with a code that a package.json with no astera section is no plugin', async () => {
@@ -169,10 +197,14 @@ describe('install', () => {
       installedAt: 1_000,
       installId: expect.stringMatching(/^[0-9a-f]{12}$/),
       dir: dirOf,
-      source: { kind: 'folder', path: src }
+      source: { kind: 'folder', path: src },
+      // PE-D part 1: the change's operation id and its health check ride on the answer, not on the plugin as listed
+      operationId: expect.stringMatching(/^[0-9a-f]{12}$/),
+      activation: 'checking'
     })
     expect(await fs.readFile(path.join(dirOf, 'dist', 'plugin.js'), 'utf8')).toBe('export default {}')
-    expect(await listed()).toEqual([r.body])
+    const { operationId: _op, activation: _check, ...asListed } = body(r)
+    expect(await listed()).toEqual([asListed])
     expect(await leftovers()).toEqual([])
   })
 
@@ -354,15 +386,14 @@ describe('listNow', () => {
     expect((await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })).status).toBe(200)
     hold = true
     const installing = m.install({ path: await plugin('second', { name: '@acme/astera-linear' }), grant: ['jobs.read'] })
-    let listedBehind = false
-    const behind = m.list().then(() => (listedBehind = true))
     const now = await m.listNow()
     expect(now.status).toBe(200)
     expect((body(now).plugins as Array<{ id: string }>).map((p) => p.id)).toEqual(['@acme/astera-jira'])
-    expect(listedBehind).toBe(false)
+    // PE-D part 1: an install's copy runs beside the global queue, so a queued list answers during it too
+    const queued = await m.list()
+    expect((body(queued).plugins as Array<{ id: string }>).map((p) => p.id)).toEqual(['@acme/astera-jira'])
     release()
     expect((await installing).status).toBe(200)
-    await behind
     expect(((await m.listNow()).body as { plugins: unknown[] }).plugins).toHaveLength(2)
   })
 })
@@ -419,7 +450,7 @@ describe('get, enable, disable, remove', () => {
     await fs.mkdir(path.dirname(log), { recursive: true })
     await fs.writeFile(log, 'x\n')
     await fs.writeFile(`${log}.1`, 'y\n')
-    expect(await manager.remove('@acme/astera-jira')).toEqual({ status: 200, body: { id: '@acme/astera-jira', version: '1.0.0', removed: true } })
+    expect(await manager.remove('@acme/astera-jira')).toEqual({ status: 200, body: { id: '@acme/astera-jira', version: '1.0.0', removed: true, deletedSecrets: [] } })
     expect(await fs.readdir(path.dirname(log))).toEqual([])
     expect(await listed()).toEqual([])
     expect(await fs.readdir(pluginsRoot(profile))).toEqual(['installed', 'logs', 'plugins.json'])
@@ -520,6 +551,92 @@ describe('what a Host that stopped half way left behind', () => {
     expect(await leftovers()).toEqual([])
     expect((await fs.readdir(installed())).sort()).toEqual(['@acme+astera-jira', 'astera-other'])
   })
+
+  // PE-D part 1: the previous copy's folder, and a check a Host never finished
+  const JIRA = '@acme+astera-jira'
+  const versionIn = async (folder: string): Promise<string> => (JSON.parse(await fs.readFile(path.join(installed(), folder, 'package.json'), 'utf8')) as { version: string }).version
+  /** Puts `src` (a plugin folder) at installed/<name>. */
+  const placeAt = async (src: string, name: string): Promise<void> => {
+    await fs.mkdir(installed(), { recursive: true })
+    await fs.cp(src, path.join(installed(), name), { recursive: true })
+  }
+  const jiraRecord = (over: Partial<PluginRecord> = {}): PluginRecord => ({
+    id: '@acme/astera-jira',
+    version: '1.0.0',
+    folder: JIRA,
+    enabled: true,
+    granted: [],
+    installedAt: 1_000,
+    source: { kind: 'folder', path: '/x' },
+    ...over
+  })
+
+  // Review Focus 1
+  it('a Host killed after the earlier copy stepped aside as previous and before the new one moved in finds the record copy in place', async () => {
+    await placeAt(await plugin('v1', { version: '1.0.0' }), `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [jiraRecord()])
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).list()
+    expect(await versionIn(JIRA)).toBe('1.0.0')
+    expect(existsSync(path.join(installed(), `.previous-${JIRA}`))).toBe(false)
+  })
+
+  it('a Host killed after the new copy moved in and before its record was written finds the record copy back', async () => {
+    await placeAt(await plugin('v2', { version: '1.1.0' }), JIRA)
+    await placeAt(await plugin('v1', { version: '1.0.0' }), `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [jiraRecord()])
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).list()
+    expect(await versionIn(JIRA)).toBe('1.0.0')
+    expect((await fs.readdir(installed())).sort()).toEqual([JIRA])
+  })
+
+  it('a leftover .previous folder no record names goes', async () => {
+    await placeAt(await plugin('v1', { version: '1.0.0' }), '.previous-astera-gone')
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).list()
+    expect(existsSync(path.join(installed(), '.previous-astera-gone'))).toBe(false)
+  })
+
+  it('a record whose .previous folder is gone loses previous', async () => {
+    await placeAt(await plugin('v2', { version: '1.1.0' }), JIRA)
+    await writeRegistry(pluginsRoot(profile), [
+      jiraRecord({ version: '1.1.0', previous: { version: '1.0.0', source: { kind: 'folder', path: '/x' }, granted: [], installedAt: 1 } })
+    ])
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).list()
+    expect((await readRegistry(pluginsRoot(profile)))[0].previous).toBeUndefined()
+  })
+
+  it('a Host started with a copy under check checks it again and rolls back when it fails', async () => {
+    await placeAt(await plugin('v2', { version: '1.1.0' }), JIRA)
+    await placeAt(await plugin('v1', { version: '1.0.0' }), `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [
+      jiraRecord({
+        version: '1.1.0',
+        activation: { state: 'checking', since: 1, operationId: 'op-before' },
+        previous: { version: '1.0.0', source: { kind: 'folder', path: '/x' }, granted: [], installedAt: 1 }
+      })
+    ])
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, checkMs: 50 })
+    await m.startAll()
+    expect(rt.calls).toContain('start @acme/astera-jira')
+    m.runtimeChanged('@acme/astera-jira', 'failed', 'boom')
+    await vi.waitFor(async () => expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0'))
+    expect(await versionIn(JIRA)).toBe('1.0.0')
+  })
+
+  // Review Focus 4
+  it('a Host restarted while a restored copy is checking checks it again, and a failure leaves it failed', async () => {
+    await placeAt(await plugin('v1', { version: '1.0.0' }), JIRA)
+    await writeRegistry(pluginsRoot(profile), [
+      jiraRecord({ activation: { state: 'checking', since: 1, operationId: 'op-restored' }, rolledBack: { from: '1.1.0', to: '1.0.0', reason: 'boom', at: 1 } })
+    ])
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, checkMs: 50 })
+    await m.startAll()
+    m.runtimeChanged('@acme/astera-jira', 'failed', 'boom again')
+    await vi.waitFor(async () => expect((await readRegistry(pluginsRoot(profile)))[0].activation).toBeUndefined())
+    expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0')
+    expect(await versionIn(JIRA)).toBe('1.0.0')
+  })
 })
 
 describe('a file system that refuses', () => {
@@ -598,6 +715,18 @@ describe('with a runtime (plugin runtime design P11)', () => {
       redact: []
     })
     expect(r.body).toMatchObject({ status: 'running', pid: 7 })
+  })
+
+  // Batch C design §1a: what Host code set in the status bar rides on the row, so an app that connects later shows it
+  it("lists a running plugin's status texts on its row", async () => {
+    const rt = fakeRuntime()
+    const m = withRuntime(rt)
+    await m.install({ path: await plugin(FOLDER), grant: ['jobs.read'] })
+    rt.statuses.set('@acme/astera-jira', { status: 'running', pid: 7, statusText: { count: 'GitLab 2' } })
+    expect(await m.list()).toMatchObject({ body: { plugins: [{ status: 'running', statusText: { count: 'GitLab 2' } }] } })
+    rt.statuses.set('@acme/astera-jira', { status: 'running', pid: 7 })
+    const list = (await m.list()).body as { plugins: Record<string, unknown>[] }
+    expect(list.plugins[0]).not.toHaveProperty('statusText')
   })
 
   // Plugin Phase 3: this Astera runs event plugins
@@ -980,12 +1109,16 @@ describe('settings', () => {
     expect((await m.doctor(ID)).body).toMatchObject({ checks: expect.arrayContaining([{ name: 'settings', ok: true, detail: '3 settings, every required one set' }]) })
   })
 
-  it('forgets the settings and the secrets of a plugin it removes', async () => {
+  // PE-D part 3: a removal keeps the settings and deletes the secrets; deleteData deletes both
+  it('keeps the settings and forgets the secrets of a plugin it removes, and forgets both when asked', async () => {
     const { m } = await install()
     await m.configure(ID, { baseUrl: 'https://a.example.com', token: 't' }, undefined)
     await m.remove(ID)
-    expect(existsSync(path.join(pluginsRoot(profile), 'settings', '@acme+astera-jira.json'))).toBe(false)
+    expect(existsSync(path.join(pluginsRoot(profile), 'settings', '@acme+astera-jira.json'))).toBe(true)
     expect(existsSync(path.join(pluginsRoot(profile), 'secrets', '@acme+astera-jira'))).toBe(false)
+    await m.install({ path: await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } }), grant: [] })
+    await m.remove(ID, { deleteData: true })
+    expect(existsSync(path.join(pluginsRoot(profile), 'settings', '@acme+astera-jira.json'))).toBe(false)
   })
 
   it('answers a plugin with no settings', async () => {
@@ -1058,9 +1191,164 @@ describe('settings', () => {
       await m.install({ path: await plugin(FOLDER), grant: [] })
       // A folder where the settings file goes: a removal cannot delete it as a file.
       await fs.mkdir(path.join(settingsFile(), 'inside'), { recursive: true })
-      const r = await m.remove(ID)
+      const r = await m.remove(ID, { deleteData: true })
       expect(r).toMatchObject({ status: 200, body: { removed: true, warning: expect.stringContaining('could not be deleted') } })
-      expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but its settings or secrets could not be deleted`))).toBe(true)
+      expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but `) && l.includes('could not be deleted'))).toBe(true)
+    })
+  })
+
+  // PE-B part 3 (spec dev): an install plugins dev makes is marked, and its removal on exit keeps settings and secrets
+  // for the next dev of the same id only (the person's decision 3)
+  describe('dev installs and the data they keep', () => {
+    const FOLDER_NAME = '@acme+astera-jira'
+    const settingsAt = (): string => path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.json`)
+    const keptNote = (): string => path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.kept.json`)
+    const cursorAt = (): string => path.join(pluginsRoot(profile), 'cursors', `${FOLDER_NAME}.json`)
+    const manager = () => createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fakeRuntime().runtime, now: () => clock })
+    const source = async (version = '1.0.0'): Promise<string> => plugin(FOLDER, { version, astera: { settingsSchema: SCHEMA } })
+    /** A dev install, configured, then removed as dev removes it on exit. */
+    const keptByDev = async (m: PluginManager): Promise<string> => {
+      const src = await source()
+      expect((await m.install({ path: src, grant: [], dev: true })).status).toBe(200)
+      await m.configure(ID, { baseUrl: 'https://a.example.com', token: 'tok-kept-41' }, undefined)
+      expect((await m.remove(ID, { keepData: true })).status).toBe(200)
+      return src
+    }
+
+    it('marks an install made with dev, and an install without dev clears the mark', async () => {
+      const m = manager()
+      expect((await m.install({ path: await source(), grant: [], dev: true })).body).toMatchObject({ dev: true })
+      expect((await readRegistry(pluginsRoot(profile)))[0].dev).toBe(true)
+      const again = await m.install({ path: await source('1.0.1'), grant: [] })
+      expect(again.body).not.toHaveProperty('dev')
+      expect((await readRegistry(pluginsRoot(profile)))[0]).not.toHaveProperty('dev')
+      // Only true marks it
+      await m.install({ path: await source('1.0.2'), grant: [], dev: 'yes' })
+      expect((await readRegistry(pluginsRoot(profile)))[0]).not.toHaveProperty('dev')
+    })
+
+    it('list and get answer dev: true for a dev install', async () => {
+      const m = manager()
+      await m.install({ path: await source(), grant: [], dev: true })
+      expect((await m.get(ID)).body).toMatchObject({ dev: true })
+      expect(((await m.list()).body as { plugins: Record<string, unknown>[] }).plugins[0]).toMatchObject({ dev: true })
+    })
+
+    it('remove with keepData keeps settings and secrets with a note, and drops the cursor and panel storage', async () => {
+      const m = manager()
+      const src = await source()
+      await m.install({ path: src, grant: [], dev: true })
+      await m.configure(ID, { baseUrl: 'https://a.example.com', token: 'tok-kept-41' }, undefined)
+      await pluginStorage(profile, FOLDER_NAME).set('draft', 'x')
+      await fs.mkdir(path.dirname(cursorAt()), { recursive: true })
+      await fs.writeFile(cursorAt(), '{"version":1,"cursor":"c"}')
+      clock = 5_000
+      expect(await m.remove(ID, { keepData: true })).toEqual({ status: 200, body: { id: ID, version: '1.0.0', removed: true, keptData: true } })
+      expect(existsSync(settingsAt())).toBe(true)
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBe('tok-kept-41')
+      expect(existsSync(storageFile(profile, FOLDER_NAME))).toBe(false)
+      expect(existsSync(cursorAt())).toBe(false)
+      expect(JSON.parse(await fs.readFile(keptNote(), 'utf8'))).toEqual({ id: ID, keptAt: 5_000, by: 'dev', path: src, source: { kind: 'folder', path: src } })
+      expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+    })
+
+    it('refuses keepData for an install plugins dev did not make, and removes nothing', async () => {
+      const m = manager()
+      await m.install({ path: await source(), grant: [] })
+      const r = await m.remove(ID, { keepData: true })
+      expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/plugins dev/) } })
+      expect((await readRegistry(pluginsRoot(profile))).map((x) => x.id)).toEqual([ID])
+    })
+
+    it('a dev install takes kept data over, and the note goes', async () => {
+      const m = manager()
+      const src = await keptByDev(m)
+      expect((await m.install({ path: src, grant: [], dev: true })).status).toBe(200)
+      expect((await m.settings(ID)).body).toMatchObject({ values: { baseUrl: 'https://a.example.com' }, secrets: { token: 'set' } })
+      expect(existsSync(keptNote())).toBe(false)
+    })
+
+    // PE-D part 3 (design, builder check question 2): an ordinary install from the folder dev used takes the settings over
+    // and never the dev's secrets, which were kept for the next dev only (the person's decision 1)
+    it('an install that is not dev from the same folder takes the settings but not the secrets dev kept', async () => {
+      const m = manager()
+      const src = await keptByDev(m)
+      expect((await m.install({ path: src, grant: [] })).status).toBe(200)
+      expect((await m.settings(ID)).body).toMatchObject({ values: { baseUrl: expect.anything() }, secrets: { token: 'unset' } })
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBeUndefined()
+      expect(existsSync(keptNote())).toBe(false)
+    })
+
+    // Final review I5: a dev install never removed (dev killed, or Ctrl+C on Windows) leaves no note; a non-dev install over
+    // it starts with none all the same, and a dev install over it keeps it
+    it('an install that is not dev over a dev install left behind starts with no settings or secrets', async () => {
+      const m = manager()
+      const src = await source()
+      await m.install({ path: src, grant: [], dev: true })
+      await m.configure(ID, { baseUrl: 'https://a.example.com', token: 'tok-left-7' }, undefined)
+      expect((await m.install({ path: src, grant: [], dev: true })).status).toBe(200)
+      expect((await m.settings(ID)).body).toMatchObject({ values: { baseUrl: 'https://a.example.com' }, secrets: { token: 'set' } })
+      expect((await m.install({ path: src, grant: [] })).status).toBe(200)
+      expect((await m.settings(ID)).body).toMatchObject({ secrets: { token: 'unset' } })
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBeUndefined()
+    })
+
+    // PE-B part 3, the person's choice (2026-12-03): dev's connection holds its install, so however dev ends (Ctrl+C on
+    // Windows ends the CLI with no cleanup at all), the Host removes the install as dev's own removal would
+    it('removes a held dev install, keeping its settings and secrets, when the connection holding it goes', async () => {
+      const m = manager()
+      const src = await source()
+      await m.install({ path: src, grant: [], dev: true })
+      await m.configure(ID, { baseUrl: 'https://a.example.com', token: 'tok-held-3' }, undefined)
+      expect(await m.holdDev(ID, 7)).toEqual({ status: 200, body: { id: ID, held: true } })
+      // Another connection going changes nothing
+      expect(await m.devClientGone(8)).toEqual([])
+      expect((await readRegistry(pluginsRoot(profile))).map((r) => r.id)).toEqual([ID])
+      expect(await m.devClientGone(7)).toEqual([ID])
+      expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBe('tok-held-3')
+      expect(existsSync(keptNote())).toBe(true)
+      // Released once: a second close of the same number holds nothing
+      expect(await m.devClientGone(7)).toEqual([])
+    })
+
+    it('leaves an install that is no longer dev when the connection that held it goes', async () => {
+      const m = manager()
+      const src = await source()
+      await m.install({ path: src, grant: [], dev: true })
+      await m.holdDev(ID, 7)
+      await m.install({ path: src, grant: [] })
+      expect(await m.devClientGone(7)).toEqual([])
+      expect((await readRegistry(pluginsRoot(profile))).map((r) => r.id)).toEqual([ID])
+    })
+
+    it('holds only an install plugins dev made, and only for a connection', async () => {
+      const m = manager()
+      await m.install({ path: await source(), grant: [] })
+      expect(await m.holdDev(ID, 7)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/plugins dev/) } })
+      expect(await m.holdDev('nope', 7)).toMatchObject({ status: 404 })
+      expect(await m.holdDev(ID, undefined)).toMatchObject({ status: 400 })
+    })
+
+    it('remove of an id that is not installed deletes its kept data and says so', async () => {
+      const m = manager()
+      await keptByDev(m)
+      expect(await m.remove(ID)).toEqual({ status: 200, body: { id: ID, removed: false, keptDataDeleted: true } })
+      expect(existsSync(settingsAt())).toBe(false)
+      expect(existsSync(keptNote())).toBe(false)
+      expect(await pluginSecrets(profile, FOLDER_NAME).setting.get('token')).toBeUndefined()
+      // Nothing kept and nothing installed: as before
+      expect(await m.remove(ID)).toEqual({ status: 404, body: { error: `no plugin ${ID} is installed` } })
+    })
+
+    it('passes dev and keepData from the Host commands, as the CLI sends them', async () => {
+      const m = manager()
+      const src = await source()
+      const marks = { effects: 0 }
+      const install = await pluginsCommand({ manager: m, cmd: 'plugins-install', args: { path: src, grant: [], dev: true }, role: 'cli', marks })
+      expect(install).toMatchObject({ status: 200, body: { dev: true } })
+      const removed = await pluginsCommand({ manager: m, cmd: 'plugins-remove', args: { id: ID, keepData: true }, role: 'cli', marks })
+      expect(removed).toMatchObject({ status: 200, body: { keptData: true } })
     })
   })
 })
@@ -1120,6 +1408,151 @@ describe('installing from npm', () => {
   const withNpm = (npm: ReturnType<typeof fakeNpm>) => createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: npm.run })
   const ID = '@acme/astera-jira'
   const folderOf = (): string => path.join(installed(), '@acme+astera-jira')
+
+  // PE-D part 1 (spec §5.1): one change per plugin, with an operation id; a plugin's download does not hold up the others
+  describe('one change per plugin', () => {
+    /** An npm whose `pack` waits until the test opens it, and says when it started waiting. */
+    const slowNpm = (npm: ReturnType<typeof fakeNpm>) => {
+      let open = (): void => {}
+      const gate = new Promise<void>((r) => (open = r))
+      let packing = false
+      const run: NpmRun = async (args, o) => {
+        if (args[0] === 'pack') {
+          packing = true
+          await gate
+        }
+        return npm.run(args, o)
+      }
+      return { run, open, packing: () => packing }
+    }
+    const npmInstall = { npm: ID, grant: ['jobs.read'], expect: { name: ID, version: '1.0.0' } }
+
+    it('refuses a second install of one id while the first stages, naming the first operation', async () => {
+      const slow = slowNpm(fakeNpm([{ json: JIRA }]))
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
+      const first = m.install(npmInstall)
+      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      const second = await m.install(npmInstall)
+      slow.open()
+      const done = await first
+      expect(done.status).toBe(200)
+      expect(body(done).operationId).toMatch(/^[0-9a-f]{12}$/)
+      expect(second.status).toBe(409)
+      expect(body(second).error).toBe(`a change to ${ID} is already running (operation ${String(body(done).operationId)})`)
+    })
+
+    it('an install of another id is not held up by a slow npm fetch', async () => {
+      const slow = slowNpm(fakeNpm([{ json: JIRA }]))
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
+      const first = m.install(npmInstall)
+      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      const other = await m.install({ path: await plugin('other plugin', { name: 'other-plugin' }), grant: [] })
+      expect(other.status).toBe(200)
+      expect(slow.packing()).toBe(true)
+      slow.open()
+      expect((await first).status).toBe(200)
+    })
+
+    it('an enable of the id waits for a running install, then runs', async () => {
+      const npm = fakeNpm([{ json: JIRA }, { json: { ...JIRA, version: '1.1.0' } }])
+      await withNpm(npm).install(npmInstall)
+      const slow = slowNpm(npm)
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
+      const update = m.install({ npm: ID, grant: ['jobs.read'], expect: { name: ID, version: '1.1.0' } })
+      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      const disable = m.setEnabled(ID, false)
+      let disabled = false
+      void disable.then(() => (disabled = true))
+      await new Promise((r) => setTimeout(r, 30))
+      expect(disabled).toBe(false)
+      slow.open()
+      expect((await update).status).toBe(200)
+      expect((await disable).status).toBe(200)
+      expect((await readRegistry(pluginsRoot(profile)))[0]).toMatchObject({ version: '1.1.0', enabled: false })
+    })
+
+    // PE-D part 1 final review minor 3: the pass came while the update held the plugin's lock; it still counts
+    it('a copy that passed while an update of it staged is kept as the previous version', async () => {
+      const npm = fakeNpm([{ json: JIRA }, { json: { ...JIRA, version: '1.1.0' } }])
+      await withNpm(npm).install(npmInstall)
+      const slow = slowNpm(npm)
+      const rt = fakeRuntime()
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run, runtime: rt.runtime, checkMs: 40 })
+      await m.startAll()
+      m.runtimeChanged(ID, 'running')
+      const update = m.install({ npm: ID, grant: ['jobs.read'], expect: { name: ID, version: '1.1.0' } })
+      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      await new Promise((r) => setTimeout(r, 120))
+      slow.open()
+      expect((await update).status).toBe(200)
+      const rec = (await readRegistry(pluginsRoot(profile)))[0]
+      expect(rec.previous?.version).toBe('1.0.0')
+      expect(existsSync(path.join(installed(), '.previous-@acme+astera-jira'))).toBe(true)
+    })
+
+    // PE-E part 1 (spec §6.1): what an install is doing, each stage in turn, and nothing left once it fails
+    it('an install’s stages are tracked', async () => {
+      const npm = fakeNpm([{ json: JIRA }])
+      const seen: string[] = []
+      let m: PluginManager | null = null
+      const note = async (): Promise<void> => {
+        const stage = String(((body(await (m as PluginManager).progress()).changes as Record<string, unknown>[])[0] ?? {}).stage)
+        if (seen.at(-1) !== stage) seen.push(stage)
+      }
+      const run: NpmRun = async (args, o) => {
+        await note()
+        return npm.run(args, o)
+      }
+      const copy = async (src: string, dest: string): Promise<void> => {
+        await note()
+        await copyPluginFolder(src, dest)
+      }
+      m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: run, copy })
+      expect((await m.install(npmInstall)).status).toBe(200)
+      expect(seen).toEqual(['downloading', 'installing-dependencies', 'copying'])
+      expect(body(await m.progress()).changes).toEqual([])
+    })
+
+    // Final review minor 10 (no manager test of a cancel mid way) and minor 2 (a cancel taken is not taken again)
+    it('an npm install cancelled while its dependencies install answers cancelled and leaves nothing', async () => {
+      const npm = fakeNpm([{ json: JIRA }])
+      let atInstall = (): void => {}
+      const reached = new Promise<void>((r) => (atInstall = r))
+      let release = (): void => {}
+      const gate = new Promise<void>((r) => (release = r))
+      const run: NpmRun = async (args, o) => {
+        if (args[0] === 'install') {
+          atInstall()
+          // npm takes its time to end, as a real one does
+          await gate
+        }
+        return npm.run(args, o)
+      }
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: run })
+      const installing = m.install(npmInstall)
+      await reached
+      expect((body(await m.progress()).changes as Record<string, unknown>[])[0]).toMatchObject({ id: ID, stage: 'installing-dependencies', cancellable: true })
+      expect(body(await m.cancel(ID))).toEqual({ id: ID, cancelled: true })
+      expect((body(await m.progress()).changes as Record<string, unknown>[])[0]).toMatchObject({ id: ID, cancellable: false, cancelling: true })
+      const again = await m.cancel(ID)
+      expect(again.status).toBe(409)
+      expect(body(again).error).toBe(`${ID} is already being cancelled`)
+      expect(body(again).reason).toBe('cancelling')
+      release()
+      const r = await installing
+      expect(r.status).toBe(409)
+      expect(body(r)).toEqual({ error: `${ID}: cancelled`, cancelled: true })
+      expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+      expect(await leftovers()).toEqual([])
+      expect(body(await m.progress()).changes).toEqual([])
+    })
+
+    it('a failed install leaves no progress record', async () => {
+      const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: fakeNpm([{ json: JIRA }], { failInstall: true }).run })
+      expect((await m.install(npmInstall)).status).toBe(500)
+      expect(body(await m.progress()).changes).toEqual([])
+    })
+  })
 
   it('shows what an npm package is and asks for, from the package itself, and leaves nothing behind', async () => {
     const npm = fakeNpm([{ json: JIRA }])
@@ -1545,5 +1978,1242 @@ describe('Safe Mode, final review fixes', () => {
     await fs.writeFile(path.join(pluginsRoot(profile), 'safe-mode'), '')
     const listed = (body(await m.list()).plugins as Record<string, unknown>[])[0]
     expect(listed).toMatchObject({ status: 'running', reason: 'Safe Mode is on, but this plugin was already running: turn Safe Mode off and on again, or restart the Host, to stop it' })
+  })
+})
+
+// PE-B part 1: network grants, granted with the install for declared origins or by the person answering a prompt
+describe('network grants', () => {
+  const ID = 'http-client'
+  const ORIGINS = [
+    { origin: 'https://api.example.com', access: 'send' },
+    { origin: 'http://localhost:3000', access: 'read' }
+  ]
+  async function uiPlugin(o: { version?: string; origins?: unknown[]; permissions?: string[] } = {}): Promise<string> {
+    const at = await plugin('ui', {
+      name: ID,
+      version: o.version ?? '1.0.0',
+      permissions: o.permissions ?? ['panels.register', 'network.request'],
+      astera: { apiVersion: '2', entry: undefined, ui: 'ui/index.html', network: { origins: o.origins ?? ORIGINS }, contributes: { panels: [{ id: 'main', title: 'HTTP' }] } }
+    })
+    await fs.mkdir(path.join(at, 'ui'), { recursive: true })
+    await fs.writeFile(path.join(at, 'ui', 'index.html'), '<!doctype html>')
+    return at
+  }
+  const grantsOf = async (): Promise<Record<string, unknown>> => {
+    const r = await manager.grants(ID)
+    expect(r.status).toBe(200)
+    return body(r)
+  }
+
+  it('grants a declared origin with the install', async () => {
+    clock = 7
+    const r = await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://api.example.com'] })
+    expect(r.status).toBe(200)
+    expect(body(r).origins).toEqual([{ origin: 'https://api.example.com', access: 'send', private: false, at: 7, by: 'install' }])
+    expect(body(r).network).toEqual(ORIGINS)
+    expect((await readRegistry(pluginsRoot(profile)))[0].origins).toEqual([{ origin: 'https://api.example.com', access: 'send', private: false, at: 7, by: 'install' }])
+  })
+  it('shows the declared origins before an install', async () => {
+    const r = await manager.inspect({ path: await uiPlugin() })
+    expect(body(r).network).toEqual(ORIGINS)
+  })
+  it('refuses an origin grant the manifest does not declare', async () => {
+    const r = await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://other.com'] })
+    expect(r.status).toBe(400)
+    expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+  })
+  it('marks a declared localhost origin private', async () => {
+    const r = await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:http://localhost:3000'] })
+    expect(body(r).origins).toEqual([expect.objectContaining({ origin: 'http://localhost:3000', access: 'read', private: true, by: 'install' })])
+  })
+  it('keeps prompt grants across an update and recomputes install grants', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://api.example.com'] })
+    await manager.grantOrigin({ id: ID, origin: 'https://other.example.com', access: 'read', private: false })
+    const r = await manager.install({ path: await uiPlugin({ version: '1.1.0' }), grant: ['panels.register', 'network.request', 'origin:http://localhost:3000'] })
+    expect(r.status).toBe(200)
+    expect((body(r).origins as { origin: string; by: string }[]).map((g) => `${g.origin} ${g.by}`).sort()).toEqual([
+      'http://localhost:3000 install',
+      'https://other.example.com prompt'
+    ])
+  })
+  it('a prompt widening an install grant keeps it across an update', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:http://localhost:3000'] })
+    await manager.grantOrigin({ id: ID, origin: 'http://localhost:3000', access: 'send', private: true })
+    const r = await manager.install({ path: await uiPlugin({ version: '1.1.0' }), grant: ['panels.register', 'network.request', 'origin:http://localhost:3000'] })
+    expect(body(r).origins).toEqual([expect.objectContaining({ origin: 'http://localhost:3000', access: 'send' })])
+  })
+
+  it('grantOrigin widens read to send and never narrows', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request'] })
+    clock = 20
+    expect((await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'read', private: false })).status).toBe(200)
+    clock = 21
+    await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'send', private: true })
+    await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'read', private: false })
+    expect((await grantsOf()).origins).toEqual([{ origin: 'https://a.example.com', access: 'send', private: true, at: 21, by: 'prompt' }])
+  })
+  it('grantOrigin refuses an origin that is not one, and a plugin without network.request', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request'] })
+    expect((await manager.grantOrigin({ id: ID, origin: 'https://a.example.com/x', access: 'read', private: false })).status).toBe(400)
+    expect((await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'write', private: false })).status).toBe(400)
+    await manager.install({ path: await uiPlugin({ version: '1.2.0', origins: [], permissions: ['panels.register', 'network.request'] }), grant: ['panels.register'] })
+    expect((await manager.grantOrigin({ id: ID, origin: 'https://a.example.com', access: 'read', private: false })).status).toBe(403)
+  })
+  it('revoke removes one origin, one panel secret, or the stored state', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://api.example.com'] })
+    const folder = (await readRegistry(pluginsRoot(profile)))[0].folder
+    await pluginSecrets(profile, folder).panel.set('token', 'secret-value-1')
+    await writePanelBindings(profile, folder, { token: { origins: ['https://api.example.com'] } })
+    await pluginStorage(profile, folder).set('history', [1, 2, 3])
+    const g = await grantsOf()
+    expect(g).toEqual({
+      id: ID,
+      origins: [expect.objectContaining({ origin: 'https://api.example.com' })],
+      secrets: [{ name: 'token', origins: ['https://api.example.com'] }],
+      storageBytes: Buffer.byteLength(JSON.stringify({ history: [1, 2, 3] }))
+    })
+    expect(JSON.stringify(g)).not.toContain('secret-value-1')
+    expect(body(await manager.revoke({ id: ID, origin: 'https://api.example.com' }))).toMatchObject({ origins: [], changed: true })
+    expect(body(await manager.revoke({ id: ID, secret: 'token' }))).toMatchObject({ secrets: [], changed: true })
+    expect(await pluginSecrets(profile, folder).panel.get('token')).toBeUndefined()
+    expect(body(await manager.revoke({ id: ID, storage: true }))).toMatchObject({ storageBytes: 2, changed: true })
+    expect(body(await manager.revoke({ id: ID, origin: 'https://api.example.com' }))).toMatchObject({ changed: false })
+    expect((await manager.revoke({ id: ID })).status).toBe(400)
+    expect((await manager.revoke({ id: ID, origin: 'https://a.com', secret: 'x' })).status).toBe(400)
+  })
+  it('remove takes the grants, panel secrets and storage with it', async () => {
+    await manager.install({ path: await uiPlugin(), grant: ['panels.register', 'network.request', 'origin:https://api.example.com'] })
+    const folder = (await readRegistry(pluginsRoot(profile)))[0].folder
+    await writePanelBindings(profile, folder, { token: { origins: ['https://api.example.com'] } })
+    await pluginStorage(profile, folder).set('a', 1)
+    await manager.remove(ID)
+    expect(existsSync(panelBindingsFile(profile, folder))).toBe(false)
+    // PE-D part 3: the panel storage is kept; deleteData takes it too
+    expect(existsSync(storageFile(profile, folder))).toBe(true)
+    expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+    expect((await manager.remove(ID)).body).toEqual({ id: ID, removed: false, keptDataDeleted: true })
+    expect(existsSync(storageFile(profile, folder))).toBe(false)
+  })
+})
+
+// PE-D part 1 (spec §5.1, §5.2): an update keeps the previous verified copy beside the new one, which is marked for its
+// health check. Task 5 makes checks pass; here a record whose `activation` is dropped stands for a copy that passed.
+describe('keeping the previous copy', () => {
+  const ID = '@acme/astera-jira'
+  const FOLDER_NAME = '@acme+astera-jira'
+  const previousDir = (): string => path.join(installed(), `.previous-${FOLDER_NAME}`)
+  const versionIn = async (dirOf: string): Promise<string> => (JSON.parse(await fs.readFile(path.join(dirOf, 'package.json'), 'utf8')) as { version: string }).version
+  const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+  /** The installed copy passed its check: its record loses `activation`. */
+  const passed = async (): Promise<void> => {
+    const rs = await readRegistry(pluginsRoot(profile))
+    await writeRegistry(pluginsRoot(profile), rs.map((r) => {
+      const { activation: _a, ...rest } = r
+      return rest
+    }))
+  }
+
+  it('a first install has activation and no previous', async () => {
+    const r = await manager.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    expect(body(r).activation).toBe('checking')
+    const rec = await recordOf()
+    expect(rec?.activation).toEqual({ state: 'checking', since: 1_000, operationId: body(r).operationId })
+    expect(rec?.previous).toBeUndefined()
+    expect(existsSync(previousDir())).toBe(false)
+  })
+
+  it('an update keeps the verified earlier copy as .previous and records it', async () => {
+    const v1 = await plugin('v1', { version: '1.0.0' })
+    await manager.install({ path: v1, grant: ['jobs.read'] })
+    await passed()
+    const r = await manager.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read', 'jobs.create'] })
+    expect(r.status).toBe(200)
+    expect(await versionIn(previousDir())).toBe('1.0.0')
+    expect(await versionIn(path.join(installed(), FOLDER_NAME))).toBe('1.1.0')
+    const rec = await recordOf()
+    expect(rec?.previous).toEqual({ version: '1.0.0', source: { kind: 'folder', path: v1 }, granted: ['jobs.read'], installedAt: 1_000 })
+    expect(rec?.activation).toEqual({ state: 'checking', since: 1_000, operationId: body(r).operationId })
+  })
+
+  it('an update of a UI-only plugin keeps no previous and has no activation', async () => {
+    const ui = async (folder: string, version: string): Promise<string> => {
+      const at = await plugin(folder, { name: 'ui-only', version, permissions: ['panels.register'], astera: { apiVersion: '2', entry: undefined, ui: 'page.html' } })
+      await fs.writeFile(path.join(at, 'page.html'), '<!doctype html><title>ui</title>')
+      return at
+    }
+    await manager.install({ path: await ui('u1', '1.0.0'), grant: ['panels.register'] })
+    const r = await manager.install({ path: await ui('u1', '1.1.0'), grant: ['panels.register'] })
+    expect(body(r).activation).toBeUndefined()
+    const rec = (await readRegistry(pluginsRoot(profile))).find((x) => x.id === 'ui-only')
+    expect(rec?.activation).toBeUndefined()
+    expect(rec?.previous).toBeUndefined()
+    expect(existsSync(path.join(installed(), '.previous-ui-only'))).toBe(false)
+  })
+
+  it('a dev install keeps no previous and drops an existing one', async () => {
+    await manager.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    await passed()
+    await manager.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect(existsSync(previousDir())).toBe(true)
+    await manager.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'], dev: true })
+    expect(existsSync(previousDir())).toBe(false)
+    expect((await recordOf())?.previous).toBeUndefined()
+  })
+
+  // Review Focus 2: a failed second update must not roll back to an unchecked first one
+  it('a second update while the first is checking keeps the copy that passed', async () => {
+    await manager.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    await passed()
+    await manager.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    const r = await manager.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'] })
+    expect(r.status).toBe(200)
+    expect(await versionIn(previousDir())).toBe('1.0.0')
+    expect((await recordOf())?.previous?.version).toBe('1.0.0')
+    expect(await versionIn(path.join(installed(), FOLDER_NAME))).toBe('1.2.0')
+  })
+
+  it('an update of a failed copy discards it', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, now: () => 1_000 })
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    await passed()
+    rt.statuses.set(ID, { status: 'failed', reason: 'boom' })
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect(existsSync(previousDir())).toBe(false)
+    expect((await recordOf())?.previous).toBeUndefined()
+  })
+
+  // Review Focus 5: Windows refusing the move aside fails the update whole
+  it('a move refused while the earlier copy steps aside fails the update whole and starts the earlier copy again', async () => {
+    const rt = fakeRuntime()
+    const eperm = (): NodeJS.ErrnoException => Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      runtime: rt.runtime,
+      now: () => 1_000,
+      renameWaitsMs: [],
+      rename: async (from, to) => {
+        if (path.basename(to).startsWith('.previous-')) throw eperm()
+        await fs.rename(from, to)
+      }
+    })
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    await passed()
+    rt.calls.length = 0
+    const r = await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect(r.status).toBe(500)
+    expect(await versionIn(path.join(installed(), FOLDER_NAME))).toBe('1.0.0')
+    expect((await recordOf())?.version).toBe('1.0.0')
+    expect(rt.calls).toEqual([`stop ${ID}`, `start ${ID}`])
+  })
+})
+
+// PE-D part 1 (spec §5.1 Activating → Active / Failed): a new copy is checked after it starts. The runtime's word comes
+// through runtimeChanged (the real runtime calls it; here the test does), and a pass needs `checkMs` of steady running.
+describe('the health check', () => {
+  const ID = '@acme/astera-jira'
+  const FOLDER_NAME = '@acme+astera-jira'
+  const CHECK_MS = 80
+  const previousDir = (): string => path.join(installed(), `.previous-${FOLDER_NAME}`)
+  const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const setup = () => {
+    const rt = fakeRuntime()
+    const audits: { plugin: string; event: string; version?: string; detail?: string }[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      runtime: rt.runtime,
+      now: () => 1_000,
+      checkMs: CHECK_MS,
+      audit: { record: (e) => void audits.push(e) }
+    })
+    return { m, rt, audits, events: () => audits.filter((a) => a.plugin === ID).map((a) => a.event) }
+  }
+  /** Installs v1 and lets it pass its check. */
+  const installPassed = async (m: PluginManager): Promise<void> => {
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  }
+
+  it('a new copy that runs through the window is active: no activation, no previous, no .previous folder, audit activated', async () => {
+    const { m, events } = setup()
+    await installPassed(m)
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect(existsSync(previousDir())).toBe(true)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await recordOf())?.previous).toBeUndefined()
+    expect(existsSync(previousDir())).toBe(false)
+    expect(events().filter((e) => e === 'activated')).toHaveLength(2)
+  })
+
+  // Review Focus 3: the runtime retried it once, which is no failure
+  it('a plugin that crashes once and then runs steadily passes', async () => {
+    const { m, events } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await sleep(20)
+    m.runtimeChanged(ID, 'waiting')
+    await sleep(CHECK_MS)
+    expect((await recordOf())?.activation).toBeDefined()
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect(events()).toContain('activated')
+    expect(events()).not.toContain('activation-failed')
+  })
+
+  it('a first install that fails is failed with no rollback, audit activation-failed with the reason', async () => {
+    const { m, audits } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'failed', 'activate threw: boom')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await recordOf())?.version).toBe('1.0.0')
+    // The record changes before the audit line is written
+    await vi.waitFor(() => expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('activate threw: boom'))
+  })
+
+  it('an install this Astera cannot run fails its check at once', async () => {
+    const { m, rt, events } = setup()
+    const r = await m.install({ path: await plugin('v1', { version: '1.0.0', astera: { minAsteraVersion: '9.0.0' } }), grant: ['jobs.read'] })
+    expect(r.status).toBe(200)
+    expect((await recordOf())?.activation).toBeUndefined()
+    expect(events()).toContain('activation-failed')
+    expect(rt.calls).not.toContain(`start ${ID}`)
+  })
+
+  it('a check waits while the plugin is disabled, and runs once it is enabled', async () => {
+    const { m } = setup()
+    await installPassed(m)
+    await m.setEnabled(ID, false)
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await sleep(CHECK_MS * 2)
+    expect((await recordOf())?.activation).toBeDefined()
+    expect(existsSync(previousDir())).toBe(true)
+    await m.setEnabled(ID, true)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect(existsSync(previousDir())).toBe(false)
+  })
+
+  it('a check waits in Safe Mode, and runs once Safe Mode ends', async () => {
+    const { m, rt } = setup()
+    await installPassed(m)
+    await m.safeMode({ on: true })
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await sleep(CHECK_MS * 2)
+    expect((await recordOf())?.activation).toBeDefined()
+    expect(existsSync(previousDir())).toBe(true)
+    rt.calls.length = 0
+    await m.safeMode({ on: false })
+    expect(rt.calls).toContain(`start ${ID}`)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  })
+
+  it('a check waits for a required setting, and runs once it is set', async () => {
+    const { m } = setup()
+    await installPassed(m)
+    const schema = { type: 'object', properties: { token: { type: 'string' } }, required: ['token'] }
+    await m.install({ path: await plugin('v1', { version: '1.1.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
+    await sleep(CHECK_MS * 2)
+    expect((await recordOf())?.activation).toBeDefined()
+    expect(existsSync(previousDir())).toBe(true)
+    await m.configure(ID, { token: 't' }, undefined)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  })
+
+  it('remove during a check removes .previous and the activation', async () => {
+    const { m } = setup()
+    await installPassed(m)
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    expect((await m.remove(ID)).status).toBe(200)
+    expect(existsSync(previousDir())).toBe(false)
+    await sleep(CHECK_MS * 2)
+    expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+  })
+
+  it('running again during a check restarts the window', async () => {
+    const { m } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await sleep(CHECK_MS / 2)
+    m.runtimeChanged(ID, 'running')
+    await sleep(CHECK_MS * 0.75)
+    expect((await recordOf())?.activation).toBeDefined()
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+  })
+
+  it('a verdict for an older operation is ignored', async () => {
+    const { m } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    const second = await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    await sleep(CHECK_MS * 2)
+    expect((await recordOf())?.activation?.operationId).toBe(body(second).operationId)
+  })
+})
+
+// PE-D part 1 (spec §5.2): a failed update puts the previous verified copy back by itself, never a revoked or incompatible
+// one, and touches none of the plugin's settings, secrets or storage.
+describe('rolling back', () => {
+  const ID = '@acme/astera-jira'
+  const FOLDER_NAME = '@acme+astera-jira'
+  const CHECK_MS = 60
+  const previousDir = (): string => path.join(installed(), `.previous-${FOLDER_NAME}`)
+  const activeDir = (): string => path.join(installed(), FOLDER_NAME)
+  const versionIn = async (dirOf: string): Promise<string> => (JSON.parse(await fs.readFile(path.join(dirOf, 'package.json'), 'utf8')) as { version: string }).version
+  const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+  const setup = () => {
+    const rt = fakeRuntime()
+    const audits: { plugin: string; event: string; version?: string; detail?: string }[] = []
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, now: () => 1_000, checkMs: CHECK_MS, audit: { record: (e) => void audits.push(e) } })
+    return { m, rt, audits }
+  }
+  /** v1 installed with `grant` and passed; then v2 installed with `grant2`, under its check. */
+  const updated = async (m: PluginManager, grant = ['jobs.read'], grant2 = ['jobs.read', 'jobs.create'], v2: Record<string, unknown> = {}): Promise<string> => {
+    const v1 = await plugin('v1', { version: '1.0.0' })
+    await m.install({ path: v1, grant })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await m.install({ path: await plugin('v1', { version: '1.1.0', astera: v2 }), grant: grant2 })
+    return v1
+  }
+
+  it('a failed update brings the previous copy back, with its version, source and grant, and says so', async () => {
+    const { m, rt, audits } = setup()
+    const v1 = await updated(m)
+    const op = (await recordOf())?.activation?.operationId
+    rt.calls.length = 0
+    m.runtimeChanged(ID, 'failed', 'activate threw: boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    // The record names the old copy before the failed one's files are discarded and the old one starts: wait for the start
+    await vi.waitFor(() => expect(rt.calls).toContain(`start ${ID}`))
+    const rec = await recordOf()
+    expect(rec).toMatchObject({ version: '1.0.0', source: { kind: 'folder', path: v1 }, granted: ['jobs.read'], installedAt: 1_000 })
+    expect(rec?.rolledBack).toEqual({ from: '1.1.0', to: '1.0.0', reason: expect.stringContaining('activate threw: boom'), at: 1_000 })
+    expect(rec?.activation?.state).toBe('checking')
+    expect(rec?.previous).toBeUndefined()
+    expect(await versionIn(activeDir())).toBe('1.0.0')
+    expect(existsSync(previousDir())).toBe(false)
+    expect(rt.calls).toContain(`start ${ID}`)
+    expect(audits.find((a) => a.event === 'rolled-back')?.detail).toBe(`from 1.1.0 to 1.0.0: activate threw: boom; operation ${String(op)}`)
+    expect(await leftovers()).toEqual([])
+  })
+
+  it('settings, secrets and panel storage are the same after a rollback', async () => {
+    const { m } = setup()
+    const schema = { type: 'object', properties: { baseUrl: { type: 'string' } } }
+    const v1 = await plugin('v1', { version: '1.0.0', astera: { settingsSchema: schema } })
+    await m.install({ path: v1, grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await m.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await pluginSecrets(profile, FOLDER_NAME).secret.set('token', 'tok-1')
+    await pluginStorage(profile, FOLDER_NAME).set('k', { v: 1 })
+    await m.install({ path: await plugin('v1', { version: '1.1.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect(body(await m.settings(ID))).toMatchObject({ values: { baseUrl: 'https://a.example' } })
+    expect(await pluginSecrets(profile, FOLDER_NAME).secret.get('token')).toBe('tok-1')
+    expect(await pluginStorage(profile, FOLDER_NAME).get('k')).toEqual({ v: 1 })
+  })
+
+  it('a restored copy that fails too stays failed, with no second rollback', async () => {
+    const { m, audits } = setup()
+    await updated(m)
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    m.runtimeChanged(ID, 'failed', 'boom again')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await recordOf())?.version).toBe('1.0.0')
+    expect(audits.filter((a) => a.event === 'rolled-back')).toHaveLength(1)
+    // The record changes before the audit line is written
+    await vi.waitFor(() => expect(audits.at(-1)).toMatchObject({ event: 'activation-failed', version: '1.0.0' }))
+  })
+
+  it('a previous copy this Astera no longer runs is not restored', async () => {
+    const { m, audits } = setup()
+    await updated(m)
+    const pj = path.join(previousDir(), 'package.json')
+    const pkg = JSON.parse(await fs.readFile(pj, 'utf8')) as { astera: Record<string, unknown> }
+    pkg.astera.minAsteraVersion = '9.0.0'
+    await fs.writeFile(pj, JSON.stringify(pkg))
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await recordOf())?.version).toBe('1.1.0')
+    expect(existsSync(previousDir())).toBe(false)
+    // The record changes before the audit line is written
+    await vi.waitFor(() => expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('this Astera does not run the previous version 1.0.0'))
+  })
+
+  it('an update this Astera cannot run rolls back at once', async () => {
+    const { m, audits } = setup()
+    await updated(m, ['jobs.read'], ['jobs.read'], { minAsteraVersion: '9.0.0' })
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect(audits.find((a) => a.event === 'rolled-back')?.detail).toContain('this Astera does not run it')
+  })
+
+  // What a person sees (design "What a person sees"): checking during the window, the rollback until the next install
+  it('the list shows checking while a new copy is checked, and the rollback after one', async () => {
+    const { m } = setup()
+    const row = async (): Promise<Record<string, unknown> | undefined> => (body(await m.list()) as { plugins: Record<string, unknown>[] }).plugins.find((p) => p.id === ID)
+    await updated(m)
+    expect(await row()).toMatchObject({ version: '1.1.0', status: 'running', checking: true })
+    expect((await row())?.rolledBack).toBeUndefined()
+    m.runtimeChanged(ID, 'failed', 'activate threw: boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect(await row()).toMatchObject({ version: '1.0.0', checking: true, rolledBack: { from: '1.1.0', to: '1.0.0', reason: expect.stringContaining('activate threw: boom') } })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await row())?.checking).toBeUndefined()
+    expect((await row())?.rolledBack).toMatchObject({ from: '1.1.0', to: '1.0.0' })
+    await m.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'] })
+    expect((await row())?.rolledBack).toBeUndefined()
+  })
+
+  it('a check that waits for its start does not say checking', async () => {
+    const { m } = setup()
+    await updated(m)
+    await m.setEnabled(ID, false)
+    expect((await recordOf())?.activation).toBeDefined()
+    const row = (body(await m.list()) as { plugins: Record<string, unknown>[] }).plugins.find((p) => p.id === ID)
+    expect(row).toMatchObject({ status: 'disabled' })
+    expect(row?.checking).toBeUndefined()
+  })
+})
+
+// PE-D part 1 (design "Source pinning"): an install from another source than the installed copy's says so, and installs
+// only with that approved; one from the same source needs nothing new.
+describe('source pinning', () => {
+  const ID = '@acme/astera-jira'
+  const expectOf = (version: string, replaces?: unknown) => ({ name: ID, version, ...(replaces !== undefined ? { replaces } : {}) })
+
+  it('inspecting a plugin installed from another folder says the source changed', async () => {
+    const a = await plugin('a', { version: '1.0.0' })
+    await manager.install({ path: a, grant: [] })
+    const shown = body(await manager.inspect({ path: await plugin('b', { version: '1.1.0' }) }))
+    expect(shown.installed).toMatchObject({ version: '1.0.0', source: { kind: 'folder', path: a }, sourceChange: true, replaces: sourceKey({ kind: 'folder', path: a }) })
+  })
+
+  it('an install from another folder without expect.replaces is refused with 409, and goes with it', async () => {
+    const a = await plugin('a', { version: '1.0.0' })
+    await manager.install({ path: a, grant: [] })
+    const b = await plugin('b', { version: '1.1.0' })
+    const refusedAnswer = await manager.install({ path: b, grant: [], expect: expectOf('1.1.0') })
+    expect(refusedAnswer.status).toBe(409)
+    expect(body(refusedAnswer).error).toBe(`the plugin it would replace came from the folder ${a}; run the install again to see it`)
+    expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0')
+    const done = await manager.install({ path: b, grant: [], expect: expectOf('1.1.0', sourceKey({ kind: 'folder', path: a })) })
+    expect(done.status).toBe(200)
+    expect((await readRegistry(pluginsRoot(profile)))[0].source).toEqual({ kind: 'folder', path: b })
+  })
+
+  it('an install from the same folder needs nothing new', async () => {
+    const a = await plugin('a', { version: '1.0.0' })
+    await manager.install({ path: a, grant: [] })
+    await plugin('a', { version: '1.1.0' })
+    expect(body(await manager.inspect({ path: a })).installed).toMatchObject({ sourceChange: false })
+    expect((await manager.install({ path: a, grant: [], expect: expectOf('1.1.0') })).status).toBe(200)
+  })
+
+  it('a package file over a package file is no source change', async () => {
+    const file = async (version: string): Promise<string> => {
+      const f = path.join(dir, `jira-${version}.tgz`)
+      const pkg = JSON.stringify({ name: ID, version, astera: { apiVersion: '1', entry: './dist/plugin.js', permissions: [] } })
+      await fs.writeFile(f, tgzOf([{ name: 'package/package.json', body: pkg }, { name: 'package/dist/plugin.js', body: 'export default {}' }]))
+      return f
+    }
+    const installFile = async (f: string, version: string) => {
+      const shown = body(await manager.inspect({ file: f }))
+      expect((shown.installed as Record<string, unknown> | undefined)?.sourceChange ?? false).toBe(false)
+      return manager.install({ file: f, grant: [], expect: { name: ID, version, sha256: (shown.source as Record<string, unknown>).sha256 } })
+    }
+    expect((await installFile(await file('1.0.0'), '1.0.0')).status).toBe(200)
+    expect((await installFile(await file('1.1.0'), '1.1.0')).status).toBe(200)
+  })
+})
+
+// PE-D part 1 final review: a rollback stopped half way, a rollback Windows refuses, the answer to an update that rolled
+// back at once, what counts as a verified copy, the sweep, origins, the operation id, and the rest of the review's list.
+describe('the PE-D part 1 final review', () => {
+  const ID = '@acme/astera-jira'
+  const JIRA = '@acme+astera-jira'
+  const CHECK_MS = 50
+  const activeDir = (): string => path.join(installed(), JIRA)
+  const previousDir = (): string => path.join(installed(), `.previous-${JIRA}`)
+  const versionIn = async (dirOf: string): Promise<string> => (JSON.parse(await fs.readFile(path.join(dirOf, 'package.json'), 'utf8')) as { version: string }).version
+  const recordOf = async (): Promise<PluginRecord | undefined> => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
+  const rowOf = async (m: PluginManager): Promise<Record<string, unknown> | undefined> => (body(await m.list()) as { plugins: Record<string, unknown>[] }).plugins.find((p) => p.id === ID)
+  const placeAt = async (src: string, name: string): Promise<void> => {
+    await fs.mkdir(installed(), { recursive: true })
+    await fs.cp(src, path.join(installed(), name), { recursive: true })
+  }
+  const eperm = (): NodeJS.ErrnoException => Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+  type Audited = { plugin: string; event: string; version?: string; detail?: string }
+  const setup = (o: Partial<Parameters<typeof createPluginManager>[0]> = {}) => {
+    const rt = fakeRuntime()
+    const audits: Audited[] = []
+    const logs: string[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      runtime: rt.runtime,
+      now: () => 1_000,
+      checkMs: CHECK_MS,
+      audit: { record: (e) => void audits.push(e) },
+      log: (l) => void logs.push(l),
+      ...o
+    })
+    return { m, rt, audits, logs }
+  }
+  /** v1 installed and passed; then v2 installed with `v2` in its astera field, under its check. */
+  const updated = async (m: PluginManager, v2: Record<string, unknown> = {}, grant2 = ['jobs.read']): Promise<PluginsAnswerLike> => {
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    return m.install({ path: await plugin('v1', { version: '1.1.0', astera: v2 }), grant: grant2 })
+  }
+  type PluginsAnswerLike = { status: number; body: unknown }
+
+  // I1
+  it('a Host killed between the two moves of a rollback keeps the previous copy, and the next start rolls back again', async () => {
+    await placeAt(await plugin('v1', { version: '1.0.0' }), JIRA)
+    await placeAt(await plugin('v2', { version: '1.1.0' }), `.retired-${JIRA}-0123456789ab`)
+    await writeRegistry(pluginsRoot(profile), [
+      {
+        id: ID,
+        version: '1.1.0',
+        folder: JIRA,
+        enabled: true,
+        granted: [],
+        installedAt: 2_000,
+        source: { kind: 'folder', path: '/x' },
+        activation: { state: 'checking', since: 1, operationId: 'op-update' },
+        previous: { version: '1.0.0', source: { kind: 'folder', path: '/x' }, granted: [], installedAt: 1_000 }
+      }
+    ])
+    const { m } = setup()
+    await m.startAll()
+    expect(await versionIn(activeDir())).toBe('1.1.0')
+    expect(await versionIn(previousDir())).toBe('1.0.0')
+    expect((await recordOf())?.previous?.version).toBe('1.0.0')
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect(await versionIn(activeDir())).toBe('1.0.0')
+  })
+
+  // I2
+  it('a rollback Windows refuses leaves the plugin failed with the reason, and enabling it tries again', async () => {
+    let refuse = false
+    const { m, rt, audits } = setup({
+      renameWaitsMs: [],
+      rename: async (from, to) => {
+        if (refuse && path.basename(from).startsWith('.previous-')) throw eperm()
+        await fs.rename(from, to)
+      }
+    })
+    await updated(m)
+    refuse = true
+    m.runtimeChanged(ID, 'failed', 'activate threw: boom')
+    await vi.waitFor(() => expect(audits.map((a) => a.event)).toContain('activation-failed'))
+    const rec = await recordOf()
+    expect(rec).toMatchObject({ version: '1.1.0', previous: { version: '1.0.0' } })
+    expect(rec?.activation).toBeDefined()
+    expect(rec?.checkFailed?.reason).toContain('the previous version 1.0.0 could not be put back')
+    expect(await versionIn(activeDir())).toBe('1.1.0')
+    expect(await versionIn(previousDir())).toBe('1.0.0')
+    const row = await rowOf(m)
+    expect(row).toMatchObject({ status: 'failed' })
+    expect(String(row?.reason)).toContain('could not be put back')
+    refuse = false
+    rt.calls.length = 0
+    expect(body(await m.setEnabled(ID, true))).toMatchObject({ changed: true, restarted: true })
+    expect(rt.calls).toContain(`restart ${ID}`)
+    m.runtimeChanged(ID, 'failed', 'activate threw: boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect((await recordOf())?.checkFailed).toBeUndefined()
+  })
+
+  it('an update this Astera cannot run whose rollback is refused answers 200, and enabling it rolls back', async () => {
+    let refuse = true
+    const { m } = setup({
+      renameWaitsMs: [],
+      rename: async (from, to) => {
+        if (refuse && path.basename(from).startsWith('.previous-')) throw eperm()
+        await fs.rename(from, to)
+      }
+    })
+    refuse = false
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    refuse = true
+    const r = await m.install({ path: await plugin('v1', { version: '1.1.0', astera: { minAsteraVersion: '9.0.0' } }), grant: ['jobs.read'] })
+    expect(r.status).toBe(200)
+    expect((await recordOf())?.checkFailed?.reason).toContain('could not be put back')
+    refuse = false
+    await m.setEnabled(ID, true)
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+  })
+
+  it('a Host started with a copy under check it cannot run rolls back at once', async () => {
+    await placeAt(await plugin('v2', { version: '1.1.0', astera: { minAsteraVersion: '9.0.0' } }), JIRA)
+    await placeAt(await plugin('v1', { version: '1.0.0' }), `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [
+      {
+        id: ID,
+        version: '1.1.0',
+        folder: JIRA,
+        enabled: true,
+        granted: [],
+        installedAt: 2_000,
+        source: { kind: 'folder', path: '/x' },
+        activation: { state: 'checking', since: 1, operationId: 'op-update' },
+        previous: { version: '1.0.0', source: { kind: 'folder', path: '/x' }, granted: [], installedAt: 1_000 }
+      }
+    ])
+    const { m } = setup()
+    await m.startAll()
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect(await versionIn(activeDir())).toBe('1.0.0')
+  })
+
+  // I3
+  it('the answer to an update this Astera cannot run is the update as made, and says it was rolled back', async () => {
+    const { m } = setup()
+    const r = await updated(m, { minAsteraVersion: '9.0.0' }, ['jobs.read', 'jobs.create'])
+    expect(r.status).toBe(200)
+    expect(body(r)).toMatchObject({ version: '1.1.0', status: 'incompatible', replaced: '1.0.0', permissions: ['jobs.read', 'jobs.create'] })
+    expect(body(r).rolledBack).toMatchObject({ from: '1.1.0', to: '1.0.0' })
+    expect(body(r).checking).toBeUndefined()
+    expect(body(r).activation).toBeUndefined()
+  })
+
+  // I4
+  it('a copy whose check failed is not kept as the previous version, after it was turned off', async () => {
+    const { m } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined())
+    await m.setEnabled(ID, false)
+    await m.install({ path: await plugin('v1', { version: '1.0.1' }), grant: ['jobs.read'] })
+    expect((await recordOf())?.previous).toBeUndefined()
+    expect(existsSync(previousDir())).toBe(false)
+  })
+
+  it('enabling a copy whose check failed checks it again, and a pass makes it a copy kept for the next update', async () => {
+    const { m, rt } = setup()
+    await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined())
+    rt.statuses.set(ID, { status: 'failed', reason: 'boom' })
+    expect(body(await m.setEnabled(ID, true))).toMatchObject({ restarted: true })
+    expect((await recordOf())?.activation).toBeDefined()
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await recordOf())?.checkFailed).toBeUndefined()
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect((await recordOf())?.previous?.version).toBe('1.0.0')
+  })
+
+  // Minor 4
+  it('an update made while a restored copy is checked keeps the restored copy as the previous version', async () => {
+    const { m } = setup()
+    await updated(m)
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect((await recordOf())?.activation?.recheck).toBe(true)
+    await m.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'] })
+    expect((await recordOf())?.previous?.version).toBe('1.0.0')
+    expect(await versionIn(previousDir())).toBe('1.0.0')
+  })
+
+  // Minor 5
+  it('a rollback does not grant again an origin revoked during the check', async () => {
+    const { m } = setup()
+    const permissions = ['jobs.read', 'network.request', 'panels.register']
+    const withPanel = async (version: string): Promise<string> => {
+      const at = await plugin('v1', { version, permissions, astera: { apiVersion: '2', ui: 'ui/index.html', contributes: { panels: [{ id: 'main', title: 'Jira' }] } } })
+      await fs.mkdir(path.join(at, 'ui'), { recursive: true })
+      await fs.writeFile(path.join(at, 'ui', 'index.html'), '<!doctype html>')
+      return at
+    }
+    expect((await m.install({ path: await withPanel('1.0.0'), grant: permissions })).status).toBe(200)
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect((await m.grantOrigin({ id: ID, origin: 'https://kept.example.com', access: 'read', private: false })).status).toBe(200)
+    expect((await m.grantOrigin({ id: ID, origin: 'https://revoked.example.com', access: 'read', private: false })).status).toBe(200)
+    await m.install({ path: await withPanel('1.1.0'), grant: permissions })
+    expect((await m.revoke({ id: ID, origin: 'https://revoked.example.com' })).status).toBe(200)
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    expect((await recordOf())?.origins?.map((o) => o.origin)).toEqual(['https://kept.example.com'])
+  })
+
+  // Minor 6
+  it('an interrupted reinstall of the same version puts the earlier copy back', async () => {
+    const older = await plugin('older', { version: '1.0.0' })
+    await fs.writeFile(path.join(older, 'which.txt'), 'older')
+    const newer = await plugin('newer', { version: '1.0.0' })
+    await fs.writeFile(path.join(newer, 'which.txt'), 'newer')
+    await placeAt(newer, JIRA)
+    await placeAt(older, `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [{ id: ID, version: '1.0.0', folder: JIRA, enabled: true, granted: [], installedAt: 1_000, source: { kind: 'folder', path: '/x' } }])
+    await setup().m.list()
+    expect(await fs.readFile(path.join(activeDir(), 'which.txt'), 'utf8')).toBe('older')
+    expect(existsSync(previousDir())).toBe(false)
+  })
+
+  it('a previous folder left after its check ended is deleted at the next start', async () => {
+    await placeAt(await plugin('v2', { version: '1.1.0' }), JIRA)
+    await placeAt(await plugin('v1', { version: '1.0.0' }), `.previous-${JIRA}`)
+    await writeRegistry(pluginsRoot(profile), [
+      {
+        id: ID,
+        version: '1.1.0',
+        folder: JIRA,
+        enabled: true,
+        granted: [],
+        installedAt: 2_000,
+        source: { kind: 'folder', path: '/x' },
+        previous: { version: '1.0.0', source: { kind: 'folder', path: '/x' }, granted: [], installedAt: 1_000 }
+      }
+    ])
+    await setup().m.list()
+    expect(await versionIn(activeDir())).toBe('1.1.0')
+    expect(existsSync(previousDir())).toBe(false)
+    expect((await recordOf())?.previous).toBeUndefined()
+  })
+
+  // Minor 7
+  it('a dev copy is never kept as the previous version', async () => {
+    const { m } = setup()
+    const src = await plugin('v1', { version: '1.0.0' })
+    await m.install({ path: src, grant: ['jobs.read'], dev: true })
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
+    expect((await recordOf())?.previous).toBeUndefined()
+    expect(existsSync(previousDir())).toBe(false)
+  })
+
+  // Minor 8
+  it('an install takes the operation id it is given, and the check audit lines carry it', async () => {
+    const { m, audits } = setup()
+    const r = await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'], operationId: 'req-install-1' })
+    expect(body(r).operationId).toBe('req-install-1')
+    expect((await recordOf())?.activation?.operationId).toBe('req-install-1')
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(() => expect(audits.map((a) => a.event)).toContain('activated'))
+    expect(audits.find((a) => a.event === 'activated')?.detail).toBe('operation req-install-1')
+    await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'], operationId: 'req-install-2' })
+    m.runtimeChanged(ID, 'failed', 'boom')
+    await vi.waitFor(() => expect(audits.map((a) => a.event)).toContain('rolled-back'))
+    expect(audits.find((a) => a.event === 'rolled-back')?.detail).toBe('from 1.1.0 to 1.0.0: boom; operation req-install-2')
+  })
+
+  // Minor 9
+  it('a runtime word the Host cannot read the registry for is logged', async () => {
+    const { m, logs } = setup()
+    await fs.mkdir(pluginsRoot(profile), { recursive: true })
+    await fs.writeFile(path.join(pluginsRoot(profile), 'plugins.json'), 'not json')
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(() => expect(logs.some((l) => l.includes(`what the runtime said of ${ID} was not heard`))).toBe(true))
+  })
+
+  // Minor 10
+  it('an update whose old previous folder cannot be deleted is refused with the folder, and the plugin keeps running', async () => {
+    let stuck = false
+    const { m, rt } = setup({
+      remove: async (p) => {
+        if (stuck && path.basename(p).startsWith('.previous-')) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+        await fs.rm(p, { recursive: true, force: true })
+      }
+    })
+    await updated(m)
+    // 1.1.0 passes, but the previous version's folder will not go: the record keeps naming it
+    stuck = true
+    m.runtimeChanged(ID, 'running')
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    expect(await versionIn(previousDir())).toBe('1.0.0')
+    expect((await recordOf())?.previous?.version).toBe('1.0.0')
+    rt.calls.length = 0
+    const r = await m.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'] })
+    expect(r.status).toBe(500)
+    expect(String(body(r).error)).toContain(`${previousDir()} could not be deleted`)
+    expect((await recordOf())?.version).toBe('1.1.0')
+    expect(rt.calls).not.toContain(`stop ${ID}`)
+  })
+
+  // Minor 11
+  it('configure during a check restarts the plugin and keeps the check', async () => {
+    const { m, rt } = setup()
+    const schema = { type: 'object', properties: { baseUrl: { type: 'string' } } }
+    await m.install({ path: await plugin('v1', { version: '1.0.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
+    const op = (await recordOf())?.activation?.operationId
+    m.runtimeChanged(ID, 'running')
+    rt.calls.length = 0
+    await m.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    expect(rt.calls).toEqual([`stop ${ID}`, `start ${ID}`])
+    expect((await recordOf())?.activation?.operationId).toBe(op)
+  })
+
+  // Minor 12
+  it('a folder that names another plugin once copied is refused, not installed under the first one’s lock', async () => {
+    const { m } = setup({
+      copy: async (src, dest) => {
+        await fs.cp(src, dest, { recursive: true })
+        const pj = path.join(dest, 'package.json')
+        const pkg = JSON.parse(await fs.readFile(pj, 'utf8')) as Record<string, unknown>
+        await fs.writeFile(pj, JSON.stringify({ ...pkg, name: 'astera-other' }))
+      }
+    })
+    const r = await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
+    expect(r.status).toBe(409)
+    expect(String(body(r).error)).toContain('changed while it was copied')
+    expect(await readRegistry(pluginsRoot(profile))).toEqual([])
+  })
+})
+
+// PE-D part 2b: an update's inspect says what it changes, judged from what each version asks for
+describe('an update’s inspect', () => {
+  it('a folder update’s inspect carries the change', async () => {
+    const src = await plugin(FOLDER)
+    expect((await manager.install({ path: src, grant: ['jobs.read'] })).status).toBe(200)
+    const next = await plugin('next', { version: '1.1.0', permissions: ['jobs.read', 'jobs.create', 'tasks.read'] })
+    const r = body(await manager.inspect({ path: next }))
+    expect((r.installed as Record<string, unknown>).change).toMatchObject({ newPermissions: ['tasks.read'], removedPermissions: [], carried: ['jobs.read'] })
+  })
+})
+
+// PE-D part 3 (spec §5.3): a removal keeps the settings and panel data, deletes the secrets, and only an install from the
+// same place takes the kept data over
+describe('removing a plugin keeps its data', () => {
+  const ID = '@acme/astera-jira'
+  const FOLDER_NAME = '@acme+astera-jira'
+  const SCHEMA = { type: 'object', properties: { baseUrl: { type: 'string' }, token: { type: 'string', secret: true } } }
+  const settingsAt = (): string => path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.json`)
+  const secretsAt = (): string => path.join(pluginsRoot(profile), 'secrets', FOLDER_NAME)
+
+  it('keeps settings, deletes secrets, and the same folder takes them back', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    expect((await manager.install({ path: src, grant: [] })).status).toBe(200)
+    await manager.configure(ID, { baseUrl: 'https://a.example', token: 'tok' }, undefined)
+    const r = await manager.remove(ID)
+    expect(r.status).toBe(200)
+    expect(body(r)).toMatchObject({ id: ID, removed: true, kept: { settings: 1, backups: 0, dir: pluginsRoot(profile) }, deletedSecrets: ['token'] })
+    expect(existsSync(settingsAt())).toBe(true)
+    expect(existsSync(secretsAt())).toBe(false)
+    expect(body(await manager.list()).kept).toEqual([expect.objectContaining({ id: ID, from: { kind: 'folder', path: src }, settings: 1 })])
+    expect(((body(await manager.inspect({ path: src })) as Record<string, unknown>).kept as Record<string, unknown>).used).toBe(true)
+    expect((await manager.install({ path: src, grant: [] })).status).toBe(200)
+    expect(body(await manager.settings(ID)).values).toMatchObject({ baseUrl: 'https://a.example' })
+    expect(body(await manager.list()).kept).toEqual([])
+  })
+
+  it('another folder deletes what was kept, and says so before', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    const other = await plugin('other place', { astera: { settingsSchema: SCHEMA } })
+    expect(((body(await manager.inspect({ path: other })) as Record<string, unknown>).kept as Record<string, unknown>).used).toBe(false)
+    expect((await manager.install({ path: other, grant: [] })).status).toBe(200)
+    expect(body(await manager.settings(ID)).values).toEqual({})
+  })
+
+  it('deleteData deletes everything, and a removed id with kept data is deleted later by its id', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    expect(body(await manager.remove(ID, { deleteData: true }))).toEqual({ id: ID, version: '1.0.0', removed: true, deletedSecrets: [] })
+    expect(existsSync(settingsAt())).toBe(false)
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    expect(body(await manager.remove(ID))).toEqual({ id: ID, removed: false, keptDataDeleted: true })
+    expect(existsSync(settingsAt())).toBe(false)
+  })
+
+  it('a removal whose secrets cannot be deleted says so', async () => {
+    const lines: string[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      log: (l) => lines.push(l),
+      remove: async (p) => {
+        if (p.includes(`${path.sep}secrets${path.sep}`)) throw new Error('EBUSY: resource busy or locked')
+        await fs.rm(p, { recursive: true, force: true })
+      }
+    })
+    await m.install({ path: await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } }), grant: [] })
+    await m.configure(ID, { baseUrl: 'https://a.example', token: 'tok' }, undefined)
+    const r = await m.remove(ID)
+    expect(r.status).toBe(200)
+    expect(body(r).warning).toContain(secretsAt())
+    expect(lines.some((l) => l.startsWith(`plugins: ${ID} was removed, but `))).toBe(true)
+  })
+
+  // Final review I3: the data is handled right after the record goes, before the slow deletion of the copy, so a Host
+  // stopped during that deletion leaves its note and no secret
+  it('handles the data before deleting the copy', async () => {
+    let reached = (): void => {}
+    const atDiscard = new Promise<void>((r) => (reached = r))
+    let go = (): void => {}
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      remove: async (p) => {
+        if (path.basename(p).startsWith('.retired-')) {
+          reached()
+          await new Promise<void>((r) => (go = r))
+        }
+        await fs.rm(p, { recursive: true, force: true })
+      }
+    })
+    await m.install({ path: await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } }), grant: [] })
+    await m.configure(ID, { baseUrl: 'https://a.example', token: 'tok' }, undefined)
+    const removing = m.remove(ID)
+    await atDiscard
+    expect(existsSync(secretsAt())).toBe(false)
+    expect(existsSync(path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.kept.json`))).toBe(true)
+    go()
+    expect((await removing).status).toBe(200)
+  })
+
+  it('a takeover whose copy will not move keeps the note, and the data stays listed', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    const refusing = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      renameWaitsMs: [],
+      rename: async (from, to) => {
+        if (to === path.join(installed(), FOLDER_NAME)) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+        await fs.rename(from, to)
+      }
+    })
+    expect((await refusing.install({ path: src, grant: [] })).status).not.toBe(200)
+    expect(body(await manager.list()).kept).toEqual([expect.objectContaining({ id: ID, settings: 1 })])
+  })
+
+  // Final review m8: an install with --yes never showed what it did with kept data
+  it('the install says whether it used or deleted kept data', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    expect(body(await manager.install({ path: src, grant: [] })).keptDataUsed).toBeUndefined()
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    expect(body(await manager.install({ path: src, grant: [] }))).toMatchObject({ keptDataUsed: true })
+    // The note goes once the record is written
+    expect(existsSync(path.join(pluginsRoot(profile), 'settings', `${FOLDER_NAME}.kept.json`))).toBe(false)
+    await manager.remove(ID)
+    const done = body(await manager.install({ path: await plugin('other place', { astera: { settingsSchema: SCHEMA } }), grant: [] }))
+    expect(done).toMatchObject({ keptDataDeleted: true })
+    expect(done.keptDataUsed).toBeUndefined()
+  })
+
+  // Final review m9: Settings' Delete of kept data never removes the plugin installed again since the list was read
+  it('a removal of kept data only refuses an id that is installed', async () => {
+    const src = await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } })
+    await manager.install({ path: src, grant: [] })
+    await manager.configure(ID, { baseUrl: 'https://a.example' }, undefined)
+    await manager.remove(ID)
+    await manager.install({ path: src, grant: [] })
+    const r = await manager.remove(ID, { keptOnly: true })
+    expect(r.status).toBe(409)
+    expect(body(r).error).toBe(`${ID} is installed again; remove it instead`)
+    expect((await listed()).map((p) => p.id)).toEqual([ID])
+    await manager.remove(ID)
+    expect(body(await manager.remove(ID, { keptOnly: true }))).toEqual({ id: ID, removed: false, keptDataDeleted: true })
+  })
+
+  // Final review I3: data a removal stopped half way left with no note is deleted by the id, and by the next install
+  it('data with no note is deleted by remove --id and by the next install', async () => {
+    const orphan = async (): Promise<void> => {
+      await fs.mkdir(path.dirname(settingsAt()), { recursive: true })
+      await fs.writeFile(settingsAt(), JSON.stringify({ version: 1, values: { baseUrl: 'https://left.example' } }))
+    }
+    await orphan()
+    expect(body(await manager.remove(ID))).toEqual({ id: ID, removed: false, keptDataDeleted: true })
+    expect(existsSync(settingsAt())).toBe(false)
+    await orphan()
+    expect(body(await manager.install({ path: await plugin(FOLDER, { astera: { settingsSchema: SCHEMA } }), grant: [] }))).toMatchObject({ keptDataDeleted: true })
+    expect(body(await manager.settings(ID)).values).toEqual({})
+  })
+})
+
+// PE-D part 3: the CLI's edits with no Host and a starting Host take turns under one lock
+describe('the edit lock', () => {
+  it('a starting Host waits for a CLI edit, and goes on once a held lock outlasts its wait', async () => {
+    const rt = fakeRuntime()
+    const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime })
+    await m.install({ path: await plugin(FOLDER), grant: [] })
+    rt.calls.length = 0
+    let release = (): void => {}
+    const held = withPluginsEditLock(pluginsRoot(profile), () => new Promise<void>((r) => (release = r)))
+    await new Promise((r) => setTimeout(r, 50))
+    const fresh = fakeRuntime()
+    const starting = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: fresh.runtime }).startAll()
+    await new Promise((r) => setTimeout(r, 150))
+    expect(fresh.calls).toEqual([])
+    release()
+    await held
+    await starting
+    expect(fresh.calls).toContain('start @acme/astera-jira')
+    // A lock held past the manager's wait is logged and the start goes on
+    const lines: string[] = []
+    let stuck = (): void => {}
+    const holding = withPluginsEditLock(pluginsRoot(profile), () => new Promise<void>((r) => (stuck = r)))
+    await new Promise((r) => setTimeout(r, 50))
+    const late = fakeRuntime()
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: late.runtime, log: (l) => lines.push(l), editLockWaitMs: 100 }).startAll()
+    expect(late.calls).toContain('start @acme/astera-jira')
+    expect(lines).toContain('plugins: the plugins folder stayed locked by the CLI; going on')
+    stuck()
+    await holding
+  })
+})
+
+// PE-D part 3 (spec §5.3 "crash loop 감지와 명시적 recovery state"): three Host starts that never settled, within 10
+// minutes, turn Safe Mode on at the next start, and the list says why
+describe('the crash loop', () => {
+  const startsFile = (): string => path.join(pluginsRoot(profile), 'host-starts.json')
+  const starts = async (): Promise<number[]> => fs.readFile(startsFile(), 'utf8').then((t) => (JSON.parse(t) as { starts: number[] }).starts, () => [])
+  const writeStarts = (times: number[]): Promise<void> => fs.writeFile(startsFile(), JSON.stringify({ version: 1, starts: times }))
+  const MIN = 60_000
+  /** A Host starting: a fresh runtime, the test's clock, and what it logged and audited. */
+  const host = (o: { startSettleMs?: number } = {}) => {
+    const rt = fakeRuntime()
+    const lines: string[] = []
+    const records: Record<string, unknown>[] = []
+    const m = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      runtime: rt.runtime,
+      now: () => clock,
+      log: (l) => lines.push(l),
+      audit: { record: (e) => void records.push(e as unknown as Record<string, unknown>) },
+      ...(o.startSettleMs !== undefined ? { startSettleMs: o.startSettleMs } : {})
+    })
+    return { m, rt, lines, records }
+  }
+  const installOne = async (): Promise<void> => {
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).install({ path: await plugin(FOLDER), grant: [] })
+  }
+
+  it('three unsettled starts within 10 minutes turn Safe Mode on at the next start', async () => {
+    await installOne()
+    clock = 60 * MIN
+    await writeStarts([clock - 9 * MIN, clock - 5 * MIN, clock - MIN])
+    const h = host()
+    await h.m.startAll()
+    expect(h.rt.calls).toEqual([])
+    expect(body(await h.m.list())).toMatchObject({ safeMode: true, safeModeBy: 'crash-loop', safeModeAt: clock })
+    expect(JSON.parse(await fs.readFile(path.join(pluginsRoot(profile), 'safe-mode'), 'utf8'))).toEqual({ by: 'crash-loop', at: clock, starts: 3 })
+    expect(h.records).toContainEqual({ plugin: '*', event: 'disabled', by: 'host', detail: 'Safe Mode on: the Host stopped 3 times within 10 minutes while starting plugins' })
+    expect(h.lines.some((l) => l.includes('Safe Mode on: the Host stopped 3 times within 10 minutes'))).toBe(true)
+    expect(existsSync(startsFile())).toBe(false)
+    // doctor names it too
+    const checks = body(await h.m.doctor('@acme/astera-jira')).checks as { name: string; ok: boolean; warn?: true; detail: string }[]
+    expect(checks.find((c) => c.name === 'safe-mode')).toMatchObject({ ok: true, warn: true, detail: expect.stringContaining('the Host stopped 3 times within 10 minutes') })
+  })
+
+  it('a start settles after it ran, or when the Host leaves', async () => {
+    await installOne()
+    const h = host({ startSettleMs: 50 })
+    await h.m.startAll()
+    expect(h.rt.calls).toEqual(['start @acme/astera-jira'])
+    expect(await starts()).toEqual([clock])
+    await vi.waitFor(async () => expect(await starts()).toEqual([]), { timeout: 3000 })
+    const leaving = host({ startSettleMs: 60_000 })
+    await leaving.m.startAll()
+    expect(await starts()).toEqual([clock])
+    await leaving.m.leaving()
+    expect(await starts()).toEqual([])
+  })
+
+  // Final review m1: a Host that leaves on its own while its start still waits for the lock has started nothing
+  it('a Host that leaves while its start waits for the lock counts nothing', async () => {
+    await installOne()
+    let release = (): void => {}
+    const held = withPluginsEditLock(pluginsRoot(profile), () => new Promise<void>((r) => (release = r)))
+    await new Promise((r) => setTimeout(r, 50))
+    const h = host()
+    const starting = h.m.startAll()
+    await new Promise((r) => setTimeout(r, 100))
+    await h.m.leaving()
+    release()
+    await held
+    await starting
+    expect(await starts()).toEqual([])
+  })
+
+  // Final review m11: only a start that runs a plugin process counts; a panel-only plugin starts none
+  it('a start that runs no plugin process counts nothing', async () => {
+    const at = await plugin('panel only', {
+      name: 'hello-panel',
+      permissions: ['commands.register', 'panels.register'],
+      astera: { apiVersion: '2', entry: undefined, ui: 'dist/ui/index.html', contributes: { commands: [{ id: 'open', title: 'Open', panel: 'main' }], panels: [{ id: 'main', title: 'Hello' }] } }
+    })
+    await fs.mkdir(path.join(at, 'dist', 'ui'), { recursive: true })
+    await fs.writeFile(path.join(at, 'dist', 'ui', 'index.html'), '<!doctype html><title>hello</title>')
+    expect((await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).install({ path: at, grant: ['commands.register', 'panels.register'] })).status).toBe(200)
+    await host().m.startAll()
+    expect(existsSync(startsFile())).toBe(false)
+    // Nor a Host with no runtime to start one
+    await installOne()
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0', now: () => clock }).startAll()
+    expect(existsSync(startsFile())).toBe(false)
+  })
+
+  it('a start with no enabled plugin, and starts spread over more than 10 minutes, count nothing', async () => {
+    await host().m.startAll()
+    expect(existsSync(startsFile())).toBe(false)
+    await installOne()
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).setEnabled('@acme/astera-jira', false)
+    await host().m.startAll()
+    expect(existsSync(startsFile())).toBe(false)
+    await createPluginManager({ profileDir: profile, hostVersion: '1.5.0' }).setEnabled('@acme/astera-jira', true)
+    clock = 60 * MIN
+    await writeStarts([clock - 25 * MIN, clock - 15 * MIN, clock - 11 * MIN])
+    const spread = host()
+    await spread.m.startAll()
+    expect(spread.rt.calls).toEqual(['start @acme/astera-jira'])
+    expect(await starts()).toEqual([clock])
+    // Two within the window and this one: three, still starting
+    await writeStarts([clock - 12 * MIN, clock - 5 * MIN, clock - MIN])
+    const two = host()
+    await two.m.startAll()
+    expect(two.rt.calls).toEqual(['start @acme/astera-jira'])
+    expect(await starts()).toEqual([clock - 5 * MIN, clock - MIN, clock])
+    expect(body(await two.m.list()).safeMode).toBeUndefined()
+  })
+
+  it('Safe Mode turned on by a person has no reason, and turning it off clears the reason and the starts', async () => {
+    await installOne()
+    await fs.writeFile(path.join(pluginsRoot(profile), 'safe-mode'), '')
+    const person = body(await host().m.list())
+    expect(person.safeMode).toBe(true)
+    expect(person.safeModeBy).toBeUndefined()
+    await fs.rm(path.join(pluginsRoot(profile), 'safe-mode'))
+    clock = 60 * MIN
+    await writeStarts([clock - 3 * MIN, clock - 2 * MIN, clock - MIN])
+    const h = host()
+    await h.m.startAll()
+    expect(body(await h.m.list()).safeModeBy).toBe('crash-loop')
+    await writeStarts([clock])
+    expect(body(await h.m.safeMode({ on: false }))).toMatchObject({ safeMode: false, changed: true })
+    expect(existsSync(path.join(pluginsRoot(profile), 'safe-mode'))).toBe(false)
+    expect(existsSync(startsFile())).toBe(false)
+    const after = body(await h.m.list())
+    expect(after.safeMode).toBeUndefined()
+    expect(after.safeModeBy).toBeUndefined()
   })
 })

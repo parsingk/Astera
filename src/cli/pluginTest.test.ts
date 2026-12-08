@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { bundleLauncher } from '../pluginHost/testkit'
 import { removeFixture } from '../core/testFixtures'
 import { PLUGIN_TEMPLATES, pluginTemplate } from './pluginTemplates'
-import { testPlugin, type TestCheck } from './pluginTest'
+import { endFromOutside, fixturesOf, testPlugin, type TestCheck } from './pluginTest'
 
 // Phase 2 step 4b (spec E4 test): a plugin checked against Astera's contract in the real plugin runtime, the Host a fake
 // whose answer to an ungranted call is the real gate's. The launcher is the one the app ships, bundled as the samples'
@@ -46,6 +46,7 @@ async function loopback(answer: (body: string) => { status: number; json?: unkno
 
 /** Short waits, so a stuck plugin is found in a moment: the checks are the same. */
 const fast = { startMs: 15_000, stopGraceMs: 800, observeMs: 300 }
+const APACHE = { id: 'Apache-2.0', year: 2026 } as const
 const write = async (at: string, files: Record<string, string>): Promise<string> => {
   for (const [rel, body] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(at, rel)), { recursive: true })
@@ -62,13 +63,26 @@ const trusted = (name: string, entry: string, o: { permissions?: string[]; capab
 describe('testPlugin', () => {
   for (const kind of PLUGIN_TEMPLATES) {
     it(`passes the ${kind} template`, async () => {
-      const folder = await write(path.join(work, `tpl-${kind}`), pluginTemplate(kind, `tpl-${kind}`))
+      const folder = await write(path.join(work, `tpl-${kind}`), pluginTemplate(kind, `tpl-${kind}`, APACHE))
       const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
       if (!('checks' in r)) throw new Error(JSON.stringify(r))
       expect(r.checks.filter((c) => !c.ok), JSON.stringify(r.checks)).toEqual([])
       expect(r.ok).toBe(true)
       const names = r.checks.map((c) => c.name)
-      expect(names).toEqual(kind === 'ui' ? ['page'] : kind === 'host' ? ['starts', 'denied', 'stops'] : ['starts', kind === 'check' ? 'completion-check' : 'job-source', 'denied', 'stops'])
+      // PE-B part 3: crash after the contract and before denied; stale within a completion check's contract
+      expect(names).toEqual(
+        kind === 'ui'
+          ? ['page']
+          : kind === 'host'
+            ? ['starts', 'crash', 'denied', 'stops']
+            : kind === 'check'
+              ? ['starts', 'completion-check', 'stale', 'crash', 'denied', 'stops']
+              : kind === 'tools'
+                ? ['starts', 'agent-tool', 'crash', 'denied', 'stops']
+                : ['starts', 'job-source', 'crash', 'denied', 'stops']
+      )
+      // The check template names no revision: stale passes, saying so
+      if (kind === 'check') expect(r.checks.find((c) => c.name === 'stale')?.detail).toMatch(/without a revision/)
     }, 60_000)
   }
 
@@ -93,7 +107,7 @@ describe('testPlugin', () => {
     const r = await testPlugin({ folder: path.join(examples, 'webhook-notifier'), version: '1.6.0', launcher, timings: fast, settings: { webhookUrl: hook.url } })
     if (!('checks' in r)) throw new Error(JSON.stringify(r))
     expect(r.checks.filter((c) => !c.ok), JSON.stringify(r.checks)).toEqual([])
-    expect(r.checks.map((c) => c.name)).toEqual(['starts', 'event', 'denied', 'stops'])
+    expect(r.checks.map((c) => c.name)).toEqual(['starts', 'event', 'crash', 'denied', 'stops'])
     expect(hook.bodies.length).toBeGreaterThan(0)
   }, 60_000)
 
@@ -102,7 +116,7 @@ describe('testPlugin', () => {
     const r = await testPlugin({ folder: path.join(examples, 'discord-notifier'), version: '1.6.0', launcher, timings: fast, settings: { webhookUrl: hook.url } })
     if (!('checks' in r)) throw new Error(JSON.stringify(r))
     expect(r.checks.filter((c) => !c.ok), JSON.stringify(r.checks)).toEqual([])
-    expect(r.checks.map((c) => c.name)).toEqual(['starts', 'notification', 'denied', 'stops'])
+    expect(r.checks.map((c) => c.name)).toEqual(['starts', 'notification', 'crash', 'denied', 'stops'])
     expect(hook.bodies.length).toBeGreaterThan(0)
   }, 60_000)
 
@@ -161,7 +175,7 @@ describe('testPlugin', () => {
   }, 60_000)
 
   it('fails page for a UI page with an inline script or a remote address', async () => {
-    const files = pluginTemplate('ui', 'inline')
+    const files = pluginTemplate('ui', 'inline', APACHE)
     files['ui/index.html'] = files['ui/index.html'].replace('</body>', '<script>window.x = 1</script><img src="https://example.com/a.png"></body>')
     const folder = await write(path.join(work, 'inline'), files)
     const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
@@ -192,6 +206,31 @@ describe('testPlugin, final review', () => {
   }, 60_000)
 
   // I2: an answer Astera would refuse fails its check, with the Host's own sentence
+  // Final review M8: a tools plugin's read tools are called, and an answer of the wrong shape fails
+  it('fails an agent tool plugin whose read tool answers the wrong shape', async () => {
+    const tool = { name: 'greet', title: 'Greet', description: 'd', effect: 'read', input: { type: 'object', properties: {} } }
+    const folder = await write(path.join(work, 'bad-tools'), {
+      'package.json': JSON.stringify({ name: 'bad-tools', version: '0.1.0', type: 'module', astera: { apiVersion: '1', entry: 'index.mjs', permissions: [], capabilities: ['agent-tool'], agentTools: [tool] } }),
+      'index.mjs': 'export default { callTool() { return { nothing: true } } }'
+    })
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.find((c) => c.name === 'agent-tool')).toMatchObject({ ok: false, detail: expect.stringContaining('greet') })
+  }, 60_000)
+
+  // A tool that throws (its environment lacks what it reads, say Docker on a runner without it) is answered as a failure
+  // with its words, as a check's throw is: within the contract (branch 2's CI, macOS)
+  it('passes an agent tool plugin whose read tool throws, which Astera reports as a failure', async () => {
+    const tool = { name: 'greet', title: 'Greet', description: 'd', effect: 'read', input: { type: 'object', properties: {} } }
+    const folder = await write(path.join(work, 'throwing-tools'), {
+      'package.json': JSON.stringify({ name: 'throwing-tools', version: '0.1.0', type: 'module', astera: { apiVersion: '1', entry: 'index.mjs', permissions: [], capabilities: ['agent-tool'], agentTools: [tool] } }),
+      'index.mjs': "export default { callTool() { throw new Error('the docker command was not found on PATH') } }"
+    })
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.find((c) => c.name === 'agent-tool')).toMatchObject({ ok: true, detail: expect.stringContaining('docker command was not found') })
+  }, 60_000)
+
   it('fails a job source whose context Astera would refuse', async () => {
     const body = "const i = { id: 'A-1', title: 'A' }; export default { listItems() { return { items: [i] } }, getItem() { return i }, buildJobContext() { return { objective: 'Do A' } } }"
     const r = await testPlugin({ folder: await write(path.join(work, 'nolabel'), source('nolabel', body)), version: '1.6.0', launcher, timings: fast })
@@ -247,7 +286,7 @@ describe('testPlugin, final review', () => {
 
   // M10: a plugin this Astera would not run says so beside its checks
   it('answers the warnings of a plugin this Astera would not run', async () => {
-    const files = pluginTemplate('ui', 'later')
+    const files = pluginTemplate('ui', 'later', APACHE)
     files['package.json'] = JSON.stringify({ ...JSON.parse(files['package.json']), engines: { astera: '>=9.0.0' } })
     const r = await testPlugin({ folder: await write(path.join(work, 'later'), files), version: '1.6.0', launcher, timings: fast })
     expect(r).toMatchObject({ warnings: [{ code: 'INCOMPATIBLE' }] })
@@ -283,4 +322,215 @@ describe('the page check, final review', () => {
     const c = await page('remote', { 'ui/index.html': '<!doctype html><link rel="stylesheet" href="s.css">', 'ui/s.css': 'body { background: url("https://cdn.example.com/bg.png") }' })
     expect(c).toMatchObject({ ok: false, detail: expect.stringMatching(/https:\/\/cdn\.example\.com\/bg\.png/) })
   })
+})
+
+// PE-B part 3 (spec test): Host answers from a fixture file, still behind the real gate; a check's input from it too
+describe('fixtures', () => {
+  /** A plugin that writes what each start got from `tasks.list` to `trace`: ok:<count>:<first id>, or refused. */
+  const tracing = (trace: string): string =>
+    [
+      "import { appendFileSync } from 'node:fs'",
+      'export default {',
+      '  async activate(ctx) {',
+      '    let line',
+      '    try {',
+      '      const { items } = await ctx.astera.tasks.list()',
+      "      line = `ok:${items.length}:${items[0]?.id ?? ''}`",
+      '    } catch {',
+      "      line = 'refused'",
+      '    }',
+      `    appendFileSync(${JSON.stringify(trace)}, line + String.fromCharCode(10))`,
+      '  }',
+      '}'
+    ].join('\n')
+  const traced = async (trace: string): Promise<string[]> => (await fs.readFile(trace, 'utf8')).split('\n').filter((l) => l !== '')
+
+  it('answers a granted call from the fixture', async () => {
+    const trace = path.join(work, 'fixture-granted.trace')
+    const folder = await write(path.join(work, 'fixture-granted'), trusted('fixture-granted', tracing(trace), { permissions: ['tasks.read'] }))
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, fixtures: { host: { 'tasks-list': [{ id: 't1', title: 'one' }] } } })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.filter((c) => !c.ok), JSON.stringify(r.checks)).toEqual([])
+    expect((await traced(trace))[0]).toBe('ok:1:t1')
+  }, 60_000)
+
+  it('answers a fixture written as status and body with that status', async () => {
+    const trace = path.join(work, 'fixture-status.trace')
+    const folder = await write(path.join(work, 'fixture-status'), trusted('fixture-status', tracing(trace), { permissions: ['tasks.read'] }))
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, fixtures: { host: { 'tasks-list': { status: 200, body: [{ id: 't2' }] } } } })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect((await traced(trace))[0]).toBe('ok:1:t2')
+    // Any other status is a refusal the plugin sees as one
+    const failing = path.join(work, 'fixture-status-500.trace')
+    const again = await write(path.join(work, 'fixture-status-500'), trusted('fixture-status-500', tracing(failing), { permissions: ['tasks.read'] }))
+    await testPlugin({ folder: again, version: '1.6.0', launcher, timings: fast, fixtures: { host: { 'tasks-list': { status: 500, body: { error: 'down' } } } } })
+    expect((await traced(failing))[0]).toBe('refused')
+  }, 60_000)
+
+  it('still refuses an ungranted call that has a fixture: the gate is asked first', async () => {
+    const trace = path.join(work, 'fixture-denied.trace')
+    const folder = await write(path.join(work, 'fixture-denied'), trusted('fixture-denied', tracing(trace), { permissions: ['tasks.read'] }))
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, fixtures: { host: { 'tasks-list': [{ id: 't1' }] } } })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(byName(r.checks)).toMatchObject({ starts: true, denied: true })
+    // Its whole grant first (and again after crash ends it), then tasks.read withheld for denied
+    expect(await traced(trace)).toEqual(['ok:1:t1', 'ok:1:t1', 'refused'])
+  }, 60_000)
+
+  it('merges check.input over the harness input, keeping its workspace', async () => {
+    const seen = path.join(work, 'fixture-check.json')
+    const entry = [
+      "import { writeFileSync } from 'node:fs'",
+      'export default {',
+      '  async runCheck(input) {',
+      `    writeFileSync(${JSON.stringify(seen)}, JSON.stringify(input))`,
+      "    return { status: 'passed', summary: 's' }",
+      '  }',
+      '}'
+    ].join('\n')
+    const folder = await write(path.join(work, 'fixture-check'), trusted('fixture-check', entry, { capabilities: ['completion-check'] }))
+    const fixtures = { check: { input: { task: { title: 'Fix the login' }, base: 'main', workspace: { root: '/elsewhere' } } } }
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, fixtures })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    const input = JSON.parse(await fs.readFile(seen, 'utf8')) as { task: { title: string }; base: string; jobId: string; workspace: { root: string } }
+    expect(input).toMatchObject({ task: { title: 'Fix the login' }, base: 'main', jobId: 'job_test' })
+    expect(input.workspace.root).not.toBe('/elsewhere')
+    expect(path.basename(input.workspace.root)).toBe('workspace')
+  }, 60_000)
+
+  it('fixturesOf refuses a file that is not the fixture shape, naming the field', () => {
+    expect(fixturesOf({ host: { 'tasks-list': [] }, check: { input: { base: 'main' } } })).toEqual({ ok: true, fixtures: { host: { 'tasks-list': [] }, check: { input: { base: 'main' } } } })
+    expect(fixturesOf([])).toEqual({ ok: false, problem: expect.stringMatching(/an object/) })
+    expect(fixturesOf({ host: 1 })).toEqual({ ok: false, problem: expect.stringMatching(/^host /) })
+    expect(fixturesOf({ check: { input: 2 } })).toEqual({ ok: false, problem: expect.stringMatching(/^check\.input /) })
+    expect(fixturesOf({ check: 3 })).toEqual({ ok: false, problem: expect.stringMatching(/^check /) })
+    expect(fixturesOf({ hosts: {} })).toEqual({ ok: false, problem: expect.stringMatching(/hosts/) })
+  })
+})
+
+// PE-B part 3 (spec test): a plugin ended from outside must start again; a completion check asked about two commits must
+// answer about the one it was asked about
+describe('crash and stale', () => {
+  /** A completion check that writes each input it is asked with to `trace` (one JSON line each), then answers `body`. */
+  const check = (trace: string, body: string): string =>
+    [
+      "import { appendFileSync } from 'node:fs'",
+      'export default {',
+      '  async runCheck(input) {',
+      `    appendFileSync(${JSON.stringify(trace)}, JSON.stringify(input) + String.fromCharCode(10))`,
+      `    ${body}`,
+      '  }',
+      '}'
+    ].join('\n')
+  const inputs = async (trace: string): Promise<{ workspace: { head?: string }; previous?: { state?: string; pending: number } }[]> =>
+    (await fs.readFile(trace, 'utf8')).split('\n').filter((l) => l !== '').map((l) => JSON.parse(l))
+  const checkPlugin = async (name: string, body: string): Promise<{ folder: string; trace: string }> => {
+    const trace = path.join(work, `${name}.trace`)
+    const folder = await write(path.join(work, name), trusted(name, check(trace, body), { capabilities: ['completion-check'] }))
+    return { folder, trace }
+  }
+
+  it('fails crash for a plugin that cannot start twice, saying it did not run again', async () => {
+    const entry = [
+      "import { openSync } from 'node:fs'",
+      "// A lock it never lets go: a second start finds it and throws",
+      "openSync(new URL('./lock', import.meta.url), 'wx')",
+      'export default { async activate() {} }'
+    ].join('\n')
+    const folder = await write(path.join(work, 'once'), trusted('once', entry))
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(byName(r.checks)).toMatchObject({ starts: true, crash: false })
+    expect(r.checks.find((c) => c.name === 'crash')?.detail).toMatch(/did not run again/)
+  }, 60_000)
+
+  it('passes stale for a check that names the head it was asked about', async () => {
+    const { folder, trace } = await checkPlugin('names-head', "return { status: 'passed', summary: 's', ...(input.workspace.head ? { revision: input.workspace.head } : {}) }")
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.find((c) => c.name === 'stale'), JSON.stringify(r.checks)).toMatchObject({ ok: true, detail: expect.stringMatching(/the commit it was asked about/) })
+    const heads = (await inputs(trace)).map((i) => i.workspace.head).filter((h) => h !== undefined)
+    expect(new Set(heads).size).toBe(2)
+  }, 60_000)
+
+  it('fails stale for a check that keeps answering its first commit, in Astera\'s words', async () => {
+    const body = [
+      'globalThis.first ??= input.workspace.head',
+      "return { status: 'passed', summary: 's', ...(globalThis.first ? { revision: globalThis.first } : {}) }"
+    ].join('\n    ')
+    const { folder } = await checkPlugin('first-commit', body)
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.find((c) => c.name === 'stale')).toMatchObject({ ok: false, detail: expect.stringMatching(/could not tell/) })
+  }, 60_000)
+
+  it('asks a pending check again with previous, and judges its second answer', async () => {
+    const body = [
+      "if (input.workspace.head && !input.previous) return { status: 'pending', summary: 'queued', state: 'x' }",
+      "return { status: 'passed', summary: 's', ...(input.workspace.head ? { revision: input.workspace.head } : {}) }"
+    ].join('\n    ')
+    const { folder, trace } = await checkPlugin('pending-once', body)
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.find((c) => c.name === 'stale'), JSON.stringify(r.checks)).toMatchObject({ ok: true })
+    const again = (await inputs(trace)).filter((i) => i.previous !== undefined)
+    expect(again.length).toBeGreaterThan(0)
+    expect(again[0].previous).toMatchObject({ state: 'x', pending: 1 })
+  }, 60_000)
+
+  it('skips stale when git is not there, saying so', async () => {
+    const { folder } = await checkPlugin('no-git', "return { status: 'passed', summary: 's' }")
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast, gitPath: path.join(work, 'no-such-git') })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.find((c) => c.name === 'stale')).toMatchObject({ ok: true, detail: expect.stringMatching(/^skipped/) })
+  }, 60_000)
+})
+
+// PE-B part 3 final review: how crash ends a plugin, and a person's git settings kept out of stale's own commits
+describe('crash and stale, final review', () => {
+  // I7: taskkill /T ends the tree on Windows; a second kill of the same pid afterwards could hit a process Windows gave
+  // that id next
+  it('ends a plugin with taskkill alone on Windows, and its process group elsewhere', () => {
+    const calls: string[] = []
+    endFromOutside(4321, { platform: 'win32', exec: (file, args) => void calls.push([file, ...args].join(' ')), kill: (p) => (calls.push(`kill ${p}`), true) })
+    expect(calls).toEqual(['taskkill /pid 4321 /T /F'])
+    calls.length = 0
+    endFromOutside(4321, { platform: 'linux', exec: () => void calls.push('exec'), kill: (p) => (calls.push(`kill ${p}`), true) })
+    expect(calls).toEqual(['kill -4321'])
+    calls.length = 0
+    endFromOutside(4321, { platform: 'linux', exec: () => {}, kill: (p) => (calls.push(`kill ${p}`), p > 0) })
+    expect(calls).toEqual(['kill -4321', 'kill 4321'])
+  })
+
+  // Minor: the person's global hooks and excludes do not reach the commits stale makes in its own workspace
+  it('makes its two commits whatever the global git settings say', async () => {
+    const home = path.join(work, 'git-home')
+    const hooks = path.join(home, 'hooks')
+    await fs.mkdir(hooks, { recursive: true })
+    await fs.writeFile(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    await fs.writeFile(path.join(home, 'excludes'), 'astera-plugins-test.txt\n')
+    const gitPath = (p: string): string => p.split(path.sep).join('/')
+    await fs.writeFile(path.join(home, '.gitconfig'), `[core]\n\thooksPath = ${gitPath(hooks)}\n\texcludesFile = ${gitPath(path.join(home, 'excludes'))}\n`)
+    const entry = [
+      'export default {',
+      '  async runCheck(input) {',
+      "    return { status: 'passed', summary: 's', ...(input.workspace.head ? { revision: input.workspace.head } : {}) }",
+      '  }',
+      '}'
+    ].join('\n')
+    const folder = await write(path.join(work, 'git-global'), trusted('git-global', entry, { capabilities: ['completion-check'] }))
+    const saved = { home: process.env.HOME, profile: process.env.USERPROFILE, xdg: process.env.XDG_CONFIG_HOME }
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+    process.env.XDG_CONFIG_HOME = path.join(home, 'xdg')
+    try {
+      const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+      if (!('checks' in r)) throw new Error(JSON.stringify(r))
+      expect(r.checks.find((c) => c.name === 'stale'), JSON.stringify(r.checks)).toMatchObject({ ok: true, detail: expect.stringMatching(/the commit it was asked about/) })
+    } finally {
+      for (const [key, value] of [['HOME', saved.home], ['USERPROFILE', saved.profile], ['XDG_CONFIG_HOME', saved.xdg]] as const)
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    }
+  }, 60_000)
 })

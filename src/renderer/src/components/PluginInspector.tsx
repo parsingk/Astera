@@ -5,7 +5,8 @@
 import { useEffect, useState } from 'react'
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
-import { failureLine, permissionLabel, reasonLine, statusLabel, trustLabel } from './pluginsText'
+import { checkingLabel, failureLine, permissionLabel, reasonLine, rolledBackLine, statusLabel, trustLabel } from './pluginsText'
+import { PluginAccessView } from './PluginAccess'
 
 /** How many recent records the Inspector asks for. */
 const AUDIT_LINES = 50
@@ -14,6 +15,8 @@ export interface InspectorData {
   get: unknown
   doctor: unknown
   audit: unknown
+  /** What its panels were allowed (PE-B part 1), shown read only; absent from a Host before it. */
+  grants?: unknown
   /** Why the plugin could not be read, when it could not. */
   error?: string
 }
@@ -40,18 +43,40 @@ export function PluginInspectorView({ data }: { data: InspectorData }): React.JS
     : []
   const checks = isObject(data.doctor) ? listOf(data.doctor.checks) : []
   const audit = isObject(data.audit) ? listOf(data.audit.entries) : listOf(data.audit)
+  const checking = checkingLabel(g, t)
+  const rolledBack = rolledBackLine(g, t)
   return (
     <div className="plugin-inspector">
       <dl className="plugin-inspector-facts">
         <dt>{t('settings.plugins.inspector.state')}</dt>
         <dd>
           {statusLabel(String(g.status ?? ''), t)}
+          {/* PE-D part 1: a new copy under its check, beside its state */}
+          {checking !== null && (
+            <>
+              {' '}
+              <span className="plugin-status is-checking">{checking}</span>
+            </>
+          )}
           {typeof g.reason === 'string' && <span className="plugin-inspector-dim"> · {reasonLine(g.reason, t)}</span>}
+          {rolledBack !== null && <div className="plugin-inspector-dim">{rolledBack}</div>}
         </dd>
         <dt>{t('settings.plugins.inspector.version')}</dt>
         <dd>{String(g.version ?? '')}</dd>
         <dt>{t('settings.plugins.inspector.trust')}</dt>
-        <dd>{trustLabel(g.trust, t)}</dd>
+        <dd>
+          {trustLabel(g.trust, t)}
+          {/* PE-B part 3: an install astera plugins dev made, and the folder it comes from */}
+          {g.dev === true && (
+            <>
+              {' '}
+              <span className="plugin-trust plugin-dev">{t('settings.plugins.dev')}</span>
+              {isObject(g.source) && g.source.kind === 'folder' && typeof g.source.path === 'string' && (
+                <span className="plugin-inspector-dim"> · {t('settings.plugins.devFrom', { path: g.source.path })}</span>
+              )}
+            </>
+          )}
+        </dd>
         {typeof g.pid === 'number' && (
           <>
             <dt>{t('settings.plugins.inspector.pid')}</dt>
@@ -96,6 +121,12 @@ export function PluginInspectorView({ data }: { data: InspectorData }): React.JS
           </li>
         ))}
       </ul>
+      {isObject(data.grants) && (
+        <>
+          <h4>{t('settings.plugins.inspector.access')}</h4>
+          <PluginAccessView data={data.grants} busy={false} readOnly onRemoveOrigin={() => {}} onDeleteSecret={() => {}} onClear={() => {}} />
+        </>
+      )}
       {checks.length > 0 && (
         <>
           <h4>{t('settings.plugins.inspector.checks')}</h4>
@@ -130,12 +161,18 @@ export function PluginInspector({ id, nonce }: { id: string; nonce: number }): R
   const [data, setData] = useState<InspectorData>({ get: null, doctor: null, audit: null })
   useEffect(() => {
     let current = true
-    void Promise.all([window.api.plugins.get(id), window.api.plugins.doctor(id), window.api.plugins.audit(id, AUDIT_LINES)])
-      .then(([g, d, a]) => {
+    void Promise.all([
+      window.api.plugins.get(id),
+      window.api.plugins.doctor(id),
+      window.api.plugins.audit(id, AUDIT_LINES),
+      // What its panels were allowed (PE-B part 1); a Host from before it answers nothing here, and that is no fault
+      window.api.plugins.grants(id).catch(() => null)
+    ])
+      .then(([g, d, a, gr]) => {
         if (!current) return
         setData(
           g.ok
-            ? { get: g.body, doctor: d.ok ? d.body : null, audit: a.ok ? a.body : null }
+            ? { get: g.body, doctor: d.ok ? d.body : null, audit: a.ok ? a.body : null, grants: gr?.ok ? gr.body : null }
             : { get: null, doctor: null, audit: null, error: failureLine(g, t, { read: true }) }
         )
       })

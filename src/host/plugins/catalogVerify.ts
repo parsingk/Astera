@@ -21,14 +21,24 @@ function publicKeyOf(k: CatalogKey): KeyObject | null {
   }
 }
 
-/** Whether `sigText` is a configured key's signature over exactly `bytes`. */
-export function verifyIndex(bytes: Buffer, sigText: string, keys: readonly CatalogKey[]): { ok: true; keyId: string } | { ok: false; problem: string } {
-  if (keys.length === 0) return { ok: false, problem: 'no key is set to check the index with' }
+/** Whether `base64` is an Ed25519 public key, as SPKI DER. */
+export function isEd25519PublicKey(base64: string): boolean {
+  try {
+    return createPublicKey({ key: Buffer.from(base64, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType === 'ed25519'
+  } catch {
+    return false
+  }
+}
+
+/** Whether `sigText` is a configured key's signature over exactly `bytes`; `what` names the file in a refusal (the
+ *  official catalog's key list is checked the same way, PE-C). */
+export function verifyIndex(bytes: Buffer, sigText: string, keys: readonly CatalogKey[], what = 'the index'): { ok: true; keyId: string } | { ok: false; problem: string } {
+  if (keys.length === 0) return { ok: false, problem: `no key is set to check ${what} with` }
   const m = SIGNATURE.exec(sigText.trim())
   if (!m) return { ok: false, problem: 'the signature is not keyId:base64' }
   const [, keyId, sig] = m
   const k = keys.find((x) => x.id === keyId)
-  if (!k) return { ok: false, problem: `the index is signed by key ${keyId}, which is not one this Astera trusts` }
+  if (!k) return { ok: false, problem: `${what} is signed by key ${keyId}, which is not one this Astera trusts` }
   const key = publicKeyOf(k)
   if (key === null) return { ok: false, problem: `key ${keyId} is not an Ed25519 public key` }
   let good = false
@@ -37,7 +47,7 @@ export function verifyIndex(bytes: Buffer, sigText: string, keys: readonly Catal
   } catch {
     good = false
   }
-  return good ? { ok: true, keyId } : { ok: false, problem: 'the signature does not match the index' }
+  return good ? { ok: true, keyId } : { ok: false, problem: `the signature does not match ${what}` }
 }
 
 /** A maintainer's signature over `bytes` (`astera plugins registry sign`): `<keyId>:<base64>`. */
@@ -59,4 +69,20 @@ export function acceptIndex(cached: { sequence: number; sha256: string } | null,
   if (fetched.sequence === cached.sequence && fetched.sha256 !== cached.sha256)
     return `the index is number ${fetched.sequence}, as the one already read, but not the same: refused`
   return null
+}
+
+/** Whether the official catalog's key list `fetched` may replace the one the floor names (PE-C, trust root design "The
+ *  floor"): never a lower version, nor another list of the same version, unless the root epoch compiled into this
+ *  Astera is above the floor's (an app release replaced a root key, which also undoes a version a thief pushed up).
+ *  `raised` says the list is newer than the floor's, which is the only time the index floor restarts. */
+export function acceptKeyList(
+  floor: { rootEpoch: number; keysVersion: number; keysSha256: string } | null,
+  rootEpoch: number,
+  fetched: { version: number; sha256: string }
+): { ok: false; problem: string } | { ok: true; raised: boolean } {
+  if (floor === null || rootEpoch > floor.rootEpoch || fetched.version > floor.keysVersion) return { ok: true, raised: true }
+  if (fetched.version < floor.keysVersion)
+    return { ok: false, problem: `the key list is version ${fetched.version}, older than version ${floor.keysVersion} already read: an older key list is not taken back` }
+  if (fetched.sha256 !== floor.keysSha256) return { ok: false, problem: `the key list is version ${fetched.version}, as the one already read, but not the same: refused` }
+  return { ok: true, raised: false }
 }

@@ -80,7 +80,7 @@ export interface HelperDeps {
   shotsDir: string
 }
 
-const NO_PAGE = 'no page open — call open(url) first'
+const NO_PAGE = 'no page open: call open(url) first'
 
 /** How long a screenshot may take before it is called off. Measured in Electron 41.7.1 on Windows:
  *  a guest made paintable answers on the first or second try, 17-166 ms — but one made paintable
@@ -148,7 +148,7 @@ function loadSettles(g: GuestDriver, at: string): Promise<void> {
  *  changing SHOT_TIMEOUT_MS cannot leave the message lying. */
 const noPaint = (at: string, last: unknown): Error =>
   new Error(
-    `${at}: the page did not paint within ${SHOT_TIMEOUT_MS / 1000} s — the window may be minimised` +
+    `${at}: the page did not paint within ${SHOT_TIMEOUT_MS / 1000} s; the window may be minimised` +
       (last === undefined ? '' : ` (the last capture failed: ${last instanceof Error ? last.message : String(last)})`)
   )
 
@@ -314,15 +314,15 @@ function projectDevServer(servers: DevServer[]): string {
   const pool = marked.length > 0 ? marked : servers
   if (pool.length === 0) {
     throw new Error(
-      "open: no dev server has been started from Astera's Run for this project — pass the address, e.g. open('http://localhost:5173/')"
+      "open: no dev server has been started from Astera's Run for this project; pass the address, e.g. open('http://localhost:5173/')"
     )
   }
   if (pool.length > 1) {
     const list = pool.map((s) => `${s.name} ${s.url}`).join(', ')
     throw new Error(
       marked.length > 1
-        ? `open: several of this project's Runs mark a preview page — pass one of them: ${list}`
-        : `open: this project has several dev servers running — pass one of them, or set the preview address on the Run that is the page: ${list}`
+        ? `open: several of this project's Runs mark a preview page; pass one of them: ${list}`
+        : `open: this project has several dev servers running; pass one of them, or set the preview address on the Run that is the page: ${list}`
     )
   }
   // Already a loopback address (that is how it got here), normalised the same way an explicit one is
@@ -338,10 +338,10 @@ function devServerHeader(servers: DevServer[]): string {
   if (pool.length === 0) return ''
   if (pool.length === 1) {
     const how = pool[0].preview ? 'the page its Run marks for preview' : 'as started from Astera\'s Run'
-    return `This project's dev server, ${how}: ${pool[0].url} — open() with no address opens it.\n\n`
+    return `This project's dev server, ${how}: ${pool[0].url}, and open() with no address opens it.\n\n`
   }
   const list = pool.map((s) => `${s.name} ${s.url}`).join(', ')
-  return `This project has several dev servers running from Astera's Run: ${list} — pass one to open().\n\n`
+  return `This project has several dev servers running from Astera's Run: ${list}. Pass one to open().\n\n`
 }
 
 export function browserHelpers(deps: HelperDeps, ctx: RunContext): Record<string, unknown> {
@@ -497,7 +497,7 @@ export function browserHelpers(deps: HelperDeps, ctx: RunContext): Record<string
     help(name?: unknown): string {
       ctx.at = 'help'
       if (name === undefined) return devServerHeader(deps.devServers()) + deps.guide
-      return section(deps.guide, String(name)) ?? `no helper named ${String(name)} — run help() for the list`
+      return section(deps.guide, String(name)) ?? `no helper named ${String(name)}; run help() for the list`
     }
   }
 }

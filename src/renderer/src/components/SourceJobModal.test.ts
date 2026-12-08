@@ -14,7 +14,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
 }))
 
-const { SourceJobView, EMPTY_LIST, EMPTY_PANE, canMake, jobToOpen, listAfter, madeOutcome, paneOnDetail, paneOnPick, paneOnSource, sourceChoice, sourceFailure } =
+const { SourceJobView, EMPTY_LIST, EMPTY_PANE, canMake, jobToOpen, listAfter, madeOutcome, paneOnDetail, paneOnPick, paneOnSource, sourceChoice, sourceFailure, startSource } =
   await import('./SourceJobModal')
 /** The helpers' `t`, worded as the mocked hook words it: the key, and its parameters when there are any. */
 const t = ((key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key)) as never
@@ -105,6 +105,17 @@ describe('SourceJobView', () => {
     expect(render({ source: 'github', list: { ...list, nextCursor: undefined } })).not.toContain('jobs.source.more')
     expect(render({ source: 'github', list: { ...EMPTY_LIST, items: [] } })).toContain('jobs.source.empty')
     expect(render({ source: 'github', list: { ...list, cut: true } })).toContain('jobs.source.cut')
+  })
+
+  it('shows an item by the name a person knows it by when its source gives one, else by its id', () => {
+    const list = { ...EMPTY_LIST, items: [{ id: '083c5207535d:10002', key: 'ENG-2', title: 'CSV export', selectable: true, jobs: [] }, { id: '13', title: 'Add a thing', selectable: true, jobs: [] }] }
+    const html = render({ source: 'github', list })
+    expect(html).toContain('<span class="source-id">ENG-2</span>')
+    expect(html).not.toContain('083c5207535d:10002')
+    expect(html).toContain('<span class="source-id">13</span>')
+    const detail = { id: '083c5207535d:10002', key: 'ENG-2', title: 'CSV export', selectable: true, jobs: [] }
+    const shown = render({ source: 'github', picked: detail.id, detail })
+    expect(shown).toMatch(/<h3>ENG-2 CSV export<\/h3>/)
   })
 
   it('shows a source’s error in the list’s place, with Try again', () => {
@@ -246,5 +257,20 @@ describe('the window, after its review', () => {
   // M18: "Job exists" opens the newest Job made from the ticket
   it('opens the newest Job made from an item', () => {
     expect(jobToOpen(['job_1', 'job_2'])).toBe('job_2')
+  })
+})
+
+// Batch C design §1b: a plugin's panel opened this window on one of its items
+describe('startSource', () => {
+  const start = { source: 'gitlab', item: 'c1:g/p#7' }
+  const rows = [{ id: 'gitlab', displayName: 'GitLab', ready: true, needsProject: false }]
+  it('picks the source and the item once the sources are read and that source is ready', () => {
+    expect(startSource(rows, start)).toEqual(start)
+  })
+  it('picks nothing while the sources are not read, or for a source missing or not ready', () => {
+    expect(startSource(null, start)).toBeNull()
+    expect(startSource([], start)).toBeNull()
+    expect(startSource([{ ...rows[0], ready: false }], start)).toBeNull()
+    expect(startSource(rows, undefined)).toBeNull()
   })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { inSafeMode, panelCommands, panelInfo, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
+import { inSafeMode, panelCommands, panelInfo, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
 
 const row = (over: Partial<PluginRow> = {}): PluginRow => ({
   id: 'hello-panel',
@@ -29,6 +29,29 @@ describe('pluginRowsOf', () => {
       { id: 'old', enabled: true, status: 'running', dir: '/p/old', permissions: [] }
     ])
     expect(pluginRowsOf(null)).toEqual([])
+  })
+})
+
+// PE-D part 2a: what the catalog says about a plugin, as keys the Settings dot remembers having shown
+describe('a row carries its notices', () => {
+  it('names an update, a revocation and a revocation elsewhere by id and version, and nothing for a plain row', () => {
+    const row = (o: Record<string, unknown>) => ({ id: 'a', dir: '/a', status: 'running', enabled: true, version: '1.0.0', ...o })
+    const rows = pluginRowsOf({
+      plugins: [row({ update: { version: '1.3.0' } }), row({ id: 'b', revoked: 'bad', enabled: false }), row({ id: 'c', catalogRevoked: 'bad' }), row({ id: 'd' })]
+    })
+    expect(rows.map((r) => r.notices)).toEqual([['update:a@1.3.0'], ['revoked:b@1.0.0'], ['catalogRevoked:c@1.0.0'], undefined])
+  })
+
+  // PE-J final review I1: a deprecation lights the Settings dot as an update does
+  it('a deprecated row carries its notice', () => {
+    const rows = pluginRowsOf({ plugins: [{ id: 'a', dir: '/a', status: 'running', enabled: true, version: '1.0.0', deprecated: { reason: 'Moved' } }] })
+    expect(rows[0].notices).toEqual(['deprecated:a'])
+  })
+
+  // PE-D part 2b: what auto-update installed shows the dot too, once per version it installed
+  it('a row auto-updated carries its notice', () => {
+    const rows = pluginRowsOf({ plugins: [{ id: 'a', dir: '/a', status: 'running', enabled: true, version: '1.3.0', autoUpdated: { from: '1.2.0', to: '1.3.0', at: 1 } }] })
+    expect(rows[0].notices).toEqual(['autoUpdated:a@1.3.0'])
   })
 })
 
@@ -165,6 +188,35 @@ describe('statusItemsOf', () => {
     const rows = ['f', 'e', 'd', 'c', 'b', 'a'].map((id) => withItem({ id, displayName: id }, [{ id: 'one', text: `${id}1`, command: 'open' }, { id: 'two', text: `${id}2`, command: 'open' }]))
     expect(statusItemsOf(rows).map((i) => i.text)).toEqual(['a1', 'a2', 'b1', 'b2', 'c1', 'c2'])
   })
+
+  // Batch C design §1a: what the plugin's Host code set
+  it("shows the row's status text over the manifest text", () => {
+    const rows = pluginRowsOf({
+      plugins: [{ id: 'hello-panel', dir: '/x', status: 'running', enabled: true, displayName: 'Hello', permissions: ['commands.register', 'panels.register'], ui: 'ui/index.html', contributes: withItem().contributes, statusText: { hi: 'Hello 3' } }]
+    })
+    expect(rows[0].statusText).toEqual({ hi: 'Hello 3' })
+    expect(statusItemsOf(rows).map((i) => i.text)).toEqual(['Hello 3'])
+  })
+
+  it('a live text wins over the row, and a live empty text shows the manifest text', () => {
+    const r = withItem({ statusText: { hi: 'Hello 3' } })
+    expect(statusItemsOf([r], new Map([['hello-panel:hi', 'Hello 4']])).map((i) => i.text)).toEqual(['Hello 4'])
+    expect(statusItemsOf([r], new Map([['hello-panel:hi', '']])).map((i) => i.text)).toEqual(['Hello'])
+  })
+
+  it('keeps the capabilities a row lists', () => {
+    const [p] = pluginRowsOf({ plugins: [{ id: 'x', dir: '/x', status: 'ready', enabled: true, capabilities: ['job-source', 7, 'agent-tool'] }] })
+    expect(p.capabilities).toEqual(['job-source', 'agent-tool'])
+  })
+
+  it('drops a status text the manifest rules refuse, from a row or live', () => {
+    const rows = pluginRowsOf({
+      plugins: [{ id: 'hello-panel', dir: '/x', status: 'running', enabled: true, displayName: 'Hello', permissions: ['commands.register', 'panels.register'], ui: 'ui/index.html', contributes: withItem().contributes, statusText: { hi: 'x'.repeat(25), other: 7 } }]
+    })
+    expect(rows[0].statusText).toBeUndefined()
+    expect(statusItemsOf([withItem()], new Map([['hello-panel:hi', 'a\nb']])).map((i) => i.text)).toEqual(['Hello'])
+    expect(statusItemsOf([withItem()], new Map([['hello-panel:hi', '   ']])).map((i) => i.text)).toEqual(['Hello'])
+  })
 })
 
 // Phase 2 remaining, final review M6: a theme is data the app applies, so a trusted plugin's process starting, stopped or
@@ -207,5 +259,54 @@ describe('pluginRowsOf with a malformed contribution', () => {
 describe('pluginRowsOf in Safe Mode', () => {
   it('lists no row when the Host says Safe Mode is on', () => {
     expect(pluginRowsOf({ safeMode: true, plugins: [{ id: 'x', dir: '/x', status: 'stopped', enabled: true }] })).toEqual([])
+  })
+})
+
+// PE-B part 1: a panel's file types and the plugin's trust reach main and the renderer
+describe('the broker fields of a row', () => {
+  it("keeps a panel's fileTypes and the trust", () => {
+    expect(
+      pluginRowsOf({
+        plugins: [
+          {
+            id: 'mermaid',
+            enabled: true,
+            status: 'ready',
+            dir: '/p/m',
+            trust: 'restricted-ui',
+            permissions: ['panels.register', 'files.read'],
+            contributes: { commands: [], panels: [{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 3, 'md'] }, { id: 'plain', title: 'Plain' }] }
+          }
+        ]
+      })
+    ).toEqual([
+      {
+        id: 'mermaid',
+        enabled: true,
+        status: 'ready',
+        dir: '/p/m',
+        trust: 'restricted-ui',
+        permissions: ['panels.register', 'files.read'],
+        contributes: { commands: [], panels: [{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 'md'] }, { id: 'plain', title: 'Plain' }] }
+      }
+    ])
+  })
+})
+
+// PE-B part 1: "Open in <panel>" for a file, offered by the panels that list its type
+describe('panelsForFile', () => {
+  const mermaid = row({
+    id: 'mermaid',
+    displayName: 'Mermaid',
+    permissions: ['panels.register', 'files.read'],
+    contributes: { commands: [], panels: [{ id: 'editor', title: 'Mermaid Editor', fileTypes: ['mmd', 'md'] }, { id: 'help', title: 'Help' }] }
+  })
+  it('offers the panels that list the file’s type, of plugins with files.read that can show a panel', () => {
+    expect(panelsForFile([mermaid], '/p/docs/Flow.MMD')).toEqual([{ pluginId: 'mermaid', panelId: 'editor', panelTitle: 'Mermaid Editor', pluginName: 'Mermaid' }])
+    expect(panelsForFile([mermaid], 'C:\p\README.md')).toHaveLength(1)
+    expect(panelsForFile([mermaid], '/p/x.ts')).toEqual([])
+    expect(panelsForFile([mermaid], '/p/Makefile')).toEqual([])
+    expect(panelsForFile([{ ...mermaid, permissions: ['panels.register'] }], '/p/a.mmd')).toEqual([])
+    expect(panelsForFile([{ ...mermaid, enabled: false }], '/p/a.mmd')).toEqual([])
   })
 })

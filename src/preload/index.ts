@@ -44,6 +44,11 @@ const EVENT_CHANNELS = [
   'files:changedBatch',
   'problems:changed',
   'plugins:changed',
+  'plugins:attention',
+  'plugins:status-text',
+  'plugins:source-job',
+  'plugins:ask',
+  'plugins:askGone',
   'keys:fromPage',
   'tests:changed',
   'lsp:state',
@@ -461,6 +466,7 @@ const api = {
   plugins: {
     list: invoke('plugins.list'),
     preparePanel: invoke('plugins.preparePanel'),
+    setPanelTheme: invoke('plugins.setPanelTheme'),
     inspect: invoke('plugins.inspect'),
     install: invoke('plugins.install'),
     setEnabled: invoke('plugins.setEnabled'),
@@ -473,9 +479,17 @@ const api = {
     catalogInspect: invoke('plugins.catalogInspect'),
     catalogConfigure: invoke('plugins.catalogConfigure'),
     catalogInstall: invoke('plugins.catalogInstall'),
+    autoUpdate: invoke('plugins.autoUpdate'),
+    progress: invoke('plugins.progress'),
+    cancel: invoke('plugins.cancel'),
     safeMode: invoke('plugins.safeMode'),
     settings: invoke('plugins.settings'),
-    configure: invoke('plugins.configure')
+    configure: invoke('plugins.configure'),
+    grants: invoke('plugins.grants'),
+    revoke: invoke('plugins.revoke'),
+    answer: invoke('plugins.answer'),
+    askShown: invoke('plugins.askShown'),
+    openFileIn: invoke('plugins.openFileIn')
   },
   // Settings › Extensions (Agent Control Plane release 1): the Host's shared extensions, through main's route
   extensions: {

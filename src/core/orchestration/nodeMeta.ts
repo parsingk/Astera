@@ -9,14 +9,15 @@ export type NodeMeta =
   | { kind: 'gate'; question: string }
   /** 사람이 이 Task 의 자동 수정을 멈춰 뒀다(설계 §4.2 의 V3). 도는 수리보다 **뒤**, Gate 보다
    *  **앞**은 아니다 — 아래 nodeMetaOf 가 그 자리를 설명한다 */
-  | { kind: 'stopped'; failed: string | null; unavailable?: true }
-  | { kind: 'repairing'; repairs: number; max: number; failed: string | null; unavailable?: true }
+  | { kind: 'stopped'; failed: string | null; unavailable?: true; unknown?: true }
+  | { kind: 'repairing'; repairs: number; max: number; failed: string | null; unavailable?: true; unknown?: true }
   | { kind: 'checking'; retrying: string | null }
   /** The lifecycle Task's round waits for GitHub CI on the head it pushed (G7b) */
   | { kind: 'ci-waiting'; pr?: number }
   | { kind: 'reviewing'; round: number; max: number }
-  /** `unavailable`: the check that stopped it could not be made, and a person failed the Task (plugin Phase 5 C9) */
-  | { kind: 'failed'; name: string; unavailable?: true }
+  /** `unavailable`: the check that stopped it could not be made, and a person failed the Task (plugin Phase 5 C9);
+   *  `unknown` beside it: it ran but could not tell whether the work passes (PE-B part 2) */
+  | { kind: 'failed'; name: string; unavailable?: true; unknown?: true }
   | { kind: 'provider'; provider: Provider }
   /** A review by an external reviewer is open: its name stands where the provider would */
   | { kind: 'external-reviewer'; name: string }
@@ -36,10 +37,14 @@ export const firstBlocked = (task: Pick<JobTask, 'checks'>): string | null => fi
 
 /** The blocked check as a line names it: its name, and whether it could not be made rather than failed (plugin Phase 5
  *  C9), so the line does not call it a failure. */
-const blockedOf = (task: Pick<JobTask, 'checks'>): { failed: string | null; unavailable?: true } => {
+const blockedOf = (task: Pick<JobTask, 'checks'>): { failed: string | null; unavailable?: true; unknown?: true } => {
   const c = firstBlockedCheck(task)
-  return c === null ? { failed: null } : { failed: c.name, ...(c.status === 'error' ? { unavailable: true as const } : {}) }
+  return c === null ? { failed: null } : { failed: c.name, ...unmadeOf(c) }
 }
+
+/** Whether a blocked check could not be made, or ran and could not tell (PE-B part 2), rather than failed. */
+const unmadeOf = (c: JobCheck): { unavailable?: true; unknown?: true } =>
+  c.status === 'error' ? { unavailable: true as const, ...(c.unknown ? { unknown: true as const } : {}) } : {}
 
 /** validating 인 Task 에서 **지금 다시 도는 검사**. 검사는 고른 순서로 돌고 첫 실패에서 멈추므로(validator),
  *  다시 도는 순간 화면이 아는 것은 지난 라운드에 어디서 멈췼는가뿐이다(U12) — 그 검사가 다시 도는 중이라는
@@ -83,7 +88,7 @@ export function nodeMetaOf(task: JobTask): NodeMeta {
   // 라고 말하면 지금 도는 워커가 없는 것처럼 읽힌다. 거기서는 provider 가 맞다.
   const blocked = firstBlockedCheck(task)
   if (task.status === 'failed' && blocked !== null)
-    return { kind: 'failed', name: blocked.name, ...(blocked.status === 'error' ? { unavailable: true as const } : {}) }
+    return { kind: 'failed', name: blocked.name, ...unmadeOf(blocked) }
   if (task.provider && task.externalReviewer) return { kind: 'external-reviewer', name: task.externalReviewer.name }
   if (task.provider && task.externalAgent && task.permissionAsk) return { kind: 'permission-ask', name: task.externalAgent.name || task.externalAgent.id }
   if (task.provider && task.externalAgent) return { kind: 'external-agent', name: task.externalAgent.name || task.externalAgent.id }

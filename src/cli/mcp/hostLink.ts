@@ -18,6 +18,9 @@ export interface HostLink {
 
 const isFailure = (c: HostConnection | ConnectFailure): c is ConnectFailure => 'error' in c
 
+/** The commands sent with the session the server serves (plugin agent tools design §2). */
+const SESSION_COMMANDS: ReadonlySet<string> = new Set(['plugins-call'])
+
 export function openHostLink(a: {
   connect(): Promise<HostConnection | ConnectFailure>
   /** Starts a Host when none answers (MCP design M4). Resolves true when one now answers. */
@@ -26,6 +29,10 @@ export function openHostLink(a: {
   /** Per-call deadline. Only wait_for_run holds on the Host, for at most MCP_LIMITS.waitSeconds
    *  (40 s), so the default leaves it 10 s for the Host's answer. */
   timeoutMs?: number
+  /** The agent session this server serves, as its client passed it (`ASTERA_SESSION`, `ASTERA_GATEWAY_TOKEN`): sent with
+   *  the plugin tool commands alone, which ask whose call it is (plugin agent tools design §2). Every other call stays
+   *  sessionless, as an MCP call always was. */
+  identity?: { session: string; token?: string }
 }): HostLink {
   // 50 s: Cursor cuts a tool call at 60 s and Codex documents 60 s as its default, so answering
   // TIMEOUT first lets the agent see why the call ended instead of a bare client-side cut.
@@ -111,7 +118,8 @@ export function openHostLink(a: {
           clearTimeout(timer)
           resolve(r)
         })
-        l.c.call({ t: 'orch-call', call, cmd, args, session: '', ...(request !== undefined ? { request } : {}) })
+        const who = SESSION_COMMANDS.has(cmd) && a.identity !== undefined ? a.identity : { session: '' }
+        l.c.call({ t: 'orch-call', call, cmd, args, session: who.session, ...(who.token !== undefined ? { token: who.token } : {}), ...(request !== undefined ? { request } : {}) })
       })
     },
     close() {

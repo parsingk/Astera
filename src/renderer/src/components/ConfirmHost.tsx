@@ -33,7 +33,7 @@ export function ConfirmHost(): React.JSX.Element | null {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
       e.stopPropagation() // keeps it from leaking to the terminal and explorer ESC handlers
-      settle(false)
+      settle(false, [], undefined, true)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -74,12 +74,18 @@ export function ConfirmView({
   const { t } = useI18n()
   /** A confirmation that asks for a line of text is not confirmed without one. */
   const blank = pending.input !== undefined && text.trim() === ''
+  /** A prompt that holds no button in the focus takes it on its box: React's autoFocus moves it to a button or a field
+   *  only, and the panel that opened a plugin's prompt would keep it, Escape going to the panel. */
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (pending.focusNone === true) box.current?.focus()
+  }, [pending])
   const confirm = (): void => {
     if (!blank) settle(true, checked, pending.input !== undefined ? text : undefined)
   }
   return (
-    <div className="modal-backdrop" {...backdropProps(() => settle(false))}>
-      <div className="modal confirm-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" {...backdropProps(() => settle(false, [], undefined, true))}>
+      <div ref={box} className="modal confirm-modal" onClick={(e) => e.stopPropagation()} {...(pending.focusNone === true ? { tabIndex: -1 } : {})}>
         <h2>{pending.title}</h2>
         <p className="confirm-text confirm-body">{pending.body}</p>
         {pending.code !== undefined && <pre className="confirm-code">{pending.code}</pre>}
@@ -88,7 +94,9 @@ export function ConfirmView({
             <span>{pending.input.label}</span>
             <input
               className="confirm-input"
-              type="text"
+              type={pending.input.secret ? 'password' : 'text'}
+              autoComplete={pending.input.secret ? 'off' : undefined}
+              spellCheck={pending.input.secret ? false : undefined}
               autoFocus
               value={text}
               maxLength={pending.input.maxLength}
@@ -137,10 +145,10 @@ export function ConfirmView({
         {/* A confirmation that shows a command can open without a click (a plugin job asking, Claude plugin sharing §5.4),
             so Cancel has focus there and a stray Enter does not run the command */}
         <div className="row right">
-          <button type="button" autoFocus={pending.code !== undefined} onClick={() => settle(false)}>
+          <button type="button" autoFocus={pending.code !== undefined && pending.input === undefined && pending.focusNone !== true} onClick={() => settle(false)}>
             {pending.cancelLabel ?? t('common.cancel')}
           </button>
-          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.input === undefined} onClick={confirm}>
+          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.input === undefined && pending.focusNone !== true} onClick={confirm}>
             {pending.confirmLabel ?? t('common.confirm')}
           </button>
         </div>

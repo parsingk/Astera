@@ -1,7 +1,8 @@
 import { stripAnsi } from '../../rolling/detect'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../../sessions/pty'
-import { CHECK_TIMEOUT_MS, type CheckDiagnostic, type CheckResult } from '../types'
-import { pluginIdOfCheck, unavailable, type PluginCheckAnswer } from '../pluginChecks'
+import { CHECK_PENDING_FIRST_WAIT_MS, CHECK_PENDING_MAX_WAIT_MS, CHECK_TIMEOUT_MS, type CheckDiagnostic, type CheckResult } from '../types'
+import { CHECK_SUMMARY_MAX, pluginIdOfCheck, spokenLimit, unavailable, type CompletionCheckPrevious, type PluginCheckAnswer } from '../pluginChecks'
+import { clip } from '../../sources/answers'
 import { GITHUB_CI_CHECK } from '../../github/lifecycle'
 import type { TestReportSpec } from '../../run/types'
 import type { ReadReport } from '../../tests/read'
@@ -24,13 +25,27 @@ import type { ReadReport } from '../../tests/read'
 // the first failure; it has no terminal, so no exit, no timer here (the request carries the time limit, C2) and no
 // early exit. An `error` answer is asked once more at once, as a first timeout is; a second settles the round with it,
 // and the verdict (applyValidationResult) puts it to a person (C9).
+//
+// **A `pending` answer is not a result** (PE-B part 2). The entry keeps its place and its folder, waits, and asks the
+// same check again with what it said (`previous`), each call within what is left of one budget, CHECK_TIMEOUT_MS from
+// the round's first ask of that check. Still pending once less than a second of it is left, the check is recorded as
+// unknown. An `unknown` answer is recorded at once: `status: 'error'` with `unknown: true`, which the verdict puts to a
+// person in its own words. Every ask goes through the runner, which answers 'skip' once the Task has left validating.
 
 /** Asks a completion check plugin for one `plugin:` entry (plugin Phase 5 C8). Its failure to answer is an `error`
  *  answer, not a rejection; it rejects only when it could not ask at all (the path guard refused, the Task is gone),
- *  which is a check that could not start (onCannotRun). `'skip'` as ValidatorRunner.start's. */
+ *  which is a check that could not start (onCannotRun). `'skip'` as ValidatorRunner.start's. `timeoutMs` is the call's
+ *  limit; `previous`, on an ask after a `pending` answer, what the check said (PE-B part 2). */
 export interface ValidatorPluginRunner {
-  run(a: { cwd: string; taskId: string; configId: string }): Promise<PluginCheckAnswer | 'skip'>
+  run(a: { cwd: string; taskId: string; configId: string; timeoutMs: number; previous?: CompletionCheckPrevious }): Promise<PluginCheckAnswer | 'skip'>
 }
+
+/** How long to wait before asking a pending check again (PE-B part 2): what it said, else 10 s doubling to 60 s. */
+export const pendingWaitMs = (count: number, retryAfterSeconds?: number): number =>
+  retryAfterSeconds !== undefined ? retryAfterSeconds * 1000 : Math.min(CHECK_PENDING_FIRST_WAIT_MS * 2 ** (count - 1), CHECK_PENDING_MAX_WAIT_MS)
+
+/** Less than this left of a pending check's budget is no time for another call. */
+const MIN_CALL_MS = 1000
 
 export interface ValidatorRunner {
   /** Starts the run and returns its id. Throws when it cannot start — that reason becomes the Gate's
@@ -110,6 +125,11 @@ interface Pending {
   timedOutOnce: Set<string>
   /** The plugin checks that answered `error` once this round: a second settles it (plugin Phase 5 C9) */
   erroredOnce: Set<string>
+  /** The plugin check being asked now (PE-B part 2): when the round first asked it (its budget starts there), how many
+   *  times it answered pending, the state it last gave and that answer, and whether a wait is what led to this ask.
+   *  Cleared once the check has a result. */
+  pending: { configId: string; count: number; since: string; sinceMs: number; state?: string; last?: PluginCheckAnswer; waiting: boolean } | null
+  /** A run's time limit, or a pending plugin check's wait (cleared by advance) */
   timer: ReturnType<typeof setTimeout> | null
 }
 
@@ -140,6 +160,7 @@ export class TaskValidator {
   /** runner.start calls not yet returned — the window in which earlyExits collects. */
   private startsInFlight = 0
   private readonly timeoutMs: number
+  private readonly pendingWait: (count: number, retryAfterSeconds?: number) => number
 
   constructor(
     private deps: {
@@ -155,11 +176,14 @@ export class TaskValidator {
       log?: (message: string) => void
       /** Reads a check's test report (core/tests/read.ts; Phase 3 Part 2). Absent: a failed check lists no report failures. */
       readTestReport?: (a: { cwd: string; spec: TestReportSpec; sinceMs: number }) => Promise<ReadReport>
-      /** 테스트 주입용. 배선은 넘기지 않는다 */
+      /** 테스트 주입용. 배선은 넘기지 않는다. A plugin check's budget across its pending answers too (PE-B part 2) */
       timeoutMs?: number
+      /** Test seam: the wait before a pending plugin check is asked again (pendingWaitMs) */
+      pendingWait?: (count: number, retryAfterSeconds?: number) => number
     }
   ) {
     this.timeoutMs = deps.timeoutMs ?? CHECK_TIMEOUT_MS
+    this.pendingWait = deps.pendingWait ?? pendingWaitMs
   }
 
   /** `done`: the results a round already has, carried in front of the ones this runs: a round a person let go on past
@@ -171,7 +195,7 @@ export class TaskValidator {
     const entry: Pending = {
       taskId: a.taskId, cwd: a.cwd, configIds, index: 0, results: [...(a.done ?? [])],
       runId: null, name: null, outsideSandbox: false, hiddenEnv: [], sandboxFailed: null, testReport: null, startedAt: null, settling: false, stopped: false,
-      timedOut: false, timedOutOnce: new Set(), erroredOnce: new Set(), timer: null
+      timedOut: false, timedOutOnce: new Set(), erroredOnce: new Set(), pending: null, timer: null
     }
     const q = this.queues.get(a.cwd)
     if (q) {
@@ -501,13 +525,31 @@ export class TaskValidator {
 
   /** Asks the plugin for the head's `plugin:` check (plugin Phase 5 C8, C9). The same moves as a run's exit: a pass goes
    *  on, a failure stops the round, the checks after it not run. An `error` is asked once more; a second is recorded and
-   *  settles the round. **Identity-checked after the await**: the entry may have left its queue meanwhile. */
+   *  settles the round. A `pending` is asked again after a wait, within the check's budget (PE-B part 2). **Identity-
+   *  checked after the await**: the entry may have left its queue meanwhile. */
   private async askPlugin(cwd: string, head: Pending, configId: string): Promise<void> {
-    head.startedAt = new Date().toISOString()
+    // This check's waiting: its budget starts at the round's first ask of it
+    if (head.pending?.configId !== configId) {
+      const now = Date.now()
+      head.pending = { configId, count: 0, since: new Date(now).toISOString(), sinceMs: now, waiting: false }
+    }
+    const p = head.pending
+    const left = (): number => this.timeoutMs - (Date.now() - p.sinceMs)
+    const waited = p.waiting
+    p.waiting = false
+    // Still pending, and no time left for another call
+    if (waited && p.last !== undefined && left() < MIN_CALL_MS) {
+      this.recordPlugin(cwd, head, configId, this.stillPending(p.last))
+      return
+    }
+    head.startedAt = p.since
+    // Before any pending answer, a call has the whole budget, as a check always had; after one, what is left of it
+    const timeoutMs = p.count === 0 ? this.timeoutMs : Math.max(MIN_CALL_MS, Math.floor(left() / 1000) * 1000)
+    const previous: CompletionCheckPrevious | undefined = p.count > 0 ? { pending: p.count, since: p.since, ...(p.state !== undefined ? { state: p.state } : {}) } : undefined
     let answer: PluginCheckAnswer | 'skip'
     try {
       answer = this.deps.plugins
-        ? await this.deps.plugins.run({ cwd, taskId: head.taskId, configId })
+        ? await this.deps.plugins.run({ cwd, taskId: head.taskId, configId, timeoutMs, ...(previous ? { previous } : {}) })
         : { name: configId, ...unavailable('plugin checks cannot run here') }
     } catch (e) {
       // It could not be asked at all: as a run that could not start
@@ -524,21 +566,59 @@ export class TaskValidator {
       this.advance(cwd, head)
       return
     }
-    if (answer.status === 'error' && !head.erroredOnce.has(configId)) {
+    if (answer.status === 'pending') {
+      p.count += 1
+      p.state = answer.state
+      p.last = answer
+      const remaining = left()
+      if (remaining < MIN_CALL_MS) {
+        this.recordPlugin(cwd, head, configId, this.stillPending(answer))
+        return
+      }
+      const wait = Math.min(this.pendingWait(p.count, answer.retryAfterSeconds), remaining)
+      p.waiting = true
+      this.deps.log?.(`check "${answer.name}" is pending task=${head.taskId} — asking again in ${Math.round(wait / 1000)} s`)
+      // On the entry's timer, which advance clears: a stopped or settled entry asks nothing more
+      head.timer = setTimeout(() => {
+        head.timer = null
+        if (this.queues.get(cwd)?.[0] === head) void this.startCheck(cwd, head)
+      }, wait)
+      return
+    }
+    // An error is asked once more, as it always was; after a pending answer, only while the budget has a call left
+    if (answer.status === 'error' && !head.erroredOnce.has(configId) && (p.count === 0 || left() >= MIN_CALL_MS)) {
       head.erroredOnce.add(configId)
       this.deps.log?.(`check "${answer.name}" could not be made task=${head.taskId}: ${answer.summary} — asking it once more`)
       void this.startCheck(cwd, head)
       return
     }
+    this.recordPlugin(cwd, head, configId, answer)
+  }
+
+  /** A pending check's last answer once its budget ran out: unknown, in Astera's words ahead of the plugin's. */
+  private stillPending(last: PluginCheckAnswer): PluginCheckAnswer {
+    const { retryAfterSeconds: _r, state: _s, ...rest } = last
+    return { ...rest, status: 'unknown', summary: clip(`still pending after ${spokenLimit(this.timeoutMs)} (the plugin said: ${last.summary})`, CHECK_SUMMARY_MAX) }
+  }
+
+  /** A plugin check's result, and the round's next move: a pass goes on, anything else stops the round. Unknown is kept
+   *  as `error` with `unknown: true`, which a person chooses for (PE-B part 2). */
+  private recordPlugin(cwd: string, head: Pending, configId: string, answer: PluginCheckAnswer): void {
+    head.pending = null
+    const unknown = answer.status === 'unknown' || answer.status === 'pending'
     head.results.push({
       configId,
       name: answer.name,
-      status: answer.status,
+      status: answer.status === 'passed' || answer.status === 'failed' ? answer.status : 'error',
+      ...(unknown ? { unknown: true as const } : {}),
       summary: answer.summary,
       ...(answer.diagnostics !== undefined ? { diagnostics: answer.diagnostics } : {}),
       ...(answer.diagnosticsTotal !== undefined ? { diagnosticsTotal: answer.diagnosticsTotal } : {}),
       ...(answer.externalUrl !== undefined ? { externalUrl: answer.externalUrl } : {}),
-      startedAt: head.startedAt,
+      // The commit the result was judged against (batch C design §1c)
+      ...(answer.revision !== undefined ? { revision: answer.revision } : {}),
+      ...(answer.revisionNotHead ? { revisionNotHead: true as const } : {}),
+      startedAt: head.startedAt ?? new Date().toISOString(),
       endedAt: new Date().toISOString()
     })
     if (answer.status === 'passed' && head.index + 1 < head.configIds.length) {

@@ -26,7 +26,7 @@ import { applyPendingReports, readPendingReports, type QueuedReport } from '../c
 import { dispatchesHeldOnlyByReport, pendingReportsDirIn, reportedDispatchIdsOf } from '../core/orchestration/pendingReports'
 import { writeOffDispatch, type OrchState } from '../core/orchestration/state'
 import { runningRunCount } from '../core/orchestration/running'
-import { isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
+import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { coordinatorReleaseOf } from '../core/orchestration/exec/releaseDefer'
 import type { ControllerKind, OrchCall, OrchCaller } from '../core/host/orchProtocol'
@@ -35,6 +35,7 @@ import { controllerRefusal } from '../core/host/controllerGate'
 import type { ControlPlaneReport } from '../core/controlPlane/report'
 import { PLUGIN_COMMAND_PERMISSIONS, PLUGIN_SENSITIVE_COMMANDS, pluginRefusal } from '../core/host/pluginGate'
 import type { PluginAudit } from '../core/plugins/pluginAudit'
+import type { PanelCommands } from './plugins/commands'
 import type { PluginCalls } from '../core/plugins/pluginCalls'
 import { sanitizeForController } from '../core/remote/sanitize'
 import { t } from '../core/i18n'
@@ -588,6 +589,9 @@ export function createHostOrch(a: {
   useRecorder?: UseRecorder
   /** This Host's job-source plugins (plugin Phase 4 J10), from its plugin manager and runtime (host/jobSources.ts). */
   jobSources?: OrchServerDeps['jobSources']
+  /** This Host's plugins that offer agent tools (plugin agent tools design §2), from its plugin manager and runtime
+   *  (host/pluginTools.ts). */
+  pluginTools?: OrchServerDeps['pluginTools']
   /** This Host's completion check plugins (plugin Phase 5 C7, C8), from its plugin manager and runtime
    *  (host/completionChecks.ts): the command layer's early refusals and checks read them, and the app asks through
    *  `checks-plugin-run`. */
@@ -626,6 +630,8 @@ export function createHostOrch(a: {
   /** The plugin audit log (Workspace & Plugin Platform V2 spec E3): a plugin's refused calls and the calls it makes that
    *  change something, and the plugin changes the app and the CLI make. Absent: nothing is recorded. */
   pluginAudit?: PluginAudit
+  /** PE-B part 1: what answers a plugin panel's broker calls for the app (`plugins-panel`). */
+  panelBroker?: PanelCommands
   /** Each plugin's admitted calls and refusals by command (Phase 2 remaining, Plugin Inspector). */
   pluginCalls?: Pick<PluginCalls, 'count'>
   /** The shared extensions (Agent Control Plane release 1): every `extensions-*` command, for this machine's app and
@@ -953,6 +959,7 @@ export function createHostOrch(a: {
       ...(a.changes ? { changes: a.changes } : {}),
       ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
       ...(a.jobSources ? { jobSources: a.jobSources } : {}),
+      ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
       ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
       ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
       workUnits: a.workUnits?.() ?? null,
@@ -1346,7 +1353,7 @@ export function createHostOrch(a: {
         answer: {
           status: 400,
           body: {
-            error: `request ${requestId} was already used for ${held.cmd} with different arguments — one request id names one call, so a different call needs a different id`
+            error: `request ${requestId} was already used for ${held.cmd} with different arguments: one request id names one call, so a different call needs a different id`
           }
         }
       }
@@ -1375,7 +1382,7 @@ export function createHostOrch(a: {
         answer: {
           status: 409,
           body: {
-            error: `request ${requestId} is already running — wait for that answer rather than sending it again`,
+            error: `request ${requestId} is already running; wait for that answer rather than sending it again`,
             // **The id as a field, not only inside the sentence.** What a caller does next here is
             // ask about *this request*, and the CLI cannot tell this 409 from "the Job is already
             // running" without reading the message — which is the one thing that must never decide a
@@ -1393,7 +1400,7 @@ export function createHostOrch(a: {
         answer: {
           status: 409,
           body: {
-            error: `request ${requestId} may or may not have run: this Runtime no longer holds its receipt — list what it changed before sending it again`,
+            error: `request ${requestId} may or may not have run: this Runtime no longer holds its receipt; list what it changed before sending it again`,
             code: 'RUNTIME_OUTCOME_UNKNOWN',
             retry: 'outcome-unknown',
             requestId
@@ -2073,10 +2080,14 @@ export function createHostOrch(a: {
         if (cmd === 'checks-plugin-run') {
           if (from?.role !== 'app') return { status: 403, body: { error: 'checks-plugin-run is the app’s to send' } }
           if (!a.completionChecks) return { status: 501, body: { error: 'this Host runs no completion check plugins' } }
-          const { plugin, input } = args
+          const { plugin, input, timeoutMs } = args
           if (typeof plugin !== 'string' || plugin === '' || typeof input !== 'object' || input === null || Array.isArray(input))
             return { status: 400, body: { error: 'checks-plugin-run needs a plugin and an input' } }
-          return { status: 200, body: await a.completionChecks.run(plugin, input as CompletionCheckInput) }
+          // The limit the check's round has left for this call (PE-B part 2)
+          if (timeoutMs !== undefined && (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > CHECK_TIMEOUT_MS))
+            return { status: 400, body: { error: 'checks-plugin-run’s timeoutMs is a whole number of milliseconds from 1,000 up to 30 minutes' } }
+          const asked = input as CompletionCheckInput
+          return { status: 200, body: await (timeoutMs !== undefined ? a.completionChecks.run(plugin, asked, { timeoutMs }) : a.completionChecks.run(plugin, asked)) }
         }
         // **Beside slack-reload, for its reason (MCP HTTP design §3).** The settings screen, after it wrote
         // `mcpHttp`, has the Host read it again, and asks the entrance's state. Both answer the state. A reload
@@ -2300,9 +2311,13 @@ export function createHostOrch(a: {
             cmd,
             args,
             role: from?.role,
+            ...(from?.socket !== undefined ? { socket: from.socket } : {}),
             ...(agentShell(from, sessionId) ? { agentRefusal: AGENT_REFUSAL(cmd) } : {}),
+            // A change's request id is its operation id (PE-D part 1): only when this call holds the receipt for it
+            ...(claimed !== null && request !== undefined ? { requestId: request } : {}),
             marks,
-            ...(a.pluginAudit ? { audit: a.pluginAudit } : {})
+            ...(a.pluginAudit ? { audit: a.pluginAudit } : {}),
+            ...(a.panelBroker ? { broker: a.panelBroker } : {})
           })
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }

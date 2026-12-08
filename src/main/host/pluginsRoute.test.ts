@@ -50,6 +50,8 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
   it('offers exactly the commands Settings › Plugins uses', () => {
     expect(Object.keys(host().route).sort()).toEqual([
       'audit',
+      'autoUpdate',
+      'cancel',
       'catalog',
       'catalogConfigure',
       'catalogInspect',
@@ -57,11 +59,14 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
       'configure',
       'doctor',
       'get',
+      'grants',
       'inspect',
       'install',
       'list',
       'logs',
+      'progress',
       'remove',
+      'revoke',
       'safeMode',
       'setEnabled',
       'settings'
@@ -85,6 +90,38 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     ])
     expect(sent[0].args).toEqual({ refresh: true })
     expect(sent[4].args).toEqual({ on: true })
+  })
+
+  // PE-E part 1: what is being installed, and a cancel of it
+  it('progress and cancel reach the Host', async () => {
+    const { route, sent } = host()
+    await route.progress()
+    await route.cancel('a')
+    expect(sent.map((m) => [m.cmd, m.args])).toEqual([
+      ['plugins-progress', {}],
+      ['plugins-cancel', { id: 'a' }]
+    ])
+  })
+
+  // PE-D part 3: a removal that deletes the data too says so
+  it('remove sends deleteData', async () => {
+    const { route, sent } = host()
+    await route.remove('a', { deleteData: true })
+    await route.remove('b')
+    // Final review m9: Settings' Delete of kept data asks for kept data only
+    await route.remove('c', { keptOnly: true })
+    expect(sent.map((m) => [m.cmd, m.args])).toEqual([
+      ['plugins-remove', { id: 'a', deleteData: true }],
+      ['plugins-remove', { id: 'b' }],
+      ['plugins-remove', { id: 'c', keptOnly: true }]
+    ])
+  })
+
+  // PE-D part 2b: auto-update on or off is a change, on the change deadline
+  it('sends auto-update on the change deadline', async () => {
+    const { route, sent } = host()
+    await route.autoUpdate('a', true)
+    expect(sent.map((m) => [m.cmd, m.args, m.timeoutMs !== undefined])).toEqual([['plugins-auto-update', { id: 'a', on: true }, true]])
   })
 
   // Phase 2 remaining: the Plugin Inspector reads one plugin, its checks and its recent records, as reads
@@ -156,6 +193,14 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     expect(await route.list()).toEqual({ ok: false, code: 'PLUGIN_NPM_BLOCKED', message: 'npm is not installed, and ...', reason: 'answered 407' })
   })
 
+  // PE-E part 1: an install a person cancelled is told apart from one that failed, so the tab says it was cancelled
+  it('says an install was cancelled when the Host does', async () => {
+    const { route } = host(async () => ({ status: 409, body: { error: 'a: cancelled', cancelled: true } }))
+    expect(await route.catalogInstall({ id: 'a', version: '1.0.0', grant: [], expect: { name: 'a', version: '1.0.0', sha256: 'x' } })).toEqual({ ok: false, code: 'CONFLICT', message: 'a: cancelled', cancelled: true })
+    const { route: other } = host(async () => ({ status: 409, body: { error: 'busy', cancelled: 'yes' } }))
+    expect(await other.catalogInstall({ id: 'a', version: '1.0.0', grant: [], expect: { name: 'a', version: '1.0.0', sha256: 'x' } })).toEqual({ ok: false, code: 'CONFLICT', message: 'busy' })
+  })
+
   it('says a Host older than plugins, or one that runs none, does not support them', async () => {
     for (const error of ['unknown command: plugins-list', 'this Host does not run plugins']) {
       const { route } = host(async () => ({ status: 501, body: { error } }))
@@ -179,5 +224,22 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     status = 500
     body = 'x'
     expect(await route.list()).toEqual({ ok: false, code: 'FAILED', message: 'the Host answered 500' })
+  })
+})
+
+// PE-B part 1: what a plugin's panels were allowed, seen and taken back from Settings
+describe('the broker grants through the route', () => {
+  it('grants and revoke send their Host commands, revoke as a change', async () => {
+    const { route, sent } = host()
+    await route.grants('http-client')
+    await route.revoke('http-client', { origin: 'https://a.com' })
+    await route.revoke('http-client', { secret: 'token' })
+    await route.revoke('http-client', { storage: true })
+    expect(sent.map((s) => [s.cmd, s.args, s.timeoutMs])).toEqual([
+      ['plugins-grants', { id: 'http-client' }, undefined],
+      ['plugins-revoke', { id: 'http-client', origin: 'https://a.com' }, PLUGIN_CHANGE_DEADLINE_MS],
+      ['plugins-revoke', { id: 'http-client', secret: 'token' }, PLUGIN_CHANGE_DEADLINE_MS],
+      ['plugins-revoke', { id: 'http-client', storage: true }, PLUGIN_CHANGE_DEADLINE_MS]
+    ])
   })
 })

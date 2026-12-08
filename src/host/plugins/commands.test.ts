@@ -23,6 +23,9 @@ const fake = (): PluginManager & { calls: string[] } => {
     remove: vi.fn(ok('remove')),
     records: async () => [],
     startAll: async () => {},
+    leaving: async () => {},
+    progress: vi.fn(ok('progress', { changes: [] })),
+    cancel: vi.fn(ok('cancel', { id: 'a', cancelled: true })),
     stopNpm: () => {},
     logs: vi.fn(ok('logs', { lines: [] })),
     doctor: vi.fn(ok('doctor', { ok: true, checks: [] })),
@@ -33,7 +36,14 @@ const fake = (): PluginManager & { calls: string[] } => {
     catalogConfigure: vi.fn(ok('catalogConfigure', { configured: true, changed: true })),
     catalogInspect: vi.fn(ok('catalogInspect')),
     catalogInstall: vi.fn(ok('catalogInstall')),
-    safeMode: vi.fn(ok('safeMode', { safeMode: true, changed: true }))
+    safeMode: vi.fn(ok('safeMode', { safeMode: true, changed: true })),
+    grants: vi.fn(ok('grants', { id: 'x', origins: [], secrets: [], storageBytes: 2 })),
+    grantOrigin: vi.fn(ok('grantOrigin', { id: 'x', origins: [] })),
+    revoke: vi.fn(ok('revoke', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true })),
+    holdDev: vi.fn(ok('holdDev', { id: 'x', held: true })),
+    autoUpdate: vi.fn(ok('autoUpdate', { id: 'x', autoUpdate: true, changed: true })),
+    devClientGone: vi.fn(async () => []),
+    runtimeChanged: vi.fn()
   }
 }
 
@@ -44,7 +54,7 @@ const run = (o: Partial<Parameters<typeof pluginsCommand>[0]> & { cmd: string })
 }
 
 describe('pluginsCommand', () => {
-  it('names the seventeen commands', () => {
+  it('names the twenty-five commands', () => {
     expect([...PLUGIN_COMMANDS]).toEqual([
       'plugins-inspect',
       'plugins-install',
@@ -62,8 +72,26 @@ describe('pluginsCommand', () => {
       'plugins-catalog-configure',
       'plugins-catalog-inspect',
       'plugins-catalog-install',
-      'plugins-safe-mode'
+      'plugins-safe-mode',
+      'plugins-grants',
+      'plugins-revoke',
+      'plugins-grant-origin',
+      'plugins-panel',
+      'plugins-dev-hold',
+      'plugins-auto-update',
+      'plugins-progress',
+      'plugins-cancel'
     ])
+  })
+
+  // PE-B part 3: dev holds its install by the connection it calls on; an agent's shell may not, nor a caller with none
+  it("holds a dev install for the caller's connection, for the CLI and the app only", async () => {
+    const manager = fake()
+    const marks = { effects: 0 }
+    expect(await pluginsCommand({ manager, cmd: 'plugins-dev-hold', args: { id: 'x' }, role: 'cli', socket: 12, marks })).toMatchObject({ status: 200 })
+    expect(manager.holdDev).toHaveBeenCalledWith('x', 12)
+    expect(await pluginsCommand({ manager, cmd: 'plugins-dev-hold', args: { id: 'x' }, role: 'cli', socket: 12, marks, agentRefusal: 'no' })).toMatchObject({ status: 403 })
+    expect(await pluginsCommand({ manager, cmd: 'plugins-dev-hold', args: { id: 'x' }, role: 'mcp', socket: 12, marks })).toMatchObject({ status: 403 })
   })
 
   it('answers only this machine’s app and CLI', async () => {
@@ -120,7 +148,7 @@ describe('pluginsCommand', () => {
     expect(manager.get).toHaveBeenCalledWith('x')
     expect(manager.setEnabled).toHaveBeenNthCalledWith(1, 'x', true)
     expect(manager.setEnabled).toHaveBeenNthCalledWith(2, 'y', false)
-    expect(manager.remove).toHaveBeenCalledWith('z')
+    expect(manager.remove).toHaveBeenCalledWith('z', {})
     expect(manager.logs).toHaveBeenCalledWith('x', 20)
     expect(manager.doctor).toHaveBeenCalledWith('y')
     expect(manager.settings).toHaveBeenCalledWith('x')
@@ -180,6 +208,34 @@ describe('pluginsCommand records changes in the audit log', () => {
     ])
   })
 
+  // PE-D part 1 final review minor 8: the request id is the change's operation id, and its audit line names it
+  it('hands an install its request id as the operation id, and the audit line carries the operation', async () => {
+    const audit = recorder()
+    const manager = fake()
+    manager.install = vi.fn(answering({ id: 'acme.hello', version: '1.0.0', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/p/hello' }, operationId: 'req-1' }))
+    await pluginsCommand({ manager, cmd: 'plugins-install', args: { path: '/p/hello', grant: [] }, role: 'cli', marks: { effects: 0 }, audit, requestId: 'req-1' })
+    expect(manager.install).toHaveBeenCalledWith(expect.objectContaining({ operationId: 'req-1' }))
+    manager.catalogInstall = vi.fn(answering({ id: 'acme.hello', version: '1.1.0', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/p/hello' }, operationId: 'req-2', replaced: '1.0.0' }))
+    await pluginsCommand({ manager, cmd: 'plugins-catalog-install', args: { id: 'acme.hello', grant: [] }, role: 'app', marks: { effects: 0 }, audit, requestId: 'req-2' })
+    expect(manager.catalogInstall).toHaveBeenCalledWith(expect.objectContaining({ operationId: 'req-2' }))
+    expect(audit.recs.map((r) => r.detail)).toEqual(['trusted; granted nothing; from /p/hello; operation req-1', 'was 1.0.0; trusted; granted nothing; from /p/hello; operation req-2'])
+  })
+
+  // PE-D part 3 final review m8: what an install did with a removed plugin's kept data
+  it('an install audit line says it used or deleted kept data', async () => {
+    const audit = recorder()
+    const manager = fake()
+    const base = { id: 'acme.hello', version: '1.0.0', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/p/hello' } }
+    manager.install = vi.fn(answering({ ...base, keptDataUsed: true }))
+    await pluginsCommand({ manager, cmd: 'plugins-install', args: { path: '/p/hello', grant: [] }, role: 'cli', marks: { effects: 0 }, audit })
+    manager.install = vi.fn(answering({ ...base, keptDataDeleted: true }))
+    await pluginsCommand({ manager, cmd: 'plugins-install', args: { path: '/p/hello', grant: [] }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.map((r) => r.detail)).toEqual([
+      'trusted; granted nothing; from /p/hello; used the data kept from an earlier install',
+      'trusted; granted nothing; from /p/hello; deleted the data kept from an install from another place'
+    ])
+  })
+
   it('records enable and disable only when they changed something', async () => {
     const audit = recorder()
     const manager = fake()
@@ -205,6 +261,34 @@ describe('pluginsCommand records changes in the audit log', () => {
     for (let i = 0; i < 2; i++)
       await pluginsCommand({ manager: fake(), cmd: 'plugins-install', args: { path: '/p/evil', grant: [] }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 }, audit })
     expect(keys).toEqual(['/p/evil change-refused plugins-install', '/p/evil change-refused plugins-install'])
+  })
+
+  // PE-D part 3: what a removal kept, and deleteData passed through
+  it('plugins-remove passes deleteData, and the audit line says what was kept', async () => {
+    const audit = recorder()
+    const manager = fake()
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, kept: { settings: 2, storageBytes: 9, backups: 1, dir: '/x' }, deletedSecrets: ['a', 'b'] }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p', deleteData: true }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(manager.remove).toHaveBeenCalledWith('p', { deleteData: true })
+    // Final review m9: kept data only, as Settings' Delete asks
+    const only = fake()
+    await pluginsCommand({ manager: only, cmd: 'plugins-remove', args: { id: 'p', keptOnly: true }, role: 'app', marks: { effects: 0 }, audit: recorder() })
+    expect(only.remove).toHaveBeenCalledWith('p', { keptOnly: true })
+    expect(audit.recs).toEqual([{ plugin: 'p', event: 'removed', by: 'cli', version: '2.0.0', detail: 'kept its settings and panel data; deleted 2 secrets' }])
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, deletedSecrets: [] }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p', deleteData: true }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.at(-1)).toEqual({ plugin: 'p', event: 'removed', by: 'cli', version: '2.0.0', detail: 'deleted its settings and data' })
+    // Found by the real run: secrets deleted with nothing kept were not said, and one secret read "1 secrets"
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, deletedSecrets: ['a'] }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p' }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.at(-1)).toMatchObject({ event: 'removed', detail: 'deleted 1 secret' })
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, kept: { settings: 1, storageBytes: 2, backups: 0, dir: '/x' }, deletedSecrets: [] }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p' }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.at(-1)).toMatchObject({ event: 'removed', detail: 'kept its settings and panel data' })
+    // Kept data is no longer only a dev removal's
+    manager.remove = vi.fn(answering({ id: 'p', removed: false, keptDataDeleted: true }))
+    await pluginsCommand({ manager, cmd: 'plugins-remove', args: { id: 'p' }, role: 'cli', marks: { effects: 0 }, audit })
+    expect(audit.recs.at(-1)).toMatchObject({ event: 'removed', detail: 'deleted the kept data of a removed plugin' })
   })
 
   it('records a removal, with what could not be deleted', async () => {
@@ -303,7 +387,12 @@ describe('index.ts gives the Host a plugin manager', () => {
     const path = await import('node:path')
     const { fileURLToPath } = await import('node:url')
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.ts'), 'utf8')
-    expect(src).toMatch(/const plugins = createPluginManager\(\{ profileDir, hostVersion, runtime: pluginRuntime, log: \(m\) => log\.write\(m\), calls: pluginCalls \}\)/)
+    // PE-D part 2a: the Host checks the catalog by itself
+    expect(src).toMatch(
+      /const plugins = createPluginManager\(\{\s*profileDir,\s*hostVersion,\s*runtime: pluginRuntime,\s*log: \(m\) => log\.write\(m\),\s*calls: pluginCalls,\s*audit: pluginAudit,\s*watchCatalog: \{\},[^}]*onTurnedOff: \(id\) => panelBroker\.cancelAll\(id\)\s*\}\)/
+    )
+    // PE-D part 1: the runtime's word feeds the manager's health check
+    expect(src).toMatch(/onState: \(id, state, reason\) => plugins\.runtimeChanged\(id, state, reason\)/)
     expect(src).toMatch(/createHostOrch\(\{[\s\S]*?\n    plugins,\n/)
     // Phase 2 remaining (Plugin Inspector): the one counter the orch counts on and the manager answers from
     expect(src).toMatch(/const pluginCalls = createPluginCalls\(\)/)
@@ -341,6 +430,9 @@ describe('index.ts gives the Host a plugin manager', () => {
     const started = leave.indexOf('const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS')
     expect(started).toBeGreaterThan(0)
     expect(started).toBeLessThan(leave.indexOf('workspaces.dispose()'))
+    // PE-D part 3: a Host that leaves on its own settles its start, so it never counts toward a crash loop
+    expect(leave.indexOf('const startSettled = plugins.leaving()')).toBeGreaterThan(started)
+    expect(leave).toContain('await startSettled')
     const awaited = leave.indexOf('await pluginsStopped')
     expect(awaited).toBeGreaterThan(leave.indexOf('spawner.closeAndSettle'))
     expect(awaited).toBeLessThan(leave.indexOf('await server\n        .close()'))
@@ -367,13 +459,39 @@ describe('pluginsCommand and the catalog', () => {
     expect(manager.catalogInstall).toHaveBeenCalledWith({ id: 'a', version: '1.0.0', grant: ['jobs.read'], expect: { name: 'a' } })
   })
 
+  // PE-D part 2b
+  it('plugins-auto-update is a change refused to an agent’s shell, and audited', async () => {
+    const audit = recorder()
+    const manager = fake()
+    expect((await pluginsCommand({ manager, cmd: 'plugins-auto-update', args: { id: 'a', on: true }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).status).toBe(403)
+    const marks = { effects: 0 }
+    expect((await pluginsCommand({ manager, cmd: 'plugins-auto-update', args: { id: 'a', on: true }, role: 'cli', marks, audit })).status).toBe(200)
+    expect(manager.autoUpdate).toHaveBeenCalledWith({ id: 'a', on: true })
+    expect(marks.effects).toBe(1)
+    expect(audit.recs).toEqual([{ plugin: 'a', event: 'configured', by: 'cli', detail: 'auto-update on' }])
+  })
+
+  // PE-E part 1: what is being installed is a read; a cancel is a change, refused to an agent and audited
+  it('plugins-cancel is a change refused to an agent, and is audited', async () => {
+    const audit = recorder()
+    const manager = fake()
+    expect((await pluginsCommand({ manager, cmd: 'plugins-cancel', args: { id: 'a' }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).status).toBe(403)
+    expect(await pluginsCommand({ manager, cmd: 'plugins-progress', args: {}, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).toMatchObject({ status: 200, body: { changes: [] } })
+    const marks = { effects: 0 }
+    expect((await pluginsCommand({ manager, cmd: 'plugins-cancel', args: { id: 'a' }, role: 'cli', marks, audit })).status).toBe(200)
+    expect(manager.cancel).toHaveBeenCalledWith('a')
+    expect(marks.effects).toBe(1)
+    expect(audit.recs).toEqual([{ plugin: 'a', event: 'cancelled', by: 'cli', detail: 'by a person' }])
+  })
+
   it('refuses the catalog’s changes to an agent’s shell and lets it read the catalog', async () => {
     for (const cmd of ['plugins-catalog-configure', 'plugins-catalog-install'])
       expect((await run({ cmd, agentRefusal: 'not from an agent' }).answer).status, cmd).toBe(403)
     expect((await run({ cmd: 'plugins-catalog', agentRefusal: 'not from an agent' }).answer).status).toBe(200)
   })
 
-  it('records a catalog install with where it came from, and a version the catalog turned off', async () => {
+  // PE-D part 2a: the manager records a version the catalog turned off itself, since its own check does it too
+  it('records a catalog install with where it came from, and leaves a version the catalog turned off to the manager', async () => {
     const audit = recorder()
     const manager = fake()
     manager.catalogInstall = vi.fn(async () => ({
@@ -384,8 +502,7 @@ describe('pluginsCommand and the catalog', () => {
     manager.catalog = vi.fn(async () => ({ status: 200, body: { configured: true, plugins: [], disabled: ['acme.hello'] } }))
     await pluginsCommand({ manager, cmd: 'plugins-catalog', args: { refresh: true }, role: 'cli', marks: { effects: 0 }, audit })
     expect(audit.recs).toEqual([
-      { plugin: 'acme.hello', event: 'installed', by: 'app', version: '1.0.0', detail: 'restricted-ui; granted panels.register; from the catalog artifacts/hello.tgz sha256 abcdef012345' },
-      { plugin: 'acme.hello', event: 'disabled', by: 'catalog', detail: 'revoked by the catalog' }
+      { plugin: 'acme.hello', event: 'installed', by: 'app', version: '1.0.0', detail: 'restricted-ui; granted panels.register; from the catalog artifacts/hello.tgz sha256 abcdef012345' }
     ])
   })
 })
@@ -404,18 +521,93 @@ describe('pluginsCommand and Safe Mode', () => {
 
 // Phase 4 final review I7: setting or forgetting the catalog and its keys is recorded, names only
 describe('pluginsCommand records the catalog source', () => {
-  it('records the address and key ids it was set with, and its forgetting', async () => {
+  it('records the address and key ids it was set with, and going back to the official catalog', async () => {
     const manager = fake()
     const recs: PluginAuditRecord[] = []
     const audit: PluginAudit = { record: ({ at: _at, ...e }) => void recs.push(e), flushed: async () => {}, drain: async () => {}, drainSync: () => {} }
     manager.catalogConfigure = vi.fn(async () => ({ status: 200, body: { configured: true, url: '/r/index.json', keys: ['main', 'next'], changed: true } }))
     await pluginsCommand({ manager, cmd: 'plugins-catalog-configure', args: { url: '/r/index.json', keys: [{ id: 'main', publicKey: 'SECRETISH' }] }, role: 'app', marks: { effects: 0 }, audit })
-    manager.catalogConfigure = vi.fn(async () => ({ status: 200, body: { configured: false, changed: true } }))
+    manager.catalogConfigure = vi.fn(async () => ({ status: 200, body: { configured: true, official: true, url: 'https://o.invalid/index.json', changed: true } }))
     await pluginsCommand({ manager, cmd: 'plugins-catalog-configure', args: { clear: true }, role: 'cli', marks: { effects: 0 }, audit })
     expect(recs).toEqual([
       { plugin: '*', event: 'configured', by: 'app', detail: 'catalog set: /r/index.json, keys main, next' },
-      { plugin: '*', event: 'configured', by: 'cli', detail: 'catalog forgotten' }
+      { plugin: '*', event: 'configured', by: 'cli', detail: 'catalog set back to the official one' }
     ])
     expect(JSON.stringify(recs)).not.toContain('SECRETISH')
+  })
+})
+
+// PE-B part 1: what a plugin was allowed, seen and taken back; a grant from a prompt and the panel's calls come from the app
+describe('the broker commands', () => {
+  const withBroker = (): PluginManager & { calls: string[] } => {
+    const m = fake()
+    const ok = (name: string, body: unknown) => async () => {
+      m.calls.push(name)
+      return { status: 200, body }
+    }
+    return Object.assign(m, {
+      grants: vi.fn(ok('grants', { id: 'x', origins: [], secrets: [], storageBytes: 2 })),
+      grantOrigin: vi.fn(ok('grantOrigin', { id: 'x', origins: [{ origin: 'https://a.com', access: 'read', private: false, at: 1, by: 'prompt' }] })),
+      revoke: vi.fn(ok('revoke', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true }))
+    })
+  }
+  it('plugins-grant-origin and plugins-panel are refused to the CLI', async () => {
+    for (const cmd of ['plugins-grant-origin', 'plugins-panel']) {
+      const a = await pluginsCommand({ manager: withBroker(), cmd, args: { id: 'x' }, role: 'cli', marks: { effects: 0 } })
+      expect(a.status, cmd).toBe(403)
+      expect((a.body as { error: string }).error).toBe(`${cmd} is for the app's panels only`)
+    }
+  })
+  it('plugins-revoke is refused to an agent shell', async () => {
+    const m = withBroker()
+    const a = await pluginsCommand({ manager: m, cmd: 'plugins-revoke', args: { id: 'x', origin: 'https://a.com' }, role: 'cli', agentRefusal: 'not from an agent', marks: { effects: 0 } })
+    expect(a.status).toBe(403)
+    expect(m.calls).not.toContain('revoke')
+  })
+  it('lists grants for the CLI and the app', async () => {
+    const m = withBroker()
+    const a = await pluginsCommand({ manager: m, cmd: 'plugins-grants', args: { id: 'x' }, role: 'cli', marks: { effects: 0 } })
+    expect(a.status).toBe(200)
+    expect(m.grants).toHaveBeenCalledWith('x')
+  })
+  it('a grant and a revoke are audited by name', async () => {
+    const records: PluginAuditRecord[] = []
+    const audit: PluginAudit = { record: (e) => void records.push(e), flushed: async () => {}, drain: async () => {}, drainSync: () => {} }
+    const m = withBroker()
+    await pluginsCommand({ manager: m, cmd: 'plugins-grant-origin', args: { id: 'x', origin: 'https://a.com', access: 'read', private: true }, role: 'app', marks: { effects: 0 }, audit })
+    await pluginsCommand({ manager: m, cmd: 'plugins-revoke', args: { id: 'x', origin: 'https://a.com' }, role: 'cli', marks: { effects: 0 }, audit })
+    await pluginsCommand({ manager: m, cmd: 'plugins-revoke', args: { id: 'x', secret: 'token' }, role: 'app', marks: { effects: 0 }, audit })
+    await pluginsCommand({ manager: m, cmd: 'plugins-revoke', args: { id: 'x', storage: true }, role: 'app', marks: { effects: 0 }, audit })
+    expect(records.map((r) => `${r.plugin} ${r.event} ${r.by} ${r.detail}`)).toEqual([
+      'x access-granted app https://a.com read private',
+      'x access-removed cli origin https://a.com',
+      'x access-removed app secret token',
+      'x access-removed app stored state'
+    ])
+  })
+  it('answers plugins-panel with 501 when no broker serves it', async () => {
+    const a = await pluginsCommand({ manager: withBroker(), cmd: 'plugins-panel', args: { op: 'storage' }, role: 'app', marks: { effects: 0 } })
+    expect(a.status).toBe(501)
+  })
+})
+
+// PE-B part 1: astera plugins grants --revoke-origin and --delete-secret take one back, as plugins-revoke does
+describe('plugins grants with a flag that takes one back', () => {
+  const m = (): PluginManager & { calls: string[] } => fake()
+  it('takes an origin back as plugins-revoke, and a secret', async () => {
+    const mm = m()
+    expect((await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x', revokeOrigin: 'https://a.com' }, role: 'cli', marks: { effects: 0 } })).status).toBe(200)
+    expect(mm.revoke).toHaveBeenCalledWith({ id: 'x', origin: 'https://a.com', secret: undefined, storage: undefined })
+    await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x', deleteSecret: 'token' }, role: 'cli', marks: { effects: 0 } })
+    expect(mm.revoke).toHaveBeenLastCalledWith({ id: 'x', origin: undefined, secret: 'token', storage: undefined })
+    expect(mm.grants).not.toHaveBeenCalled()
+  })
+  it('is refused to an agent shell, and with both flags', async () => {
+    const mm = m()
+    expect((await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x', revokeOrigin: 'https://a.com' }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).status).toBe(403)
+    expect((await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x', revokeOrigin: 'https://a.com', deleteSecret: 't' }, role: 'cli', marks: { effects: 0 } })).status).toBe(400)
+    expect(mm.revoke).not.toHaveBeenCalled()
+    // Reading the grants stays open to an agent's shell
+    expect((await pluginsCommand({ manager: mm, cmd: 'plugins-grants', args: { id: 'x' }, role: 'cli', agentRefusal: 'no', marks: { effects: 0 } })).status).toBe(200)
   })
 })

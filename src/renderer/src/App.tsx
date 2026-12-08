@@ -14,7 +14,9 @@ import { type BrowserTab, type FileTab, type PluginPanelTabInfo, type RecordTab 
 import { BrowserPane, type BrowserStatePatch } from './components/BrowserPane'
 import { AppMirrorPane } from './components/AppMirrorPane'
 import type { AgentPointerState } from './components/agentOverlay'
-import { FileEditor } from './components/FileEditor'
+import { FileEditor, buildEditorState, liveEditorView } from './components/FileEditor'
+import { PanelAsks, type EditorSaveAnswer } from './components/PanelAsks'
+import { applyPanelEdit, tabForSave } from './lib/panelEdit'
 import { MarkdownSplit } from './components/MarkdownSplit'
 import { invalidateImageCache } from './components/MarkdownPreview'
 import type { EditorState, StateEffect } from '@codemirror/state'
@@ -136,6 +138,8 @@ import * as sessionBus from './lib/sessionBus'
 import * as sticky from './lib/stickyProject'
 import { useDialogFocus } from './lib/dialogFocus'
 import { dismiss, toast } from './lib/toast'
+import { ATTENTION_STALE_MS } from '../../core/plugins/agentCallEntry'
+import { contributionKey } from '../../core/plugins/manifest'
 import { spawnNotice } from './lib/spawnNotice'
 import { announceSettingsRecovery } from './lib/settingsRecoveryNotice'
 import { confirmModal, confirmModalWithChoices, confirmModalWithInput, isConfirmOpen } from './lib/confirm'
@@ -170,9 +174,10 @@ import {
   type PaneNode
 } from '../../core/panes/tree'
 import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseTab, pluginTab, recordTab, sessionTab } from '../../core/panes/tabId'
-import { panelCommands, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
+import { panelCommands, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { usePluginRows } from './lib/pluginRows'
+import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
 import { useTheme } from './lib/theme'
 import { canStartSession, followAction, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
@@ -781,7 +786,7 @@ export default function App(): React.JSX.Element {
   /** The commands plugins contribute, as the Host last listed them (read each time the palette opens). */
   const [pluginCommands, setPluginCommands] = useState<PanelCommand[]>([])
   /** openPluginPanel as of the latest render, for the registry's plugin delegates (applyPluginCommands). */
-  const openPluginPanelRef = useRef<(c: PanelCommand) => void>(() => {})
+  const openPluginPanelRef = useRef<(c: PanelCommand & { projectRoot?: string }) => void>(() => {})
   /** Disposers of the plugin commands in the registry now, one per command. */
   const pluginDisposersRef = useRef<Array<() => void>>([])
   /** Where focus was before the palette opened (openPalette), given back when it closes. */
@@ -1461,7 +1466,13 @@ export default function App(): React.JSX.Element {
     // session's tab, through the same path a click on the tab bar takes. A session with no tab (one
     // that was closed while the notification sat in the tray) finds no group and is a silent no-op —
     // the window is raised either way, which is the useful half.
-    const offNotifyActivate = window.api.on('notify:activate', ({ sessionId }) => {
+    const offNotifyActivate = window.api.on('notify:activate', ({ sessionId, open }) => {
+      // PE-D part 2a: a revoked plugin's notice opens Settings on the plugins tab
+      if (open === 'plugins') {
+        setSettingsTab('plugins')
+        setShowSettings(true)
+        return
+      }
       selectWorkbenchTabRef.current?.(sessionTab(sessionId))
     })
     // The looks the exit handler below has pending, cleared with the listeners
@@ -1758,10 +1769,72 @@ export default function App(): React.JSX.Element {
 
   // The Host's plugin list, kept current (Phase 2 remaining): the themes, sidebar views and status items plugins offer
   const pluginRows = usePluginRows()
+  // PE-D part 2a: plugin notices (an update, a revocation) not seen yet put a dot on the Settings button; the plugins tab
+  // open in Settings marks what it lists as seen (another tab marks nothing)
+  const [seenNotices, setSeenNotices] = useState<ReadonlySet<string>>(() => readSeenNotices())
+  const unseen = useMemo(() => unseenNotices(pluginRows ?? [], seenNotices), [pluginRows, seenNotices])
+  useEffect(() => {
+    const mark = noticesToMark(showSettings, settingsTab, unseen)
+    if (mark.length === 0) return
+    // From memory: storage that refuses must not leave them unseen, which would run this again without end
+    setSeenNotices((s) => noticesSeenAfter(s, mark))
+  }, [showSettings, settingsTab, unseen])
   const { setPluginThemes } = useTheme()
   useEffect(() => {
     setPluginThemes(pluginRows === null ? null : pluginThemesOf(pluginRows))
   }, [pluginRows, setPluginThemes])
+
+  // Plugin agent tools design §3: an agent's change waiting for the person in a plugin's panel. One action toast a call
+  // (Open shows the plugin's panel) and a dot on the plugin's sidebar entry, both until the call ends.
+  const [waitingCalls, setWaitingCalls] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const waitingPlugins = useMemo(() => new Set(waitingCalls.values()), [waitingCalls])
+  const pluginRowsRef = useRef(pluginRows)
+  pluginRowsRef.current = pluginRows
+  /** Opens the panel a waiting call names (the plugin's first when it names none, or one no longer offered). */
+  const openAttention = (m: { plugin: string; displayName: string; panel: string | null; project: string | null }): void => {
+    const panels = (pluginRowsRef.current ?? []).find((p) => p.id === m.plugin)?.contributes?.panels ?? []
+    const panel = panels.find((x) => x.id === m.panel) ?? panels[0]
+    if (panel === undefined) return
+    // A new tab opens in the call's project, whose connections and requests the panel shows; an open one keeps its own
+    openPluginPanelRef.current({ key: contributionKey(m.plugin, panel.id), pluginId: m.plugin, panelId: panel.id, title: panel.title, panelTitle: panel.title, pluginName: m.displayName, projectRoot: m.project ?? undefined })
+  }
+  useEffect(() => {
+    const toasts = new Map<string, number>()
+    // When the Host last said each call waits. It says so again every 15 seconds, so a call it stopped saying (a Host that
+    // went away mid-call, whose end never comes) is let go (final review I3)
+    const heard = new Map<string, number>()
+    const forget = (callId: string): void => {
+      const id = toasts.get(callId)
+      if (id !== undefined) dismiss(id)
+      toasts.delete(callId)
+      heard.delete(callId)
+      setWaitingCalls((w) => {
+        const next = new Map(w)
+        next.delete(callId)
+        return next
+      })
+    }
+    const off = window.api.on('plugins:attention', (m) => {
+      if (m.t !== 'plugin-attention') return forget(m.callId)
+      heard.set(m.callId, Date.now())
+      if (toasts.has(m.callId)) return
+      const id = toast.info(tRef.current('plugins.attention.waiting', { plugin: m.displayName }), {
+        action: { label: tRef.current('plugins.attention.open'), onClick: () => openAttention(m) }
+      })
+      toasts.set(m.callId, id)
+      setWaitingCalls((w) => new Map(w).set(m.callId, m.plugin))
+    })
+    const sweep = setInterval(() => {
+      const now = Date.now()
+      for (const [callId, at] of heard) if (now - at > ATTENTION_STALE_MS) forget(callId)
+    }, 5000)
+    return () => {
+      off()
+      clearInterval(sweep)
+    }
+    // openAttention reads its rows and the panel opener through refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   /** Puts the plugin commands the Host listed in the registry, under their plugin as owner and their contribution key as
    *  id (ADR-007, ADR-008), in place of the last list's: a plugin turned off or removed loses its commands. Registered
@@ -2169,13 +2242,13 @@ export default function App(): React.JSX.Element {
    *  Running the command is the person asking for it, so a held tab of it loads, a tab that says why its panel is not
    *  shown asks again, and an open tab's record takes the panel's title now and, when it had none, this project
    *  (final review I1, M4). */
-  const openPluginPanel = (c: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }): void => {
+  const openPluginPanel = (c: { pluginId: string; panelId: string; panelTitle: string; pluginName: string; projectRoot?: string }): void => {
     const id = pluginTab(c.pluginId, c.panelId)
     releaseTab(id)
     setPluginTabs((prev) =>
       prev.some((x) => x.id === id)
         ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: x.projectRoot || (currentProject ?? '') } : x))
-        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: currentProject ?? '' }]
+        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: c.projectRoot ?? currentProject ?? '' }]
     )
     setPluginNonces((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
     const placed = placePluginTab(layoutRef.current, c.pluginId, c.panelId, { activePaneId: activePaneIdRef.current })
@@ -2183,6 +2256,48 @@ export default function App(): React.JSX.Element {
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
   openPluginPanelRef.current = openPluginPanel
+
+  /** "Open in <panel>" for a file (PE-B part 1): main holds the file until a guest of that panel listens, and the panel's
+   *  tab opens or comes forward as its command would bring it. */
+  const openFileInPanel = (p: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }, path: string): void => {
+    void window.api.plugins.openFileIn(p.pluginId, p.panelId, path).then(
+      (r) => {
+        if (!r.ok) toast.error(t('plugins.openIn.failed', { reason: r.reason }))
+      },
+      (e: unknown) => toast.error(t('plugins.openIn.failed', { reason: e instanceof Error ? e.message : String(e) }))
+    )
+    openPluginPanel(p)
+  }
+  /** The "Open in <panel>" items for a file, from the plugins that can show a panel now. */
+  const openWithItems = (path: string): MenuItem[] =>
+    panelsForFile(pluginRows ?? [], path).map((p) => ({ label: t('plugins.openIn', { panel: p.panelTitle, plugin: p.pluginName }), onSelect: () => openFileInPanel(p, path) }))
+
+  /** A plugin panel's save into a file open in the editor (PE-B part 1, main/plugins/panelFiles.ts): a tab with unsaved
+   *  changes refuses; a clean one takes the text as one edit, so undo reverts it, and saves it as Ctrl+S would. A file in
+   *  no tab is main's to write. The path is the file's real one, compared as Windows compares paths on a drive. */
+  const answerEditorSave = async (path: string, text: string): Promise<EditorSaveAnswer> => {
+    const norm = (p: string): string => {
+      const s = p.replace(/\\/g, '/')
+      return /^[a-zA-Z]:/.test(s) ? s.toLowerCase() : s
+    }
+    const tab = fileTabsRef.current.find((f) => norm(f.path) === norm(path))
+    if (!tab) return 'absent'
+    flushPendingEdits()
+    const buf = fileBuffersRef.current[tab.id]
+    const state = tabForSave(buf)
+    if (state !== 'clean' || !buf) return state === 'dirty' ? 'dirty' : 'absent'
+    const next = toLf(text)
+    const cachedNow = editorCacheRef.current.get(tab.path)
+    const r = applyPanelEdit({
+      view: liveEditorView(tab.path),
+      cached: cachedNow && cachedNow.state.doc.toString() === buf.content ? cachedNow : undefined,
+      build: () => buildEditorState(tab.path, buf.content, false),
+      text: next
+    })
+    if (r.kind === 'cached') editorCacheRef.current.save(tab.path, r.state, null)
+    setBufferContent(tab.id, next)
+    return (await saveFile(tab.id)) ? 'saved' : 'failed'
+  }
 
   /** A resolved path link (a console, a terminal, a SendUserFile row): media goes to the viewer, any
    *  other file to an ordinary file tab at the line the output named. */
@@ -3424,6 +3539,23 @@ export default function App(): React.JSX.Element {
    *  The project is kept rather than read live, so a tab change while it is open does not move the Job elsewhere (4c
    *  final review M17). */
   const [sourceJobOpen, setSourceJobOpen] = useState<string | null>(null)
+  // The source and item a plugin's panel opened that window on (batch C design §1b). A second request while the window is
+  // open is turned away, saying so: replacing the window would drop what the person picked and a make under way
+  const [sourceJobStart, setSourceJobStart] = useState<{ source: string; item: string } | undefined>(undefined)
+  const sourceJobOpenRef = useRef<string | null>(null)
+  sourceJobOpenRef.current = sourceJobOpen
+  useEffect(
+    () =>
+      window.api.on('plugins:source-job', (m) => {
+        if (sourceJobOpenRef.current !== null) {
+          toast.info(tRef.current('jobs.source.alreadyOpen'))
+          return
+        }
+        setSourceJobStart({ source: m.source, item: m.item })
+        setSourceJobOpen(m.projectPath)
+      }),
+    []
+  )
 
   // A remote Run's detail: read from the latest remote snapshot, asked again only when its key changes.
   const remoteSnapshotRef = useRef(remoteSnapshot)
@@ -4126,8 +4258,23 @@ export default function App(): React.JSX.Element {
   // A plugin's view shows only while its plugin offers it (Phase 2 remaining): one turned off or removed falls back to the
   // session list, its choice kept for when it is back
   const sidebarViews = useMemo(() => (pluginRows === null ? [] : sidebarViewsOf(pluginRows)), [pluginRows])
+  // What plugins' Host code set in their status items since the list was read (batch C design §1a), by item key. A plugin
+  // gone from the list, or no longer running, keeps none: its process ending sets each back anyway
+  const [liveStatusText, setLiveStatusText] = useState<ReadonlyMap<string, string>>(new Map())
+  useEffect(
+    () =>
+      window.api.on('plugins:status-text', (m) => {
+        setLiveStatusText((was) => new Map(was).set(contributionKey(m.plugin, m.item), m.text))
+      }),
+    []
+  )
+  // A new list carries the Host's current texts, and a text change makes main read the list again within its poll, so the
+  // live ones start over: one heard before a Host restart, or missed while the connection was down, never outlives it
+  useEffect(() => {
+    setLiveStatusText(new Map())
+  }, [pluginRows])
   // A plugin's status items (Phase 2 remaining): text that runs one of its commands, at most six in all
-  const statusItems = useMemo(() => (pluginRows === null ? [] : statusItemsOf(pluginRows)), [pluginRows])
+  const statusItems = useMemo(() => (pluginRows === null ? [] : statusItemsOf(pluginRows, liveStatusText)), [pluginRows, liveStatusText])
   const shownPluginView = pluginSidebar === null ? undefined : sidebarViews.find((v) => v.key === pluginSidebar)
   pluginOfferedRef.current = shownPluginView !== undefined
   const sidebarPane: 'explorer' | 'jobs' | 'understanding' | 'plugin' | 'sessions' = explorerOpen
@@ -5750,6 +5897,7 @@ export default function App(): React.JSX.Element {
               onClick={() => toggleSidebar(pluginSidebarView(v.key))}
             >
               <Puzzle size={16} />
+              {waitingPlugins.has(v.pluginId) && <span className="rail-dot" aria-hidden="true" />}
             </button>
           ))}
           {/* 아래쪽 패널을 여는 입구. 페인을 가리지 않는다 — 프로젝트가 없으면 홈에서 열리므로 어느
@@ -5816,11 +5964,12 @@ export default function App(): React.JSX.Element {
             )}
             <button
               className="rail-btn rail-settings"
-              aria-label={t('settings.title')}
-              title={t('settings.title')}
+              aria-label={unseen.length > 0 ? `${t('settings.title')} · ${t('settings.plugins.notices')}` : t('settings.title')}
+              title={unseen.length > 0 ? `${t('settings.title')} · ${t('settings.plugins.notices')}` : t('settings.title')}
               onClick={() => setShowSettings(true)}
             >
               <Settings size={16} />
+              {unseen.length > 0 && <span className="rail-dot" aria-hidden="true" />}
             </button>
           </span>
         </nav>
@@ -5837,6 +5986,7 @@ export default function App(): React.JSX.Element {
                 onPathRenamed={handlePathRenamed}
                 onPathDeleted={handlePathDeleted}
                 onRunFile={runFile}
+                openWith={openWithItems}
                 onKube={(verb, selection) => {
                   if (currentProject) void kubeEditor.explorerAction(verb, selection, currentProject, openFile)
                 }}
@@ -5936,7 +6086,10 @@ export default function App(): React.JSX.Element {
                   if (currentProject) setNewRunOpen(true)
                 }}
                 onNewFromSource={() => {
-                  if (currentProject) setSourceJobOpen(currentProject)
+                  if (currentProject) {
+                    setSourceJobStart(undefined)
+                    setSourceJobOpen(currentProject)
+                  }
                 }}
                 // Run 을 물러나게 한다. **확인을 여기서 받는다** — 되돌릴 수 없고, 지워지는 것을
                 // 세어 보여 줄 수 있는 곳이 스냅숏을 든 이 자리다. 워크트리는 건드리지 않으므로
@@ -7150,7 +7303,11 @@ export default function App(): React.JSX.Element {
             const agentTab = parseTab(tid)?.kind === 'browser' ? browserTabsRef.current.find((b) => b.id === tid && b.agentSessionId !== undefined) : undefined
             const agentSid = agentTab?.agentSessionId
             const agentRunning = agentSid !== undefined && agentBusy[agentSid] === true
+            // A file tab's file in a plugin panel that opens its type (PE-B part 1)
+            const fileTab = tabRef?.kind === 'file' ? fileTabsRef.current.find((f) => f.id === tid) : undefined
+            const openWith = fileTab ? openWithItems(fileTab.path) : []
             return [
+              ...(openWith.length > 0 ? ([...openWith, 'separator'] as MenuItem[]) : []),
               // 세션 탭에만. 파일 탭의 라벨은 파일 이름이라 여기서 바꿀 것이 아니고, 기록 탭의
               // 라벨은 그 기록의 요청문이다. 더블클릭과 같은 자리를 연다.
               ...(isSession
@@ -7401,12 +7558,18 @@ export default function App(): React.JSX.Element {
       )}
       {sourceJobOpen !== null && (
         <SourceJobModal
+          key={sourceJobStart ? `${sourceJobOpen}|${sourceJobStart.source}|${sourceJobStart.item}` : 'jobs'}
           projectPath={sourceJobOpen}
           accounts={accounts}
-          onClose={() => setSourceJobOpen(null)}
+          {...(sourceJobStart ? { start: sourceJobStart } : {})}
+          onClose={() => {
+            setSourceJobOpen(null)
+            setSourceJobStart(undefined)
+          }}
           onCreated={(jobId) => {
             const project = sourceJobOpen
             setSourceJobOpen(null)
+            setSourceJobStart(undefined)
             // As NewRunModal's: the Job made opens at once (plan P5)
             setOpenRun({ projectPath: project, runId: jobId })
           }}
@@ -7416,11 +7579,13 @@ export default function App(): React.JSX.Element {
             if (orchSnapshot === null || !findRun(orchSnapshot, jobId)) return
             const project = sourceJobOpen
             setSourceJobOpen(null)
+            setSourceJobStart(undefined)
             setOpenRun({ projectPath: project, runId: jobId })
           }}
         />
       )}
       <ConfirmHost />
+      <PanelAsks onEditorSave={answerEditorSave} />
       {/* The first-run question. Two things gate it, and the second was measured rather than guessed:
           it sits below the CLI-missing branch above, which returns early, and it waits for an account
           to exist. A genuinely fresh profile opens with the detected-accounts modal already up, and

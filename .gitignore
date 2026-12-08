@@ -8,6 +8,9 @@ dist-installer/
 packages/*/dist/
 # `npm install` in an examples folder links the SDK package there; the lock it writes names this checkout only.
 examples/*/package-lock.json
+# What an official plugin's build writes (plugins/README.md), from the packages its own lockfile pins
+plugins/*/ui/vendor/
+plugins/*/THIRD_PARTY_NOTICES.txt
 
 # Build inputs that are fetched, not authored: the Host's runtime payload (a pinned node.exe and the
 # files copied around it — scripts/host-runtime.mjs) and the download cache behind it. Pinned by
@@ -33,6 +36,8 @@ docs/*
 !docs/plugins.md
 !docs/plugin-registry.md
 !docs/plugin-authoring-agent.md
+!docs/plugin-api.md
+!docs/plugin-migration.md
 # Published deliberately: `--runtime` and MCP's `runtimeId` are public interfaces, and cli.md and mcp.md link to it.
 !docs/remote-runtime.md
 # Published deliberately: a design brief that outlives the branch it was written on, because the work

@@ -104,7 +104,7 @@ function handle(t: HostPtyTransport, id: string, startLive: boolean, startPid: n
       if (state !== 'pending') return
       t.unanswered?.(`a proc spawn went unanswered for ${SPAWN_DEADLINE_MS}ms`)
       try {
-        end(1, `[astera] the Host did not answer within ${Math.round(SPAWN_DEADLINE_MS / 1000)}s — the session was not started`)
+        end(1, `[astera] the Host did not answer within ${Math.round(SPAWN_DEADLINE_MS / 1000)}s, so the session was not started`)
       } catch (err) {
         t.log(`onExit threw ending a spawn the Host never answered: ${String(err)}`)
       }

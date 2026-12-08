@@ -32,6 +32,8 @@ export interface SourceRow {
 /** An item as `sources-items` answers it, and as `sources-show` answers it read whole. */
 export interface ItemRow {
   id: string
+  /** The name a person knows it by, shown in the id's place when the source gives one. */
+  key?: string
   title: string
   status?: string
   url?: string
@@ -82,6 +84,13 @@ function sourceReason(reason: string, t: T): string {
 
 /** A source as an option of the dropdown: one that is not ready is greyed with its reason, and cannot be picked
  *  (§3.1), so it is never asked for items (Review Focus 4). */
+/** The source and item a plugin's panel opened this window on (batch C design §1b), once the sources are read and that
+ *  source is listed and ready; null otherwise, and the window opens as from the Jobs view. */
+export function startSource(sources: readonly SourceRow[] | null, start: { source: string; item: string } | undefined): { source: string; item: string } | null {
+  if (!start || sources === null) return null
+  return sources.some((s) => s.id === start.source && s.ready) ? start : null
+}
+
 export function sourceChoice(s: SourceRow, t: T): { value: string; label: string; disabled: boolean } {
   if (s.ready) return { value: s.id, label: s.displayName, disabled: false }
   return { value: s.id, label: `${s.displayName} (${s.reason !== undefined ? sourceReason(s.reason, t) : t('jobs.source.notReady')})`, disabled: true }
@@ -246,7 +255,7 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
                           p.onPick(i.id)
                         }}
                       >
-                        <span className="source-id">{i.id}</span>
+                        <span className="source-id">{i.key ?? i.id}</span>
                         <span className="source-title">{i.title}</span>
                         {i.status !== undefined && <span className="source-status">{i.status}</span>}
                         {(i.jobs?.length ?? 0) > 0 && (
@@ -279,7 +288,7 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
               {p.detail !== null ? (
                 <>
                   <h3>
-                    {p.detail.id} {p.detail.title}
+                    {p.detail.key ?? p.detail.id} {p.detail.title}
                   </h3>
                   {/* Why it cannot be picked, a cut and the way to the ticket come before a body of up to 20,000
                       characters, so they are in view (4c final review M7, M8) */}
@@ -330,8 +339,9 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
           <p className="modal-hint">{t('jobs.new.convergenceHint')}</p>
           <p className="modal-hint">
             {t('jobs.new.convergenceDefaults', { fix: FAILURE_LIMIT, review: MAX_REVIEW_ROUNDS, severity: DEFAULT_BLOCKING_SEVERITY })}
-            {' — '}
+            {' ('}
             {t('jobs.new.convergenceCliOnly')}
+            {')'}
           </p>
         </div>
         {/* G7a (design §8): issue → Job can carry the Job through GitHub, off by default. Offered for every source: the
@@ -358,10 +368,14 @@ export function SourceJobModal({
   accounts,
   onClose,
   onCreated,
-  onOpenJob
+  onOpenJob,
+  start
 }: {
   /** The project the Job is made in: the one the Jobs view showed when the window opened. */
   projectPath: string
+  /** A plugin's panel opened the window on one of its items (batch C design §1b): that source and item are picked once the
+   *  sources are read. */
+  start?: { source: string; item: string }
   accounts: Account[] | null
   onClose: () => void
   /** The Job made: the caller opens it (plan P5). */
@@ -443,6 +457,19 @@ export function SourceJobModal({
   const pause = useMemo(() => createPause(SEARCH_PAUSE_MS, (q) => void search(sourceRef.current, q)), [search])
   useEffect(() => () => pause.cancel(), [pause])
 
+  const chooseSource = (id: string): void => {
+    pause.cancel()
+    sourceRef.current = id
+    queryRef.current = ''
+    setSource(id)
+    setQuery('')
+    setPane(paneOnSource())
+    if (id === '') {
+      ++listSeq.current
+      setList(EMPTY_LIST)
+    } else void search(id, '')
+  }
+
   const pick = async (id: string): Promise<void> => {
     setPane(paneOnPick(id))
     let answer: SourcesCallAnswer
@@ -453,6 +480,18 @@ export function SourceJobModal({
     }
     if (live.current) setPane((p) => paneOnDetail(p, id, answer, t))
   }
+
+  // Once, when the sources are first read: the source and item a plugin's panel asked for (batch C design §1b)
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current || sources === null || !start) return
+    started.current = true
+    const s = startSource(sources, start)
+    if (!s) return
+    chooseSource(s.source)
+    void pick(s.item)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sources])
 
   const make = async (): Promise<void> => {
     const item = pane.detail
@@ -506,18 +545,7 @@ export function SourceJobModal({
       busy={busy}
       locked={locked}
       error={pane.error}
-      onSource={(id) => {
-        pause.cancel()
-        sourceRef.current = id
-        queryRef.current = ''
-        setSource(id)
-        setQuery('')
-        setPane(paneOnSource())
-        if (id === '') {
-          ++listSeq.current
-          setList(EMPTY_LIST)
-        } else void search(id, '')
-      }}
+      onSource={chooseSource}
       onRetrySources={() => void loadSources()}
       onQuery={(q) => {
         queryRef.current = q

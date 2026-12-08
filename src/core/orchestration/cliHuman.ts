@@ -142,6 +142,102 @@ function fields(o: Record<string, unknown>): string {
   )
 }
 
+/** A size in bytes, KB or MB, one decimal (PE-E part 1, a download's progress). */
+function sizeOf(n: number): string {
+  if (n < 1024) return `${n} bytes`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/** One change in flight (PE-E part 1), as `plugins progress` lists it. */
+function progressLine(c: Record<string, unknown>): string {
+  const id = str(c.id)
+  const line =
+    c.stage === 'downloading'
+      ? `downloading ${id}${typeof c.bytes === 'number' ? `: ${sizeOf(c.bytes)}${typeof c.total === 'number' ? ` of ${sizeOf(c.total)}` : ''}` : ''}`
+      : c.stage === 'installing-dependencies'
+        ? `installing dependencies of ${id}`
+        : c.stage === 'copying'
+          ? `copying ${id}`
+          : c.stage === 'committing'
+            ? `placing ${id}`
+            : `${str(c.stage)} ${id}`
+  return c.cancelling === true ? `${line} (cancelling)` : c.cancellable === false ? `${line} (can no longer be cancelled)` : line
+}
+
+/** What a removal kept of a plugin (PE-D part 3): its settings, its panel data in bytes, its backups. */
+function keptCounts(k: Record<string, unknown>): string {
+  const n = (v: unknown, one: string, many: string): string => `${str(v)} ${v === 1 ? one : many}`
+  return `${n(k.settings, 'setting', 'settings')}, ${n(k.storageBytes, 'byte', 'bytes')}, ${n(k.backups, 'backup', 'backups')}`
+}
+
+/** What the catalog says about an installed plugin (PE-D part 2a): revoked and what to install instead, an update, or a
+ *  revocation of a version installed from elsewhere. */
+function catalogMarks(p: Record<string, unknown>): string[] {
+  const version = (v: unknown): string | null => (v !== null && typeof v === 'object' && typeof (v as { version?: unknown }).version === 'string' ? (v as { version: string }).version : null)
+  const instead = version(p.replacement)
+  const update = version(p.update)
+  return [
+    ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : []),
+    ...(instead !== null ? [`install ${instead} instead`] : []),
+    ...(update !== null ? [`update available: ${update}`] : []),
+    ...(typeof p.catalogRevoked === 'string' ? [`the catalog revoked this version: ${p.catalogRevoked}`] : []),
+    ...[deprecatedWords(p.deprecated)].filter((w): w is string => w !== null),
+    ...autoUpdateMarks(p)
+  ]
+}
+
+/** A deprecation in words (PE-J): why, and what replaces it by name or id; null for anything else. */
+function deprecatedWords(v: unknown): string | null {
+  if (v === null || typeof v !== 'object' || typeof (v as { reason?: unknown }).reason !== 'string') return null
+  const d = v as { reason: string; replacement?: unknown; replacementName?: unknown }
+  const by = typeof d.replacementName === 'string' ? d.replacementName : typeof d.replacement === 'string' ? d.replacement : null
+  return `deprecated: ${d.reason}${by !== null ? ` (replaced by ${by})` : ''}`
+}
+
+/** Auto-update on a plugin (PE-D part 2b): on, why it waits, the version a going back skips, the last one it installed. */
+function autoUpdateMarks(p: Record<string, unknown>): string[] {
+  const wait = (p.autoUpdateWaits ?? null) as { version?: unknown; why?: unknown; detail?: unknown } | null
+  const done = (p.autoUpdated ?? null) as { from?: unknown; to?: unknown } | null
+  const why = (w: { why?: unknown; detail?: unknown }): string =>
+    w.why === 'settings'
+      ? `needs settings ${str(w.detail)}`
+      : w.why === 'check-off'
+        ? 'the automatic catalog check is off'
+        : w.why === 'rolled-back'
+          ? 'it failed its check before'
+          : w.why === 'failed'
+            ? `the last try failed: ${str(w.detail)}`
+            : str(w.detail)
+  return [
+    ...(p.autoUpdate === true ? ['auto-update on'] : []),
+    ...(wait !== null && typeof wait.why === 'string' ? [`auto-update waits${typeof wait.version === 'string' ? ` for ${wait.version}` : ''}: ${why(wait)}`] : []),
+    ...(typeof p.autoUpdateSkip === 'string' ? [`${p.autoUpdateSkip} skipped`] : []),
+    // PE-E part 1: the version a person cancelled the auto-update of
+    ...(typeof p.autoUpdateCancelled === 'string' ? [`auto-update skips ${p.autoUpdateCancelled}: you cancelled it`] : []),
+    ...(done !== null && typeof done.from === 'string' && typeof done.to === 'string' ? [`auto-updated from ${done.from} to ${done.to}`] : [])
+  ]
+}
+
+/** The day `at` falls on where the person is, as YYYY-MM-DD (a backup taken just after midnight is that day, not the UTC
+ *  one before it). */
+export const localDay = (at: number): string => localTime(new Date(at).toISOString()).slice(0, 10)
+
+/** `plugins get`'s backups line (PE-D part 2b): each version and the day it was backed up, newest first. */
+function backupLines(p: Record<string, unknown>): string[] {
+  const list = (Array.isArray(p.backups) ? (p.backups as { version?: unknown; at?: unknown }[]) : []).filter((b) => typeof b.version === 'string' && typeof b.at === 'number')
+  return list.length > 0 ? [`backups: ${list.map((b) => `${str(b.version)} (${localDay(b.at as number)})`).join(', ')}`] : []
+}
+
+/** A plugin's copy under its health check and its last automatic rollback, as the app shows them (PE-D part 1). */
+function checkLines(p: Record<string, unknown>): string[] {
+  const back = (p.rolledBack ?? null) as { from?: unknown; to?: unknown; reason?: unknown } | null
+  return [
+    ...(p.checking === true ? ['checking that it starts'] : []),
+    ...(back !== null && typeof back.from === 'string' && typeof back.to === 'string' ? [`rolled back from ${back.from} to ${back.to}: ${str(back.reason)}`] : [])
+  ]
+}
+
 const indent = (text: string): string =>
   text
     .split('\n')
@@ -191,7 +287,7 @@ function pluginCheckLines(validation: unknown): { before: string[]; after: strin
     c.skipped === true
       ? [`  ${str(c.name)}: ${oneLine(c.summary!)}`]
       : c.status === 'error' && v.status !== 'failed'
-        ? [`  ${str(c.name)} could not run: ${oneLine(c.summary!)}`]
+        ? [`  ${str(c.name)} ${c.unknown === true ? 'could not tell' : 'could not run'}: ${oneLine(c.summary!)}`]
         : []
   )
   const after = plugins
@@ -678,6 +774,26 @@ export function humanFor(
       const skipped = typeof data.skipped === 'number' && data.skipped > 0 ? [`not packed: ${data.skipped} ${data.skipped === 1 ? 'file' : 'files'} outside files or in node_modules`] : []
       return [`wrote ${str(data.file)} (${str(data.files)} files, ${str(data.bytes)} bytes)`, `sha256 ${str(data.sha256)}`, ...(left.length > 0 ? [`left out: ${left.join(', ')}`] : []), ...skipped, ...warningLines(data)].join('\n')
     }
+    // PE-B part 1: what a plugin's panels were allowed, never a secret's value
+    case 'plugins-grants':
+    case 'plugins-revoke': {
+      const origins = asList(data, 'origins')
+      const secrets = asList(data, 'secrets')
+      const lines = [
+        ...(data.changed === false ? ['nothing was taken back: no such address or secret'] : []),
+        ...(origins.length === 0
+          ? ['no addresses allowed']
+          : origins.map(
+              (o) =>
+                `${str(o.origin)}  ${o.access === 'send' ? 'read and send' : 'read'}${o.private === true ? ', this computer or local network' : ''}  (${o.by === 'install' ? 'allowed at install' : 'allowed when asked'})`
+            )),
+        ...(secrets.length === 0
+          ? ['no secrets']
+          : secrets.map((x) => `secret ${str(x.name)}: sent to ${Array.isArray(x.origins) ? (x.origins as unknown[]).map(str).join(', ') : ''}`)),
+        `stored panel state: ${typeof data.storageBytes === 'number' ? data.storageBytes : 0} bytes`
+      ]
+      return lines.join('\n')
+    }
     case 'plugins-doctor':
     case 'plugins-test':
       return [
@@ -702,9 +818,28 @@ export function humanFor(
           ]
         })
       )
-    case 'plugins-list':
-      if (asList(data, 'plugins').length === 0) return 'no plugins installed'
-      return columns(
+    case 'plugins-list': {
+      // PE-D part 3: the kept data of removed plugins, under the installed ones
+      const keptRows = asList(data, 'kept').map((k) => [
+        `  ${str(k.id)}`,
+        `kept ${typeof k.keptAt === 'number' ? localDay(k.keptAt) : '?'}`,
+        keptCounts(k)
+      ])
+      const keptBlock = keptRows.length > 0 ? ['kept data of removed plugins:', columns(keptRows)] : []
+      // PE-D part 3: Safe Mode first, and why when the Host turned it on (host/plugins/safeMode.ts: 3 within 10 minutes)
+      const safeLines =
+        data.safeMode === true
+          ? [
+              'Safe Mode is on: no plugin runs',
+              ...(data.safeModeBy === 'crash-loop'
+                ? [
+                    `the Host stopped 3 times within 10 minutes while starting plugins${typeof data.safeModeAt === 'number' ? ` (${localTime(new Date(data.safeModeAt).toISOString())})` : ''}; turn off or remove the plugin at fault, then astera plugins safe-mode --off`
+                  ]
+                : [])
+            ]
+          : []
+      if (asList(data, 'plugins').length === 0) return [...safeLines, 'no plugins installed', ...keptBlock].join('\n')
+      const installedRows = columns(
         asList(data, 'plugins').map((p) => {
           const granted = Array.isArray(p.permissions) ? (p.permissions as unknown[]).map(str) : []
           // What it offers, so a person finds the plugin:<id> a Task's checks can name (plugin Phase 5 C6)
@@ -720,11 +855,66 @@ export function humanFor(
           ]
           // Phase 4: a catalog install, and a version the catalog revoked, before why it does not run
           const source = p.source as { kind?: unknown } | undefined
-          const marks = [...(source?.kind === 'catalog' ? ['from the catalog'] : []), ...(typeof p.revoked === 'string' ? [`revoked: ${p.revoked}`] : [])]
+          const marks = [
+            ...(source?.kind === 'catalog' ? ['from the catalog'] : []),
+            ...catalogMarks(p),
+            ...(p.dev === true ? ['in development'] : []),
+            ...checkLines(p)
+          ]
           // Why it does not run, as docs/cli.md promises the list says.
           return typeof p.reason === 'string' ? [...row, ...marks, p.reason] : [...row, ...marks]
         })
       )
+      return [...safeLines, installedRows, ...keptBlock].join('\n')
+    }
+    // PE-E part 1: what is being installed, and a person's cancel of it
+    case 'plugins-progress': {
+      const changes = asList(data, 'changes')
+      return changes.length === 0 ? 'nothing is being installed' : changes.map(progressLine).join('\n')
+    }
+    case 'plugins-cancel':
+      return `cancelled the install of ${str(data.id)}`
+    // PE-D part 3: what a removal kept and deleted, and a change made with no Host
+    case 'plugins-remove': {
+      const noHost = data.offline === true ? ' (with no Host running; the Host reads it when it starts)' : ''
+      if (data.keptDataDeleted === true) return `deleted the kept data of ${str(data.id)}${noHost}`
+      const kept = data.kept !== null && typeof data.kept === 'object' ? (data.kept as Record<string, unknown>) : null
+      const secrets = Array.isArray(data.deletedSecrets) ? (data.deletedSecrets as unknown[]).map(str) : []
+      return [
+        `removed ${str(data.id)}${typeof data.version === 'string' ? ` ${data.version}` : ''}${noHost}`,
+        // Final review I4: where, and how to delete it, as the design's words say
+        ...(kept !== null
+          ? [
+              `kept its settings and panel data (${keptCounts(kept)})${typeof kept.dir === 'string' ? ` in ${kept.dir}` : ''} for an install from the same place`,
+              `astera plugins remove --id ${str(data.id)} --delete-data deletes them, as Delete under the kept data in Settings, Plugins does`
+            ]
+          : []),
+        ...(secrets.length > 0 ? [`deleted its secrets: ${secrets.join(', ')}; a token you gave it may still work at its service: revoke it there`] : []),
+        ...(typeof data.warning === 'string' ? [`warning: ${data.warning}`] : [])
+      ].join('\n')
+    }
+    // Plugin agent tools design §2: a tool a row, changes marked, then the plugins that cannot answer
+    case 'plugins-tools': {
+      const tools = asList(data, 'tools')
+      const unavailable = asList(data, 'unavailable')
+      return [
+        tools.length === 0 ? '(no plugin tools)' : columns(tools.map((t) => [str(t.plugin), str(t.name), t.effect === 'change' ? 'CHANGES' : 'reads', str(t.title)])),
+        ...unavailable.map((u) => `${str(u.plugin)} cannot answer: ${str(u.reason)}`)
+      ].join('\n')
+    }
+    // The summary, then the data as JSON; a waiting call says how to wait on it again
+    case 'plugins-call': {
+      if (data.state === 'waiting-approval')
+        return [
+          `waiting for the person's approval in ${str(data.plugin)}'s panel, until ${localTime(str(data.until))}${data.appOpen === false ? ' (the Astera app is not open: no one can approve yet)' : ''}`,
+          `wait again: astera plugins call --plugin ${str(data.plugin)} --tool <name> --call-id ${str(data.callId)}`
+        ].join('\n')
+      if (data.state === 'refused') return `refused (${str(data.problem)}): ${str(data.detail)}`
+      if (data.state === 'failed') return `failed: ${str(data.detail)}`
+      const shown = (data.data as { value?: unknown; text?: unknown } | undefined) ?? undefined
+      const value = shown === undefined ? undefined : 'text' in shown ? shown.text : shown.value
+      return [str(data.summary), ...(value !== undefined ? ['', typeof value === 'string' ? value : JSON.stringify(value, null, 2)] : []), ...(data.cut === true ? ['(cut to 48,000 characters)'] : [])].join('\n')
+    }
     // Plugin Phase 4 J21. Four cells on every row, the reason empty when there is none, so the names line up.
     case 'sources-list':
       return columns(
@@ -925,22 +1115,41 @@ export function humanFor(
       const p = data.progress !== null && typeof data.progress === 'object' ? (data.progress as { done?: unknown; total?: unknown }) : {}
       return `run ${str(data.runId)} ${str(data.state)}, ${str(p.done)}/${str(p.total)} tasks done`
     }
+    case 'plugins-get':
+    case 'plugins-install':
+    case 'plugins-catalog-install': {
+      // PE-D part 1: a copy under its check and the last rollback, above the fields; the install's own word for the
+      // check is that line, so it is not a field too
+      const { checking: _c, rolledBack: _r, activation, revoked: _v, replacement: _p, update: _u, catalogRevoked: _cr, deprecated: _dp, autoUpdate: _au, autoUpdateWaits: _aw, autoUpdateSkip: _as, autoUpdateCancelled: _ac, autoUpdated: _ad, backups: _b, keptDataUsed: _ku, keptDataDeleted: _kd, ...rest } = data
+      const waiting = activation === 'checking' && data.checking !== true ? ['checked once it starts'] : []
+      // PE-D part 3 final review m8: what an install did with a removed plugin's kept data, first
+      const kept =
+        data.keptDataUsed === true
+          ? ['used the settings and panel data kept from the earlier install']
+          : data.keptDataDeleted === true
+            ? ['deleted the settings and panel data kept from an earlier install from another place']
+            : []
+      // PE-D part 2a: what the catalog says, above the fields too; PE-D part 2b: auto-update with it, the backups after
+      return [...kept, ...catalogMarks(data), ...backupLines(data), ...checkLines(data), ...waiting, fields(rest)].join('\n')
+    }
     // 잘 끝난 때만 여기까지 온다 — 나머지 끝은 종료 코드와 한 줄로 나간다(run.ts).
     case 'jobs-wait':
     case 'runs-wait':
     case 'projects-get':
-    case 'plugins-get':
     case 'agent-profiles-show':
     case 'agent-profiles-create':
     case 'agent-profiles-update':
     case 'agent-profiles-archive':
     case 'agent-profiles-restore':
     case 'agent-profiles-delete':
-    case 'plugins-install':
-    case 'plugins-catalog-install':
     case 'plugins-enable':
     case 'plugins-disable':
-    case 'plugins-remove':
+      // PE-D part 3: turned off with no Host
+      if (data.offline === true) {
+        const off = Array.isArray(data.disabled) ? (data.disabled as unknown[]).map(str) : []
+        return `${off.length > 0 ? `turned off: ${off.join(', ')}` : 'nothing was on'} (with no Host running; the Host reads it when it starts)`
+      }
+      return fields(data)
     case 'projects-find':
     case 'runs-get':
     case 'questions-get':
@@ -958,35 +1167,90 @@ export function humanFor(
       return fields(data)
     // Phase 4: the signed catalog, Safe Mode and the registry tools
     case 'plugins-catalog': {
-      if (data.configured !== true) return 'no catalog is set: astera plugins catalog-configure --url <index> --key <id=publicKey>'
-      const when = typeof data.fetchedAt === 'number' ? `, read ${new Date(data.fetchedAt).toISOString().slice(0, 19).replace('T', ' ')}` : ''
-      const head = `catalog ${str(data.url)}${typeof data.sequence === 'number' ? `, index ${data.sequence}` : ''}${when}`
+      // Where the person is, as every other time this prints (PE-D part 2b final check)
+      const when = typeof data.fetchedAt === 'number' ? `, read ${localTime(new Date(data.fetchedAt).toISOString())}` : ''
+      // PE-C: the official catalog is the source when none is set
+      const head = `${data.official === true ? 'official catalog' : 'catalog'} ${str(data.url)}${typeof data.sequence === 'number' ? `, index ${data.sequence}` : ''}${when}`
+      const unavailable = Array.isArray(data.unavailable) ? data.unavailable.length : 0
       const rows = asList(data, 'plugins').map((p) => {
         const latest = (p.latest ?? null) as Record<string, unknown> | null
         const installed = (p.installed ?? null) as Record<string, unknown> | null
         const asks = Array.isArray(p.newPermissions) && p.newPermissions.length > 0 ? `update asks for ${(p.newPermissions as unknown[]).map(str).join(',')}` : ''
         const revoked = typeof p.installedRevoked === 'string' ? `installed version revoked: ${p.installedRevoked}` : ''
-        return [str(p.id), latest ? str(latest.version) : '-', installed ? str(installed.version) : '-', trustWords(p.trustLevel), str(p.publisher), revoked || asks].filter((c, i) => i < 5 || c !== '')
+        // PE-J: after a revocation, before what an update asks for
+        const deprecated = deprecatedWords(p.deprecated) ?? ''
+        // Final review M5: a deprecation beside what an update asks, never hiding it
+        return [str(p.id), latest ? str(latest.version) : '-', installed ? str(installed.version) : '-', trustWords(p.trustLevel), str(p.publisher), revoked || [deprecated, asks].filter((c) => c !== '').join('; ')].filter((c, i) => i < 5 || c !== '')
       })
       return [
         head,
         ...(data.expired === true ? ['the index expired: it installs nothing until it is refreshed'] : []),
         ...(typeof data.problem === 'string' ? [`the last refresh failed: ${data.problem}`] : []),
+        // PE-D part 2a: the Host's automatic check turned off
+        ...(data.autoCheck === false ? ['revocations are not checked automatically; refresh the catalog to check'] : []),
+        ...(unavailable > 0 ? [`${unavailable} ${unavailable === 1 ? 'entry needs' : 'entries need'} a newer Astera`] : []),
         ...(rows.length > 0 ? [columns(rows)] : ['the index lists no plugin'])
       ].join('\n')
     }
     case 'plugins-catalog-configure':
-      return data.configured === true ? `catalog set: ${str(data.url)}, checked with keys ${(Array.isArray(data.keys) ? data.keys : []).map(str).join(', ')}` : 'catalog forgotten'
+      if (typeof data.autoCheck === 'boolean') return `automatic catalog check ${data.autoCheck ? 'on' : 'off'}`
+      return data.official === true
+        ? `using the official catalog: ${str(data.url)}`
+        : `catalog set: ${str(data.url)}, checked with keys ${(Array.isArray(data.keys) ? data.keys : []).map(str).join(', ')}`
+    case 'plugins-auto-update':
+      return [
+        `auto-update ${data.autoUpdate === true ? 'on' : 'off'} for ${str(data.id)}`,
+        ...(data.autoUpdate === true && data.trust === 'trusted' ? ['updates from the same publisher at the same trust level that ask for nothing new now install without asking'] : [])
+      ].join('\n')
     case 'plugins-safe-mode':
       return `${data.safeMode === true ? 'Safe Mode is on: no plugin runs' : 'Safe Mode is off: enabled plugins run'}${data.offline === true ? ' (set in the profile; no Host was running)' : ''}`
-    case 'plugins-publish':
-      return [`wrote ${str(data.file)}`, `sha256 ${str(data.sha256)}`, 'nothing was uploaded: serve the package at the artifact address, and add this entry to the registry index in a pull request', JSON.stringify(data.entry, null, 2)].join('\n')
+    case 'plugins-publish': {
+      // PE-B part 3: with --registry, the patch and the pull request draft, or both texts in a dry run
+      if (data.submitted === false) {
+        const changes = (Array.isArray(data.changes) ? (data.changes as unknown[]) : []).map((c) => `  ${str(c)}`)
+        const claim = typeof data.namespaceClaim === 'string' ? [`namespace claim for review: ${data.namespaceClaim}`] : []
+        if (data.dryRun === true)
+          return ['dry run: nothing was written, uploaded or submitted', `sha256 ${str(data.sha256)}`, 'what changes in index.json:', ...changes, ...claim, '', str(data.patch), str(data.pullRequest), ...warningLines(data)].join('\n')
+        return [
+          `wrote ${str(data.file)}`,
+          `sha256 ${str(data.sha256)}`,
+          `wrote ${str(data.patch)} and ${str(data.pullRequest)} (its first line is the pull request's title)`,
+          'what changes in index.json:',
+          ...changes,
+          ...claim,
+          'nothing was uploaded or submitted: release the package at its artifact address, then',
+          ...(Array.isArray(data.next) ? (data.next as unknown[]).map((l) => `next: ${str(l)}`) : []),
+          ...warningLines(data)
+        ].join('\n')
+      }
+      return [`wrote ${str(data.file)}`, `sha256 ${str(data.sha256)}`, 'nothing was uploaded: serve the package at the artifact address, and add this entry to the registry index in a pull request', JSON.stringify(data.entry, null, 2), ...warningLines(data)].join('\n')
+    }
     case 'plugins-registry-keygen':
-      return [`key ${str(data.keyId)}`, `public key ${str(data.publicKey)}`, `private key ${str(data.privateKeyFile)} (keep it private)`].join('\n')
+      return [`key ${str(data.keyId)}${typeof data.role === 'string' ? ` (${data.role})` : ''}`, `public key ${str(data.publicKey)}`, `private key ${str(data.privateKeyFile)} (keep it private)`].join('\n')
+    case 'plugins-registry-keys-sign':
+      return `wrote ${str(data.signature)} (key ${str(data.keyId)}, key list version ${str(data.version)})`
+    case 'plugins-registry-stamp':
+      return `index ${str(data.sequence)}, generated ${str(data.generatedAt)}, good until ${str(data.expires)}`
+    // PE-E part 2: the verified snapshot astera.run is built from
+    case 'plugins-registry-snapshot': {
+      const head = `snapshot of index ${str(data.sequence)} (${str(data.plugins)} plugins, ${str(data.screenshots)} screenshots) written to ${str(data.out)}; good until ${str(data.expires)}`
+      // PE-J design §6: the counts, for the maintainer
+      const c = (data.counts ?? null) as Record<string, unknown> | null
+      if (c === null || typeof c !== 'object') return head
+      return `${head}\n${str(c.packages)} packages, ${str(c.versions)} versions; ${str(c.official)} official, ${str(c.community)} community; ${str(c.deprecated)} deprecated; ${str(c.revoked)} versions revoked`
+    }
     case 'plugins-registry-sign':
       return `wrote ${str(data.signature)} (key ${str(data.keyId)}, index sha256 ${str(data.sha256)})`
-    case 'plugins-registry-validate':
-      return `index ${str(data.sequence)}: ${str(data.plugins)} plugins, ${str(data.artifactsChecked)} packages checked, no problem found`
+    case 'plugins-registry-validate': {
+      const review = Array.isArray(data.review) ? data.review.map(str) : []
+      const warnings = Array.isArray(data.warnings) ? data.warnings.map(str) : []
+      return [
+        `index ${str(data.sequence)}: ${str(data.plugins)} plugins, ${str(data.artifactsChecked)} packages checked, no problem found`,
+        ...(review.length > 0 ? ['for a maintainer to review:', ...review.map((r) => `  ${r}`)] : []),
+        // PE-J: a warning in the body reached only a JSON reader before
+        ...(warnings.length > 0 ? ['warnings:', ...warnings.map((w) => `  ${w}`)] : [])
+      ].join('\n')
+    }
     default:
       return null
   }

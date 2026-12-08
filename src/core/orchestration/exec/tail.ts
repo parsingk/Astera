@@ -35,7 +35,7 @@ export const TAIL_DEFAULT_LIMIT = 200
  *  the same result, so say only what is known (an earlier version reported a restart as the cause
  *  when the app had not restarted). */
 export const TAIL_UNTRACKED =
-  '(no output recorded for this dispatch — either the app restarted after it began, or its output was dropped to stay within the retention cap)'
+  '(no output recorded for this dispatch: either the app restarted after it began, or its output was dropped to stay within the retention cap)'
 /** worker-read on an external review (external reviewers, final fix wave E4): it has no pty, and what it said is in its
  *  transcript, a file of its own. */
 export const EXTERNAL_REVIEW_NO_OUTPUT =
@@ -46,7 +46,7 @@ export const EXTERNAL_WORK_NO_OUTPUT =
 /** Tracked, and nothing has arrived yet. Returning an empty string reads to the LLM on the other
  *  end as "the worker printed nothing" and leads it to decide to kill a live worker (this
  *  necessarily holds in the window right after worker-start, before the first PTY chunk arrives). */
-export const TAIL_EMPTY = '(no output yet — the worker has produced nothing since it started)'
+export const TAIL_EMPTY = '(no output yet: the worker has produced nothing since it started)'
 
 /**
  * Per-dispatch output tail. It holds state, so it is a class rather than a function (the same shape

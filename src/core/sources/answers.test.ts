@@ -29,6 +29,17 @@ describe('itemsPage (J7)', () => {
     })
   })
 
+  it('keeps the name a person knows an item by, cut to 100 characters', () => {
+    const r = itemsPage({ items: [{ id: 'c1:10002', key: 'ENG-2', title: 't' }, { id: 'c1:10003', key: 'K'.repeat(500), title: 't' }, { id: 'c1:10004', key: 7, title: 't' }] })
+    if (!r.ok) throw new Error(r.problem)
+    expect(r.value.items[0]).toEqual({ id: 'c1:10002', key: 'ENG-2', title: 't' })
+    expect(r.value.items[1].key).toBe(`${'K'.repeat(99)}…`)
+    expect(r.cut).toBe(true)
+    expect(r.value.items[2]).not.toHaveProperty('key')
+    const d = itemDetail({ id: 'c1:10002', key: 'ENG-2', title: 't' })
+    expect(d.ok && d.value.key).toBe('ENG-2')
+  })
+
   // Review Focus 1
   it('cuts a page to 100 items and long texts to their limits, and says it cut', () => {
     const huge = 't'.repeat(1_000_000)

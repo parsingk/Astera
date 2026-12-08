@@ -63,17 +63,17 @@ describe('nodeMetaText', () => {
 
 describe('checkTooltip', () => {
   it('names the check, its verdict, its time and a flip; a check that could not be made reads so, not "not run"', () => {
-    expect(checkTooltip({ configId: 'plugin:d', name: 'D', status: 'error' }, 'error', t)).toBe('D — jobs.convergence.check.error')
+    expect(checkTooltip({ configId: 'plugin:d', name: 'D', status: 'error' }, 'error', t)).toBe('D: jobs.convergence.check.error')
     expect(checkTooltip({ configId: 'c', name: 'Tests', status: 'failed', exitCode: 1, durationMs: 18_000, unstable: true }, 'failed', t)).toBe(
-      'Tests — jobs.convergence.check.failed {"code":1} (18.0s), jobs.convergence.check.unstable'
+      'Tests: jobs.convergence.check.failed {"code":1} (18.0s), jobs.convergence.check.unstable'
     )
-    expect(checkTooltip({ configId: 'c', name: 'Tests', status: 'failed' }, 'retrying', t)).toBe('Tests — jobs.convergence.check.retrying')
+    expect(checkTooltip({ configId: 'c', name: 'Tests', status: 'failed' }, 'retrying', t)).toBe('Tests: jobs.convergence.check.retrying')
     expect(GLYPH.error).toBe('!')
   })
 
   // Task K (the person's Q1): Claude Code on Windows has no sandbox, so its checks ran outside one, and the chip says so
   it('says a check ran outside the sandbox', () => {
-    expect(checkTooltip({ configId: 'c', name: 'Tests', status: 'passed', outsideSandbox: true }, 'passed', t)).toBe('Tests — jobs.convergence.check.passed, jobs.checks.outsideSandbox')
+    expect(checkTooltip({ configId: 'c', name: 'Tests', status: 'passed', outsideSandbox: true }, 'passed', t)).toBe('Tests: jobs.convergence.check.passed, jobs.checks.outsideSandbox')
   })
 })
 
@@ -116,5 +116,23 @@ describe('nodeMetaText: an external reviewer', () => {
   it('is the reviewer name, cut at 20 characters', () => {
     expect(nodeMetaText({ kind: 'external-reviewer', name: 'Gemini CLI' }, t)).toBe('Gemini CLI')
     expect(nodeMetaText({ kind: 'external-reviewer', name: 'a'.repeat(25) }, t)).toBe('a'.repeat(20) + '…')
+  })
+})
+
+// PE-B part 2: a check that ran but could not tell is called that, wherever a check that could not be made is named
+describe('a check that could not tell', () => {
+  it('is said as such on its chip and on the failed and stopped lines, and drops its name from a repair’s', () => {
+    expect(checkVerdict({ status: 'error', unknown: true }, t)).toBe('jobs.convergence.check.unknown')
+    expect(GLYPH.error).toBe('!')
+    expect(nodeMetaText({ kind: 'failed', name: 'Sonar', unavailable: true, unknown: true }, t)).toBe('jobs.convergence.node.unknown {"name":"Sonar"}')
+    expect(nodeMetaText({ kind: 'stopped', failed: 'Sonar', unavailable: true, unknown: true }, t)).toBe('jobs.convergence.node.stoppedUnknown {"failed":"Sonar"}')
+    expect(nodeMetaText({ kind: 'repairing', repairs: 1, max: 3, failed: 'Sonar', unavailable: true, unknown: true }, t)).toBe(
+      'jobs.convergence.node.repairingNoCheck {"repairs":1,"max":3}'
+    )
+  })
+
+  it('has its words in all four languages', () => {
+    for (const key of ['jobs.convergence.check.unknown', 'jobs.convergence.node.unknown', 'jobs.convergence.node.stoppedUnknown', 'jobs.checks.gate.unknown', 'runReport.check.final.unknown'])
+      for (const lang of LANGS) expect((CATALOGS[lang].messages as Record<string, string>)[key], `${lang} ${key}`).toBeTruthy()
   })
 })

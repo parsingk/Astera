@@ -35,6 +35,27 @@ const AUDIT = [{ at: Date.UTC(2026, 10, 27, 9, 1, 0), plugin: 'hello-panel', eve
 const render = (over: Partial<{ get: unknown; doctor: unknown; audit: unknown; error: string }> = {}): string =>
   renderToStaticMarkup(React.createElement(PluginInspectorView, { data: { get: GET, doctor: DOCTOR, audit: AUDIT, ...over } }))
 
+// PE-D part 1: the state says a copy is under its check, and the last rollback
+describe('PluginInspectorView and the health check', () => {
+  it('shows checking beside the state, and the rollback line', () => {
+    const rolledBack = { from: '0.3.0', to: '0.2.0', reason: 'activate threw: boom', at: 1 }
+    expect(render({ get: { ...GET, checking: true } })).toContain(en('settings.plugins.status.checking'))
+    expect(render({ get: { ...GET, rolledBack } })).toContain(en('settings.plugins.rolledBack', { from: '0.3.0', to: '0.2.0', reason: 'activate threw: boom' }))
+    expect(render()).not.toContain(en('settings.plugins.status.checking'))
+    expect(render()).not.toContain('0.3.0')
+  })
+})
+
+// PE-B part 3: the Inspector says an install is plugins dev's, and from which folder
+describe('PluginInspectorView and plugins dev', () => {
+  it('shows the in development badge and the folder for a dev install', () => {
+    const html = render({ get: { ...GET, dev: true, source: { kind: 'folder', path: '/w/hello' } } })
+    expect(html).toContain(en('settings.plugins.dev'))
+    expect(html).toContain(en('settings.plugins.devFrom', { path: '/w/hello' }))
+    expect(render()).not.toContain(en('settings.plugins.dev'))
+  })
+})
+
 // Phase 2 remaining, spec E4: the Plugin Inspector
 describe('PluginInspectorView', () => {
   it('shows the state, version, trust level and process', () => {
@@ -89,6 +110,12 @@ describe('PluginInspectorView', () => {
 
   it('has words for every audit event in every language', () => {
     for (const lang of ['ko', 'en', 'ja', 'es'] as const)
-      for (const e of AUDIT_EVENTS) expect(translate(lang, `settings.plugins.inspector.event.${e}` as MessageKey), `${lang} ${e}`).not.toBe(`settings.plugins.inspector.event.${e}`)
+      for (const e of AUDIT_EVENTS) {
+        // A key no catalog has answers undefined, which is not the key either (final review I1 of the panel theme work)
+        const words: unknown = translate(lang, `settings.plugins.inspector.event.${e}` as MessageKey)
+        expect(typeof words, `${lang} ${e}`).toBe('string')
+        expect(words, `${lang} ${e}`).not.toBe(`settings.plugins.inspector.event.${e}`)
+        expect(String(words).trim(), `${lang} ${e}`).not.toBe('')
+      }
   })
 })

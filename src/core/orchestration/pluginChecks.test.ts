@@ -12,6 +12,10 @@ import {
   skippedResult,
   skipReasonOf,
   CHECK_DIAGNOSTICS_MAX,
+  CHECK_SUMMARY_MAX,
+  judgeRevision,
+  revisionMatches,
+  spokenLimit,
   SKIPPED_PREFIX,
   type CheckDiagnostic,
   type CompletionCheckInput,
@@ -28,8 +32,8 @@ describe('the plugin SDK’s completion-check types', () => {
     const same: [Same<SdkInput, CompletionCheckInput>, Same<CompletionCheckDiagnostic, CheckDiagnostic>, Same<CompletionCheckResult['status'], PluginCheckAnswer['status']>] = [true, true, true]
     expect(same).toEqual([true, true, true])
     // 5b final review M11: and the objects inside the input, field for field
-    const nested: [Same<SdkInput['workspace'], CompletionCheckInput['workspace']>, Same<SdkInput['task'], CompletionCheckInput['task']>] = [true, true]
-    expect(nested).toEqual([true, true])
+    const nested: [Same<SdkInput['workspace'], CompletionCheckInput['workspace']>, Same<SdkInput['task'], CompletionCheckInput['task']>, Same<NonNullable<SdkInput['previous']>, NonNullable<CompletionCheckInput['previous']>>] = [true, true, true]
+    expect(nested).toEqual([true, true, true])
     // A result the SDK types is one the Host keeps as it is
     const answer: CompletionCheckResult = {
       status: 'failed',
@@ -225,5 +229,122 @@ describe('a skipped check’s reason', () => {
     expect(skipReasonOf(skipped.summary)).toBe('astera-d is stopped')
     expect(skipReasonOf('a summary of its own')).toBe('a summary of its own')
     expect(skipReasonOf(undefined)).toBeUndefined()
+  })
+})
+
+// PE-B part 2: a check that reads a result computed elsewhere says it is not ready, that it cannot tell, and which
+// commit its answer is about; a result for another commit, or for a folder holding uncommitted work, never passes
+describe('pending, unknown and revision (PE-B part 2)', () => {
+  const WRONG = 'the plugin answered with something that is not a check result: '
+
+  it('takes pending with its hint and state, and unknown', () => {
+    expect(checkAnswerOf({ status: 'pending', retryAfterSeconds: 30, state: 's' })).toEqual({ status: 'pending', summary: 'pending', retryAfterSeconds: 30, state: 's' })
+    expect(checkAnswerOf({ status: 'unknown' })).toEqual({ status: 'unknown', summary: 'unknown' })
+    expect(checkAnswerOf({ status: 'great' }).summary).toBe(`${WRONG}status must be passed, failed, error, pending or unknown`)
+  })
+
+  it('keeps a hint within 5 to 120 seconds, ignores one that is no number, and reads it for pending only', () => {
+    const hint = (v: unknown) => checkAnswerOf({ status: 'pending', retryAfterSeconds: v }).retryAfterSeconds
+    expect([1, 0, -3, 500, 7.5, 120, 5].map(hint)).toEqual([5, 5, 5, 120, 7.5, 120, 5])
+    for (const v of [NaN, Infinity, '30', null]) {
+      expect(hint(v), String(v)).toBeUndefined()
+      expect(checkAnswerOf({ status: 'pending', retryAfterSeconds: v }).status).toBe('pending')
+    }
+    expect(checkAnswerOf({ status: 'passed', retryAfterSeconds: 30, state: 's' })).toEqual({ status: 'passed', summary: 'passed' })
+  })
+
+  it('keeps a revision as given when it is 7 to 64 hex digits, and refuses any other', () => {
+    expect(checkAnswerOf({ status: 'passed', revision: 'ABC1234' })).toEqual({ status: 'passed', summary: 'passed', revision: 'ABC1234' })
+    expect(checkAnswerOf({ status: 'passed', revision: 'a'.repeat(64) }).revision).toBe('a'.repeat(64))
+    for (const v of ['abc12', 'g'.repeat(10), 'a'.repeat(65), 123, ''])
+      expect(checkAnswerOf({ status: 'passed', revision: v }), String(v)).toEqual({ status: 'error', summary: `${WRONG}revision must be a commit: 7 to 64 hex digits` })
+  })
+
+  it('keeps a state of up to 2,000 characters whole, and refuses a longer one or one that is not text', () => {
+    expect(checkAnswerOf({ status: 'pending', state: 'x'.repeat(2000) }).state).toHaveLength(2000)
+    for (const v of ['x'.repeat(2001), {}])
+      expect(checkAnswerOf({ status: 'pending', state: v }).summary).toBe(`${WRONG}state must be text of at most 2,000 characters`)
+  })
+
+  // The app reads again what the Host already read (main/host/pluginChecksRoute.ts)
+  it('reads its own answer back unchanged', () => {
+    for (const raw of [{ status: 'pending', retryAfterSeconds: 1, state: 's' }, { status: 'unknown', revision: 'ABC1234', summary: 'x' }]) {
+      const once = checkAnswerOf(raw)
+      expect(checkAnswerOf(once)).toEqual(once)
+    }
+  })
+
+  it('says a limit in minutes when it is whole minutes, else in seconds', () => {
+    expect([30 * 60_000, 90_000, 1200].map(spokenLimit)).toEqual(['30 minutes', '90 s', '1.2 s'])
+  })
+
+  describe('judgeRevision', () => {
+    const H = 'def5678' + '0'.repeat(33)
+    const R = 'abc1234' + '0'.repeat(33)
+    const clean = { head: H, clean: true }
+
+    it('leaves an answer naming no revision as it is, whatever the folder', () => {
+      for (const folder of [clean, { head: null, clean: null }, { head: H, clean: false }]) expect(judgeRevision({ status: 'passed', summary: 'ok' }, folder)).toEqual({ status: 'passed', summary: 'ok' })
+    })
+
+    it('leaves a pass for the folder’s clean commit, named whole, as a prefix or in capitals', () => {
+      for (const revision of [H, 'def5678', 'DEF5678', H.toUpperCase()]) expect(judgeRevision({ status: 'passed', summary: 'ok', revision }, clean)).toEqual({ status: 'passed', summary: 'ok', revision })
+    })
+
+    it('makes a pass or a failure for another commit unknown, keeping its link and none of its findings', () => {
+      expect(judgeRevision({ status: 'passed', summary: 'passed', revision: R }, clean)).toEqual({
+        status: 'unknown',
+        summary: "the result is for abc1234, and this Task's work is at def5678 (the plugin said: passed)",
+        revision: R,
+        revisionNotHead: true
+      })
+      const failed = judgeRevision(
+        { status: 'failed', summary: '3 issues', revision: R, diagnostics: [{ message: 'm' }], diagnosticsTotal: 3, externalUrl: 'https://sonar.example/1' },
+        clean
+      )
+      expect(failed).toEqual({ status: 'unknown', summary: "the result is for abc1234, and this Task's work is at def5678 (the plugin said: 3 issues)", revision: R, revisionNotHead: true, externalUrl: 'https://sonar.example/1' })
+    })
+
+    it('marks not-HEAD only for another commit, not for a folder it could not read or one with changes in no commit', () => {
+      expect(judgeRevision({ status: 'passed', summary: 'passed', revision: H }, { head: H, clean: false })).not.toHaveProperty('revisionNotHead')
+      expect(judgeRevision({ status: 'passed', summary: 'passed', revision: R }, { head: null, clean: null })).not.toHaveProperty('revisionNotHead')
+    })
+
+    it('makes a pass for the folder’s commit unknown while the folder holds changes in no commit', () => {
+      expect(judgeRevision({ status: 'passed', summary: 'passed', revision: H }, { head: H, clean: false }).summary).toBe(
+        'the folder holds changes that are in no commit, so a result for def5678 does not cover them (the plugin said: passed)'
+      )
+    })
+
+    it('makes a revision unknown when the folder’s commit or its changes could not be read', () => {
+      expect(judgeRevision({ status: 'passed', summary: 'passed', revision: R }, { head: null, clean: null })).toMatchObject({
+        status: 'unknown',
+        summary: "Astera could not read the folder's commit to compare abc1234 with (the plugin said: passed)"
+      })
+      expect(judgeRevision({ status: 'passed', summary: 'passed', revision: H }, { head: H, clean: null })).toMatchObject({
+        status: 'unknown',
+        summary: 'Astera could not read whether the folder holds changes in no commit, so a result for def5678 cannot be trusted (the plugin said: passed)'
+      })
+    })
+
+    it('never judges pending, error or unknown', () => {
+      for (const status of ['pending', 'error', 'unknown'] as const) expect(judgeRevision({ status, summary: 's', revision: R }, clean)).toEqual({ status, summary: 's', revision: R })
+    })
+
+    it('keeps its words within the summary limit', () => {
+      expect(judgeRevision({ status: 'passed', summary: 'x'.repeat(CHECK_SUMMARY_MAX), revision: R }, clean).summary.length).toBeLessThanOrEqual(CHECK_SUMMARY_MAX)
+    })
+  })
+})
+
+// PE-B part 2 final review m11: one rule for whether a revision is a commit, shared by the Host and the judgement
+describe('revisionMatches', () => {
+  it('matches the commit whole or as a prefix of at least 7, in any case', () => {
+    const H = 'def5678' + '0'.repeat(33)
+    expect(revisionMatches('def5678', H)).toBe(true)
+    expect(revisionMatches('DEF5678', H.toUpperCase())).toBe(true)
+    expect(revisionMatches(H, H)).toBe(true)
+    expect(revisionMatches('abc1234', H)).toBe(false)
+    expect(revisionMatches('def5678', null)).toBe(false)
   })
 })

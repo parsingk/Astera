@@ -48,6 +48,10 @@ export const MAX_REVIEW_ROUNDS = 2
  *  DEFAULT_CHECK_TIMEOUT_MS(아래) 와는 다른 값이다 — 그것은 `check --wait` 롱폴의 5분 마감이고,
  *  이것은 완료 수렴 check 하나가 돌 수 있는 30분 상한이다. */
 export const CHECK_TIMEOUT_MS = 30 * 60_000
+/** A plugin check that answered `pending` is asked again after this, then twice as long each time up to the next, unless
+ *  it said when (PE-B part 2). All its asks in a round share CHECK_TIMEOUT_MS from the first. */
+export const CHECK_PENDING_FIRST_WAIT_MS = 10_000
+export const CHECK_PENDING_MAX_WAIT_MS = 60_000
 /** checkHistory 가 configId 마다 들고 있는 라운드 수의 상한 */
 export const HISTORY_MAX = 8
 
@@ -86,6 +90,14 @@ export interface CheckResult {
   externalUrl?: string
   /** A person let this round go on without this check (C9 `skip-check`); its status is `not-run` */
   skipped?: true
+  /** The check ran but could not tell whether this work passes (PE-B part 2): it said so, its result was for another
+   *  commit or for a folder holding changes in no commit, or it was still pending when its 30 minutes ran out. Its
+   *  status is `error`, so it is put to a person as one that could not be made is, in its own words */
+  unknown?: true
+  /** The commit a plugin check's result named, as Astera judged it (batch C design §1c), and whether that was another
+   *  commit than the Task's folder's, which made the result `unknown` */
+  revision?: string
+  revisionNotHead?: true
   /** The check ran outside any sandbox although the Task's workers were sandboxed: they were Claude Code on Windows
    *  without its shell route into Codex's sandbox (claude shell sandbox design D5), with only deny rules for its file
    *  tools, so its workers' shells, and with them this check, run as the person (Task K, the person's Q1). Shown beside

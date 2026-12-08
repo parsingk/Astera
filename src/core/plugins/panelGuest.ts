@@ -2,6 +2,7 @@
 // main/plugins/panelGuests.ts listens to Electron and asks these.
 import path from 'node:path'
 import { pluginSchemeHost } from './manifest'
+import { BROKER_LIMITS } from './broker'
 
 /** The privileged scheme a plugin's pages come from, one host per plugin. */
 export const PLUGIN_SCHEME = 'astera-plugin'
@@ -92,10 +93,75 @@ export function panelAttach(
   return match ? { kind: 'plugin', key: match.key } : { kind: 'refuse' }
 }
 
-/** The bridge's methods in Phase 2. */
-export const BRIDGE_METHODS = ['context'] as const
-export const BRIDGE_MAX_PAYLOAD = 64 * 1024
+/** The bridge's methods: `context` from Phase 2, the panel broker's (PE-B part 1), and the clipboard write (plugin panel
+ *  theme design). */
+export const BRIDGE_METHODS = [
+  'context',
+  'net.request',
+  'net.cancel',
+  'secrets.list',
+  'secrets.request',
+  'secrets.delete',
+  'files.pick',
+  'files.read',
+  'files.create',
+  'files.save',
+  'files.onOpen',
+  'storage.get',
+  'storage.set',
+  'storage.delete',
+  'storage.keys',
+  'host.send',
+  'host.onMessage',
+  'clipboard.writeText',
+  // Plugin agent tools design §5: what agents asked of this plugin, in the panel's project
+  'agentCalls',
+  // Batch C design §1b: Astera's own window for making a Job from one of the plugin's items
+  'jobs.fromSource'
+] as const
+export type BridgeMethod = (typeof BRIDGE_METHODS)[number]
+/** The payload a call may carry unless its method says more. */
+export const BRIDGE_MAX_PAYLOAD = BROKER_LIMITS.payloadDefault
 export const BRIDGE_MAX_CALLS_PER_SECOND = 20
+
+/** What each method needs (the design's bridge table): a UI permission the person granted, Host code (`host`), or
+ *  nothing; a key press or click in that panel within the last 5 seconds; and the most its payload may be. */
+export const BRIDGE_RULES: Record<BridgeMethod, { needs: 'network.request' | 'files.read' | 'files.write' | 'host' | null; gesture: boolean; maxPayload: number }> = {
+  context: { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'net.request': { needs: 'network.request', gesture: true, maxPayload: BROKER_LIMITS.payloadLarge },
+  'net.cancel': { needs: 'network.request', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'secrets.list': { needs: 'network.request', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'secrets.request': { needs: 'network.request', gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'secrets.delete': { needs: 'network.request', gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'files.pick': { needs: 'files.read', gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'files.read': { needs: 'files.read', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'files.create': { needs: 'files.write', gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'files.save': { needs: 'files.write', gesture: true, maxPayload: BROKER_LIMITS.payloadLarge },
+  'files.onOpen': { needs: 'files.read', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'storage.get': { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'storage.set': { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'storage.delete': { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'storage.keys': { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'host.send': { needs: 'host', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'host.onMessage': { needs: 'host', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'clipboard.writeText': { needs: null, gesture: true, maxPayload: BROKER_LIMITS.payloadLarge },
+  agentCalls: { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'jobs.fromSource': { needs: null, gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD }
+}
+
+export const isBridgeMethod = (m: unknown): m is BridgeMethod => typeof m === 'string' && (BRIDGE_METHODS as readonly string[]).includes(m)
+
+/** Why a guest may not call `method` now, or null: the permission the person granted, Host code for `host.*`, and for a
+ *  gesture method a key press or click main saw on that guest within the last 5 seconds. */
+export function bridgeAccessRefusal(method: BridgeMethod, guest: { granted: readonly string[]; hasHost: boolean; lastInputAt: number }, now: number): string | null {
+  const rule = BRIDGE_RULES[method]
+  if (rule.needs === 'host') {
+    if (!guest.hasHost) return `NO_HOST_CODE: ${method} is for a plugin with Host code`
+  } else if (rule.needs !== null && !guest.granted.includes(rule.needs)) return `NO_PERMISSION: ${method} needs ${rule.needs}`
+  if (rule.gesture && now - guest.lastInputAt > BROKER_LIMITS.gestureMs)
+    return `NO_GESTURE: ${method} needs a key press or click in the panel within the last 5 seconds`
+  return null
+}
 
 /** Why a guest's bridge call is refused, or null when it may be answered. `calls` is that guest's recent call times,
  *  kept here: a call that is answered is counted. */
@@ -104,13 +170,14 @@ export function bridgeRefusal(calls: number[], method: unknown, payload: unknown
   while (calls.length > 0 && now - calls[0] >= 1000) calls.shift()
   if (calls.length >= BRIDGE_MAX_CALLS_PER_SECOND) return `TOO_MANY_CALLS: at most ${BRIDGE_MAX_CALLS_PER_SECOND} a second`
   calls.push(now)
-  if (typeof method !== 'string' || !(BRIDGE_METHODS as readonly string[]).includes(method)) return `UNKNOWN_METHOD: ${String(method)}`
+  if (!isBridgeMethod(method)) return `UNKNOWN_METHOD: ${String(method)}`
   let size: number
   try {
     size = (JSON.stringify(payload ?? null) ?? '').length
   } catch {
-    return 'PAYLOAD_NOT_JSON'
+    return 'PAYLOAD_NOT_JSON: the payload cannot be sent as JSON'
   }
-  if (size > BRIDGE_MAX_PAYLOAD) return `PAYLOAD_TOO_LARGE: at most ${BRIDGE_MAX_PAYLOAD} bytes as JSON`
+  const max = BRIDGE_RULES[method].maxPayload
+  if (size > max) return `PAYLOAD_TOO_LARGE: at most ${max} bytes as JSON`
   return null
 }

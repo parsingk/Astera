@@ -6,7 +6,7 @@ import { createAppCompletionChecks, PLUGIN_CHECK_DEADLINE_MS } from './pluginChe
 import { NO_HOST_CONNECTION, hostDeadlineMessage } from './worktreeRoute'
 import { CHECK_TIMEOUT_MS } from '../../core/orchestration/types'
 import { TIMEOUT_HEADROOM_MS } from '../../core/publicContract'
-import type { CompletionCheckInput } from '../../core/orchestration/pluginChecks'
+import { CHECK_ASK_OVERHEAD_MS, type CompletionCheckInput } from '../../core/orchestration/pluginChecks'
 import { createTaskValidation } from '../../core/orchestration/exec/validation'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../../core/orchestration/state'
 
@@ -22,11 +22,30 @@ describe('the app’s completion check plugins', () => {
     }
     const r = await createAppCompletionChecks({ call }).run('d', INPUT)
     expect(sent).toEqual([{ cmd: 'checks-plugin-run', args: { plugin: 'd', input: INPUT }, sessionId: '', timeoutMs: PLUGIN_CHECK_DEADLINE_MS }])
-    expect(PLUGIN_CHECK_DEADLINE_MS).toBe(CHECK_TIMEOUT_MS + TIMEOUT_HEADROOM_MS)
+    // PE-B part 2 final review m4: and the time the Host spends on an ask outside the plugin's call
+    expect(PLUGIN_CHECK_DEADLINE_MS).toBe(CHECK_TIMEOUT_MS + CHECK_ASK_OVERHEAD_MS + TIMEOUT_HEADROOM_MS)
     expect(r.name).toBe('D')
     expect(r.status).toBe('failed')
     expect(r.summary.length).toBeLessThanOrEqual(1000)
     expect(r.diagnostics).toEqual([{ message: 'm' }])
+  })
+
+  // PE-B part 2, Review Focus 2: a call the round has less time left for is sent with that limit, and the app waits that
+  // long plus the headroom, not the whole 30 minutes
+  it('sends the limit the round has left, and waits that long and the headroom', async () => {
+    const sent: Array<{ args: Record<string, unknown>; timeoutMs?: number }> = []
+    const call: Call = async (m) => {
+      sent.push(m)
+      return { status: 200, body: { name: 'Sonar', status: 'unknown', summary: 'still pending after 30 minutes (the plugin said: queued)' } }
+    }
+    const checks = createAppCompletionChecks({ call })
+    const r = await checks.run('d', INPUT, { timeoutMs: 60_000 })
+    expect(sent[0].args).toEqual({ plugin: 'd', input: INPUT, timeoutMs: 60_000 })
+    expect(sent[0].timeoutMs).toBe(60_000 + CHECK_ASK_OVERHEAD_MS + TIMEOUT_HEADROOM_MS)
+    expect(r).toEqual({ name: 'Sonar', status: 'unknown', summary: 'still pending after 30 minutes (the plugin said: queued)' })
+    await checks.run('d', INPUT)
+    expect(sent[1].args).toEqual({ plugin: 'd', input: INPUT })
+    expect(sent[1].timeoutMs).toBe(PLUGIN_CHECK_DEADLINE_MS)
   })
 
   // 5d final review M2: the Host has already cut the answer to 20 findings; checking it again here keeps its count
@@ -36,6 +55,14 @@ describe('the app’s completion check plugins', () => {
     const r = await createAppCompletionChecks({ call }).run('d', INPUT)
     expect(r.diagnostics).toHaveLength(20)
     expect(r.diagnosticsTotal).toBe(150)
+  })
+
+  // Batch C final review m4: the Host judged the revision; the app keeps what it said, never what a plugin claims itself
+  it('keeps the Host’s revisionNotHead on an unknown answer that names a revision', async () => {
+    const call: Call = async () => ({ status: 200, body: { name: 'G', status: 'unknown', summary: 'other commit', revision: 'fff0000', revisionNotHead: true } })
+    expect(await createAppCompletionChecks({ call }).run('g', INPUT)).toEqual({ name: 'G', status: 'unknown', summary: 'other commit', revision: 'fff0000', revisionNotHead: true })
+    const passed: Call = async () => ({ status: 200, body: { name: 'G', status: 'passed', summary: 'ok', revision: 'fff0000', revisionNotHead: true } })
+    expect(await createAppCompletionChecks({ call: passed }).run('g', INPUT)).not.toHaveProperty('revisionNotHead')
   })
 
   it('names a check by its plugin id when the Host’s answer has no name', async () => {

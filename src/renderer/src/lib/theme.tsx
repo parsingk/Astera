@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { themeCssVars } from '../../../core/theme/apply'
+import { panelThemeVars } from '../../../core/theme/panelTheme'
 import { DEFAULT_THEME_ID, themeById, type Theme } from '../../../core/theme/themes'
 import { isStoredThemeId, mirrorChange, readPaletteMirror, resolveTheme, type PluginTheme } from '../../../core/plugins/pluginThemes'
 
@@ -98,6 +99,7 @@ export function ThemeProvider({ children }: { children: ReactNode }): ReactNode 
 
   useEffect(() => {
     applyTheme(theme)
+    window.api.plugins.setPanelTheme(panelThemeVars(theme)).catch(() => {})
     // The palette of a plugin theme the list holds, for the next start's first frame; gone once no plugin offers it
     const change = mirrorChange(id, pluginThemes)
     if (change === 'clear') remove(PALETTE_KEY)

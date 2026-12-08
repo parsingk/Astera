@@ -3,6 +3,78 @@
 `@astera-app/plugin-sdk` is versioned apart from the Astera app. [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md)
 is the guide.
 
+## 0.4.0
+
+- `{{basic:<name>:<user>}}` in a request's header value: Basic auth built from a panel secret and a plain user name
+  (percent-encoded), sent as `base64(user:secret)`, both forms redacted from what comes back.
+- `PANEL_THEME_VARIABLES`: the CSS variables Astera sets on a panel page, from the theme the person picked, before the
+  page's first paint and again when they pick another (`window` then gets an `astera:themechange` event). A panel draws
+  from them to look like the app in every theme; write each with a fallback. The same style gives the page the app's
+  scrollbars, which a rule of the page's own overrides.
+- `window.astera.clipboard.writeText(text)`: writes text to the clipboard right after the person's click or key press in
+  the panel; the call, `{ text }` as JSON, is at most 10 MiB. No permission; nothing reads the clipboard.
+- `ctx.storage`: the plugin's own store in Host code, the one its panels reach with `window.astera.storage`.
+- `AgentToolProvider`, `defineAgentToolProvider`, `AgentToolCall` and `AgentToolResult`: the `agent-tool` capability, tools
+  agents call through Astera (`astera.agentTools`), answered by `callTool`; a change tool asks the person in the plugin's
+  panel and refuses itself at `AgentToolCall.approveBy`, when Astera's approval ends.
+- `window.astera.agentCalls()` and `PanelAgentCall`: a panel reads what agents asked of its plugin in its project, newest
+  first, as Astera recorded each call.
+- `ctx.net`, `PluginNet` and `PluginNetOrigin`: Host code granted `network.request` reaches the network through Astera's
+  broker, as its panels do, with the panel secrets filled in by Astera and never handed to the plugin; `origins` keeps a
+  request and its redirects to a list of origins; `ctx.net.origins()` and `ctx.net.secrets()` list what the plugin holds.
+- `window.astera.jobs.fromSource(itemId)`: a job source plugin's panel opens Astera's own window for making a Job from one
+  of its items, in the panel's project, after the person's click; the person makes the Job there. New refusal code
+  `NOT_A_SOURCE`.
+- `JobSourceItem.key`: the name a person knows an item by (`ENG-123`, `group/web#12`), at most 100 characters; Astera's
+  window lists the item by it instead of its opaque `id`.
+- `ctx.statusBar.set(id, text)`: Host code changes the text of one of its own status bar items (at most 24 characters,
+  one line; an empty text shows the manifest's again), shown at once and then at most once a second per item.
+
+Needs Astera 1.5.7 for all of them; on an older Astera the variables are missing (the fallbacks draw), the clipboard and
+`agentCalls` calls are refused, `window.astera.jobs` is missing, `ctx.storage`, `ctx.net` and `ctx.statusBar` are absent and
+an `agent-tool` plugin does not install. Give such a plugin
+`astera.minAsteraVersion` 1.5.7, so the catalog says why.
+
+## 0.3.2
+
+- `PanelContext.lang`: the app's language (`en`, `ko`, `ja` or `es` today), so a panel can show its own text in it. An
+  Astera that does not send it leaves it out: fall back to English then, and for a language the panel has no text for.
+- `NOT_UTF8` in `PANEL_ERROR_CODES`: `files.read` always refused a file that is not UTF-8 text with it; the list missed it.
+
+Additive only: it needs the same Astera as 0.3.0.
+
+## 0.3.1
+
+- `@astera-app/plugin-sdk/manifest.schema.json`, a JSON Schema of a plugin's `package.json`, for an editor: point
+  VS Code's `json.schemas` at `./node_modules/@astera-app/plugin-sdk/manifest.schema.json` for `package.json`.
+  `astera plugins validate` stays the authority, and checks rules a schema cannot hold.
+- `dist/plugin-api.md`, the API reference of this SDK: every export, member, panel method and error code.
+
+No API change: it needs the same Astera as 0.3.0.
+
+## 0.3.0
+
+- `PLUGIN_API_VERSION` is `'2'`: Plugin API 2, panels and the other contributions of `astera.contributes`. A plugin
+  written for API 1 is typed the same.
+- `ctx.panels`, whose `post(message, { panel? })` sends a message to the plugin's open panels, and `onPanelMessage`,
+  called as `onPanelMessage(message, { panel }, ctx)`, which answers what a panel sends with `window.astera.host.send`.
+- `@astera-app/plugin-sdk/panel`, a second entry point for a panel's page: `AsteraPanelBridge`, the type of
+  `window.astera` (declared on `Window` once the page references the entry), with each method's arguments and answer;
+  `PANEL_METHODS`; and `PANEL_ERROR_CODES` with `PanelErrorCode`, every code a call can be refused with. A refused call
+  rejects with `CODE: sentence`. `secrets.list()` answers `{ secrets }`, as `secrets.request()` and
+  `secrets.delete()` do.
+- Completion checks can answer `pending` (not ready yet: Astera asks again, with `previous`, within 30 minutes from
+  its first ask; `retryAfterSeconds` says when, `state` is handed back) and `unknown` (the check ran but cannot tell
+  whether this work passes: a person chooses). A result computed elsewhere names its commit as `revision`; a `passed`
+  or `failed` for another commit than `workspace.head`, or for a folder holding changes in no commit, counts as
+  `unknown`. `workspace.head` is now the folder's commit when Astera asked, read at each ask.
+
+All of it needs an Astera newer than 1.5.6, from the release that ships the panel broker and these completion checks.
+An older Astera answers no panel broker call and reads `pending` and `unknown` as an answer of the wrong shape, but it
+ignores `revision`: a `passed` for another commit passes there. A check that sends `revision` sets
+`astera.minAsteraVersion` to that release, so an older Astera does not run it and its check goes to a person as one that
+could not be made.
+
 ## 0.2.0
 
 - `onEvent` on a plugin: the `event` capability, which hands the plugin each of Astera's events in order, from where

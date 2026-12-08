@@ -150,11 +150,12 @@ describe('App.tsx runs shortcuts through the action registry', () => {
   })
 
   it('opens a plugin panel in its tab, recorded with the project it was opened in', () => {
-    expect(src).toMatch(/const openPluginPanel = \(c: \{ pluginId: string; panelId: string; panelTitle: string; pluginName: string \}\): void => \{\s*const id = pluginTab\(c\.pluginId, c\.panelId\)\s*releaseTab\(id\)/)
-    // Screen check: the tab took the command's title; it is the panel's
-    expect(src).toMatch(/\{ id, pluginId: c\.pluginId, panelId: c\.panelId, title: c\.panelTitle, pluginName: c\.pluginName, projectRoot: currentProject \?\? '' \}/)
+    expect(src).toMatch(/const openPluginPanel = \(c: \{ pluginId: string; panelId: string; panelTitle: string; pluginName: string; projectRoot\?: string \}\): void => \{\s*const id = pluginTab\(c\.pluginId, c\.panelId\)\s*releaseTab\(id\)/)
+    // Screen check: the tab took the command's title; it is the panel's. A waiting agent call opens it in the call's
+    // project (plugin agent tools screen check)
+    expect(src).toMatch(/\{ id, pluginId: c\.pluginId, panelId: c\.panelId, title: c\.panelTitle, pluginName: c\.pluginName, projectRoot: c\.projectRoot \?\? currentProject \?\? '' \}/)
     expect(src).toMatch(/placePluginTab\(layoutRef\.current, c\.pluginId, c\.panelId, \{ activePaneId: activePaneIdRef\.current \}\)/)
-    expect(src).toMatch(/projectRoot: currentProject \?\? ''/)
+    expect(src).toMatch(/projectRoot: c\.projectRoot \?\? currentProject \?\? ''/)
     expect(src).toMatch(/openPluginPanelRef\.current = openPluginPanel/)
   })
 })

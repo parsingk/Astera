@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { catalogConfigureArgs, catalogInstall, disableAll, safeModeArgs, setSafeModeOffline } from './pluginCatalog'
+import { autoUpdateArgs, catalogConfigureArgs, catalogInstall, disableAll, rollbackPlugin, safeModeArgs, setSafeModeOffline } from './pluginCatalog'
 import { approvalMessage } from './plugins'
 import { removeFixture } from '../core/testFixtures'
 
@@ -37,6 +37,13 @@ describe('catalogConfigureArgs', () => {
     expect(catalogConfigureArgs({ url: 'https://x.invalid/index.json', clear: true })).toEqual({ error: 'plugins catalog-configure takes --clear alone, or --url with --key' })
     expect(catalogConfigureArgs({})).toEqual({ error: 'plugins catalog-configure needs --url <index> and --key <id=publicKey>, or --clear' })
   })
+  // PE-D part 2a: the Host's automatic check, on or off, alone
+  it('reads --auto-check on or off, alone', () => {
+    expect(catalogConfigureArgs({ autoCheck: 'off' })).toEqual({ args: { autoCheck: false } })
+    expect(catalogConfigureArgs({ autoCheck: 'on' })).toEqual({ args: { autoCheck: true } })
+    expect(catalogConfigureArgs({ autoCheck: 'off', url: 'https://x.invalid/index.json' })).toEqual({ error: 'plugins catalog-configure takes --auto-check alone' })
+    expect(catalogConfigureArgs({ autoCheck: 'maybe' })).toEqual({ error: '--auto-check takes on or off' })
+  })
 })
 
 describe('catalogInstall', () => {
@@ -67,9 +74,44 @@ describe('catalogInstall', () => {
   })
 })
 
+// PE-D part 2b
+describe('rollbackPlugin and autoUpdateArgs', () => {
+  const BACK = { ...INSPECTION, version: '0.1.0', installed: { version: '0.2.0', enabled: true, change: { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['commands.register'], downgrade: true } } }
+
+  it('rollback inspects with older and installs what it showed', async () => {
+    const h = host({ 'plugins-catalog-inspect': () => ({ status: 200, body: BACK }), 'plugins-catalog-install': () => ({ status: 200, body: {} }) })
+    expect(await rollbackPlugin({ args: { id: 'astera-hello-panel', yes: true }, request: 'r1', call: h.call })).toEqual({ approve: BACK })
+    await rollbackPlugin({ args: { id: 'astera-hello-panel', version: '0.1.0', yes: true, keepData: true }, request: 'r1', call: h.call })
+    expect(h.sent[1]).toEqual({ cmd: 'plugins-catalog-inspect', args: { id: 'astera-hello-panel', version: '0.1.0', older: true }, request: undefined })
+    expect(h.sent[2]).toMatchObject({ cmd: 'plugins-catalog-install', args: { id: 'astera-hello-panel', version: '0.1.0', grant: ['commands.register'] }, request: 'r1' })
+    expect(h.sent[2].args.data).toBeUndefined()
+  })
+
+  it('rollback without --id is 400', async () => {
+    const h = host({})
+    expect(await rollbackPlugin({ args: {}, request: undefined, call: h.call })).toEqual({ status: 400, body: { error: 'plugins rollback needs --id <pluginId> (from plugins list)' } })
+    expect(h.sent).toEqual([])
+  })
+
+  it('autoUpdateArgs reads --on or --off, one of them', () => {
+    expect(autoUpdateArgs({ id: 'a', on: true })).toEqual({ args: { id: 'a', on: true } })
+    expect(autoUpdateArgs({ id: 'a', off: true })).toEqual({ args: { id: 'a', on: false } })
+    expect(autoUpdateArgs({ id: 'a' })).toEqual({ error: 'plugins auto-update needs --on or --off' })
+    expect(autoUpdateArgs({ id: 'a', on: true, off: true })).toEqual({ error: 'plugins auto-update needs --on or --off' })
+  })
+})
+
 describe('the approval for a catalog install', () => {
   it('says who published it and the sha256 of what installs', () => {
     expect(approvalMessage(INSPECTION)).toContain(`From the catalog, published by example, sha256 ${'a'.repeat(64)}.`)
+  })
+
+  // PE-J final review I2: a deprecated plugin is approved knowing it
+  it('says the catalog no longer maintains it, and what replaces it, before it is approved', () => {
+    const catalog = { ...(INSPECTION.catalog as Record<string, unknown>), deprecated: { reason: 'Moved', replacement: 'next', replacementName: 'Next Panel' } }
+    expect(approvalMessage({ ...INSPECTION, catalog })).toContain(' The catalog says it is no longer maintained: Moved. Next Panel replaces it.')
+    expect(approvalMessage({ ...INSPECTION, catalog: { ...catalog, deprecated: { reason: 'Gone' } } })).toContain(' The catalog says it is no longer maintained: Gone.')
+    expect(approvalMessage(INSPECTION)).not.toContain('no longer maintained')
   })
 })
 
@@ -96,6 +138,14 @@ describe('setSafeModeOffline', () => {
     expect(await setSafeModeOffline(dir, true)).toEqual({ safeMode: true, changed: false, offline: true })
     expect(await setSafeModeOffline(dir, false)).toEqual({ safeMode: false, changed: true, offline: true })
     await expect(fs.stat(path.join(dir, 'plugins', 'safe-mode'))).rejects.toThrow()
+  })
+  // PE-D part 3: off clears the crash loop's reason with the file, and the Host starts counted toward it
+  it('turning it off with no Host clears the Host starts too', async () => {
+    await fs.mkdir(path.join(dir, 'plugins'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'plugins', 'safe-mode'), JSON.stringify({ by: 'crash-loop', at: 1, starts: 3 }))
+    await fs.writeFile(path.join(dir, 'plugins', 'host-starts.json'), JSON.stringify({ version: 1, starts: [5] }))
+    expect(await setSafeModeOffline(dir, false)).toEqual({ safeMode: false, changed: true, offline: true })
+    await expect(fs.stat(path.join(dir, 'plugins', 'host-starts.json'))).rejects.toThrow()
   })
 })
 

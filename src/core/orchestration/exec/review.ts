@@ -17,6 +17,7 @@ import type { Account } from '../../types'
 import type { ProcFactory } from '../../sessions/proc'
 import { chosenReviewer, type ReviewerSettings } from '../../settings/externalReviewers'
 import type { resolveAgentCommand } from '../../acp/spawn'
+import type { checkAgentVersion } from '../../acp/version'
 import type { OrchServerDeps } from '../command'
 import { checkConfigIdsOf, policyOf } from '../convergence'
 import { pickReviewer } from '../reviewer'
@@ -52,6 +53,8 @@ export interface ExternalReviewDeps {
   pollMs?: number
   /** Tests replace command resolution. */
   resolve?: typeof resolveAgentCommand
+  /** Tests replace the version gate (acp/version.ts): an agent older than its preset's minimum does not start. */
+  versionCheck?: typeof checkAgentVersion
 }
 
 export interface ReviewContext {

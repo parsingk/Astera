@@ -6,35 +6,62 @@ import { useEffect, useState } from 'react'
 import type { MessageKey } from '../../../core/i18n'
 import { CATALOG_CATEGORIES, compareVersions } from '../../../core/plugins/catalog'
 import { useI18n } from '../i18n/I18nProvider'
-import { confirmModalWithChoices } from '../lib/confirm'
 import { toast } from '../lib/toast'
 import { Select } from './Select'
-import { failureLine, installFailureLine, installPrompt, permissionLabel, trustLabel } from './pluginsText'
+import { changelogOf, failureLine, permissionLabel, progressLine, trustClass, trustLabel, unusableLine } from './pluginsText'
+import { installFromCatalog } from './installFlow'
 
 type Row = Record<string, unknown>
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** The plugins `query` and `category` find: by id, name or publisher, case folded. */
-export function filterCatalog<T extends Row>(plugins: readonly T[], query: string, category: string): T[] {
-  const q = query.trim().toLowerCase()
-  return plugins.filter(
-    (p) => (category === '' || p.category === category) && (q === '' || [p.id, p.name, p.publisher].some((v) => str(v).toLowerCase().includes(q)))
+/** What the catalog's filter row finds (PE-E part 1, spec §6.1 Discover). */
+export interface CatalogFilter {
+  query: string
+  category: string
+  source: 'all' | 'official' | 'community'
+  trust: '' | 'trusted' | 'restricted-ui' | 'declarative'
+  /** `runs`: only what this Astera can install or has installed; `all` adds what needs a newer Astera or another platform. */
+  shows: 'runs' | 'all'
+}
+
+export const DEFAULT_CATALOG_FILTER: CatalogFilter = { query: '', category: '', source: 'all', trust: '', shows: 'runs' }
+
+/** Whether a catalog row says its plugin is no longer maintained (PE-J). */
+const isDeprecated = (p: Row): boolean => isRow(p.deprecated) && str(p.deprecated.reason) !== ''
+
+/** The filter that finds a deprecated plugin's replacement (PE-J): its id, with every other filter cleared and whatever
+ *  this Astera runs or not, so the replacement shows even when it needs a newer Astera. */
+export const replacementFilter = (id: string): CatalogFilter => ({ query: id, category: '', source: 'all', trust: '', shows: 'all' })
+
+/** The plugins `f` finds: the query over id, name, publisher, description and tags, case folded, then the category,
+ *  source, trust level and what runs here; a deprecated one after the others (PE-J), each group in its given order. */
+export function filterCatalog<T extends Row>(plugins: readonly T[], f: CatalogFilter): T[] {
+  const q = f.query.trim().toLowerCase()
+  const found = plugins.filter(
+    (p) =>
+      (f.category === '' || p.category === f.category) &&
+      (f.source === 'all' || (f.source === 'official') === (p.official === true)) &&
+      (f.trust === '' || trustClass(p.trustLevel) === f.trust) &&
+      (f.shows === 'all' || isRow(p.latest) || isRow(p.installed)) &&
+      (q === '' || [p.id, p.name, p.publisher, p.publisherName, p.description, ...strings(p.tags)].some((v) => str(v).toLowerCase().includes(q)))
   )
+  return [...found.filter((p) => !isDeprecated(p)), ...found.filter(isDeprecated)]
 }
 
 export function PluginCatalogView({
   catalog,
-  query,
-  category,
+  filter,
   busy,
-  onQuery,
-  onCategory,
+  onFilter,
+  progress,
+  onCancel,
   onRefresh,
   onInstall,
   onConfigure,
   onClear,
+  onAutoCheck,
   failure,
   onRetry
 }: {
@@ -43,16 +70,20 @@ export function PluginCatalogView({
   /** Why the catalog could not be read (no Host, no answer); absent while it is being read. */
   failure?: string
   onRetry?: () => void
-  query: string
-  category: string
+  filter: CatalogFilter
   /** The plugin an install is under way for, or `refresh`, or null. */
   busy: string | null
-  onQuery: (q: string) => void
-  onCategory: (c: string) => void
+  onFilter: (f: CatalogFilter) => void
+  /** The Host's records of what is being installed (PE-E part 1). */
+  progress: Row[]
+  /** Asks the Host to cancel the install of a plugin; what it answers is what the tab says. */
+  onCancel: (id: string) => void
   onRefresh: () => void
   onInstall: (id: string, version: string) => void
   onConfigure: (url: string, keys: string) => void
   onClear: () => void
+  /** Turns the Host's automatic catalog check on or off (PE-D part 2a); absent, the switch is shown and not usable. */
+  onAutoCheck?: (on: boolean) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [url, setUrl] = useState('')
@@ -70,26 +101,19 @@ export function PluginCatalogView({
       </div>
     )
   if (catalog === null) return <p className="settings-hint">{t('settings.plugins.catalog.reading')}</p>
-  if (catalog.configured !== true)
-    return (
-      <div className="plugin-catalog">
-        <p className="settings-hint">{t('settings.plugins.catalog.none')}</p>
-        <div className="settings-row plugin-catalog-source">
-          <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.urlPlaceholder')} aria-label={t('settings.plugins.catalog.url')} value={url} onChange={(e) => setUrl(e.target.value)} />
-          <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.keysPlaceholder')} aria-label={t('settings.plugins.catalog.keys')} value={keys} onChange={(e) => setKeys(e.target.value)} />
-          <button className="settings-gen-refresh" disabled={url.trim() === '' || keys.trim() === ''} onClick={() => onConfigure(url.trim(), keys.trim())}>
-            {t('settings.plugins.catalog.save')}
-          </button>
-        </div>
-      </div>
-    )
+  // PE-C: the official catalog is the source when none is set; one's own replaces it until the person goes back
+  const official = catalog.official === true
+  const unavailableRows = (Array.isArray(catalog.unavailable) ? catalog.unavailable : []).filter(isRow)
+  const unavailable = unavailableRows.length
   const plugins = (Array.isArray(catalog.plugins) ? catalog.plugins : []).filter(isRow)
-  const shown = filterCatalog(plugins, query, category)
+  const shown = filterCatalog(plugins, filter)
   const expired = catalog.expired === true
   const read = typeof catalog.fetchedAt === 'number' ? new Date(catalog.fetchedAt).toLocaleString() : null
+  const set = (change: Partial<CatalogFilter>): void => onFilter({ ...filter, ...change })
   return (
     <div className="plugin-catalog">
       <div className="settings-row plugin-catalog-head">
+        {official && <strong className="plugin-catalog-official">{t('settings.plugins.catalog.official')}</strong>}
         <span className="plugin-catalog-from">
           {read !== null && typeof catalog.sequence === 'number'
             ? t('settings.plugins.catalog.from', { url: str(catalog.url), sequence: catalog.sequence, when: read })
@@ -98,23 +122,79 @@ export function PluginCatalogView({
         <button className="settings-gen-refresh" disabled={busy !== null} onClick={onRefresh}>
           {busy === 'refresh' ? t('settings.plugins.catalog.refreshing') : t('settings.plugins.catalog.refresh')}
         </button>
-        <button className="ghost danger" disabled={busy !== null} onClick={onClear}>
-          {t('settings.plugins.catalog.clear')}
-        </button>
+        {!official && (
+          <button className="ghost" disabled={busy !== null} onClick={onClear}>
+            {t('settings.plugins.catalog.backToOfficial')}
+          </button>
+        )}
       </div>
+      {official && (
+        <details className="plugin-catalog-own">
+          <summary>{t('settings.plugins.catalog.useOwn')}</summary>
+          <p className="settings-hint">{t('settings.plugins.catalog.ownHint')}</p>
+          <div className="settings-row plugin-catalog-source">
+            <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.urlPlaceholder')} aria-label={t('settings.plugins.catalog.url')} value={url} onChange={(e) => setUrl(e.target.value)} />
+            <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.keysPlaceholder')} aria-label={t('settings.plugins.catalog.keys')} value={keys} onChange={(e) => setKeys(e.target.value)} />
+            <button className="settings-gen-refresh" disabled={url.trim() === '' || keys.trim() === ''} onClick={() => onConfigure(url.trim(), keys.trim())}>
+              {t('settings.plugins.catalog.save')}
+            </button>
+          </div>
+        </details>
+      )}
       {typeof catalog.expires === 'number' && <p className="settings-hint">{t('settings.plugins.catalog.expires', { when: new Date(catalog.expires).toLocaleDateString() })}</p>}
       {expired && <p className="settings-hint is-warning">{t('settings.plugins.catalog.expired')}</p>}
       {typeof catalog.problem === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.problem', { problem: catalog.problem })}</p>}
+      {/* PE-D part 2a: the Host's automatic check, and what turning it off costs */}
+      <label className="settings-row">
+        <span>{t('settings.plugins.catalog.autoCheck')}</span>
+        <input type="checkbox" checked={catalog.autoCheck !== false} disabled={onAutoCheck === undefined} onChange={(e) => onAutoCheck?.(e.target.checked)} />
+      </label>
+      <p className="settings-hint">{t('settings.plugins.catalog.autoCheckHint')}</p>
+      {catalog.autoCheck === false && <p className="settings-hint is-warning">{t('settings.plugins.catalog.autoCheckOff')}</p>}
+      {unavailable > 0 && <p className="settings-hint">{t('settings.plugins.catalog.unavailable', { count: unavailable })}</p>}
       <div className="settings-row plugin-catalog-filter">
-        <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.search')} aria-label={t('settings.plugins.catalog.search')} value={query} onChange={(e) => onQuery(e.target.value)} />
+        <input className="settings-gen-input" placeholder={t('settings.plugins.catalog.search')} aria-label={t('settings.plugins.catalog.search')} value={filter.query} onChange={(e) => set({ query: e.target.value })} />
         <Select
           ariaLabel={t('settings.plugins.catalog.category')}
-          value={category}
-          onChange={onCategory}
+          value={filter.category}
+          onChange={(category) => set({ category })}
           items={[{ value: '', label: t('settings.plugins.catalog.allCategories') }, ...CATALOG_CATEGORIES.map((c) => ({ value: c, label: t(`settings.plugins.catalog.category.${c}` as MessageKey) }))]}
         />
+        {/* PE-E part 1 (spec §6.1): by source, trust level, and what runs on this Astera */}
+        <Select
+          ariaLabel={t('settings.plugins.catalog.origin')}
+          value={filter.source}
+          onChange={(source) => set({ source: source as CatalogFilter['source'] })}
+          items={[
+            { value: 'all', label: t('settings.plugins.catalog.origin.all') },
+            { value: 'official', label: t('settings.plugins.catalog.origin.official') },
+            { value: 'community', label: t('settings.plugins.catalog.origin.community') }
+          ]}
+        />
+        <Select
+          ariaLabel={t('settings.plugins.catalog.trust')}
+          value={filter.trust}
+          onChange={(trust) => set({ trust: trust as CatalogFilter['trust'] })}
+          items={[
+            { value: '', label: t('settings.plugins.catalog.trust.all') },
+            ...(['trusted', 'restricted-ui', 'declarative'] as const).map((v) => ({ value: v, label: trustLabel(v, t) }))
+          ]}
+        />
+        <Select
+          ariaLabel={t('settings.plugins.catalog.shows')}
+          value={filter.shows}
+          onChange={(shows) => set({ shows: shows as CatalogFilter['shows'] })}
+          items={[
+            { value: 'runs', label: t('settings.plugins.catalog.shows.runs') },
+            { value: 'all', label: t('settings.plugins.catalog.shows.all') }
+          ]}
+        />
       </div>
-      {shown.length === 0 && <p className="settings-hint">{t('settings.plugins.catalog.empty')}</p>}
+      {/* PE-E part 1: an official catalog with nothing in it yet says so, not that nothing matched; an index never read
+          is not known to be empty, and the head says it was not read */}
+      {shown.length === 0 && (typeof catalog.sequence === 'number' || plugins.length > 0) && (
+        <p className="settings-hint">{official && plugins.length === 0 && unavailable === 0 ? t('settings.plugins.catalog.officialEmpty') : t('settings.plugins.catalog.empty')}</p>
+      )}
       {shown.map((p) => {
         const id = str(p.id)
         const latest = isRow(p.latest) ? p.latest : null
@@ -123,18 +203,36 @@ export function PluginCatalogView({
         const newer = latest !== null && installed !== null && compareVersions(str(installed.version), str(latest.version)) > 0
         const canInstall = latest !== null && !expired && (installed === null || compareVersions(str(latest.version), str(installed.version)) > 0)
         const fresh = strings(p.newPermissions)
+        const doing = progress.find((r) => str(r.id) === id)
+        const publisherName = str(p.publisherName)
+        const newestUsable = changelogOf(p).find((v) => v.revoked === undefined)
+        const whyNot = newestUsable ? unusableLine(newestUsable, t) : null
+        // PE-J: no longer maintained, why, and the plugin that replaces it by its name in this catalog (else its id)
+        const deprecated = isRow(p.deprecated) && str(p.deprecated.reason) !== '' ? p.deprecated : null
+        const replacement = deprecated ? str(deprecated.replacement) : ''
+        const replacementName = replacement !== '' ? str(plugins.find((x) => str(x.id) === replacement)?.name) || replacement : ''
         return (
           <div key={id} className="plugin-catalog-card">
             <div className="plugin-catalog-title">
               <strong>{str(p.name) || id}</strong>
               <span className="plugin-inspector-dim">{id}</span>
+              {p.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
+              {deprecated && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
               <span className={`plugin-trust is-${str(p.trustLevel) === 'restricted-ui' || str(p.trustLevel) === 'declarative' ? str(p.trustLevel) : 'trusted'}`}>{trustLabel(p.trustLevel, t)}</span>
             </div>
             {str(p.description) !== '' && <p className="plugin-catalog-desc">{str(p.description)}</p>}
+            {deprecated && <p className="settings-hint is-warning">{t('settings.plugins.deprecated', { reason: str(deprecated.reason) })}</p>}
+            {replacement !== '' && (
+              <button className="settings-gen-refresh plugin-catalog-replacement" onClick={() => onFilter(replacementFilter(replacement))}>
+                {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
+              </button>
+            )}
             <div className="plugin-catalog-facts">
               <span>{latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')}</span>
+              {/* Final review I2: and why, from its newest version not revoked */}
+              {!latest && whyNot !== null && <span className="is-warning">{whyNot}</span>}
               {installed && <span>{t('settings.plugins.catalog.installedVersion', { version: str(installed.version) })}</span>}
-              <span>{t('settings.plugins.catalog.publisher', { publisher: str(p.publisher) })}</span>
+              <span>{t('settings.plugins.catalog.publisher', { publisher: publisherName !== '' ? `${publisherName} (${str(p.publisher)})` : str(p.publisher) })}</span>
               {str(p.license) !== '' && <span>{t('settings.plugins.catalog.license', { license: str(p.license) })}</span>}
             </div>
             {latest && strings(latest.permissions).length > 0 && (
@@ -144,6 +242,10 @@ export function PluginCatalogView({
             {str(p.sourceUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.source', { url: str(p.sourceUrl) })}</p>}
             {str(p.issuesUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.report', { url: str(p.issuesUrl) })}</p>}
             {typeof p.installedRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: p.installedRevoked })}</p>}
+            {/* PE-D part 2a: an install from elsewhere gets the softer warning the plugin's row gives */}
+            {typeof p.installedCatalogRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked })}</p>}
+            {/* PE-D part 2a: the newer version to install instead, beside the revoked line */}
+            {typeof p.installedRevoked === 'string' && canInstall && latest && installed && <p className="settings-hint">{t('settings.plugins.replacement', { version: str(latest.version) })}</p>}
             {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}
             {fresh.length > 0 && <p className="settings-hint">{t('settings.plugins.catalog.newPermissions', { list: fresh.map((x) => permissionLabel(x, t)).join(', ') })}</p>}
             {canInstall && latest && (
@@ -155,19 +257,135 @@ export function PluginCatalogView({
                     : t('settings.plugins.catalog.install')}
               </button>
             )}
+            {/* PE-E part 1: what the install is doing, and Cancel until it is being placed */}
+            {doing && <InstallProgress record={doing} onCancel={() => onCancel(id)} />}
+            {/* PE-D part 2b: going back to an older version of an install from this catalog, through the same approval */}
+            {installed && !expired && strings(p.older).length > 0 && <GoBack versions={strings(p.older)} disabled={busy !== null} onGoBack={(v) => onInstall(id, v)} />}
+            <CatalogDetails entry={p} sequence={typeof catalog.sequence === 'number' ? catalog.sequence : null} verifiedAt={read} />
           </div>
         )
       })}
+      {/* PE-E part 1: under "all", what this Astera cannot use, with why and no install. Such a row names no category,
+          source or trust level, so it shows only while none is chosen, and when the search matches its id */}
+      {filter.shows === 'all' &&
+        filter.category === '' &&
+        filter.source === 'all' &&
+        filter.trust === '' &&
+        unavailableRows
+          .filter((u) => str(u.id).toLowerCase().includes(filter.query.trim().toLowerCase()))
+          .map((u) => (
+          <p key={`${str(u.id)}@${str(u.version)}`} className="settings-hint plugin-catalog-unavailable">
+            {t('settings.plugins.catalog.unavailableRow', { id: str(u.version) !== '' ? `${str(u.id)} ${str(u.version)}` : str(u.id), reason: str(u.reason) })}
+          </p>
+        ))}
+    </div>
+  )
+}
+
+/** An install in flight (PE-E part 1): its stage in words, and Cancel until the plugin is being placed. Cancel never
+ *  waits on the install's busy state: stopping it is what it is for. */
+export function InstallProgress({ record, onCancel, named = false }: { record: Row; onCancel: () => void; named?: boolean }): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <div className="settings-row plugin-progress">
+      {/* Named where no card or row says whose install it is (final review I3) */}
+      <span>{named ? `${str(record.id)}: ${progressLine(record, t)}` : progressLine(record, t)}</span>
+      {record.cancellable === true && (
+        <button className="ghost" onClick={onCancel}>
+          {t('settings.plugins.progress.cancel')}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** What a person judges a plugin by before installing it (PE-E part 1, spec §6.1 Details): the signed index it was
+ *  verified in, the package's sha256, what Astera and platforms the newest version runs on and the Plugin API it speaks,
+ *  its documentation, and every version's notes with a revoked one marked. Addresses stay text, as the card's others. */
+function CatalogDetails({ entry, sequence, verifiedAt }: { entry: Row; sequence: number | null; verifiedAt: string | null }): React.JSX.Element {
+  const { t } = useI18n()
+  const latest = isRow(entry.latest) ? entry.latest : null
+  const changelog = changelogOf(entry)
+  const platforms = latest && Array.isArray(latest.platforms) ? latest.platforms.filter(isRow).map((x) => `${str(x.os)}/${str(x.arch)}`) : []
+  return (
+    <details className="plugin-catalog-details">
+      <summary>{t('settings.plugins.catalog.details')}</summary>
+      {sequence !== null && verifiedAt !== null && <p className="settings-hint">{t('settings.plugins.catalog.verified', { sequence, when: verifiedAt })}</p>}
+      {latest && str(latest.sha256) !== '' && <p className="settings-hint plugin-catalog-sha">{t('settings.plugins.catalog.package', { sha: str(latest.sha256) })}</p>}
+      {latest && str(latest.asteraRange) !== '' && (
+        <p className="settings-hint">{t('settings.plugins.catalog.runsOn', { range: str(latest.asteraRange), platforms: platforms.length > 0 ? platforms.join(', ') : t('settings.plugins.catalog.everyPlatform') })}</p>
+      )}
+      {latest && str(latest.apiVersion) !== '' && <p className="settings-hint">{t('settings.plugins.catalog.apiVersion', { version: str(latest.apiVersion) })}</p>}
+      {str(entry.docsUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.docs', { url: str(entry.docsUrl) })}</p>}
+      {changelog.length > 0 && (
+        <>
+          <p className="settings-field-label">{t('settings.plugins.catalog.changelog')}</p>
+          <ul className="plugin-catalog-changelog">
+            {changelog.map((v) => (
+              <li key={v.version}>
+                <strong>{v.version}</strong>
+                {v.platforms !== undefined && <span className="plugin-inspector-dim"> ({v.platforms})</span>}
+                {v.notes !== '' && <span> {v.notes}</span>}
+                {v.revoked !== undefined && <span className="is-warning"> {t('settings.plugins.catalog.revokedVersion', { version: v.version, reason: v.revoked })}</span>}
+                {/* Final review I2: why this Astera cannot use it */}
+                {unusableLine(v, t) !== null && <span className="plugin-inspector-dim"> {unusableLine(v, t)}</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </details>
+  )
+}
+
+/** The older versions an install can go back to (PE-D part 2b), newest first, and the button that does it. */
+function GoBack({ versions, disabled, onGoBack }: { versions: string[]; disabled: boolean; onGoBack: (version: string) => void }): React.JSX.Element {
+  const { t } = useI18n()
+  const [chosen, setChosen] = useState(versions[0] ?? '')
+  const version = versions.includes(chosen) ? chosen : (versions[0] ?? '')
+  return (
+    <div className="settings-row plugin-catalog-goback">
+      <Select ariaLabel={t('settings.plugins.catalog.goBackTo')} value={version} onChange={setChosen} items={versions.map((v) => ({ value: v, label: v }))} />
+      <button className="settings-gen-refresh" disabled={disabled || version === ''} onClick={() => onGoBack(version)}>
+        {t('settings.plugins.catalog.goBack')}
+      </button>
     </div>
   )
 }
 
 /** The catalog section: reads the catalog when it opens, and installs through the approval every install has. */
-export function PluginCatalog({ installed, onChanged }: { installed: Row[] | null; onChanged: () => void }): React.JSX.Element {
+/** What is installed, as the catalog reads it: each id at its version. The catalog is read again when this changes (a
+ *  plugin removed, installed or updated in this tab or by the CLI), so its rows never show a removed plugin as installed
+ *  (PE-D part 3 real run). */
+export const installedKey = (installed: Row[] | null): string =>
+  installed === null
+    ? ''
+    : installed
+        .map((p) => `${str(p.id)}@${str(p.version)}`)
+        .sort()
+        .join('\n')
+
+export function PluginCatalog({
+  installed,
+  onChanged,
+  progress,
+  onCancel,
+  during,
+  onFailed
+}: {
+  installed: Row[] | null
+  onChanged: () => void
+  /** PE-E part 1: what is being installed, read by the tab (pluginsProgress.ts), and the tab's cancel. */
+  progress: Row[]
+  onCancel: (id: string) => void
+  /** Runs an install as a change of the tab's: the list waits and the progress is read often meanwhile. */
+  during: <R>(work: () => Promise<R>) => Promise<R>
+  /** A failed install's line, for the tab's alert (PE-E part 1). */
+  onFailed: (line: string) => void
+}): React.JSX.Element {
   const { t } = useI18n()
   const [catalog, setCatalog] = useState<Row | null>(null)
-  const [query, setQuery] = useState('')
-  const [category, setCategory] = useState('')
+  const [filter, setFilter] = useState<CatalogFilter>(DEFAULT_CATALOG_FILTER)
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const failed = (e: unknown) => ({ ok: false as const, code: 'HOST_LOST', message: e instanceof Error ? e.message : String(e) })
@@ -181,26 +399,18 @@ export function PluginCatalog({ installed, onChanged }: { installed: Row[] | nul
     setFailure(undefined)
     setCatalog(r.body)
   }
+  const installedNow = installedKey(installed)
   useEffect(() => {
     void read(false)
-    // read is this render's; the catalog is read once when the section opens
+    // read is this render's; the catalog is read when the section opens and again when what is installed changes, from
+    // the index the Host kept (no network)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [installedNow])
+  // PE-D part 2b: the approval every install has (installFlow.ts), going back included
   const install = async (id: string, version: string): Promise<void> => {
     setBusy(id)
     try {
-      const seen = await window.api.plugins.catalogInspect({ id, version }).catch(failed)
-      if (!seen.ok) return void toast.error(failureLine(seen, t))
-      const shown = seen.body
-      const meta = isRow(shown.catalog) ? shown.catalog : {}
-      const before = installed?.find((p) => str(p.id) === id)
-      const answer = await confirmModalWithChoices(installPrompt(shown, { catalog: { publisher: str(meta.publisher), sha256: str(meta.sha256) } }, t, before))
-      if (!answer.ok) return
-      const r = await window.api.plugins
-        .catalogInstall({ id, version: str(shown.version), grant: answer.checked, expect: { name: str(shown.id), version: str(shown.version), sha256: str(meta.sha256), ...(str(shown.trust) !== '' ? { trust: str(shown.trust) } : {}) } })
-        .catch(failed)
-      if (!r.ok) return void toast.error(installFailureLine(r, t))
-      toast.success(t('settings.plugins.installed', { name: str(shown.displayName) || id }))
+      if (!(await during(() => installFromCatalog(id, version, installed?.find((p) => str(p.id) === id), t, onFailed)))) return
       onChanged()
       await read(false)
     } finally {
@@ -227,17 +437,26 @@ export function PluginCatalog({ installed, onChanged }: { installed: Row[] | nul
       catalog={catalog}
       failure={failure}
       onRetry={() => void read(false)}
-      query={query}
-      category={category}
+      filter={filter}
       busy={busy}
-      onQuery={setQuery}
-      onCategory={setCategory}
+      onFilter={setFilter}
+      progress={progress}
+      onCancel={onCancel}
       onRefresh={() => {
         setBusy('refresh')
         void read(true).finally(() => setBusy(null))
       }}
       onInstall={(id, version) => void install(id, version)}
       onConfigure={(url, keys) => void configure(url, keys)}
+      onAutoCheck={(on) => {
+        void window.api.plugins
+          .catalogConfigure({ autoCheck: on })
+          .catch(failed)
+          .then(async (r) => {
+            if (r.ok) await read(false)
+            else toast.error(failureLine(r, t))
+          })
+      }}
       onClear={() => {
         void window.api.plugins
           .catalogConfigure({ clear: true })

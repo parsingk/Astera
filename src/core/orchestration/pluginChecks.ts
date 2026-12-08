@@ -22,8 +22,17 @@ export function pluginIdOfCheck(configId: string): string | null {
   return id === '' ? null : id
 }
 
+/** What a check's ask that follows a `pending` answer carries (PE-B part 2): how many times it answered pending in this
+ *  round, when the round's first ask of it was, and the `state` it last gave. */
+export interface CompletionCheckPrevious {
+  pending: number
+  since: string
+  state?: string
+}
+
 /** What Astera asks a check plugin with (C3). `root` is the folder the Task's checks run in; `base` the commit its work
- *  started from, `head` the commit its last attempt reached, each when the Host recorded one. */
+ *  started from, as the Host recorded it. `head` is the folder's commit as the Host read it when it asked (PE-B part 2:
+ *  the Host replaces what the state recorded, and leaves it out when it could not read one). */
 export interface CompletionCheckInput {
   projectId?: string
   jobId: string
@@ -31,17 +40,27 @@ export interface CompletionCheckInput {
   taskId: string
   task: { title: string }
   workspace: { root: string; base?: string; head?: string; branch?: string }
+  previous?: CompletionCheckPrevious
 }
 
-/** A plugin check's answer as Astera keeps it (C4, C5), named by the plugin's display name. */
+/** A plugin check's answer as Astera keeps it (C4, C5), named by the plugin's display name. `pending` is not a result:
+ *  the check runner asks again (PE-B part 2). */
 export interface PluginCheckAnswer {
   name: string
-  status: 'passed' | 'failed' | 'error'
+  status: 'passed' | 'failed' | 'error' | 'pending' | 'unknown'
   summary: string
   diagnostics?: CheckDiagnostic[]
   /** How many findings the plugin gave, when the Host kept fewer (CHECK_DIAGNOSTICS_MAX) */
   diagnosticsTotal?: number
   externalUrl?: string
+  /** The commit the result is about, as the plugin gave it (7 to 64 hex digits) */
+  revision?: string
+  /** judgeRevision turned it `unknown` because `revision` is not the folder's commit (batch C design §1c) */
+  revisionNotHead?: true
+  /** For `pending`: when to ask again, in seconds, within CHECK_RETRY_AFTER_MIN_S..CHECK_RETRY_AFTER_MAX_S */
+  retryAfterSeconds?: number
+  /** For `pending`: handed back on the next ask, at most CHECK_STATE_MAX characters */
+  state?: string
 }
 
 export const CHECK_SUMMARY_MAX = 1_000
@@ -52,9 +71,22 @@ export const CHECK_MESSAGE_MAX = 1_000
 export const CHECK_FILE_MAX = 500
 /** How many findings a repair request and a status message name (C10); the rest are counted. */
 export const REPAIR_DIAGNOSTICS = 20
+/** A pending check's `state`, handed back on the next ask, is never cut: a cut state is a broken one (PE-B part 2). */
+export const CHECK_STATE_MAX = 2_000
+/** A pending check's hint of when to ask again is kept within these, in seconds (PE-B part 2). */
+export const CHECK_RETRY_AFTER_MIN_S = 5
+export const CHECK_RETRY_AFTER_MAX_S = 120
+/** The most the Host spends on a check's ask outside the plugin's call: waiting for the plugin to come up (60 s) and
+ *  two git reads of the folder in a row (30 s each). The app waits a call's limit, this and its headroom, so what a
+ *  person reads is the Host's own words (PE-B part 2 final review m4). */
+export const CHECK_ASK_OVERHEAD_MS = 2 * 60_000
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const STATUSES: ReadonlySet<string> = new Set(['passed', 'failed', 'error'])
+const STATUSES: ReadonlySet<string> = new Set(['passed', 'failed', 'error', 'pending', 'unknown'])
+const REVISION = /^[0-9a-f]{7,64}$/i
+
+/** A limit as a person reads it: minutes when it is whole minutes, else seconds. */
+export const spokenLimit = (ms: number): string => (ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000} minutes` : `${ms / 1000} s`)
 
 /** Why plugin `id` cannot make a Task's check (C7), or null when it can: not installed, not offering completion checks,
  *  or disabled. Whether it runs now is the runtime's to say, when it is asked. */
@@ -96,8 +128,14 @@ function diagnosticOf(v: unknown): CheckDiagnostic | null {
 export function checkAnswerOf(raw: unknown): Omit<PluginCheckAnswer, 'name'> {
   if (!isObject(raw)) return wrongShape('the answer is not an object')
   const status = raw.status
-  if (typeof status !== 'string' || !STATUSES.has(status)) return wrongShape('status must be passed, failed or error')
+  if (typeof status !== 'string' || !STATUSES.has(status)) return wrongShape('status must be passed, failed, error, pending or unknown')
   if (raw.summary !== undefined && typeof raw.summary !== 'string') return wrongShape('summary must be text')
+  // PE-B part 2: the commit a result is about, and, for pending, when to ask again and what to hand back
+  if (raw.revision !== undefined && (typeof raw.revision !== 'string' || !REVISION.test(raw.revision))) return wrongShape('revision must be a commit: 7 to 64 hex digits')
+  const pending = status === 'pending'
+  if (pending && raw.state !== undefined && (typeof raw.state !== 'string' || raw.state.length > CHECK_STATE_MAX))
+    return wrongShape(`state must be text of at most ${CHECK_STATE_MAX.toLocaleString('en-US')} characters`)
+  const hint = pending && typeof raw.retryAfterSeconds === 'number' && Number.isFinite(raw.retryAfterSeconds) ? raw.retryAfterSeconds : undefined
   if (raw.diagnostics !== undefined && !Array.isArray(raw.diagnostics)) return wrongShape('diagnostics must be a list')
   const given = (raw.diagnostics ?? []) as unknown[]
   const diagnostics: CheckDiagnostic[] = []
@@ -116,7 +154,51 @@ export function checkAnswerOf(raw: unknown): Omit<PluginCheckAnswer, 'name'> {
     summary: clip(said, CHECK_SUMMARY_MAX),
     ...(diagnostics.length > 0 ? { diagnostics } : {}),
     ...(total > diagnostics.length ? { diagnosticsTotal: total } : {}),
-    ...(link !== undefined ? { externalUrl: link } : {})
+    ...(link !== undefined ? { externalUrl: link } : {}),
+    ...(typeof raw.revision === 'string' ? { revision: raw.revision } : {}),
+    ...(hint !== undefined ? { retryAfterSeconds: Math.min(CHECK_RETRY_AFTER_MAX_S, Math.max(CHECK_RETRY_AFTER_MIN_S, hint)) } : {}),
+    ...(pending && typeof raw.state === 'string' ? { state: raw.state } : {})
+  }
+}
+
+/** A commit as a person's sentence names it. */
+const shortCommit = (c: string): string => c.slice(0, 7).toLowerCase()
+
+/** Whether an answer's `revision` is the folder's commit: the whole of it or a prefix (at least 7, as checkAnswerOf
+ *  allows), in any case. One rule for the Host, which reads the folder only when this holds, and judgeRevision. */
+export const revisionMatches = (revision: string, head: string | null): boolean =>
+  head !== null && head.toLowerCase().startsWith(revision.toLowerCase())
+
+/**
+ * A `passed` or `failed` answer judged against the folder's commit (PE-B part 2, spec PE-T26): an answer naming no
+ * `revision` is a check of the folder as it is and stands; one naming the folder's clean commit (whole or a prefix of at
+ * least 7, any case) stands; any other is `unknown`, Astera's sentence ahead of the plugin's summary. A result for
+ * another commit, or for a commit while the folder holds changes that are in no commit, never lets a Task pass, and a
+ * repair aimed at another commit's failure would be wasted: its findings go, its link stays. `clean` is null when it
+ * could not be read, or was not read. Pure: the Host reads the folder (host/folderCommit.ts).
+ */
+export function judgeRevision(answer: Omit<PluginCheckAnswer, 'name'>, folder: { head: string | null; clean: boolean | null }): Omit<PluginCheckAnswer, 'name'> {
+  const rev = answer.revision
+  if (rev === undefined || (answer.status !== 'passed' && answer.status !== 'failed')) return answer
+  const r = shortCommit(rev)
+  const matches = revisionMatches(rev, folder.head)
+  const why =
+    folder.head === null
+      ? `Astera could not read the folder's commit to compare ${r} with`
+      : !matches
+        ? `the result is for ${r}, and this Task's work is at ${shortCommit(folder.head)}`
+        : folder.clean === null
+          ? `Astera could not read whether the folder holds changes in no commit, so a result for ${r} cannot be trusted`
+          : folder.clean
+            ? null
+            : `the folder holds changes that are in no commit, so a result for ${r} does not cover them`
+  if (why === null) return answer
+  return {
+    status: 'unknown',
+    summary: clip(`${why} (the plugin said: ${answer.summary})`, CHECK_SUMMARY_MAX),
+    revision: rev,
+    ...(folder.head !== null && !matches ? { revisionNotHead: true as const } : {}),
+    ...(answer.externalUrl !== undefined ? { externalUrl: answer.externalUrl } : {})
   }
 }
 
@@ -169,7 +251,9 @@ export function pluginCheckText(c: CheckResult): string | null {
 }
 
 /** The input for one Task's check in `cwd` (C3). The commits are the Host's record of its attempts (Dispatch.git): the
- *  base of its first, falling back to its Run's, and the head of its last. `branch` is left to the plugin, which can ask
+ *  base of its first, falling back to its Run's, and the head of its last. A Host of this version replaces `head` with
+ *  the folder's commit as it reads it at the ask (PE-B part 2); the recorded one is still sent, since an older Host the
+ *  app asks through `checks-plugin-run` reads no folder and passes it on as it always did. `branch` is left to the plugin, which can ask
  *  git in `root`: nothing in the state names it. */
 export function checkInputOf(s: OrchState, task: Task, cwd: string): CompletionCheckInput {
   const run = s.runs.find((r) => r.id === task.runId)

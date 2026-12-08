@@ -1,7 +1,7 @@
 // Settings › Plugins' way to the Host (plugin runtime design P5, slice 2d): the Host's own `plugins-*` commands, sent
 // over the app's `orch-call` as the app, one method a command the tab uses, so the renderer names no other command. The
 // Host checks everything; this only says what it answered, or why nothing came back.
-import type { PluginsApi, PluginsCallAnswer } from '../../core/types'
+import type { PluginsCallAnswer, PluginsHostApi } from '../../core/types'
 import { DEFAULT_CHECK_TIMEOUT_MS } from '../../core/orchestration/types'
 import { TIMEOUT_HEADROOM_MS } from '../../core/publicContract'
 import { NO_HOST_CONNECTION, isHostDeadline } from './worktreeRoute'
@@ -41,12 +41,14 @@ export function hostSender(
       code: typeof body.code === 'string' ? body.code : (CODES[r.status] ?? 'FAILED'),
       message: typeof body.error === 'string' ? body.error : `the Host answered ${r.status}`,
       // What went wrong in a few words, when the Host gives it beside its sentence (2e-2 final review M1).
-      ...(typeof body.reason === 'string' ? { reason: body.reason } : {})
+      ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+      // PE-E part 1: a person cancelled it, which the tab says as such and not as a failure
+      ...(body.cancelled === true ? { cancelled: true as const } : {})
     }
   }
 }
 
-export function createPluginsRoute(d: { call: Call }): PluginsApi {
+export function createPluginsRoute(d: { call: Call }): PluginsHostApi {
   const send = hostSender(d)
   return {
     list: () => send('plugins-list', {}),
@@ -54,7 +56,7 @@ export function createPluginsRoute(d: { call: Call }): PluginsApi {
     inspect: (source) => send('plugins-inspect', { ...source }, 'npm' in source),
     install: (a) => send('plugins-install', { ...a }, true),
     setEnabled: (id, enabled) => send(enabled ? 'plugins-enable' : 'plugins-disable', { id }, true),
-    remove: (id) => send('plugins-remove', { id }, true),
+    remove: (id, o) => send('plugins-remove', { id, ...(o?.deleteData === true ? { deleteData: true } : {}), ...(o?.keptOnly === true ? { keptOnly: true } : {}) }, true),
     logs: (id, lines) => send('plugins-logs', { id, lines }),
     get: (id) => send('plugins-get', { id }),
     doctor: (id) => send('plugins-doctor', { id }),
@@ -66,6 +68,14 @@ export function createPluginsRoute(d: { call: Call }): PluginsApi {
     catalogInstall: (a) => send('plugins-catalog-install', { ...a }, true),
     safeMode: (on) => send('plugins-safe-mode', { on: on === true }, true),
     settings: (id) => send('plugins-settings', { id }),
-    configure: (id, set, unset) => send('plugins-configure', { id, set, unset }, true)
+    configure: (id, set, unset) => send('plugins-configure', { id, set, unset }, true),
+    // PE-B part 1: what a plugin's panels were allowed, and taking one of them back (a change, as configure is)
+    grants: (id) => send('plugins-grants', { id }),
+    revoke: (id, what) => send('plugins-revoke', { id, ...what }, true),
+    // PE-D part 2b: an install from the catalog updating by itself, or no longer: a change
+    autoUpdate: (id, on) => send('plugins-auto-update', { id, on: on === true }, true),
+    // PE-E part 1: what is being installed (a read), and a person's cancel of it (a change)
+    progress: () => send('plugins-progress', {}),
+    cancel: (id) => send('plugins-cancel', { id }, true)
   }
 }

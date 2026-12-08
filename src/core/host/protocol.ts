@@ -454,6 +454,16 @@ export type HostMessage =
    *  (design §5). Sent only to a client whose `hello` said `role: 'app'`, and answered with
    *  `orch-acted` carrying the same `call`. */
   | { t: 'orch-act'; call: string; act: string; args: unknown }
+  /** A plugin's Host code posting to its panels (`ctx.panels.post`, PE-B part 1): the app hands `message` to that
+   *  plugin's open panels, or to the one named. An older app ignores it. */
+  | { t: 'plugin-panel-post'; plugin: string; panel?: string; message: unknown }
+  /** A plugin's Host code changing one of its status bar items (`ctx.statusBar.set`, batch C design §1a): the app shows
+   *  `text` there, or the manifest's text again when it is empty. */
+  | { t: 'plugin-status-text'; plugin: string; item: string; text: string }
+  /** An agent's call of a plugin's change tool waits for the person (plugin agent tools design §3): the app says so and
+   *  marks the plugin until the matching `plugin-attention-end`. An older app ignores both. */
+  | { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string; project: string | null }
+  | { t: 'plugin-attention-end'; plugin: string; callId: string }
   /** The whole orchestration state, pushed after every commit so the app can swap its mirror and
    *  derive its snapshot the way it does today (design §5). The whole state and not a patch because
    *  deriving a snapshot needs all of it anyway. To a client that reads the latest

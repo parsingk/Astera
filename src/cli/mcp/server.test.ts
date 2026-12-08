@@ -20,14 +20,15 @@ const TOOLS = [
   'get_pr_status', 'get_ci', 'get_issue', 'create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run',
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
-  'list_agent_profiles'
+  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
  *  design §2.8); list_job_sources answers the few sources whole, and list_source_items is paged by the source, with the
  *  source's own cursor (plugin 4b R4). */
-// list_agent_profiles answers this machine's few profiles whole (Agent Profiles design §6).
-const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles'])
+// list_agent_profiles answers this machine's few profiles whole (Agent Profiles design §6), list_plugin_tools the few tools
+// the running plugins offer (at most 20 a plugin, plugin agent tools design §1).
+const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools'])
 
 async function connected(link: HostLink) {
   const server = createMcpServer({ link, version: '1.4.1', log: () => {} })
@@ -1450,9 +1451,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists forty tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists forty-two tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(40)
+    expect(tools).toHaveLength(42)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

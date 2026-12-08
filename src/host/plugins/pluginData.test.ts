@@ -4,6 +4,15 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   PluginCursorUnreadable,
+  backupsDir,
+  copyPluginData,
+  restorePluginData,
+  PluginStorageRefused,
+  panelBindingsFile,
+  pluginStorage,
+  readPanelBindings,
+  storageFile,
+  writePanelBindings,
   PluginSecretRefused,
   PluginSettingsUnreadable,
   cursorFile,
@@ -154,5 +163,131 @@ describe('pluginCursor (plugin Phase 3 N6)', () => {
     await pluginCursor(profile, 'p').write('ev_aaaaaaaaaaaa_1')
     await forgetPluginData(profile, 'p')
     expect(existsSync(cursorFile(profile, 'p'))).toBe(false)
+  })
+})
+
+// PE-B part 1: secrets a person entered for a panel, the origins each is bound to, and the panel's lasting state
+describe('a plugin’s panel data', () => {
+  it('keeps panel secrets apart from secret and setting entries', async () => {
+    const s = pluginSecrets(profile, 'http-client')
+    await s.panel.set('token', 'p-value-1234')
+    await s.secret.set('token', 's-value-1234')
+    expect(await s.panel.names()).toEqual(['token'])
+    expect(await s.secret.names()).toEqual(['token'])
+    expect(await s.setting.names()).toEqual([])
+    expect(await s.panel.get('token')).toBe('p-value-1234')
+    expect((await s.values()).sort()).toEqual(['p-value-1234', 's-value-1234'])
+  })
+  it('keeps the origins each panel secret is bound to, empty before any', async () => {
+    expect(panelBindingsFile(profile, 'http-client')).toBe(path.join(profile, 'plugins', 'panel', 'http-client.json'))
+    expect(await readPanelBindings(profile, 'http-client')).toEqual({})
+    await writePanelBindings(profile, 'http-client', { token: { origins: ['https://api.example.com'] } })
+    expect(await readPanelBindings(profile, 'http-client')).toEqual({ token: { origins: ['https://api.example.com'] } })
+  })
+  it('storage keeps values across a new store', async () => {
+    const st = pluginStorage(profile, 'http-client')
+    await st.set('history', [{ url: 'https://a.com', status: 200 }])
+    await st.set('env', { base: 'x' })
+    expect(await st.get('history')).toEqual([{ url: 'https://a.com', status: 200 }])
+    expect(await st.keys()).toEqual(['env', 'history'])
+    expect(storageFile(profile, 'http-client')).toBe(path.join(profile, 'plugins', 'storage', 'http-client.json'))
+    expect(JSON.parse(await fs.readFile(storageFile(profile, 'http-client'), 'utf8'))).toEqual({
+      version: 1,
+      values: { history: [{ url: 'https://a.com', status: 200 }], env: { base: 'x' } }
+    })
+    // Another profile path's store reads its own file: what this one wrote is on disk, not only in memory
+    await st.delete('env')
+    expect(await st.keys()).toEqual(['history'])
+    expect(await st.bytes()).toBe(Buffer.byteLength(JSON.stringify({ history: [{ url: 'https://a.com', status: 200 }] })))
+  })
+  it('storage refuses a write past 5 MiB with STORAGE_FULL', async () => {
+    const st = pluginStorage(profile, 'big')
+    await st.set('a', 'x'.repeat(4 * 1024 * 1024))
+    const e = await st.set('b', 'y'.repeat(1024 * 1024)).catch((x: unknown) => x)
+    expect(e).toBeInstanceOf(PluginStorageRefused)
+    expect((e as PluginStorageRefused).code).toBe('STORAGE_FULL')
+    expect(await st.keys()).toEqual(['a'])
+  })
+  it('storage refuses a key longer than 128 or empty', async () => {
+    const st = pluginStorage(profile, 'keys')
+    for (const key of ['', 'k'.repeat(129), 7]) {
+      const e = await st.set(key as string, 1).catch((x: unknown) => x)
+      expect((e as PluginStorageRefused).code, String(key)).toBe('BAD_KEY')
+    }
+    await st.set('k'.repeat(128), 1)
+  })
+  it('storage clears whole', async () => {
+    const st = pluginStorage(profile, 'clear')
+    await st.set('a', 1)
+    await st.clear()
+    expect(await st.keys()).toEqual([])
+    expect(await st.bytes()).toBe(2)
+  })
+  it('forgetPluginData removes the panel bindings and the storage', async () => {
+    await writePanelBindings(profile, 'gone', { token: { origins: ['https://a.com'] } })
+    await pluginStorage(profile, 'gone').set('a', 1)
+    await forgetPluginData(profile, 'gone')
+    expect(existsSync(panelBindingsFile(profile, 'gone'))).toBe(false)
+    expect(existsSync(storageFile(profile, 'gone'))).toBe(false)
+    expect(await pluginStorage(profile, 'gone').keys()).toEqual([])
+  })
+})
+
+describe('a panel store and the names objects already have', () => {
+  it('answers nothing for a prototype key, and keeps one set under such a name', async () => {
+    const st = pluginStorage(profile, 'proto')
+    expect(await st.get('constructor')).toBeUndefined()
+    expect(await st.get('__proto__')).toBeUndefined()
+    expect(await st.get('toString')).toBeUndefined()
+    await st.set('__proto__', { a: 1 })
+    expect(await st.get('__proto__')).toEqual({ a: 1 })
+    expect(await st.keys()).toEqual(['__proto__'])
+  })
+})
+
+// PE-D part 2b: what going back puts back, under the same per-file order the panel broker writes with
+describe('restoring a plugin’s data', () => {
+  it('restoring puts the backed up files back, deletes a kind the backup lacks, and a panel reads the restored value', async () => {
+    const st = pluginStorage(profile, 'back')
+    await st.set('a', 1)
+    const saved = path.join(dir, 'saved')
+    expect(await copyPluginData(profile, 'back', saved)).toEqual(['storage'])
+    await st.set('a', 2)
+    await writeSettings(profile, 'back', { x: 2 })
+    await restorePluginData(profile, 'back', saved, ['storage'])
+    expect(await pluginStorage(profile, 'back').get('a')).toBe(1)
+    expect(existsSync(settingsFile(profile, 'back'))).toBe(false)
+  })
+
+  // Final review M4: a store a panel request took before the restore reads the restored values, and writes over them only
+  // what it sets
+  it('a store held from before a restore reads what was restored', async () => {
+    const st = pluginStorage(profile, 'held')
+    await st.set('a', 1)
+    const saved = path.join(dir, 'saved-held')
+    await copyPluginData(profile, 'held', saved)
+    await st.set('a', 2)
+    await restorePluginData(profile, 'held', saved, ['storage'])
+    expect(await st.get('a')).toBe(1)
+    await st.set('b', 3)
+    expect(await pluginStorage(profile, 'held').keys()).toEqual(['a', 'b'])
+    expect(await st.get('a')).toBe(1)
+  })
+
+  // Final review (declined to judge, ruled a finding): a restore never lets a panel secret go to more origins than today
+  it('restoring panel bindings never widens where a secret may go', async () => {
+    await writePanelBindings(profile, 'bind', { token: { origins: ['https://a.example', 'https://b.example'] }, gone: { origins: ['https://c.example'] } })
+    const saved = path.join(dir, 'saved-bind')
+    await copyPluginData(profile, 'bind', saved)
+    // Since the backup, the person narrowed token to one origin, and gone's secret went
+    await writePanelBindings(profile, 'bind', { token: { origins: ['https://a.example'] }, fresh: { origins: ['https://d.example'] } })
+    await restorePluginData(profile, 'bind', saved, ['panel'])
+    expect(await readPanelBindings(profile, 'bind')).toEqual({ token: { origins: ['https://a.example'] } })
+  })
+
+  it('removing a plugin’s data deletes its backups', async () => {
+    await fs.mkdir(path.join(backupsDir(profile, 'gone'), '1.0.0-1-abcdef'), { recursive: true })
+    await forgetPluginData(profile, 'gone')
+    expect(existsSync(backupsDir(profile, 'gone'))).toBe(false)
   })
 })

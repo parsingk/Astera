@@ -3,8 +3,9 @@
 import { promises as fs } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
-import type { PluginPermission, PluginUiPermission } from '../../core/plugins/manifest'
-import { moveRetrying, type Rename } from './moves'
+import { isSemver, type PluginPermission, type PluginUiPermission } from '../../core/plugins/manifest'
+import { originOf, type OriginGrant } from '../../core/plugins/broker'
+import { moveRetrying, transient, type Rename } from './moves'
 
 export interface PluginRecord {
   id: string
@@ -26,9 +27,43 @@ export interface PluginRecord {
     | { kind: 'folder'; path: string }
     | { kind: 'npm'; spec: string; version: string }
     | { kind: 'file'; path: string; sha256: string }
-    /** Phase 4: an exact version from a signed catalog, by the artifact's address and sha256. */
-    | { kind: 'catalog'; id: string; version: string; sha256: string; url: string }
+    /** Phase 4: an exact version from a signed catalog, by the artifact's address and sha256; PE-D part 1 adds the index it
+     *  came from and the entry's publisher, absent on a record from before. */
+    | { kind: 'catalog'; id: string; version: string; sha256: string; url: string; index?: string; publisher?: string }
+  /** The origins its panels may reach (PE-B part 1): granted with the install for an origin its manifest declares, or by
+   *  the person answering a prompt. Absent when there are none. */
+  origins?: OriginGrant[]
+  /** Installed by `astera plugins dev` (PE-B part 3), which removes it when it stops; any other install of the id writes
+   *  none. Absent for every other install. */
+  dev?: true
+  /** PE-D part 1: this copy is under its health check, from the moment it is in place until the check ends. A Host that
+   *  starts and finds it checks it again. */
+  /** `recheck`: the copy passed a check before (a restored previous version), so it counts as verified while it is checked
+   *  again (final review). */
+  activation?: { state: 'checking'; since: number; operationId: string; recheck?: true }
+  /** PE-D part 1: what `installed/.previous-<folder>` holds, the last verified copy, so a rollback restores the record as
+   *  it was for that copy. */
+  /** `data` (PE-D part 2b): the backup of the data as it was before a going back restored another, named while that
+   *  going back is checked, so its rollback restores it too. */
+  previous?: { version: string; source: PluginRecord['source']; granted: PluginRecord['granted']; origins?: OriginGrant[]; installedAt: number; data?: string }
+  /** PE-D part 1: the last automatic rollback, shown until the next install of the id. */
+  rolledBack?: { from: string; to: string; reason: string; at: number }
+  /** PE-D part 1 final review: this copy failed its check, and why. It is never kept as the previous version until a check
+   *  of it passes; the runtime's own word for a failure ends with a stop or a restart, this does not. */
+  checkFailed?: { reason: string; at: number }
+  /** PE-D part 2b: auto-update installs only a version newer than this one, the version a person went back from. */
+  autoUpdateSkip?: string
+  /** PE-E part 1: auto-update does not install this version again: the person cancelled its auto-update. Gone with any
+   *  change of the switch and with any install. */
+  autoUpdateCancelled?: string
+  /** PE-D part 2b: the person let this install from the catalog update by itself; kept by every install of the id. */
+  autoUpdate?: true
+  /** PE-D part 2b: the last update auto-update made, shown until the next install or a rollback. */
+  autoUpdated?: { from: string; to: string; at: number }
 }
+
+/** Where a plugin's previous verified copy waits (PE-D part 1), beside its active copy under `installed`. */
+export const previousFolder = (folder: string): string => `.previous-${folder}`
 
 const FILE = 'plugins.json'
 const VERSION = 1
@@ -47,6 +82,28 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isFolderName = (v: unknown): v is string =>
   typeof v === 'string' && v !== '' && v !== '.' && v !== '..' && !/[\\/]/.test(v)
 
+const isGrant = (g: unknown): g is OriginGrant =>
+  isObject(g) &&
+  typeof g.origin === 'string' &&
+  originOf(g.origin) === g.origin &&
+  (g.access === 'read' || g.access === 'send') &&
+  typeof g.private === 'boolean' &&
+  typeof g.at === 'number' &&
+  (g.by === 'install' || g.by === 'prompt')
+
+export const isSource = (s: unknown): s is PluginRecord['source'] =>
+  isObject(s) &&
+  ((s.kind === 'folder' && typeof s.path === 'string') ||
+    (s.kind === 'npm' && typeof s.spec === 'string' && typeof s.version === 'string') ||
+    (s.kind === 'file' && typeof s.path === 'string' && typeof s.sha256 === 'string') ||
+    (s.kind === 'catalog' &&
+      typeof s.id === 'string' &&
+      typeof s.version === 'string' &&
+      typeof s.sha256 === 'string' &&
+      typeof s.url === 'string' &&
+      (s.index === undefined || typeof s.index === 'string') &&
+      (s.publisher === undefined || typeof s.publisher === 'string')))
+
 const isRecord = (v: unknown): v is PluginRecord =>
   isObject(v) &&
   typeof v.id === 'string' &&
@@ -56,24 +113,47 @@ const isRecord = (v: unknown): v is PluginRecord =>
   Array.isArray(v.granted) &&
   v.granted.every((g) => typeof g === 'string') &&
   typeof v.installedAt === 'number' &&
-  isObject(v.source) &&
-  ((v.source.kind === 'folder' && typeof v.source.path === 'string') ||
-    (v.source.kind === 'npm' && typeof v.source.spec === 'string' && typeof v.source.version === 'string') ||
-    (v.source.kind === 'file' && typeof v.source.path === 'string' && typeof v.source.sha256 === 'string') ||
-    (v.source.kind === 'catalog' &&
-      typeof v.source.id === 'string' &&
-      typeof v.source.version === 'string' &&
-      typeof v.source.sha256 === 'string' &&
-      typeof v.source.url === 'string'))
+  (v.origins === undefined || Array.isArray(v.origins)) &&
+  isSource(v.source)
 
-export async function readRegistry(root: string): Promise<PluginRecord[]> {
+// PE-D part 1's fields: one that does not read is dropped, never the record (a write would otherwise lose the plugin)
+const isActivation = (a: unknown): a is NonNullable<PluginRecord['activation']> =>
+  isObject(a) && a.state === 'checking' && typeof a.since === 'number' && typeof a.operationId === 'string' && (a.recheck === undefined || a.recheck === true)
+const isCheckFailed = (c: unknown): c is NonNullable<PluginRecord['checkFailed']> => isObject(c) && typeof c.reason === 'string' && typeof c.at === 'number'
+const isPrevious = (p: unknown): p is NonNullable<PluginRecord['previous']> =>
+  isObject(p) &&
+  typeof p.version === 'string' &&
+  isSource(p.source) &&
+  Array.isArray(p.granted) &&
+  p.granted.every((g) => typeof g === 'string') &&
+  typeof p.installedAt === 'number' &&
+  (p.origins === undefined || (Array.isArray(p.origins) && p.origins.every(isGrant)))
+const isAutoUpdated = (a: unknown): a is NonNullable<PluginRecord['autoUpdated']> =>
+  isObject(a) && typeof a.from === 'string' && typeof a.to === 'string' && typeof a.at === 'number'
+const isRolledBack = (r: unknown): r is NonNullable<PluginRecord['rolledBack']> =>
+  isObject(r) && typeof r.from === 'string' && typeof r.to === 'string' && typeof r.reason === 'string' && typeof r.at === 'number'
+
+/** The waits between tries of a refused read, about 1.5 s in all: the file is replaced by a rename (writeRegistry), and
+ *  Windows refuses to open it for a moment while that happens (found by PE-J's CI). */
+export const READ_WAITS_MS: readonly number[] = [50, 100, 200, 400, 800]
+
+export async function readRegistry(
+  root: string,
+  o: { readFile?: (file: string) => Promise<string>; waitsMs?: readonly number[] } = {}
+): Promise<PluginRecord[]> {
   const file = path.join(root, FILE)
+  const read = o.readFile ?? ((f: string) => fs.readFile(f, 'utf8'))
+  const waits = o.waitsMs ?? READ_WAITS_MS
   let text: string
-  try {
-    text = await fs.readFile(file, 'utf8')
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw e
+  for (let i = 0; ; i++) {
+    try {
+      text = await read(file)
+      break
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if (i >= waits.length || !transient(e)) throw e
+      await new Promise((r) => setTimeout(r, waits[i]))
+    }
   }
   const unreadable = (why: string): RegistryUnreadable =>
     new RegistryUnreadable(`${file} ${why}; fix it or delete it (deleting forgets every installed plugin)`)
@@ -87,7 +167,28 @@ export async function readRegistry(root: string): Promise<PluginRecord[]> {
   if (!Array.isArray(parsed.plugins)) throw unreadable('has no plugins list')
   const bad = parsed.plugins.findIndex((r) => !isRecord(r))
   if (bad >= 0) throw unreadable(`has a record it cannot read (plugins[${bad}])`)
-  return parsed.plugins as PluginRecord[]
+  // A grant that cannot be read is dropped, not the plugin: a request to its origin asks again (final review m12). A dev
+  // mark is only ever true; anything else there is no mark.
+  return (parsed.plugins as PluginRecord[]).map((record) => {
+    const { dev, activation, previous, rolledBack, checkFailed, autoUpdateSkip, autoUpdateCancelled, autoUpdate, autoUpdated, ...unmarked } = record
+    const r: PluginRecord = {
+      ...unmarked,
+      ...(dev === true ? { dev } : {}),
+      ...(isActivation(activation) ? { activation } : {}),
+      // A backup name that does not read is dropped, never the previous version it rides on (final review M2)
+      ...(isPrevious(previous) ? { previous: isFolderName(previous.data) || previous.data === undefined ? previous : (({ data: _d, ...rest }) => rest)(previous) } : {}),
+      ...(isRolledBack(rolledBack) ? { rolledBack } : {}),
+      ...(isCheckFailed(checkFailed) ? { checkFailed } : {}),
+      ...(isSemver(autoUpdateSkip) ? { autoUpdateSkip } : {}),
+      ...(isSemver(autoUpdateCancelled) ? { autoUpdateCancelled } : {}),
+      ...(autoUpdate === true ? { autoUpdate } : {}),
+      ...(isAutoUpdated(autoUpdated) ? { autoUpdated } : {})
+    }
+    if (r.origins === undefined) return r
+    const origins = r.origins.filter(isGrant)
+    const { origins: _all, ...rest } = r
+    return origins.length > 0 ? { ...rest, origins } : rest
+  })
 }
 
 export async function writeRegistry(

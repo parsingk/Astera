@@ -8,112 +8,112 @@
    이름이 바뀌면 위 font-family 가 해결되지 않는다. */
 @font-face {
   font-family: 'Geist';
-  src: url('./assets/fonts/Geist/Geist-Regular.woff2') format('woff2');
+  src: url('/fonts/Geist/Geist-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'Geist';
-  src: url('./assets/fonts/Geist/Geist-Medium.woff2') format('woff2');
+  src: url('/fonts/Geist/Geist-Medium.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'Geist';
-  src: url('./assets/fonts/Geist/Geist-SemiBold.woff2') format('woff2');
+  src: url('/fonts/Geist/Geist-SemiBold.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'Geist';
-  src: url('./assets/fonts/Geist/Geist-Bold.woff2') format('woff2');
+  src: url('/fonts/Geist/Geist-Bold.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'IBM Plex Sans';
-  src: url('./assets/fonts/IBMPlexSans/IBMPlexSans-Regular.woff2') format('woff2');
+  src: url('/fonts/IBMPlexSans/IBMPlexSans-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'IBM Plex Sans';
-  src: url('./assets/fonts/IBMPlexSans/IBMPlexSans-Medium.woff2') format('woff2');
+  src: url('/fonts/IBMPlexSans/IBMPlexSans-Medium.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'IBM Plex Sans';
-  src: url('./assets/fonts/IBMPlexSans/IBMPlexSans-SemiBold.woff2') format('woff2');
+  src: url('/fonts/IBMPlexSans/IBMPlexSans-SemiBold.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'IBM Plex Sans';
-  src: url('./assets/fonts/IBMPlexSans/IBMPlexSans-Bold.woff2') format('woff2');
+  src: url('/fonts/IBMPlexSans/IBMPlexSans-Bold.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'IBM Plex Mono';
-  src: url('./assets/fonts/IBMPlexMono/IBMPlexMono-Regular.woff2') format('woff2');
+  src: url('/fonts/IBMPlexMono/IBMPlexMono-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'IBM Plex Mono';
-  src: url('./assets/fonts/IBMPlexMono/IBMPlexMono-SemiBold.woff2') format('woff2');
+  src: url('/fonts/IBMPlexMono/IBMPlexMono-SemiBold.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'Public Sans';
-  src: url('./assets/fonts/PublicSans/PublicSans-Regular.woff2') format('woff2');
+  src: url('/fonts/PublicSans/PublicSans-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'Public Sans';
-  src: url('./assets/fonts/PublicSans/PublicSans-Medium.woff2') format('woff2');
+  src: url('/fonts/PublicSans/PublicSans-Medium.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'Public Sans';
-  src: url('./assets/fonts/PublicSans/PublicSans-SemiBold.woff2') format('woff2');
+  src: url('/fonts/PublicSans/PublicSans-SemiBold.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'Public Sans';
-  src: url('./assets/fonts/PublicSans/PublicSans-Bold.woff2') format('woff2');
+  src: url('/fonts/PublicSans/PublicSans-Bold.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'JetBrains Mono';
-  src: url('./assets/fonts/JetBrainsMono/JetBrainsMono-Regular.woff2') format('woff2');
+  src: url('/fonts/JetBrainsMono/JetBrainsMono-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: block;
 }
 @font-face {
   font-family: 'JetBrains Mono';
-  src: url('./assets/fonts/JetBrainsMono/JetBrainsMono-SemiBold.woff2') format('woff2');
+  src: url('/fonts/JetBrainsMono/JetBrainsMono-SemiBold.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: block;
@@ -418,6 +418,8 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
   padding-top: 10px;
 }
 .rail-btn {
+  /* A rail-dot (Settings' notices, a plugin whose agent call waits) is placed against its button */
+  position: relative;
   width: 30px;
   height: 30px;
   border-radius: var(--radius);
@@ -443,7 +445,10 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
    live on this one wrapper — giving it to each .rail-btn (two auto siblings) distributes the free space
    evenly and pushes the buttons apart. */
 .rail-bottom { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.rail-settings { margin-bottom: 10px; }
+.rail-settings { margin-bottom: 10px; position: relative; }
+/* PE-D part 2a: a plugin notice not seen yet (an update, a revocation). The accent token reads in both themes, and the
+   ring in the rail's own colour keeps it apart from the gear. */
+.rail-dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--rail); }
 
 /* ---------- sidebar / main ---------- */
 .sidebar { width: 280px; max-width: calc(100vw - 360px); flex: none; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
@@ -1038,7 +1043,10 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .worktree-progress-count { font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .worktree-create-status button { margin-left: 6px; }
 .field label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
-.field input[type="text"], .field textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line-soft); padding: 6px; border-radius: var(--radius); }
+/* A dialog's field (a plugin's secret, a new file's name) is a label holding its name and its input */
+label.field > span:first-child { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
+/* .confirm-input: a dialog's own text input, a password or one with no type among them, drawn as the forms' are */
+.field input[type="text"], .field textarea, .confirm-input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line-soft); padding: 6px; border-radius: var(--radius); }
 /* A field entered line by line, like environment variables — monospaced so the values line up visibly, and resizable in height by the user */
 .field textarea { font-family: var(--mono); font-size: 12px; resize: vertical; }
 /* The session-kind toggle (터미널/대화, Task 7) — two labelled buttons, not the icon pair
@@ -1354,12 +1362,14 @@ input.settings-reviewer-line { color: var(--text); }
 .plugin-name { font-size: 14px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .plugin-status { flex-shrink: 0; font-size: 11px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--elevated); color: var(--text-dim); }
 .plugin-status.is-running { color: var(--ok); background: var(--ok-bg); }
-.plugin-status.is-starting { color: var(--info); background: var(--info-bg); }
+.plugin-status.is-starting, .plugin-status.is-checking { color: var(--info); background: var(--info-bg); }
 .plugin-status.is-failed, .plugin-status.is-incompatible { color: var(--danger); background: var(--danger-bg); }
 .plugin-status.is-ready { color: var(--ok); background: var(--ok-bg); }
 /* The plugin's trust level (ADR-008): trusted code runs with the person's rights, restricted UI only shows pages */
 .plugin-trust { flex-shrink: 0; font-size: 11px; padding: 1px 6px; border-radius: var(--radius-sm); border: 1px solid var(--line); color: var(--text-dim); }
 .plugin-trust.is-trusted { color: var(--warn); }
+/* PE-B part 3: an install astera plugins dev made, beside its trust level */
+.plugin-trust.plugin-dev { color: var(--accent); border-style: dashed; }
 .plugin-facts { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12.5px; }
 .plugin-facts > span:last-child { color: var(--text); overflow-wrap: anywhere; }
 /* Settings › Extensions: one scrolling list per kind, rows collapsed to their name until opened */
@@ -3671,12 +3681,14 @@ kbd.shortcut-conflict { color: var(--fi-red); border-color: var(--fi-red); }
    여기서 높이를 따로 키우면 밀도를 정하는 곳이 두 군데가 된다.
    포커스 링도 2px 그대로다 — 원본은 1px 지만 포커스 가시성을 낮출 이유가 없다. */
 [data-theme='sirius'] .field input[type='text'],
-[data-theme='sirius'] .field textarea {
+[data-theme='sirius'] .field textarea,
+[data-theme='sirius'] .confirm-input {
   background: var(--elevated);
   border-color: transparent;
 }
 [data-theme='sirius'] .field input[type='text']:focus,
-[data-theme='sirius'] .field textarea:focus {
+[data-theme='sirius'] .field textarea:focus,
+[data-theme='sirius'] .confirm-input:focus {
   background: var(--bg);
   border-color: var(--accent);
 }
@@ -4059,6 +4071,11 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-inspector .is-refused { color: var(--danger); }
 .plugin-inspector .is-warn { color: var(--warn); }
 .plugin-inspector-audit { max-height: 200px; overflow-y: auto; }
+/* What a plugin's panels were allowed (PE-B part 1): a row's button stays on its line */
+.plugin-access li { overflow-wrap: anywhere; }
+.plugin-access li button, .plugin-access p button { margin-left: 6px; padding: 0 6px; font-size: 11px; }
+/* The file a panel asks for, picked from the project as Quick Open lists it */
+.panel-file-picker-list { max-height: 260px; margin: 8px 0; }
 
 /* Settings, Plugins: Safe Mode and the catalog (Phase 4) */
 .settings-subhead { margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: var(--text); }
@@ -4068,8 +4085,29 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-catalog-filter .settings-gen-input, .plugin-catalog-source .settings-gen-input { flex: 1; min-width: 160px; }
 .plugin-catalog-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12px; }
 .plugin-catalog-card > button { align-self: flex-start; margin-top: 4px; }
+/* PE-D part 2b: the older version to go back to and its button, side by side */
+.plugin-catalog-goback { justify-content: flex-start; gap: 8px; margin-top: 4px; }
 .plugin-catalog-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .plugin-catalog-facts { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-dim); }
 .plugin-catalog-desc, .plugin-catalog-perms, .plugin-catalog-notes, .plugin-catalog-link { margin: 0; overflow-wrap: anywhere; }
 .plugin-catalog-notes { color: var(--text-dim); white-space: pre-wrap; }
 .plugin-catalog-link { color: var(--text-faint); }
+/* PE-C: the official catalog, and the form for one's own behind a disclosure */
+.plugin-catalog-official { font-size: 12px; font-weight: 600; color: var(--text); }
+.plugin-catalog-own > summary { cursor: pointer; font-size: 12px; color: var(--text-dim); }
+.plugin-catalog-own[open] > summary { margin-bottom: 6px; }
+.plugin-trust.is-official { color: var(--accent); border-color: var(--accent); }
+/* PE-J: a plugin its catalog says is no longer maintained */
+.plugin-trust.is-deprecated { color: var(--warn); border-color: var(--warn); }
+.plugin-catalog-replacement { align-self: flex-start; }
+/* PE-E part 1: a plugin's details, an install's stage with Cancel, what this Astera cannot use, and what a screen reader
+   alone hears */
+.plugin-catalog-details > summary { cursor: pointer; color: var(--text-dim); }
+.plugin-catalog-details[open] { display: flex; flex-direction: column; gap: 4px; }
+.plugin-catalog-details > p { margin: 0; overflow-wrap: anywhere; }
+.plugin-catalog-changelog { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; color: var(--text-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.plugin-catalog-changelog strong { color: var(--text); }
+.plugin-progress { justify-content: flex-start; gap: 8px; font-size: 12px; color: var(--text-dim); }
+.plugin-new-installs { display: flex; flex-direction: column; gap: 4px; }
+.plugin-catalog-unavailable { margin: 0; overflow-wrap: anywhere; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

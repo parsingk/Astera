@@ -1,0 +1,22 @@
+name: Report a listed plugin
+description: Tell the maintainers a listed version misbehaves, so it can be revoked. Report a security problem privately instead (SECURITY.md).
+labels: [report]
+body:
+  - type: input
+    id: id
+    attributes:
+      label: Package name (id)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: The versions it affects (or * for all)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What it does that it should not
+    validations:
+      required: true

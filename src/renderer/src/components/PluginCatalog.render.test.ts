@@ -6,7 +6,7 @@ import { t as translate, type MessageKey, type MessageParams } from '../../../co
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
-const { PluginCatalogView, filterCatalog } = await import('./PluginCatalog')
+const { PluginCatalogView, filterCatalog, installedKey, replacementFilter } = await import('./PluginCatalog')
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 
 const HELLO = {
@@ -24,15 +24,56 @@ const HELLO = {
 }
 const DUSK = { id: 'astera-dusk-theme', publisher: 'example', name: 'Dusk', category: 'themes', trustLevel: 'declarative', latest: null, installed: null }
 const noop = (): void => {}
+/** Every plugin, whatever runs here: the tests before PE-E read the whole list. */
+const ALL = { query: '', category: '', source: 'all', trust: '', shows: 'all' } as const
 const render = (catalog: Record<string, unknown> | null, over: Record<string, unknown> = {}): string =>
-  renderToStaticMarkup(React.createElement(PluginCatalogView, { catalog, query: '', category: '', busy: null, onQuery: noop, onCategory: noop, onRefresh: noop, onInstall: noop, onConfigure: noop, onClear: noop, ...over }))
+  renderToStaticMarkup(
+    React.createElement(PluginCatalogView, { catalog, filter: ALL, onFilter: noop, progress: [], onCancel: noop, busy: null, onRefresh: noop, onInstall: noop, onConfigure: noop, onClear: noop, ...over })
+  )
+
+// Found by the PE-D part 3 real run: the catalog was read once when the tab opened, so a plugin removed in the tab (or by
+// the CLI) still read as installed there, and its Install was hidden; it is read again when what is installed changes
+describe('installedKey', () => {
+  it('changes when a plugin is removed, added or changes version, and not when the list is read again unchanged', () => {
+    const a = [{ id: 'astera-hello-panel', version: '0.3.0', status: 'ready' }]
+    expect(installedKey(a)).toBe(installedKey([{ id: 'astera-hello-panel', version: '0.3.0', status: 'running' }]))
+    expect(installedKey([])).not.toBe(installedKey(a))
+    expect(installedKey([{ id: 'astera-hello-panel', version: '0.2.0' }])).not.toBe(installedKey(a))
+    expect(installedKey([...a, { id: 'b', version: '1.0.0' }])).not.toBe(installedKey(a))
+    expect(installedKey(null)).toBe(installedKey(null))
+  })
+})
 
 // Phase 4 (spec M3): the catalog in Settings, Plugins
 describe('PluginCatalogView', () => {
-  it('says no catalog is set, and offers the address and keys to set one', () => {
-    const html = render({ configured: false })
-    expect(html).toContain(en('settings.plugins.catalog.none'))
+  // PE-C: the official catalog is shown with no setup, and the form for one's own catalog stays reachable
+  it('names the official catalog and keeps the form for one’s own catalog reachable', () => {
+    const html = render({ configured: true, official: true, url: 'https://o.invalid/index.json', sequence: 1, plugins: [] })
+    expect(html).toContain(en('settings.plugins.catalog.official'))
+    expect(html).toContain(en('settings.plugins.catalog.useOwn'))
+    expect(html).toContain(`aria-label="${en('settings.plugins.catalog.url')}"`)
     expect(html).toContain(en('settings.plugins.catalog.save'))
+    expect(html).not.toContain(en('settings.plugins.catalog.backToOfficial'))
+  })
+
+  it('offers to go back to the official catalog while one’s own is in use', () => {
+    const html = render({ configured: true, official: false, url: 'https://x.invalid/index.json', sequence: 1, plugins: [] })
+    expect(html).toContain(en('settings.plugins.catalog.backToOfficial'))
+    expect(html).not.toContain(en('settings.plugins.catalog.useOwn'))
+    expect(html).not.toContain(en('settings.plugins.catalog.official'))
+  })
+
+  it('marks an official plugin and counts entries that need a newer Astera', () => {
+    const html = render({
+      configured: true,
+      official: true,
+      url: 'u',
+      sequence: 1,
+      plugins: [{ ...HELLO, official: true }, DUSK],
+      unavailable: [{ id: 'x', reason: 'r' }, { id: 'y', version: '1.0.0', reason: 'r' }]
+    })
+    expect(html.split(`>${en('settings.plugins.catalog.officialBadge')}<`).length - 1).toBe(1)
+    expect(html).toContain(en('settings.plugins.catalog.unavailable', { count: 2 }))
   })
 
   it('shows where the index is from, each plugin’s versions, trust, publisher, license, source and report address', () => {
@@ -68,9 +109,131 @@ describe('PluginCatalogView', () => {
 
 describe('filterCatalog', () => {
   it('finds by id, name or publisher, and by category', () => {
-    expect(filterCatalog([HELLO, DUSK], 'dusk', '').map((p) => p.id)).toEqual(['astera-dusk-theme'])
-    expect(filterCatalog([HELLO, DUSK], 'EXAMPLE', '').map((p) => p.id)).toEqual(['astera-hello-panel', 'astera-dusk-theme'])
-    expect(filterCatalog([HELLO, DUSK], '', 'themes').map((p) => p.id)).toEqual(['astera-dusk-theme'])
+    expect(filterCatalog([HELLO, DUSK], { ...ALL, query: 'dusk' }).map((p) => p.id)).toEqual(['astera-dusk-theme'])
+    expect(filterCatalog([HELLO, DUSK], { ...ALL, query: 'EXAMPLE' }).map((p) => p.id)).toEqual(['astera-hello-panel', 'astera-dusk-theme'])
+    expect(filterCatalog([HELLO, DUSK], { ...ALL, category: 'themes' }).map((p) => p.id)).toEqual(['astera-dusk-theme'])
+  })
+
+  // PE-E part 1 (spec §6.1 Discover): by description and tags, by source and trust level, and what runs here
+  it('filters by source, trust and what runs here, and finds by description and tags', () => {
+    const LINT = { id: 'astera-lint', publisher: 'acme', name: 'Lint', category: 'quality', trustLevel: 'trusted', description: 'Checks the code style', tags: ['eslint'], latest: { version: '1.0.0' }, installed: null }
+    const plugins = [{ ...HELLO, official: true }, DUSK, LINT]
+    const ids = (f: Record<string, unknown>): unknown[] => filterCatalog(plugins, { ...ALL, ...f }).map((p) => p.id)
+    expect(ids({ query: 'code style' })).toEqual(['astera-lint'])
+    expect(ids({ query: 'ESLINT' })).toEqual(['astera-lint'])
+    expect(ids({ source: 'official' })).toEqual(['astera-hello-panel'])
+    expect(ids({ source: 'community' })).toEqual(['astera-dusk-theme', 'astera-lint'])
+    expect(ids({ trust: 'trusted' })).toEqual(['astera-lint'])
+    expect(ids({ trust: 'declarative' })).toEqual(['astera-dusk-theme'])
+    // Dusk has no version this Astera runs and is not installed
+    expect(ids({ shows: 'runs' })).toEqual(['astera-hello-panel', 'astera-lint'])
+  })
+})
+
+// PE-E part 1: finding a plugin, judging it, and seeing and stopping its install
+describe('PluginCatalogView, discover and details', () => {
+  const RUNS = { ...ALL, shows: 'runs' }
+  it('says the official catalog has no plugins yet', () => {
+    const html = render({ configured: true, official: true, url: 'u', sequence: 2, plugins: [] }, { filter: RUNS })
+    expect(html).toContain(en('settings.plugins.catalog.officialEmpty'))
+    expect(html).not.toContain(en('settings.plugins.catalog.empty'))
+    // One's own catalog with nothing that matches still says nothing was found
+    expect(render({ configured: true, url: 'u', sequence: 2, plugins: [DUSK] }, { filter: RUNS })).toContain(en('settings.plugins.catalog.empty'))
+    // Found by the PE-E part 1 real run: an official index never read is not known to be empty; the head says it was not
+    // read, and no line claims what it lists
+    const unread = render({ configured: true, official: true, url: 'u', plugins: [] }, { filter: RUNS })
+    expect(unread).toContain(en('settings.plugins.catalog.notRead'))
+    expect(unread).not.toContain(en('settings.plugins.catalog.officialEmpty'))
+    expect(unread).not.toContain(en('settings.plugins.catalog.empty'))
+    // Final review minor 4: entries a newer Astera can read are not "no plugins yet"
+    const newer = render({ configured: true, official: true, url: 'u', sequence: 3, plugins: [], unavailable: [{ id: 'x', reason: 'r' }] }, { filter: RUNS })
+    expect(newer).not.toContain(en('settings.plugins.catalog.officialEmpty'))
+    expect(newer).toContain(en('settings.plugins.catalog.empty'))
+  })
+
+  // Final review I2: under "all", an entry with no version for this Astera says why
+  it('a card with no version for this Astera says why its newest cannot be used', () => {
+    const entry = (needs: string, extra: Record<string, unknown>) => ({
+      ...DUSK,
+      unusable: { '2.0.0': needs, '1.0.0': needs },
+      versions: [{ version: '1.0.0', asteraRange: '>=8.0.0' }, { version: '2.0.0', asteraRange: '>=9.0.0', ...extra }]
+    })
+    const astera = render({ configured: true, url: 'u', sequence: 1, plugins: [entry('astera', {})] })
+    expect(astera).toContain(en('settings.plugins.catalog.noVersion'))
+    expect(astera).toContain(en('settings.plugins.catalog.needsAstera', { range: '&gt;=9.0.0' }))
+    const platform = render({ configured: true, url: 'u', sequence: 1, plugins: [entry('platform', { platforms: [{ os: 'linux', arch: 'x64' }] })] })
+    expect(platform).toContain(en('settings.plugins.catalog.notThisPlatform'))
+  })
+
+  it('lists what needs a newer Astera under all, with no install', () => {
+    const catalog = { configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installed: null }], unavailable: [{ id: 'astera-next', reason: 'needs a newer Astera (category games)' }] }
+    expect(render(catalog, { filter: RUNS })).not.toContain('astera-next')
+    const html = render(catalog, { filter: ALL })
+    expect(html).toContain(en('settings.plugins.catalog.unavailableRow', { id: 'astera-next', reason: 'needs a newer Astera (category games)' }))
+    // The one install button is Hello's: an unavailable row has none
+    expect(html.split(`>${en('settings.plugins.catalog.install')}<`).length - 1).toBe(1)
+    // Found by the PE-E part 1 real run: the row stayed under a filter that found nothing. It names no category, source
+    // or trust level, so it shows only while none is chosen, and only when the search matches its id
+    const row = en('settings.plugins.catalog.unavailableRow', { id: 'astera-next', reason: 'needs a newer Astera (category games)' })
+    expect(render(catalog, { filter: { ...ALL, query: 'NEXT' } })).toContain(row)
+    for (const f of [{ query: 'hello' }, { source: 'official' }, { source: 'community' }, { trust: 'trusted' }, { category: 'themes' }])
+      expect(render(catalog, { filter: { ...ALL, ...f } }), JSON.stringify(f)).not.toContain(row)
+  })
+
+  it('the details show verification, what it runs on, docs and the changelog with a revoked version marked', () => {
+    const sha = 'ab'.repeat(32)
+    const entry = {
+      ...HELLO,
+      publisherName: 'Example Org',
+      docsUrl: 'https://example.invalid/hello/docs',
+      revokedVersions: { '0.0.9': 'leaks a token' },
+      unusable: { '0.3.0': 'platform' },
+      latest: { version: '0.2.0', asteraRange: '>=1.5.0', apiVersion: '2', platforms: [{ os: 'win32', arch: 'x64' }, { os: 'darwin', arch: 'arm64' }], sha256: sha, permissions: [], releaseNotes: 'A sidebar view' },
+      versions: [
+        { version: '0.0.9', releaseNotes: 'Old' },
+        { version: '0.2.0', releaseNotes: 'A sidebar view' },
+        { version: '0.1.0', releaseNotes: 'First' },
+        { version: '0.3.0', releaseNotes: 'Linux only', platforms: [{ os: 'linux', arch: 'x64' }] }
+      ]
+    }
+    const fetchedAt = Date.UTC(2026, 11, 4)
+    const html = render({ configured: true, url: 'u', sequence: 7, fetchedAt, plugins: [entry] })
+    expect(html).toContain(`<summary>${en('settings.plugins.catalog.details')}</summary>`)
+    expect(html).toContain('Example Org')
+    expect(html).toContain(en('settings.plugins.catalog.verified', { sequence: 7, when: new Date(fetchedAt).toLocaleString() }))
+    expect(html).toContain(en('settings.plugins.catalog.package', { sha }))
+    expect(html).toContain(en('settings.plugins.catalog.runsOn', { range: '&gt;=1.5.0', platforms: 'win32/x64, darwin/arm64' }))
+    expect(html).toContain(en('settings.plugins.catalog.apiVersion', { version: '2' }))
+    expect(html).toContain(en('settings.plugins.catalog.docs', { url: 'https://example.invalid/hello/docs' }))
+    expect(html).toContain(en('settings.plugins.catalog.changelog'))
+    expect(html).toContain(en('settings.plugins.catalog.revokedVersion', { version: '0.0.9', reason: 'leaks a token' }))
+    // A version for another platform says where it runs (PE-E part 1 real run)
+    expect(html).toContain(`>0.3.0</strong><span class="plugin-inspector-dim"> (linux/x64)</span>`)
+    expect(html).toContain(en('settings.plugins.catalog.notThisPlatform'))
+    const order = ['0.3.0', '0.2.0', '0.1.0', '0.0.9'].map((v) => html.indexOf(`>${v}<`))
+    expect(order.every((i) => i > 0)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    const anywhere = render({ configured: true, url: 'u', sequence: 7, plugins: [{ ...entry, latest: { ...entry.latest, platforms: undefined } }] })
+    expect(anywhere).toContain(en('settings.plugins.catalog.runsOn', { range: '&gt;=1.5.0', platforms: en('settings.plugins.catalog.everyPlatform') }))
+  })
+
+  it('a card being installed shows its stage and Cancel, and no Cancel once it is placing', () => {
+    const catalog = { configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installed: null }] }
+    const cancel = `>${en('settings.plugins.progress.cancel')}<`
+    const downloading = render(catalog, { busy: 'astera-hello-panel', progress: [{ id: 'astera-hello-panel', stage: 'downloading', bytes: 1024, total: 2048, startedAt: 1, cancellable: true }] })
+    expect(downloading).toContain(en('settings.plugins.progress.downloading', { got: '1.0KB', total: '2.0KB' }))
+    expect(downloading).toContain(cancel)
+    // Cancel works while every other button waits on the install
+    expect(downloading).toMatch(new RegExp(`<button(?![^>]*disabled)[^>]*${cancel}`))
+    const placing = render(catalog, { busy: 'astera-hello-panel', progress: [{ id: 'astera-hello-panel', stage: 'committing', startedAt: 1, cancellable: false }] })
+    expect(placing).toContain(en('settings.plugins.progress.committing'))
+    expect(placing).not.toContain(cancel)
+    // Another plugin's install shows nothing on this card
+    expect(render(catalog, { progress: [{ id: 'other', stage: 'copying', startedAt: 1, cancellable: true }] })).not.toContain(cancel)
+    // Final review minor 2: a cancel taken says so, with no Cancel to press again
+    const cancelling = render(catalog, { busy: 'astera-hello-panel', progress: [{ id: 'astera-hello-panel', stage: 'copying', startedAt: 1, cancellable: false, cancelling: true }] })
+    expect(cancelling).toContain(en('settings.plugins.progress.cancelling'))
+    expect(cancelling).not.toContain(cancel)
   })
 })
 
@@ -87,6 +250,49 @@ describe('PluginCatalogView, final review fixes', () => {
     const html = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, latest: { version: '1.0.0', permissions: [] }, installed: { version: '2.0.0', enabled: true, fromCatalog: false }, newPermissions: [] }] })
     expect(html).not.toContain(en('settings.plugins.catalog.update', { version: '1.0.0' }))
     expect(html).toContain(en('settings.plugins.catalog.newerInstalled'))
+  })
+
+  // PE-D part 2a: the Host's automatic check, and what to install instead of a revoked version
+  it('shows the automatic check switch, says when it is off, and what to install instead of a revoked version', () => {
+    const on = render({ configured: true, url: 'u', sequence: 1, plugins: [], autoCheck: true })
+    expect(on).toContain(en('settings.plugins.catalog.autoCheck'))
+    expect(on).not.toContain(en('settings.plugins.catalog.autoCheckOff'))
+    expect(render({ configured: true, url: 'u', sequence: 1, plugins: [], autoCheck: false })).toContain(en('settings.plugins.catalog.autoCheckOff'))
+    const revoked = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installedRevoked: 'leaks a token' }] })
+    expect(revoked).toContain(en('settings.plugins.replacement', { version: '0.2.0' }))
+    // Final review minor 15: an install from elsewhere gets the softer warning, and no advice to install instead
+    const elsewhere = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installedCatalogRevoked: 'leaks a token' }] })
+    expect(elsewhere).toContain(en('settings.plugins.catalogRevoked', { reason: 'leaks a token' }))
+    expect(elsewhere).not.toContain(en('settings.plugins.replacement', { version: '0.2.0' }))
+  })
+
+  // PE-J design §2: a deprecated plugin is marked, said why, listed after the others and still installable
+  describe('a deprecated plugin', () => {
+    const OLD = { ...HELLO, id: 'astera-old', name: 'Old', installed: null, newPermissions: undefined, deprecated: { reason: 'Moved to Next', replacement: 'astera-next' } }
+    const NEXT = { ...HELLO, id: 'astera-next', name: 'Next Panel', installed: null, newPermissions: undefined }
+    const GONE = { ...HELLO, id: 'astera-gone', name: 'Gone', installed: null, newPermissions: undefined, deprecated: { reason: 'Unmaintained' } }
+
+    it('puts deprecated plugins after the others it finds, keeping each group’s order', () => {
+      expect(filterCatalog([OLD, NEXT, GONE, DUSK], ALL).map((p) => p.id)).toEqual(['astera-next', 'astera-dusk-theme', 'astera-old', 'astera-gone'])
+      expect(filterCatalog([OLD, NEXT, GONE], { ...ALL, query: 'old' }).map((p) => p.id)).toEqual(['astera-old'])
+    })
+
+    it('shows a deprecated plugin’s badge and reason, and a button that finds its replacement', () => {
+      const html = render({ configured: true, url: 'u', sequence: 1, plugins: [OLD, NEXT, GONE] })
+      expect(html).toContain('plugin-trust is-deprecated')
+      expect(html).toContain(en('settings.plugins.catalog.deprecatedBadge'))
+      expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Moved to Next' }))
+      expect(html).toContain(en('settings.plugins.catalog.showReplacement', { name: 'Next Panel' }))
+      expect(html).toContain(en('settings.plugins.deprecated', { reason: 'Unmaintained' }))
+      // One button: the plugin with no replacement has none
+      expect(html.split('plugin-catalog-replacement').length).toBe(2)
+      expect(replacementFilter('astera-next')).toEqual({ ...ALL, category: '', source: 'all', trust: '', shows: 'all', query: 'astera-next' })
+    })
+
+    it('still offers to install a deprecated plugin', () => {
+      const html = render({ configured: true, url: 'u', sequence: 1, plugins: [GONE] })
+      expect(html).toContain(en('settings.plugins.catalog.install'))
+    })
   })
 
   it('shows when the index stops being good to install from', () => {

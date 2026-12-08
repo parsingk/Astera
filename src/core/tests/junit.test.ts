@@ -163,6 +163,29 @@ describe('parseJunit', () => {
     expect(at('boom\n at ..\\..\\x.test.ts:3')?.file).toBeUndefined()
   })
 
+  // PE-06: Playwright Testing's README puts the same tests in the Tests tab and a Task's checks through a Node.js run
+  // configuration with Playwright's JUnit reporter (Playwright 1.65.2's own reports, its folder written as C:\work\shop)
+  it('reads Playwright’s report: a failure with its place, a timeout as an error, skipped and flaky', () => {
+    const r = parseJunit(fixture('playwright-junit.xml'), 'C:\\work\\shop')
+    expect(r?.cases.map((c) => [c.name, c.status])).toEqual([
+      ['passes', 'passed'],
+      ['group › fails', 'failed'],
+      ['group › times out', 'errored'],
+      ['group › skipped', 'skipped'],
+      ['flaky', 'passed'],
+      ['한글 이름 & <xml>', 'passed']
+    ])
+    expect(r!.cases[1].failure).toMatchObject({ file: 'tests/basic.spec.ts', line: 13 })
+    expect(r!.cases[2].failure).toMatchObject({ file: 'tests/basic.spec.ts', line: 18 })
+  })
+
+  it('keeps two projects apart when Playwright names them', () => {
+    const cases = parseJunit(fixture('playwright-junit-projects.xml'), 'C:\\work\\shop')!.cases
+    expect(cases.map((c) => c.name)).toEqual(['[desktop] passes', '[desktop] group › fails', '[mobile] passes', '[mobile] group › fails'])
+    expect(new Set(cases.map((c) => c.id)).size).toBe(4)
+    for (const c of cases) expect(c.id).not.toMatch(/#2$/)
+  })
+
   it('gives a case the same id in the next run, and two cases two ids', () => {
     const a = parseJunit(fixture('vitest-junit.xml'), CWD)!.cases
     const b = parseJunit(fixture('vitest-junit.xml'), CWD)!.cases

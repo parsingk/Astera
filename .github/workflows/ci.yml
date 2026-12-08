@@ -25,6 +25,11 @@ on:
 # Node 22 and Node 24 both run. The Mac check ran on Node 24 and found Electron's install and five tests broken
 # there, which a Node 22-only CI never saw. release.yml and measure-sandbox.yml stay on Node 22: releases are built
 # on 22 only, and 22 is the floor in package.json `engines`.
+#
+# Read only: nothing here writes to the repository (Plugin Ecosystem spec §4.4).
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build (${{ matrix.os }}, node ${{ matrix.node }})
@@ -62,6 +67,20 @@ jobs:
       - run: npm test
 
       - run: npm run build
+
+      # The official plugins (plugins/README.md): each installs its own dependencies with no install scripts, builds when
+      # it has a build script, and is validated and packed by this build's CLI, as an outside author's plugin would be.
+      - name: Official plugins
+        shell: bash
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          electron="$(node -p "require('electron')")"
+          for dir in plugins/*/; do
+            (cd "$dir" && npm ci --ignore-scripts && npm run --if-present build)
+            "$electron" out/main/cli.js plugins validate --path "$dir"
+            "$electron" out/main/cli.js plugins pack --path "$dir" --out "$RUNNER_TEMP/plugins/$(basename "$dir").tgz"
+          done
 
       # MCP over HTTP against a real Host (docs/mcp.md). The test spawns the built `astera mcp http`
       # (out/main/cli.js), so `npm test` above, which runs before the build, skips it. It runs here by name,
@@ -119,3 +138,11 @@ jobs:
         run: |
           npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e.json"
           node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/e2e.json" "$E2E_EXPECT"
+
+  # PE-J design §3: each official plugin installed, started, tested and removed on a scratch Host, on three OS, in this
+  # commit's build and in the release its minimum names (plugin-compat.yml). Only in a run started by hand, never on a
+  # pull request or a push to main, and not one of develop's required checks: before a release its tag cells fail by
+  # design, "not run".
+  plugin-compat:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/plugin-compat.yml

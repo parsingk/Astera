@@ -856,7 +856,7 @@ export function BrowserPane({
             // The dimensions are part of the label on purpose: what a developer is choosing is a width,
             // and reading it here saves knowing which tier is which.
             label: v.size
-              ? `${t(`preview.viewport.${v.key}`)} — ${v.size.width} × ${v.size.height}`
+              ? `${t(`preview.viewport.${v.key}`)} (${v.size.width} × ${v.size.height})`
               : t(`preview.viewport.${v.key}`)
           }))}
           value={viewport}

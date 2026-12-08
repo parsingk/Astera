@@ -19,12 +19,12 @@ const approvalNoAlways: ChatRequest = { ...approval, decisions: ['accept', 'decl
 describe('describeChatRequest', () => {
   it('a question card: header, question, numbered options with descriptions, and the per-question hint', () => {
     const text = describeChatRequest(question, 'ko')
-    expect(text).toContain('❓ Format — How should I format the output?')
-    expect(text).toContain('1. Summary — Brief overview')
-    expect(text).toContain('2. Detailed — Full explanation')
-    expect(text).toContain('❓ Sections — Which sections should I include?')
+    expect(text).toContain('❓ Format: How should I format the output?')
+    expect(text).toContain('1. Summary: Brief overview')
+    expect(text).toContain('2. Detailed: Full explanation')
+    expect(text).toContain('❓ Sections: Which sections should I include?')
     expect(text).toContain('1. Introduction') // no description → label alone
-    expect(text).toContain('3. Results — What came out')
+    expect(text).toContain('3. Results: What came out')
     expect(text.trimEnd().endsWith('💡 질문마다 `/`로 구분해 답장 (예: 1,3 / 2)')).toBe(true)
   })
 

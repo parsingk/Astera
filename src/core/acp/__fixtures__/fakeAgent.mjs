@@ -4,7 +4,8 @@
 // the first in 'no-verdict-then-verdict'; `--record <file>` appends each received prompt text to <file>, one JSON string per line;
 // `--echo-env <NAME>` also appends `env <NAME>=<value>` there, once, when the first prompt arrives.
 // `--error-message <text>` replaces the error text of 'auth-required' and 'new-session-error'; `--title <text>` the tool
-// call's title in 'edits-without-asking'; `--stop-reason <text>` the stop reason of 'stop-reason'.
+// call's title in 'edits-without-asking'; `--stop-reason <text>` the stop reason of 'stop-reason'. A session/cancel is
+// recorded as `cancel <sessionId>` in the `--record` file.
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -35,6 +36,8 @@ const chunk = (text) => update({ sessionUpdate: 'agent_message_chunk', content: 
 
 let modeSet = false
 let prompts = 0
+/** The prompt 'cancellable' holds until a session/cancel. */
+let pendingPrompt = null
 let agentId = 100
 const waiting = new Map()
 const ask = (method, params) =>
@@ -93,7 +96,15 @@ async function runPrompt(id) {
       update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'in_progress' })
       return // never answers: the client must abort the turn
     case 'hang-prompt':
+      // Never answers, and a session/cancel changes nothing: an agent that ignores it
       chunk('partial')
+      return
+    case 'cancellable':
+    case 'asks-after-cancel':
+      // Works until the client sends session/cancel, then ends the turn with `cancelled`, as ACP asks
+      // ('asks-after-cancel' first asks a permission the cancel crossed)
+      chunk('working')
+      pendingPrompt = id
       return
     case 'exit-mid-turn':
       // Exits only once the write has been handed over, so the stderr tail a test reads cannot lose the race (final fix wave D3)
@@ -176,6 +187,25 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return
   }
   if (msg.method !== undefined && msg.id !== undefined) return onRequest(msg)
+  if (msg.method === 'session/cancel') {
+    // A notification: recorded with its session id; only 'cancellable' ends its turn on it
+    if (recordFile) appendFileSync(recordFile, JSON.stringify(`cancel ${msg.params?.sessionId ?? ''}`) + '\n')
+    if (mode === 'asks-after-cancel' && pendingPrompt !== null) {
+      // A request already on its way when the cancel came: the client must answer it cancelled, not allow it
+      const id = pendingPrompt
+      pendingPrompt = null
+      void permission('edit', 'Edit late.txt').then((r) => {
+        if (recordFile) appendFileSync(recordFile, JSON.stringify(`permission after cancel: ${outcomeOf(r)}`) + '\n')
+        reply(id, { stopReason: 'cancelled' })
+      })
+      return
+    }
+    if (pendingPrompt !== null && msg.params?.sessionId === 's1') {
+      reply(pendingPrompt, { stopReason: 'cancelled' })
+      pendingPrompt = null
+    }
+    return
+  }
   const w = waiting.get(String(msg.id))
   if (w) {
     waiting.delete(String(msg.id))

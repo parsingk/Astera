@@ -123,7 +123,7 @@ describe('browserHelpers', () => {
     const { d } = deps(null)
     const h = browserHelpers(d, { at: 'script' }) as Record<string, () => Promise<unknown>>
     for (const name of ['reload', 'url', 'title', 'waitForLoad', 'consoleErrors', 'networkErrors'])
-      await expect(h[name]()).rejects.toThrow('no page open — call open(url) first')
+      await expect(h[name]()).rejects.toThrow('no page open: call open(url) first')
   })
 
   it('reload reloads and waits; url and title read the guest', async () => {
@@ -156,7 +156,7 @@ describe('browserHelpers', () => {
     expect(d.closed).toBe(1)
     expect(h.help()).toContain('## open(url)')
     expect(h.help('reload')).toBe('## reload()\nreloads')
-    expect(h.help('nope')).toBe('no helper named nope — run help() for the list')
+    expect(h.help('nope')).toBe('no helper named nope; run help() for the list')
   })
 
   it('waitForLoad resolves at once when not loading, and registers no listeners', async () => {
@@ -303,7 +303,7 @@ describe('browserHelpers', () => {
       ctx.at = 'script'
       const p = h[name]()
       expect(ctx.at).toBe(name)
-      await expect(p).rejects.toThrow('no page open — call open(url) first')
+      await expect(p).rejects.toThrow('no page open: call open(url) first')
     }
 
     ctx.at = 'script'
@@ -353,7 +353,7 @@ describe('browserHelpers', () => {
     it('refuses when no Run has a dev server for this project, and says what to do', async () => {
       const g = fakeGuest(); const { d } = deps(g)
       const h = browserHelpers(d, { at: 'script' }) as { open(u?: string): Promise<void> }
-      await expect(h.open()).rejects.toThrow("open: no dev server has been started from Astera's Run for this project — pass the address")
+      await expect(h.open()).rejects.toThrow("open: no dev server has been started from Astera's Run for this project; pass the address")
       expect(g.loaded).toEqual([])
     })
 
@@ -361,7 +361,7 @@ describe('browserHelpers', () => {
       const g = fakeGuest(); const { d } = deps(g)
       d.servers = [{ name: 'web', url: 'http://localhost:5173/', preview: false }, { name: 'api', url: 'http://localhost:3000/', preview: false }]
       const h = browserHelpers(d, { at: 'script' }) as { open(u?: string): Promise<void> }
-      await expect(h.open()).rejects.toThrow('open: this project has several dev servers running — pass one of them, or set the preview address on the Run that is the page: web http://localhost:5173/, api http://localhost:3000/')
+      await expect(h.open()).rejects.toThrow('open: this project has several dev servers running; pass one of them, or set the preview address on the Run that is the page: web http://localhost:5173/, api http://localhost:3000/')
       expect(g.loaded).toEqual([])
     })
 
@@ -381,7 +381,7 @@ describe('browserHelpers', () => {
       const g = fakeGuest(); const { d } = deps(g)
       d.servers = [{ name: 'api', url: 'http://localhost:3000/', preview: false }, { name: 'web', url: 'http://localhost:5173/', preview: true }, { name: 'docs', url: 'http://localhost:6006/', preview: true }]
       const h = browserHelpers(d, { at: 'script' }) as { open(u?: string): Promise<void> }
-      await expect(h.open()).rejects.toThrow("open: several of this project's Runs mark a preview page — pass one of them: web http://localhost:5173/, docs http://localhost:6006/")
+      await expect(h.open()).rejects.toThrow("open: several of this project's Runs mark a preview page; pass one of them: web http://localhost:5173/, docs http://localhost:6006/")
       expect(g.loaded).toEqual([])
     })
 
@@ -402,14 +402,14 @@ describe('browserHelpers', () => {
       const { d } = deps(fakeGuest())
       d.servers = [{ name: 'dev', url: 'http://localhost:4321/', preview: false }]
       const h = browserHelpers(d, { at: 'script' }) as { help(n?: string): string }
-      expect(h.help()).toBe("This project's dev server, as started from Astera's Run: http://localhost:4321/ — open() with no address opens it.\n\n" + d.guide)
+      expect(h.help()).toBe("This project's dev server, as started from Astera's Run: http://localhost:4321/, and open() with no address opens it.\n\n" + d.guide)
     })
 
     it('a marked Run is named as the page, and the others are not listed', () => {
       const { d } = deps(fakeGuest())
       d.servers = [{ name: 'api', url: 'http://localhost:3000/', preview: false }, { name: 'web', url: 'http://localhost:5173/', preview: true }]
       const h = browserHelpers(d, { at: 'script' }) as { help(n?: string): string }
-      expect(h.help()).toBe("This project's dev server, the page its Run marks for preview: http://localhost:5173/ — open() with no address opens it.\n\n" + d.guide)
+      expect(h.help()).toBe("This project's dev server, the page its Run marks for preview: http://localhost:5173/, and open() with no address opens it.\n\n" + d.guide)
     })
 
     it('no server: the guide alone, and help(name) is never prefixed', () => {
@@ -568,7 +568,7 @@ describe('browserHelpers', () => {
         g.capturePage = () => new Promise(() => {})
         const h = browserHelpers(d, { at: 'script' }) as { screenshot(): Promise<unknown> }
         const p = h.screenshot()
-        const settled = expect(p).rejects.toThrow('screenshot: the page did not paint within 5 s — the window may be minimised')
+        const settled = expect(p).rejects.toThrow('screenshot: the page did not paint within 5 s; the window may be minimised')
         await vi.advanceTimersByTimeAsync(SHOT_TIMEOUT_MS + 1)
         await settled
       } finally {
@@ -617,7 +617,7 @@ describe('browserHelpers', () => {
         g.capturePage = async () => ({ getSize: () => ({ width: 0, height: 0 }), toPNG: () => Buffer.alloc(0) })
         const h = browserHelpers(d, { at: 'script' }) as { screenshot(): Promise<unknown> }
         const p = h.screenshot()
-        const settled = expect(p).rejects.toThrow('screenshot: the page did not paint within 5 s — the window may be minimised')
+        const settled = expect(p).rejects.toThrow('screenshot: the page did not paint within 5 s; the window may be minimised')
         await vi.advanceTimersByTimeAsync(SHOT_TIMEOUT_MS + 1)
         await settled
       } finally {
@@ -635,7 +635,7 @@ describe('browserHelpers', () => {
         g.capturePage = async () => { throw new Error('Object has been destroyed') }
         const h = browserHelpers(d, { at: 'script' }) as { screenshot(): Promise<unknown> }
         const p = h.screenshot()
-        const settled = expect(p).rejects.toThrow('screenshot: the page did not paint within 5 s — the window may be minimised (the last capture failed: Object has been destroyed)')
+        const settled = expect(p).rejects.toThrow('screenshot: the page did not paint within 5 s; the window may be minimised (the last capture failed: Object has been destroyed)')
         await vi.advanceTimersByTimeAsync(SHOT_TIMEOUT_MS + 1)
         await settled
       } finally {
@@ -930,7 +930,7 @@ describe('browserHelpers', () => {
     const h = browserHelpers(d, ctx) as Record<string, (...a: unknown[]) => Promise<unknown>>
     for (const [name, args] of [['snapshot', []], ['screenshot', []], ['click', ['#a']], ['fill', ['#a', 'x']], ['press', ['Enter']], ['waitFor', ['.a']]] as const) {
       ctx.at = 'script'
-      await expect(h[name](...args)).rejects.toThrow('no page open — call open(url) first')
+      await expect(h[name](...args)).rejects.toThrow('no page open: call open(url) first')
       expect(ctx.at).toBe(name)
     }
   })

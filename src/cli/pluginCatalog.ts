@@ -4,10 +4,17 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { AUDIT_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
-import { grantOf, type PluginCall } from './plugins'
+import { clearStarts } from '../host/plugins/safeMode'
+import { approvalOf, replacesShown, type PluginCall } from './plugins'
 
-/** `plugins catalog-configure`'s flags as the Host takes them: `--url` with `--key id=publicKey[,id=publicKey]`, or `--clear`. */
+/** `plugins catalog-configure`'s flags as the Host takes them: `--url` with `--key id=publicKey[,id=publicKey]`, or
+ *  `--clear`, or `--auto-check on|off` alone (PE-D part 2a). */
 export function catalogConfigureArgs(args: Record<string, unknown>): { args: Record<string, unknown> } | { error: string } {
+  if (args.autoCheck !== undefined) {
+    if (args.url !== undefined || args.key !== undefined || args.clear !== undefined) return { error: 'plugins catalog-configure takes --auto-check alone' }
+    if (args.autoCheck !== 'on' && args.autoCheck !== 'off') return { error: '--auto-check takes on or off' }
+    return { args: { autoCheck: args.autoCheck === 'on' } }
+  }
   if (args.clear === true) {
     if (args.url !== undefined || args.key !== undefined) return { error: 'plugins catalog-configure takes --clear alone, or --url with --key' }
     return { args: { clear: true } }
@@ -29,26 +36,58 @@ export async function catalogInstall<R extends PluginCall>(a: {
   args: Record<string, unknown>
   request: string | undefined
   call: (cmd: string, args: Record<string, unknown>, request: string | undefined) => Promise<R>
+  /** PE-D part 2b: going back (`plugins rollback`): the Host picks or checks an older version. */
+  older?: true
 }): Promise<R | { status: number; body: unknown } | { approve: Record<string, unknown> }> {
   if (typeof a.args.id !== 'string' || a.args.id === '') return { status: 400, body: { error: 'plugins catalog-install needs --id <pluginId> (from plugins catalog)' } }
   if (a.args.grant === true) return { status: 400, body: { error: '--grant needs a list of permissions; --grant "" grants none' } }
-  const shown = await a.call('plugins-catalog-inspect', { id: a.args.id, ...(typeof a.args.version === 'string' ? { version: a.args.version } : {}) }, undefined)
+  const shown = await a.call(
+    'plugins-catalog-inspect',
+    { id: a.args.id, ...(typeof a.args.version === 'string' ? { version: a.args.version } : {}), ...(a.older ? { older: true } : {}) },
+    undefined
+  )
   if (!('status' in shown) || shown.status !== 200) return shown
   const inspection = shown.body as Record<string, unknown>
-  const named = grantOf(a.args.grant)
-  if (named === null && a.args.yes !== true) return { approve: inspection }
-  const grant = named ?? (Array.isArray(inspection.permissions) ? (inspection.permissions as string[]) : [])
+  // PE-D part 2b: what --yes grants on an update, and the data choice on going back
+  const approval = approvalOf(inspection, a.args)
+  if ('ask' in approval) return { approve: inspection }
+  if ('status' in approval) return approval
   const catalog = (typeof inspection.catalog === 'object' && inspection.catalog !== null ? inspection.catalog : {}) as Record<string, unknown>
   return a.call(
     'plugins-catalog-install',
     {
       id: a.args.id,
       version: inspection.version,
-      grant,
-      expect: { name: inspection.id, version: inspection.version, sha256: catalog.sha256, ...(typeof inspection.trust === 'string' ? { trust: inspection.trust } : {}) }
+      grant: approval.grant,
+      ...(approval.data !== undefined ? { data: approval.data } : {}),
+      expect: {
+        name: inspection.id,
+        version: inspection.version,
+        sha256: catalog.sha256,
+        ...(typeof inspection.trust === 'string' ? { trust: inspection.trust } : {}),
+        // PE-D part 1: the installed source the inspect showed as changed
+        ...replacesShown(inspection)
+      }
     },
     a.request
   )
+}
+
+/** `plugins rollback` (PE-D part 2b): going back to an older version of a plugin installed from the catalog that is set,
+ *  the one `--version` names or the newest older one, with the same approval as an install and the data choice. */
+export async function rollbackPlugin<R extends PluginCall>(a: {
+  args: Record<string, unknown>
+  request: string | undefined
+  call: (cmd: string, args: Record<string, unknown>, request: string | undefined) => Promise<R>
+}): Promise<R | { status: number; body: unknown } | { approve: Record<string, unknown> }> {
+  if (typeof a.args.id !== 'string' || a.args.id === '') return { status: 400, body: { error: 'plugins rollback needs --id <pluginId> (from plugins list)' } }
+  return catalogInstall({ ...a, older: true })
+}
+
+/** `plugins auto-update` (PE-D part 2b): `--on` or `--off`, one of them. */
+export function autoUpdateArgs(args: Record<string, unknown>): { args: { id: unknown; on: boolean } } | { error: string } {
+  if ((args.on === true) === (args.off === true)) return { error: 'plugins auto-update needs --on or --off' }
+  return { args: { id: args.id, on: args.on === true } }
 }
 
 /** `plugins safe-mode`: `--on` or `--off`. */
@@ -65,7 +104,11 @@ export async function setSafeModeOffline(profileDir: string, on: boolean): Promi
   if (on) {
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(file, '')
-  } else await fs.rm(file, { force: true })
+  } else {
+    await fs.rm(file, { force: true })
+    // PE-D part 3: a crash loop's reason went with the file; the Host starts it counted go too
+    await clearStarts(path.dirname(file))
+  }
   // Recorded where the Host records Safe Mode, so the history has it whoever set it (final review m9)
   const audit = createPluginAudit({ file: path.join(profileDir, 'plugins', AUDIT_FILE) })
   audit.record({ plugin: '*', event: on ? 'disabled' : 'enabled', by: 'cli', detail: `Safe Mode ${on ? 'on' : 'off'}, set with no Host running` })

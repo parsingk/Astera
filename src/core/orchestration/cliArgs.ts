@@ -208,11 +208,31 @@ export const NOUNS = {
     'catalog',
     'catalog-configure',
     'catalog-install',
+    // PE-D part 2b: going back to an older catalog version, and updating by itself
+    'rollback',
+    'auto-update',
+    // PE-E part 1: what is being installed, and a person's cancel of it
+    'progress',
+    'cancel',
     'safe-mode',
     'publish',
     'registry-validate',
     'registry-sign',
-    'registry-keygen'
+    'registry-keygen',
+    // PE-C: the official catalog's key list and the signing run's stamp
+    'registry-keys-sign',
+    'registry-stamp',
+    // PE-E part 2: the verified snapshot astera.run is built from
+    'registry-snapshot',
+    // PE-B part 1: what a plugin's panels were allowed, and taking one back
+    'grants',
+    // PE-B part 4: the plugin authoring guide this Astera ships, and its SDK reference; answered in the CLI process with
+    // no Host, as `help` is
+    'guide',
+    // Plugin agent tools design §2: the tools the running plugins offer agents, and a call of one; answered by the Host
+    // before handleCommand's switch (src/core/orchestration/commandPluginTools.ts)
+    'tools',
+    'call'
   ],
   // **The job sources** (plugin Phase 4 J21): GitHub issues and the job-source plugins, a page of a source's items, one
   // item read whole. Answered by the Host before handleCommand's switch (src/core/orchestration/commandSources.ts).

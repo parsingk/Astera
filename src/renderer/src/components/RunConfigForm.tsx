@@ -17,12 +17,12 @@ import { ChevronDown } from 'lucide-react'
 /** Label for the JDK select — the version, vendor and path all have to be visible.
  *  Lifted from RunConfigDialog (deleted in Task 8) rather than imported from it. */
 function jdkLabel(j: Jdk): string {
-  return `${j.version}${j.vendor ? ` (${j.vendor})` : ''} — ${j.path}`
+  return `${j.version}${j.vendor ? ` (${j.vendor})` : ''} · ${j.path}`
 }
 
 /** Label for the Python interpreter select — same shape as jdkLabel, minus the vendor Python has none of. */
 function pythonInterpreterLabel(p: PythonInterpreter): string {
-  return `${p.version} — ${p.path}`
+  return `${p.version} · ${p.path}`
 }
 
 /** The right-hand pane of RunConfigManager — required fields for the configuration's kind, an
@@ -440,7 +440,7 @@ export function RunConfigForm({
           <label>{t('run.field.packageManager')}</label>
           <Select
             items={[
-              { value: 'auto', label: `${t('run.field.packageManagerAuto')} — ${context.packageManager}` },
+              { value: 'auto', label: `${t('run.field.packageManagerAuto')} (${context.packageManager})` },
               { value: 'npm', label: 'npm' },
               { value: 'pnpm', label: 'pnpm' },
               { value: 'yarn', label: 'yarn' },

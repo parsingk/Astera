@@ -59,7 +59,7 @@ export function readStateFile(filePath: string): OrchState | null {
  *  않는다 — 닿는다면 허용 목록에 쓰는 명령이 섞인 것이고, 그때는 조용히 옛 상태를 답하는 것보다
  *  그 자리에서 터지는 편이 낫다. */
 const needsHost = (name: string) => (): never => {
-  throw new Error(`${name} needs the Host — this answer was read from the state file`)
+  throw new Error(`${name} needs the Host, and this answer was read from the state file`)
 }
 
 /**

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mermaid</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="vendor/mermaid.min.js" defer></script>
+    <script src="lib/text.js" defer></script>
+    <script src="lib/doc.js" defer></script>
+    <script src="lib/preview.js" defer></script>
+    <script src="lib/svg.js" defer></script>
+    <script src="lib/session.js" defer></script>
+    <script src="lib/draft.js" defer></script>
+    <script src="lib/listbox.js" defer></script>
+    <script src="panel.js" defer></script>
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" /></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6V3z" /><path d="M14 3v4h4" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5" /><path d="M3 16l5-5 4 4 3-3 6 6" /></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z" /><path d="M12 10v5M12 18h.01" /></symbol>
+    </svg>
+
+    <header class="bar">
+      <button id="open" type="button" class="ghost" data-title="openTitle"><svg class="i"><use href="#i-folder" /></svg><span data-text="open">Open</span></button>
+      <span id="file" class="file" hidden><svg class="i"><use href="#i-file" /></svg><span id="file-name"></span><span id="revision" class="revision"></span></span>
+      <div class="picker block-picker">
+        <button id="block" type="button" class="select" aria-labelledby="block-label" hidden><span id="block-label" class="k" data-text="block">Diagram</span><span id="block-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>
+        <ul id="block-list" class="menu"></ul>
+      </div>
+      <button id="save" type="button" class="primary" disabled><span id="save-dot" class="dirty" aria-hidden="true" hidden></span><span data-text="save">Save</span></button>
+      <button id="undo" type="button" class="ghost" hidden><svg class="i"><use href="#i-undo" /></svg><span data-text="undoSave">Undo save</span></button>
+      <button id="export" type="button" disabled><svg class="i"><use href="#i-image" /></svg><span data-text="export">Export SVG</span></button>
+      <span class="spacer"></span>
+      <button id="zoom-out" type="button" class="icon-btn" data-title="zoomOut"><svg class="i"><use href="#i-minus" /></svg></button>
+      <span id="zoom-level" class="zoom">100%</span>
+      <button id="zoom-in" type="button" class="icon-btn" data-title="zoomIn"><svg class="i"><use href="#i-plus" /></svg></button>
+      <button id="fit" type="button" class="icon-btn" data-title="fit"><svg class="i"><use href="#i-fit" /></svg></button>
+    </header>
+    <div id="ask" class="card plain" role="group" aria-labelledby="ask-text" hidden>
+      <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="ask-text"></span></div>
+      <div class="actions">
+        <button id="ask-yes" type="button" class="primary"></button>
+        <button id="ask-no" type="button"></button>
+      </div>
+    </div>
+    <div id="alert" class="card err" role="alert" hidden>
+      <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
+      <div class="actions"><button id="alert-action" type="button" hidden></button></div>
+    </div>
+    <p id="status" class="status" aria-live="polite"></p>
+    <main class="work">
+      <textarea id="source" data-label="source" spellcheck="false" disabled></textarea>
+      <section id="preview" class="preview" data-label="preview">
+        <p id="start" class="note" data-text="start"></p>
+        <p id="note" class="note" hidden></p>
+        <div id="error" class="card err" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="error-text"></span></div>
+          <pre id="error-detail"></pre>
+        </div>
+        <div id="diagram" class="diagram"></div>
+      </section>
+    </main>
+  </body>
+</html>

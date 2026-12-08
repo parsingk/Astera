@@ -310,7 +310,7 @@ export async function fetchBaseRef(
   if (r.cancelled) throw cancelledError()
   if (r.ok) return 'fetched'
   if (await refExists(repo, `refs/remotes/${baseRef}`)) return 'stale'
-  throw new Error(`FETCH_FAILED: could not refresh ${baseRef} from the remote — check the network (${r.stderr})`)
+  throw new Error(`FETCH_FAILED: could not refresh ${baseRef} from the remote; check the network (${r.stderr})`)
 }
 
 export async function localBranchExists(repo: string, branch: string): Promise<boolean> {

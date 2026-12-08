@@ -15,7 +15,7 @@ const hosts = new Map<number, BrowserWindow>()
 /** Keeps a title readable and bounded — it comes from the renderer, which took it from a page. */
 function windowTitle(raw: unknown): string {
   const text = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : ''
-  return text === '' ? 'DevTools' : `DevTools — ${text.slice(0, 80)}`
+  return text === '' ? 'DevTools' : `DevTools: ${text.slice(0, 80)}`
 }
 
 /** Registers `preview.toggleDevTools`. Called from createWindow, which owns the app icon.

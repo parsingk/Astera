@@ -86,38 +86,49 @@ afterAll(async () => {
 
 describe('listClaudeModels', () => {
   it('초기화 응답에서 모델을 읽는다 — 추론을 한 번도 돌리지 않는다', async () => {
-    const r = await listClaudeModels(cli, 'ok')
+    const r = await listClaudeModels(cli, 'ok', 'ko')
     expect(r.error).toBeUndefined()
     expect(r.models.map((m) => m.id)).toEqual(['opus'])
     expect(r.models[0].effortLevels).toEqual(['low', 'high'])
   }, T)
 
   it('CLI 가 답하기 전에 죽으면 그 사유가 남는다 — 던지지 않는다', async () => {
-    const r = await listClaudeModels(cli, 'die')
+    const r = await listClaudeModels(cli, 'die', 'ko')
     expect(r.models).toEqual([])
     expect(r.error).toContain('not logged in')
   }, T)
 
   it('요청이 거절되면 로그인을 의심하라고 말한다', async () => {
-    const r = await listClaudeModels(cli, 'reject')
+    const r = await listClaudeModels(cli, 'reject', 'ko')
     expect(r.models).toEqual([])
     expect(r.error).toContain('로그인')
   }, T)
 
   it('빈 목록도 사유가 있는 실패다 — 빈 드롭다운은 고장으로 읽힌다', async () => {
-    expect((await listClaudeModels(cli, 'empty')).error).toBeTruthy()
+    expect((await listClaudeModels(cli, 'empty', 'ko')).error).toBeTruthy()
   }, T)
 
   // 이 모드는 시스템 줄과 **남의 request_id** 로 온 성공 응답을 던지고 끝낸다. 그것을 자기 답으로
   // 착각하면 목록이 비어 있는 채로 성공한 것처럼 보인다 — 여기서는 답을 못 받고 끝난 것이 정답이다
   it('내가 보낸 요청의 답만 읽는다', async () => {
-    const r = await listClaudeModels(cli, 'noise')
+    const r = await listClaudeModels(cli, 'noise', 'ko')
     expect(r.models).toEqual([])
     expect(r.error).toContain('종료')
   }, T)
 
+  // The reason is shown inside the settings line in the person's language, so it is worded in that language too, and
+  // without a dash holding the sentence open
+  it('사유는 그 사람의 언어로 말한다', async () => {
+    const refused = await listClaudeModels(cli, 'reject', 'en')
+    expect(refused.error).toBe('claude refused the request. Check that the account is logged in')
+    expect((await listClaudeModels(cli, 'noise', 'en')).error).toMatch(/^Exited before answering \(code 0\)/)
+    expect((await listClaudeModels(cli, 'empty', 'ja')).error).toBe('モデル一覧が空です')
+    expect((await listCodexModels(cli, 'reject', 'es')).error).toBe('codex rechazó model/list')
+    expect((await listClaudeModels(cli, 'reject', 'ko')).error).toBe('claude 가 요청을 거절했습니다. 로그인 상태를 확인해 주세요')
+  }, T)
+
   it('설치되지 않은 CLI 도 사유일 뿐이다', async () => {
-    const r = await listClaudeModels(path.join(dir, '없는것'), 'ok')
+    const r = await listClaudeModels(path.join(dir, '없는것'), 'ok', 'ko')
     expect(r.models).toEqual([])
     expect(r.error).toBeTruthy()
   }, T)
@@ -125,7 +136,7 @@ describe('listClaudeModels', () => {
 
 describe('listCodexModels', () => {
   it('model/list 의 답을 읽는다', async () => {
-    const r = await listCodexModels(cli, 'ok')
+    const r = await listCodexModels(cli, 'ok', 'ko')
     expect(r.error).toBeUndefined()
     expect(r.models.map((m) => m.id)).toEqual(['gpt-5.6'])
     // 실측에서 이 배열은 문자열이 아니라 객체였다 — 그것을 놓치면 강도 칸이 조용히 사라진다
@@ -133,7 +144,7 @@ describe('listCodexModels', () => {
   }, T)
 
   it('app-server 가 그 메서드를 모르면 사유가 남는다 — experimental 이라 정상 경로다', async () => {
-    const r = await listCodexModels(cli, 'reject')
+    const r = await listCodexModels(cli, 'reject', 'ko')
     expect(r.models).toEqual([])
     expect(r.error).toContain('model/list')
   }, T)

@@ -17,8 +17,8 @@ export function describeChatRequest(request: ChatRequest, lang: Lang): string {
   if (request.kind === 'question') {
     const qs = request.form.questions
     const blocks = qs.map((q) => {
-      const head = q.header ? `❓ ${q.header} — ${q.question}` : `❓ ${q.question}`
-      const lines = q.options.map((o, i) => (o.description ? `${i + 1}. ${o.label} — ${o.description}` : `${i + 1}. ${o.label}`))
+      const head = q.header ? `❓ ${q.header}: ${q.question}` : `❓ ${q.question}`
+      const lines = q.options.map((o, i) => (o.description ? `${i + 1}. ${o.label}: ${o.description}` : `${i + 1}. ${o.label}`))
       return [head, ...lines].join('\n')
     })
     // The same two hints transcript.ts's replyHint attaches for a terminal session's AskUserQuestion,

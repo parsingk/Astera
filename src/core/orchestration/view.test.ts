@@ -1095,6 +1095,19 @@ describe('snapshotFor — 검사 결과와 자동 수정 진행', () => {
     ])
   })
 
+  // PE-B part 2: a check that could not tell is drawn as one, on the run's graph
+  it('projects a check that could not tell as such, and no other', () => {
+    const round: CheckResult[] = [
+      { configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'no analysis' },
+      { configId: 'plugin:d', name: 'D', status: 'error', summary: 'down' }
+    ]
+    const s = withRuns([run('r1', absPath('p'))], [{ ...task('t1', 'r1', 'blocked'), checks: round }])
+    expect(taskOf(s).checks).toEqual([
+      { configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true },
+      { configId: 'plugin:d', name: 'D', status: 'error' }
+    ])
+  })
+
   // Plugin Phase 5c: a skipped check says so, and a round a person let go on without a check (C9 skip-check) shows what
   // it carries, and which check runs now
   it('a skipped check is projected as skipped, and a resumed round shows its skipped check and the check it runs now', () => {

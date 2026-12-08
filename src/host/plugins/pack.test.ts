@@ -46,14 +46,14 @@ describe('packFolder', () => {
     await fs.writeFile(path.join(dir, 'p.tgz'), packed.tgz)
     await extractPackage(path.join(dir, 'p.tgz'), path.join(dir, 'out'))
     expect(await filesOf(path.join(dir, 'out'))).toEqual(await filesOf(copy))
-    expect(packed.files).toEqual(['README.md', 'package.json', 'ui/index.html', 'ui/panel.css', 'ui/panel.js'])
+    expect(packed.files).toEqual(['LICENSE', 'README.md', 'package.json', 'ui/index.html', 'ui/panel.css', 'ui/panel.js'])
   })
 
   // Phase 2 remaining: a themes-only plugin packs as its manifest and README
   it('packs a themes-only plugin as its manifest and README', async () => {
     const copy = path.join(dir, 'dusk')
     await copyPluginFolder(path.join(examples, 'dusk-theme'), copy)
-    expect((await packFolder(copy)).files).toEqual(['README.md', 'package.json'])
+    expect((await packFolder(copy)).files).toEqual(['LICENSE', 'README.md', 'package.json'])
   })
 
   it('gives the same bytes twice, and after only file times changed', async () => {
@@ -220,5 +220,37 @@ describe('what a package holds, as npm decides it', () => {
     expect((await packFolder(copy)).files).toEqual(['index.js', 'node_modules/a/index.js', 'node_modules/b/index.js', 'package.json'])
     await write(copy, { 'package.json': JSON.stringify({ dependencies: { a: '1.0.0', b: '1.0.0' }, bundleDependencies: ['a'] }) })
     expect((await packFolder(copy)).unpacked).toEqual(['b'])
+  })
+
+  // PE-B part 3 (spec pack): the lockfile npm leaves out records what the bundled node_modules holds, for review
+  it('carries package-lock.json when bundleDependencies names a package, even outside `files`', async () => {
+    const copy = path.join(dir, 'copy')
+    await write(copy, {
+      'package.json': JSON.stringify({ files: ['index.js'], dependencies: { dep: '1.0.0' }, bundleDependencies: ['dep'] }),
+      'package-lock.json': '{"lockfileVersion":3}',
+      'index.js': 'x',
+      'node_modules/dep/index.js': 'd'
+    })
+    const packed = await packFolder(copy)
+    expect(packed.files).toEqual(['index.js', 'node_modules/dep/index.js', 'package-lock.json', 'package.json'])
+    expect(packed.lockfileMissing).toBe(false)
+  })
+
+  it('leaves package-lock.json out when nothing is bundled, byte for byte as the folder without one', async () => {
+    const without = path.join(dir, 'without')
+    await write(without, { 'package.json': JSON.stringify({ dependencies: {} }), 'index.js': 'x' })
+    const withLock = path.join(dir, 'with')
+    await write(withLock, { 'package.json': JSON.stringify({ dependencies: {} }), 'index.js': 'x', 'package-lock.json': '{"lockfileVersion":3}' })
+    const a = await packFolder(without)
+    const b = await packFolder(withLock)
+    expect(b.files).toEqual(['index.js', 'package.json'])
+    expect(b.tgz.equals(a.tgz)).toBe(true)
+    expect(b.lockfileMissing).toBe(false)
+  })
+
+  it('says the lockfile is missing for bundled dependencies without one', async () => {
+    const copy = path.join(dir, 'copy')
+    await write(copy, { 'package.json': JSON.stringify({ dependencies: { dep: '1.0.0' }, bundleDependencies: ['dep'] }), 'index.js': 'x', 'node_modules/dep/index.js': 'd' })
+    expect((await packFolder(copy)).lockfileMissing).toBe(true)
   })
 })

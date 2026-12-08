@@ -1,9 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { execFile } from 'node:child_process'
 import { promises as fs, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { pluginDevCommand } from './pluginDev'
+
+const git = (cwd: string, ...args: string[]): Promise<unknown> => promisify(execFile)('git', args, { cwd })
 
 // Phase 2 step 4a (spec E4): the plugin author's commands answered in the CLI process, without a Host.
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -35,7 +39,7 @@ describe('astera plugins validate', () => {
     if (both.ok) throw new Error('expected a failure')
     // That this Astera would not run it is a warning beside the problems, not one of them (final review m2)
     expect(both.error.message).toMatch(/^bad would not install: UI_MISSING: the ui ui\/index\.html is not a file in the plugin$/)
-    expect(both.error.details).toMatchObject({ warnings: [{ code: 'INCOMPATIBLE' }] })
+    expect(both.error.details).toMatchObject({ warnings: [{ code: 'INCOMPATIBLE' }, { code: 'LICENSE_MISSING' }, { code: 'LICENSE_FILE_MISSING' }] })
   })
 
   it('needs --path, and says a folder that is not there is not one (exit 2)', async () => {
@@ -85,6 +89,52 @@ describe('astera plugins init', () => {
     expect(kind).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'plugins init needs --template ui, host, check or source' } })
     const none = await pluginDevCommand({ cmd: 'plugins-init', args: { template: 'ui' }, cwd: dir, version: '1.6.0' })
     expect(none).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'plugins init needs the plugin name: astera plugins init <name> --template <kind>' } })
+    expect(await fs.readdir(dir)).toEqual([])
+  })
+
+  it('writes Apache-2.0 unless --license says otherwise', async () => {
+    const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'plain', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!r.ok) throw new Error(r.error.message)
+    expect(r.body.files).toContain('LICENSE')
+    expect(JSON.parse(await fs.readFile(path.join(dir, 'plain', 'package.json'), 'utf8')).license).toBe('Apache-2.0')
+    expect(await fs.readFile(path.join(dir, 'plain', 'LICENSE'), 'utf8')).toMatch(/^ +Apache License\n +Version 2\.0, January 2004\n/)
+  })
+
+  it('init --license MIT takes --author', async () => {
+    const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'mit', template: 'host', license: 'MIT', author: 'Ada Lovelace' }, cwd: dir, version: '1.6.0' })
+    if (!r.ok) throw new Error(r.error.message)
+    expect(JSON.parse(await fs.readFile(path.join(dir, 'mit', 'package.json'), 'utf8')).license).toBe('MIT')
+    expect(await fs.readFile(path.join(dir, 'mit', 'LICENSE'), 'utf8')).toMatch(new RegExp(`^MIT License\\n\\nCopyright \\(c\\) ${new Date().getFullYear()} Ada Lovelace\\n`))
+  })
+
+  it('init --license MIT reads git user.name in the folder it writes into', async () => {
+    await git(dir, 'init', '-q')
+    await git(dir, 'config', 'user.name', 'Grace Hopper')
+    const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'from-git', template: 'check', license: 'MIT' }, cwd: dir, version: '1.6.0' })
+    if (!r.ok) throw new Error(r.error.message)
+    expect(await fs.readFile(path.join(dir, 'from-git', 'LICENSE'), 'utf8')).toMatch(/^MIT License\n\nCopyright \(c\) \d{4} Grace Hopper\n/)
+  })
+
+  it('init --license MIT with no author anywhere refuses, naming --author, and writes nothing', async () => {
+    const empty = path.join(dir, 'empty.gitconfig')
+    await fs.writeFile(empty, '')
+    const saved = { global: process.env.GIT_CONFIG_GLOBAL, nosystem: process.env.GIT_CONFIG_NOSYSTEM }
+    process.env.GIT_CONFIG_GLOBAL = empty
+    process.env.GIT_CONFIG_NOSYSTEM = '1'
+    try {
+      const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'nobody', template: 'host', license: 'MIT' }, cwd: dir, version: '1.6.0' })
+      expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/--author/) } })
+    } finally {
+      for (const [key, value] of [['GIT_CONFIG_GLOBAL', saved.global], ['GIT_CONFIG_NOSYSTEM', saved.nosystem]] as const)
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    }
+    expect(await fs.readdir(dir)).toEqual(['empty.gitconfig'])
+  })
+
+  it('init --license GPL-3.0 is refused, naming the two it writes', async () => {
+    const r = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'gpl', template: 'host', license: 'GPL-3.0' }, cwd: dir, version: '1.6.0' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/Apache-2\.0.*MIT/) } })
     expect(await fs.readdir(dir)).toEqual([])
   })
 })
@@ -189,6 +239,54 @@ describe('astera plugins pack and dependencies', () => {
     })
     expect((await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))).toEqual([])
   })
+
+  // PE-J design §4: pack says what validate says of an SDK copy nothing imports, and still writes the package
+  it('passes the SDK warning on with the package it writes', async () => {
+    const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'sdkcopy', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!init.ok) throw new Error(init.error.message)
+    const pkgFile = path.join(dir, 'sdkcopy', 'package.json')
+    const SDK = '@astera-app/plugin-sdk'
+    await fs.writeFile(pkgFile, JSON.stringify({ ...JSON.parse(await fs.readFile(pkgFile, 'utf8')), dependencies: { [SDK]: '0.4.0' }, bundleDependencies: [SDK] }))
+    await fs.mkdir(path.join(dir, 'sdkcopy', 'node_modules', '@astera-app', 'plugin-sdk'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'sdkcopy', 'node_modules', '@astera-app', 'plugin-sdk', 'package.json'), JSON.stringify({ name: SDK, version: '0.4.0' }))
+    await fs.writeFile(path.join(dir, 'sdkcopy', 'node_modules', '@astera-app', 'plugin-sdk', 'index.js'), 'export {}')
+    await fs.writeFile(path.join(dir, 'sdkcopy', 'package-lock.json'), JSON.stringify({ name: 'sdkcopy', lockfileVersion: 3, packages: {} }))
+    const r = await pluginDevCommand({ cmd: 'plugins-pack', args: { path: 'sdkcopy' }, cwd: dir, version: '1.6.0' })
+    expect(r.ok).toBe(true)
+    expect(r.ok && (r.body.warnings as { code: string }[]).map((w) => w.code)).toContain('SDK_UNUSED')
+    expect((await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))).toEqual(['sdkcopy-0.1.0.tgz'])
+  })
+
+  // PE-J final review M1: pack judges the package it made, so a test that imports the SDK and does not ship hides nothing
+  it('warns of the SDK copy in the package even when a file it leaves out imports the SDK', async () => {
+    const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'sdkleft', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!init.ok) throw new Error(init.error.message)
+    const SDK = '@astera-app/plugin-sdk'
+    const pkgFile = path.join(dir, 'sdkleft', 'package.json')
+    const pkg = JSON.parse(await fs.readFile(pkgFile, 'utf8'))
+    await fs.writeFile(pkgFile, JSON.stringify({ ...pkg, files: [pkg.astera.entry], dependencies: { [SDK]: '0.4.0' }, bundleDependencies: [SDK] }))
+    await fs.mkdir(path.join(dir, 'sdkleft', 'node_modules', '@astera-app', 'plugin-sdk'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'sdkleft', 'node_modules', '@astera-app', 'plugin-sdk', 'package.json'), JSON.stringify({ name: SDK, version: '0.4.0' }))
+    await fs.writeFile(path.join(dir, 'sdkleft', 'node_modules', '@astera-app', 'plugin-sdk', 'index.js'), 'export {}')
+    await fs.writeFile(path.join(dir, 'sdkleft', 'package-lock.json'), JSON.stringify({ name: 'sdkleft', lockfileVersion: 3, packages: {} }))
+    await fs.mkdir(path.join(dir, 'sdkleft', 'test'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'sdkleft', 'test', 'def.test.mjs'), `import { definePlugin } from '${SDK}'\n`)
+    const r = await pluginDevCommand({ cmd: 'plugins-pack', args: { path: 'sdkleft' }, cwd: dir, version: '1.6.0' })
+    expect(r.ok && (r.body.warnings as { code: string }[]).map((w) => w.code)).toContain('SDK_UNUSED')
+  })
+
+  // PE-B part 3 (spec pack): bundled dependencies with nothing recording their versions are packed, and said so
+  it('pack answers LOCKFILE_MISSING as a warning and still writes the package', async () => {
+    const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'bundled', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!init.ok) throw new Error(init.error.message)
+    const pkgFile = path.join(dir, 'bundled', 'package.json')
+    await fs.writeFile(pkgFile, JSON.stringify({ ...JSON.parse(await fs.readFile(pkgFile, 'utf8')), dependencies: { dep: '1.0.0' }, bundleDependencies: ['dep'] }))
+    await fs.mkdir(path.join(dir, 'bundled', 'node_modules', 'dep'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'bundled', 'node_modules', 'dep', 'index.js'), 'x')
+    const r = await pluginDevCommand({ cmd: 'plugins-pack', args: { path: 'bundled' }, cwd: dir, version: '1.6.0' })
+    expect(r).toMatchObject({ ok: true, body: { warnings: [{ code: 'LOCKFILE_MISSING', message: expect.stringMatching(/package-lock\.json/) }] } })
+    expect((await fs.readdir(dir)).filter((n) => n.endsWith('.tgz'))).toEqual(['bundled-0.1.0.tgz'])
+  })
 })
 
 describe('astera plugins test', () => {
@@ -216,6 +314,25 @@ describe('astera plugins test', () => {
     await fs.rm(path.join(dir, 'set', 'index.mjs'))
     const broken = await pluginDevCommand({ cmd: 'plugins-test', args: { path: 'set' }, cwd: dir, version: '1.6.0', launcher: '/x' })
     expect(broken).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringMatching(/would not install: ENTRY_MISSING/) } })
+  })
+
+  // PE-B part 3, Review Focus 4: a fixture file that does not read stops the run before any plugin starts
+  it('test --fixtures with a file that is not JSON is FAILED naming the file, and starts nothing', async () => {
+    const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'fixed', template: 'host' }, cwd: dir, version: '1.6.0' })
+    if (!init.ok) throw new Error(init.error.message)
+    await fs.writeFile(path.join(dir, 'answers.json'), '{ not json')
+    const r = await pluginDevCommand({ cmd: 'plugins-test', args: { path: 'fixed', fixtures: 'answers.json' }, cwd: dir, version: '1.6.0', launcher: '/nowhere/plugin-host.js' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringContaining(path.join(dir, 'answers.json')) } })
+    if (r.ok) throw new Error('expected a failure')
+    expect(r.error.details).toBeUndefined()
+    await fs.writeFile(path.join(dir, 'answers.json'), JSON.stringify({ host: 'all' }))
+    const shape = await pluginDevCommand({ cmd: 'plugins-test', args: { path: 'fixed', fixtures: 'answers.json' }, cwd: dir, version: '1.6.0', launcher: '/nowhere/plugin-host.js' })
+    expect(shape).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringMatching(/host /) } })
+  })
+
+  it('--fixtures with a missing file is INVALID_ARGUMENTS', async () => {
+    const r = await pluginDevCommand({ cmd: 'plugins-test', args: { path: 'anything', fixtures: 'missing.json' }, cwd: dir, version: '1.6.0', launcher: '/x' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringContaining('missing.json') } })
   })
 
   it('runs with the launcher the app ships beside the CLI', () => {

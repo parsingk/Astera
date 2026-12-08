@@ -1,8 +1,11 @@
 import { describe, it, expect, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcLike } from '../sessions/proc'
-import { openAcpSession, AcpFailure, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, type AcpSession } from './client'
+import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, type AcpSession } from './client'
 
 const FAKE = fileURLToPath(new URL('./__fixtures__/fakeAgent.mjs', import.meta.url))
 
@@ -47,7 +50,7 @@ function launch(mode: string, extra: string[] = []): ProcLike {
   return proc
 }
 
-async function open(mode: string, extra: string[] = [], timeouts?: { initializeMs?: number; newSessionMs?: number }): Promise<{ s: AcpSession; logs: string[]; proc: ProcLike }> {
+async function open(mode: string, extra: string[] = [], timeouts?: { initializeMs?: number; newSessionMs?: number; cancelMs?: number }): Promise<{ s: AcpSession; logs: string[]; proc: ProcLike }> {
   const proc = launch(mode, extra)
   const logs: string[] = []
   const s = await bounded(openAcpSession({ proc, cwd: process.cwd(), clientVersion: '9.9.9', log: (l) => logs.push(l), timeouts }))
@@ -192,6 +195,15 @@ describe('openAcpSession over a scripted process', () => {
     s.close()
   })
 
+  it('cancel with no turn in flight sends nothing and resolves at once', async () => {
+    const { proc, written } = scripted((m) => (m.method === 'initialize' ? INIT : { sessionId: 's9' }))
+    const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
+    await bounded(s.cancel(), 1000)
+    expect(written.some((m) => m.method === 'session/cancel')).toBe(false)
+    s.close()
+    await bounded(s.cancel(), 1000)
+  })
+
   it('close kills the process tree once and is idempotent', async () => {
     const { proc, killed } = scripted((m) => (m.method === 'initialize' ? INIT : { sessionId: 's9' }))
     const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
@@ -292,6 +304,40 @@ describe('openAcpSession over the fake agent', () => {
     expect(f.kind).toBe('exited')
     expect(f.stderrTail).toContain('out of memory')
     expect(f.message).toContain('3')
+  })
+
+  it('cancel sends session/cancel for the session and resolves when the agent ends the turn cancelled', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-acp-cancel-'))
+    try {
+      const record = path.join(dir, 'record.jsonl')
+      const { s } = await open('cancellable', ['--record', record])
+      const turn = s.prompt('x')
+      await until(() => (fs.existsSync(record) ? true : undefined))
+      const t0 = Date.now()
+      await bounded(s.cancel())
+      expect(Date.now() - t0).toBeLessThan(CANCEL_WAIT_MS)
+      expect(await bounded(turn)).toMatchObject({ stopReason: 'cancelled' })
+      expect(fs.readFileSync(record, 'utf8')).toContain(JSON.stringify('cancel s1'))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('cancel gives an agent that ignores it the wait, then resolves with the turn still open', async () => {
+    const { s, proc } = await open('hang-prompt', [], { cancelMs: 300 })
+    const turn = s.prompt('x')
+    let settled = false
+    turn.then(() => (settled = true), () => (settled = true))
+    await new Promise((r) => setTimeout(r, 100))
+    const t0 = Date.now()
+    await bounded(s.cancel())
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(250)
+    expect(settled).toBe(false)
+    expect(alive(proc.pid)).toBe(true)
+  })
+
+  it('waits 5 seconds for a cancelled turn by default', () => {
+    expect(CANCEL_WAIT_MS).toBe(5_000)
   })
 
   it('close during a pending prompt rejects quietly with protocol/closed, never exited', async () => {

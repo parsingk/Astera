@@ -5,9 +5,11 @@ import path from 'node:path'
 import {
   EMPTY_REVIEWER_SETTINGS,
   MAX_EXTERNAL_REVIEWERS,
+  OPENCODE_MIN_VERSION,
   REVIEWER_PRESETS,
   chosenReviewer,
   newExternalReviewerId,
+  presetOf,
   reviewerSettingsOf
 } from './externalReviewers'
 import { readReviewerSettings } from './externalReviewersFile'
@@ -123,8 +125,38 @@ describe('helpers', () => {
     expect(REVIEWER_PRESETS).toEqual([
       { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
       { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
-      { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'] }
+      { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
     ])
+  })
+  it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {
+    expect(OPENCODE_MIN_VERSION).toBe('1.19.6')
+  })
+  it('keeps the preset an agent was added from, and drops a key no preset has', () => {
+    expect(of([entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })]).reviewers[0].preset).toBe('opencode')
+    expect(of([entry({ preset: 'cursor' })]).reviewers[0]).not.toHaveProperty('preset')
+    expect(of([entry({ preset: 3 })]).reviewers[0]).not.toHaveProperty('preset')
+  })
+})
+
+describe('presetOf', () => {
+  it('reads the stored key while the command is still that preset’s program', () => {
+    expect(presetOf({ command: 'opencode', args: ['--print-logs', 'acp'], preset: 'opencode' })).toBe('opencode')
+  })
+  it('recognises a record saved before the key by its command’s file name and first argument', () => {
+    expect(presetOf({ command: 'opencode', args: ['acp'] })).toBe('opencode')
+    expect(presetOf({ command: 'C:\\Users\\a\\AppData\\Roaming\\npm\\opencode.cmd', args: ['acp'] })).toBe('opencode')
+    expect(presetOf({ command: '/usr/local/bin/opencode', args: ['acp', '--port', '0'] })).toBe('opencode')
+    expect(presetOf({ command: 'OpenCode.exe', args: ['acp'] })).toBe('opencode')
+    expect(presetOf({ command: 'gemini', args: ['--acp'] })).toBe('gemini')
+  })
+  it('does not take a stored key over a command that is another program', () => {
+    expect(presetOf({ command: 'gemini', args: ['--acp'], preset: 'opencode' })).toBe('gemini')
+    expect(presetOf({ command: 'my-agent', args: ['acp'], preset: 'opencode' })).toBeNull()
+  })
+  it('is null for a command no preset names, or a preset program without its argument', () => {
+    expect(presetOf({ command: 'my-agent', args: [] })).toBeNull()
+    expect(presetOf({ command: 'opencode', args: ['serve'] })).toBeNull()
+    expect(presetOf({ command: 'opencode', args: [] })).toBeNull()
   })
 })
 

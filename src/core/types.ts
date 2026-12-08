@@ -1,3 +1,4 @@
+import type { PanelAnswer, PanelAsk } from './plugins/broker'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
 import type { GitHubLifecycleDefaults } from './github/lifecycleDefaults'
@@ -16,7 +17,7 @@ import type {
 } from './kube/types'
 import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
-import type { ReviewerSettings } from './settings/externalReviewers'
+import type { PresetKey, ReviewerSettings } from './settings/externalReviewers'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
@@ -549,6 +550,8 @@ export interface JobCheck {
   unstable?: true
   /** A person let the round go on without it (plugin Phase 5 C9 skip-check); its status is not-run */
   skipped?: true
+  /** It ran but could not tell whether the work passes (CheckResult.unknown, PE-B part 2); its status is error */
+  unknown?: true
   /** It ran outside any sandbox though the Task's workers were sandboxed (CheckResult.outsideSandbox, Task K) */
   outsideSandbox?: true
 }
@@ -1004,8 +1007,9 @@ export interface CoreEvents {
    *  renderer replaces the map, never merges — an account that dropped out has no reading to show. */
   'usage:accounts-updated': Record<string, AccountUsage>
   /** A desktop notification was clicked. Main has already raised the window; the renderer activates
-   *  that session's tab, through the path the tab bar already uses (design doc §7). */
-  'notify:activate': { sessionId: string }
+   *  that session's tab, through the path the tab bar already uses (design doc §7), or opens the place
+   *  `open` names for a notice no session owns (PE-D part 2a: a revoked plugin opens Settings, Plugins). */
+  'notify:activate': { sessionId: string; open?: 'plugins' }
   /** An install running on the screen shown when neither CLI is present. `start` carries the command
    *  as one line so the screen can show what it is about to run; `out` is a chunk of the installer's
    *  own output, stdout and stderr together, because an installer says most of what matters on the
@@ -1087,6 +1091,16 @@ export interface CoreEvents {
   'problems:changed': null
   /** The Host's plugin list differs from the last one main read (Phase 2 remaining): ask plugins.list again. */
   'plugins:changed': null
+  /** An agent's change waits for the person in a plugin's panel, or no longer does (plugin agent tools design §3). */
+  /** A plugin's Host code changed one of its status bar items (batch C design §1a); an empty text is the manifest's. */
+  'plugins:status-text': { plugin: string; item: string; text: string }
+  /** A source plugin's panel asked for the window that makes a Job from one of its items (batch C design §1b). */
+  'plugins:source-job': { projectPath: string; source: string; item: string }
+  'plugins:attention': { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string; project: string | null } | { t: 'plugin-attention-end'; plugin: string; callId: string }
+  /** A plugin panel asks the person something (PE-B part 1, main/plugins/panelAsk.ts): answered with plugins.answer. */
+  'plugins:ask': { id: string; ask: PanelAsk }
+  /** Main stopped waiting for that ask: it leaves the screen. */
+  'plugins:askGone': string
   /** One of the app's keys was pressed in a page shown in a <webview> (a plugin panel, a browser tab), which never passes
    *  it to this document: main kept it from the page (main/pageKeys.ts), and the renderer runs it as from a text field
    *  (test matrix T17, finding A1). */
@@ -1683,8 +1697,9 @@ export interface CoreApi {
     // External reviewers registered and the one chosen (spec 3.1). The set returns the narrowed value it stored.
     getReviewerSettings(): Promise<ReviewerSettings>
     setReviewerSettings(next: ReviewerSettings): Promise<ReviewerSettings>
-    // Initialize and session/new against a registered reviewer's command, in a temporary folder (spec section 4, Test).
-    testExternalReviewer(reviewer: { command: string; args: string[] }): Promise<ReviewerProbe>
+    // Initialize and session/new against a registered reviewer's command, in a temporary folder (spec section 4, Test);
+    // first the version gate of the preset it was added from.
+    testExternalReviewer(reviewer: { command: string; args: string[]; preset?: PresetKey }): Promise<ReviewerProbe>
     // What an MCP client may do through `astera mcp serve`. See McpAccess.
     getMcpAccess(): Promise<McpAccess>
     setMcpAccess(v: McpAccess): Promise<void>
@@ -2205,8 +2220,8 @@ export interface OrchApi {
 /** An answer to one of Settings › Plugins' calls (main/host/pluginsRoute.ts): the Host's body, or why there is none.
  *  `code` is the Host's own when it sends one, else one for its status (INVALID_ARGUMENTS, FORBIDDEN, NOT_FOUND,
  *  CONFLICT, NOT_SUPPORTED, FAILED), or HOST_NOT_RUNNING (nothing was sent), TIMEOUT or HOST_LOST (it was, and the
- *  change may have been made). */
-export type PluginsCallAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string; reason?: string }
+ *  change may have been made). `cancelled` marks an install a person cancelled (PE-E part 1). */
+export type PluginsCallAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string; reason?: string; cancelled?: true }
 
 /** Where a plugin is installed from: a folder on this machine, or a package on npm (plugins 2e). */
 export type PluginSource = { path: string } | { npm: string }
@@ -2232,6 +2247,8 @@ export interface PluginPanelsApi {
     panelId: string,
     projectRoot: string | null
   ): Promise<{ ok: true; url: string; partition: string } | { ok: false; code: PanelRefusalCode; reason: string }>
+  /** The theme table the renderer applied (core/theme/panelTheme.ts panelThemeVars), for every open and later panel. */
+  setPanelTheme(vars: Record<string, string>): Promise<void>
 }
 
 export interface PluginsApi {
@@ -2240,9 +2257,13 @@ export interface PluginsApi {
   inspect(source: PluginSource): Promise<PluginsCallAnswer>
   /** `grant` is what the person left checked; `expect` is what they were shown, which the Host checks the copy against
    *  (and, from npm, the version it fetches). */
-  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string } }): Promise<PluginsCallAnswer>
+  /** `data: 'restore'`: going back, the data backed up from that version is put back (PE-D part 2b). */
+  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
   setEnabled(id: string, enabled: boolean): Promise<PluginsCallAnswer>
-  remove(id: string): Promise<PluginsCallAnswer>
+  /** `deleteData`: its settings, panel data and backups go too; otherwise they are kept (PE-D part 3). */
+  /** `deleteData`: its settings and data go too (PE-D part 3); `keptOnly`: only the kept data of an id no longer installed,
+   *  refused for one installed again (Settings' Delete, final review m9). */
+  remove(id: string, o?: { deleteData?: boolean; keptOnly?: boolean }): Promise<PluginsCallAnswer>
   logs(id: string, lines: number): Promise<PluginsCallAnswer>
   /** The Plugin Inspector (Phase 2 remaining): one plugin with its call counts, its checks, its recent records. */
   get(id: string): Promise<PluginsCallAnswer>
@@ -2252,12 +2273,32 @@ export interface PluginsApi {
    *  an exact version installed from it, and Safe Mode. */
   catalog(refresh: boolean): Promise<PluginsCallAnswer>
   catalogInspect(a: { id: string; version?: string }): Promise<PluginsCallAnswer>
-  catalogConfigure(a: { url: string; keys: { id: string; publicKey: string }[] } | { clear: true }): Promise<PluginsCallAnswer>
-  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string } }): Promise<PluginsCallAnswer>
+  catalogConfigure(a: { url: string; keys: { id: string; publicKey: string }[] } | { clear: true } | { autoCheck: boolean }): Promise<PluginsCallAnswer>
+  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
+  /** PE-D part 2b: lets an install from the catalog that is set update by itself, or no longer. */
+  autoUpdate(id: string, on: boolean): Promise<PluginsCallAnswer>
+  /** PE-E part 1: what each install and catalog download is doing (`{ changes }`). */
+  progress(): Promise<PluginsCallAnswer>
+  /** PE-E part 1: cancels the install or catalog download of `id` before it is placed. */
+  cancel(id: string): Promise<PluginsCallAnswer>
   safeMode(on: boolean): Promise<PluginsCallAnswer>
   settings(id: string): Promise<PluginsCallAnswer>
   configure(id: string, set: Record<string, string | boolean>, unset: string[]): Promise<PluginsCallAnswer>
+  /** PE-B part 1: what a plugin's panels were allowed (its origins, its panel secrets by name and their origins, the
+   *  size of its stored state), and taking one of them back. */
+  grants(id: string): Promise<PluginsCallAnswer>
+  revoke(id: string, what: { origin: string } | { secret: string } | { storage: true }): Promise<PluginsCallAnswer>
+  /** PE-B part 1: the window's answer to a plugin panel's ask, by its id. */
+  answer(id: string, answer: PanelAnswer): Promise<void>
+  /** The window put that ask on screen: the person's time starts now. */
+  askShown(id: string): Promise<void>
+  /** "Open in <panel>": the panel gets the file once it listens. */
+  openFileIn(pluginId: string, panelId: string, path: string): Promise<{ ok: true } | { ok: false; code: string; reason: string }>
 }
+
+/** What main's Host route answers: PluginsApi without what main answers itself for the window (a panel's ask, Open in
+ *  panel). */
+export type PluginsHostApi = Omit<PluginsApi, 'answer' | 'askShown' | 'openFileIn'>
 
 /** Settings › Extensions (Agent Control Plane release 1 design §4.10): the Host's `extensions-*` commands, as the app.
  *  Every answer carries names only; no environment value reaches the renderer. */

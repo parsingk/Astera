@@ -4,7 +4,10 @@
 // Node-free (the renderer's settings pane and AppApi in types.ts use it): the Host's file read is in
 // externalReviewersFile.ts.
 
-export interface ExternalReviewer { id: string; name: string; command: string; args: string[] }
+export type PresetKey = 'gemini' | 'copilot' | 'opencode'
+/** `preset`: the preset the agent was added from (batch C 9), absent on a custom agent and on one saved before the key was
+ *  kept; presetOf reads it. */
+export interface ExternalReviewer { id: string; name: string; command: string; args: string[]; preset?: PresetKey }
 export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: string | null }
 
 export const MAX_EXTERNAL_REVIEWERS = 10
@@ -15,11 +18,33 @@ const LINE_BREAK = /[\r\n]/
 
 export const EMPTY_REVIEWER_SETTINGS: ReviewerSettings = { reviewers: [], reviewBy: null }
 
-export const REVIEWER_PRESETS: readonly { key: 'gemini' | 'copilot' | 'opencode'; name: string; command: string; args: string[] }[] = [
+/** The oldest OpenCode Astera starts (batch C 9): the version the real start check passed (Test, a failed turn, a cancel
+ *  mid turn), the only one tried, measured 2026-12-07. */
+export const OPENCODE_MIN_VERSION = '1.19.6'
+
+/** `version`: how to ask the agent's version, and the oldest Astera starts where one is known (acp/version.ts). */
+export interface ReviewerPreset { key: PresetKey; name: string; command: string; args: string[]; version?: { args: string[]; min?: string } }
+
+export const REVIEWER_PRESETS: readonly ReviewerPreset[] = [
   { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
   { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
-  { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'] }
+  { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
 ]
+
+const PRESET_KEYS: ReadonlySet<string> = new Set(REVIEWER_PRESETS.map((p) => p.key))
+
+/** A command's program name: its last path part, without a Windows launcher's extension, in lower case. */
+const programOf = (command: string): string =>
+  (command.split(/[\\/]/).pop() ?? '').replace(/\.(exe|cmd|bat|com|ps1)$/i, '').toLowerCase()
+
+/** The preset an agent is: the stored key while its command is still that preset's program, else the preset whose program
+ *  and first argument its command line starts with (a record saved before the key was kept), else null. */
+export function presetOf(r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): PresetKey | null {
+  const program = programOf(r.command)
+  const stored = REVIEWER_PRESETS.find((p) => p.key === r.preset)
+  if (stored !== undefined && stored.command === program) return stored.key
+  return REVIEWER_PRESETS.find((p) => p.command === program && r.args[0] === p.args[0])?.key ?? null
+}
 
 /** A command that names a path relative to where it runs (`./agent`, `bin\agent`): the agent runs in the reviewed folder,
  *  which the reviewed work can write, so such a command would let that work choose the program (final fix wave A2). A bare
@@ -39,7 +64,8 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (!name || name.length > MAX_NAME_LENGTH || LINE_BREAK.test(name)) return null
   if (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command)) return null
   if (!Array.isArray(o.args) || o.args.length > MAX_ARGS || !o.args.every((a) => typeof a === 'string')) return null
-  return { id: o.id, name, command, args: [...(o.args as string[])] }
+  const preset = typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}
+  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset }
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never

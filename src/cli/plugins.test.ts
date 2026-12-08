@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
-import { approvalMessage, configureArgs, configureStdinError, doctorEnd, installPlugin } from './plugins'
+import { approvalMessage, approvalOf, configureArgs, configureStdinError, doctorEnd, installPlugin } from './plugins'
 import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
 
 const INSPECTION = {
@@ -130,6 +130,121 @@ describe('installPlugin', () => {
   })
 })
 
+// PE-D part 1 (source pinning): an install from another source says where the installed copy came from, and --yes carries
+// back the key the inspect gave, as it carries the version
+describe('a source change', () => {
+  const CHANGED = { ...INSPECTION, installed: { version: '0.9.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: true, replaces: 'folder:/a' } }
+
+  it('the approval names the source it replaces when it changes', () => {
+    expect(approvalMessage(CHANGED)).toContain('It replaces 0.9.0 installed from the folder /a.')
+    // Plugin agent tools design §1: the tools an agent may call, the ones that change things named
+    const tools = { ...INSPECTION, agentTools: [{ name: 'query', title: 'Run a read', effect: 'read' }, { name: 'write', title: 'Run a write', effect: 'change' }] }
+    expect(approvalMessage(tools)).toContain(' Agents may call its tools: query, write (write changes things, each time with your approval in its panel).')
+    expect(approvalMessage({ ...CHANGED, installed: { ...(CHANGED as { installed: object }).installed, change: { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: [], newTools: ['logs'], toolsNowChange: ['query'] } } })).toContain(
+      ' New agent tools: logs. Agent tools that now change things: query.'
+    )
+    expect(approvalMessage({ ...CHANGED, installed: { version: '0.9.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false } })).toContain(
+      'It replaces the installed 0.9.0.'
+    )
+  })
+
+  // PE-D part 3: an install over the kept data of a removed plugin says what becomes of it
+  it('approvalMessage says kept data will be used or deleted', () => {
+    const at = new Date(2026, 11, 4, 9, 30).getTime()
+    const kept = (used: boolean) => ({ ...INSPECTION, kept: { from: { kind: 'npm' }, keptAt: at, used } })
+    expect(approvalMessage(kept(true))).toContain(' It uses the settings and panel data kept from the earlier install (2026-12-04).')
+    expect(approvalMessage(kept(false))).toContain(' It deletes the settings and panel data kept from an earlier install from another place (2026-12-04).')
+    expect(approvalMessage(INSPECTION)).not.toContain('kept')
+  })
+
+  it('--yes passes expect.replaces from the inspect it printed', async () => {
+    const h = host({ status: 200, body: CHANGED })
+    await installPlugin({ args: { path: 'jira', yes: true }, cwd: CWD, request: undefined, call: h.call })
+    expect(h.calls[1].args.expect).toEqual({ name: '@acme/astera-jira', version: '1.0.0', replaces: 'folder:/a' })
+  })
+})
+
+// PE-D part 2b: an update says what it changes, --yes grants only what was granted before, going back asks about the data
+describe('approving an update', () => {
+  const change = (over: Record<string, unknown> = {}) => ({ newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['jobs.read'], ...over })
+  const update = (over: Record<string, unknown> = {}, version = '1.1.0') => ({ ...INSPECTION, version, installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: change(over) } })
+  const BACK = update({ downgrade: true, backup: { version: '0.9.0', at: new Date(2026, 11, 3, 1, 0).getTime() } }, '0.9.0')
+
+  it('asks without --yes or --grant, and --yes grants only what was granted before', () => {
+    expect(approvalOf(update(), {})).toEqual({ ask: true })
+    expect(approvalOf(update(), { yes: true })).toEqual({ grant: ['jobs.read'] })
+    expect(approvalOf(update(), { grant: 'jobs.read,jobs.create' })).toEqual({ grant: ['jobs.read', 'jobs.create'] })
+    // A first install keeps today's --yes
+    expect(approvalOf(INSPECTION, { yes: true })).toEqual({ grant: ['jobs.read', 'jobs.create'] })
+  })
+
+  it('refuses --yes on an update that asks for something new or changes trust or publisher, naming it', () => {
+    const r = approvalOf(update({ newPermissions: ['jobs.create'], trust: { from: 'restricted-ui', to: 'trusted', raised: true } }), { yes: true })
+    expect(r).toEqual({
+      status: 400,
+      body: {
+        error:
+          '--yes grants only what was granted before, and this update changes that: new permission jobs.create; trust level restricted-ui to trusted; approve with --grant <list>, naming what to grant'
+      }
+    })
+    // Review Focus 3: a widened origin alone
+    const wider = approvalOf(update({ newOrigins: [{ origin: 'https://a.example', access: 'send', widened: true }] }), { yes: true }) as { body: { error: string } }
+    expect(wider.body.error).toContain('send access to https://a.example')
+    expect(approvalOf(update({ newPermissions: ['jobs.create'] }), { grant: 'jobs.read' })).toEqual({ grant: ['jobs.read'] })
+  })
+
+  it('a withheld permission is not in the grant --yes sends', () => {
+    // Review Focus 4: asked before and withheld, so not carried
+    expect(approvalOf(update({ carried: [] }), { yes: true })).toEqual({ grant: [] })
+  })
+
+  it('going back needs --restore-data or --keep-data, one of them, and a backup to restore', () => {
+    expect(approvalOf(BACK, { yes: true })).toEqual({ ask: true })
+    expect(approvalOf(BACK, { grant: 'jobs.read' })).toEqual({ ask: true })
+    expect(approvalOf(BACK, { yes: true, restoreData: true })).toEqual({ grant: ['jobs.read'], data: 'restore' })
+    expect(approvalOf(BACK, { yes: true, keepData: true })).toEqual({ grant: ['jobs.read'] })
+    expect(approvalOf(BACK, { yes: true, restoreData: true, keepData: true })).toEqual({ status: 400, body: { error: '--restore-data and --keep-data are two answers; give one' } })
+    expect(approvalOf(update(), { yes: true, keepData: true })).toEqual({ status: 400, body: { error: '--restore-data and --keep-data are for going back to an older version' } })
+    expect(approvalOf(update({ downgrade: true }, '0.9.0'), { yes: true, restoreData: true })).toEqual({
+      status: 409,
+      body: { error: 'there is no backup from 0.9.0 to restore; use --keep-data' }
+    })
+    // A dev install takes no backup and restores none: going back there needs no data choice
+    expect(approvalOf(BACK, { yes: true }, { dev: true })).toEqual({ grant: ['jobs.read'] })
+  })
+
+  it('installPlugin sends data: restore with --restore-data', async () => {
+    const h = host({ status: 200, body: BACK })
+    await installPlugin({ args: { path: 'jira', yes: true, restoreData: true }, cwd: CWD, request: undefined, call: h.call })
+    expect(h.calls[1].args).toMatchObject({ grant: ['jobs.read'], data: 'restore' })
+    const refused = host({ status: 200, body: update({ newPermissions: ['jobs.create'] }) })
+    expect(await installPlugin({ args: { path: 'jira', yes: true }, cwd: CWD, request: undefined, call: refused.call })).toMatchObject({ status: 400 })
+    expect(refused.calls).toHaveLength(1)
+  })
+
+  it('the approval says what an update changes', () => {
+    const m = approvalMessage(
+      update({ newPermissions: ['jobs.create'], newOrigins: [{ origin: 'https://b.example', access: 'read' }], removedPermissions: ['tasks.read'], trust: { from: 'restricted-ui', to: 'trusted', raised: true }, publisher: { from: 'a', to: 'b' } })
+    )
+    expect(m).toContain(' New: jobs.create, origin https://b.example (read).')
+    expect(m).toContain(' No longer asks for: tasks.read.')
+    expect(m).toContain(' Trust level changes from restricted-ui to trusted.')
+    expect(m).toContain(' Publisher changes from a to b.')
+    expect(m).toContain(' Approve with --grant <list>, naming what to grant; --yes is refused, as it grants only what was granted before.')
+    expect(approvalMessage(update())).toContain(' Approve with --yes, which grants what was granted before, or name what to grant with --grant <list>.')
+  })
+
+  it('the approval of going back says what happens to the data, with and without a backup', () => {
+    const m = approvalMessage(BACK)
+    expect(m).toContain(' This goes back from 1.0.0 to 0.9.0.')
+    expect(m).toContain(
+      " --restore-data puts back the data backed up from 0.9.0 on 2026-12-03 (recommended): settings and panel data changed since are replaced, secrets stay as they are, and today's data is backed up first. --keep-data keeps today's data, which the older version may not read."
+    )
+    expect(m).toContain(' Going back also needs --restore-data or --keep-data.')
+    expect(approvalMessage(update({ downgrade: true }, '0.9.0'))).toContain(" No data was backed up from 0.9.0: --keep-data keeps today's data, which the older version may not read.")
+  })
+})
+
 describe('approvalMessage', () => {
   // Final review m8: a package file is approved by what it is: the file and the sha256 of the bytes that will install
   it('names the package file and its sha256', () => {
@@ -175,6 +290,8 @@ describe('the docs say what an unapproved install exits with', () => {
     expect(section).toContain('Without --yes or --grant, `install` installs nothing and exits 2')
     expect(section).toContain('inside an agent session (`ASTERA_SESSION` is set) the changes are refused with exit 5')
     expect(USAGE['plugins-install'].detail).toContain('Exits 2 until you approve')
+    // Final review M9: over an existing install, plugins dev --yes grants only what was granted, as an update's does
+    expect(USAGE['plugins-dev'].flags?.find((f) => f.name === 'yes')?.about).toContain('only what it was granted')
   })
 })
 
@@ -306,7 +423,7 @@ describe('installPlugin with an approval held', () => {
   it('refuses, installing nothing, a folder that now asks for something other than what was approved', async () => {
     const h = host({ status: 200, body: { ...INSPECTION, trust: 'trusted' } })
     const r = await installPlugin({ args: { path: 'jira', grant: 'jobs.read' }, cwd: CWD, request: undefined, call: h.call, approved: { trust: 'restricted-ui', permissions: ['jobs.read', 'jobs.create'], capabilities: [] } })
-    expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/asks for something other than what was approved/) } })
+    expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/to ask for something other than what was approved; dev asks about it in the next round/) } })
     expect(h.calls.map((c) => c.cmd)).toEqual(['plugins-inspect'])
   })
 

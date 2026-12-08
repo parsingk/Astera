@@ -7,7 +7,7 @@ Releases, and installed apps then update themselves through `electron-updater`.
 
 ## Procedure
 
-1. **Pick the version (semver)** — bump `version` in `package.json`. It **must be higher than the
+1. **Pick the version (semver)**: bump `version` in `package.json`. It **must be higher than the
    previous one**, or electron-updater will not treat it as an update.
    - `patch` (1.0.0 → 1.0.1): bug fixes
    - `minor` (1.0.0 → 1.1.0): backwards-compatible additions
@@ -20,7 +20,7 @@ Releases, and installed apps then update themselves through `electron-updater`.
    > `## New features` and `## Fixes` sections. One bullet per piece of work, bold lead, a sentence
    > or two of what is different now. Leave out anything nobody outside the repository would notice.
 
-   That file holds those two sections and nothing else — the commit list, the install caveats and the
+   That file holds those two sections and nothing else. The commit list, the install caveats and the
    changelog link are wrapped around it at publish time. Review it before committing: it is the
    release page, and it is the last chance to read it before it is public.
 
@@ -32,7 +32,7 @@ Releases, and installed apps then update themselves through `electron-updater`.
    the generated `## New features` and `## Fixes`, so write those two as well.
 
    **Skipping this step is allowed.** With no file the notes generate themselves from the branches
-   (see below) — correct, but named after branches rather than written.
+   (see below): correct, but named after branches rather than written.
 
 3. **Commit** the version change and the write-up together.
    ```bash
@@ -49,15 +49,15 @@ Releases, and installed apps then update themselves through `electron-updater`.
    Push the tag by its name. `--tags` would push every local tag, a package tag waiting to go too (which publishes
    that package, see [Publishing the SDK packages](#publishing-the-sdk-packages)), and GitHub starts no workflow
    for a push of more than three tags.
-   > If the tag and `package.json` disagree the workflow fails immediately, before building — this is
+   > If the tag and `package.json` disagree the workflow fails immediately, before building; this is
    > what keeps the update feed from advertising the wrong version.
 
 5. **Check** the `Release / validate`, `Release / windows`, `Release / macos`, `Release / linux`
    (which expands into `build` and `verify`) and `Release / publish` runs under **Actions**, then confirm the release page has all twelve assets
-   attached — three from Windows (`astera-<version>-setup.exe`, its `.blockmap`, `latest.yml`), five
+   attached: three from Windows (`astera-<version>-setup.exe`, its `.blockmap`, `latest.yml`), five
    from macOS (`astera-<version>-universal.dmg` and `Astera-<version>-universal-mac.zip`, a
    `.blockmap` for each, and `latest-mac.yml`), three from Linux
-   (`astera-<version>-x86_64.AppImage`, `astera-<version>-amd64.deb`, `latest-linux.yml` — the
+   (`astera-<version>-x86_64.AppImage`, `astera-<version>-amd64.deb`, `latest-linux.yml`; the
    AppImage carries its block map inside the file, so there is no sidecar for it), plus `policy.json`.
    Anything else on the page does not belong there. An older app picks the update up on its next
    check.
@@ -72,7 +72,7 @@ The whole body is assembled by `scripts/build-release-notes.cjs`, in this order:
 
 | | Where it comes from |
 |---|---|
-| `## New features`, `## Fixes` | `docs/release-notes/<tag>.md` if it exists, else generated — below |
+| `## New features`, `## Fixes` | `docs/release-notes/<tag>.md` if it exists, else generated (below) |
 | `▸ Every change (N)` | every commit in the release, grouped by the branch it arrived on |
 | `## Installing` | the three install caveats |
 | `**Full Changelog**` | the compare link |
@@ -83,26 +83,26 @@ Full Changelog link.
 
 ### The unit is the branch, not the commit
 
-A line per commit is what made v1.3.12 — one feature — read as twenty separate things, and v1.3.10
+A line per commit is what made v1.3.12 (one feature) read as twenty separate things, and v1.3.10
 scroll for a hundred lines. Work already arrives as a branch merged into `develop`, and that branch is
 what a reader means by "a feature", so **each branch is one line** and its commits go in the collapsed
 section underneath. The `feat/` or `fix/` prefix picks the heading; a branch with no recognised prefix
 is placed by what its commits say.
 
 - **A commit pushed straight to `develop` has no branch** and keeps a line of its own. A release made
-  entirely that way reads exactly as it used to — the grouping has nothing to work with.
+  entirely that way reads exactly as it used to; the grouping has nothing to work with.
 - **`chore: vX.Y.Z` is dropped.** It *is* the release; the tag already says so.
 - Among loose commits only, a `fix(scope)` is moved out of *Fixes* when the same release also has a
   `feat(scope)`: that bug existed only in code this release introduces, so nobody on the previous
-  version met it. An **unscoped** `fix:` is never moved — there is nothing to match it on, and leaving
+  version met it. An **unscoped** `fix:` is never moved: there is nothing to match it on, and leaving
   a real fix visible is the safer error.
 - A **hand-written merge subject wins over the branch name** as the line's title. Merging with
   `git merge --no-ff -m "..."` is worth it when the branch name would not say much.
 
 ### Why the write-up still beats it
 
-Branch names cannot say what changed, and one branch can carry two things a user would call separate
-— v1.3.12's `/goal` work and its record titles rode the same one. That is what
+Branch names cannot say what changed, and one branch can carry two things a user would call separate:
+v1.3.12's `/goal` work and its record titles rode the same one. That is what
 `docs/release-notes/<tag>.md` is for (step 2 of the procedure). When it exists it **replaces** both
 generated sections rather than sitting next to them, so the same work is never described twice.
 
@@ -126,11 +126,11 @@ them from running the app at all.
 | Field | Meaning |
 |---|---|
 | `id` | Campaign identifier. When a user dismisses the notice, this id is remembered and it does not come back. `null` means no campaign (the default) |
-| `minVersion` / `maxVersion` | **The target version range, bounds inclusive.** Not a blocking floor — only apps inside the range are targeted. To single out one defective build, set both to the same value |
+| `minVersion` / `maxVersion` | **The target version range, bounds inclusive.** Not a blocking floor: only apps inside the range are targeted. To single out one defective build, set both to the same value |
 | `mode` | `notify` (default, dismissible) or `block` (a blocking screen over the app) |
 
 - The workflow attaches `policy.json` to every release, and the app reads it from
-  `releases/latest/download/policy.json` — which always resolves to the newest release. **To change
+  `releases/latest/download/policy.json`, which always resolves to the newest release. **To change
   only the policy, edit that file and cut a new release**; the value stays in git, so it gets history
   and review.
 - The workflow validates it: no range at all fails (that would target everyone), an inverted range
@@ -139,7 +139,7 @@ them from running the app at all.
   same situation.
 - The app looks the policy up **once, at startup**. Changing the value does not affect apps that are
   already running.
-- Every lookup failure — offline, 404, malformed, a typo in `mode` — falls back to no campaign (or to
+- Every lookup failure (offline, 404, malformed, a typo in `mode`) falls back to no campaign (or to
   `notify`). A problem with the policy file must never lock a user out.
 
 ### Update check and download behaviour (for reference)
@@ -149,10 +149,10 @@ them from running the app at all.
   started themselves reports an error.
 - **Downloading:** automatic (`autoDownload = true`). A version found by a check starts downloading
   right away, and the user presses `Install now` once it has arrived. A `Download` button is still
-  there — in the settings row, the campaign toast and the block gate — for the window before the
+  there (in the settings row, the campaign toast and the block gate) for the window before the
   automatic download starts and for one that failed.
 
-### Emergency — changing the policy without a new release
+### Emergency: changing the policy without a new release
 
 Not the recommended path, since app behaviour then changes outside git history. If you have to:
 
@@ -170,10 +170,86 @@ Commit the same value to `policy.json` in the repo afterwards, or the next relea
   git tag -d v1.0.1
   git push origin :refs/tags/v1.0.1
   ```
-  The GitHub Release is **not** removed with the tag — delete it separately:
+  The GitHub Release is **not** removed with the tag; delete it separately:
   ```bash
   gh release delete v1.0.1
   ```
+
+## Releasing an official plugin
+
+Astera's own plugins (under `plugins/`, see [plugins/README.md](../plugins/README.md)) are released one version at a
+time as GitHub releases of this repository, each with the plugin's packed tarball as its asset, by pushing a tag:
+`plugin-<folder>-vX.Y.Z`. [plugin-release.yml](../.github/workflows/plugin-release.yml) checks that the tagged commit
+is on develop and that the version is the one the plugin's `package.json` holds, runs the plugin's own tests, validates
+and packs it with the CLI of the same build, and creates the release with the tarball and its sha256. The install,
+build, tests and pack run in a job that can only read; a second job, which checks out and installs nothing, takes the
+tarball and alone may write, so no dependency's install script ever runs beside a token that can make releases. Between
+them the plugin's [compatibility smoke](#plugin-compatibility) runs, and the release waits for it. The tag
+`plugin-sdk-vX.Y.Z` is the SDK's npm publish (below), never a plugin release.
+
+A plugin release is **never marked latest**. Installed apps read this repository's latest release for their updates
+(electron-updater's feeds and `policy.json`), so a plugin release marked latest would break every app's update check.
+The workflow creates it with `--latest=false` and then fails loudly if the latest release is not a `vX.Y.Z` tag; if
+that ever happens, mark the newest app release latest again at once: `gh release edit vX.Y.Z --latest`.
+
+1. Bump `version` in `plugins/<folder>/package.json` (and its `package-lock.json`), and put the new version's entry at
+   the top of `plugins/<folder>/CHANGELOG.md`, under a heading that is the version alone (`## X.Y.Z`): the section
+   becomes the release notes, and a version without one stops the run.
+2. Merge to develop. When the version needs an Astera that is not released yet (its `minAsteraVersion` is the next
+   app version), release the app first: the smoke installs the plugin into that release, and fails, "not run", while
+   its tag is not there. Then tag the plugin's commit and push the tag:
+   ```bash
+   git tag plugin-sonarqube-check-v0.1.0
+   git push origin plugin-sonarqube-check-v0.1.0
+   ```
+3. Check the `Release an official plugin` run under **Actions**, and the release: its asset and the sha256 in its notes.
+4. List the version in the official catalog with a pull request on `parsingk/astera-plugins`, from the tagged commit:
+   ```bash
+   astera plugins publish --path plugins/sonarqube-check --publisher astera \
+     --artifact-url https://github.com/parsingk/Astera/releases/download/plugin-sonarqube-check-v0.1.0/sonarqube-check-0.1.0.tgz \
+     --registry <clone of astera-plugins>
+   ```
+   It packs the folder again (pack is deterministic) and writes the patch and the pull request's text; check that the
+   sha256 in its entry is the one in the release notes before opening the pull request. A different one means the
+   bytes differ, and the catalog would refuse the release's tarball on install: find out why before going on.
+
+Run the workflow by hand (**Actions**, **Release an official plugin**, **Run workflow**) to try every step for one
+plugin at the version it holds: it uploads the tarball and the notes as an artifact and releases nothing. GitHub offers
+that for a workflow on the default branch, main, only, so it becomes available once the workflow reaches main.
+
+## Plugin compatibility
+
+[plugin-compat.yml](../.github/workflows/plugin-compat.yml) shows that each official plugin installs and runs on the
+Astera versions it claims. It packs every plugin once from the commit, then on Windows, macOS and Ubuntu runs
+[scripts/plugin-smoke.mjs](../scripts/plugin-smoke.mjs) with the shipped CLI on a scratch profile: `host start`, the
+catalog's automatic check off, then per plugin `plugins install --file`, its placeholder settings when it needs them
+(`plugins/<folder>/test/smoke-settings.json`, never a secret), a wait of up to 60 seconds until it runs (a plugin held
+back, for a setting or a permission, fails at once with why), the Host's audit for a crash, `plugins test` on the
+extracted package (with `plugins/<folder>/test/smoke-fixtures.json` when it needs a Host's answers), and
+`plugins remove`; the scratch Host is stopped whatever failed. It reads only and uses no secret, and no plugin reaches a
+service.
+
+Each OS runs a **develop** cell and one cell per release a plugin names as its minimum (one while they all share it).
+**develop** is the commit's own build; when its `package.json` names a lower version than the
+plugins' highest `minAsteraVersion` (it names the last release until the next is cut), the cell builds it as that
+version and its summary says `develop built as X.Y.Z`. **vX.Y.Z** is the release a minimum names, checked out and built,
+its CLI installing the packages the commit made, for the plugins that name that release or an older one. A release
+that does not exist yet fails its cell, "not run: vX.Y.Z is not released", rather than skipping it: a cell that did not
+run is never counted as passed. So before a release the
+tag cells are red by design, and the develop cells are what tells.
+
+It runs inside every CI run started by hand (`ci.yml` calls it, beside the six build jobs develop's ruleset requires;
+its jobs are not required), never on a pull request or a push to main, so main's CI before an app release is the six
+build jobs alone; and before each plugin release (`plugin-release.yml` waits for it). GitHub starts a
+workflow by hand only from the default branch, so `plugin-compat.yml` gets its own **Run workflow** button once it
+reaches main.
+
+- **Pass rate:** `gh run list --workflow ci.yml --limit 30 --json databaseId,conclusion` lists the runs, and
+  `gh run view <id> --json jobs --jq '.jobs[] | select(.name | test("plugin-compat / smoke .*develop")) | .conclusion'`
+  each develop cell's result; count those, not the run's conclusion, which the tag cells turn red before a release.
+- **Install and update failures** stay on each computer: `astera plugins audit` lists what the Host recorded for each
+  plugin (`installed`, `updated`, `rolled-back`, `activation-failed`, `exited`, `failed`), and Settings, Plugins shows
+  the same per plugin. Nothing is sent anywhere.
 
 ## Publishing the SDK packages
 
@@ -193,6 +269,10 @@ trusted publishing lets that workflow, in this repository, publish the package.
    git push origin client-v0.1.1
    ```
 3. Check the `Publish packages` run under **Actions**, and the version on npmjs.com.
+
+Publish the plugin SDK **before** an app release whenever its version changed since the last one. `astera plugins
+init` pins the SDK version the app was built with (`packages/plugin-sdk/package.json`), so an app released before that
+version is on npm writes plugin folders whose `npm install` fails.
 
 Run the workflow by hand (**Actions**, **Publish packages**, **Run workflow**) to try every step for one package: it
 ends with `npm publish --dry-run` and publishes nothing. GitHub offers that for a workflow on the default branch,
@@ -239,7 +319,7 @@ signs its Windows releases: artifacts are submitted to [SignPath.io](https://sig
 certificate provided by the SignPath Foundation's free open-source program.
 
 **It is fail-open.** With no SignPath configuration present, the signing steps are skipped and the
-release ships unsigned — a fork or a fresh clone builds exactly as before. Once the configuration IS
+release ships unsigned, so a fork or a fresh clone builds exactly as before. Once the configuration IS
 present, it turns fail-closed: any signing failure fails the release rather than shipping a
 half-signed build.
 
@@ -251,14 +331,14 @@ half-signed build.
 2. The NSIS installer is then assembled **from the signed files** (`--prepackaged`), and submitted as
    a second signing request.
 3. Signing changes the installer's bytes, so `scripts/patch-update-feed.cjs` regenerates the
-   `.blockmap` and rewrites the sha512/size in `latest.yml` — otherwise electron-updater would
+   `.blockmap` and rewrites the sha512/size in `latest.yml`; otherwise electron-updater would
    download the signed installer and reject it against the stale hash.
 
-Step 1 also produces an installer that step 2 throws away, and that waste is deliberate — **do not
+Step 1 also produces an installer that step 2 throws away, and that waste is deliberate: **do not
 add `--dir` to skip it.** electron-builder writes `resources/app-update.yml` from `onAfterPack`, and
 only when the build carries an nsis target; a `--dir` build's target is `dir`, and `--prepackaged`
 skips packing entirely, so with `--dir` in place neither step ever wrote the file. `electron-updater`
-reads it to learn which repository to check, so without it every update check fails with `ENOENT` —
+reads it to learn which repository to check, so without it every update check fails with `ENOENT`,
 which is exactly what shipped in the Windows builds of v1.0.0 through v1.1.0.
 
 Signing policies usually require a **manual approval per request**: the workflow waits (up to an hour
@@ -266,7 +346,7 @@ per request) while you approve it in the SignPath dashboard.
 
 ### Enabling it
 
-Apply at [signpath.org](https://signpath.org/apply) — the Foundation requires the project to already
+Apply at [signpath.org](https://signpath.org/apply). The Foundation requires the project to already
 be released, so this happens *after* the first public release. Note that the certificate names
 **SignPath Foundation** as the publisher, not the repository owner.
 
@@ -279,8 +359,8 @@ member's GitHub and SignPath account. Once approved:
 1. Credit the sponsor in the README, as the conditions require: *Windows code signing provided by
    [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org)*.
    Drop the "is being set up" wording in the Install section at the same time.
-2. In SignPath, create a project with two artifact configurations — `windows-binaries-zip` (a zip
-   container, deep-signing the PE files inside) and `windows-installer` (a single PE file) — and a
+2. In SignPath, create a project with two artifact configurations, `windows-binaries-zip` (a zip
+   container, deep-signing the PE files inside) and `windows-installer` (a single PE file), and a
    `release-signing` policy. Connect the GitHub repository as the trusted build system.
 3. In the GitHub repository settings, add:
    | Kind | Name | Value |
@@ -288,29 +368,29 @@ member's GitHub and SignPath account. Once approved:
    | Secret | `SIGNPATH_API_TOKEN` | API token from SignPath |
    | Variable | `SIGNPATH_ORGANIZATION_ID` | from the SignPath organization page |
    | Variable | `SIGNPATH_PROJECT_SLUG` | the SignPath project slug |
-   | Variable | `SIGNPATH_POLICY_SLUG` | optional — defaults to `release-signing` |
+   | Variable | `SIGNPATH_POLICY_SLUG` | optional; defaults to `release-signing` |
 4. Cut a release as usual. The signing steps engage on their own once the secret and the
    organization id are both present.
 
 Known limitation: the uninstaller embedded inside the NSIS installer is generated during packaging
-and stays unsigned — signing it would require a certificate on the build machine itself.
+and stays unsigned: signing it would require a certificate on the build machine itself.
 
 ## macOS releases
 
 ### Code signing and notarization (Apple Developer ID)
 
-Same fail-open shape as the Windows SignPath step — with no secrets present, the build ships without
+Same fail-open shape as the Windows SignPath step: with no secrets present, the build ships without
 a Developer ID; once you add them, the workflow turns fail-closed and a signing or notarization
 failure fails the release rather than shipping a half-signed build.
 
 **Where it differs from Windows, and why it matters more here:** on macOS, signing is not optional
 the way it is on Windows. `electron-updater`'s macOS update path (Squirrel.Mac) refuses to install an
 unsigned update onto a running app, so **shipping without a Developer ID means no auto-update at
-all** — only a manual dmg download works. Windows SmartScreen is just a first-run speed bump by
+all**; only a manual dmg download works. Windows SmartScreen is just a first-run speed bump by
 comparison.
 
 **The fail-open path is ad-hoc signed, not unsigned.** Apple Silicon refuses to execute arm64 code
-carrying no signature at all — a kernel check with no Gatekeeper-style override — so a package with
+carrying no signature at all (a kernel check with no Gatekeeper-style override), so a package with
 no signature would fail to open on every arm64 Mac rather than merely warn on first launch. The
 workflow passes `-c.mac.identity=-` on that path to get an ad-hoc signature, and verifies it
 survived the build. Note that electron-builder signs ad-hoc *only* when the identity is explicitly
@@ -339,7 +419,7 @@ password. An app-specific password also opens the account's iCloud mail, contact
 whoever holds it; a team key with the Developer role reaches only the developer team and can be
 revoked on its own. To make one: App Store Connect → **Users and Access** → **Integrations** →
 **App Store Connect API** → **Team Keys** (the first time, the Account Holder presses **Request
-Access** there) → `+`, any name, Access **Developer**, then **Download API Key** — the `.p8` can be downloaded only once, so keep a copy with the `.p12`. The Key ID is in the
+Access** there) → `+`, any name, Access **Developer**, then **Download API Key**. The `.p8` can be downloaded only once, so keep a copy with the `.p12`. The Key ID is in the
 key's row and the Issuer ID above the table. It has to be a team key: electron-builder needs the
 Issuer ID, which an individual key does not have.
 
@@ -358,7 +438,7 @@ file path, `APPLE_API_KEY`) and deletes it when the step ends. Signing is attemp
 `APPLE_CSC_LINK` and `APPLE_API_KEY_P8` are both set; with either of the other two missing,
 electron-builder refuses to notarize and the build fails, as fail-closed should.
 
-Notarization is a round trip to Apple's servers and takes 5-20 minutes — it is normal for the
+Notarization is a round trip to Apple's servers and takes 5-20 minutes; it is normal for the
 `macos` job to run long while it waits.
 
 To build a signed and notarized package locally, with the Developer ID certificate in the login
@@ -384,22 +464,22 @@ Expect `accepted` and `source=Notarized Developer ID` in the output.
 The first time you push a tag after this workflow change, check the following in order.
 
 1. Bump `version` in `package.json`, commit, push main, then `git tag vX.Y.Z && git push origin vX.Y.Z`
-2. In Actions, confirm all five jobs (`validate`, `windows`, `macos`, `linux` — which expands into
-   `build` and `verify` — and `publish`) go green. It's normal for `macos` to take 5-20 minutes
+2. In Actions, confirm all five jobs (`validate`, `windows`, `macos`, `linux`, which expands into
+   `build` and `verify`, and `publish`) go green. It's normal for `macos` to take 5-20 minutes
    waiting on notarization.
-3. On the release page, confirm all 12 assets are attached —
+3. On the release page, confirm all 12 assets are attached:
    `astera-X.Y.Z-setup.exe`, its `.blockmap`, `latest.yml`,
    `astera-X.Y.Z-universal.dmg` and `Astera-X.Y.Z-universal-mac.zip`, a `.blockmap` for each,
    `latest-mac.yml`, `astera-X.Y.Z-x86_64.AppImage`, `astera-X.Y.Z-amd64.deb`, `latest-linux.yml`,
    and `policy.json`. (This list read "7 assets" before the Linux job existed, and was already two
-   short then — the two macOS `.blockmap` files were missing from it.)
+   short then: the two macOS `.blockmap` files were missing from it.)
 4. **Actually verify auto-update.** With the previous version installed and running on macOS, launch
    it and an update notice should appear; accepting and restarting should land on the new version. If
-   this step fails, the cause is almost always signing — Squirrel.Mac refuses unsigned updates.
+   this step fails, the cause is almost always signing, because Squirrel.Mac refuses unsigned updates.
 
    **Except across the switch to a Developer ID.** Squirrel.Mac checks the new build against the
    running app's designated requirement, and an ad-hoc app's requirement is a list of its own
-   cdhashes, which no other build can meet — not even a Developer ID one. So the first signed release
+   cdhashes, which no other build can meet, not even a Developer ID one. So the first signed release
    still goes through the manual install (the app offers it once Squirrel refuses,
    `src/main/manualInstall.ts`), and auto-update can be checked from the first signed release to the
    second.
@@ -408,7 +488,7 @@ The first time you push a tag after this workflow change, check the following in
 
 macOS only runs its first-launch check on files carrying `com.apple.quarantine`, and that attribute is
 put there by whatever downloaded the file. A dmg you built yourself has never been downloaded, so it
-does not have it — the app installed from it opens straight away no matter how it is signed. **"It
+does not have it, and the app installed from it opens straight away no matter how it is signed. **"It
 launched on my machine" therefore proves nothing about what a user will see.**
 
 Check the signature itself instead, which is independent of quarantine:
@@ -427,14 +507,14 @@ xattr -w com.apple.quarantine "0083;00000000;Safari;" /Applications/Astera.app
 open /Applications/Astera.app
 ```
 
-Note that `xattr -cr`, the workaround the README gives users, strips every extended attribute — it was
+Note that `xattr -cr`, the workaround the README gives users, strips every extended attribute; it was
 measured not to disturb the ad-hoc code signature, and the app still launches and verifies afterwards.
 
 ## Linux releases
 
 The `linux` job is a call into
 [`.github/workflows/linux-package.yml`](../.github/workflows/linux-package.yml), which builds the
-AppImage and the deb and attaches them together with `latest-linux.yml`. There is no signing step —
+AppImage and the deb and attaches them together with `latest-linux.yml`. There is no signing step:
 no Linux counterpart to SignPath or to a Developer ID exists for this project, and that distribution
 channel does not expect one.
 
@@ -448,7 +528,7 @@ Three things in it are load-bearing:
 
 - **The glibc floor is pinned by `container: ubuntu:22.04`, not by the runner label.** The build
   host's glibc becomes the artifact's floor, so the pin is what makes the declared floor (Ubuntu
-  22.04 / Debian 12) true rather than accidental — and an image pin, unlike `runs-on: ubuntu-22.04`,
+  22.04 / Debian 12) true rather than accidental, and an image pin, unlike `runs-on: ubuntu-22.04`,
   does not expire when GitHub retires a runner image. Never swap it for a bare `ubuntu-latest` host:
   that raises the floor silently, with the build green.
   [ADR-001](../knowledge/decisions/ADR-001-linux-support-floor.md) carries the measurement, the
@@ -458,13 +538,13 @@ Three things in it are load-bearing:
   daemon, and a job-level `container:` is not given the socket.
 - **The freshly built deb is installed into clean `ubuntu:22.04` and `ubuntu:24.04` containers, and
   every ELF object it lays down is checked with `ldd`.** A Linux build that produces something nobody
-  can start is otherwise a perfectly green build — that has happened twice here, both times silently:
+  can start is otherwise a perfectly green build. That has happened twice here, both times silently:
   the deb installed cleanly and the app died before any JavaScript ran.
 
 ## Notes
 
 - Until SignPath is enabled, the installer is unsigned and Windows SmartScreen warns on first run
-  (`More info` → `Run anyway`). Auto-update integrity does not depend on signing — it is verified
+  (`More info` → `Run anyway`). Auto-update integrity does not depend on signing: it is verified
   against the sha512 in `latest.yml`.
 - `build/icon.ico` and `build/icon.icns` are committed rather than generated in CI, because
   `scripts/gen-icon.ps1` uses System.Drawing and only runs on Windows, and `scripts/gen-icon-mac.sh`

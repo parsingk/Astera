@@ -1,7 +1,7 @@
 // The Host's plugin list as panels need it, read the same way in main (which prepares a panel) and in the renderer
 // (which lists the commands and keeps the tabs): which plugins are installed, which can show a panel now, and why not.
 // node: no imports, the renderer imports this.
-import { INVISIBLE, contributionKey, type ContributionKey, type PluginContributions } from './manifest'
+import { INVISIBLE, contributionKey, statusTextProblem, type ContributionKey, type PluginContributions } from './manifest'
 import { pluginThemeOf, pluginThemeProblem, type PluginTheme, type PluginThemeDecl } from './pluginThemes'
 
 /** One installed plugin as the Host lists it, the fields a panel needs. */
@@ -20,6 +20,32 @@ export interface PluginRow {
   /** Which install this is: an update keeps it, a removal and install again does not (final review I2). */
   installId?: string
   contributes?: PluginContributions
+  /** trusted, restricted-ui or declarative: a trusted plugin has Host code, which a panel's `host.*` reaches. */
+  trust?: string
+  /** What the catalog says about it (PE-D part 2a), as keys the Settings dot remembers having shown: `update:<id>@<v>`,
+   *  `revoked:<id>@<installed>`, `catalogRevoked:<id>@<installed>`, `autoUpdated:<id>@<to>` (PE-D part 2b), and
+   *  `deprecated:<id>` (PE-J). Absent when there is nothing. */
+  notices?: string[]
+  /** What its Host code set in its status bar items, by item id (batch C design §1a); absent when nothing. */
+  statusText?: Record<string, string>
+  /** The capabilities its manifest names (`job-source`, `agent-tool`, ...); absent when none. */
+  capabilities?: string[]
+}
+
+/** The notice keys of one row of the Host's list (PE-D part 2a). */
+function noticesOf(o: Record<string, unknown>): string[] {
+  const id = String(o.id)
+  const installed = typeof o.version === 'string' ? o.version : ''
+  const update = isRecord(o.update) && typeof o.update.version === 'string' ? o.update.version : null
+  return [
+    ...(update !== null ? [`update:${id}@${update}`] : []),
+    ...(typeof o.revoked === 'string' ? [`revoked:${id}@${installed}`] : []),
+    ...(typeof o.catalogRevoked === 'string' ? [`catalogRevoked:${id}@${installed}`] : []),
+    // PE-D part 2b: what auto-update installed, once per version
+    ...(isRecord(o.autoUpdated) && typeof o.autoUpdated.to === 'string' ? [`autoUpdated:${id}@${o.autoUpdated.to}`] : []),
+    // PE-J final review I1: the catalog no longer maintains it, said once
+    ...(isRecord(o.deprecated) && typeof o.deprecated.reason === 'string' ? [`deprecated:${id}`] : [])
+  ]
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string'
@@ -35,7 +61,11 @@ const itemsOf = <K extends string>(v: unknown, fields: readonly K[]): Record<K, 
  *  checked again where it is used (pluginThemesOf). Undefined when panels and commands are not lists. */
 function contributionsOf(v: unknown): PluginContributions | undefined {
   if (!isRecord(v) || !Array.isArray(v.panels) || !Array.isArray(v.commands)) return undefined
-  const out: PluginContributions = { commands: itemsOf(v.commands, ['id', 'title', 'panel'] as const), panels: itemsOf(v.panels, ['id', 'title'] as const) }
+  const panels = itemsOf(v.panels, ['id', 'title'] as const).map((p, i) => {
+    const raw = (v.panels as Record<string, unknown>[]).filter((x) => isRecord(x) && isText(x.id) && isText(x.title))[i]?.fileTypes
+    return Array.isArray(raw) ? { ...p, fileTypes: raw.filter(isText) } : p
+  })
+  const out: PluginContributions = { commands: itemsOf(v.commands, ['id', 'title', 'panel'] as const), panels }
   const sidebar = itemsOf(v.sidebar, ['id', 'title', 'panel'] as const)
   if (sidebar.length > 0) out.sidebar = sidebar
   const statusBar = itemsOf(v.statusBar, ['id', 'text', 'command'] as const)
@@ -68,6 +98,9 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
     const o = r as Record<string, unknown>
     if (typeof o.id !== 'string' || typeof o.dir !== 'string' || typeof o.status !== 'string') continue
     const c = contributionsOf(o.contributes)
+    const notices = noticesOf(o)
+    const statusText = statusTextsOf(o.statusText)
+    const capabilities = strings(o.capabilities)
     rows.push({
       id: o.id,
       enabled: o.enabled === true,
@@ -78,10 +111,23 @@ export function pluginRowsOf(body: unknown): PluginRow[] {
       ...(typeof o.displayName === 'string' ? { displayName: o.displayName } : {}),
       ...(typeof o.installedAt === 'number' ? { installedAt: o.installedAt } : {}),
       ...(typeof o.installId === 'string' ? { installId: o.installId } : {}),
-      ...(c ? { contributes: c } : {})
+      ...(typeof o.trust === 'string' ? { trust: o.trust } : {}),
+      ...(c ? { contributes: c } : {}),
+      ...(notices.length > 0 ? { notices } : {}),
+      ...(statusText ? { statusText } : {}),
+      ...(capabilities.length > 0 ? { capabilities } : {})
     })
   }
   return rows
+}
+
+/** The status texts a row carries, each held to the manifest text's rules (batch C design §1a); undefined when none is
+ *  left. */
+function statusTextsOf(v: unknown): Record<string, string> | undefined {
+  if (!isRecord(v)) return undefined
+  const out: Record<string, string> = {}
+  for (const [k, t] of Object.entries(v)) if (typeof t === 'string' && t !== '' && statusTextProblem(t) === null) out[k] = t
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 /** Why a panel was not shown, as the renderer words it: the Host could not list plugins, the plugin is not installed,
@@ -113,7 +159,23 @@ export interface PanelCommand {
 
 /** The name a plugin is shown by: its display name, or its id when it has none or its display name holds a character
  *  that could make it read as another plugin's. */
-const shownName = (p: PluginRow): string => (p.displayName !== undefined && !INVISIBLE.test(p.displayName) ? p.displayName : p.id)
+export const shownName = (p: PluginRow): string => (p.displayName !== undefined && !INVISIBLE.test(p.displayName) ? p.displayName : p.id)
+
+/** The panels "Open in <panel>" offers for a file (PE-B part 1): of plugins that can show a panel now and hold
+ *  files.read, the panels whose fileTypes list the file's extension. */
+export function panelsForFile(rows: readonly PluginRow[], path: string): { pluginId: string; panelId: string; panelTitle: string; pluginName: string }[] {
+  const name = path.split(/[\\/]/).pop() ?? ''
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return []
+  const ext = name.slice(dot + 1).toLowerCase()
+  return rows.flatMap((p) =>
+    unusablePlugin(p.id, p) !== null || !p.contributes || !p.permissions.includes('files.read')
+      ? []
+      : p.contributes.panels
+          .filter((x) => (x.fileTypes ?? []).includes(ext))
+          .map((x) => ({ pluginId: p.id, panelId: x.id, panelTitle: x.title, pluginName: shownName(p) }))
+  )
+}
 
 /** The commands of the plugins that can show a panel now, in the Host's order; a command whose panel is not
  *  contributed is left out. */
@@ -185,7 +247,7 @@ export interface StatusItemEntry {
 
 /** The status items of the plugins that can run their commands now and were granted commands.register, in plugin id
  *  order, at most STATUS_ITEMS_MAX; an item whose command the palette would not list is left out. */
-export function statusItemsOf(rows: readonly PluginRow[]): StatusItemEntry[] {
+export function statusItemsOf(rows: readonly PluginRow[], live?: ReadonlyMap<string, string>): StatusItemEntry[] {
   const commands = new Map(panelCommands(rows).map((c) => [c.key, c]))
   return [...rows]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -193,7 +255,13 @@ export function statusItemsOf(rows: readonly PluginRow[]): StatusItemEntry[] {
       if (!p.permissions.includes('commands.register')) return []
       return (p.contributes?.statusBar ?? []).flatMap((item) => {
         const command = commands.get(contributionKey(p.id, item.command))
-        return command ? [{ key: contributionKey(p.id, item.id), text: item.text, pluginName: shownName(p), command }] : []
+        if (!command) return []
+        const key = contributionKey(p.id, item.id)
+        // What Host code set (batch C design §1a): a change heard since the list was read, else the list's; an empty live
+        // text, or one the manifest's rules refuse, shows the manifest's
+        const said = live?.get(key)
+        const text = said !== undefined ? (said !== '' && statusTextProblem(said) === null ? said : item.text) : (p.statusText?.[item.id] ?? item.text)
+        return [{ key, text, pluginName: shownName(p), command }]
       })
     })
     .slice(0, STATUS_ITEMS_MAX)

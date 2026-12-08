@@ -1144,7 +1144,7 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     expect(r.code).toBe(9)
     expect(r.envelope.error).toMatchObject({
       code: 'VERSION_MISMATCH',
-      message: `the Host at ${addr.address} speaks a different protocol version — it is running, so its state was not read from the file`
+      message: `the Host at ${addr.address} speaks a different protocol version. It is running, so its state was not read from the file`
     })
   })
 
@@ -1162,7 +1162,8 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     expect(asked.code, asked.stdout).toBe(2)
     expect(asked.envelope.error).toMatchObject({ code: 'INVALID_ARGUMENTS', details: { plugin: { id: 'astera-hello', permissions: ['jobs.read'] } } })
     expect(asked.envelope.error?.message).toContain('Hello 1.0.0 (astera-hello) asks for: jobs.read. Plugins run trusted code on this machine')
-    expect(okData(await astera(['plugins', 'list'], h.env), 'plugins list')).toEqual({ plugins: [] })
+    // PE-D part 3: the list carries the kept data of removed plugins too
+    expect(okData(await astera(['plugins', 'list'], h.env), 'plugins list')).toEqual({ plugins: [], kept: [] })
     // Inside an agent session the approval itself would be refused, so it is refused now, saying who can give it.
     const agent = await astera(['plugins', 'install', '--path', folder], { ...h.env, ASTERA_SESSION: 'sess_agent' })
     expect(agent.code, agent.stdout).toBe(5)
@@ -1184,7 +1185,8 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     expect(sick.code, sick.stdout).toBe(1)
     expect(sick.envelope.error).toMatchObject({ code: 'FAILED', message: expect.stringContaining('astera-hello has problems: entry: index.js is not a file in the installed copy') })
     expect(okData(await astera(['plugins', 'disable', '--id', 'astera-hello'], h.env), 'plugins disable')).toMatchObject({ status: 'disabled', changed: true })
-    expect(okData(await astera(['plugins', 'remove', '--id', 'astera-hello'], h.env), 'plugins remove')).toEqual({ id: 'astera-hello', version: '1.0.0', removed: true })
+    // PE-D part 3: a removal says which secrets it deleted (none here), and keeps nothing for a plugin that stored nothing
+    expect(okData(await astera(['plugins', 'remove', '--id', 'astera-hello'], h.env), 'plugins remove')).toEqual({ id: 'astera-hello', version: '1.0.0', removed: true, deletedSecrets: [] })
     expect((await astera(['plugins', 'get', '--id', 'astera-hello'], h.env)).code).toBe(4)
   })
 
@@ -1840,7 +1842,7 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
   const cliBuilt = existsSync(cliBundle)
   if (!cliBuilt) console.warn(`skipping "over HTTP" (MCP against the Host): ${cliBundle} is missing; run npm run build first`)
   it.runIf(cliBuilt)(
-    'over HTTP: the Host runs the entrance, a client with the token lists 40 tools and acts, the journal names its address, and off stops it',
+    'over HTTP: the Host runs the entrance, a client with the token lists 42 tools and acts, the journal names its address, and off stops it',
     async () => {
       const cli: HostCliPaths = {
         exec: createRequire(import.meta.url)('electron') as string,
@@ -1868,9 +1870,10 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
       await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: `Bearer ${token}` } } }))
       cleanups.push(() => client.close())
       // 39 since G5c's reconverge_run (44371e05): this test runs only where out/main/cli.js is built, so a stale build
-      // kept the old count passing (found in G7a). 40 since list_agent_profiles (Agent Profiles Task 7, 22a03402)
+      // kept the old count passing (found in G7a). 40 since list_agent_profiles (Agent Profiles Task 7, 22a03402), 42 since
+      // list_plugin_tools and call_plugin_tool (plugin agent tools design §2)
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(40)
+      expect(listed).toHaveLength(42)
       expect(listed.map((t) => t.name)).toContain('list_agent_profiles')
       const projects = (await client.callTool({ name: 'list_projects', arguments: {} })) as ToolResult
       expect(projects.isError).toBeFalsy()
@@ -2174,7 +2177,7 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
   it('astera mcp status is 0 with a Host that speaks mcp and 3 without one', async () => {
     const h = await hostRig({ repo: false })
     const up = okData(await astera(['mcp', 'status'], h.env), 'mcp status')
-    expect(up).toMatchObject({ transport: 'stdio', host: { running: true, version: '9.9.9', protocol: HOST_PROTOCOL, mcp: true }, access: 'control', tools: 42 })
+    expect(up).toMatchObject({ transport: 'stdio', host: { running: true, version: '9.9.9', protocol: HOST_PROTOCOL, mcp: true }, access: 'control', tools: 44 })
     await h.stop()
     const down = await astera(['mcp', 'status'], h.env)
     expect(down.code).toBe(3)

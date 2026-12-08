@@ -57,6 +57,27 @@ describe('openHostLink', () => {
     expect(f.sent[0]).toMatchObject({ t: 'orch-call', cmd: 'jobs-create', session: '', request: 'req-1' })
   })
 
+  // Plugin agent tools design §2: a plugin tool call names its session, as the CLI's calls do; other calls stay sessionless
+  it('sends the session and the workload token for a plugin tool call only', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    void link.call('plugins-call', { plugin: 'db', tool: 'query' })
+    void link.call('plugins-tools', {})
+    void link.call('jobs-list', {})
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'plugins-call', session: 'ses-a', token: 'tok-1' })
+    // Final review M5: listing answers every caller, and a stale token must not refuse it
+    expect(f.sent[1]).toMatchObject({ cmd: 'plugins-tools', session: '' })
+    expect(f.sent[1]).not.toHaveProperty('token')
+    expect(f.sent[2]).toMatchObject({ cmd: 'jobs-list', session: '' })
+    expect(f.sent[2]).not.toHaveProperty('token')
+    const bare = fakeConn()
+    const none = openHostLink({ connect: async () => bare.conn, startHost: async () => false, log: () => {} })
+    void none.call('plugins-call', {})
+    await new Promise((r) => setImmediate(r))
+    expect(bare.sent[0]).toMatchObject({ cmd: 'plugins-call', session: '' })
+  })
+
   it('refuses a Host without the mcp feature', async () => {
     const f = fakeConn(['orch'])
     const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {} })

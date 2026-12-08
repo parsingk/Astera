@@ -458,6 +458,7 @@ const NOT_FORWARDED = [
   'changes',
   'auditWrites',
   'jobSources',
+  'pluginTools',
   'completionChecks',
   'spentTokens'
 ] as const
@@ -614,6 +615,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (plugin Phase 4 J10): this Host's job-source plugins, asked for their items, never the app's.
   // A question to a plugin leaves nothing outside the call; the Job a person makes from an item is a commit.
   jobSources: false,
+  // NOT_FORWARDED as well (plugin agent tools design §2): this Host's agent-tool plugins, never the app's. A read tool
+  // leaves nothing outside the call; a change tool's change is the plugin's, approved by the person in its panel.
+  pluginTools: false,
   // NOT_FORWARDED as well (plugin Phase 5 C7, C8): this Host's completion check plugins, listed and asked to check,
   // never the app's. A check reads the work; its verdict is committed by the checks that asked.
   completionChecks: false,
@@ -750,6 +754,8 @@ export function hostOrchDeps(a: {
   auditWrites?: OrchServerDeps['auditWrites']
   /** This Host's job-source plugins (plugin Phase 4 J10). Absent: the sources are GitHub's alone. */
   jobSources?: OrchServerDeps['jobSources']
+  /** This Host's plugins that offer agent tools (plugin agent tools design §2). Absent: both commands answer 409. */
+  pluginTools?: OrchServerDeps['pluginTools']
   completionChecks?: OrchServerDeps['completionChecks']
   /** What this Host's sessions spent (observe mode design §10), its token store's. Absent: `runs-get` and `tasks-get`
    *  leave their token fields out. */
@@ -1346,6 +1352,7 @@ export function hostOrchDeps(a: {
     ...(a.changes ? { changes: a.changes } : {}),
     ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
     ...(a.jobSources ? { jobSources: a.jobSources } : {}),
+    ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
     ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
     ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
     ...(a.checkWaits

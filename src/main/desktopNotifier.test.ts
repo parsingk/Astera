@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { RollStateEvent, SessionInfo } from '../core/types'
-import { DESKTOP_NOTIFY_DEFAULTS, type DesktopNotifySettings } from '../core/notify/settings'
+import { DESKTOP_NOTIFY_DEFAULTS, readDesktopNotify, type DesktopNotifySettings } from '../core/notify/settings'
 import { DesktopNotifier, type DesktopShowRequest } from './desktopNotifier'
 import { createAttentionState } from '../core/sessions/attention'
 
@@ -20,6 +20,8 @@ interface HarnessNotifier {
   setActiveSession: (sessionId: string | null) => void
   announceOffline: (count: number, sessionId?: string) => void
   remoteInputNeeded: (key: string, title: string | null) => void
+  pluginRevoked: (name: string, version: string) => void
+  pluginsCrashLoop: () => void
 }
 
 interface Harness {
@@ -54,7 +56,9 @@ function harness(flags: Partial<DesktopNotifySettings> = {}, sessions = ['s1', '
     onRollState: (ev) => real.onRollState(ev),
     setActiveSession: (sessionId) => real.setActiveSession(sessionId),
     announceOffline: (count, sessionId) => real.announceOffline(count, sessionId),
-    remoteInputNeeded: (key, title) => real.remoteInputNeeded(key, title)
+    remoteInputNeeded: (key, title) => real.remoteInputNeeded(key, title),
+    pluginRevoked: (name, version) => real.pluginRevoked(name, version),
+    pluginsCrashLoop: () => real.pluginsCrashLoop()
   }
   return { notifier, shown, focused }
 }
@@ -423,5 +427,41 @@ describe('DesktopNotifier — a remote session waiting', () => {
     expect(h.shown).toEqual([])
     h.notifier.remoteInputNeeded('rt_1:other', null)
     expect(h.shown.map((x) => x.sessionId)).toEqual(['rt_1:other'])
+  })
+})
+
+// PE-D part 2a: a plugin turned off because the catalog revoked it
+describe('DesktopNotifier and a revoked plugin', () => {
+  it('pluginRevoked shows with the switch on, opening Settings, Plugins, even with the window focused, and not with it off', () => {
+    const h = harness()
+    h.focused.value = true
+    h.notifier.pluginRevoked('Jira', '1.2.0')
+    expect(h.shown).toEqual([{ event: 'pluginRevoked', sessionId: '', open: 'plugins', title: 'Astera', body: 'Jira 1.2.0 was revoked and turned off' }])
+    const off = harness({ pluginRevoked: false })
+    off.notifier.pluginRevoked('Jira', '1.2.0')
+    expect(off.shown).toEqual([])
+  })
+
+  it('is on by default, and read as off only on an explicit false', () => {
+    expect(DESKTOP_NOTIFY_DEFAULTS.pluginRevoked).toBe(true)
+    expect(readDesktopNotify({ pluginRevoked: 'no' }).pluginRevoked).toBe(true)
+    expect(readDesktopNotify({ pluginRevoked: 0 }).pluginRevoked).toBe(true)
+    expect(readDesktopNotify({ pluginRevoked: false }).pluginRevoked).toBe(false)
+  })
+})
+
+// PE-D part 3: Safe Mode the Host turned on after a crash loop
+describe('DesktopNotifier and a crash loop', () => {
+  it('pluginsCrashLoop shows once with the flag on, opening Settings › Plugins, and not with it off', () => {
+    const h = harness()
+    h.focused.value = true
+    h.notifier.pluginsCrashLoop()
+    expect(h.shown).toEqual([{ event: 'pluginsCrashLoop', sessionId: '', open: 'plugins', title: 'Astera', body: 'Safe Mode is on: the Host kept stopping while it started plugins' }])
+    const off = harness({ pluginsCrashLoop: false })
+    off.notifier.pluginsCrashLoop()
+    expect(off.shown).toEqual([])
+    expect(DESKTOP_NOTIFY_DEFAULTS.pluginsCrashLoop).toBe(true)
+    expect(readDesktopNotify({ pluginsCrashLoop: 'no' }).pluginsCrashLoop).toBe(true)
+    expect(readDesktopNotify({ pluginsCrashLoop: false }).pluginsCrashLoop).toBe(false)
   })
 })

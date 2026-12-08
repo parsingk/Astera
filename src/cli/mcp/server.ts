@@ -18,7 +18,7 @@ import type { McpClient } from '../../core/continuity/actor'
 import { eventKey } from '../../core/orchestration/cliFollow'
 import { publicEvent, publicFor } from '../../core/orchestration/cliPublic'
 import { sanitize } from '../../core/orchestration/checkpoint'
-import { cliHostTarget, runHostCommand } from '../host'
+import { cliHostTarget, runHostCommand, workloadTokenFor } from '../host'
 import { openHostLink, type HostLink } from './hostLink'
 import { openMcpRuntimes, type McpRuntimes } from './remoteLink'
 import { hostSaysSandboxed, inAgentSession, rememberedSandboxed } from '../callerSandboxed'
@@ -523,7 +523,9 @@ export function openMcpHostLink(a: {
   startsHost: boolean
 }): HostLink {
   const target = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  const token = workloadTokenFor({ env: a.env, platform: a.platform, home: a.home, profileDir: target.profileDir, address: target.address })
   return openHostLink({
+    identity: { session: a.env.ASTERA_SESSION ?? '', ...(token !== undefined ? { token } : {}) },
     connect: () =>
       connectHost({
         address: target.address,

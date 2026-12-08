@@ -50,16 +50,18 @@ describe('runAccountLogout 배선', () => {
     vi.unstubAllEnvs()
   })
 
+  // 맥 점검 2026-12-08: shell: true 와 인자 배열을 함께 넘기면 Node 24 가 DEP0190 을 찍는다. 명령은 Node 가 합치던
+  // 그대로의 한 줄로 넘기고 인자 배열은 비운다(shellLine.ts)
   describe('claude·codex × ambient·격리 4조합', () => {
-    it('claude ambient(<home>/.claude): file=claude, args=[auth,logout], CLAUDE_CONFIG_DIR 미주입', async () => {
+    it('claude ambient(<home>/.claude): file=claude auth logout, args=[], CLAUDE_CONFIG_DIR 미주입', async () => {
       // 상속 환경에 값이 있어도 지워야 한다 — 남으면 ambient 로그아웃이 격리 계정 설정을 향한다.
       // 심지 않고 보면 core.ts의 delete 줄이 없어도 통과한다(파일 상단 주석).
       vi.stubEnv('CLAUDE_CONFIG_DIR', INHERITED_CLAUDE)
       const stub = capturingExecFile()
       const configDir = path.join(homeDir, '.claude')
       const result = await runAccountLogout(descriptors.claude, homeDir, configDir, stub.execFileFn)
-      expect(stub.captured?.file).toBe('claude')
-      expect(stub.captured?.args).toEqual(['auth', 'logout'])
+      expect(stub.captured?.file).toBe('claude auth logout')
+      expect(stub.captured?.args).toEqual([])
       expect('CLAUDE_CONFIG_DIR' in stub.captured!.options.env).toBe(false)
       expect(result).toEqual({ ok: true })
     })
@@ -68,19 +70,19 @@ describe('runAccountLogout 배선', () => {
       const stub = capturingExecFile()
       const configDir = path.join(homeDir, '.claude-accounts', 'work')
       await runAccountLogout(descriptors.claude, homeDir, configDir, stub.execFileFn)
-      expect(stub.captured?.file).toBe('claude')
-      expect(stub.captured?.args).toEqual(['auth', 'logout'])
+      expect(stub.captured?.file).toBe('claude auth logout')
+      expect(stub.captured?.args).toEqual([])
       expect(stub.captured?.options.env.CLAUDE_CONFIG_DIR).toBe(configDir)
     })
 
-    it('codex ambient(<home>/.codex): file=codex, args=[logout], CODEX_HOME 미주입', async () => {
+    it('codex ambient(<home>/.codex): file=codex logout, args=[], CODEX_HOME 미주입', async () => {
       // ambient는 상속값을 지워야 한다 (위 claude ambient와 같은 이유)
       vi.stubEnv('CODEX_HOME', INHERITED_CODEX)
       const stub = capturingExecFile()
       const configDir = path.join(homeDir, '.codex')
       const result = await runAccountLogout(descriptors.codex, homeDir, configDir, stub.execFileFn)
-      expect(stub.captured?.file).toBe('codex')
-      expect(stub.captured?.args).toEqual(['logout'])
+      expect(stub.captured?.file).toBe('codex logout')
+      expect(stub.captured?.args).toEqual([])
       expect('CODEX_HOME' in stub.captured!.options.env).toBe(false)
       expect(result).toEqual({ ok: true })
     })
@@ -89,8 +91,8 @@ describe('runAccountLogout 배선', () => {
       const stub = capturingExecFile()
       const configDir = path.join(homeDir, '.codex-accounts', 'work')
       await runAccountLogout(descriptors.codex, homeDir, configDir, stub.execFileFn)
-      expect(stub.captured?.file).toBe('codex')
-      expect(stub.captured?.args).toEqual(['logout'])
+      expect(stub.captured?.file).toBe('codex logout')
+      expect(stub.captured?.args).toEqual([])
       expect(stub.captured?.options.env.CODEX_HOME).toBe(configDir)
     })
   })

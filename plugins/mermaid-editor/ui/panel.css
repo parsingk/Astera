@@ -1,0 +1,518 @@
+/* Mermaid Editor's page draws only from the theme Astera hands a panel (the --astera-* variables, plugin panel theme
+   design), each with Umbra's value as the fallback for where Astera is not; the diagram is coloured from them too
+   (lib/preview.js themeConfig). Every Astera theme is dark. */
+:root {
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--astera-bg, #0a0a0a);
+  color: var(--astera-text, #fafafa);
+  font: 13px/1.5 var(--astera-font-sans, system-ui, sans-serif);
+  letter-spacing: var(--astera-tracking, 0);
+}
+[hidden] {
+  display: none !important;
+}
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+svg.i {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.grow {
+  flex: 1;
+}
+.dim {
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.faint {
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.small {
+  font-size: 11.5px;
+}
+pre,
+textarea,
+input {
+  font: inherit;
+}
+pre {
+  margin: 0;
+}
+
+/* ---- Controls */
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  font: 12px var(--astera-font-sans, system-ui, sans-serif);
+  letter-spacing: var(--astera-tracking, 0);
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-elevated, #262626);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover {
+  background: color-mix(in srgb, var(--astera-elevated, #262626), #fff 8%);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+.grid-wrap:focus-visible {
+  outline: none;
+  border-color: var(--astera-accent, #4c7ef3);
+  box-shadow: 0 0 0 2px var(--astera-ring, rgba(76, 126, 243, 0.35));
+}
+button.small {
+  padding: 1px 8px;
+  font-size: 11.5px;
+}
+button.primary {
+  font-weight: 600;
+  color: var(--astera-accent-ink, #06122b);
+  background: var(--astera-accent, #4c7ef3);
+  border-color: var(--astera-accent, #4c7ef3);
+}
+button.primary:hover {
+  filter: brightness(0.85);
+}
+button.confirm {
+  font-weight: 600;
+  color: #fff;
+  background: var(--astera-confirm, #2f9e6e);
+  border-color: var(--astera-confirm, #2f9e6e);
+}
+button.confirm:hover {
+  background: var(--astera-confirm-hover, #37b07b);
+}
+button.danger {
+  color: #fff;
+  background: var(--astera-danger, #e5534b);
+  border-color: var(--astera-danger, #e5534b);
+}
+button.ghost {
+  color: var(--astera-text-dim, #a1a1a1);
+  background: none;
+  border-color: transparent;
+}
+button.ghost:hover {
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-surface-hover, #1f1f1f);
+}
+button.icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+  color: var(--astera-text-dim, #a1a1a1);
+  background: none;
+  border-color: transparent;
+  border-radius: var(--astera-radius-sm, 6px);
+}
+button.icon-btn:hover {
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-elevated, #262626);
+}
+button.icon-btn.danger {
+  color: var(--astera-text-dim, #a1a1a1);
+}
+button.icon-btn.danger:hover {
+  color: var(--astera-danger, #e5534b);
+}
+input,
+textarea {
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-bg, #0a0a0a);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+}
+input {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+input.num {
+  width: 64px;
+  text-align: right;
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+}
+input[type='checkbox'] {
+  appearance: none;
+  position: relative;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--astera-text-faint, #7c7c7c);
+  border-radius: var(--astera-radius-sm, 6px);
+}
+input[type='checkbox']:checked,
+input[type='checkbox']:indeterminate {
+  background: var(--astera-accent, #4c7ef3);
+  border-color: var(--astera-accent, #4c7ef3);
+}
+input[type='checkbox']:checked::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--astera-accent-ink, #06122b);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+input[type='checkbox']:indeterminate::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 5px;
+  width: 8px;
+  height: 2px;
+  background: var(--astera-accent-ink, #06122b);
+}
+textarea {
+  width: 100%;
+  min-height: 104px;
+  resize: vertical;
+  padding: 10px 12px;
+  font: 12.5px/1.6 var(--astera-font-mono, ui-monospace, monospace);
+  background: var(--astera-term-bg, #000);
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--astera-text-dim, #a1a1a1);
+  cursor: pointer;
+}
+.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.inline.grow input {
+  flex: 1;
+}
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field .label {
+  font-size: 11.5px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* A listbox trigger and its list, and the menus (history, copy format): the app's own lists, never the OS's */
+.picker {
+  position: relative;
+}
+button.select {
+  width: 100%;
+  height: var(--astera-control-h, 30px);
+  padding: 0 8px 0 10px;
+  justify-content: flex-start;
+  font-size: 12.5px;
+  background: var(--astera-bg, #0a0a0a);
+}
+button.select:hover {
+  background: var(--astera-bg, #0a0a0a);
+  border-color: color-mix(in srgb, var(--astera-text-faint, #7c7c7c) 70%, transparent);
+}
+button.select[aria-expanded='true'] {
+  border-color: var(--astera-accent, #4c7ef3);
+  box-shadow: 0 0 0 2px var(--astera-ring, rgba(76, 126, 243, 0.35));
+}
+.select .v {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.select .chev {
+  color: var(--astera-text-faint, #7c7c7c);
+  width: 12px;
+  height: 12px;
+}
+.menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  display: grid;
+  gap: 1px;
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--astera-panel, #171717);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+  box-shadow: var(--astera-shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.7));
+}
+.menu.right {
+  left: auto;
+  right: 0;
+  width: 300px;
+}
+.menu .opt,
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: var(--astera-row-pad-y, 6px) 8px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--astera-text, #fafafa);
+  background: none;
+  border: 0;
+  border-radius: var(--astera-radius-sm, 6px);
+  cursor: pointer;
+}
+.menu .opt:hover,
+.menu .opt.active,
+.menu button:hover {
+  background: var(--astera-surface-hover, #1f1f1f);
+}
+.menu .opt[aria-selected='true'] {
+  background: var(--astera-elevated, #262626);
+}
+.menu .opt[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+.menu .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu .mono {
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+}
+.menu .pick {
+  color: var(--astera-accent, #4c7ef3);
+}
+.menu .sp {
+  width: 14px;
+  flex: none;
+}
+.menu kbd {
+  margin-left: auto;
+  padding: 0 5px;
+  font: 10.5px var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text-faint, #7c7c7c);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+}
+
+
+/* ---- Layout: one bar, then the source and the preview side by side in a tab, stacked in the narrow sidebar view */
+body {
+  display: flex;
+  flex-direction: column;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.spacer {
+  flex: 1;
+}
+.file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: 12px var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text, #fafafa);
+}
+.file svg.i {
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.revision {
+  font-family: var(--astera-font-sans, system-ui, sans-serif);
+  font-size: 11.5px;
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.block-picker {
+  width: 220px;
+}
+.select .k {
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.zoom {
+  min-width: 40px;
+  text-align: center;
+  font: 11.5px var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text-dim, #a1a1a1);
+  font-variant-numeric: tabular-nums;
+}
+body > .card,
+body > .status {
+  margin: 8px 12px 0;
+}
+.status {
+  min-height: 0;
+  font-size: 12px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.status:empty {
+  display: none;
+}
+.work {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(140px, 2fr) 3fr;
+}
+@media (min-width: 640px) {
+  .work {
+    grid-template-columns: minmax(240px, 2fr) 3fr;
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+.work textarea {
+  height: 100%;
+  min-height: 0;
+  resize: none;
+  tab-size: 4;
+  border: 0;
+  border-right: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: 0;
+}
+@media (max-width: 639px) {
+  .work textarea {
+    border-right: 0;
+    border-bottom: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  }
+}
+/* The preview on a dotted ground, as a canvas reads */
+.preview {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  background-color: var(--astera-bg, #0a0a0a);
+  background-image: radial-gradient(color-mix(in srgb, var(--astera-text, #fafafa) 9%, transparent) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.preview .note {
+  margin-bottom: 8px;
+}
+.preview .card {
+  margin-bottom: 10px;
+}
+.note {
+  display: flex;
+  gap: 7px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--astera-radius, 10px);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  background: var(--astera-panel, #171717);
+}
+.card.err {
+  border-color: var(--astera-danger-line, #5a2622);
+  background: color-mix(in srgb, var(--astera-danger-bg, #3a1a18) 55%, var(--astera-bg, #0a0a0a));
+}
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--astera-text, #fafafa);
+}
+.card-title svg.i {
+  color: var(--astera-accent, #4c7ef3);
+}
+.card.err .card-title,
+.card.err .card-title svg.i {
+  color: var(--astera-danger, #e5534b);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#error-detail {
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  font: 11.5px/1.55 var(--astera-font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-term-bg, #000);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+}
+/* A drawing the latest edit could not replace stays, dimmed, beside the error */
+.diagram.stale {
+  opacity: 0.45;
+}
+.diagram svg {
+  display: block;
+}

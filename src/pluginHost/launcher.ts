@@ -3,6 +3,7 @@
 // the Host's own copy of @astera-app/client over this same channel. The Host answers the plugin's calls as the
 // plugin, within the permissions the person granted (P12); nothing here decides what a plugin may do.
 import type { Readable } from 'node:stream'
+import { randomUUID } from 'node:crypto'
 import {
   AsteraError,
   createAsteraClientOver,
@@ -11,7 +12,7 @@ import {
   type ConnectionHostMessage,
   type HostConnection
 } from '../core/publicContract'
-import { RPC_CLOSED, RPC_INTERNAL_ERROR, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND, RPC_NOT_READY, RpcError, createRpcPeer } from '../core/plugins/rpc'
+import { RPC_CANCELLED, RPC_CLOSED, RPC_INTERNAL_ERROR, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND, RPC_NOT_READY, RpcError, createRpcPeer } from '../core/plugins/rpc'
 import type { PluginContext, PluginDefinition } from '../../packages/plugin-sdk/src/index'
 
 interface InitializeParams {
@@ -42,7 +43,7 @@ const initializeParams = (v: unknown): InitializeParams | null => {
 }
 
 /** What a plugin's entry may define for the Host to call, beside activate and deactivate (plugin Phase 3 N5). */
-const HANDLERS = ['onEvent', 'send', 'listItems', 'getItem', 'buildJobContext', 'runCheck'] as const
+const HANDLERS = ['onEvent', 'send', 'listItems', 'getItem', 'buildJobContext', 'runCheck', 'onPanelMessage', 'callTool'] as const
 const MEMBERS = ['activate', 'deactivate', ...HANDLERS] as const
 
 /** The plugin an entry exports as its default (`definePlugin`), one default deeper for CommonJS compiled from ESM. */
@@ -110,6 +111,20 @@ export function runLauncher(o: {
         if (!isObject(params) || !isObject(params.input)) throw new RpcError(RPC_INVALID_PARAMS, 'completionCheck.run needs { input }')
         return sendable('runCheck', [params.input], signal)
       }
+      // Plugin agent tools design §1: an agent's call of one of the plugin's tools, answered with what callTool returned
+      if (method === 'agentTool.call') {
+        const q = isObject(params) ? params : null
+        if (!q || typeof q.id !== 'string' || typeof q.tool !== 'string' || !isObject(q.input) || (q.effect !== 'read' && q.effect !== 'change'))
+          throw new RpcError(RPC_INVALID_PARAMS, 'agentTool.call needs { id, tool, input, effect }')
+        const call = { id: q.id, effect: q.effect, approveBy: typeof q.approveBy === 'string' ? q.approveBy : null, project: isObject(q.project) ? q.project : null, agent: isObject(q.agent) ? q.agent : null }
+        return sendable('callTool', [q.tool, q.input, call], signal)
+      }
+      // PE-B part 1: a message from one of the plugin's panels, answered with what onPanelMessage returned
+      if (method === 'panel.message') {
+        if (!isObject(params) || typeof params.panel !== 'string' || params.panel === '' || !('message' in params))
+          throw new RpcError(RPC_INVALID_PARAMS, 'panel.message needs { panel, message }')
+        return sendable('onPanelMessage', [params.message, { panel: params.panel }], signal)
+      }
       if (method === 'shutdown') {
         await stop()
         // After the answer is written: the peer writes it as this resolves, before the next turn.
@@ -137,6 +152,32 @@ export function runLauncher(o: {
     peer.request(method, params).catch((e: unknown) => {
       throw new Error(messageOf(e))
     })
+
+  /** ctx.net (HTTP Client agent tools design §1): the Host's broker, a request cancelled when `signal` (the plugin's
+   *  lifetime, or the handler call's) or the request's own signal aborts. */
+  const netFor = (signal: AbortSignal): NonNullable<PluginContext['net']> => ({
+    request: async (req, options) => {
+      const stop = options?.signal ? AbortSignal.any([signal, options.signal]) : signal
+      if (stop.aborted) throw new Error('CANCELLED: the request was cancelled before it was sent')
+      // Cancelled through the protocol's own cancel: it rejects here at once, and the Host cancels the broker's request
+      try {
+        return (await peer.request('net.request', { request: req, key: randomUUID(), ...(options?.origins !== undefined ? { origins: options.origins } : {}) }, { signal: stop })) as Awaited<
+          ReturnType<NonNullable<PluginContext['net']>['request']>
+        >
+      } catch (e) {
+        if (e instanceof RpcError && e.code === RPC_CANCELLED) throw new Error('CANCELLED: the request was cancelled')
+        throw new Error(messageOf(e))
+      }
+    },
+    origins: async () => {
+      const r = (await secretCall('net.origins', {})) as { origins?: unknown } | null
+      return Array.isArray(r?.origins) ? (r.origins as Awaited<ReturnType<NonNullable<PluginContext['net']>['origins']>>) : []
+    },
+    secrets: async () => {
+      const r = (await secretCall('net.secrets', {})) as { secrets?: unknown } | null
+      return Array.isArray(r?.secrets) ? (r.secrets as Awaited<ReturnType<NonNullable<PluginContext['net']>['secrets']>>) : []
+    }
+  })
 
   async function initialize(params: unknown): Promise<unknown> {
     const p = initializeParams(params)
@@ -212,6 +253,28 @@ export function runLauncher(o: {
         set: async (name, value) => void (await secretCall('secrets.set', { name, value })),
         delete: async (name) => void (await secretCall('secrets.delete', { name }))
       },
+      // The store the plugin's panels reach too, kept by the Host for this plugin (plugin agent tools design §1)
+      storage: {
+        get: async (key) => {
+          const r = (await secretCall('storage.get', { key })) as { value?: unknown; found?: unknown } | null
+          return r?.found === true ? r.value : undefined
+        },
+        set: async (key, value) => void (await secretCall('storage.set', { key, value })),
+        delete: async (key) => void (await secretCall('storage.delete', { key })),
+        keys: async () => {
+          const r = (await secretCall('storage.keys', {})) as { keys?: unknown } | null
+          return Array.isArray(r?.keys) ? r.keys.filter((k): k is string => typeof k === 'string') : []
+        }
+      },
+      ...(p.plugin.permissions.includes('network.request') ? { net: netFor(lifetime.signal) } : {}),
+      // Through the Host, which relays to the app the plugin's panels live in (PE-B part 1)
+      panels: {
+        post: async (message, options) => void (await secretCall('panels.post', { message, ...(options?.panel !== undefined ? { panel: options.panel } : {}) }))
+      },
+      // Through the Host to the app's status bar, only for the plugin's own items (batch C design §1a)
+      statusBar: {
+        set: async (id, text) => void (await secretCall('statusBar.set', { id, text }))
+      },
       log: {
         info: (m) => o.log(`[info] ${m}`),
         warn: (m) => o.log(`[warn] ${m}`),
@@ -251,7 +314,8 @@ export function runLauncher(o: {
     const own = definition as unknown as Record<string, unknown>
     const fn = own[handler]
     if (typeof fn !== 'function') throw new RpcError(RPC_METHOD_NOT_FOUND, `the plugin has no ${handler}`)
-    const ctx: PluginContext = { ...context, signal: AbortSignal.any([context.signal, signal]) }
+    const callSignal = AbortSignal.any([context.signal, signal])
+    const ctx: PluginContext = { ...context, signal: callSignal, ...(context.net ? { net: netFor(callSignal) } : {}) }
     try {
       return (await (fn as (...a: unknown[]) => unknown).call(definition, ...args, ctx)) ?? null
     } catch (e) {

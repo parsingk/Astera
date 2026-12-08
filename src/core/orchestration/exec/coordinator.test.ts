@@ -1206,7 +1206,7 @@ describe('buildSpecFile — repair 절', () => {
     const spec = buildSpecFile({ title: 'T', spec: 'do', taskId: 'tsk_1', dispatchId: 'dsp_3', repair: { reason: 'review-failure', repair: 2, maxFixAttempts: 3, issues } })
     // 줄 번호 인용 금지 가드(lineNumberCitations.test.ts) 를 피하려고 템플릿 보간으로 짓는다 —
     // 리터럴로 쓰면 파일명 뒤에 콜론과 줄 번호가 곧바로 붙는 모양이 소스에 그대로 남는다.
-    expect(spec).toContain(`1. HIGH — Session race — ${issues[0].file}:${issues[0].line}`)
+    expect(spec).toContain(`1. HIGH: Session race (${issues[0].file}:${issues[0].line})`)
     expect(spec).toContain('Suggested fix: lock')
     expect(spec).not.toContain('naming')
     // review-failure 는 check-failure 와 다른 문구를 받는다
@@ -1313,7 +1313,7 @@ describe('buildReviewSpecFile — 수렴 절', () => {
   it('직전 라운드의 blocking 이슈를 "addressed 인지 확인하라" 고 싣는다', () => {
     const spec = buildReviewSpecFile({ ...base, previousIssues: [{ id: 'rvw_1', severity: 'high', blocking: true, title: 'Session race', description: 'd' }, { id: 'rvw_2', severity: 'low', blocking: false, title: 'nit', description: '' }] })
     expect(spec).toContain('## Previous review round')
-    expect(spec).toContain('HIGH — Session race')
+    expect(spec).toContain('HIGH: Session race')
     expect(spec).not.toContain('nit')
     expect(spec).toContain('verified as addressed')
   })
@@ -1525,5 +1525,15 @@ describe('buildReviewSpecFile, report: inline', () => {
   it('says no diff is attached when there is none', () => {
     expect(inline()).toContain('No diff is attached. Read the files listed above.')
     expect(inline()).not.toContain('## The diff')
+  })
+})
+
+// PE-B part 2: a check that could not tell is named so in what the coordinator reads
+describe('buildSpecFile — a check that could not tell (PE-B part 2)', () => {
+  it('says it could not tell, not that it could not be made', () => {
+    const checks: CheckResult[] = [{ configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'the result is for abc1234' }]
+    const spec = buildSpecFile({ title: 'T', spec: 'do', taskId: 'tsk_1', dispatchId: 'dsp_2', repair: { reason: 'check-failure', repair: 1, maxFixAttempts: 3, checks } })
+    expect(spec).toContain('- Check "Sonar" — could not tell: the result is for abc1234')
+    expect(spec).not.toContain('could not be made')
   })
 })

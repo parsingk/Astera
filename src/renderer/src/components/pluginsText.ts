@@ -3,6 +3,10 @@
 // how a plugin stands after a save, and why a call came back with nothing.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SettingField } from '../../../core/plugins/settings'
+import { compareVersions } from '../../../core/plugins/catalog'
+import { SAFE_MODE_REASON, SAFE_MODE_STILL_RUNNING } from '../../../core/plugins/safeModeReasons'
+import type { ConfirmRequest } from '../lib/confirm'
+import { formatBytes } from './WorktreeCreateStatus'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
@@ -26,7 +30,11 @@ const PERMISSIONS: Record<string, MessageKey> = {
   'commands.register': 'settings.plugins.perm.commands.register',
   'panels.register': 'settings.plugins.perm.panels.register',
   'workspace.read': 'settings.plugins.perm.workspace.read',
-  'themes.register': 'settings.plugins.perm.themes.register'
+  'themes.register': 'settings.plugins.perm.themes.register',
+  // The panel broker's (PE-B part 1)
+  'network.request': 'settings.plugins.perm.network.request',
+  'files.read': 'settings.plugins.perm.files.read',
+  'files.write': 'settings.plugins.perm.files.write'
 }
 
 const STATUSES: Record<string, MessageKey> = {
@@ -57,7 +65,118 @@ export const trustClass = (trust: unknown): 'trusted' | 'restricted-ui' | 'decla
   trust === 'restricted-ui' || trust === 'declarative' ? trust : 'trusted'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+/** The `{ origin, access }` entries of a list the Host answered, others left out. */
+const originsOf = (v: unknown): { origin: string; access: string }[] =>
+  Array.isArray(v)
+    ? v.filter((x): x is { origin: string; access: string } => typeof x === 'object' && x !== null && typeof (x as { origin?: unknown }).origin === 'string').map((x) => ({ origin: x.origin, access: String(x.access) }))
+    : []
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+
+/** Where an installed plugin came from, in words (PE-D part 1, source pinning): a source this app does not know by its kind. */
+export function sourceLabel(source: Record<string, unknown>, t: T): string {
+  switch (source.kind) {
+    case 'folder':
+      return t('settings.plugins.source.folder', { path: str(source.path) })
+    case 'npm':
+      return t('settings.plugins.source.npm')
+    case 'file':
+      return t('settings.plugins.source.file')
+    case 'catalog':
+      return str(source.index) !== ''
+        ? str(source.publisher) !== ''
+          ? t('settings.plugins.source.catalogBy', { index: str(source.index), publisher: str(source.publisher) })
+          : t('settings.plugins.source.catalog', { index: str(source.index) })
+        : t('settings.plugins.source.catalogAny')
+    default:
+      return str(source.kind)
+  }
+}
+
+/** What the catalog says about an installed plugin beside its revoked line (PE-D part 2a): an update, which newer version
+ *  to install instead of a revoked one, and a revocation of a version installed from elsewhere (a warning). */
+export function noticeLines(plugin: Record<string, unknown>, t: T): { text: string; warning: boolean }[] {
+  const version = (v: unknown): string | null => (v !== null && typeof v === 'object' && typeof (v as { version?: unknown }).version === 'string' ? (v as { version: string }).version : null)
+  const update = version(plugin.update)
+  const instead = version(plugin.replacement)
+  return [
+    ...(update !== null ? [{ text: t('settings.plugins.update', { version: update }), warning: false }] : []),
+    ...(instead !== null ? [{ text: t('settings.plugins.replacement', { version: instead }), warning: false }] : []),
+    ...(typeof plugin.catalogRevoked === 'string' ? [{ text: t('settings.plugins.catalogRevoked', { reason: plugin.catalogRevoked }), warning: true }] : []),
+    ...deprecatedLines(plugin.deprecated, t)
+  ]
+}
+
+/** A deprecation's lines (PE-J design §2): why, as a warning, then what replaces it by name (its id when the catalog does
+ *  not list it). Nothing for a value that is not one. */
+export function deprecatedLines(v: unknown, t: T): { text: string; warning: boolean }[] {
+  if (v === null || typeof v !== 'object' || typeof (v as { reason?: unknown }).reason !== 'string') return []
+  const d = v as { reason: string; replacement?: unknown; replacementName?: unknown }
+  const name = typeof d.replacementName === 'string' ? d.replacementName : typeof d.replacement === 'string' ? d.replacement : null
+  return [{ text: t('settings.plugins.deprecated', { reason: d.reason }), warning: true }, ...(name !== null ? [{ text: t('settings.plugins.deprecatedReplacement', { name }), warning: false }] : [])]
+}
+
+/** The badge of a new copy inside its health check window (PE-D part 1), else null. */
+export const checkingLabel = (plugin: Record<string, unknown>, t: T): string | null => (plugin.checking === true ? t('settings.plugins.status.checking') : null)
+
+/** The line a plugin's last automatic rollback reads as, until its next install (PE-D part 1), else null. */
+export function rolledBackLine(plugin: Record<string, unknown>, t: T): string | null {
+  const back = (plugin.rolledBack ?? null) as { from?: unknown; to?: unknown; reason?: unknown } | null
+  if (back === null || typeof back.from !== 'string' || typeof back.to !== 'string') return null
+  return t('settings.plugins.rolledBack', { from: back.from, to: back.to, reason: str(back.reason) })
+}
+
+/** What a removal says (PE-D part 3): removed, with what it kept for an install from the same place, or what it could not
+ *  delete; then the secrets it deleted, and that a token given to the plugin may still work at its service. */
+export function removeDoneLines(name: string, body: Record<string, unknown>, t: T): string[] {
+  const secrets = list(body.deletedSecrets)
+  return [
+    typeof body.warning === 'string'
+      ? t('settings.plugins.remove.left', { name, warning: body.warning })
+      : typeof body.kept === 'object' && body.kept !== null
+        ? // Final review I4: where, and how to delete it
+          t('settings.plugins.remove.kept', { name, dir: str((body.kept as { dir?: unknown }).dir), id: str(body.id) })
+        : t('settings.plugins.remove.done', { name }),
+    ...(secrets.length > 0 ? [t('settings.plugins.remove.secretsDeleted', { names: secrets.join(', ') })] : [])
+  ]
+}
+
+/** One removed plugin's kept data as the list shows it (PE-D part 3): its id, the day it was kept, and what is kept. */
+export function keptLine(entry: Record<string, unknown>, t: T): string {
+  const n = (v: unknown): number => (typeof v === 'number' ? v : 0)
+  return t('settings.plugins.kept.row', {
+    id: str(entry.id),
+    date: typeof entry.keptAt === 'number' ? new Date(entry.keptAt).toLocaleDateString() : '',
+    settings: String(n(entry.settings)),
+    size: formatBytes(n(entry.storageBytes)),
+    backups: String(n(entry.backups))
+  })
+}
+
+/** Why Safe Mode is on, when the Host turned it on after a crash loop (PE-D part 3); null for a person's Safe Mode. */
+export function safeModeLine(body: Record<string, unknown>, t: T): string | null {
+  if (body.safeMode !== true || body.safeModeBy !== 'crash-loop' || typeof body.safeModeAt !== 'number') return null
+  return t('settings.plugins.safeMode.crashLoop', { when: new Date(body.safeModeAt).toLocaleString() })
+}
+
+/** What an install does with the kept data of a removed plugin of the same id (PE-D part 3), else null. */
+function keptInstallLine(inspection: Record<string, unknown>, t: T): string | null {
+  const kept = inspection.kept as { keptAt?: unknown; used?: unknown } | undefined
+  if (typeof kept !== 'object' || kept === null || typeof kept.keptAt !== 'number') return null
+  const date = new Date(kept.keptAt).toLocaleDateString()
+  return kept.used === true ? t('settings.plugins.install.keptUsed', { date }) : t('settings.plugins.install.keptDeleted', { date })
+}
+
+/** The installed source an inspect showed as changed, for the install to carry back (`expect.replaces`). */
+export const replacesOf = (inspection: Record<string, unknown>): { replaces?: string } => {
+  const installed = inspection.installed as { replaces?: unknown } | undefined
+  return typeof installed?.replaces === 'string' ? { replaces: installed.replaces } : {}
+}
+
+/** The line an update's dialog says about the copy it replaces: where that came from when the install changes it. */
+const replacesLine = (installed: Record<string, unknown>, version: string, t: T): string =>
+  installed.sourceChange === true && typeof installed.source === 'object' && installed.source !== null
+    ? t('settings.plugins.install.replacesFrom', { version, source: sourceLabel(installed.source as Record<string, unknown>, t) })
+    : t('settings.plugins.install.replaces', { version })
 
 /** The install warning (spec §31) for what `plugins.inspect` answered about `folder`: what it is, one choice a
  *  permission (unchecking one grants the rest, design P6), then the trust sentence in `footer`, below the choices.
@@ -69,11 +188,16 @@ export function installPrompt(
   /** The folder it is installed from, the npm package (plugins 2e), or the catalog (Phase 4). */
   from: string | { npm: string } | { catalog: { publisher: string; sha256: string } },
   t: T,
-  previous?: { permissions?: unknown; requested?: unknown }
-): { title: string; body: string; footer: string; confirmLabel: string; choices: { id: string; label: string; hint: string; defaultChecked: boolean }[] } {
+  previous?: { permissions?: unknown; requested?: unknown; origins?: unknown; network?: unknown }
+): { title: string; body: string; footer: string; confirmLabel: string; choices: { id: string; label: string; hint: string; group?: string; defaultChecked: boolean }[] } {
   const permissions = list(inspection.permissions)
   const capabilities = list(inspection.capabilities)
+  const agentTools = Array.isArray(inspection.agentTools) ? (inspection.agentTools as Array<{ name?: unknown; effect?: unknown }>) : []
   const installed = inspection.installed as { version?: unknown } | undefined
+  // PE-D part 2b: what the Host says the update changes; nothing new starts checked
+  const change = changeOf(inspection)
+  // PE-D part 3: the kept data of a removed plugin of the same id, used or deleted
+  const keptNow = keptInstallLine(inspection, t)
   const lines = [
     t('settings.plugins.install.what', { id: str(inspection.id), version: str(inspection.version) }),
     typeof from === 'string'
@@ -81,14 +205,35 @@ export function installPrompt(
       : 'npm' in from
         ? t('settings.plugins.install.fromNpm', { spec: from.npm })
         : t('settings.plugins.install.fromCatalog', { publisher: from.catalog.publisher, sha256: from.catalog.sha256 }),
-    ...(installed && typeof installed.version === 'string' ? [t('settings.plugins.install.replaces', { version: installed.version })] : []),
+    ...(installed && typeof installed.version === 'string' ? [replacesLine(installed as Record<string, unknown>, installed.version, t)] : []),
+    ...(keptNow !== null ? [keptNow] : []),
+    ...(change ? changeLines(change, str(installed?.version), str(inspection.version), t) : []),
     ...(str(inspection.description) !== '' ? [str(inspection.description)] : []),
     ...(capabilities.length > 0 ? [t('settings.plugins.install.capabilities', { list: capabilities.join(', ') })] : []),
+    ...(agentTools.length > 0
+      ? [
+          t('settings.plugins.install.agentTools', {
+            list: agentTools.map((x) => (x.effect === 'change' ? t('settings.plugins.install.agentToolChanges', { name: str(x.name) }) : str(x.name))).join(', ')
+          })
+        ]
+      : []),
     ...(inspection.compatible === false ? [t('settings.plugins.install.incompatible', { reason: str(inspection.reason) })] : [])
   ]
   const granted = installed && previous ? list(previous.permissions) : null
   const asked = installed && previous ? list(previous.requested) : []
   const withheld = (p: string): boolean => granted !== null && asked.includes(p) && !granted.includes(p)
+  // New in this version (PE-D part 2b): as the Host says, or, from a Host that does not, what the installed copy did not
+  // ask for
+  const isNew = (p: string): boolean => (change ? change.newPermissions.includes(p) : granted !== null && !asked.includes(p))
+  // The origins it declares (PE-B part 1), each a choice beside the permissions: one declared before and not granted
+  // then starts unchecked, as a withheld permission does
+  const declared = originsOf(inspection.network)
+  const declaredBefore = installed && previous ? originsOf(previous.network).map((o) => o.origin) : []
+  const grantedOrigins = installed && previous ? originsOf(previous.origins).map((o) => o.origin) : []
+  const originWithheld = (o: string): boolean => declaredBefore.includes(o) && !grantedOrigins.includes(o)
+  // A new origin, or one it now wants to send to, starts unchecked too
+  const originNew = (o: string): boolean => (change ? change.newOrigins.some((x) => x.origin === o) : installed !== undefined && previous !== undefined && !declaredBefore.includes(o))
+  const restore = change?.downgrade === true && change.backup ? change.backup : null
   return {
     title: t('settings.plugins.install.title', { name: str(inspection.displayName) || str(inspection.id) }),
     body: lines.join('\n'),
@@ -104,13 +249,234 @@ export function installPrompt(
           : t('settings.plugins.install.trust')
     ].join('\n'),
     confirmLabel: t('settings.plugins.install.button'),
-    choices: permissions.map((p) => ({
-      id: p,
-      label: permissionLabel(p, t),
-      hint: withheld(p) ? `${p} · ${t('settings.plugins.install.notGrantedBefore')}` : p,
-      defaultChecked: !withheld(p)
-    }))
+    choices: [
+      ...permissions.map((p) => ({
+        id: p,
+        label: permissionLabel(p, t),
+        hint: withheld(p) ? `${p} · ${t('settings.plugins.install.notGrantedBefore')}` : isNew(p) ? `${p} · ${t('settings.plugins.install.newInUpdate')}` : p,
+        defaultChecked: !withheld(p) && !isNew(p)
+      })),
+      ...declared.map((o) => ({
+        id: `origin:${o.origin}`,
+        label: t('settings.plugins.install.origin', {
+          origin: o.origin,
+          access: t(o.access === 'send' ? 'settings.plugins.install.origin.send' : 'settings.plugins.install.origin.read')
+        }),
+        hint: originWithheld(o.origin)
+          ? `${o.origin} · ${t('settings.plugins.install.notGrantedBefore')}`
+          : originNew(o.origin)
+            ? `${o.origin} · ${t('settings.plugins.install.newInUpdate')}`
+            : o.origin,
+        defaultChecked: !originWithheld(o.origin) && !originNew(o.origin)
+      })),
+      // PE-D part 2b (the person's decision 3): going back restores the backup from that version unless unchecked
+      ...(restore
+        ? [
+            {
+              id: RESTORE_CHOICE,
+              label: t('settings.plugins.install.restore', { version: str(inspection.version), date: new Date(restore.at).toLocaleDateString() }),
+              hint: t('settings.plugins.install.restoreHint'),
+              group: t('settings.plugins.install.dataGroup'),
+              defaultChecked: true
+            }
+          ]
+        : [])
+    ]
   }
+}
+
+/** The choice that restores the backup on going back (PE-D part 2b): no permission or origin is named like it. */
+const RESTORE_CHOICE = 'data:restore'
+
+/** What an update changes, as the Host's inspect says it (PE-D part 2b), or null for a first install or an older Host. */
+type UpdateChangeShown = {
+  newPermissions: string[]
+  removedPermissions: string[]
+  newOrigins: { origin: string }[]
+  removedOrigins: { origin: string }[]
+  trust?: { from: string; to: string; raised: boolean }
+  publisher?: { from: string; to: string }
+  downgrade?: true
+  backup?: { version: string; at: number }
+  newTools?: string[]
+  toolsNowChange?: string[]
+}
+function changeOf(inspection: Record<string, unknown>): UpdateChangeShown | null {
+  const c = (inspection.installed as { change?: unknown } | undefined)?.change
+  if (typeof c !== 'object' || c === null) return null
+  const o = c as Record<string, unknown>
+  const pairs = (v: unknown): { from: string; to: string } | undefined =>
+    typeof v === 'object' && v !== null && typeof (v as { from?: unknown }).from === 'string' && typeof (v as { to?: unknown }).to === 'string' ? (v as { from: string; to: string }) : undefined
+  const trust = pairs(o.trust)
+  const publisher = pairs(o.publisher)
+  const backup = o.backup as { version?: unknown; at?: unknown } | undefined
+  return {
+    newPermissions: list(o.newPermissions),
+    removedPermissions: list(o.removedPermissions),
+    newOrigins: originsOf(o.newOrigins).map((x) => ({ origin: x.origin })),
+    removedOrigins: originsOf(o.removedOrigins),
+    ...(trust ? { trust: { ...trust, raised: (o.trust as { raised?: unknown }).raised === true } } : {}),
+    ...(publisher ? { publisher } : {}),
+    ...(o.downgrade === true ? { downgrade: true as const } : {}),
+    ...(backup && typeof backup.version === 'string' && typeof backup.at === 'number' ? { backup: { version: backup.version, at: backup.at } } : {}),
+    ...(list(o.newTools).length > 0 ? { newTools: list(o.newTools) } : {}),
+    ...(list(o.toolsNowChange).length > 0 ? { toolsNowChange: list(o.toolsNowChange) } : {})
+  }
+}
+
+/** The lines an update's dialog adds: what it no longer asks for, a lower trust level, and going back with its data. */
+function changeLines(c: UpdateChangeShown, from: string, to: string, t: T): string[] {
+  const gone = [...c.removedPermissions.map((p) => permissionLabel(p, t)), ...c.removedOrigins.map((o) => o.origin)]
+  return [
+    ...(c.newTools !== undefined && c.newTools.length > 0 ? [t('settings.plugins.install.newTools', { list: c.newTools.join(', ') })] : []),
+    ...(c.toolsNowChange !== undefined && c.toolsNowChange.length > 0 ? [t('settings.plugins.install.toolsNowChange', { list: c.toolsNowChange.join(', ') })] : []),
+    ...(gone.length > 0 ? [t('settings.plugins.install.removed', { list: gone.join(', ') })] : []),
+    ...(c.trust && !c.trust.raised ? [t('settings.plugins.install.trustLowered', { from: trustLabel(c.trust.from, t), to: trustLabel(c.trust.to, t) })] : []),
+    ...(c.downgrade ? [t('settings.plugins.install.goesBack', { from, to })] : []),
+    ...(c.downgrade && !c.backup ? [t('settings.plugins.install.noBackup', { version: to })] : [])
+  ]
+}
+
+/** The question asked before an update's dialog when it raises the trust level or changes the publisher (PE-D part 2b),
+ *  or null. No button holds the focus, so a stray Enter does not say yes. */
+export function updateConfirm(inspection: Record<string, unknown>, t: T): ConfirmRequest | null {
+  const c = changeOf(inspection)
+  const raised = c?.trust?.raised === true ? c.trust : null
+  const publisher = c?.publisher ?? null
+  if (!raised && !publisher) return null
+  const name = str(inspection.displayName) || str(inspection.id)
+  const trustSentence =
+    raised?.to === 'restricted-ui' ? t('settings.plugins.install.restrictedUi') : raised?.to === 'declarative' ? t('settings.plugins.install.declarative') : t('settings.plugins.install.trust')
+  return {
+    title: raised ? t('settings.plugins.install.trustRaised.title', { name }) : t('settings.plugins.install.publisher.title', { name }),
+    body: [
+      ...(raised ? [t('settings.plugins.install.trustRaised.body', { from: trustLabel(raised.from, t), to: trustLabel(raised.to, t) })] : []),
+      ...(publisher ? [t('settings.plugins.install.publisher.body', { from: publisher.from, to: publisher.to })] : []),
+      ...(raised ? ['', trustSentence] : [])
+    ].join('\n'),
+    confirmLabel: t('settings.plugins.install.changeContinue'),
+    focusNone: true
+  }
+}
+
+/** The grant an approval's checked choices make, and whether it restores the backup (PE-D part 2b). */
+export function splitChoices(checked: readonly string[]): { grant: string[]; data?: 'restore' } {
+  return { grant: checked.filter((c) => c !== RESTORE_CHOICE), ...(checked.includes(RESTORE_CHOICE) ? { data: 'restore' as const } : {}) }
+}
+
+/** What a plugin's row says of auto-update (PE-D part 2b): what it installed, why it waits, the version a going back skips. */
+export function autoUpdateLines(plugin: Record<string, unknown>, t: T): { text: string; warning: boolean }[] {
+  const done = (plugin.autoUpdated ?? null) as { from?: unknown; to?: unknown } | null
+  const wait = (plugin.autoUpdateWaits ?? null) as { version?: unknown; why?: unknown; detail?: unknown; items?: unknown } | null
+  const WAITS: Record<string, MessageKey> = {
+    changes: 'settings.plugins.autoUpdate.waits.changes',
+    settings: 'settings.plugins.autoUpdate.waits.settings',
+    'check-off': 'settings.plugins.autoUpdate.waits.checkOff',
+    'rolled-back': 'settings.plugins.autoUpdate.waits.rolledBack',
+    failed: 'settings.plugins.autoUpdate.waits.failed'
+  }
+  const waitKey = wait !== null && typeof wait.why === 'string' && Object.hasOwn(WAITS, wait.why) ? WAITS[wait.why] : null
+  return [
+    ...(done !== null && typeof done.from === 'string' && typeof done.to === 'string' ? [{ text: t('settings.plugins.autoUpdated', { from: done.from, to: done.to }), warning: false }] : []),
+    ...(wait !== null && waitKey !== null
+      ? [{ text: t(waitKey, { version: str(wait.version), detail: wait.why === 'changes' ? changeItemsWords(wait.items, t) ?? str(wait.detail) : str(wait.detail) }), warning: wait.why === 'failed' }]
+      : []),
+    ...(typeof plugin.autoUpdateSkip === 'string' ? [{ text: t('settings.plugins.autoUpdate.skipped', { version: plugin.autoUpdateSkip }), warning: false }] : []),
+    // PE-E part 1: the version a person cancelled, which auto-update waits on until a newer one or a switch off and on
+    ...(typeof plugin.autoUpdateCancelled === 'string' ? [{ text: t('settings.plugins.autoUpdate.cancelled', { version: plugin.autoUpdateCancelled }), warning: false }] : [])
+  ]
+}
+
+const STAGES: Record<string, MessageKey> = {
+  'installing-dependencies': 'settings.plugins.progress.installingDependencies',
+  copying: 'settings.plugins.progress.copying',
+  committing: 'settings.plugins.progress.committing'
+}
+
+/** What an install in flight is doing (PE-E part 1), from the Host's progress record: a download with its bytes when
+ *  the Host counts them, then each stage; a stage a newer Host names is shown by its name, and a cancel taken says so.
+ *  With `o.bytes` false a download says no bytes, so a screen reader hears the stage once and not every byte. */
+export function progressLine(r: Record<string, unknown>, t: T, o: { bytes?: boolean } = {}): string {
+  if (r.cancelling === true) return t('settings.plugins.progress.cancelling')
+  const stage = str(r.stage)
+  if (stage === 'downloading') {
+    // No count yet (npm's own download, final review minor 1): the stage alone, not "0B"
+    if (o.bytes === false || typeof r.bytes !== 'number') return t('settings.plugins.progress.downloadingStage')
+    const got = formatBytes(r.bytes)
+    return typeof r.total === 'number' && r.total > 0 ? t('settings.plugins.progress.downloading', { got, total: formatBytes(r.total) }) : t('settings.plugins.progress.downloadingUnknown', { got })
+  }
+  return Object.hasOwn(STAGES, stage) ? t(STAGES[stage]) : stage
+}
+
+/** One version of a catalog entry as its details list it. `needs` says why this Astera cannot use it (the Host's word:
+ *  a newer Astera, or another platform), with `range` the Astera versions it names. */
+export type ChangelogItem = { version: string; notes: string; platforms?: string; revoked?: string; needs?: 'astera' | 'platform'; range?: string }
+
+/** Every version of a catalog entry (PE-E part 1), newest first, each with its release notes, the platforms it names
+ *  (none: it runs everywhere), for one the catalog revoked why, and for one this Astera cannot use why not (final review
+ *  I2), all from the Host's answer. */
+export function changelogOf(entry: Record<string, unknown>): ChangelogItem[] {
+  const isRow = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+  const revoked = isRow(entry.revokedVersions) ? entry.revokedVersions : {}
+  const unusable = isRow(entry.unusable) ? entry.unusable : {}
+  const versions = (Array.isArray(entry.versions) ? entry.versions : []).filter((v): v is Record<string, unknown> => isRow(v) && typeof v.version === 'string')
+  return versions
+    .map((v): ChangelogItem => {
+      const version = str(v.version)
+      const platforms = (Array.isArray(v.platforms) ? v.platforms : []).filter(isRow).map((p) => `${str(p.os)}/${str(p.arch)}`)
+      const needs = Object.hasOwn(unusable, version) ? unusable[version] : undefined
+      return {
+        version,
+        notes: str(v.releaseNotes),
+        ...(platforms.length > 0 ? { platforms: platforms.join(', ') } : {}),
+        ...(Object.hasOwn(revoked, version) && typeof revoked[version] === 'string' ? { revoked: revoked[version] as string } : {}),
+        ...(needs === 'astera' || needs === 'platform' ? { needs, range: str(v.asteraRange) } : {})
+      }
+    })
+    .sort((a, b) => compareVersions(b.version, a.version))
+}
+
+/** Why this Astera cannot use a version, in the person's language, or null when it can. */
+export function unusableLine(v: Pick<ChangelogItem, 'needs' | 'range'>, t: T): string | null {
+  if (v.needs === 'astera') return t('settings.plugins.catalog.needsAstera', { range: v.range ?? '' })
+  if (v.needs === 'platform') return t('settings.plugins.catalog.notThisPlatform')
+  return null
+}
+
+/** What a refused Cancel says (final review I4): being placed, already cancelling, or no longer installing are what a
+ *  late click meets, said as information in the person's language; anything else is the failure it is. */
+export function cancelRefusal(r: { ok: false; code: string; message: string; reason?: string }, name: string, t: T): { text: string; info: boolean } {
+  if (r.reason === 'committing') return { text: t('settings.plugins.progress.committing'), info: true }
+  if (r.reason === 'cancelling') return { text: t('settings.plugins.progress.cancelling'), info: true }
+  if (r.code === 'NOT_FOUND') return { text: t('settings.plugins.progress.notRunning', { name }), info: true }
+  return { text: failureLine(r, t), info: false }
+}
+
+/** What an update newly asks for, as the Host's wait names it in items (final review M8), in the person's language; null
+ *  from a Host that sends none, whose English words are shown then. */
+function changeItemsWords(items: unknown, t: T): string | null {
+  if (typeof items !== 'object' || items === null) return null
+  const o = items as Record<string, unknown>
+  const pair = (v: unknown): { from: string; to: string } | null =>
+    typeof v === 'object' && v !== null && typeof (v as { from?: unknown }).from === 'string' && typeof (v as { to?: unknown }).to === 'string' ? (v as { from: string; to: string }) : null
+  const trust = pair(o.trust)
+  const publisher = pair(o.publisher)
+  return [
+    ...(o.unreadable === true ? [t('settings.plugins.autoUpdate.unreadable')] : []),
+    ...list(o.permissions).map((p) => permissionLabel(p, t)),
+    ...originsOf(o.origins).map((x) =>
+      t('settings.plugins.install.origin', { origin: x.origin, access: t(x.access === 'send' ? 'settings.plugins.install.origin.send' : 'settings.plugins.install.origin.read') })
+    ),
+    ...(trust ? [`${trustLabel(trust.from, t)} → ${trustLabel(trust.to, t)}`] : []),
+    ...(publisher ? [`${publisher.from} → ${publisher.to}`] : [])
+  ].join(', ')
+}
+
+/** Asked before auto-update is turned on for a plugin with code (the person's decision 1), or null for any other. */
+export function autoUpdateConfirm(plugin: Record<string, unknown>, t: T): ConfirmRequest | null {
+  if (trustClass(plugin.trust) !== 'trusted') return null
+  const name = str(plugin.displayName) || str(plugin.id)
+  return { title: t('settings.plugins.autoUpdate.trustedTitle', { name }), body: t('settings.plugins.autoUpdate.trustedBody', { name }), confirmLabel: t('settings.plugins.install.changeContinue') }
 }
 
 /** What a settings form changed, as `plugins.configure` takes it, or null when nothing did. `draft` holds only what the
@@ -179,6 +545,8 @@ const neededSettings = (reason: string): string | null => /^needs settings: ([^;
  *  points at the CLI; beside a Configure button it says that instead. Any other reason is the Host's, or the plugin's
  *  own words, as they came. */
 export function reasonLine(reason: string, t: T): string {
+  if (reason === SAFE_MODE_REASON) return t('settings.plugins.safeMode.banner')
+  if (reason === SAFE_MODE_STILL_RUNNING) return t('settings.plugins.safeMode.stillRunning')
   const keys = neededSettings(reason)
   return keys !== null ? t('settings.plugins.needsSettings', { keys }) : reason
 }
@@ -212,6 +580,9 @@ export function failureLine(r: { ok: false; code: string; message: string; reaso
       return t('settings.plugins.fail.noPackage')
     case 'PLUGIN_NOT_A_PLUGIN':
       return t('settings.plugins.fail.notPlugin')
+    // A folder whose dependencies were never installed (Mac check 2026-12-08), with their names
+    case 'PLUGIN_DEPENDENCIES_MISSING':
+      return t('settings.plugins.fail.dependenciesMissing', { names: r.reason ?? r.message })
     default:
       return r.message
   }

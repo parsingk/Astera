@@ -11,7 +11,8 @@ import {
   protocol,
   // Squirrel.Mac itself, not electron-updater's wrapper around it. Only listened to — see the
   // staging block below for why its verdict has to be read separately from electron-updater's.
-  autoUpdater as squirrel
+  autoUpdater as squirrel,
+  clipboard
 } from 'electron'
 import { clearUpdateHold, UPDATE_HOLD_MS, writeUpdateHold } from '../core/remote/updateHold'
 import path from 'node:path'
@@ -38,6 +39,7 @@ import { mediaAllowlist } from './media/allowlist'
 import { MEDIA_SCHEME } from '../core/files/media'
 import { PLUGIN_SCHEME } from '../core/plugins/panelGuest'
 import { createPanelGuests } from './plugins/panelGuests'
+import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { AUDIT_APP_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
 import { pluginsRoot } from '../host/plugins/registry'
@@ -272,6 +274,8 @@ const pluginAudit = createPluginAudit({
 const panelGuests = createPanelGuests({
   fromPartition: (partition) => session.fromPartition(partition) as never,
   bridgePreload: path.join(__dirname, '../preload/pluginBridge.js'),
+  fontsDir: panelFontsDir(process.env['ELECTRON_RENDERER_URL'], __dirname),
+  clipboard,
   trustGuest: trustPluginGuest,
   untrustGuest: untrustPluginGuest,
   now: Date.now,
@@ -628,7 +632,7 @@ app.whenReady().then(async () => {
             // The renderer does the activating, through the path the tab bar already uses — panes and
             // tabs are its structure (§7).
             if (!win.isDestroyed())
-              win.webContents.send('notify:activate', { sessionId: req.sessionId })
+              win.webContents.send('notify:activate', { sessionId: req.sessionId, ...(req.open ? { open: req.open } : {}) })
           } catch {
             /* raising the window must not crash the notification's click handler */
           }

@@ -6,6 +6,8 @@
 /** An item in a source's list. */
 export interface SourceItem {
   id: string
+  /** The name a person knows the item by (ENG-12), shown in its place where the id would be. */
+  key?: string
   title: string
   status?: string
   url?: string
@@ -32,6 +34,7 @@ export type Checked<T> = { ok: true; value: T; cut: boolean } | { ok: false; pro
 export const SOURCE_ITEMS_MAX = 100
 export const SOURCE_ID_MAX = 200
 export const SOURCE_TITLE_MAX = 300
+export const SOURCE_KEY_MAX = 100
 export const SOURCE_STATUS_MAX = 100
 export const SOURCE_SUMMARY_MAX = 1_000
 export const SOURCE_CURSOR_MAX = 2_000
@@ -111,6 +114,7 @@ function itemOf(v: unknown, where: string, cut: { cut: boolean }): SourceItem | 
   const url = webUrl(v.url)
   return {
     id: v.id,
+    ...(typeof v.key === 'string' && v.key !== '' ? { key: cutTo(v.key, SOURCE_KEY_MAX, cut) } : {}),
     title: cutTo(v.title, SOURCE_TITLE_MAX, cut),
     ...(typeof v.status === 'string' ? { status: cutTo(v.status, SOURCE_STATUS_MAX, cut) } : {}),
     ...(url !== undefined ? { url } : {}),

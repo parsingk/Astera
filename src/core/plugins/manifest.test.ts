@@ -4,6 +4,7 @@ import {
   PLUGIN_DECLARATIVE_NOTICE,
   PLUGIN_PERMISSIONS,
   PLUGIN_RESTRICTED_UI_NOTICE,
+  PLUGIN_SERVED_CAPABILITIES,
   PLUGIN_TRUST_WARNING,
   PLUGIN_UI_PERMISSIONS,
   incompatibility,
@@ -147,7 +148,7 @@ describe('parseManifest', () => {
 
   it('refuses an unknown capability and a repeated one', () => {
     expect(problemsOf(valid({ capabilities: ['events'] }))).toEqual([
-      'astera.capabilities: events is not a capability; they are event, job-source, completion-check, notification'
+      'astera.capabilities: events is not a capability; they are event, job-source, completion-check, notification, agent-tool'
     ])
     expect(problemsOf(valid({ capabilities: ['event', 'event'], permissions: ['events.subscribe'] }))).toEqual(['astera.capabilities names event twice'])
     expect(problemsOf(valid({ capabilities: 'event' }))).toEqual(['astera.capabilities is not a list'])
@@ -159,6 +160,49 @@ describe('parseManifest', () => {
     expect(problemsOf(valid({ capabilities: ['notification'] }))).toEqual(['the notification capability needs the events.subscribe permission'])
     expect(manifestOf(valid({ capabilities: ['event'], permissions: ['events.subscribe'] })).capabilities).toEqual(['event'])
     expect(manifestOf(valid({ capabilities: ['job-source'] })).capabilities).toEqual(['job-source'])
+  })
+
+  // Plugin agent tools design §1: tools an agent calls through Astera, answered by the plugin's callTool
+  const TOOL = { name: 'query', title: 'Run a read', description: 'd', effect: 'read', input: { type: 'object', properties: { sql: { type: 'string', maxLength: 1000 } }, required: ['sql'] } }
+  it('reads agent tools and serves the agent-tool capability', () => {
+    const m = manifestOf(valid({ entry: 'index.mjs', capabilities: ['agent-tool'], agentTools: [TOOL] }))
+    expect(m.capabilities).toEqual(['agent-tool'])
+    expect(m.agentTools?.[0]).toEqual(TOOL)
+    expect(PLUGIN_SERVED_CAPABILITIES).toContain('agent-tool')
+    expect(manifestOf(valid()).agentTools).toBeUndefined()
+  })
+
+  it('refuses agent tools that do not fit', () => {
+    const tools = (agentTools: unknown, capabilities: unknown = ['agent-tool']): string[] => problemsOf(valid({ capabilities, agentTools }))
+    expect(tools([TOOL], [])).toEqual(['astera.agentTools needs the agent-tool capability'])
+    expect(tools(undefined)).toEqual(['the agent-tool capability needs astera.agentTools'])
+    expect(tools('x')).toEqual(['astera.agentTools is not a list'])
+    expect(tools([{ ...TOOL, name: 'Query' }])).toEqual(['astera.agentTools: Query is not a tool name (a lowercase letter, then up to 39 lowercase letters, digits or _)'])
+    expect(tools([TOOL, TOOL])).toEqual(['astera.agentTools names query twice'])
+    expect(tools(Array.from({ length: 21 }, (_, i) => ({ ...TOOL, name: `t${i}` })))).toEqual(['astera.agentTools lists 21; at most 20'])
+    expect(tools([{ ...TOOL, effect: 'write' }])).toEqual(['astera.agentTools: query needs effect read or change'])
+    expect(tools([{ ...TOOL, title: '' }])).toEqual(['astera.agentTools: query needs a title of 1 to 80 characters'])
+    expect(tools([{ ...TOOL, description: 'x'.repeat(1001) }])).toEqual(['astera.agentTools: query needs a description of 1 to 1000 characters'])
+    expect(tools([{ ...TOOL, input: { type: 'string' } }])).toEqual(['astera.agentTools: query needs input as { type: "object", properties }'])
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: { a: { type: 'object' } } } }])).toEqual([
+      'astera.agentTools: query input a is not string, integer, number, boolean or an array of strings'
+    ])
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: {}, required: ['sql'] } }])).toEqual(['astera.agentTools: query requires sql, which is not one of its properties'])
+    // Final review M3: a change is approved in the plugin's panel, so a change tool needs one
+    expect(tools([{ ...TOOL, effect: 'change' }])).toEqual(['astera.agentTools: query changes things and needs a contributed panel for the person to approve it in'])
+    // Final review M10: property names, sizes and control characters
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: JSON.parse('{"__proto__": {"type": "string"}}') } }])).toEqual([
+      'astera.agentTools: query input __proto__ is not a property name (a letter, then up to 63 letters, digits or _)'
+    ])
+    expect(tools([{ ...TOOL, description: `a${String.fromCharCode(7)}b` }])).toEqual(['astera.agentTools: query needs a description of 1 to 1000 characters'])
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: { a: { type: 'string', description: 'x'.repeat(501) } } } }])).toEqual([
+      'astera.agentTools: query input a has a description over 500 characters'
+    ])
+    const many = Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`p${i}`, { type: 'string' }]))
+    expect(tools([{ ...TOOL, input: { type: 'object', properties: many } }])).toEqual(['astera.agentTools: query input has 31 properties; at most 30'])
+    expect(problemsOf({ ...valid(), astera: { apiVersion: '2', ui: 'ui/index.html', capabilities: ['agent-tool'], agentTools: [TOOL] } })).toContain(
+      'astera.capabilities needs astera.entry: only a plugin’s host program serves them'
+    )
   })
 
   it('refuses an unknown permission, naming the known ones, and a repeated one', () => {
@@ -267,7 +311,7 @@ describe('Plugin API 2', () => {
 
   it('speaks API 1 and 2, and keeps the UI permissions apart from the Host command ones', () => {
     expect([...PLUGIN_API_VERSIONS]).toEqual(['1', '2'])
-    expect([...PLUGIN_UI_PERMISSIONS]).toEqual(['commands.register', 'panels.register', 'workspace.read', 'themes.register'])
+    expect([...PLUGIN_UI_PERMISSIONS]).toEqual(['commands.register', 'panels.register', 'workspace.read', 'themes.register', 'network.request', 'files.read', 'files.write'])
     for (const p of PLUGIN_UI_PERMISSIONS) expect((PLUGIN_PERMISSIONS as readonly string[]).includes(p)).toBe(false)
   })
 
@@ -383,7 +427,7 @@ describe('Plugin API 2: final review fixes', () => {
   // I2: a restricted UI plugin asks for the UI permissions only
   it('refuses a Host command permission on a plugin with no host entry', () => {
     expect(problemsOf(v2({ permissions: ['jobs.run'] }))).toContain(
-      'astera.permissions: jobs.run needs astera.entry; a plugin with no host entry asks only for commands.register, panels.register, workspace.read, themes.register'
+      'astera.permissions: jobs.run needs astera.entry; a plugin with no host entry asks only for commands.register, panels.register, workspace.read, themes.register, network.request, files.read, files.write'
     )
   })
 
@@ -537,5 +581,78 @@ describe('Plugin API 2: sidebar, status bar and themes', () => {
   it('has a notice for a declarative plugin that says it runs no code and shows no page', () => {
     expect(PLUGIN_DECLARATIVE_NOTICE).not.toContain(PLUGIN_TRUST_WARNING)
     expect(PLUGIN_DECLARATIVE_NOTICE).toMatch(/theme/i)
+  })
+})
+
+// PE-B part 1: the panel broker's permissions and manifest fields
+describe('Plugin API 2: the panel broker', () => {
+  const v2 = (astera: Record<string, unknown> = {}): Record<string, unknown> => ({
+    name: 'http-client',
+    version: '0.1.0',
+    astera: { apiVersion: '2', ui: 'ui/index.html', permissions: ['panels.register', 'network.request', 'files.read', 'files.write'], ...astera }
+  })
+  it('knows the three broker permissions as UI permissions', () => {
+    for (const p of ['network.request', 'files.read', 'files.write']) expect(PLUGIN_UI_PERMISSIONS as readonly string[]).toContain(p)
+  })
+  it('reads astera.network.origins', () => {
+    const m = manifestOf(v2({ network: { origins: [{ origin: 'https://API.example.com:443', access: 'send' }, { origin: 'http://localhost:3000', access: 'read' }] } }))
+    expect(m.network).toEqual({ origins: [{ origin: 'https://api.example.com', access: 'send' }, { origin: 'http://localhost:3000', access: 'read' }] })
+  })
+  it('leaves network out when none is declared', () => {
+    expect(manifestOf(v2()).network).toBeUndefined()
+  })
+  it('refuses more than 20 origins', () => {
+    const origins = Array.from({ length: 21 }, (_, i) => ({ origin: `https://a${i}.example.com`, access: 'read' }))
+    expect(problemsOf(v2({ network: { origins } }))).toContain('astera.network.origins lists 21; at most 20')
+  })
+  it('refuses an origin with a path or a wildcard', () => {
+    expect(problemsOf(v2({ network: { origins: [{ origin: 'https://api.example.com/v1', access: 'read' }] } }))).toContain(
+      'astera.network.origins: https://api.example.com/v1 is not an origin (https:// or http://, a host and an optional port, no path)'
+    )
+    expect(problemsOf(v2({ network: { origins: [{ origin: 'https://*.example.com', access: 'read' }] } })).join('\n')).toContain('https://*.example.com is not an origin')
+  })
+  it('refuses an access other than read or send', () => {
+    expect(problemsOf(v2({ network: { origins: [{ origin: 'https://api.example.com', access: 'write' }] } }))).toContain(
+      'astera.network.origins: https://api.example.com needs access read or send'
+    )
+  })
+  it('refuses an origin named twice', () => {
+    expect(problemsOf(v2({ network: { origins: [{ origin: 'https://a.com', access: 'read' }, { origin: 'https://a.com/', access: 'send' }] } }))).toContain(
+      'astera.network.origins names https://a.com twice'
+    )
+  })
+  it('astera.network.origins needs the network.request permission', () => {
+    expect(problemsOf(v2({ permissions: ['panels.register'], network: { origins: [{ origin: 'https://a.com', access: 'read' }] } }))).toContain(
+      'astera.network.origins needs the network.request permission'
+    )
+  })
+  it("reads a panel's fileTypes, lower case, without a dot", () => {
+    const m = manifestOf(v2({ contributes: { panels: [{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 'mermaid', 'md'] }] } }))
+    expect(m.contributes.panels).toEqual([{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 'mermaid', 'md'] }])
+  })
+  it('refuses a fileType with a dot or upper case, and more than 20', () => {
+    expect(problemsOf(v2({ contributes: { panels: [{ id: 'editor', title: 'M', fileTypes: ['.mmd'] }] } }))).toContain(
+      'astera.contributes.panels: editor’s fileTypes: .mmd is not an extension (lower-case letters, digits, + _ -, no dot, at most 16)'
+    )
+    expect(problemsOf(v2({ contributes: { panels: [{ id: 'editor', title: 'M', fileTypes: ['MD'] }] } })).join('\n')).toContain('MD is not an extension')
+    expect(problemsOf(v2({ contributes: { panels: [{ id: 'editor', title: 'M', fileTypes: Array.from({ length: 21 }, (_, i) => `x${i}`) }] } }))).toContain(
+      'astera.contributes.panels: editor’s fileTypes lists 21; at most 20'
+    )
+  })
+  it("a panel's fileTypes needs files.read", () => {
+    expect(problemsOf(v2({ permissions: ['panels.register'], contributes: { panels: [{ id: 'editor', title: 'M', fileTypes: ['mmd'] }] } }))).toContain(
+      'a panel’s fileTypes needs the files.read permission'
+    )
+  })
+  it('network.request needs astera.ui', () => {
+    expect(problemsOf({ name: 'x', version: '1.0.0', astera: { apiVersion: '2', entry: 'main.js', permissions: ['network.request'] } })).toContain(
+      'astera.permissions: network.request needs astera.ui'
+    )
+  })
+  it('an API 1 manifest with network.request reads as before', () => {
+    expect(problemsOf(valid({ permissions: ['network.request'] }))).toContain('astera.permissions: network.request needs Plugin API 2')
+  })
+  it('an API 1 manifest keeps no network field', () => {
+    expect(problemsOf(valid({ network: { origins: [] } }))).toContain('astera.network needs Plugin API 2')
   })
 })

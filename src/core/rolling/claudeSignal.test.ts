@@ -58,6 +58,13 @@ describe('ClaudeTranscriptTail', () => {
   const write = async (...lines: string[]): Promise<void> => {
     await fs.writeFile(file, lines.join('\n') + '\n', 'utf8')
   }
+  /** A tail whose start is known before a test writes: the start is a stat made in the constructor, and a write racing
+   *  it (CI 47286256969, macOS) could land first and be skipped as content the tail found already there. */
+  const positionedTail = async (): Promise<ClaudeTranscriptTail> => {
+    const tail = new ClaudeTranscriptTail(file, SINCE)
+    await tail.positioned
+    return tail
+  }
   const append = async (...lines: string[]): Promise<void> => {
     await fs.appendFile(file, lines.join('\n') + '\n', 'utf8')
   }
@@ -69,7 +76,7 @@ describe('ClaudeTranscriptTail', () => {
   // "히트 없음"이 우연히 통과해 버린다 — 테스트가 자신이 검증하려는 로직을 더 이상 타지 않게 된다.
 
   it('메인 루프 한도 항목을 잡는다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(mainHit())
     const hit = await tail.read()
     expect(hit?.source).toBe('main')
@@ -78,7 +85,7 @@ describe('ClaudeTranscriptTail', () => {
   })
 
   it('서브에이전트 한도 항목을 잡는다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(subHit())
     const hit = await tail.read()
     expect(hit?.source).toBe('subagent')
@@ -87,7 +94,7 @@ describe('ClaudeTranscriptTail', () => {
   it('server_error는 한도가 아니다', async () => {
     for (const status of [500, 529]) {
       await fs.rm(file, { force: true }) // 이전 반복의 내용을 지워 startAtEnd 오프셋이 새로 잡히게 한다
-      const tail = new ClaudeTranscriptTail(file, SINCE)
+      const tail = await positionedTail()
       await write(
         JSON.stringify({
           type: 'assistant',
@@ -103,7 +110,7 @@ describe('ClaudeTranscriptTail', () => {
   })
 
   it('error 필드가 없는 assistant 항목은 무시한다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(
       JSON.stringify({
         type: 'assistant',
@@ -120,7 +127,7 @@ describe('ClaudeTranscriptTail', () => {
     'API Error: 529 Overloaded. This is a server-side issue',
     'API Error: Stream idle timeout - no chunks received'
   ])('서브에이전트의 한도 아닌 오류는 무시한다: %s', async (cause) => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(subHit(AFTER, cause))
     expect(await tail.read()).toBeNull()
   })
@@ -142,27 +149,27 @@ describe('ClaudeTranscriptTail', () => {
       'FAIL src/core/rolling/detect.test.ts (2)\n  ✗ ' + LIMIT_TEXT + ' 문구를 감지한다'
     ]
   ])('봉투 없는 서브에이전트 tool_result는 문구가 있어도 무시한다 — %s', async (_label, content) => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(bareSubHit(AFTER, content))
     expect(await tail.read()).toBeNull()
   })
 
   it('한도 문구 앞에 공백이 있어도 API 에러 봉투로 인정한다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(bareSubHit(AFTER, '\n  Agent terminated early due to an API error: ' + LIMIT_TEXT))
     const hit = await tail.read()
     expect(hit?.source).toBe('subagent')
   })
 
   it('toolUseResult 변형의 Error: 접두가 붙어도 봉투로 인정한다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(bareSubHit(AFTER, 'Error: Agent terminated early due to an API error: ' + LIMIT_TEXT))
     const hit = await tail.read()
     expect(hit?.source).toBe('subagent')
   })
 
   it('is_error가 false면 한도 문구가 있어도 무시한다 — 도구 출력에 인용된 경우', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(
       JSON.stringify({
         type: 'user',
@@ -178,19 +185,19 @@ describe('ClaudeTranscriptTail', () => {
   // 않는다(실제로는 무해하다 — construct 시점 이전 내용은 since로도 걸렸을 내용이다, §5). 여기서는
   // construct 뒤에 파일을 만들어 since 비교가 실제로 그 값을 보고 배제하는지를 직접 확인한다.
   it('since 이전 항목은 무시한다 — 롤 복사본의 옛 에러를 재감지하지 않는다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(mainHit(BEFORE))
     expect(await tail.read()).toBeNull()
   })
 
   it('since와 같은 시각도 무시한다 (경계는 배제 쪽)', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(mainHit(new Date(SINCE).toISOString()))
     expect(await tail.read()).toBeNull()
   })
 
   it('timestamp가 없거나 파싱 불가면 무시한다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(
       JSON.stringify({
         type: 'assistant',
@@ -210,7 +217,7 @@ describe('ClaudeTranscriptTail', () => {
   })
 
   it('여러 hit가 한 번에 들어오면 가장 늦은 것', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     const mid = '2026-08-03T06:30:00.000Z'
     await write(mainHit(mid), subHit(AFTER))
     const hit = await tail.read()
@@ -219,7 +226,7 @@ describe('ClaudeTranscriptTail', () => {
   })
 
   it('이미 읽은 항목은 다시 돌려주지 않는다 (증분)', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(mainHit())
     expect((await tail.read())?.source).toBe('main')
     expect(await tail.read()).toBeNull()
@@ -229,7 +236,7 @@ describe('ClaudeTranscriptTail', () => {
     // 여기서는 write가 construct보다 먼저다 — 의도적이다: 이 mainHit()은 "생성 시점에 이미 있던
     // 내용"을 대표하고, 그 내용이 스킵되는지가 아니라 그 뒤(append)에 온 것만 잡히는지를 본다.
     await write(mainHit())
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await tail.read()
     const later = '2026-08-03T07:00:00.000Z'
     await append(subHit(later))
@@ -242,7 +249,7 @@ describe('ClaudeTranscriptTail', () => {
     // (파일이 짧아짐)이 JsonlTail의 restarted 경로를 타면서 오프셋이 0으로 리셋되는 게 핵심이다 —
     // 그 순간 since 필터가 재생성된 파일의 옛 항목을 실제로 걸러내는지를 본다.
     await write(mainHit(), mainHit(), mainHit())
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await tail.read()
     // 파일이 짧아지면 JsonlTail이 restarted로 보고 처음부터 다시 읽는다 —
     // 그때 옛 항목이 다시 보이지만 since가 걸러야 한다
@@ -264,27 +271,27 @@ describe('ClaudeTranscriptTail', () => {
   })
 
   it('파일은 있지만 히트가 없으면 readFailed=false', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(mainHit(BEFORE)) // since 이전이라 히트 없음 — 읽기 자체는 성공
     expect(await tail.read()).toBeNull()
     expect(tail.readFailed).toBe(false)
   })
 
   it('히트가 있으면 당연히 readFailed=false', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(mainHit())
     expect(await tail.read()).not.toBeNull()
     expect(tail.readFailed).toBe(false)
   })
 
   it('깨진 JSON 줄은 건너뛰고 계속 읽는다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write('{ 깨진 줄', mainHit())
     expect((await tail.read())?.source).toBe('main')
   })
 
   it('발췌는 상한을 넘지 않는다', async () => {
-    const tail = new ClaudeTranscriptTail(file, SINCE)
+    const tail = await positionedTail()
     await write(mainHit(AFTER, 'x'.repeat(500) + ' weekly limit'))
     const hit = await tail.read()
     expect(hit).not.toBeNull()

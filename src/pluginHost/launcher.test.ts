@@ -443,6 +443,55 @@ describe('runLauncher: settings and secrets', () => {
     expect(await l.ask('jobSource.context', { id: 'ENG-1' })).toMatchObject({ result: { objective: 'Fix' } })
   })
 
+  // Plugin agent tools design §1
+  it('hands an agent tool call to callTool with its signal, and answers what it returned', async () => {
+    const seen: unknown[][] = []
+    const l = launch({
+      default: {
+        callTool(name: string, input: unknown, call: unknown, ctx: PluginContext) {
+          seen.push([name, input, call, ctx.signal instanceof AbortSignal])
+          return { summary: 'hi', data: { greeting: 'hello x' } }
+        }
+      }
+    })
+    expect(await l.ask('initialize', INIT_PARAMS)).toMatchObject({ result: { handlers: ['callTool'] } })
+    const call = { id: 'r1', effect: 'read', approveBy: null, project: null, agent: null }
+    expect(await l.ask('agentTool.call', { ...call, tool: 'greet', input: { who: 'x' } })).toMatchObject({ result: { summary: 'hi', data: { greeting: 'hello x' } } })
+    expect(seen).toEqual([['greet', { who: 'x' }, call, true]])
+    expect(await l.ask('agentTool.call', { id: 'r2', input: {} })).toMatchObject({ error: { code: -32602, message: 'agentTool.call needs { id, tool, input, effect }' } })
+  })
+
+  it('reads and writes the plugin storage through the Host', async () => {
+    let ctx: PluginContext | undefined
+    const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
+    await l.ask('initialize', INIT_PARAMS)
+    const answer = async (method: string, result: unknown): Promise<Record<string, unknown>> => {
+      const req = await vi.waitFor(() => {
+        const r = l.out.find((m) => m.method === method && !(m as { answered?: boolean }).answered)
+        if (!r) throw new Error(`no ${method}`)
+        return r
+      })
+      ;(req as { answered?: boolean }).answered = true
+      l.send({ id: req.id, result })
+      return req
+    }
+    const set = ctx!.storage.set('k', { a: 1 })
+    expect(await answer('storage.set', {})).toMatchObject({ params: { key: 'k', value: { a: 1 } } })
+    await set
+    const got = ctx!.storage.get('k')
+    await answer('storage.get', { value: { a: 1 }, found: true })
+    expect(await got).toEqual({ a: 1 })
+    const none = ctx!.storage.get('n')
+    await answer('storage.get', { value: null, found: false })
+    expect(await none).toBeUndefined()
+    const keys = ctx!.storage.keys()
+    await answer('storage.keys', { keys: ['k'] })
+    expect(await keys).toEqual(['k'])
+    const del = ctx!.storage.delete('k')
+    expect(await answer('storage.delete', {})).toMatchObject({ params: { key: 'k' } })
+    await del
+  })
+
   // Plugin Phase 5 C2: a completion check answers the Host with what runCheck returned, given the input and the context
   it('says a check plugin has runCheck, and answers completionCheck.run with what it returned', async () => {
     const seen: unknown[][] = []
@@ -484,5 +533,133 @@ describe('runLauncher: settings and secrets', () => {
     await l.ask('initialize', INIT_PARAMS)
     await l.ask('shutdown', {})
     expect(await l.ask('jobSource.list', {})).toMatchObject({ error: { code: RPC_NOT_READY, message: 'the plugin is stopping' } })
+  })
+})
+
+// PE-B part 1: a plugin's panels and its Host code exchange messages
+describe('runLauncher: panel messages', () => {
+  it('answers panel.message with what onPanelMessage returned', async () => {
+    const l = launch({
+      default: {
+        onPanelMessage: (message: unknown, from: { panel: string }, ctx: PluginContext) => ({ echo: message, panel: from.panel, hasCtx: typeof ctx.log.info === 'function' })
+      }
+    })
+    expect(await l.ask('initialize', INIT_PARAMS)).toMatchObject({ result: { handlers: ['onPanelMessage'] } })
+    expect(await l.ask('panel.message', { panel: 'main', message: { x: 1 } })).toMatchObject({ result: { echo: { x: 1 }, panel: 'main', hasCtx: true } })
+    expect(await l.ask('panel.message', { message: { x: 1 } })).toMatchObject({ error: { code: -32602 } })
+  })
+
+  it('answers a panel message to a plugin without onPanelMessage with an error', async () => {
+    const l = launch({ default: { activate() {} } })
+    await l.ask('initialize', INIT_PARAMS)
+    expect(await l.ask('panel.message', { panel: 'main', message: 1 })).toMatchObject({ error: { message: 'the plugin has no onPanelMessage' } })
+  })
+
+  it('ctx.panels.post sends panels.post', async () => {
+    let ctx: PluginContext | undefined
+    const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
+    await l.ask('initialize', INIT_PARAMS)
+    const posted = ctx!.panels.post({ a: 1 }, { panel: 'p' })
+    const req = await vi.waitFor(() => {
+      const r = l.out.find((m) => m.method === 'panels.post')
+      if (!r) throw new Error('no panels.post')
+      return r
+    })
+    expect(req.params).toEqual({ message: { a: 1 }, panel: 'p' })
+    l.send({ id: req.id, result: {} })
+    await posted
+    const toAll = ctx!.panels.post('hi')
+    const second = await vi.waitFor(() => {
+      const r = l.out.filter((m) => m.method === 'panels.post')[1]
+      if (!r) throw new Error('no second panels.post')
+      return r
+    })
+    expect(second.params).toEqual({ message: 'hi' })
+    l.send({ id: second.id, error: { code: -32602, message: 'too large' } })
+    await expect(toAll).rejects.toMatchObject({ message: 'too large' })
+  })
+})
+
+// HTTP Client agent tools design §1: Host code reaches the network through the Host's broker, as its panels do
+describe('runLauncher: ctx.net', () => {
+  const NET_PARAMS = { ...INIT_PARAMS, plugin: { ...INIT_PARAMS.plugin, permissions: ['network.request'] } }
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  /** The next request of `method` the plugin sent the Host, not yet answered. */
+  const next = async (l: ReturnType<typeof launch>, method: string): Promise<Record<string, unknown>> => {
+    const req = await vi.waitFor(() => {
+      const r = l.out.find((m) => m.method === method && !(m as { taken?: boolean }).taken)
+      if (!r) throw new Error(`no ${method}`)
+      return r
+    })
+    ;(req as { taken?: boolean }).taken = true
+    return req
+  }
+
+  it('gives ctx.net only to a plugin granted network.request', async () => {
+    let without: PluginContext | undefined
+    const a = launch({ default: { activate: (c: PluginContext) => void (without = c) } })
+    await a.ask('initialize', INIT_PARAMS)
+    expect(without?.net).toBeUndefined()
+    let withNet: PluginContext | undefined
+    const b = launch({ default: { activate: (c: PluginContext) => void (withNet = c) } })
+    await b.ask('initialize', NET_PARAMS)
+    expect(typeof withNet?.net?.request).toBe('function')
+  })
+
+  it('relays ctx.net.request to the Host with a key and its origins, and its refusal as CODE: sentence', async () => {
+    let ctx: PluginContext | undefined
+    const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
+    await l.ask('initialize', NET_PARAMS)
+    const req = { method: 'GET', url: 'https://a.test/x', headers: { 'X-T': '{{secret:t}}' } }
+    const got = ctx!.net!.request(req, { origins: ['https://a.test'] })
+    const sent = await next(l, 'net.request')
+    const params = sent.params as { request: unknown; key: string; origins: string[] }
+    expect(params.request).toEqual(req)
+    expect(params.key).toMatch(UUID)
+    expect(params.origins).toEqual(['https://a.test'])
+    const res = { status: 200, headers: {}, body: 'ok', bodyEncoding: 'text', ms: 4 }
+    l.send({ id: sent.id, result: res })
+    expect(await got).toEqual(res)
+    const refused = ctx!.net!.request({ method: 'GET', url: 'https://b.test/' }).catch((e: unknown) => e)
+    const second = await next(l, 'net.request')
+    expect((second.params as { origins?: unknown }).origins).toBeUndefined()
+    l.send({ id: second.id, error: { code: -32602, message: 'NOT_GRANTED: https://b.test was not allowed to be read by this plugin' } })
+    expect(await refused).toMatchObject({ message: 'NOT_GRANTED: https://b.test was not allowed to be read by this plugin' })
+    const origins = ctx!.net!.origins()
+    l.send({ id: (await next(l, 'net.origins')).id, result: { origins: [{ origin: 'https://a.test', access: 'read', private: false, grantedAt: 3 }] } })
+    expect(await origins).toEqual([{ origin: 'https://a.test', access: 'read', private: false, grantedAt: 3 }])
+    const secrets = ctx!.net!.secrets()
+    l.send({ id: (await next(l, 'net.secrets')).id, result: { secrets: [{ name: 't', origins: ['https://a.test'] }] } })
+    expect(await secrets).toEqual([{ name: 't', origins: ['https://a.test'] }])
+  })
+
+  it('cancels a ctx.net request when its signal aborts, at once, and sends none for a signal already aborted', async () => {
+    let ctx: PluginContext | undefined
+    const l = launch({ default: { activate: (c: PluginContext) => void (ctx = c) } })
+    await l.ask('initialize', NET_PARAMS)
+    const ctl = new AbortController()
+    const got = ctx!.net!.request({ method: 'GET', url: 'https://a.test/' }, { signal: ctl.signal }).catch((e: unknown) => e)
+    const sent = await next(l, 'net.request')
+    ctl.abort()
+    // At once, without waiting for the Host: the Host is told through the protocol's own cancel, which ends the request
+    expect(await got).toMatchObject({ message: 'CANCELLED: the request was cancelled' })
+    expect((await next(l, '$/cancel')).params).toEqual({ id: sent.id })
+    const gone = new AbortController()
+    gone.abort()
+    expect(await ctx!.net!.request({ method: 'GET', url: 'https://a.test/' }, { signal: gone.signal }).catch((e: unknown) => e)).toMatchObject({ message: /^CANCELLED: / })
+    expect(l.out.filter((m) => m.method === 'net.request')).toHaveLength(1)
+  })
+
+  it('cancels a ctx.net request made in a handler when the Host cancels that call', async () => {
+    const l = launch({
+      default: {
+        callTool: (_name: string, _input: unknown, _call: unknown, ctx: PluginContext) => ctx.net!.request({ method: 'GET', url: 'https://a.test/' }).catch(() => ({ summary: 'stopped' }))
+      }
+    })
+    await l.ask('initialize', NET_PARAMS)
+    l.send({ id: 301, method: 'agentTool.call', params: { id: 'r1', effect: 'read', approveBy: null, project: null, agent: null, tool: 't', input: {} } })
+    const sent = await next(l, 'net.request')
+    l.send({ method: '$/cancel', params: { id: 301 } })
+    expect((await next(l, '$/cancel')).params).toEqual({ id: sent.id })
   })
 })

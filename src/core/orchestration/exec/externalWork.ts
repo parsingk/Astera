@@ -12,6 +12,7 @@
 import path from 'node:path'
 import { AcpFailure, killOnce, openAcpSession, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
+import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
@@ -38,6 +39,8 @@ export interface ExternalWorkDeps extends ExternalReviewDeps {
   permissionMode(): Promise<AgentPermissionMode>
   /** Tests shorten one `ask`'s wait. */
   askMs?: number
+  /** Tests shorten how long a cancelled turn is waited for (CANCEL_WAIT_MS). */
+  cancelMs?: number
 }
 
 export interface ExternalWorks {
@@ -53,6 +56,8 @@ interface Running {
   release(): void
   silent: boolean
   stop(): void
+  /** Asks the agent to cancel its turn, then stops (a Dispatch closed under the work). */
+  cancel(): void
   done: Promise<void>
 }
 
@@ -139,11 +144,13 @@ export function createExternalWorks(c: {
     if (running.get(id) === self) running.delete(id)
     self.release()
   }
-  const abort = (dispatchId: string): void => {
+  /** Ends a run silently: killed at once, or (`cancel`, a Dispatch closed under it) asked to cancel its turn first. */
+  const abort = (dispatchId: string, cancel = false): void => {
     const r = running.get(dispatchId)
     if (!r) return
     r.silent = true
-    r.stop()
+    if (cancel) r.cancel()
+    else r.stop()
   }
 
   async function run(d: Dispatch, self: Running): Promise<void> {
@@ -179,6 +186,18 @@ export function createExternalWorks(c: {
       proc?.kill()
     }
     self.stop = stop
+    let cancelling = false
+    /** A Dispatch closed under the work: `session/cancel` lets the agent end its turn, which is waited for up to
+     *  CANCEL_WAIT_MS, then the tree is killed as before. */
+    const cancelThenStop = async (): Promise<void> => {
+      if (stopped || cancelling) return
+      cancelling = true
+      if (poll !== undefined) clearInterval(poll)
+      poll = undefined
+      await session?.cancel()
+      stop()
+    }
+    self.cancel = () => void cancelThenStop()
     /** The budget runs only while the agent works: `pauseClock` keeps what is left while a person is asked. */
     const startClock = (): void => {
       if (stopped || timer !== undefined) return
@@ -258,7 +277,8 @@ export function createExternalWorks(c: {
     /** One permission request, decided as the app-wide permission mode says. A Run stopped or a closed Dispatch ends the
      *  wait, and the agent is told it was cancelled. */
     const decideOne = async (req: AcpPermissionRequest): Promise<string | null> => {
-      if (stopped) return null
+      // Once the turn is asked to cancel, nothing more is allowed: ACP answers what is pending with `cancelled`
+      if (stopped || cancelling) return null
       let mode: AgentPermissionMode
       try {
         mode = await ext.permissionMode()
@@ -266,14 +286,14 @@ export function createExternalWorks(c: {
         // An unreadable setting is not a permission: the person is asked
         mode = 'manual'
       }
-      if (mode === 'yolo') return allowOptionOf(req)
+      if (mode === 'yolo') return stopped || cancelling ? null : allowOptionOf(req)
       if (req.options.length === 0) return null
       pauseClock()
       try {
         const labels = req.options.map(labelOf)
         const question = `외부 에이전트 ${name}의 권한 요청: ${req.title ?? req.kind ?? '알 수 없는 작업'}${req.kind && req.title ? ` (${req.kind})` : ''}`
         let questionId: string | undefined
-        while (!stopped) {
+        while (!stopped && !cancelling) {
           let reply: { status: number; body: unknown }
           try {
             reply = await ext.handle('ask', {
@@ -341,18 +361,31 @@ export function createExternalWorks(c: {
       if (!resolved.ok) return await fail(`the external agent ${name} could not be started: ${resolved.error}`)
       const baseEnv = await ext.env(d.cwd)
       if (dropped()) return
+      // Every start, so an agent downgraded since its Test is caught before it runs; asked with the environment the
+      // agent gets in that folder
+      const gate = await (ext.versionCheck ?? checkAgentVersion)(agent, { platform: ext.platform, env: baseEnv })
+      if (dropped()) return
+      if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}`)
+      if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
       try {
-        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform) }))
+        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
       } catch (e) {
         return await fail(`the external agent ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }
       startClock()
       // A Run stopped, a worker-stop or a reset closes the Dispatch: the work ends without a record
       poll = setInterval(() => {
-        if (!isOpenIn(c.getState(), d.id)) abort(d.id)
+        if (!isOpenIn(c.getState(), d.id)) abort(d.id, true)
       }, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
 
-      session = await openAcpSession({ proc, cwd: d.cwd, clientVersion: ext.clientVersion, log, worker: { decide } })
+      session = await openAcpSession({
+        proc,
+        cwd: d.cwd,
+        clientVersion: ext.clientVersion,
+        log,
+        worker: { decide },
+        ...(ext.cancelMs !== undefined ? { timeouts: { cancelMs: ext.cancelMs } } : {})
+      })
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 
@@ -402,7 +435,7 @@ export function createExternalWorks(c: {
       if (running.has(dispatchId)) return
       // Registered before anything awaits: the orphan close counts it from the start
       let release: () => void = () => {}
-      const self: Running = { silent: false, stop: () => {}, release: () => release(), done: new Promise<void>((r) => (release = r)) }
+      const self: Running = { silent: false, stop: () => {}, cancel: () => {}, release: () => release(), done: new Promise<void>((r) => (release = r)) }
       running.set(dispatchId, self)
       c.log(`external work started task=${d.taskId} agent=${d.externalAgent.id} dispatch=${dispatchId}`)
       void run(d, self)

@@ -58,8 +58,13 @@ describe.each(PACKAGES)('the %s package, as npm publishes it', (name) => {
       expect(r.status, r.stderr).toBe(0)
       expect(r.stderr).not.toMatch(/auto-corrected|warn/i)
       const files = JSON.parse(r.stdout)[0].files.map((f) => f.path).sort()
-      expect(files.filter((f) => !f.startsWith('dist/'))).toEqual(['CHANGELOG.md', 'LICENSE', 'README.md', 'package.json'])
+      // PE-B part 4: the plugin SDK also carries its manifest JSON Schema, for an editor, and its API reference
+      const extra = name === 'plugin-sdk' ? ['manifest.schema.json'] : []
+      expect(files.filter((f) => !f.startsWith('dist/'))).toEqual(['CHANGELOG.md', 'LICENSE', 'README.md', ...extra, 'package.json'])
+      if (name === 'plugin-sdk') expect(files).toContain('dist/plugin-api.md')
       const entries = [m.main, m.module, m.types, ...Object.values(m.exports['.']).flatMap((half) => Object.values(half))]
+      // An export that is one file (the schema) is in the package too
+      entries.push(...Object.values(m.exports).filter((v) => typeof v === 'string'))
       for (const e of entries) expect(files, e).toContain(e.replace(/^\.\//, ''))
       expect(files.filter((f) => /\.test\./.test(f))).toEqual([])
     } finally {

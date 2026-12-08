@@ -6,6 +6,8 @@
 import { readGitHubLifecycleDefaults } from '../core/settings/githubLifecycle'
 import childProcess from 'node:child_process'
 import { createPluginManager } from './plugins/manager'
+import { createPanelBroker } from './plugins/panelBroker'
+import { createPanelNet } from './plugins/panelNet'
 import { pluginsRoot } from './plugins/registry'
 import { AUDIT_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
 import { createPluginCalls } from '../core/plugins/pluginCalls'
@@ -38,6 +40,10 @@ import { createPluginCliRunner } from '../core/extensions/claudePlugins/cli'
 import { createCodexPluginCliRunner } from '../core/extensions/codexPlugins/cli'
 import { createCodexHooksList } from '../core/extensions/codexPlugins/hooks'
 import { hostJobSources } from './jobSources'
+import { hostPluginTools } from './pluginTools'
+import { createAgentCallLog } from './plugins/agentCalls'
+import { createPendingCalls } from '../core/orchestration/commandPluginTools'
+import { readMcpAccess } from '../core/settings/mcpAccess'
 import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
 import { existsSync, promises as fsp, readFileSync, rmSync } from 'node:fs'
@@ -245,7 +251,7 @@ async function main(): Promise<void> {
       // Thrown rather than returned: `PtyRegistry.open` already catches a spawn that throws and
       // answers `pty-failed` with the message, which is the path this wants — the app shows the
       // sentence on the terminal (ptyFactory.ts) instead of a session that never appears.
-      if (missing) throw new Error(`node-pty is incomplete: ${missing} is missing — the app repairs this at the next Host start`)
+      if (missing) throw new Error(`node-pty is incomplete: ${missing} is missing; the app repairs this at the next Host start`)
       const spawned = pty.spawn(file, args, { name: 'xterm-256color', ...opts })
       // After it returns: the console host of this pty exists by now, and is made before this mark.
       conhostReaper.spawned()
@@ -403,6 +409,8 @@ async function main(): Promise<void> {
       const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS, () =>
         log.write(`the plugins were still stopping after ${PLUGIN_STOP_CAP_MS / 1000} s; leaving anyway`)
       )
+      // A Host that leaves on its own settles its start, so it never counts toward a crash loop (PE-D part 3). Never rejects.
+      const startSettled = plugins.leaving()
       // The workspaces first (spec, Lifecycle: "when the Host leaves"): each launched tree killed, each
       // desktop closed, each helper ended, and workspaces.json emptied. Never rejects. Capped (final
       // review Important 2): a hung helper must not hold the way out, and the server's listener with it,
@@ -420,6 +428,7 @@ async function main(): Promise<void> {
       if (spawner) await spawner.closeAndSettle(SPAWN_DEADLINE_MS).catch((err) => log.write(`the spawns in flight could not be waited for: ${String(err)}`))
       // The plugins, awaited before the server closes (started at the top of this tail).
       await pluginsStopped
+      await startSettled
       await lspStopped
       // A run report's comment already on its way finishes first, while the orch still answers its record. Capped. Never rejects.
       if (runReportPoster)
@@ -919,6 +928,8 @@ async function main(): Promise<void> {
   // Each plugin's calls and refusals since this Host started, for the Plugin Inspector (Phase 2 remaining)
   const pluginCalls = createPluginCalls()
   const pluginAudit = createPluginAudit({ file: path.join(pluginsRoot(profileDir), AUDIT_FILE), onError: (m) => log.write(`plugins audit: ${m}`) })
+  // What agents asked of each plugin (plugin agent tools design §5): written by the tool commands, read by the panels
+  const agentCallLog = createAgentCallLog({ profileDir, now: () => Date.now() })
   const pluginRuntime = createPluginRuntime({
     profileDir,
     exec: process.execPath,
@@ -933,6 +944,15 @@ async function main(): Promise<void> {
     orch: { call: (a) => orch.call(a) },
     log: (m) => log.write(m),
     audit: pluginAudit,
+    // A plugin's ctx.panels.post goes to the app, which hands it to that plugin's open panels (PE-B part 1)
+    postToPanels: (plugin, panel, message) => server.broadcast({ t: 'plugin-panel-post', plugin, ...(panel !== undefined ? { panel } : {}), message }),
+    // A plugin's ctx.statusBar.set goes to the app's status bar (batch C design §1a)
+    statusText: (plugin, item, text) => server.broadcast({ t: 'plugin-status-text', plugin, item, text }),
+    // Host code's ctx.net, through the broker its panels use (HTTP Client agent tools design §1); bound late, as below
+    hostNet: (plugin, op, args) => panelBroker.command({ ...args, op, plugin, from: 'host' }),
+    // A new copy's health check is fed by the runtime's word (PE-D part 1). The manager is made below: no plugin starts
+    // before it is, since plugins start from it
+    onState: (id, state, reason) => plugins.runtimeChanged(id, state, reason),
     // Event plugins are handed the public event log from a cursor of their own (plugin Phase 3 N1)
     events: eventLog,
     // Notification plugins are sent each one worded in the app's language, read when it is made, a Job by its
@@ -946,7 +966,20 @@ async function main(): Promise<void> {
       orch: { ready: () => orch.ready(), state: () => orch.state() }
     })
   })
-  const plugins = createPluginManager({ profileDir, hostVersion, runtime: pluginRuntime, log: (m) => log.write(m), calls: pluginCalls })
+  const plugins = createPluginManager({
+    profileDir,
+    hostVersion,
+    runtime: pluginRuntime,
+    log: (m) => log.write(m),
+    calls: pluginCalls,
+    audit: pluginAudit,
+    watchCatalog: {},
+    // A plugin the catalog turned off has its panels' requests in flight ended, as a disable does (PE-D part 2a)
+    onTurnedOff: (id) => panelBroker.cancelAll(id)
+  })
+  // A plugin panel's network requests, panel secrets, lasting state and messages to its Host code, asked by the app once
+  // main has decided which plugin the panel is and that the person just acted (PE-B part 1)
+  const panelBroker = createPanelBroker({ profileDir, records: () => plugins.records(), net: createPanelNet(), runtime: pluginRuntime, audit: pluginAudit, calls: pluginCalls, agentCalls: agentCallLog })
   // The shared extensions (Agent Control Plane release 1 design §4.3, §4.6): the registry this Host owns
   const extensions = createHostExtensions({
     profileDir,
@@ -1123,6 +1156,7 @@ async function main(): Promise<void> {
     controllers,
     plugins,
     pluginAudit,
+    panelBroker,
     pluginCalls,
     extensions,
     lsp: { installer: lspInstaller, manager: lspManager },
@@ -1134,6 +1168,19 @@ async function main(): Promise<void> {
     controlPlaneReport,
     // The job-source plugins a person makes Jobs from (plugin Phase 4 J10), asked through the runtime
     jobSources: hostJobSources({ manager: plugins, runtime: pluginRuntime }),
+    // The plugins that offer agent tools (plugin agent tools design §2), through the same runtime; the app is told while
+    // a change waits for the person
+    pluginTools: hostPluginTools({
+      manager: plugins,
+      runtime: pluginRuntime,
+      appConnected: () => server.hasApp(),
+      mcpAccess: () => readMcpAccess(path.join(profileDir, 'app-settings.json')),
+      attention: (on, m) =>
+        server.broadcast(on ? { t: 'plugin-attention', plugin: m.plugin, displayName: m.displayName, panel: m.panel, callId: m.callId, project: m.project } : { t: 'plugin-attention-end', plugin: m.plugin, callId: m.callId }),
+      log: agentCallLog,
+      audit: pluginAudit,
+      pending: createPendingCalls()
+    }),
     // The completion check plugins a Task's checks ask (plugin Phase 5 C8), through the same runtime
     completionChecks: hostCompletionChecks({ manager: plugins, runtime: pluginRuntime }),
     // What the sessions spent, for `runs get` and `tasks-get` (observe mode design §10)
@@ -1522,6 +1569,14 @@ async function main(): Promise<void> {
         procHolders.appGone(from.socket)
         // E2: a Job merge the app registered with work-units-git-op and never ended is ended now.
         hostWorkUnits?.clientGone(from.socket)
+        // PE-B part 3: a plugins dev that went, however it ended (Ctrl+C on Windows runs none of its own cleanup), takes its
+        // install with it, keeping the settings and secrets for the next dev; recorded as its removal would be
+        void plugins.devClientGone(from.socket).then(
+          (ids) => {
+            for (const id of ids) pluginAudit.record({ plugin: id, event: 'removed', by: 'cli', detail: 'its plugins dev ended; its settings and secrets kept for the next dev', at: Date.now() })
+          },
+          (err: unknown) => log.write(`plugins: a dev install could not be removed after its connection went: ${String(err)}`)
+        )
       },
       // **Both halves are real now** (ruling F57). The Host owns the state, so it can answer the
       // question `docs/cli.md` already promises `astera host stop` answers: how many Runs have work

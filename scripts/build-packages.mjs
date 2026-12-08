@@ -2,7 +2,7 @@
 // ESM and CommonJS, each with declarations, using the TypeScript the app already has, so the packages add no build
 // dependency. `--out <dir>` builds into <dir>/<package> instead of the package's own dist (the test does that).
 import { execFileSync } from 'node:child_process'
-import { realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +33,8 @@ export function buildPackage(name, outRoot = null) {
   // Each half says what its .js files are, so they load the same inside the package and copied anywhere else
   writeFileSync(path.join(dist, 'esm', 'package.json'), '{\n  "type": "module"\n}\n')
   writeFileSync(path.join(dist, 'cjs', 'package.json'), '{\n  "type": "commonjs"\n}\n')
+  // The plugin SDK carries its API reference (PE-B part 4): docs/plugin-api.md is the one source, copied at each build
+  if (name === 'plugin-sdk') copyFileSync(path.join(root, 'docs', 'plugin-api.md'), path.join(dist, 'plugin-api.md'))
   return dist
 }
 

@@ -11,16 +11,19 @@ export type DesktopNotifyEvent = keyof DesktopNotifySettings
 const BODY_KEY: Record<DesktopNotifyEvent, MessageKey> = {
   inputNeeded: 'notify.inputNeeded',
   limitWaiting: 'notify.limitWaiting',
-  accountSwitched: 'notify.accountSwitched'
+  accountSwitched: 'notify.accountSwitched',
+  pluginRevoked: 'notify.pluginRevoked',
+  pluginsCrashLoop: 'notify.pluginsCrashLoop'
 }
 
 /** What the OS sink is asked to show. `sessionId` travels with it because clicking the notification
- *  activates that session's tab (§7). */
+ *  activates that session's tab (§7); `open` names a place a click opens instead, for a notice no session owns. */
 export interface DesktopShowRequest {
   event: DesktopNotifyEvent
   sessionId: string
   title: string
   body: string
+  open?: 'plugins'
 }
 
 export interface DesktopNotifierDeps {
@@ -138,6 +141,22 @@ export class DesktopNotifier {
    *  click activates; `title` is the tab's, since this process has no row for it. Gated as a local session is. */
   remoteInputNeeded(key: string, title: string | null): void {
     this.fire('inputNeeded', key, undefined, title)
+  }
+
+  /** A plugin the catalog revoked was turned off (PE-D part 2a): once, as main's revoked watch decides. No session owns
+   *  it, so the window being focused does not hold it back, and a click opens Settings, Plugins. */
+  pluginRevoked(name: string, version: string): void {
+    if (!this.deps.settings.getDesktopNotify().pluginRevoked) return
+    const lang = this.deps.lang()
+    this.deps.show({ event: 'pluginRevoked', sessionId: '', open: 'plugins', title: t(lang, 'notify.fallbackTitle'), body: t(lang, BODY_KEY.pluginRevoked, { name, version }) })
+  }
+
+  /** The Host turned Safe Mode on by itself after a crash loop (PE-D part 3): once per time, as main's crash loop watch
+   *  decides. No session owns it, so a focused window does not hold it back, and a click opens Settings, Plugins. */
+  pluginsCrashLoop(): void {
+    if (!this.deps.settings.getDesktopNotify().pluginsCrashLoop) return
+    const lang = this.deps.lang()
+    this.deps.show({ event: 'pluginsCrashLoop', sessionId: '', open: 'plugins', title: t(lang, 'notify.fallbackTitle'), body: t(lang, BODY_KEY.pluginsCrashLoop) })
   }
 
   private fire(

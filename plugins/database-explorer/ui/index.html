@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Database</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="lib/text.js" defer></script>
+    <script src="lib/profiles.js" defer></script>
+    <script src="lib/grid.js" defer></script>
+    <script src="lib/context.js" defer></script>
+    <script src="lib/listbox.js" defer></script>
+    <script src="lib/copy.js" defer></script>
+    <script src="lib/schemaFile.js" defer></script>
+    <script src="panel.js" defer></script>
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M13.5 6.5l4 4" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z" /><path d="M12 10v5M12 18h.01" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5L20 16M20 20v-4h-4" /></symbol>
+      <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></symbol>
+      <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></symbol>
+      <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" /></symbol>
+      <symbol id="i-table" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5" /><path d="M4 10h16M10 10v9" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7V5z" /></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" /></symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" /></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" /></symbol>
+      <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V5M8 9l4-4 4 4M5 16v3h14v-3" /></symbol>
+      <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 16v3h14v-3" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
+    </svg>
+
+    <div class="layout">
+      <aside class="side">
+        <div class="sec-head" id="conn-title">
+          <span data-text="profilesTitle">Connections</span>
+          <button id="new-profile" type="button" class="icon-btn" data-title="newProfile"><svg class="i"><use href="#i-plus" /></svg></button>
+          <button id="edit-profile" type="button" class="icon-btn" data-title="edit" disabled><svg class="i"><use href="#i-edit" /></svg></button>
+          <button id="delete-profile" type="button" class="icon-btn danger" data-title="delete" disabled><svg class="i"><use href="#i-trash" /></svg></button>
+        </div>
+        <div class="picker">
+          <button id="conn-picker" type="button" class="select" data-label="profilesTitle">
+            <span id="conn-dot" class="dot off" aria-hidden="true"></span>
+            <span id="conn-picked" class="v" data-text="noProfilePicked">No connection picked</span>
+            <span id="conn-badge" class="badge-prod" data-text="productionBadge" hidden>Production</span>
+            <span id="conn-kind" class="kind" hidden></span>
+            <svg class="i chev"><use href="#i-down" /></svg>
+          </button>
+          <ul id="conn-list" class="menu"></ul>
+        </div>
+        <p id="no-profiles" class="note small" data-text="noProfiles" hidden>No connection yet.</p>
+        <div id="conn-state" class="conn-state" hidden>
+          <span id="conn-server" class="dim"></span>
+          <span class="grow"></span>
+          <button id="connect" type="button" class="primary small" data-text="connect" hidden>Connect</button>
+          <button id="disconnect" type="button" class="ghost small" data-text="disconnect" hidden>Disconnect</button>
+        </div>
+
+        <div id="confirm" class="card warn" role="group" aria-labelledby="confirm-text" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="confirm-text"></span></div>
+          <div class="actions">
+            <button id="confirm-yes" type="button" class="danger" data-text="delete">Delete</button>
+            <button id="confirm-no" type="button" data-text="cancel">Cancel</button>
+          </div>
+        </div>
+
+        <div id="form" class="card plain" hidden>
+          <div class="card-title" data-text="formTitle">Connection</div>
+          <div class="field"><span class="label" id="f-kind-label" data-text="kind">Kind</span>
+            <div class="picker"><button id="f-kind" type="button" class="select" aria-labelledby="f-kind-label"><span id="f-kind-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button><ul id="f-kind-list" class="menu"></ul></div>
+          </div>
+          <label class="field"><span class="label" data-text="name">Name</span><input id="f-name" maxlength="80" /></label>
+          <label class="field"><span class="label" data-text="host">Host</span><input id="f-host" maxlength="253" autocomplete="off" /></label>
+          <div class="field-row">
+            <label class="field"><span class="label" data-text="port">Port</span><input id="f-port" type="number" min="1" max="65535" /></label>
+            <label class="field"><span class="label" id="f-database-label" data-text="database">Database</span><input id="f-database" maxlength="128" autocomplete="off" /></label>
+          </div>
+          <label class="field"><span class="label" data-text="user">User</span><input id="f-user" maxlength="128" autocomplete="off" /></label>
+          <div class="field"><span class="label" id="f-tls-label" data-text="tls">TLS</span>
+            <div class="picker"><button id="f-tls" type="button" class="select" aria-labelledby="f-tls-label"><span id="f-tls-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button><ul id="f-tls-list" class="menu"></ul></div>
+          </div>
+          <p id="f-tls-note" class="note warn small" hidden></p>
+          <div class="actions">
+            <button id="f-pick-ca" type="button" class="small" data-text="pickCa">Pick a CA file</button>
+            <button id="f-clear-ca" type="button" class="ghost small" data-text="clearCa" hidden>Clear</button>
+            <span id="f-ca-state" class="faint small"></span>
+          </div>
+          <label class="check"><input id="f-production" type="checkbox" /> <span data-text="productionLabel">Production</span></label>
+          <label class="check agents-check"><input id="f-agents" type="checkbox" /> <span class="stack"><span data-text="agentsLabel">Allow AI agents to use this connection</span><span id="f-agents-note" class="faint small"></span></span></label>
+          <p id="f-error" class="note error small" hidden></p>
+          <div class="actions">
+            <button id="f-save" type="button" class="primary" data-text="saveProfile">Save</button>
+            <button id="f-cancel" type="button" data-text="cancel">Cancel</button>
+          </div>
+          <div id="password-row" class="field">
+            <label class="field"><span class="label" data-text="password">Password</span><input id="password" type="password" autocomplete="off" maxlength="1024" /></label>
+            <div class="actions">
+              <button id="save-password" type="button" class="small" data-text="savePassword">Save password</button>
+              <button id="forget-password" type="button" class="ghost small" data-text="forgetPassword">Forget password</button>
+            </div>
+            <p id="password-state" class="faint small"></p>
+          </div>
+        </div>
+
+        <div id="activity" class="activity" hidden>
+          <div class="sec-head" id="activity-title">
+            <button id="activity-fold" type="button" class="fold" aria-expanded="true" aria-controls="activity-body"><svg class="i chev"><use href="#i-down" /></svg><span data-text="activityTitle">Agent activity</span></button>
+            <button id="activity-load" type="button" class="icon-btn" data-title="activityRefresh"><svg class="i"><use href="#i-refresh" /></svg></button>
+          </div>
+          <div id="activity-body" class="activity-body">
+            <p class="note faint small" data-text="activityScope">This project, the last 200 calls</p>
+            <p id="activity-empty" class="note small" data-text="activityEmpty" hidden>No agent has used Database Explorer in this project yet.</p>
+            <ul id="activity-list" class="activity-list"></ul>
+          </div>
+        </div>
+
+        <div id="schema" class="schema" hidden>
+          <div class="sec-head" id="schema-title">
+            <button id="schema-fold" type="button" class="fold" aria-expanded="true" aria-controls="schema-body"><svg class="i chev"><use href="#i-down" /></svg><span data-text="schemaTitle">Schema</span></button>
+            <button id="schema-export" type="button" class="icon-btn" data-title="schemaExport"><svg class="i"><use href="#i-export" /></svg></button>
+            <button id="schema-import" type="button" class="icon-btn" data-title="schemaImport" hidden><svg class="i"><use href="#i-import" /></svg></button>
+            <button id="schema-load" type="button" class="icon-btn" data-title="loadSchema"><svg class="i"><use href="#i-refresh" /></svg></button>
+          </div>
+          <ul id="tree-menu" class="menu ctx" role="menu" hidden></ul>
+          <div id="schema-body">
+            <ul id="schema-tree" class="tree"></ul>
+            <p id="schema-cut" class="note small" data-text="schemaCut" hidden>The list is long: only its first part is shown.</p>
+            <div id="schema-table" class="cols" hidden>
+              <div id="schema-table-name" class="cols-title"></div>
+              <pre id="schema-cols"></pre>
+            </div>
+          </div>
+        </div>
+
+        <p class="side-note"><svg class="i"><use href="#i-info" /></svg><span data-text="trustedNote">Database Explorer connects from its own program on this computer.</span></p>
+      </aside>
+
+      <main class="main">
+        <p id="production-banner" class="note warn" hidden><svg class="i"><use href="#i-alert" /></svg><span data-text="productionBanner">Production connection: write mode is off.</span></p>
+        <div id="alert" class="card err" role="alert" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
+        </div>
+        <p id="agent-elsewhere" class="note agent small" hidden><svg class="i"><use href="#i-info" /></svg><span id="agent-elsewhere-text"></span></p>
+
+        <section id="export" class="card plain" role="group" aria-labelledby="export-title" hidden>
+          <div class="card-title">
+            <svg class="i"><use href="#i-export" /></svg><span id="export-title" data-text="exportTitle">Export the structure</span>
+            <span class="grow"></span>
+            <button id="export-close" type="button" class="icon-btn" data-title="closeExport"><svg class="i"><use href="#i-x" /></svg></button>
+          </div>
+          <div class="form-grid">
+            <span class="label" data-text="exportScope">Scope</span>
+            <div class="opts" role="radiogroup" data-label="exportScope">
+              <label class="radio"><input type="radio" name="export-scope" id="export-scope-all" checked /> <span id="export-scope-all-label"></span></label>
+              <label class="radio"><input type="radio" name="export-scope" id="export-scope-tables" /> <span data-text="exportScopeTables">Choose tables</span></label>
+              <span class="picker">
+                <button id="export-tables" type="button" class="select compact" aria-haspopup="menu" aria-expanded="false" aria-controls="export-tables-menu" disabled><span id="export-tables-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>
+                <ul id="export-tables-menu" class="menu tables" role="menu" hidden></ul>
+              </span>
+            </div>
+            <span class="label" data-text="exportInclude">Include</span>
+            <div class="opts">
+              <label class="check"><input id="export-views" type="checkbox" checked /> <span data-text="incViews">Views</span></label>
+              <label class="check"><input id="export-routines" type="checkbox" checked /> <span data-text="incRoutines">Functions and procedures</span></label>
+              <label class="check"><input id="export-triggers" type="checkbox" checked /> <span data-text="incTriggers">Triggers</span></label>
+            </div>
+          </div>
+          <pre id="export-preview" class="preview"></pre>
+          <p id="export-line" class="count-line"></p>
+          <p id="export-notes" class="note small" hidden><svg class="i"><use href="#i-info" /></svg><span id="export-notes-text"></span></p>
+          <div class="actions">
+            <button id="export-copy" type="button" class="primary" disabled><svg class="i"><use id="export-copy-icon" href="#i-copy" /></svg><span id="export-copy-label" data-text="exportCopy">Copy</span></button>
+            <button id="export-save" type="button" disabled><svg class="i"><use href="#i-save" /></svg><span data-text="exportSave">Save as .sql…</span></button>
+          </div>
+        </section>
+
+        <section id="sql" class="work" hidden>
+          <div class="toolbar">
+            <div id="mode-seg" class="seg" role="radiogroup" data-label="modeLabel">
+              <button id="mode-read" type="button" role="radio" aria-checked="true" data-text="modeRead">Read</button>
+              <button id="mode-write" type="button" role="radio" aria-checked="false" tabindex="-1" data-text="modeWrite">Write</button>
+            </div>
+            <span class="grow"></span>
+            <label class="inline"><span data-text="timeLimit">Time limit</span><input id="timeout" class="num" type="number" min="1" max="300" value="30" /></label>
+            <div class="picker">
+              <button id="history-btn" type="button" class="ghost" aria-haspopup="menu" aria-expanded="false" aria-controls="history"><svg class="i"><use href="#i-history" /></svg><span data-text="history">History</span></button>
+              <ul id="history" class="menu right" role="menu" hidden></ul>
+            </div>
+          </div>
+          <p id="mode-note" class="note"><svg class="i"><use href="#i-info" /></svg><span id="mode-note-text"></span></p>
+          <textarea id="sql-text" spellcheck="false" data-label="statement"></textarea>
+          <div class="actions">
+            <button id="run" type="button" class="primary"><svg class="i"><use href="#i-play" /></svg><span data-text="run">Run</span></button>
+            <button id="explain" type="button" data-text="explain">Explain</button>
+            <button id="explain-analyze" type="button" data-text="explainAnalyze">Explain analyze</button>
+            <button id="cancel-run" type="button" data-text="cancelRun" hidden>Cancel</button>
+            <span class="grow"></span>
+            <button id="agent-toggle" type="button" class="ghost" aria-expanded="false" aria-controls="agent"><svg class="i"><use href="#i-save" /></svg><span data-text="saveForAgent">Save for agent</span></button>
+          </div>
+          <p class="note faint small" data-text="analyzeNote">Explain analyze runs the statement.</p>
+        </section>
+
+        <section id="redis" class="work" hidden>
+          <div class="toolbar">
+            <label class="inline grow"><span data-text="pattern">Pattern</span><input id="r-pattern" value="*" maxlength="256" /></label>
+            <label class="inline"><span data-text="count">Count</span><input id="r-count" class="num" type="number" min="10" max="1000" value="100" /></label>
+            <button id="r-scan" type="button" class="primary" data-text="scan">Scan</button>
+            <button id="r-next" type="button" data-text="nextKeys" hidden>Next</button>
+          </div>
+          <p id="r-none" class="note" data-text="noKeys" hidden>No key matches.</p>
+          <ul id="r-keys" class="rows"></ul>
+        </section>
+
+        <div id="ask" class="card warn" role="group" aria-labelledby="ask-title" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="ask-title" data-text="approveTitle">Run this write?</span></div>
+          <span id="ask-conn" class="small dim"></span>
+          <pre id="ask-statement"></pre>
+          <span id="ask-note" class="note warn small" data-text="autoCommitNote" hidden>MySQL commits this statement at once.</span>
+          <div class="actions">
+            <button id="ask-run" type="button" class="primary" data-text="approveRun">Run</button>
+            <button id="ask-cancel" type="button" data-text="cancel">Cancel</button>
+          </div>
+        </div>
+        <div id="tx" class="tx" role="group" aria-labelledby="tx-title" hidden>
+          <div class="tx-head">
+            <span class="dot warn" aria-hidden="true"></span>
+            <div><strong id="tx-title" data-text="txOpen">The transaction is open.</strong> <span id="tx-affected"></span> <span id="tx-left" class="dim"></span></div>
+          </div>
+          <div class="actions">
+            <button id="tx-commit" type="button" class="confirm" data-text="commit">Commit</button>
+            <button id="tx-rollback" type="button" data-text="rollback">Roll back</button>
+          </div>
+        </div>
+        <div id="agent-requests" class="agent-requests" hidden></div>
+        <p id="agent-more" class="note agent small" hidden><svg class="i"><use href="#i-info" /></svg><span id="agent-more-text"></span></p>
+
+        <section id="import-card" class="card" role="group" aria-labelledby="import-title" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="import-title"></span><span class="grow"></span><span class="mode-pill" data-text="importModePill">Write mode</span></div>
+          <div class="target">
+            <span id="import-target-label"></span>
+            <span class="picker"><button id="import-target" type="button" class="select compact"><span id="import-target-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button><ul id="import-target-list" class="menu"></ul></span>
+          </div>
+          <div id="import-drops" class="drops" hidden>
+            <div class="drops-title"><svg class="i"><use href="#i-trash" /></svg><span data-text="importDrops">The file drops these tables that exist here:</span></div>
+            <ul id="import-drop-list"></ul>
+          </div>
+          <div id="import-lines" class="lines"></div>
+          <div id="import-refused" class="card err" hidden>
+            <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span data-text="importRefused"></span></div>
+            <ul id="import-refused-list" class="refused"></ul>
+          </div>
+          <p id="import-note" class="note small"><svg class="i"><use href="#i-info" /></svg><span id="import-note-text"></span></p>
+          <pre id="import-statements" class="preview" hidden></pre>
+          <div class="actions">
+            <button id="import-show" type="button" class="ghost" aria-expanded="false" aria-controls="import-statements"><svg class="i fold-mark"><use href="#i-right" /></svg><span id="import-show-label" data-text="importShow">Show statements</span></button>
+            <span class="grow"></span>
+            <button id="import-run" type="button" class="primary"></button>
+            <button id="import-pick" type="button" data-text="importPickAnother" hidden>Pick another file</button>
+            <button id="import-cancel" type="button" data-text="cancel">Cancel</button>
+          </div>
+        </section>
+
+        <section id="import-end" class="tx" role="status" hidden>
+          <div class="tx-head">
+            <span id="import-end-dot" class="dot" aria-hidden="true"></span>
+            <div><strong id="import-end-title"></strong></div>
+          </div>
+          <div id="import-progress" class="progress" hidden><span id="import-progress-bar"></span></div>
+          <div id="import-end-lines" class="lines"></div>
+          <pre id="import-failed-text" hidden></pre>
+          <p id="import-failed-message" class="msg" hidden></p>
+          <p id="import-end-note" class="note faint small" hidden></p>
+          <div class="actions">
+            <button id="import-stop" type="button" data-text="cancelRun" hidden>Cancel</button>
+            <button id="rest-copy" type="button" hidden><svg class="i"><use id="rest-copy-icon" href="#i-copy" /></svg><span id="rest-copy-label" data-text="copyRest">Copy the rest</span></button>
+            <button id="rest-save" type="button" hidden><svg class="i"><use href="#i-save" /></svg><span data-text="saveRest">Save the rest as .sql…</span></button>
+            <button id="import-refresh" type="button" class="ghost" data-text="importRefreshSchema" hidden>Refresh the schema</button>
+            <span class="grow"></span>
+            <button id="import-dismiss" type="button" class="ghost" data-text="dismiss" hidden>Dismiss</button>
+          </div>
+        </section>
+
+        <section id="result" hidden>
+          <div class="result-bar">
+            <span id="result-line"></span>
+            <span id="result-note"></span>
+            <span class="grow"></span>
+            <span id="sel-count" hidden></span>
+            <span class="copy-pick" id="copy-pick">
+              <button id="row-copy" type="button" class="ghost" disabled><svg class="i"><use id="row-copy-icon" href="#i-copy" /></svg><span id="row-copy-label" data-text="copy">Copy</span></button>
+              <button id="row-copy-more" type="button" class="icon-btn" data-title="copyFormat" aria-haspopup="menu" aria-expanded="false" aria-controls="copy-menu" disabled><svg class="i"><use href="#i-down" /></svg></button>
+              <ul id="copy-menu" class="menu right" role="menu" hidden></ul>
+            </span>
+            <span class="pager">
+              <button id="prev" type="button" class="icon-btn" data-title="prevPage"><svg class="i"><use href="#i-left" /></svg></button>
+              <button id="next" type="button" class="icon-btn" data-title="nextPage"><svg class="i"><use href="#i-right" /></svg></button>
+            </span>
+          </div>
+          <div id="grid-wrap" class="grid-wrap" tabindex="0" data-label="resultTitle">
+            <table id="grid"><thead id="grid-head"></thead><tbody id="grid-body"></tbody></table>
+          </div>
+          <div id="cell" class="card plain" hidden>
+            <div class="card-title"><span data-text="cellTitle">Whole value</span><span class="grow"></span><button id="cell-close" type="button" class="ghost small" data-text="closeCell">Close</button></div>
+            <p id="cell-note" class="note warn small" hidden></p>
+            <pre id="cell-text"></pre>
+          </div>
+        </section>
+
+        <section id="agent" class="card plain" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-save" /></svg><span data-text="saveForAgent">Save for agent</span></div>
+          <label class="check"><input id="inc-schema" type="checkbox" checked /> <span data-text="includeSchema">Schema</span></label>
+          <label class="check"><input id="inc-plan" type="checkbox" checked /> <span data-text="includePlan">Plan</span></label>
+          <label class="check"><input id="inc-rows" type="checkbox" /> <span data-text="includeRows">Rows</span></label>
+          <div class="actions">
+            <button id="agent-preview" type="button" data-text="preview">Preview</button>
+            <button id="agent-save" type="button" class="primary" data-text="save">Save</button>
+          </div>
+          <div class="small dim" data-text="previewTitle">What the file will hold</div>
+          <pre id="agent-text"></pre>
+        </section>
+
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </main>
+    </div>
+  </body>
+</html>

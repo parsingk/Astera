@@ -58,6 +58,7 @@ interface RigOpts {
   agents?: ExternalReviewer[]
   timeoutMs?: number
   agentArgs?: string[]
+  versionCheck?: ExternalWorkDeps['versionCheck']
 }
 
 function rig(o: RigOpts = {}) {
@@ -76,7 +77,7 @@ function rig(o: RigOpts = {}) {
   const taskId = t.value.id
   const logs: string[] = []
   const transcript: string[] = []
-  const spawned: { args: string[]; cwd?: string }[] = []
+  const spawned: { args: string[]; cwd?: string; group?: boolean }[] = []
 
   // eslint-disable-next-line prefer-const
   let works: ExternalWorks
@@ -95,7 +96,7 @@ function rig(o: RigOpts = {}) {
     handle: (cmd, args) => handleCommand(deps, { sessionId: HOST_CALLER }, cmd, args),
     spawn: (file, args, opts) => {
       const proc: ProcLike = nodeProcFactory(file, args, opts)
-      spawned.push({ args, cwd: opts.cwd })
+      spawned.push({ args, cwd: opts.cwd, group: opts.group })
       if (proc.pid > 0) pids.add(proc.pid)
       return proc
     },
@@ -109,8 +110,10 @@ function rig(o: RigOpts = {}) {
     timeoutMs: o.timeoutMs ?? 20_000,
     pollMs: 50,
     askMs: 150,
+    cancelMs: 300,
     permissionMode: async () => o.permission ?? 'yolo',
-    resolve: async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, o.mode ?? 'works', ...(o.agentArgs ?? [])] })
+    resolve: async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, o.mode ?? 'works', ...(o.agentArgs ?? [])] }),
+    ...(o.versionCheck ? { versionCheck: o.versionCheck } : {})
   }
   works = createExternalWorks({ getState: () => state, setState: async (n) => void (state = n), now: () => NOW, log: (m) => logs.push(m), specsDir, external })
   drivers.push(works)
@@ -137,6 +140,8 @@ describe('external agent work', () => {
     await r.works.idle()
     expect(fs.readFileSync(path.join(r.tree, 'work.txt'), 'utf8')).toBe('worked')
     expect(r.spawned[0].cwd).toBe(r.tree)
+    // Its own process group, ended whole on macOS and Linux (batch C 9)
+    expect(r.spawned[0].group).toBe(true)
     const d = r.dispatch(id)
     expect(d).toMatchObject({ outcome: 'succeeded', externalAgent: { id: AGENT.id, name: 'Fake Agent' } })
     expect(fs.readFileSync(d.specPath, 'utf8')).toContain('write work.txt')
@@ -235,6 +240,20 @@ describe('external agent work', () => {
     expect(r.state().gates[0].question).not.toContain('give the Task an account')
   })
 
+  it('an agent older than its preset’s minimum is a Gate naming both versions, and nothing is spawned', async () => {
+    const asked: unknown[] = []
+    const r = rig({
+      agents: [{ ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }],
+      versionCheck: async (agent, o) => (asked.push(agent, o), { version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0, the oldest version Astera works with.' })
+    })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.spawned).toHaveLength(0)
+    // Asked with the environment the agent itself would get in that folder (Credentials list hidden), not the Host's
+    expect(asked).toEqual([{ ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }, { platform: process.platform, env: { PATH: process.env.PATH } }])
+    expect(r.state().gates[0].question).toContain('OpenCode 0.0.1 is older than 1.0.0')
+  })
+
   it('a turn that ends with anything but end_turn is a Gate', async () => {
     const r = rig({ mode: 'stop-reason', agentArgs: ['--stop-reason', 'refusal'] })
     await r.start()
@@ -259,6 +278,44 @@ describe('external agent work', () => {
     await until(() => !alive(pid), 'the agent to be gone')
     expect(r.state().gates).toHaveLength(0)
     expect(r.task().status).toBe('dispatched')
+  })
+
+  it('a Dispatch closed under it asks the agent to cancel its turn before the agent is killed', async () => {
+    const record = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extwork-cancel-')), 'record.jsonl')
+    dirs.push(path.dirname(record))
+    const r = rig({ mode: 'cancellable', agentArgs: ['--record', record] })
+    const id = await r.start()
+    await until(() => r.transcript.some((l) => l.includes('agent:')), 'the session to open')
+    await until(() => fs.existsSync(record), 'the prompt to arrive')
+    const pid = [...pids].at(-1)!
+    r.set({ ...r.state(), dispatches: r.state().dispatches.map((x) => (x.id === id ? { ...x, endedAt: NOW, workerState: 'stopped' as const } : x)) })
+    await r.works.idle()
+    await until(() => !alive(pid), 'the agent to be gone')
+    // The agent was alive to read it: the cancel came before the kill
+    expect(fs.readFileSync(record, 'utf8')).toContain(JSON.stringify('cancel s1'))
+    expect(r.state().gates).toHaveLength(0)
+    expect(r.task().status).toBe('dispatched')
+  })
+
+  it('a permission request that crosses the cancel is answered cancelled, even in yolo', async () => {
+    const record = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extwork-late-')), 'record.jsonl')
+    dirs.push(path.dirname(record))
+    const r = rig({ mode: 'asks-after-cancel', permission: 'yolo', agentArgs: ['--record', record] })
+    const id = await r.start()
+    await until(() => fs.existsSync(record), 'the prompt to arrive')
+    const pid = [...pids].at(-1)!
+    r.set({ ...r.state(), dispatches: r.state().dispatches.map((x) => (x.id === id ? { ...x, endedAt: NOW, workerState: 'stopped' as const } : x)) })
+    await r.works.idle()
+    await until(() => !alive(pid), 'the agent to be gone')
+    expect(fs.readFileSync(record, 'utf8')).toContain(JSON.stringify('permission after cancel: cancelled'))
+    expect(r.state().gates).toHaveLength(0)
+  })
+
+  it('says in its transcript when the agent\u2019s version could not be read', async () => {
+    const r = rig({ versionCheck: async () => ({ version: null, min: '1.19.6', refusal: null }) })
+    await r.start()
+    await until(() => r.task().status !== 'dispatched', 'the report')
+    expect(r.transcript.some((l) => l.includes('version: unknown'))).toBe(true)
   })
 
   it('a waiting permission question ends with the Dispatch, and nobody is asked twice', async () => {

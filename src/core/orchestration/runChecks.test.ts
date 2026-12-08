@@ -141,6 +141,16 @@ describe('checksForRun', () => {
     expect(row.failureSummary).toBe('D could not run: git diff: fatal: not a git repository')
   })
 
+  // PE-B part 2 final review m2: one that ran but could not tell is said so, as the row below it and the report say
+  it('says a check that could not tell could not tell, once a person failed the Task on it', () => {
+    const t = task('t1', {
+      status: 'failed',
+      validateConfigIds: ['cfg_build', 'plugin:s'],
+      checks: [check({}), check({ configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'the result is for abc1234' })]
+    })
+    expect(rowOf(stateWith([t]), 't1').failureSummary).toBe('Sonar could not tell: the result is for abc1234')
+  })
+
   it('a timed-out check fails validation too', () => {
     const t = task('t1', { validateConfigIds: ['cfg_build'], checks: [check({ status: 'timed-out' })] })
     const row = rowOf(stateWith([t]), 't1')

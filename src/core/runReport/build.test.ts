@@ -284,3 +284,13 @@ describe('buildRunReport: who reviewed', () => {
     expect(report(s).cost?.accountIds).toEqual(['acc_a'])
   })
 })
+
+// PE-B part 2: the report keeps that a check could not tell
+describe('buildRunReport: a check that could not tell', () => {
+  it('carries the flag on that check only', () => {
+    const t = task('t1', { validateConfigIds: ['plugin:s', 'b'], checks: [check('plugin:s', 'error', { unknown: true, summary: 's' }), check('b', 'error', { summary: 'down' })] })
+    const [s, b] = report(world({ tasks: [t] })).tasks[0].checks
+    expect(s.unknown).toBe(true)
+    expect(b.unknown).toBeUndefined()
+  })
+})

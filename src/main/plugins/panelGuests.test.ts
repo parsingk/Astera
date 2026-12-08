@@ -7,6 +7,8 @@ import { createPanelGuests } from './panelGuests'
 import type { PluginRow } from '../../core/plugins/pluginRows'
 import { PLUGIN_UI_CSP } from '../../core/plugins/panelGuest'
 import type { PluginAudit, PluginAuditRecord } from '../../core/plugins/pluginAudit'
+import { panelThemeVars } from '../../core/theme/panelTheme'
+import { THEMES, themeById } from '../../core/theme/themes'
 
 // ADR-008 in main: a prepared panel, the plugin's session and files, how its guest attaches, and its bridge
 type Handler = (req: { url: string }) => Promise<Response>
@@ -20,6 +22,10 @@ beforeEach(async () => {
   await fs.writeFile(path.join(pkg, 'dist', 'ui', 'app.js'), 'void 0')
   await fs.mkdir(path.join(dir, 'outside'), { recursive: true })
   await fs.writeFile(path.join(dir, 'outside', 'secret.txt'), 'secret')
+  // The app's own typefaces, which panels load from the reserved path
+  await fs.mkdir(path.join(dir, 'fonts', 'Geist'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'fonts', 'Geist', 'Geist-Regular.woff2'), 'wOF2')
+  await fs.writeFile(path.join(dir, 'fonts', 'Geist', 'notes.ttf'), 'ttf')
 })
 afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true })
@@ -83,7 +89,9 @@ function fakeSessions() {
 }
 
 let tokens = 0
-const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: string) => void; watchKeys?: (guest: unknown) => void } = {}) => {
+/** What panels wrote to the clipboard (the fake Electron clipboard every manager here gets). */
+let clipboardWrites: string[] = []
+const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: string) => void; watchKeys?: (guest: unknown) => void; now?: () => number } = {}) => {
   const sessions = fakeSessions()
   currentSessions = sessions
   const trusted: { id: number; guest: unknown }[] = []
@@ -92,9 +100,11 @@ const make = (rows: PluginRow[] | null, o: { audit?: PluginAudit; log?: (m: stri
     listPlugins: async () => rows,
     fromPartition: sessions.fromPartition as never,
     bridgePreload: '/out/preload/pluginBridge.js',
+    fontsDir: path.join(dir, 'fonts'),
+    clipboard: { writeText: (text: string) => void clipboardWrites.push(text) },
     trustGuest: (contents, guest) => void trusted.push({ id: contents.id, guest }),
     untrustGuest: (id) => void untrusted.push(id),
-    now: () => 1000,
+    now: o.now ?? (() => 1000),
     token: () => `tok${++tokens}`,
     ...(o.audit ? { audit: o.audit } : {}),
     ...(o.log ? { log: o.log } : {}),
@@ -154,6 +164,25 @@ describe('the plugin’s files', () => {
   it('refuses a file reached through a link inside the package that points outside it', async () => {
     await fs.symlink(path.join(dir, 'outside'), path.join(pkg, 'dist', 'linked'), 'junction')
     expect((await served([row()], 'astera-plugin://hello-panel/dist/linked/secret.txt')).status).toBe(403)
+  })
+
+  it('serves the app’s font at the reserved path', async () => {
+    const r = await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/Geist/Geist-Regular.woff2')
+    expect(r.status).toBe(200)
+    expect(r.headers.get('content-type')).toBe('font/woff2')
+    expect(r.headers.get('content-security-policy')).toBe(PLUGIN_UI_CSP)
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(await r.text()).toBe('wOF2')
+  })
+
+  it('serves nothing else at the reserved path, and never the plugin’s own file there', async () => {
+    expect((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/Geist/notes.ttf')).status).toBe(404)
+    expect((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/missing.woff2')).status).toBe(404)
+    expect([403, 404]).toContain((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/%2e%2e%2fsecret.woff2')).status)
+    expect([403, 404]).toContain((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/..%2f..%2foutside%2fsecret.txt')).status)
+    await fs.mkdir(path.join(pkg, '__astera__', 'fonts'), { recursive: true })
+    await fs.writeFile(path.join(pkg, '__astera__', 'fonts', 'mine.woff2'), 'plugin font')
+    expect((await served([row()], 'astera-plugin://hello-panel/__astera__/fonts/mine.woff2')).status).toBe(404)
   })
 
   // Review Focus 5: a plugin disabled after its panel was prepared serves nothing new
@@ -239,7 +268,84 @@ describe('attaching and the bridge', () => {
     guests.decideAttach({ partition: p.partition, src: p.url }, {})
     guests.attached(guest(7, p.partition) as never)
     expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', project: { root: path.resolve('/work/proj'), name: 'proj' } })
-    await expect(guests.call(7, 'files.read', null)).rejects.toThrow('UNKNOWN_METHOD: files.read')
+    await expect(guests.call(7, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
+  })
+
+  // Plugin panel theme design: the theme a panel draws from, kept by main and pushed to every open panel
+  it('themeCss starts as the default theme', () => {
+    const { guests } = make([row()])
+    expect(guests.themeCss()).toContain('--astera-bg: #0a0a0a;')
+    expect(guests.themeCss()).toContain(':root {')
+  })
+
+  it('setPanelTheme keeps public names only and pushes to live guests', async () => {
+    const { guests } = make([row()])
+    const p = await guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const sent: unknown[][] = []
+    guests.attached(Object.assign(guest(51, p.partition), { send: (...a: unknown[]) => void sent.push(a) }) as never)
+    guests.setPanelTheme({ '--astera-bg': '#17171a', '--astera-text': '#d0d0d6', '--x': 'red', '--astera-accent': 'red} body{color:red', '--astera-panel': 5 })
+    const css = guests.themeCss()
+    expect(css).toContain('--astera-bg: #17171a;')
+    expect(css).toContain('--astera-text: #d0d0d6;')
+    expect(css).not.toContain('--x')
+    expect(css).not.toContain('body{')
+    expect(css).not.toContain('--astera-panel')
+    expect(sent).toEqual([['plugin-ui.event', 'theme', css]])
+    guests.setPanelTheme('not a table')
+    expect(guests.themeCss()).toBe(css)
+  })
+
+  it('a guest that attaches later is sent nothing at attach, reads the last table, and gets the next one', async () => {
+    const { guests } = make([row()])
+    guests.setPanelTheme({ '--astera-bg': '#1e1f22' })
+    const p = await guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const sent: unknown[][] = []
+    guests.attached(Object.assign(guest(52, p.partition), { send: (...a: unknown[]) => void sent.push(a) }) as never)
+    expect(sent).toEqual([])
+    expect(guests.themeCss()).toContain('--astera-bg: #1e1f22;')
+    guests.setPanelTheme({ '--astera-bg': '#17171a' })
+    expect(sent).toEqual([['plugin-ui.event', 'theme', guests.themeCss()]])
+    expect(guests.themeCss()).toContain('--astera-bg: #17171a;')
+  })
+
+  // Final review m1: the renderer applies the same theme again (the plugin list arriving at start); no panel hears it
+  it('pushes nothing when the table did not change', async () => {
+    const { guests } = make([row()])
+    const p = await guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const sent: unknown[][] = []
+    guests.attached(Object.assign(guest(53, p.partition), { send: (...a: unknown[]) => void sent.push(a) }) as never)
+    guests.setPanelTheme(panelThemeVars(themeById('orion')))
+    guests.setPanelTheme(panelThemeVars(themeById('orion')))
+    expect(sent).toHaveLength(1)
+  })
+
+  // Final review m5: what the filter drops would vanish silently, so every built-in theme must pass it whole
+  it('keeps every name of every built-in theme', () => {
+    const { guests } = make([row()])
+    for (const t of THEMES) {
+      guests.setPanelTheme(panelThemeVars(t))
+      for (const [name, value] of Object.entries(panelThemeVars(t))) expect(guests.themeCss(), `${t.id} ${name}`).toContain(`${name}: ${value};`)
+    }
+  })
+
+  // PE-F: a panel shows its own text in the app's language, which the person can change while the app runs
+  it('answers the app language in context, read at each call', async () => {
+    const { guests } = make([row()])
+    const p = await guests.prepare('hello-panel', 'main', path.resolve('/work/proj'))
+    if (!p.ok) throw new Error(p.reason)
+    guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    guests.attached(guest(7, p.partition) as never)
+    let lang = 'ko'
+    guests.langFrom(() => lang)
+    expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', lang: 'ko' })
+    lang = 'ja'
+    expect(await guests.call(7, 'context', null)).toMatchObject({ lang: 'ja' })
   })
 })
 
@@ -419,12 +525,12 @@ describe('final review fixes', () => {
     const recs: [PluginAuditRecord, string | undefined][] = []
     const m = make([row()], { audit: { record: (e, k) => void recs.push([e, k]), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
     const { p } = await open(m, 21)
-    await expect(m.guests.call(21, 'files.read', null)).rejects.toThrow('UNKNOWN_METHOD: files.read')
-    await expect(m.guests.call(21, 'files.read', null)).rejects.toThrow('UNKNOWN_METHOD: files.read')
+    await expect(m.guests.call(21, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
+    await expect(m.guests.call(21, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
     const again = await m.guests.prepare('hello-panel', 'main', null)
     if (!again.ok) throw new Error(again.reason)
     expect(m.guests.decideAttach({ partition: p.partition, src: `${again.url}&x=1` }, {})).toBe('refuse')
-    const refusedCall = { plugin: 'hello-panel', event: 'bridge-refused', detail: 'UNKNOWN_METHOD: files.read' }
+    const refusedCall = { plugin: 'hello-panel', event: 'bridge-refused', detail: 'UNKNOWN_METHOD: files.delete' }
     expect(recs).toEqual([
       [{ plugin: 'hello-panel', event: 'panel-opened', detail: 'panel main' }, undefined],
       [refusedCall, 'hello-panel bridge UNKNOWN_METHOD'],
@@ -673,5 +779,663 @@ describe('the app’s keys in a panel', () => {
     const stray = guestAt(52, p.partition)
     expect(m.guests.attached(stray as never)).toBe(true)
     expect(watched).toEqual([live])
+  })
+})
+
+// PE-B part 1: main answers a panel's broker calls, by the guest that sent them, after the person's input
+describe('the panel broker in main', () => {
+  type HostCall = { op: string; args: Record<string, unknown>; timeoutMs?: number }
+  type Answer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string }
+  let clock = 100_000
+  beforeEach(() => {
+    clock = 100_000
+  })
+
+  const brokerGuest = (id: number, partition: string) => {
+    const listeners = new Map<string, ((...a: unknown[]) => void)[]>()
+    const add = (ev: string, fn: (...a: unknown[]) => void): void => void listeners.set(ev, [...(listeners.get(ev) ?? []), fn])
+    const g = {
+      id,
+      closed: false,
+      sent: [] as { channel: string; args: unknown[] }[],
+      session: currentSessions!.sessionOf(partition),
+      forcefullyCrashRenderer: () => {},
+      close: () => void (g.closed = true),
+      setWindowOpenHandler: () => {},
+      send: (channel: string, ...args: unknown[]) => void g.sent.push({ channel, args }),
+      on: add,
+      once: add,
+      emit: (ev: string, ...a: unknown[]) => (listeners.get(ev) ?? []).forEach((f) => f(...a))
+    }
+    return g
+  }
+  const press = (g: ReturnType<typeof brokerGuest>, type = 'rawKeyDown'): void => g.emit('input-event', {}, { type })
+
+  /** A Host that answers each op from `by`, recording every call. */
+  const hostOf = (by: Record<string, (args: Record<string, unknown>) => Answer | Promise<Answer>>) => {
+    const calls: HostCall[] = []
+    return {
+      calls,
+      host: async (op: string, args: Record<string, unknown>, timeoutMs?: number): Promise<Answer> => {
+        calls.push({ op, args, ...(timeoutMs !== undefined ? { timeoutMs } : {}) })
+        const f = by[op]
+        if (!f) return { ok: false, code: 'NOT_FAKED', message: op }
+        return f(args)
+      }
+    }
+  }
+  const okBody = (body: Record<string, unknown>): Answer => ({ ok: true, body })
+
+  async function open(o: {
+    rows?: PluginRow[]
+    host?: ReturnType<typeof hostOf>
+    ask?: (a: unknown) => Promise<unknown>
+    grantOrigin?: (a: unknown) => Promise<Answer>
+    ids?: number[]
+    files?: unknown
+    opened?: unknown[]
+  }) {
+    const m = make(o.rows ?? [row({ permissions: ['panels.register', 'network.request', 'files.read', 'files.write'] })], { now: () => clock })
+    const host = o.host ?? hostOf({})
+    const asks: unknown[] = []
+    const grants: unknown[] = []
+    m.guests.brokerFrom({
+      host: host.host as never,
+      grantOrigin: (async (a: unknown) => {
+        grants.push(a)
+        return o.grantOrigin ? o.grantOrigin(a) : okBody({})
+      }) as never,
+      ask: (async (a: unknown) => {
+        asks.push(a)
+        return o.ask ? o.ask(a) : null
+      }) as never,
+      ...(o.files ? { files: o.files as never } : {}),
+      ...(o.opened ? { openSourceJob: (a: unknown) => void o.opened?.push(a) } : {})
+    })
+    const gs: ReturnType<typeof brokerGuest>[] = []
+    for (const id of o.ids ?? [1]) {
+      const p = await m.guests.prepare(o.rows?.[0]?.id ?? 'hello-panel', 'main', path.resolve('/work/proj'))
+      if (!p.ok) throw new Error(p.reason)
+      m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+      const g = brokerGuest(id, p.partition)
+      m.guests.attached(g as never)
+      gs.push(g)
+    }
+    return { m, host, asks, grants, g: gs[0], gs }
+  }
+
+  const NOT_GRANTED = (need: 'read' | 'send' = 'read'): Answer => okBody({ ok: false, code: 'NOT_GRANTED', origin: 'https://a.com', need, place: 'public' })
+  const RESULT = { status: 200, headers: {}, body: 'ok', bodyEncoding: 'text', ms: 1 }
+
+  it('answers a call naming another plugin in its payload as the sender', async () => {
+    const host = hostOf({ storage: () => okBody({ value: 1, found: true }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'storage.get', { key: 'a', plugin: 'other', pluginId: 'other' })).toBe(1)
+    expect(host.calls).toEqual([{ op: 'storage', args: { plugin: 'hello-panel', action: 'get', key: 'a' } }])
+  })
+
+  // Plugin agent tools design §5
+  it('passes the tab’s project to agent-calls and never the payload’s', async () => {
+    const host = hostOf({ 'agent-calls': () => okBody({ calls: [] }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'agentCalls', { project: '/etc', plugin: 'other' })).toEqual({ calls: [] })
+    expect(host.calls).toEqual([{ op: 'agent-calls', args: { plugin: 'hello-panel', project: path.resolve('/work/proj') } }])
+  })
+
+  it('refuses net.request, files.save, files.pick and secrets.request without input in the last 5 s', async () => {
+    const { m, host } = await open({})
+    for (const method of ['net.request', 'files.save', 'files.pick', 'secrets.request'])
+      await expect(m.guests.call(1, method, {}), method).rejects.toThrow(/^NO_GESTURE/)
+    expect(host.calls).toEqual([])
+  })
+
+  it('allows them after a key down or mouse down on that guest, not on another guest', async () => {
+    const host = hostOf({ 'net-check': () => okBody({ ok: true }), net: () => okBody(RESULT) })
+    const { m, gs } = await open({ host, ids: [1, 2] })
+    press(gs[1])
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^NO_GESTURE/)
+    press(gs[0], 'mouseDown')
+    expect(await m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).toEqual(RESULT)
+    expect(host.calls.find((c) => c.op === 'net')).toEqual({
+      op: 'net',
+      args: { plugin: 'hello-panel', key: '1:r1', request: { method: 'GET', url: 'https://a.com/' } },
+      timeoutMs: 35_000
+    })
+    clock += 6_000
+    await expect(m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^NO_GESTURE/)
+  })
+
+  // Plugin panel theme design: a panel writes the clipboard right after the person's click, and the audit keeps its size only
+  it('writes the clipboard after a click and audits its size only', async () => {
+    clipboardWrites = []
+    const recs: unknown[][] = []
+    const m = make([row()], { now: () => clock, audit: { record: (e, k) => void recs.push([e, k]), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(61, p.partition)
+    m.guests.attached(g as never)
+    press(g, 'mouseDown')
+    expect(await m.guests.call(61, 'clipboard.writeText', { text: 'hello' })).toBeNull()
+    expect(clipboardWrites).toEqual(['hello'])
+    const written = recs.filter(([e]) => (e as { event: string }).event === 'clipboard-written')
+    expect(written).toEqual([[{ plugin: 'hello-panel', event: 'clipboard-written', detail: '5 characters' }, undefined]])
+    expect(JSON.stringify(recs)).not.toContain('hello"')
+  })
+
+  it('refuses a clipboard write without a gesture and writes nothing', async () => {
+    clipboardWrites = []
+    const { m } = await open({})
+    await expect(m.guests.call(1, 'clipboard.writeText', { text: 'x' })).rejects.toThrow(/^NO_GESTURE/)
+    expect(clipboardWrites).toEqual([])
+  })
+
+  // Batch C design §1b: a source plugin's panel opens Astera's own window for making a Job from one of its items
+  it('refuses jobs.fromSource for a plugin with no job source', async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ permissions: ['panels.register'] })], opened })
+    press(g)
+    await expect(m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:g/p#7' })).rejects.toThrow(/^NOT_A_SOURCE/)
+    expect(opened).toEqual([])
+  })
+
+  it('refuses jobs.fromSource with no click in the last 5 seconds', async () => {
+    const opened: unknown[] = []
+    const { m } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    await expect(m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:g/p#7' })).rejects.toThrow(/^NO_GESTURE/)
+    expect(opened).toEqual([])
+  })
+
+  it("opens the source window in the panel's own project", async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    press(g)
+    expect(await m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:g/p#7' })).toEqual({ opened: true })
+    expect(opened).toEqual([{ projectPath: path.resolve('/work/proj'), source: 'hello-panel', item: 'c1:g/p#7' }])
+  })
+
+  it("never takes a project or a source from the panel's payload", async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    press(g)
+    await m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:g/p#7', projectPath: 'C:\other', source: 'github' })
+    expect(opened).toEqual([{ projectPath: path.resolve('/work/proj'), source: 'hello-panel', item: 'c1:g/p#7' }])
+  })
+
+  it('refuses an item id the job sources would refuse: not text of 1 to 200 characters, or holding a control character', async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    press(g)
+    for (const itemId of ['', 'x'.repeat(201), 7, 'a\u0007b']) await expect(m.guests.call(1, 'jobs.fromSource', { itemId })).rejects.toThrow(/^BAD_VALUE/)
+    expect(await m.guests.call(1, 'jobs.fromSource', { itemId: 'x'.repeat(200) })).toEqual({ opened: true })
+    expect(opened).toHaveLength(1)
+  })
+
+  it('refuses jobs.fromSource for a plugin named github, which the sources list hides behind the built-in one', async () => {
+    const opened: unknown[] = []
+    const { m, g } = await open({ rows: [row({ id: 'github', permissions: ['panels.register'], capabilities: ['job-source'] })], opened })
+    press(g)
+    await expect(m.guests.call(1, 'jobs.fromSource', { itemId: 'c1:7' })).rejects.toThrow(/^NOT_A_SOURCE/)
+    expect(opened).toEqual([])
+  })
+
+  it('audits each window opened, naming the panel and never the item', async () => {
+    const recs: unknown[] = []
+    const opened: unknown[] = []
+    const m = make([row({ permissions: ['panels.register'], capabilities: ['job-source'] })], { now: () => clock, audit: { record: (e) => void recs.push(e), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
+    m.guests.brokerFrom({ host: (async () => ({ ok: true, body: {} })) as never, grantOrigin: (async () => ({ ok: true, body: {} })) as never, ask: (async () => null) as never, openSourceJob: (a: unknown) => void opened.push(a) })
+    const p = await m.guests.prepare('hello-panel', 'main', path.resolve('/work/proj'))
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(72, p.partition)
+    m.guests.attached(g as never)
+    press(g)
+    await m.guests.call(72, 'jobs.fromSource', { itemId: 'c1:secret-item-7' })
+    const said = recs.filter((e) => (e as { event: string }).event === 'source-job-opened')
+    expect(said).toEqual([{ plugin: 'hello-panel', event: 'source-job-opened', detail: 'panel main' }])
+    expect(JSON.stringify(recs)).not.toContain('secret-item-7')
+  })
+
+  it('refuses jobs.fromSource from a panel opened in no project', async () => {
+    const opened: unknown[] = []
+    const m = make([row({ permissions: ['panels.register'], capabilities: ['job-source'] })], { now: () => clock })
+    m.guests.brokerFrom({ host: (async () => ({ ok: true, body: {} })) as never, grantOrigin: (async () => ({ ok: true, body: {} })) as never, ask: (async () => null) as never, openSourceJob: (a: unknown) => void opened.push(a) })
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(71, p.partition)
+    m.guests.attached(g as never)
+    press(g)
+    await expect(m.guests.call(71, 'jobs.fromSource', { itemId: 'c1:g/p#7' })).rejects.toThrow(/^NO_PROJECT/)
+    expect(opened).toEqual([])
+  })
+
+  it('refuses a clipboard text that is not a string with BAD_VALUE', async () => {
+    clipboardWrites = []
+    const { m, g } = await open({})
+    press(g)
+    await expect(m.guests.call(1, 'clipboard.writeText', { text: 5 })).rejects.toThrow(/^BAD_VALUE/)
+    await expect(m.guests.call(1, 'clipboard.writeText', null)).rejects.toThrow(/^BAD_VALUE/)
+    expect(clipboardWrites).toEqual([])
+  })
+
+  it('asks before the first request to an origin and records the grant', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED(), net: () => okBody(RESULT) })
+    const { m, g, asks, grants } = await open({ host, ask: async () => ({ origin: 'read' }) })
+    press(g)
+    expect(await m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/x' })).toEqual(RESULT)
+    expect(asks).toEqual([{ kind: 'origin', pluginName: 'hello-panel', origin: 'https://a.com', place: 'public', need: 'read' }])
+    expect(grants).toEqual([{ id: 'hello-panel', origin: 'https://a.com', access: 'read', private: false }])
+  })
+
+  it('a second request to an origin being asked about waits for that answer', async () => {
+    let answer: (v: unknown) => void = () => {}
+    const host = hostOf({ 'net-check': () => NOT_GRANTED(), net: () => okBody(RESULT) })
+    const { m, g, asks, grants } = await open({ host, ask: () => new Promise((r) => (answer = r)) })
+    press(g)
+    const one = m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/1' })
+    const two = m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/2' })
+    await vi.waitFor(() => expect(asks).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(asks).toHaveLength(1)
+    answer({ origin: 'send' })
+    expect(await one).toEqual(RESULT)
+    expect(await two).toEqual(RESULT)
+    expect(grants).toHaveLength(1)
+  })
+
+  it('a refusal is remembered for this run', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED() })
+    const { m, g, asks, grants } = await open({ host, ask: async () => ({ origin: 'refuse' }) })
+    press(g)
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^REFUSED/)
+    await expect(m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^REFUSED/)
+    expect(asks).toHaveLength(1)
+    expect(grants).toEqual([])
+    // An ask nobody answered (no window, timed out) is a refusal too
+  })
+
+  it('a read answer refuses a POST', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED('send'), net: () => okBody(RESULT) })
+    const { m, g, grants } = await open({ host, ask: async () => ({ origin: 'read' }) })
+    press(g)
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'POST', url: 'https://a.com/', body: 'x' })).rejects.toThrow(/^NOT_GRANTED/)
+    expect(grants).toEqual([{ id: 'hello-panel', origin: 'https://a.com', access: 'read', private: false }])
+    expect(host.calls.map((c) => c.op)).toEqual(['net-check'])
+  })
+
+  it('a Host that drops answers the guest HOST', async () => {
+    const dropped = hostOf({
+      'net-check': () => {
+        throw new Error('the connection to the Host dropped')
+      }
+    })
+    const a = await open({ host: dropped })
+    press(a.g)
+    await expect(a.m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^HOST: the connection to the Host dropped/)
+    const none = hostOf({ storage: () => ({ ok: false, code: 'HOST_NOT_RUNNING', message: 'no Host is running' }) })
+    const b = await open({ host: none })
+    await expect(b.m.guests.call(1, 'storage.keys', null)).rejects.toThrow(/^HOST: no Host is running/)
+  })
+
+  it('answers a Host refusal with its code', async () => {
+    const host = hostOf({ 'net-check': () => okBody({ ok: false, code: 'BLOCKED_ADDRESS', message: 'no panel may reach it' }) })
+    const { m, g } = await open({ host })
+    press(g)
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'http://169.254.169.254/' })).rejects.toThrow('BLOCKED_ADDRESS: no panel may reach it')
+  })
+
+  it('closing a guest cancels its requests', async () => {
+    const host = hostOf({ 'net-check': () => okBody({ ok: true }), net: () => new Promise<Answer>(() => {}), 'net-cancel': () => okBody({ cancelled: true }) })
+    const { m, g } = await open({ host })
+    press(g)
+    void m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })
+    await vi.waitFor(() => expect(host.calls.map((c) => c.op)).toContain('net'))
+    g.emit('destroyed')
+    await vi.waitFor(() => expect(host.calls.find((c) => c.op === 'net-cancel')).toEqual({ op: 'net-cancel', args: { plugin: 'hello-panel', key: '1:r1' } }))
+  })
+
+  it('cancels a request by the panel’s id, within that guest only', async () => {
+    const host = hostOf({ 'net-cancel': () => okBody({ cancelled: true }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'net.cancel', { id: 'r9' })).toEqual({ cancelled: true })
+    expect(host.calls).toEqual([{ op: 'net-cancel', args: { plugin: 'hello-panel', key: '1:r9' } }])
+  })
+
+  // PE-B part 2: the three secret calls answer the same shape, as the SDK types them
+  it('secrets.list answers { secrets }, each with its name and origins', async () => {
+    const host = hostOf({ 'secrets-list': () => okBody({ secrets: [{ name: 'token', origins: ['https://a.com'] }] }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'secrets.list', null)).toEqual({ secrets: [{ name: 'token', origins: ['https://a.com'] }] })
+    expect(host.calls).toEqual([{ op: 'secrets-list', args: { plugin: 'hello-panel' } }])
+  })
+
+  it('secrets.request never answers the value', async () => {
+    const host = hostOf({
+      'origins-held': () => okBody({ held: ['https://a.com'] }),
+      'secret-set': () => okBody({ secrets: [{ name: 'token', origins: ['https://a.com'] }] })
+    })
+    const { m, g, asks } = await open({ host, ask: async () => ({ secret: { value: 'v-123456', origins: ['https://a.com', 'https://evil.com'] } }) })
+    press(g)
+    const r = await m.guests.call(1, 'secrets.request', { name: 'token', label: 'API token', origins: ['https://a.com', 'https://b.com'] })
+    expect(r).toEqual({ secrets: [{ name: 'token', origins: ['https://a.com'] }] })
+    expect(JSON.stringify(r)).not.toContain('v-123456')
+    expect(asks).toEqual([{ kind: 'secret', pluginName: 'hello-panel', name: 'token', label: 'API token', origins: ['https://a.com'] }])
+    expect(host.calls.find((c) => c.op === 'secret-set')?.args).toEqual({ plugin: 'hello-panel', name: 'token', value: 'v-123456', origins: ['https://a.com'] })
+    press(g)
+    await expect(m.guests.call(1, 'secrets.request', { name: 'token', label: 'line\nbreak', origins: ['https://a.com'] })).rejects.toThrow(/^BAD_REQUEST/)
+  })
+
+  it('refuses a secret prompt for origins the plugin does not hold, and one the person cancels', async () => {
+    const host = hostOf({ 'origins-held': (a) => okBody({ held: (a.origins as string[]).includes('https://a.com') ? ['https://a.com'] : [] }) })
+    const { m, g, asks } = await open({ host, ask: async () => ({ secret: null }) })
+    press(g)
+    await expect(m.guests.call(1, 'secrets.request', { name: 't', label: 'T', origins: ['https://x.com'] })).rejects.toThrow(/^NOT_GRANTED/)
+    expect(asks).toEqual([])
+    await expect(m.guests.call(1, 'secrets.request', { name: 't', label: 'T', origins: ['https://a.com'] })).rejects.toThrow(/^REFUSED/)
+  })
+
+  it("host.send needs Host code; host messages reach only that plugin's listening guests", async () => {
+    const plain = await open({})
+    await expect(plain.m.guests.call(1, 'host.send', { message: 1 })).rejects.toThrow(/^NO_HOST_CODE/)
+    const host = hostOf({ 'host-send': () => okBody({ reply: { pong: 1 } }) })
+    const t = await open({ host, rows: [row({ trust: 'trusted' })], ids: [1, 2] })
+    expect(await t.m.guests.call(1, 'host.send', { message: { ping: 1 } })).toEqual({ pong: 1 })
+    expect(host.calls).toEqual([{ op: 'host-send', args: { plugin: 'hello-panel', panel: 'main', message: { ping: 1 } }, timeoutMs: 20_000 }])
+    await t.m.guests.call(1, 'host.onMessage', null)
+    t.m.guests.deliverHostMessage('hello-panel', undefined, { hi: 1 })
+    t.m.guests.deliverHostMessage('other-plugin', undefined, { no: 1 })
+    t.m.guests.deliverHostMessage('hello-panel', 'side', { no: 2 })
+    expect(t.gs[0].sent).toEqual([{ channel: 'plugin-ui.event', args: ['host.message', { hi: 1 }] }])
+    expect(t.gs[1].sent).toEqual([])
+  })
+
+  it('storage calls need no gesture, and answer what the Host keeps', async () => {
+    const host = hostOf({ storage: (a) => okBody(a.action === 'keys' ? { keys: ['a'] } : {}) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'storage.set', { key: 'a', value: { x: 1 } })).toBeNull()
+    expect(await m.guests.call(1, 'storage.keys', null)).toEqual(['a'])
+    expect(await m.guests.call(1, 'storage.delete', { key: 'a' })).toBeNull()
+    expect(host.calls.map((c) => c.args.action)).toEqual(['set', 'keys', 'delete'])
+  })
+
+  it('refuses a broker call while no Host route is set', async () => {
+    const m = make([row({ permissions: ['panels.register', 'network.request'] })], { now: () => clock })
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    m.guests.attached(brokerGuest(5, p.partition) as never)
+    await expect(m.guests.call(5, 'storage.keys', null)).rejects.toThrow(/^HOST/)
+  })
+
+  // ---- final review ----
+  it('resolves nothing and asks no one again for an origin refused earlier in this run', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED() })
+    const { m, g } = await open({ host, ask: async () => ({ origin: 'refuse' }) })
+    press(g)
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^REFUSED/)
+    await expect(m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/other' })).rejects.toThrow(/^REFUSED/)
+    expect(host.calls.filter((c) => c.op === 'net-check')).toHaveLength(1)
+  })
+
+  it('asks again when a granted name turns out to be local, and grants it as local', async () => {
+    let checks = 0
+    const host = hostOf({
+      'net-check': () => (++checks === 1 ? okBody({ ok: false, code: 'PRIVATE_ADDRESS', origin: 'http://jenkins.corp', need: 'read', place: 'private', message: 'local' }) : okBody({ ok: true })),
+      net: () => okBody(RESULT)
+    })
+    const { m, g, asks, grants } = await open({ host, ask: async () => ({ origin: 'read' }) })
+    press(g)
+    expect(await m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'http://jenkins.corp/' })).toEqual(RESULT)
+    expect(asks).toEqual([{ kind: 'origin', pluginName: 'hello-panel', origin: 'http://jenkins.corp', place: 'private', need: 'read' }])
+    expect(grants).toEqual([{ id: 'hello-panel', origin: 'http://jenkins.corp', access: 'read', private: true }])
+  })
+
+  it('remembers only a click on Refuse: a prompt left without an answer asks again next time', async () => {
+    const answers: unknown[] = [{ origin: 'later' }, null, { origin: 'read' }]
+    const host = hostOf({ 'net-check': () => NOT_GRANTED(), net: () => okBody(RESULT) })
+    const { m, g, asks } = await open({ host, ask: async () => answers.shift() ?? null })
+    press(g)
+    await expect(m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^NOT_ANSWERED/)
+    await expect(m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^NOT_ANSWERED/)
+    expect(await m.guests.call(1, 'net.request', { id: 'r3', method: 'GET', url: 'https://a.com/' })).toEqual(RESULT)
+    expect(asks).toHaveLength(3)
+  })
+
+  it('a request whose check ran before an answer does not ask again for a minute', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED(), net: () => okBody(RESULT) })
+    const { m, g, asks } = await open({ host, ask: async () => ({ origin: 'read' }) })
+    press(g)
+    await m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })
+    await m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://a.com/' })
+    expect(asks).toHaveLength(1)
+  })
+
+  it('asks one thing at a time for a plugin: another origin meanwhile is refused BUSY', async () => {
+    let answer: (v: unknown) => void = () => {}
+    const host = hostOf({ 'net-check': (a) => okBody({ ok: false, code: 'NOT_GRANTED', origin: new URL((a.request as { url: string }).url).origin, need: 'read', place: 'public' }), net: () => okBody(RESULT) })
+    const { m, g, asks } = await open({ host, ask: () => new Promise((r) => (answer = r)) })
+    press(g)
+    const first = m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })
+    await vi.waitFor(() => expect(asks).toHaveLength(1))
+    await expect(m.guests.call(1, 'net.request', { id: 'r2', method: 'GET', url: 'https://b.com/' })).rejects.toThrow(/^BUSY/)
+    await expect(m.guests.call(1, 'secrets.request', { name: 't', label: 'T', origins: ['https://a.com'] })).rejects.toThrow(/^BUSY/)
+    answer({ origin: 'read' })
+    expect(await first).toEqual(RESULT)
+  })
+
+  it('a guest gone ends its open prompt and sends nothing after it', async () => {
+    let signal: AbortSignal | undefined
+    const host = hostOf({ 'net-check': () => NOT_GRANTED(), net: () => okBody(RESULT) })
+    const m = make([row({ permissions: ['panels.register', 'network.request'] })], { now: () => clock })
+    const grants: unknown[] = []
+    m.guests.brokerFrom({
+      host: host.host as never,
+      grantOrigin: (async (a: unknown) => {
+        grants.push(a)
+        return okBody({})
+      }) as never,
+      ask: ((_a: unknown, o?: { signal?: AbortSignal }) => {
+        signal = o?.signal
+        return new Promise((resolve) => o?.signal?.addEventListener('abort', () => resolve(null)))
+      }) as never
+    })
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(9, p.partition)
+    m.guests.attached(g as never)
+    press(g)
+    const going = m.guests.call(9, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })
+    await vi.waitFor(() => expect(signal).toBeDefined())
+    g.emit('destroyed')
+    expect(signal?.aborted).toBe(true)
+    await expect(going).rejects.toThrow()
+    expect(host.calls.map((c) => c.op)).toEqual(['net-check'])
+    expect(grants).toEqual([])
+  })
+
+  it('audits every refusal by its code, the Host’s and the files’ too', async () => {
+    const recs: [PluginAuditRecord, string | undefined][] = []
+    const host = hostOf({ 'net-check': () => okBody({ ok: false, code: 'BLOCKED_ADDRESS', message: 'no panel may reach it' }), storage: () => ({ ok: false, code: 'STORAGE_FULL', message: 'full' }) })
+    const m = make([row({ permissions: ['panels.register', 'network.request'] })], { now: () => clock, audit: { record: (e, k) => void recs.push([e, k]), flushed: async () => {}, drain: async () => {}, drainSync: () => {} } })
+    m.guests.brokerFrom({ host: host.host as never, grantOrigin: (async () => okBody({})) as never, ask: (async () => null) as never })
+    const p = await m.guests.prepare('hello-panel', 'main', null)
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(4, p.partition)
+    m.guests.attached(g as never)
+    press(g)
+    await expect(m.guests.call(4, 'net.request', { id: 'r1', method: 'GET', url: 'http://169.254.169.254/x?token=1' })).rejects.toThrow(/^BLOCKED_ADDRESS/)
+    await expect(m.guests.call(4, 'storage.set', { key: 'a', value: 1 })).rejects.toThrow(/^STORAGE_FULL/)
+    const refused = recs.filter(([e]) => e.event === 'bridge-refused')
+    expect(refused.map(([e, k]) => [e.detail, k])).toEqual([
+      ['net.request BLOCKED_ADDRESS', 'hello-panel bridge BLOCKED_ADDRESS'],
+      ['storage.set STORAGE_FULL', 'hello-panel bridge STORAGE_FULL']
+    ])
+    expect(JSON.stringify(recs)).not.toContain('token=1')
+  })
+
+  it('answers storage.get with undefined for a missing key and null for a stored null', async () => {
+    const host = hostOf({ storage: (a) => okBody(a.key === 'none' ? { value: null, found: false } : { value: null, found: true }) })
+    const { m } = await open({ host })
+    expect(await m.guests.call(1, 'storage.get', { key: 'none' })).toBeUndefined()
+    expect(await m.guests.call(1, 'storage.get', { key: 'nul' })).toBeNull()
+  })
+
+  it('refuses a request id already in flight in the guest, and keeps the first one cancellable', async () => {
+    const host = hostOf({ 'net-check': () => okBody({ ok: true }), net: () => new Promise<Answer>(() => {}), 'net-cancel': () => okBody({ cancelled: true }) })
+    const { m, g } = await open({ host })
+    press(g)
+    void m.guests.call(1, 'net.request', { id: 'same', method: 'GET', url: 'https://a.com/' })
+    await vi.waitFor(() => expect(host.calls.map((c) => c.op)).toContain('net'))
+    await expect(m.guests.call(1, 'net.request', { id: 'same', method: 'GET', url: 'https://a.com/' })).rejects.toThrow(/^BAD_REQUEST/)
+    g.emit('destroyed')
+    await vi.waitFor(() => expect(host.calls.find((c) => c.op === 'net-cancel')?.args).toEqual({ plugin: 'hello-panel', key: '1:same' }))
+  })
+
+  it('checks a secret’s name before asking the person for its value', async () => {
+    const host = hostOf({ 'origins-held': () => okBody({ held: ['https://a.com'] }) })
+    const { m, g, asks } = await open({ host, ask: async () => ({ secret: { value: 'v', origins: ['https://a.com'] } }) })
+    press(g)
+    for (const name of ['../x', 'a'.repeat(74), 'tok\u202en', 'end.'])
+      await expect(m.guests.call(1, 'secrets.request', { name, label: 'T', origins: ['https://a.com'] }), name).rejects.toThrow(/^BAD_REQUEST/)
+    expect(asks).toEqual([])
+  })
+
+  it('waits longer for the Host code’s answer than the Host waits for the plugin', async () => {
+    const host = hostOf({ 'host-send': () => okBody({ reply: 1 }) })
+    const t = await open({ host, rows: [row({ trust: 'trusted' })] })
+    await t.m.guests.call(1, 'host.send', { message: 1 })
+    expect(host.calls[0].timeoutMs).toBe(20_000)
+  })
+
+  it('names the plugin in a prompt without invisible characters', async () => {
+    const host = hostOf({ 'net-check': () => NOT_GRANTED(), net: () => okBody(RESULT) })
+    const { m, g, asks } = await open({ host, rows: [row({ displayName: 'Ast\u202eera', permissions: ['panels.register', 'network.request'] })], ask: async () => ({ origin: 'read' }) })
+    press(g)
+    await m.guests.call(1, 'net.request', { id: 'r1', method: 'GET', url: 'https://a.com/' })
+    expect((asks[0] as { pluginName: string }).pluginName).not.toMatch(/\u202e/)
+  })
+})
+
+// PE-B part 1: files by handle, and a file the person opened in the panel
+describe('files through the broker in main', () => {
+  const brokerGuest = (id: number, partition: string) => {
+    const listeners = new Map<string, ((...a: unknown[]) => void)[]>()
+    const add = (ev: string, fn: (...a: unknown[]) => void): void => void listeners.set(ev, [...(listeners.get(ev) ?? []), fn])
+    const g = {
+      id,
+      sent: [] as { channel: string; args: unknown[] }[],
+      session: currentSessions!.sessionOf(partition),
+      forcefullyCrashRenderer: () => {},
+      close: () => {},
+      setWindowOpenHandler: () => {},
+      send: (channel: string, ...args: unknown[]) => void g.sent.push({ channel, args }),
+      on: add,
+      once: add,
+      emit: (ev: string, ...a: unknown[]) => (listeners.get(ev) ?? []).forEach((f) => f(...a))
+    }
+    return g
+  }
+  const mermaid = row({
+    permissions: ['panels.register', 'files.read', 'files.write'],
+    displayName: 'Mermaid',
+    contributes: { commands: [], panels: [{ id: 'main', title: 'Editor', fileTypes: ['mmd'] }] }
+  })
+  let clock = 50_000
+  async function open(files: Record<string, unknown>) {
+    const m = make([mermaid], { now: () => clock })
+    m.guests.brokerFrom({ host: (async () => ({ ok: true, body: {} })) as never, grantOrigin: (async () => ({ ok: true, body: {} })) as never, ask: (async () => null) as never, files: files as never })
+    const p = await m.guests.prepare('hello-panel', 'main', path.resolve('/work/proj'))
+    if (!p.ok) throw new Error(p.reason)
+    m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+    const g = brokerGuest(3, p.partition)
+    m.guests.attached(g as never)
+    return { m, g }
+  }
+
+  it('hands files calls to the files with the guest it is', async () => {
+    const seen: unknown[] = []
+    const { m, g } = await open({
+      pick: async (fg: unknown, o: unknown) => {
+        seen.push(['pick', fg, o])
+        return { handle: 'h1', name: 'a.mmd' }
+      },
+      save: async (fg: unknown, h: unknown, text: unknown, o: unknown) => {
+        seen.push(['save', (fg as { id: number }).id, h, text, o])
+        return { revision: 'r2' }
+      },
+      read: async () => ({ text: 't', revision: 'r1' }),
+      forget: (id: number) => void seen.push(['forget', id])
+    })
+    g.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await m.guests.call(3, 'files.pick', { extensions: ['mmd'] })).toEqual({ handle: 'h1', name: 'a.mmd' })
+    expect(await m.guests.call(3, 'files.read', { handle: 'h1' })).toEqual({ text: 't', revision: 'r1' })
+    expect(await m.guests.call(3, 'files.save', { handle: 'h1', text: 'x', revision: 'r1' })).toEqual({ revision: 'r2' })
+    expect(seen).toEqual([
+      ['pick', { id: 3, pluginName: 'Mermaid', panelTitle: 'Editor', root: path.resolve('/work/proj'), signal: expect.any(AbortSignal) }, { extensions: ['mmd'] }],
+      ['save', 3, 'h1', 'x', { revision: 'r1' }]
+    ])
+    g.emit('destroyed')
+    expect(seen[seen.length - 1]).toEqual(['forget', 3])
+  })
+
+  // The 2026-12-08 Mac check: naming the file took longer than 5 s, so the export's save after it was refused
+  it('counts a file the person picks or names in Astera’s window as a click in the panel, a cancelled one not', async () => {
+    let answer: { handle: string; name: string } | null = { handle: 'h1', name: 'flow.svg' }
+    const { m, g } = await open({
+      // The person takes 20 s to name the file
+      create: async () => {
+        clock += 20_000
+        return answer
+      },
+      pick: async () => {
+        clock += 20_000
+        return answer
+      },
+      save: async () => ({ revision: 'r2' }),
+      forget: () => {}
+    })
+    g.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await m.guests.call(3, 'files.create', { extensions: ['svg'] })).toEqual({ handle: 'h1', name: 'flow.svg' })
+    expect(await m.guests.call(3, 'files.save', { handle: 'h1', text: '<svg/>', revision: null })).toEqual({ revision: 'r2' })
+    // Picked, too; and the 5 s run from the answer, not past them
+    g.emit('input-event', {}, { type: 'mouseDown' })
+    await m.guests.call(3, 'files.pick', { extensions: ['mmd'] })
+    clock += 5_001
+    await expect(m.guests.call(3, 'files.save', { handle: 'h1', text: 'x', revision: 'r1' })).rejects.toThrow(/^NO_GESTURE/)
+    // Cancelled: nothing the person did in the panel since
+    answer = null
+    g.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await m.guests.call(3, 'files.create', { extensions: ['svg'] })).toBeNull()
+    await expect(m.guests.call(3, 'files.save', { handle: 'h1', text: '<svg/>', revision: null })).rejects.toThrow(/^NO_GESTURE/)
+  })
+
+  it('an Open in panel reaches the guest once it listens', async () => {
+    const offered: unknown[] = []
+    const { m, g } = await open({
+      offer: async (fg: { id: number }, file: string) => {
+        offered.push({ g: fg.id, file })
+        return { handle: 'h9', name: path.basename(file) }
+      },
+      forget: () => {}
+    })
+    expect(await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/a.txt'))).toMatchObject({ ok: false, code: 'fileType' })
+    expect(await m.guests.openFileIn('hello-panel', 'side', path.resolve('/work/proj/a.mmd'))).toMatchObject({ ok: false, code: 'noPanel' })
+    expect(await m.guests.openFileIn('hello-panel', 'main', 'a.mmd')).toMatchObject({ ok: false, code: 'invalid' })
+    expect(await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/a.mmd'))).toEqual({ ok: true })
+    expect(g.sent).toEqual([])
+    await m.guests.call(3, 'files.onOpen', null)
+    expect(g.sent).toEqual([{ channel: 'plugin-ui.event', args: ['files.open', { handle: 'h9', name: 'a.mmd' }] }])
+    expect(offered).toEqual([{ g: 3, file: path.resolve('/work/proj/a.mmd') }])
+    // Already listening: a second open goes at once
+    await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/b.mmd'))
+    expect(g.sent).toHaveLength(2)
+  })
+
+  it('refuses Open in panel for a plugin without files.read', async () => {
+    const m = make([row({ contributes: { commands: [], panels: [{ id: 'main', title: 'E', fileTypes: ['mmd'] }] } })], { now: () => clock })
+    expect(await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/a.mmd'))).toMatchObject({ ok: false, code: 'noPermission' })
   })
 })

@@ -45,6 +45,7 @@ import type { PtyFactory } from '../core/sessions/pty'
 import type { ProcFactory } from '../core/sessions/proc'
 import type { BypassSignal } from '../core/sessions/retryBypass'
 import { detectBypassableManager } from './cliLocate'
+import { shellLine } from './shellLine'
 import { createCapabilityCache, type CapabilityCache } from '../core/extensions/capabilityCache'
 import { readPolicyMode } from '../core/audit/policy'
 import type { EnforceStart } from '../core/audit/enforce'
@@ -212,7 +213,7 @@ export function runAccountLogout(
   if (isAmbientDir(d, homeDir, configDir)) delete env[d.configDirEnv]
   else env[d.configDirEnv] = configDir
   return new Promise((resolve) => {
-    execFileFn(d.cliFile, d.logoutArgs, { env, shell: true, timeout: 30_000, windowsHide: true }, (err, _out, stderr) => {
+    execFileFn(shellLine(d.cliFile, d.logoutArgs), [], { env, shell: true, timeout: 30_000, windowsHide: true }, (err, _out, stderr) => {
       if (err) {
         const detail = (stderr || err.message || '').toString().trim()
         resolve({

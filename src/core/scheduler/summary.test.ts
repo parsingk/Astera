@@ -29,6 +29,6 @@ describe('schedRuleSummary', () => {
     )
   })
   it('규칙이 없으면 대체 문구', () => {
-    expect(schedRuleSummary(t, undefined)).toBe('스케쥴')
+    expect(schedRuleSummary(t, undefined)).toBe('스케줄')
   })
 })

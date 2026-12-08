@@ -13,6 +13,7 @@ import type { ModelListResult } from '../../core/models/types'
 import { parseClaudeModels, parseCodexModels } from '../../core/models/parse'
 import { warmWindowsExecutable, windowsSpawn } from '../../core/sessions/windowsExecutable'
 import { killProcessTree } from '../../core/run/kill'
+import { t, type Lang } from '../../core/i18n'
 
 /** 이 왕복은 사용자가 설정 화면에서 기다리는 시간이다. 실측이 2초 안쪽이라 넉넉히 잡되,
  *  응답이 없는 CLI 에 무한히 매달리지 않는다. */
@@ -42,7 +43,7 @@ interface RunOpts {
 }
 
 /** 줄 단위 JSON 을 주고받아 첫 번째로 맞는 답을 돌려준다. 실패는 문자열 사유다 */
-async function roundTrip(o: RunOpts): Promise<{ value: unknown } | { error: string }> {
+async function roundTrip(o: RunOpts, lang: Lang): Promise<{ value: unknown } | { error: string }> {
   // Looked up off the thread first (audit U-10): the wrap below then reads the kept answer instead of walking PATH
   // synchronously on Electron main, which a dead drive on PATH held for 20 to 60 s.
   if (process.platform === 'win32') await warmWindowsExecutable(o.file).catch(() => null)
@@ -54,7 +55,7 @@ async function roundTrip(o: RunOpts): Promise<{ value: unknown } | { error: stri
       const cmd = wrapForPlatform(o.file, o.args)
       child = spawn(cmd.file, cmd.args, { env: o.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     } catch (e) {
-      resolve({ error: `실행하지 못했다: ${String(e)}` })
+      resolve({ error: t(lang, 'settings.gen.listError.spawnFailed', { detail: String(e) }) })
       return
     }
 
@@ -74,7 +75,7 @@ async function roundTrip(o: RunOpts): Promise<{ value: unknown } | { error: stri
       }
       resolve(r)
     }
-    const timer = setTimeout(() => done({ error: `${TIMEOUT_MS / 1000}초 안에 답하지 않았다` }), TIMEOUT_MS)
+    const timer = setTimeout(() => done({ error: t(lang, 'settings.gen.listError.timeout', { seconds: TIMEOUT_MS / 1000 }) }), TIMEOUT_MS)
 
     child.stdout?.on('data', (d: Buffer) => {
       buf += d.toString('utf8')
@@ -101,15 +102,20 @@ async function roundTrip(o: RunOpts): Promise<{ value: unknown } | { error: stri
       // 사유에 실을 만큼만 — 전체를 들고 있을 이유가 없다
       if (stderr.length < 400) stderr += d.toString('utf8')
     })
-    child.on('error', (e) => done({ error: `실행하지 못했다: ${e.message}` }))
+    child.on('error', (e) => done({ error: t(lang, 'settings.gen.listError.spawnFailed', { detail: e.message }) }))
     child.on('exit', (code) =>
-      done({ error: `답하기 전에 종료했다 (code ${code})${stderr.trim() ? `: ${stderr.trim().slice(0, 200)}` : ''}` })
+      done({
+        error: t(lang, 'settings.gen.listError.exited', {
+          code: String(code),
+          stderr: stderr.trim() ? `: ${stderr.trim().slice(0, 200)}` : ''
+        })
+      })
     )
 
     try {
       child.stdin?.write(o.send)
     } catch (e) {
-      done({ error: `요청을 쓰지 못했다: ${String(e)}` })
+      done({ error: t(lang, 'settings.gen.listError.writeFailed', { detail: String(e) }) })
     }
   })
 }
@@ -118,7 +124,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** claude 의 모델 목록. `cliFile` 은 프로바이더 서술자의 실행 파일(win32 는 cmd 셰임일 수 있다) */
-export async function listClaudeModels(cliFile: string, configDir: string): Promise<ModelListResult> {
+export async function listClaudeModels(cliFile: string, configDir: string, lang: Lang): Promise<ModelListResult> {
   const requestId = 'astera-models'
   const r = await roundTrip({
     file: cliFile,
@@ -134,15 +140,15 @@ export async function listClaudeModels(cliFile: string, configDir: string): Prom
       if (res.subtype !== 'success') return { failed: res }
       return isObj(res.response) ? res.response.models ?? [] : []
     }
-  })
+  }, lang)
   if ('error' in r) return { models: [], error: r.error }
-  if (isObj(r.value) && 'failed' in r.value) return { models: [], error: 'claude 가 요청을 거절했다 — 로그인 상태를 확인해 주세요' }
+  if (isObj(r.value) && 'failed' in r.value) return { models: [], error: t(lang, 'settings.gen.listError.claudeRefused') }
   const models = parseClaudeModels(r.value)
-  return models.length > 0 ? { models } : { models: [], error: '모델 목록이 비어 있다' }
+  return models.length > 0 ? { models } : { models: [], error: t(lang, 'settings.gen.listError.empty') }
 }
 
 /** codex 의 모델 목록 (`app-server` 의 `model/list`). app-server 는 experimental 이라 실패가 정상 경로다 */
-export async function listCodexModels(cliFile: string, codexHome: string): Promise<ModelListResult> {
+export async function listCodexModels(cliFile: string, codexHome: string, lang: Lang): Promise<ModelListResult> {
   const r = await roundTrip({
     file: cliFile,
     args: ['app-server'],
@@ -163,9 +169,9 @@ export async function listCodexModels(cliFile: string, codexHome: string): Promi
       if (isObj(line.error)) return { failed: line.error }
       return isObj(line.result) ? line.result.data ?? [] : []
     }
-  })
+  }, lang)
   if ('error' in r) return { models: [], error: r.error }
-  if (isObj(r.value) && 'failed' in r.value) return { models: [], error: 'codex 가 model/list 를 거절했다' }
+  if (isObj(r.value) && 'failed' in r.value) return { models: [], error: t(lang, 'settings.gen.listError.codexRefused') }
   const models = parseCodexModels(r.value)
-  return models.length > 0 ? { models } : { models: [], error: '모델 목록이 비어 있다' }
+  return models.length > 0 ? { models } : { models: [], error: t(lang, 'settings.gen.listError.empty') }
 }

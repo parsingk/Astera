@@ -135,7 +135,7 @@ function handle(t: HostPtyTransport, id: string, startLive: boolean, startPid: n
     deadline = setTimeout(() => {
       deadline = null
       if (state !== 'pending') return
-      say(`the Host did not answer within ${Math.round(SPAWN_DEADLINE_MS / 1000)}s — the session was not started`)
+      say(`the Host did not answer within ${Math.round(SPAWN_DEADLINE_MS / 1000)}s, so the session was not started`)
       // Told before ending, so the wiring has the judgement while this handle is still the thing that
       // produced it. What the wiring does with it depends on whether this Host answers pings at all.
       t.unanswered?.(`a pty spawn went unanswered for ${SPAWN_DEADLINE_MS}ms`)

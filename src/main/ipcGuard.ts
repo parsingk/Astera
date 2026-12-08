@@ -16,6 +16,8 @@ export type GuardedIpcMain = {
   /** A channel only a trusted plugin panel guest answers (ADR-008): its top frame, on its own plugin host. The listener is
    *  handed the guest's identity as main recorded it when the guest attached, never anything from the message. */
   handleGuest(channel: string, listener: (event: IpcMainInvokeEvent, guest: GuestIdentity, ...args: any[]) => unknown): void
+  /** The same for a message a guest sends (`ipcRenderer.sendSync` included): a refused sender's `returnValue` is null. */
+  onGuest(channel: string, listener: (event: IpcMainEvent, guest: GuestIdentity, ...args: any[]) => void): void
 }
 
 /** A plugin panel guest as main recorded it when it attached (main/plugins/panelGuests.ts). */
@@ -90,6 +92,18 @@ export function createIpcGuard(
           throw new Error(`IPC_SENDER_REFUSED: ${channel}`)
         }
         return (listener as (e: unknown, g: GuestIdentity, ...a: unknown[]) => unknown)(e, guest, ...args)
+      })
+    },
+    onGuest(channel, listener) {
+      target.on(channel, (e: SenderEvent & { returnValue?: unknown }, ...args: unknown[]) => {
+        const guest = guestOf(e)
+        if (guest === null) {
+          refuse(channel, e)
+          // As `on`: a refused sendSync would otherwise wait for main's next garbage collection
+          e.returnValue = null
+          return
+        }
+        ;(listener as (e: unknown, g: GuestIdentity, ...a: unknown[]) => void)(e, guest, ...args)
       })
     }
   }

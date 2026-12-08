@@ -175,6 +175,9 @@ export const CHECK_FIELDS = Object.freeze([
   'diagnosticsTotal',
   'externalUrl',
   'skipped',
+  'unknown',
+  'revision',
+  'revisionNotHead',
   'outsideSandbox',
   'hiddenEnv'
 ] as const)
@@ -214,6 +217,9 @@ export const COMPLETION_CHECK_FIELDS = Object.freeze([
   'diagnosticsTotal',
   'externalUrl',
   'skipped',
+  'unknown',
+  'revision',
+  'revisionNotHead',
   'outsideSandbox',
   'hiddenEnv'
 ] as const)

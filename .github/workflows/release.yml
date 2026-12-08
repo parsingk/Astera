@@ -35,9 +35,10 @@ on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
+# Read only by default; a job that must do more says so itself (Plugin Ecosystem spec §4.4): windows reads the Actions
+# API for SignPath, and publish alone writes, to create the release and upload its assets.
 permissions:
-  contents: write # creating the release and uploading its assets
-  actions: read # the SignPath connector fetches the unsigned artifact through the Actions API
+  contents: read
 
 jobs:
   # Tag and policy validation only need to run once, regardless of which platforms get built. It must
@@ -97,9 +98,17 @@ jobs:
             Write-Host "Update campaign: notify (id=$($policy.id))"
           }
 
+      # Astera is built and tested with test root keys in its official plugin catalog trust root until the real ones
+      # are compiled in; no build holding them is released (plugin trust root design, PE-C).
+      - name: The official trust root holds no test key
+        run: node scripts/check-trust-root.mjs
+
   windows:
     needs: validate
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read # the SignPath connector fetches the unsigned artifact through the Actions API
     env:
       # Signing engages only when the token and the organization id are both present. Forks and local
       # checkouts have neither, so their builds behave exactly like the pre-signing workflow.
@@ -409,6 +418,8 @@ jobs:
   publish:
     needs: [windows, macos, linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # creating the release and uploading its assets
     env:
       # Read by scripts/build-release-notes.cjs, which drops the Gatekeeper caveat from the notes
       # once macOS builds are notarized. Job-level env is inherited by every step, and it has to live

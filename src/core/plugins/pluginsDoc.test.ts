@@ -9,10 +9,9 @@ import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { PLUGIN_CAPABILITIES, PLUGIN_CONTRIBUTION_LIMITS, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
+import { PLUGIN_API_VERSIONS, PLUGIN_CAPABILITIES, PLUGIN_CONTRIBUTION_LIMITS, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
 import { STATUS_ITEMS_MAX } from './pluginRows'
-import { CATALOG_ARTIFACT_MAX_BYTES } from './catalog'
+import { CATALOG_ARTIFACT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX } from './catalog'
 import { BRIGHTEST_SURFACE, THEME_CONTRAST_CHECKS } from '../theme/contrastChecks'
 import { themeById } from '../theme/themes'
 import { SETTING_KEYWORDS, SETTING_TYPES, SETTINGS_MAX, parseSettingsSchema } from './settings'
@@ -21,6 +20,10 @@ import { AUDIT_COALESCE_MS, AUDIT_EVENTS, AUDIT_SEGMENT_BYTES } from './pluginAu
 import { LOG_CHARS_PER_SECOND, LOG_LINES_PER_SECOND, PLUGIN_TIMINGS, REDACT_MIN, createPluginRuntime } from '../../host/plugins/runtime'
 import { SECRET_NAME_MAX, SECRET_VALUE_MAX } from '../../host/plugins/pluginData'
 import { PLUGIN_SERVED_CAPABILITIES } from '../../host/plugins/manager'
+import { CRASH_LOOP_STARTS, CRASH_LOOP_WINDOW_MS } from '../../host/plugins/safeMode'
+import { PLUGIN_FILE_HOSTS } from '../../host/plugins/fetchBytes'
+import { CATALOG_CHECK_EVERY_MS } from '../../host/plugins/catalogWatch'
+import { BACKUPS_KEPT } from '../../host/plugins/pluginBackups'
 import { DELIVERY_GIVE_UP_MS, DELIVERY_LOG_EVERY, DELIVERY_RETRY_MS, DELIVERY_TIMEOUT_MS } from '../../host/plugins/deliverer'
 import { EVENT_RETAIN_EVENTS } from '../../host/eventLog'
 import { NOTIFICATION_KINDS, NOTIFICATION_LEVEL, NOTIFICATION_MAX_AGE_MS, NOTIFICATION_TITLE_MAX, NOTIFICATION_VALUE_MAX } from './notifications'
@@ -40,54 +43,34 @@ import {
   SOURCE_TITLE_MAX,
   SOURCE_URL_MAX
 } from '../sources/answers'
-import { CHECK_DIAGNOSTICS_MAX, CHECK_FILE_MAX, CHECK_MESSAGE_MAX, CHECK_SUMMARY_MAX, REPAIR_DIAGNOSTICS } from '../orchestration/pluginChecks'
-import { CHECK_TIMEOUT_MS } from '../orchestration/types'
+import { CHECK_DIAGNOSTICS_MAX, CHECK_FILE_MAX, CHECK_MESSAGE_MAX, CHECK_RETRY_AFTER_MAX_S, CHECK_RETRY_AFTER_MIN_S, CHECK_STATE_MAX, CHECK_SUMMARY_MAX, REPAIR_DIAGNOSTICS } from '../orchestration/pluginChecks'
+import { CHECK_PENDING_FIRST_WAIT_MS, CHECK_PENDING_MAX_WAIT_MS, CHECK_TIMEOUT_MS } from '../orchestration/types'
 import { CHECK_UNAVAILABLE_OPTIONS } from '../orchestration/state'
 import { HUMAN_DIAGNOSTICS } from '../orchestration/cliHuman'
 import { bundleLauncher } from '../../pluginHost/testkit'
 import { transform } from 'esbuild'
 import { PluginRequestFailed } from '../../host/plugins/runtime'
 import { gitSync, tempDir } from '../worktrees/testRepo'
-import { createNamespaces } from '../../../packages/client/src/namespaces'
 import { typecheckBlocks } from '../../../packages/client/test/typecheck'
+import { ROOT as root, anchors, commandOf, fenced, prose, read, section } from './docsTestkit'
+import { createNamespaces } from '../../../packages/client/src/namespaces'
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
-const read = (f: string): string => readFileSync(path.join(root, f), 'utf8')
 const guide = read('docs/plugins.md')
-
-/** One section, from its heading to the next heading of the same or a higher level. */
-const section = (doc: string, heading: string): string => {
-  const at = doc.indexOf(`\n${heading}\n`)
-  if (at < 0) return ''
-  const level = heading.match(/^#+/)![0].length
-  const rest = doc.slice(at + heading.length + 2)
-  const end = rest.search(new RegExp(`\\n#{1,${level}} `))
-  return end < 0 ? rest : rest.slice(0, end)
-}
-const fenced = (doc: string, lang: string): string[] => [...doc.matchAll(new RegExp(`^\`\`\`${lang}\\n([\\s\\S]*?)^\`\`\`$`, 'gm'))].map((m) => m[1])
-/** The text outside its fenced blocks, with its lines joined: what a reader takes as a statement. */
-const prose = (doc: string): string => doc.replace(/^```[\s\S]*?^```$/gm, '').replace(/\s+/g, ' ')
-/** GitHub's heading anchor, for the headings this guide uses. */
-const slug = (h: string): string => h.trim().toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s/g, '-')
-const anchors = (doc: string): Set<string> => new Set([...doc.matchAll(/^#{1,6} (.+)$/gm)].map((m) => slug(m[1])))
 
 /** The SDK's typed methods, `namespace.method`. */
 const methods = Object.entries(createNamespaces(() => Promise.reject(new Error('no Host')), () => [])).flatMap(([name, api]) =>
   Object.keys(api as object).map((m) => `${name}.${m}`)
 )
-/** The Host command an SDK method sends: `jobs.list` sends `jobs-list`, with the few the client names otherwise. */
-const commandOf = (method: string): string =>
-  method.startsWith('events.')
-    ? 'events-poll'
-    : method === 'tasks.create'
-      ? 'tasks-add'
-      : method === 'completion.get'
-        ? 'runs-completion'
-        : method.startsWith('agentProfiles.')
-          ? `agent-profiles-${method.slice('agentProfiles.'.length)}`
-          : method.replace('.', '-')
 
 describe('docs/plugins.md', () => {
+  // PE-J design §7 (spec §8: docs and API versions checked automatically): every Plugin API this Astera reads is named
+  // where the guide says which one a manifest gives
+  it('names every Plugin API version this Astera reads, in the manifest table and the compatibility section', () => {
+    const row = guide.split(String.fromCharCode(10)).find((l) => l.startsWith('| `astera.apiVersion` |')) ?? ''
+    for (const v of PLUGIN_API_VERSIONS) expect(row, v).toContain(`\`"${v}"\``)
+    expect(guide).toContain(`(\`apiVersion\`, ${PLUGIN_API_VERSIONS.join(' or ')})`)
+  })
+
   it('says plainly that a plugin is trusted code and its permissions are not a sandbox', () => {
     expect(guide).toContain(`**${PLUGIN_TRUST_WARNING}**`)
     const trust = prose(section(guide, '## Plugins are trusted code'))
@@ -138,6 +121,24 @@ describe('docs/plugins.md', () => {
     expect(prose(section(guide, '## Troubleshooting'))).toContain('configuring it alone does not start it again')
     // 2f final review m5: the process ends as soon as deactivate resolves
     expect(life).toContain('inside `deactivate`')
+  })
+
+  // PE-D part 1: the check after an install, the previous copy and the rollback, with the window activation.ts uses
+  it('says how an update is checked and rolled back, with the window the runtime uses', () => {
+    const life = prose(section(guide, '## Lifecycle'))
+    expect(life).toContain(`once it has run for ${PLUGIN_TIMINGS.stableMs / 1000} seconds with no crash`)
+    expect(life).toContain('`<profile>/plugins/installed/.previous-<folder>`')
+    expect(life).toMatch(/one the catalog revoked, is not restored/)
+    expect(life).toContain('`astera plugins dev` made keeps no previous copy and never rolls back')
+    expect(life).toContain('settings, secrets and stored data stay as they are')
+    expect(life).toMatch(/one change to a plugin runs at a time/i)
+    expect(prose(section(guide, '## Packaging'))).toMatch(/where the installed copy came from/)
+    // Final review: the design promised the guide says an update never changes another plugin
+    expect(life).toContain('Plugins do not depend on each other')
+    // Final review minor 1: only the install's answer says a held check waits; the list and get say nothing then
+    const cli = prose(read('docs/cli.md'))
+    expect(cli).toContain('the install’s answer says `checked once it starts`')
+    expect(cli).not.toContain('`checking that it starts` (`checked once it starts`')
   })
 
   it('says which values its log hides and which it cannot', () => {
@@ -265,6 +266,15 @@ describe('docs/plugins.md', () => {
     expect(readme).toContain('npm install @astera-app/plugin-sdk\n')
     expect(readme).toContain('docs/plugins.md#typescript-and-bundling')
     expect(readme).not.toMatch(/not published/i)
+    // PE-B part 2: the panel entry on its npm page, and 0.3.0 in its CHANGELOG
+    expect(readme).toContain('/// <reference types="@astera-app/plugin-sdk/panel" />')
+    const changelog = section(read('packages/plugin-sdk/CHANGELOG.md'), '## 0.3.0')
+    for (const f of ['`PLUGIN_API_VERSION`', '`@astera-app/plugin-sdk/panel`', '`pending`', '`unknown`', '`revision`', '`ctx.panels`', '`onPanelMessage`']) expect(changelog, f).toContain(f)
+    // PE-B part 2 final review I1: an older Astera drops `revision` and lets a result for another commit pass, so a check
+    // that sends one holds itself back from it
+    expect(changelog).not.toContain('reads `pending`, `unknown` and `revision` as an answer of the wrong shape')
+    expect(changelog).toContain('ignores `revision`')
+    expect(changelog).toContain('`astera.minAsteraVersion`')
   })
 
   // Every capability runs since plugin Phase 5: Not yet names a capability exactly when this Astera does not run it
@@ -388,7 +398,7 @@ describe('docs/plugins.md', () => {
       expect(cc, f).toContain(f)
     for (const o of CHECK_UNAVAILABLE_OPTIONS) expect(cc, o).toContain(`\`${o}\``)
     // 5d final review M5: the answer's shape names the count a check may give
-    expect(cc).toContain('`{ status, summary?, diagnostics?, diagnosticsTotal?, externalUrl? }`')
+    expect(cc).toContain('`{ status, summary?, diagnostics?, diagnosticsTotal?, externalUrl?, revision?, retryAfterSeconds?, state? }`')
     for (const n of [CHECK_SUMMARY_MAX, CHECK_DIAGNOSTICS_MAX, CHECK_MESSAGE_MAX, CHECK_FILE_MAX, SOURCE_URL_MAX, REPAIR_DIAGNOSTICS])
       expect(cc, String(n)).toContain(n.toLocaleString('en-US'))
     expect(cc).toContain(`${CHECK_TIMEOUT_MS / 60_000} minutes`)
@@ -404,6 +414,24 @@ describe('docs/plugins.md', () => {
     expect(prose(section(guide, '## The manifest'))).toContain('[Completion check plugins](#completion-check-plugins)')
     expect(prose(section(guide, '## The manifest'))).toContain('a `runCheck` for a completion check')
     expect(guide.split('\n## ')[0]).toContain('(#completion-check-plugins)')
+    // PE-B part 2: pending, unknown and the revision a result is about, in the Host's own numbers
+    for (const f of ['`pending`', '`unknown`', '`revision`', '`retryAfterSeconds`', '`state`', '`previous`', '`workspace.head`']) expect(cc, f).toContain(f)
+    expect(cc).toContain(`${CHECK_RETRY_AFTER_MIN_S} to ${CHECK_RETRY_AFTER_MAX_S} seconds`)
+    expect(cc).toContain(`${CHECK_STATE_MAX.toLocaleString('en-US')} characters`)
+    expect(cc).toContain(`${CHECK_PENDING_FIRST_WAIT_MS / 1000} seconds`)
+    expect(cc).toContain(`${CHECK_PENDING_MAX_WAIT_MS / 1000}`)
+    expect(cc).toContain('one budget for every ask of a check in a round')
+    expect(cc).toContain('changes that are in no commit')
+    expect(cc).toContain('anywhere in the working tree')
+    expect(cc).toContain('"still pending after 30 minutes')
+    // PE-B part 2 final review I1, m5, m8
+    expect(cc).toContain('`astera.minAsteraVersion`')
+    expect(cc).toContain('ignores `revision`')
+    expect(cc).toContain('is cut to them')
+    expect(cc).toContain('the `state` of its latest `pending` answer')
+    const sdkSource = read('packages/plugin-sdk/src/index.ts').replace(/\s+\*?\s*/g, ' ')
+    expect(sdkSource).toContain('astera.minAsteraVersion')
+    expect(sdkSource).toContain('the `state` of its latest `pending` answer')
     // The other guides: the id a Task names, the fields a result carries, the question's answers
     const cli = prose(read('docs/cli.md'))
     for (const f of ['`plugin:<id>`', '`skip-check`', '`diagnostics`', '`externalUrl`', '`skipped: true`', 'could not run']) expect(cli, f).toContain(f)
@@ -420,6 +448,9 @@ describe('docs/plugins.md', () => {
     expect(mcp).toContain("A plugin's check (`plugin:<pluginId>`) has no output: its findings are in `get_completion`.")
     // 5b final review M14: the guide's count of findings under a row is the renderer's
     expect(cli).toContain(`first ${HUMAN_DIAGNOSTICS} findings`)
+    // PE-B part 2: what unknown means, wherever a guide or a usage string says what a plugin check's error means
+    for (const [name, doc] of [['cli', cli], ['sdk', sdk], ['mcp', mcp], ['cliUsage', read('src/core/orchestration/cliUsage.ts')], ['mcp tools', read('src/cli/mcp/tools.ts')]] as const)
+      expect(doc, name).toContain('unknown: true')
   })
 
   // The design's note on N2: a session event carries its title and folder, so the grant says so
@@ -489,10 +520,29 @@ describe('docs/plugins.md', () => {
     }
     expect(panels).toContain('every request to the network are refused')
     expect(panels).toContain('inline `<script>`')
-    expect(BRIDGE_METHODS).toEqual(['context'])
-    expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project }`')
+    expect(BRIDGE_METHODS).toEqual([
+      'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
+      'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText',
+      'agentCalls', 'jobs.fromSource'
+    ])
+    // Final review m8 of the panel theme work: the path and the id Astera keeps in every panel page
+    expect(panels).toContain('`/__astera__/`')
+    expect(panels).toContain('`<style id="astera-theme">`')
+    // Final review m4: measured in the app, a page's own copy (execCommand('copy') in a click, its copy event) works and is
+    // not recorded, so the guide says which route Astera checks rather than claiming the only one
+    expect(panels).toContain('the route Astera checks and audits')
+    expect(panels).toContain("`document.execCommand('copy')`")
+    // Final review m2 of the panel theme work: the clipboard's limit is the call's JSON, as the bridge measures it
+    expect(panels).toContain('`clipboard.writeText` takes a call of at most 10 MiB as JSON')
+    expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project, lang }`')
     expect(panels).toContain(`at most ${BRIDGE_MAX_CALLS_PER_SECOND} times a second`)
+    // PE-B part 1: every broker method, the three permissions and the manifest fields are in the guide
+    for (const m of BRIDGE_METHODS.filter((x) => x !== 'context')) expect(panels, m).toContain(`\`${m}(`)
+    for (const p of ['network.request', 'files.read', 'files.write', 'astera.network.origins', 'fileTypes']) expect(panels, p).toContain(`\`${p}\``)
     expect(panels).not.toContain('not shown yet')
+    // PE-B part 2: the types of the panel bridge, and the shape the three secret calls answer
+    expect(panels).toContain('`@astera-app/plugin-sdk/panel`')
+    expect(panels).toContain('`secrets.list()` answers `{ secrets }`')
     expect(guide).toContain('](../examples/plugins/hello-panel)')
     expect(read('examples/plugins/hello-panel/README.md')).toContain('docs/plugins.md#plugin-api-2)')
   })
@@ -527,10 +577,13 @@ describe('docs/plugins.md', () => {
   // Phase 4: the catalog and Safe Mode as the Host enforces them, and the registry guide beside this one
   it('says how a catalog install is checked and what Safe Mode does, as the Host does it', () => {
     const market = prose(section(guide, '## Catalog'))
-    expect(market).toContain('ships with no catalog and no key')
+    // PE-C: the official catalog is the source when none is set; --clear goes back to it
+    expect(market).toContain('official catalog')
+    expect(market).toContain('--clear')
     expect(market).toContain('an older index, or another index of the same number, is refused')
     expect(market).toContain(`never over ${CATALOG_ARTIFACT_MAX_BYTES / 1024 / 1024} MiB`)
-    expect(market).toContain('no automatic update')
+    // PE-D part 2b: auto-update, only when the person lets it
+    expect(market).toContain('updates by itself only when you let it')
     expect(market).toContain('](plugin-registry.md)')
     const safe = prose(section(guide, '## Safe Mode'))
     expect(safe).toContain('`astera plugins safe-mode --on`')
@@ -539,6 +592,9 @@ describe('docs/plugins.md', () => {
     for (const field of ['schemaVersion', 'sequence', 'expires', 'trustLevel', 'artifactUrl', 'sha256', 'sizeBytes', 'revoked']) expect(registry, field).toContain(`\`${field}\``)
     expect(registry).toContain('`astera plugins registry-sign`')
     expect(registry).toContain('not operated')
+    // PE-C: the two key roles, the floor, the operated workflows and what to do when a key is stolen
+    for (const word of ['keys.json', 'minIndexSequence', 'rootEpoch', 'catalog-signing', 'registry-keys-sign', 'registry-stamp']) expect(registry, word).toContain(word)
+    expect(registry).toContain('## Compromise and recovery')
     expect(read('examples/plugin-registry/README.md')).toContain('docs/plugin-registry.md')
     expect(read('docs/plugin-authoring-agent.md')).toContain('astera plugins validate')
   })
@@ -552,6 +608,92 @@ describe('docs/plugins.md', () => {
   // 2f final review m1: the quick start's commands need the astera command
   it('says where the astera command comes from before the quick start uses it', () => {
     expect(section(guide, '## Quick start')).toContain('](cli.md#install)')
+  })
+
+  // PE-D part 2a: the Host's own check of the catalog
+  it('says when the Host checks the catalog and how to turn it off', () => {
+    const hours = CATALOG_CHECK_EVERY_MS / 3_600_000
+    const catalog = prose(section(guide, '## Catalog'))
+    expect(catalog).toContain(`every ${hours} hours`)
+    expect(catalog).toContain('catalog-configure --auto-check off')
+    expect(catalog).toContain('a catalog that cannot be read turns nothing off')
+    // Final review minor 13: only an install from the catalog that is set is turned off and kept off
+    expect(catalog).toContain('one installed from the catalog that is set is turned off')
+    // Final review I2, the person's decision
+    expect(catalog).toContain('installing it turns the plugin on again when the catalog was what turned it off')
+    expect(prose(read('docs/plugin-registry.md'))).toContain(`within ${hours} hours`)
+  })
+
+  // PE-D part 2a: the redirect allowlist
+  it('says where a download may be redirected', () => {
+    const catalog = prose(section(guide, '## Catalog'))
+    for (const host of PLUGIN_FILE_HOSTS) expect(catalog).toContain(`\`${host}\``)
+    expect(prose(read('docs/plugin-registry.md'))).toContain('only to the same host')
+  })
+
+  // PE-D part 2b: updates, going back and backups
+  it('says what a backup holds and keeps', () => {
+    const updates = prose(section(guide, '## Updates and going back'))
+    expect(updates).toContain(`${['zero', 'one', 'two', 'three'][BACKUPS_KEPT]} newest`)
+    expect(updates).toContain('secrets')
+    expect(updates).toContain('backups/')
+    expect(updates).toContain('never changes another plugin')
+  })
+
+  it('says when auto-update installs and when it waits', () => {
+    const updates = prose(section(guide, '## Updates and going back'))
+    for (const s of ['auto-update', 'new permission', 'trust level', 'skips']) expect(updates).toContain(s)
+    expect(prose(section(guide, '## Catalog'))).not.toContain('There is no automatic update')
+    expect(prose(read('docs/plugin-registry.md'))).toContain('is not installed by auto-update')
+  })
+
+  it('says what an update asks and what --yes grants', () => {
+    const updates = prose(section(guide, '## Updates and going back'))
+    for (const s of ['--yes', 'nothing new is checked', 'plugins rollback']) expect(updates).toContain(s)
+    const cli = read('docs/cli.md')
+    expect(cli).toContain('plugins rollback')
+    expect(cli).toContain('plugins auto-update')
+  })
+
+  // PE-D part 3
+  it('says what a removal keeps', () => {
+    const removing = prose(section(guide, '## Removing a plugin'))
+    for (const s of ['secrets', '--delete-data', 'revoke it there', 'same place']) expect(removing).toContain(s)
+  })
+
+  it('says how to recover with no Host', () => {
+    const removing = prose(section(guide, '## Removing a plugin'))
+    for (const s of ['plugins disable --id', 'plugins remove --id', 'no Host']) expect(removing).toContain(s)
+    expect(read('docs/cli.md')).toContain('with no Host running')
+  })
+
+  // PE-E part 1
+  it('says what docsUrl and screenshots are', () => {
+    const catalog = prose(section(guide, '## Catalog'))
+    for (const s of ['docsUrl', 'screenshots', `${CATALOG_SCREENSHOTS_MAX}`, '1 MiB', 'astera.run']) expect(catalog).toContain(s)
+  })
+
+  it('says how to find, judge and cancel', () => {
+    const catalog = prose(section(guide, '## Catalog'))
+    // Finding: the filters Settings has, and what is listed by default
+    for (const s of ['description', 'tags', 'Official', 'Community', 'trust level', 'Runs on this Astera']) expect(catalog).toContain(s)
+    // Judging: what Details shows
+    for (const s of ['Details', 'sha256', 'changelog']) expect(catalog).toContain(s)
+    // Cancelling: in Settings and from the CLI, never once the plugin is being placed, and never by an agent
+    for (const s of ['Cancel', 'astera plugins progress', 'astera plugins cancel --id', 'can no longer be cancelled', 'agent']) expect(catalog).toContain(s)
+  })
+
+  it('says when Safe Mode turns on by itself', () => {
+    const safe = prose(section(guide, '## Safe Mode'))
+    expect(safe).toContain(`${CRASH_LOOP_STARTS} times within ${CRASH_LOOP_WINDOW_MS / 60_000} minutes`)
+    expect(safe).toContain('safe-mode --off')
+  })
+
+  it('says how going back works', () => {
+    const updates = prose(section(guide, '## Updates and going back'))
+    for (const s of ['--restore-data', '--keep-data', 'secrets stay', 'trust level']) expect(updates).toContain(s)
+    // Final review: a restore never widens where a panel secret may be sent
+    expect(updates).toContain('never lets a panel secret go to an address it may not go to now')
   })
 
   it('is reached from the CLI and SDK guides, the README and the plugin SDK’s README, and the SDK no longer lists plugins as missing', () => {

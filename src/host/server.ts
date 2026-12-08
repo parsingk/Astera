@@ -150,6 +150,10 @@ export interface HostServerDeps {
 const HOST_MESSAGE_AUDIENCE: Record<HostMessage['t'], 'app' | 'any'> = {
   'orch-state': 'app',
   'orch-act': 'app',
+  'plugin-panel-post': 'app',
+  'plugin-status-text': 'app',
+  'plugin-attention': 'app',
+  'plugin-attention-end': 'app',
   'pty-data': 'app',
   'pty-exit': 'app',
   'pty-size': 'app',

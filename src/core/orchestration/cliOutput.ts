@@ -53,6 +53,8 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     const id = (body as Record<string, unknown>)[key]
     if (typeof id === 'string' && id !== '') out[key] = id
   }
+  // PE-E part 1: an install a person cancelled, which has no next step to take
+  if ((body as Record<string, unknown>).cancelled === true) out.cancelled = true
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -372,8 +374,9 @@ const STEPS: Record<
     typeof details.requestId === 'string'
       ? // A Runtime's receipt is asked of that Runtime (remote runtime design §3.9).
         [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} requests show --id <requestId>` : 'astera requests show --id <requestId>']
-      : typeof details.repair === 'string'
-        ? []
+      : typeof details.repair === 'string' || details.cancelled === true
+        ? // (or a person cancelled the install themselves, PE-E part 1: nothing to look at or run)
+          []
         : // A Host that is leaving refused a start (Host S2, ruling a): the same command again once a
           // Host is up. Its line when the envelope carries one; `host status` says when there is one.
           //
@@ -646,7 +649,7 @@ const UNNAMED_QUESTION =
  *  그래서 이 문장이 그렇게 말했다. 지금은 그 길이 있고, 같은 봉투의 `nextSteps[0]` 이 바로 그
  *  명령이다 — 문장만 옛것으로 남겨 두면 한 봉투가 두 가지를 말한다. */
 const ASK_RECEIPT_FIRST = (id: string): string =>
-  `no answer came back at all, so this wait cannot be resumed from here — but this call carried a request id, and \`astera requests show --id ${id}\` says whether the question was created and what its id is. Run that before asking again: asking again risks a second question in front of the same person`
+  `no answer came back at all, so this wait cannot be resumed from here. This call carried a request id, though, and \`astera requests show --id ${id}\` says whether the question was created and what its id is. Run that before asking again: asking again risks a second question in front of the same person`
 
 /** 그리고 id 를 못 실은 갈래 — 영수증을 모르는 옛 Host 앞에서 새긴 id 는 버려진다
  *  (`requestForHost`). 거기서는 예전의 사실이 그대로 참이다. */
@@ -711,15 +714,15 @@ export function silentHostEnd(a: {
   const resuming = typeof a.args.resume === 'string' && a.args.resume.length > 0 ? a.args.resume : null
   if (resuming !== null)
     return {
-      message: `${a.reason} — the question is still pending; resume waiting rather than asking again`,
+      message: `${a.reason}, but the question is still pending: resume waiting rather than asking again`,
       details: {
         questionId: resuming,
         ...(typeof a.args.timeoutMs === 'number' ? { timeoutMs: a.args.timeoutMs } : {})
       }
     }
   if (a.request !== undefined)
-    return { message: `${a.reason} — ${ASK_RECEIPT_FIRST(a.request)}`, details: {} }
-  return { message: `${a.reason} — ${NO_ANSWER_AT_ALL}`, details: {} }
+    return { message: `${a.reason}; ${ASK_RECEIPT_FIRST(a.request)}`, details: {} }
+  return { message: `${a.reason}; ${NO_ANSWER_AT_ALL}`, details: {} }
 }
 
 /**

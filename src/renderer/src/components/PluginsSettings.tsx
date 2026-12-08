@@ -6,9 +6,12 @@ import { toast } from '../lib/toast'
 import { confirmModal, confirmModalWithChoices } from '../lib/confirm'
 import { Select } from './Select'
 import { PluginInspector } from './PluginInspector'
-import { PluginCatalog } from './PluginCatalog'
-import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { PluginAccess } from './PluginAccess'
+import { InstallProgress, PluginCatalog } from './PluginCatalog'
+import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { approveInstall, installFromCatalog } from './installFlow'
 import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
+import { createProgressPoller } from './pluginsProgress'
 import { useFocusBack } from '../lib/focusBack'
 import { restoreTarget } from '../lib/dialogFocus'
 
@@ -20,6 +23,8 @@ type Failure = Extract<PluginsCallAnswer, { ok: false }>
 /** How often the list is read while the tab is open: a plugin's status (starting, a crash, failed) has no event yet. */
 const LIST_EVERY_MS = 3_000
 const LOG_LINES = 200
+/** The removal dialog's one choice (PE-D part 3): delete its settings and data too, off by default. */
+const DELETE_DATA = 'delete-data'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -46,6 +51,11 @@ export function PluginsSettings(): React.JSX.Element {
   const [plugins, setPlugins] = useState<Plugin[] | null>(null)
   /** Safe Mode, as the Host's list says (Phase 4). */
   const [safeMode, setSafeMode] = useState(false)
+  /** Why, when the Host turned it on after a crash loop (PE-D part 3): the list's fields, worded at render in the
+   *  person's language. */
+  const [safeModeWhy, setSafeModeWhy] = useState<Record<string, unknown>>({})
+  /** The kept data of removed plugins, as the Host's list says (PE-D part 3). */
+  const [kept, setKept] = useState<Record<string, unknown>[]>([])
   /** Why the last list could not be read; the list before it stays (review focus 1). */
   const [listFailure, setListFailure] = useState<Failure | null>(null)
   /** The install button's state: a folder being read and shown, or the install itself. */
@@ -70,7 +80,7 @@ export function PluginsSettings(): React.JSX.Element {
     for (const id of gone) removedHere.current.delete(id)
     if (gone.length > 0 && restoreTarget(installButton.current, document.activeElement, document.body)) installButton.current?.focus()
   }, [plugins])
-  const [open, setOpen] = useState<Record<string, 'settings' | 'logs' | 'inspect'>>({})
+  const [open, setOpen] = useState<Record<string, 'settings' | 'logs' | 'inspect' | 'access'>>({})
   /** Bumped each time a plugin's Inspector opens, so it reads the plugin afresh (Phase 2 remaining). */
   const [inspectNonce, setInspectNonce] = useState(0)
   const [shown, setShown] = useState<Record<string, Shown>>({})
@@ -85,10 +95,21 @@ export function PluginsSettings(): React.JSX.Element {
    *  install from npm works (plugins 2e-2; the user's decision 2026-10-13). */
   const [npmProblem, setNpmProblem] = useState<string | null>(null)
 
+  /** What the Host is installing (PE-E part 1), and the last failed install's line for a screen reader's alert. */
+  const [progress, setProgress] = useState<Record<string, unknown>[]>([])
+  const [alert, setAlert] = useState('')
   /** Changes in flight (installs, saves, enables, removals): the list is not polled meanwhile (2d final review I1). */
   const inFlight = useRef(0)
+  const progressPoller = useMemo(
+    () => createProgressPoller({ read: () => window.api.plugins.progress().catch(failed), onRecords: setProgress, fast: () => inFlight.current > 0 }),
+    []
+  )
+  useEffect(() => progressPoller.start(), [progressPoller])
   const during = async <R,>(work: () => Promise<R>): Promise<R> => {
     inFlight.current += 1
+    // PE-E part 1: the progress is read often from now on, and an alert of an earlier failure is not said again
+    setAlert('')
+    void progressPoller.now()
     try {
       return await work()
     } finally {
@@ -111,6 +132,9 @@ export function PluginsSettings(): React.JSX.Element {
           setListFailure(null)
           setPlugins(listed)
           setSafeMode(body.safeMode === true)
+          // PE-D part 3: why the Host turned Safe Mode on, and the kept data of removed plugins
+          setSafeModeWhy({ safeMode: body.safeMode, safeModeBy: body.safeModeBy, safeModeAt: body.safeModeAt })
+          setKept(Array.isArray(body.kept) ? body.kept.filter(isObject) : [])
           // A plugin removed from elsewhere (the CLI) takes its form, typing and log with it (M3).
           const ids = new Set(listed.map((p) => str(p.id)))
           setOpen((o) => keepOnly(o, ids))
@@ -148,6 +172,7 @@ export function PluginsSettings(): React.JSX.Element {
       const seen = await during(() => window.api.plugins.inspect(source).catch(failed))
       if (!seen.ok) {
         toast.error(failureLine(seen, t, { read: true }))
+        setAlert(failureLine(seen, t, { read: true }))
         if (npmNotice(seen)) setNpmProblem(failureLine(seen, t))
         return false
       }
@@ -155,22 +180,28 @@ export function PluginsSettings(): React.JSX.Element {
       const id = str(seen.body.id)
       // On an update, what the installed copy was granted (I2).
       const before = plugins?.find((p) => str(p.id) === id)
-      const answer = await confirmModalWithChoices(installPrompt(seen.body, 'path' in source ? source.path : source, t, before))
-      if (!answer.ok) return false
+      // PE-D part 2b: a raised trust level or another publisher first, nothing new checked, and the data choice on going back
+      const approved = await approveInstall(seen.body, 'path' in source ? source.path : source, t, before)
+      if (!approved) return false
       setInstalling('installing')
       // What was shown is what the Host checks the copy against (design P6), and from npm the version it fetches.
       const r = await during(() =>
         window.api.plugins
           .install({
             ...source,
-            grant: answer.checked,
+            grant: approved.grant,
+            ...(approved.data !== undefined ? { data: approved.data } : {}),
             // The trust level shown too, so a folder that changed it in between is refused (final review M7)
-            expect: { name: str(seen.body.name), version: str(seen.body.version), ...(str(seen.body.trust) !== '' ? { trust: str(seen.body.trust) } : {}) }
+            // PE-D part 1: and the installed source it showed as changed
+            expect: { name: str(seen.body.name), version: str(seen.body.version), ...(str(seen.body.trust) !== '' ? { trust: str(seen.body.trust) } : {}), ...replacesOf(seen.body) }
           })
           .catch(failed)
       )
       if (!r.ok) {
+        // PE-E part 1: a person cancelled it, which is no failure; the cancel's own answer said so
+        if (r.cancelled === true) return false
         toast.error(installFailureLine(r, t))
+        setAlert(installFailureLine(r, t))
         if (npmNotice(r)) setNpmProblem(failureLine(r, t))
         return false
       }
@@ -203,20 +234,79 @@ export function PluginsSettings(): React.JSX.Element {
     }
   }
 
+  /** PE-D part 2b: the row's update, the catalog card's flow; a new copy may have a new schema, so its form goes (M3). */
+  const updateFromRow = async (p: Plugin): Promise<void> => {
+    const id = str(p.id)
+    const version = typeof p.update === 'object' && p.update !== null ? str((p.update as { version?: unknown }).version) : ''
+    if (busy.has(id) || version === '') return
+    markFocus()
+    setBusy((s) => new Set(s).add(id))
+    try {
+      if (await during(() => installFromCatalog(id, version, p, t, setAlert))) forget(id)
+    } finally {
+      setBusy((s) => {
+        const next = new Set(s)
+        next.delete(id)
+        return next
+      })
+      reload()
+    }
+  }
+  /** PE-D part 2b: auto-update on or off; on for a plugin with code says what that means first (the person's decision 1). */
+  const setAutoUpdate = async (p: Plugin, on: boolean): Promise<void> => {
+    const id = str(p.id)
+    const ask = on ? autoUpdateConfirm(p, t) : null
+    if (ask && !(await confirmModal(ask))) return
+    await change(id, () => window.api.plugins.autoUpdate(id, on))
+  }
+
+  /** PE-E part 1: asks the Host to cancel an install, and says what it answered: cancelled (the install then ends as
+   *  cancelled, whoever started it, so its own answer says nothing more), or why not, a late click's refusals as
+   *  information in the person's language (final review I4). */
+  const cancel = async (id: string): Promise<void> => {
+    const name = str(plugins?.find((p) => str(p.id) === id)?.displayName) || id
+    const r = await window.api.plugins.cancel(id).catch(failed)
+    if (r.ok) toast.info(t('settings.plugins.progress.cancelled', { name }))
+    else {
+      const said = cancelRefusal(r, name, t)
+      if (said.info) toast.info(said.text)
+      else toast.error(said.text)
+    }
+    void progressPoller.now()
+  }
+
   const remove = async (p: Plugin): Promise<void> => {
     const id = str(p.id)
     const name = str(p.displayName) || id
-    const ok = await confirmModal({ title: t('settings.plugins.remove.title', { name }), body: t('settings.plugins.remove.body'), confirmLabel: t('settings.plugins.remove') })
-    if (!ok) return
+    // PE-D part 3: its settings and panel data are kept unless the person checks the choice to delete them too
+    const answer = await confirmModalWithChoices({
+      title: t('settings.plugins.remove.title', { name }),
+      body: t('settings.plugins.remove.body'),
+      confirmLabel: t('settings.plugins.remove'),
+      choices: [{ id: DELETE_DATA, label: t('settings.plugins.remove.deleteData'), hint: t('settings.plugins.remove.deleteDataHint'), defaultChecked: false }]
+    })
+    if (!answer.ok) return
+    const deleteData = answer.checked.includes(DELETE_DATA)
     await change(
       id,
-      () => window.api.plugins.remove(id),
+      () => window.api.plugins.remove(id, deleteData ? { deleteData: true } : undefined),
       (body) => {
-        if (typeof body.warning === 'string') toast.error(t('settings.plugins.remove.left', { name, warning: body.warning }))
-        else toast.success(t('settings.plugins.remove.done', { name }))
+        const lines = removeDoneLines(name, body, t).join('\n')
+        if (typeof body.warning === 'string') toast.error(lines)
+        else toast.success(lines)
         forget(id)
         removedHere.current.add(id)
       }
+    )
+  }
+  /** PE-D part 3: the kept data of a removed plugin, deleted by its id after asking. */
+  const deleteKept = async (id: string): Promise<void> => {
+    if (!(await confirmModal({ title: t('settings.plugins.kept.deleteTitle', { id }), body: t('settings.plugins.kept.deleteBody'), confirmLabel: t('settings.plugins.kept.delete') }))) return
+    await change(
+      id,
+      // Kept data only: a plugin installed again since the list was read is refused, not removed (final review m9)
+      () => window.api.plugins.remove(id, { keptOnly: true }),
+      () => toast.success(t('settings.plugins.kept.deleted', { id }))
     )
   }
 
@@ -233,10 +323,10 @@ export function PluginsSettings(): React.JSX.Element {
     if (!r.ok) return void toast.error(failureLine(r, t, { read: true }))
     setLogs((l) => ({ ...l, [id]: list(r.body.lines) }))
   }
-  const toggleOpen = (id: string, what: 'settings' | 'logs' | 'inspect'): void => {
+  const toggleOpen = (id: string, what: 'settings' | 'logs' | 'inspect' | 'access'): void => {
     if (open[id] === what) return setOpen((o) => without(o, id))
     setOpen((o) => ({ ...o, [id]: what }))
-    if (what === 'inspect') return setInspectNonce((n) => n + 1)
+    if (what === 'inspect' || what === 'access') return setInspectNonce((n) => n + 1)
     void (what === 'settings' ? readShown(id) : readLogs(id))
   }
 
@@ -299,6 +389,8 @@ export function PluginsSettings(): React.JSX.Element {
       </div>
       <p className="settings-hint">{t('settings.plugins.npmHint')}</p>
       {npmProblem !== null && <p className="settings-hint is-warning">{npmProblem}</p>}
+      {/* Final review I3: a new install's stage and Cancel, which has no row yet */}
+      <NewInstalls progress={progress} installed={plugins} onCancel={(id) => void cancel(id)} />
       {listFailure !== null && <p className="settings-hint is-warning">{failureLine(listFailure, t, { read: true })}</p>}
       {plugins !== null && plugins.length === 0 && <p className="settings-hint">{t('settings.plugins.none')}</p>}
       {plugins?.map((p) => {
@@ -317,6 +409,14 @@ export function PluginsSettings(): React.JSX.Element {
               onRemove={() => void remove(p)}
               onLogs={() => toggleOpen(id, 'logs')}
               onInspect={() => toggleOpen(id, 'inspect')}
+              // PE-D part 2b: an update from the row, and auto-update for an install from the catalog that is set
+              onUpdate={() => void updateFromRow(p)}
+              onAutoUpdate={(on) => void setAutoUpdate(p, on)}
+              // PE-E part 1: an update or auto-update of it in flight, with Cancel
+              progress={progress.find((r) => str(r.id) === id)}
+              onCancel={() => void cancel(id)}
+              // A plugin with panels: what they were allowed (PE-B part 1)
+              {...(str(p.ui) !== '' ? { onAccess: () => toggleOpen(id, 'access') } : {})}
             />
             {open[id] === 'settings' && view && (
               <PluginSettingsForm
@@ -341,12 +441,16 @@ export function PluginsSettings(): React.JSX.Element {
             )}
             {open[id] === 'logs' && <PluginLogs lines={logs[id] ?? null} onRefresh={() => void readLogs(id)} />}
             {open[id] === 'inspect' && <PluginInspector id={id} nonce={inspectNonce} />}
+            {open[id] === 'access' && <PluginAccess id={id} name={str(p.displayName) || id} nonce={inspectNonce} />}
           </div>
         )
       })}
+      {/* PE-D part 3: under the installed plugins, what removed ones left */}
+      <KeptDataList kept={kept} busy={installHolds(installing)} onDelete={(id) => void deleteKept(id)} />
       {/* Phase 4: Safe Mode, and the catalog */}
       <h3 className="settings-subhead">{t('settings.plugins.safeMode.title')}</h3>
       {safeMode && <p className="settings-hint is-warning">{t('settings.plugins.safeMode.banner')}</p>}
+      {safeMode && safeModeLine(safeModeWhy, t) !== null && <p className="settings-hint is-warning">{safeModeLine(safeModeWhy, t)}</p>}
       <p className="settings-hint">{t('settings.plugins.safeMode.hint')}</p>
       <div className="remote-actions">
         <button
@@ -366,8 +470,41 @@ export function PluginsSettings(): React.JSX.Element {
         </button>
       </div>
       <h3 className="settings-subhead">{t('settings.plugins.catalog.title')}</h3>
-      <PluginCatalog installed={plugins} onChanged={reload} />
+      <PluginCatalog installed={plugins} onChanged={reload} progress={progress} onCancel={(id) => void cancel(id)} during={during} onFailed={setAlert} />
+      <ProgressAnnouncer progress={progress} alert={alert} />
     </div>
+  )
+}
+
+/** Installs of plugins with no row yet (final review I3): a new install from a folder, npm or a package file, or one the
+ *  CLI started, with its stage and Cancel under the install buttons. An installed plugin's update shows on its row. */
+export function NewInstalls({ progress, installed, onCancel }: { progress: Record<string, unknown>[]; installed: Plugin[] | null; onCancel: (id: string) => void }): React.JSX.Element | null {
+  const rows = new Set((installed ?? []).map((p) => str(p.id)))
+  const fresh = progress.filter((r) => !rows.has(str(r.id)))
+  if (fresh.length === 0) return null
+  return (
+    <div className="plugin-new-installs">
+      {fresh.map((r) => (
+        <InstallProgress key={str(r.id)} record={r} named onCancel={() => onCancel(str(r.id))} />
+      ))}
+    </div>
+  )
+}
+
+/** What a screen reader hears of installs (PE-E part 1): each stage once, politely (a download's bytes are left out, so
+ *  the text changes only with the stage), and a failed install at once. Both regions stay in the page so a change of
+ *  their text is announced. */
+export function ProgressAnnouncer({ progress, alert }: { progress: Record<string, unknown>[]; alert: string }): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <>
+      <p className="sr-only" aria-live="polite">
+        {progress.map((r) => `${str(r.id)}: ${progressLine(r, t, { bytes: false })}`).join('. ')}
+      </p>
+      <p className="sr-only" role="alert">
+        {alert}
+      </p>
+    </>
   )
 }
 
@@ -380,7 +517,12 @@ export function PluginCard({
   onStartAgain,
   onRemove,
   onLogs,
-  onInspect
+  onInspect,
+  onAccess,
+  onUpdate,
+  onAutoUpdate,
+  progress,
+  onCancel
 }: {
   plugin: Record<string, unknown>
   /** A change to it, or an install, is in flight: its buttons wait, Logs too, since a read would wait behind it. */
@@ -393,6 +535,15 @@ export function PluginCard({
   onLogs: () => void
   /** Opens the Plugin Inspector (Phase 2 remaining); absent: no button. */
   onInspect?: () => void
+  /** Opens what its panels were allowed (PE-B part 1); absent: no button. */
+  onAccess?: () => void
+  /** PE-D part 2b: installs the update the row offers; absent, or with no update: no button. */
+  onUpdate?: () => void
+  /** PE-D part 2b: turns auto-update on or off; shown only on a row that can have it. */
+  onAutoUpdate?: (on: boolean) => void
+  /** PE-E part 1: the Host's record of an install of this plugin in flight (an update, an auto-update), and its Cancel. */
+  progress?: Record<string, unknown>
+  onCancel?: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const id = str(plugin.id)
@@ -401,20 +552,50 @@ export function PluginCard({
   const capabilities = list(plugin.capabilities)
   const permissions = list(plugin.permissions)
   const reason = str(plugin.reason)
+  const dev = plugin.dev === true
+  const source = (typeof plugin.source === 'object' && plugin.source !== null ? plugin.source : {}) as { kind?: unknown; path?: unknown }
+  const devFolder = source.kind === 'folder' ? str(source.path) : ''
+  const checking = checkingLabel(plugin, t)
+  const rolledBack = rolledBackLine(plugin, t)
+  const updateTo = typeof plugin.update === 'object' && plugin.update !== null ? str((plugin.update as { version?: unknown }).version) : ''
   return (
     <>
       <div className="plugin-head">
         <span className="plugin-name">{str(plugin.displayName) || id}</span>
         <span className={`plugin-trust is-${trustClass(plugin.trust)}`}>{trustLabel(plugin.trust, t)}</span>
+        {/* PE-B part 3: an install astera plugins dev made, beside its trust level */}
+        {dev && <span className="plugin-trust plugin-dev">{t('settings.plugins.dev')}</span>}
+        {/* PE-J: its catalog says it is no longer maintained; the reason is among the notices below */}
+        {typeof plugin.deprecated === 'object' && plugin.deprecated !== null && typeof (plugin.deprecated as { reason?: unknown }).reason === 'string' && (
+          <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>
+        )}
         <span className={`plugin-status is-${status}`}>{statusLabel(status, t)}</span>
+        {/* PE-D part 1: a new copy under its check, beside its status */}
+        {checking !== null && <span className="plugin-status is-checking">{checking}</span>}
       </div>
       <span className="settings-hint">
         {id} · {t('settings.plugins.version', { version: str(plugin.version) })}
       </span>
+      {dev && devFolder !== '' && <span className="settings-hint">{t('settings.plugins.devFrom', { path: devFolder })}</span>}
       {str(plugin.description) !== '' && <span className="settings-hint">{str(plugin.description)}</span>}
       {/* Phase 4: where it came from, and a version the catalog revoked */}
       {(plugin.source as { kind?: unknown } | undefined)?.kind === 'catalog' && <span className="settings-hint">{t('settings.plugins.fromCatalog')}</span>}
       {typeof plugin.revoked === 'string' && <span className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: plugin.revoked })}</span>}
+      {rolledBack !== null && <span className="settings-hint is-warning">{rolledBack}</span>}
+      {/* PE-D part 2a: an update, what to install instead of a revoked version, a revocation of a copy from elsewhere */}
+      {[...noticeLines(plugin, t), ...autoUpdateLines(plugin, t)].map((l) => (
+        <span key={l.text} className={`settings-hint${l.warning ? ' is-warning' : ''}`}>
+          {l.text}
+        </span>
+      ))}
+      {/* PE-D part 2b: auto-update, on a row that can have it */}
+      {typeof plugin.autoUpdate === 'boolean' && onAutoUpdate && (
+        <label className="settings-row plugin-auto-update" title={t('settings.plugins.autoUpdate.hint')}>
+          <span>{t('settings.plugins.autoUpdate')}</span>
+          <input type="checkbox" checked={plugin.autoUpdate} disabled={busy} onChange={(e) => onAutoUpdate(e.target.checked)} />
+        </label>
+      )}
+      {progress && onCancel && <InstallProgress record={progress} onCancel={onCancel} />}
       {reason !== '' && <span className={`settings-hint${status === 'failed' || status === 'incompatible' ? ' is-warning' : ''}`}>{reasonLine(reason, t)}</span>}
       {capabilities.length > 0 && (
         <div className="plugin-facts">
@@ -436,6 +617,11 @@ export function PluginCard({
         </span>
       </div>
       <div className="remote-actions">
+        {onUpdate && updateTo !== '' && (
+          <button className="settings-gen-refresh" disabled={busy} onClick={onUpdate}>
+            {t('settings.plugins.updateTo', { version: updateTo })}
+          </button>
+        )}
         <button className="settings-gen-refresh" disabled={busy} onClick={onConfigure}>
           {t('settings.plugins.configure')}
         </button>
@@ -453,6 +639,11 @@ export function PluginCard({
         {onInspect && (
           <button className="settings-gen-refresh" disabled={busy} onClick={onInspect}>
             {t('settings.plugins.inspect')}
+          </button>
+        )}
+        {onAccess && (
+          <button className="settings-gen-refresh" disabled={busy} onClick={onAccess}>
+            {t('settings.plugins.access')}
           </button>
         )}
         <button className="ghost danger" disabled={busy} onClick={onRemove}>
@@ -578,6 +769,25 @@ export function PluginSettingsForm({
 }
 
 /** The tail of a plugin's log, its secrets already redacted by the Host (design P13). */
+/** The kept data of removed plugins (PE-D part 3), each with Delete; nothing when there is none. */
+export function KeptDataList({ kept, busy, onDelete }: { kept: Record<string, unknown>[]; busy: boolean; onDelete: (id: string) => void }): React.JSX.Element | null {
+  const { t } = useI18n()
+  if (kept.length === 0) return null
+  return (
+    <>
+      <h3 className="settings-subhead">{t('settings.plugins.kept.title')}</h3>
+      {kept.map((k) => (
+        <div key={str(k.id)} className="remote-actions">
+          <span className="settings-hint remote-actions-grow">{keptLine(k, t)}</span>
+          <button className="ghost danger" disabled={busy} onClick={() => onDelete(str(k.id))}>
+            {t('settings.plugins.kept.delete')}
+          </button>
+        </div>
+      ))}
+    </>
+  )
+}
+
 export function PluginLogs({ lines, onRefresh }: { lines: string[] | null; onRefresh: () => void }): React.JSX.Element {
   const { t } = useI18n()
   const box = useRef<HTMLPreElement>(null)

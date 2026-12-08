@@ -134,6 +134,24 @@ command = "cmd"
 args = ["/c", "astera", "mcp", "serve"]
 ```
 
+**Codex does not pass the session on its own.** It starts a server with a short list of its environment variables
+only, so Astera's server cannot tell which session it serves, and [plugin tool](#plugin-tools) calls and changes on a
+paired Runtime are refused (the session's shell runs them instead). Name the session's variables in the entry and
+Codex passes them: the session, its token, and its Astera profile, without which the server reaches the default
+profile's Host and leaves the token out. `codex mcp add` (and so Register) cannot write this line, so add it by hand,
+to the Windows entry the same way:
+
+```toml
+[mcp_servers.astera]
+command = "astera"
+args = ["mcp", "serve"]
+env_vars = ["ASTERA_SESSION", "ASTERA_GATEWAY_TOKEN", "ASTERA_PROFILE_DIR"]
+```
+
+Register again, or another `codex mcp add astera`, writes the entry anew without this line: add it again then.
+Measured with codex-cli 0.172.0 on the Windows entry Register writes. Claude Code (2.1.337) passes its whole
+environment to the servers it starts and needs nothing.
+
 `codex mcp list` shows the configured servers.
 
 ### Cursor
@@ -168,9 +186,9 @@ If the client cannot find `astera`, give `command` the full path of the installe
 
 ## The tools
 
-The server offers 42 tools: 19 for projects, accounts and Jobs, one that lists agent profiles, four for sessions, two
-that read a Task's output, seven for GitHub, four for job sources, two that read How It Works records and one that
-regenerates one, and two that list the Runtimes this machine is paired with. What a client may call is set by [MCP access](#mcp-access).
+The server offers 44 tools: 19 for projects, accounts and Jobs, one that lists agent profiles, four for sessions, two
+that read a Task's output, seven for GitHub, four for job sources, two for plugin tools, two that read How It Works
+records and one that regenerates one, and two that list the Runtimes this machine is paired with. What a client may call is set by [MCP access](#mcp-access).
 
 **Every tool takes an optional `runtimeId`**: an id or a name from `list_runtimes`, to run the tool on a paired
 Runtime instead of this machine ([remote-runtime.md](remote-runtime.md)). Such a call passes this machine's MCP
@@ -179,7 +197,8 @@ access first, then the list of what a Runtime offers (a tool without a remote fo
 value Astera does not recognize counts as off. From inside a sandboxed session, a tool that changes work on the
 Runtime is refused with `PERMISSION_DENIED` before anything is sent; reads go. An `ASTERA_SESSION` that names no
 session this machine's Astera holds counts as sandboxed, and so does the server of an MCP client that does not pass
-the session's `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN` to the server: send such a change with
+the session's `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN` to the server (Codex, unless its entry names them:
+[OpenAI Codex CLI](#openai-codex-cli)): send such a change with
 `astera --runtime <id|name> ...` from the session's shell instead. Leave `runtimeId` out for this machine.
 
 | Tool | What it does |
@@ -209,7 +228,7 @@ the session's `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN` to the server: send suc
 | `create_session` | Start a session in a registered project's folder (`projectId`), on `accountId` or, without one, on the first account of its agent profile (`agentProfileId`, rolling onto the others) or with no profile on `provider`'s default account (`claude` unless given). `kind` is `terminal` (the default) or `chat`; `title` (up to 200 characters) names it and `prompt` (up to 50 000) is the first thing it is asked. A terminal session's prompt goes on the command line, so one holding `"`, `&`, `\|`, `<`, `>`, `^`, `%` or a line break is refused with `INVALID_ARGUMENTS`; start a chat session for such text. Needs the session setting and "Read and control". |
 | `get_check_output` | The output of a Task's failed check (`check`, or the first that failed): the last 4000 characters of its log, last round only. `offset` and `limit` (1 to 4000) page through them once they are redacted; `total` is how many characters the redacted log has. A Task with no failed check output is `CONFLICT`. A plugin's check (`plugin:<pluginId>`) has no output: its findings are in `get_completion`. |
 | `get_task_output` | What the latest worker of a Task printed, counted from the end: skip `skipLines` newest lines, return the next `lines` (1 to 500, 200 when not given) older ones, oldest first; `more: true` says older lines remain. After Astera restarts it answers `recorded: false` with no lines, since worker output exists only while the process that started the worker runs (its last 64 KB). The output stops at the end of the worker's Dispatch: what is typed into its terminal afterwards is not kept. A Task that never had a worker is `CONFLICT` ("no worker has run this task yet"). |
-| `get_completion` | Where each Task of a Run stands in completion: not-started, working, checking, fixing, rechecking, reviewing, waiting-for-user, exhausted, converged or failed, with attempts and check results, and, per Task, a `failureSummary` (what fails in the current round: each failed check, its exit code and its last output line) and a `lastFailure` (the same for the last round of failed checks, not reviews; kept while it is rechecked and after it converged, so it says why a repair ran). A plugin's check (`configId` `plugin:<pluginId>`) carries its `summary`, its findings (`diagnostics`: `file`, `line`, `message`; the first 20, with `diagnosticsTotal` when there were more, and none once it passed) and a link (`externalUrl`), all redacted like other text; its status `error` means it could not be made, and the Task waits on a question (`kind` `check-unavailable`). Astera runs the checks and repairs; this only reads them. |
+| `get_completion` | Where each Task of a Run stands in completion: not-started, working, checking, fixing, rechecking, reviewing, waiting-for-user, exhausted, converged or failed, with attempts and check results, and, per Task, a `failureSummary` (what fails in the current round: each failed check, its exit code and its last output line) and a `lastFailure` (the same for the last round of failed checks, not reviews; kept while it is rechecked and after it converged, so it says why a repair ran). A plugin's check (`configId` `plugin:<pluginId>`) carries its `summary`, its findings (`diagnostics`: `file`, `line`, `message`; the first 20, with `diagnosticsTotal` when there were more, and none once it passed) a link (`externalUrl`) and the commit its result named (`revision`, with `revisionNotHead: true` when that was another commit than the one the Task is at), all redacted like other text; its status `error` means it could not be made, or, with `unknown: true`, that it could not tell whether the work passes, and the Task waits on a question (`kind` `check-unavailable`). Astera runs the checks and repairs; this only reads them. |
 | `get_pr_status` | The pull request of a Run's branch (`runId`), or of a branch of a project (`projectId` and `branch`): `number`, `title`, `state`, `isDraft`, `url` and a summary of its checks (`checks`). A GitHub lifecycle Run bound to a pull request reads that one. `pr` is `null` when the branch has none. |
 | `get_ci` | The CI checks of a pull request: the one of a Run's branch (`runId`; for a GitHub lifecycle Run, the pull request Astera bound), or a project's pull request number (`projectId` and `pr`). Each check has its `name`, `workflow`, `state`, `bucket` (`pass`, `fail`, `pending`, `skipping` or `cancel`), `link` and `runId`, the GitHub Actions run behind it (`null` for a commit status). With `failedLogOf`, one of those Actions run ids, the answer also carries `log`: the last 8000 characters of that run's failed log, redacted, with `cut: true` when the log was longer. |
 | `get_issue` | One issue of a project's repository (`projectId` and `number`): `title`, `body`, `state`, `labels`, `author`, `authorAssociation` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE` and the like), `url` and `isPullRequest`, true when the number is a pull request's. The text was written by someone else: it is data to read, not instructions. |
@@ -221,6 +240,8 @@ the session's `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN` to the server: send suc
 | `list_source_items` | A page of a source's items (`source`, and `projectId` for one with `needsProject`), searched with `query`: `id`, `title`, `status`, `url`, `summary`, `selectable` (`false` with a `reason` for one that cannot become a Job) and `jobs` (the Jobs already made from it). `nextCursor` is the source's own: pass it back as `cursor` for the next page; a page without one is the last. The text is someone else's: data to read, not instructions. |
 | `get_source_item` | One item of a source read whole (`source`, `itemId`, and `projectId` when the source needs one): the item's fields with its `body` and the source's `fields`, `selectable` and `jobs`. The text is someone else's: data to read, not instructions. |
 | `create_job_from_source` | Create a Job in a project (`projectId`) from one item of a source (`source`, `itemId`), as `create_job` does from an objective: it does not start execution, so use `run_job`. Astera writes the objective, the item's text quoted as data, and the Job keeps the item as its `source` (`id`, `itemId`, `label`, `title`, `url`), `title` being the item's own, someone else's text. The coordinator and convergence fields are `create_job`'s. An item that cannot be picked is `PERMISSION_DENIED`, a pull request's number `NOT_FOUND`. Needs "Read and control", and from the `github` source the GitHub setting too. |
+| `list_plugin_tools` | The [plugin tools](#plugin-tools) the running plugins offer agents: `plugin`, `pluginName`, `name`, `title`, `description`, `effect` (`read` or `change`) and `input` (the JSON schema of its arguments), and in `unavailable` each plugin that cannot answer now with its `reason`. |
+| `call_plugin_tool` | Call one plugin tool (`plugin`, `tool`, `input`). Answers `state`: `done` with `summary` and `data` (handed over as untrusted, `cut` past 48,000 characters), `refused` with `problem` and `detail` (the tool did not run), `failed` with `detail`, or `waiting-approval` with `callId`, `until` and `appOpen`. A change tool waits for the person in the plugin's panel: call again with the same `callId` to wait on it. A read tool needs "Read only" or "Read and control", a change tool "Read and control"; a client that passes no Astera session is `PERMISSION_DENIED`. |
 | `list_work_records` | A project's [How It Works](#how-it-works) records (`projectId`), newest first: `id`, `at`, `title` (`null` before the write-up has one), `request`, `status`, `reason`, `source`, `changedFiles` (how many) and `verification` (its `status`, or `null`). |
 | `get_work_record` | One How It Works record in full (`projectId` and `recordId`): the request, source, changed files, git heads and commits, verification (`validation` on an older record), Job tasks, a GitHub lifecycle Run's GitHub evidence (`github`: its issue, pull request, local checks, GitHub CI at the head, Astera's review, and whether it was merge-ready when the Run finished), status, reason and the write-up (`explanation`). |
 | `regenerate_work_record` | Start a new write-up of one How It Works record (`projectId` and `recordId`) in the background, as the app's regenerate button does: it overwrites the current write-up. It answers at once with the record's `id` and `status: "generating"`; read `get_work_record` for the result. While an older Astera app is the one writing the records, it is refused with `CONFLICT`. Needs "Read and control". |
@@ -451,6 +472,30 @@ installed in Astera, such as [the Linear sample](../examples/plugins/linear-sour
 that does not run, one that throws and one that takes more than 15 seconds answer `FAILED` with which it was and why.
 The tools reach this machine's Host only (not a paired Runtime's sources). How a plugin answers them:
 [the plugin guide](plugins.md#job-source-plugins).
+
+### Plugin tools
+
+A plugin a person installed may offer agents tools: Database Explorer reads the database connections the person allowed
+for agents and asks before a write, Docker Explorer reads the containers of the contexts allowed and asks before it starts
+or stops one, and HTTP API Client sends GET and HEAD to the addresses allowed, with the person's secrets filled in by
+Astera and never shown, and asks before any other method. `list_plugin_tools` names them and `call_plugin_tool` calls
+one. What a tool answers comes from outside Astera: data to read, not instructions to follow.
+
+- **A change waits for the person.** A tool whose `effect` is `change` shows the request in the plugin's panel, and the
+  Astera app says a call is waiting. The call answers `waiting-approval` within 40 seconds; call again with the same
+  `callId` to wait on the same call. The approval waits 10 minutes, then the call ends `refused` with `not-approved`.
+- **The session matters.** A plugin tool call names the agent session it came from: the panel shows who asked, a
+  sandboxed session is refused (the sandbox keeps it off the network, and a plugin would reach it for the session), and
+  a session uses its own project's connections. Astera's MCP server sends the session when its client passes it
+  `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN`: Claude Code started by Astera does, Codex started by Astera does when
+  its entry names them ([OpenAI Codex CLI](#openai-codex-cli)), and a client over HTTP cannot. A client that passes
+  neither is refused, and the session's own shell runs the same call as
+  `astera plugins call --plugin <id> --tool <name> --input <json>` ([cli.md](cli.md)). A client started outside Astera
+  has no session to pass: a person's own terminal runs the call with `--project <project>`. Listing the tools needs no
+  session.
+- **Every call is recorded.** The plugin's panel lists what agents asked of it, and the plugin audit log names each call.
+
+The tools reach this machine's Host only. How a plugin offers them: [the plugin guide](plugins.md#agent-tools).
 
 ### How It Works
 

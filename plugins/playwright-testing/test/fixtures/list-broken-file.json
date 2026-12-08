@@ -1,0 +1,104 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "C:\\work\\shop\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "-c",
+      "playwright.t2.config.ts",
+      "--list",
+      "--reporter=json"
+    ],
+    "configFile": "C:\\work\\shop\\playwright.t2.config.ts",
+    "rootDir": "C:/work/shop/tests2",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {},
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "C:/work/shop/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "id": "",
+        "name": "",
+        "testDir": "C:/work/shop/tests2",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "C:\\work\\shop\\test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "name": "",
+        "testDir": "C:\\work\\shop\\tests2",
+        "snapshotDir": "C:\\work\\shop\\tests2",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 30000,
+        "use": {},
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": ""
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.2",
+    "workers": 10,
+    "webServer": null
+  },
+  "suites": [],
+  "errors": [
+    {
+      "message": "Error: boom in file",
+      "stack": "Error: boom in file\n    at Object.<anonymous> (C:\\work\\shop\\tests2\\broken.spec.ts:2:7)",
+      "location": {
+        "file": "C:\\work\\shop\\tests2\\broken.spec.ts",
+        "column": 7,
+        "line": 2
+      },
+      "snippet": "\u001b[90m   at \u001b[39mbroken.spec.ts:2\n\n \u001b[90m 1 |\u001b[39m \u001b[36mimport\u001b[39m { test } \u001b[36mfrom\u001b[39m \u001b[32m'@playwright/test'\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 2 |\u001b[39m \u001b[36mthrow\u001b[39m \u001b[36mnew\u001b[39m \u001b[33mError\u001b[39m(\u001b[32m'boom in file'\u001b[39m)\n \u001b[90m   |\u001b[39m       \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 3 |\u001b[39m test(\u001b[32m'x'\u001b[39m\u001b[33m,\u001b[39m () \u001b[33m=>\u001b[39m {})\n \u001b[90m 4 |\u001b[39m"
+    },
+    {
+      "message": "Error: No tests found",
+      "stack": "Error: No tests found"
+    }
+  ],
+  "stats": {
+    "startTime": "2026-12-05T22:55:26.301Z",
+    "duration": 23.476999999999975,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

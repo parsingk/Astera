@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, type ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
+import { MAX_EXTERNAL_REVIEWERS, OPENCODE_MIN_VERSION, REVIEWER_PRESETS, type PresetKey, type ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
 import { capabilityGaps, EXTERNAL_AGENT_CAPABILITIES } from '../../../core/providers/capabilities'
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
@@ -7,6 +7,7 @@ import {
   fieldsOfLine,
   lineOfReviewer,
   probeText,
+  showsOpencodeHint,
   withReviewerAdded,
   withReviewerEdited,
   withReviewerRemoved,
@@ -84,7 +85,9 @@ export function ReviewerSettings(): React.JSX.Element {
 
   const add = (): void => {
     if (!settings) return
-    const next = withReviewerAdded(settings, fieldsOfLine(addName, addLine))
+    // Added from a preset: the record keeps its key, so its version gate applies (acp/version.ts)
+    const key = REVIEWER_PRESETS.find((p) => p.key === preset)?.key
+    const next = withReviewerAdded(settings, { ...fieldsOfLine(addName, addLine), ...(key ? { preset: key } : {}) })
     if ('error' in next) return setError(next.error)
     setError(null)
     setAddName('')
@@ -104,14 +107,14 @@ export function ReviewerSettings(): React.JSX.Element {
     save(next)
   }
 
-  const test = (id: string, command: string, args: string[]): void => {
+  const test = (id: string, command: string, args: string[], presetKey?: PresetKey): void => {
     setTesting((s) => ({ ...s, [id]: true }))
     setResults((r) => {
       const { [id]: _gone, ...rest } = r
       return rest
     })
     window.api.settings
-      .testExternalReviewer({ command, args })
+      .testExternalReviewer({ command, args, ...(presetKey ? { preset: presetKey } : {}) })
       .then((p) => {
         if (alive.current) setResults((r) => ({ ...r, [id]: { ok: p.ok, text: probeText(p, t) } }))
       })
@@ -160,6 +163,9 @@ export function ReviewerSettings(): React.JSX.Element {
             .join(', ')
         })}
       </span>
+      {showsOpencodeHint(settings, preset) && (
+        <span className="settings-hint">{t('settings.reviewer.opencodeHint', { min: OPENCODE_MIN_VERSION })}</span>
+      )}
       <div className="settings-reviewer-list">
         {(settings?.reviewers ?? []).map((r) =>
           editing === r.id ? (
@@ -209,7 +215,7 @@ export function ReviewerSettings(): React.JSX.Element {
                 >
                   {t('settings.reviewer.edit')}
                 </button>
-                <button disabled={testing[r.id] === true} onClick={() => test(r.id, r.command, r.args)}>
+                <button disabled={testing[r.id] === true} onClick={() => test(r.id, r.command, r.args, r.preset)}>
                   {t('settings.reviewer.test')}
                 </button>
                 <button

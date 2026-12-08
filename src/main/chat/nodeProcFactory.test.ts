@@ -40,6 +40,85 @@ describe('nodeProcFactory', () => {
   })
 })
 
+// An ACP agent's spawn (batch C 9): on macOS and Linux the agent leads its own process group and a kill ends the group
+const onWindows = process.platform === 'win32'
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+/** Starts a child that waits a minute and prints its pid; with `ignoreTerm`, the parent and the child both ignore SIGTERM
+ *  by their own handler, and the pid is printed only once the child said its handler is set, so the test's kill never
+ *  races the child's start (it did on CI, and a shell's `trap "" TERM` before `exec` is not kept by every sh either). */
+const parentOfSleep = (ignoreTerm: boolean): string =>
+  ignoreTerm
+    ? "process.on('SIGTERM', () => {}); const c = require('child_process').spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); process.stdout.write('ready\\\\n'); setInterval(() => {}, 1000)\"], { stdio: ['ignore', 'pipe', 'ignore'] }); c.stdout.once('data', () => console.log(c.pid)); setInterval(() => {}, 1000)"
+    : "const c = require('child_process').spawn('sleep', ['60'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000)"
+
+describe('nodeProcFactory with a process group', () => {
+  const start = (script: string, group: boolean): { p: ReturnType<typeof nodeProcFactory>; child: Promise<number> } => {
+    const lines: string[] = []
+    const p = nodeProcFactory(process.execPath, ['-e', script], { cwd: process.cwd(), env: process.env, ...(group ? { group: true } : {}) })
+    p.onLine((l) => lines.push(l))
+    return { p, child: until(() => (lines[0] ? Number(lines[0]) : undefined)) }
+  }
+  const cleanup = (pid: number): void => {
+    if (pid > 0 && alive(pid)) process.kill(pid, 'SIGKILL')
+  }
+
+  it.skipIf(onWindows)('a kill ends the processes the agent started too', async () => {
+    const { p, child } = start(parentOfSleep(false), true)
+    let pid = 0
+    try {
+      pid = await child
+      expect(alive(pid)).toBe(true)
+      p.kill()
+      await until(() => (alive(pid) ? undefined : true))
+    } finally {
+      cleanup(pid)
+      p.kill()
+    }
+  })
+
+  it.skipIf(onWindows)('a group that ignores SIGTERM is ended with SIGKILL after 3 seconds', async () => {
+    const { p, child } = start(parentOfSleep(true), true)
+    let pid = 0
+    try {
+      pid = await child
+      const t0 = Date.now()
+      p.kill()
+      await new Promise((r) => setTimeout(r, 1500))
+      expect(alive(pid)).toBe(true)
+      await until(() => (alive(pid) ? undefined : true), 8000)
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(2900)
+    } finally {
+      cleanup(pid)
+      p.kill()
+    }
+  }, 15_000)
+
+  it.skipIf(onWindows)('without the option a kill reaches only the process, as a chat session’s always has', async () => {
+    const { p, child } = start(parentOfSleep(false), false)
+    let pid = 0
+    let exited = false
+    p.onExit(() => {
+      exited = true
+    })
+    try {
+      pid = await child
+      p.kill()
+      await until(() => (exited ? true : undefined))
+      expect(alive(pid)).toBe(true)
+    } finally {
+      cleanup(pid)
+      p.kill()
+    }
+  })
+})
+
 describe('nodeProcFactory — 마지막 말', () => {
   it('stderr 에 찍고 죽으면 그 꼬리가 종료 이벤트에 실린다', async () => {
     const proc = nodeProcFactory(process.execPath, ['-e', 'process.stderr.write("error: Could not parse project manifest\\n"); process.exit(8)'], {

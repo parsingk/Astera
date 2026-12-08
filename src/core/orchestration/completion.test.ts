@@ -51,6 +51,28 @@ describe('a plugin check in the completion read model (plugin Phase 5 C12, C13)'
     expect(d.checks).toEqual([{ configId: 'c', name: 'Tests', status: 'passed', outsideSandbox: true }])
   })
 
+  // Batch C design §1c: the commit a plugin check was judged against, and that it was not HEAD
+  it('carries the revision a check was judged against', () => {
+    const d = completionDetailOf(
+      task({
+        checks: [
+          check({ configId: 'plugin:g', name: 'GitLab', status: 'passed', summary: 'ok', revision: 'abc1234def' }),
+          check({ configId: 'plugin:h', name: 'Sonar', status: 'error', unknown: true, summary: 'x', revision: 'fff0000', revisionNotHead: true })
+        ]
+      })
+    )!
+    expect(d.checks).toEqual([
+      { configId: 'plugin:g', name: 'GitLab', status: 'passed', summary: 'ok', revision: 'abc1234def' },
+      { configId: 'plugin:h', name: 'Sonar', status: 'error', unknown: true, summary: 'x', revision: 'fff0000', revisionNotHead: true }
+    ])
+  })
+
+  // PE-B part 2: a check that ran but could not tell says so in the detail a person opens
+  it('carries that a check could not tell whether the work passes', () => {
+    const d = completionDetailOf(task({ checks: [check({ configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'no analysis' })] }))!
+    expect(d.checks).toEqual([{ configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'no analysis' }])
+  })
+
   // Task K fix round 2: and the names of what the Credentials list kept from it
   it('carries the variables the Credentials list kept from a check, by name', () => {
     const d = completionDetailOf(task({ checks: [check({ configId: 'c', name: 'Tests', status: 'failed', exitCode: 1, hiddenEnv: ['NPM_TOKEN'] })] }))!

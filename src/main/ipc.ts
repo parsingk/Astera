@@ -3,8 +3,11 @@ import { dialog, app, shell, session, webContents, clipboard, type BrowserWindow
 import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
 import { randomBytes } from 'node:crypto'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
+import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
+import { createRevokedWatch } from './plugins/revokedWatch'
+import { createCrashLoopWatch } from './plugins/crashLoopWatch'
 import { inSafeMode, pluginRowsOf } from '../core/plugins/pluginRows'
 import { killProcessTree } from '../core/run/kill'
 import { cachedByStamp } from '../core/stampCache'
@@ -61,7 +64,7 @@ import { createHostDriverView, type HostDriverView } from './host/hostDriver'
 import { createHostWorkspaceView, type HostWorkspaceView } from './host/hostWorkspace'
 import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
-import type { ReviewerSettings } from '../core/settings/externalReviewers'
+import { REVIEWER_PRESETS, type ReviewerSettings } from '../core/settings/externalReviewers'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
 import { readAgentProfiles } from '../core/agentProfiles/store'
@@ -74,7 +77,9 @@ import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
-import { createPluginsRoute } from './host/pluginsRoute'
+import { createPluginsRoute, hostSender } from './host/pluginsRoute'
+import { createPanelAsker } from './plugins/panelAsk'
+import { createPanelFiles } from './plugins/panelFiles'
 import { createExtensionsRoute } from './host/extensionsRoute'
 import { createAgentProfilesRoute } from './host/agentProfilesRoute'
 import { forgetReadiness } from '../core/sandbox/windowsReadiness'
@@ -337,6 +342,7 @@ import { kubectlBin } from '../core/kube/kubectl'
 import { streamKubectl } from '../core/kube/stream'
 import { redactKubectlStderr } from '../core/kube/redact'
 import { createAccountUsage } from './accountUsage'
+import { shellLine } from './shellLine'
 import { createPullRequest, readCommits } from '../core/github/prCreate'
 import { fillFromCommits } from '../core/github/fill'
 
@@ -3404,8 +3410,8 @@ export function registerIpc(
       firstCheckpointHead: (dispatchId) => appJournal.firstCheckpointHead(dispatchId),
       diffNames: (cwd, fromHead) => changedNames((args, o) => git(args, o), cwd, fromHead),
       // Plugins run in the Host: the app asks it (plugin Phase 5 C8). `deps` is defined below and read at the call.
-      pluginCheck: (plugin, input) =>
-        deps.completionChecks?.run(plugin, input) ?? Promise.resolve({ name: plugin, ...unavailable('plugin checks cannot run here') }),
+      pluginCheck: (plugin, input, opts) =>
+        deps.completionChecks?.run(plugin, input, opts) ?? Promise.resolve({ name: plugin, ...unavailable('plugin checks cannot run here') }),
       // GitHub CI is the Host's (GitHub lifecycle §4): a round this app runs hands it over through the socket
       lifecycleCiBegin: (args) => orchCall({ cmd: 'lifecycle-ci-begin', args, sessionId: '' }),
       // Task K: every check starts from the app's environment without what the Credentials list hides there (Q5), and a
@@ -5280,6 +5286,8 @@ export function registerIpc(
     createPanelGuests({
       fromPartition: (partition) => session.fromPartition(partition) as never,
       bridgePreload: path.join(__dirname, '../preload/pluginBridge.js'),
+      fontsDir: panelFontsDir(process.env['ELECTRON_RENDERER_URL'], __dirname),
+      clipboard,
       trustGuest: trustPluginGuest,
       untrustGuest: untrustPluginGuest,
       now: Date.now,
@@ -5292,13 +5300,27 @@ export function registerIpc(
     // plugins without removing them, so neither reads as an empty list here, which would wipe every panel's storage
     return r.ok ? (inSafeMode(r.body) ? 'safeMode' : pluginRowsOf(r.body)) : null
   })
+  // A panel's context names the app's language (PE-F), read at each call as the settings handler reassigns core.lang
+  panelGuests.langFrom(() => core.lang)
   // The plugin list, read on a timer and at once after a change made here, since the Host's list has no change event
   // (Phase 2 remaining). A difference tells the renderer, whose sidebar views, status items and themes follow it, and
   // refreshes the panel guests while anything is served or open: a plugin turned off or removed outside this app (the
   // CLI) is caught here. One timed read for both (final review M14).
+  // PE-D part 2a: a plugin seen turned on and now turned off by a revocation is told once, as a desktop notification
+  const revokedWatch = createRevokedWatch({ notify: (p) => desktop?.pluginRevoked(p.name, p.version) })
+  // PE-D part 3: Safe Mode the Host turned on after a crash loop is told once, as a desktop notification
+  // The time last told is kept with the app's settings, so opening the app again does not tell the same loop again
+  const crashLoopWatch = createCrashLoopWatch({
+    notify: () => desktop?.pluginsCrashLoop(),
+    told: { get: () => core.appSettings.getPluginsCrashLoopToldAt(), set: (at) => void core.appSettings.setPluginsCrashLoopToldAt(at).catch(() => {}) }
+  })
   const pluginListWatch = createPluginListWatch({
     list: async () => {
       const r = await plugins.list()
+      if (r.ok) {
+        revokedWatch.seen(r.body)
+        crashLoopWatch.seen(r.body)
+      }
       return r.ok ? pluginRowsOf(r.body) : null
     },
     send: () => {
@@ -5314,6 +5336,41 @@ export function registerIpc(
       : { ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }
   )
   ipcMain.handleGuest('plugin-ui.call', (e, _guest, method: unknown, payload: unknown) => panelGuests.call(e.sender.id, method, payload))
+  // Plugin panel theme design: the renderer sends the theme it applied; a panel's preload asks for it before its page runs
+  ipcMain.handle('plugins.setPanelTheme', (_e, vars: unknown) => panelGuests.setPanelTheme(vars))
+  ipcMain.onGuest('plugin-ui.theme', (e) => {
+    e.returnValue = panelGuests.themeCss()
+  })
+  // The panel broker (PE-B part 1): what main asks the person, on channels of its own (main never waits for a person
+  // inside a Host call), and where the broker's calls go once main's own checks pass
+  const panelAsker = createPanelAsker({
+    send: (id, ask) => {
+      if (win.isDestroyed()) return false
+      send('plugins:ask', { id, ask })
+      return true
+    },
+    token: () => randomBytes(8).toString('hex'),
+    gone: (id) => send('plugins:askGone', id)
+  })
+  ipcMain.handle('plugins.answer', (_e, id: unknown, answer: unknown) => panelAsker.answer(id, answer))
+  ipcMain.handle('plugins.askShown', (_e, id: unknown) => panelAsker.shown(id))
+  const panelHost = hostSender({ call: (m) => orchCall(m) })
+  panelGuests.brokerFrom({
+    host: (op, args, timeoutMs) => panelHost('plugins-panel', { op, ...args }, timeoutMs !== undefined ? { timeoutMs } : false),
+    grantOrigin: (a) => panelHost('plugins-grant-origin', { ...a }, true),
+    ask: panelAsker.ask,
+    // A panel's files: those the person picked, named or opened in it, inside a project this app knows, written as the
+    // editor writes
+    files: createPanelFiles({
+      assertAllowedPath: (p) => assertAllowedPath(p),
+      write: (root, file, text) => writeWithinRoot(root, file, text),
+      ask: panelAsker.ask,
+      token: () => randomBytes(16).toString('hex')
+    }),
+    // A source plugin's panel opening the Jobs view's window on one of its items (batch C design §1b)
+    openSourceJob: (a) => send('plugins:source-job', a)
+  })
+  ipcMain.handle('plugins.openFileIn', (_e, pluginId: unknown, panelId: unknown, file: unknown) => panelGuests.openFileIn(pluginId, panelId, file))
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))
   // Turning a plugin off, removing or replacing it closes its panels first (ADR-008 §6, plugin panels review I2)
   ipcMain.handle('plugins.install', (_e, a: unknown) => {
@@ -5329,10 +5386,15 @@ export function registerIpc(
     if (enabled !== true) panelGuests.forget(id)
     return afterChange(panelGuests.hold(id, plugins.setEnabled(id as string, enabled === true)))
   })
-  ipcMain.handle('plugins.remove', async (_e, id: unknown) => {
-    if (typeof id !== 'string') return plugins.remove(id as string)
+  ipcMain.handle('plugins.remove', async (_e, id: unknown, o: unknown) => {
+    // PE-D part 3: deleteData asks for its settings and data to go too; keptOnly is Settings' Delete of a removed plugin's
+    // kept data, which touches no panel: no plugin of that id is installed, and one installed since is refused (final
+    // review m9)
+    const asked = typeof o === 'object' && o !== null ? (o as { deleteData?: unknown; keptOnly?: unknown }) : {}
+    const opts = asked.keptOnly === true ? { keptOnly: true } : asked.deleteData === true ? { deleteData: true } : undefined
+    if (typeof id !== 'string' || opts?.keptOnly === true) return plugins.remove(id as string, opts)
     panelGuests.forget(id)
-    const answer = await afterChange(panelGuests.hold(id, plugins.remove(id)))
+    const answer = await afterChange(panelGuests.hold(id, plugins.remove(id, opts)))
     // Removed: its panel storage goes too, so the plugin installed again starts with nothing (Phase 2 gate)
     if (answer.ok) panelGuests.forget(id, { wipe: true })
     return answer
@@ -5346,6 +5408,11 @@ export function registerIpc(
   ipcMain.handle('plugins.catalog', (_e, refresh: unknown) => afterChange(plugins.catalog(refresh === true)))
   ipcMain.handle('plugins.catalogInspect', (_e, a: unknown) => plugins.catalogInspect(a as Parameters<typeof plugins.catalogInspect>[0]))
   ipcMain.handle('plugins.catalogConfigure', (_e, a: unknown) => plugins.catalogConfigure(a as Parameters<typeof plugins.catalogConfigure>[0]))
+  // PE-D part 2b: auto-update on or off; the list watch reads the row after
+  ipcMain.handle('plugins.autoUpdate', (_e, id: unknown, on: unknown) => afterChange(plugins.autoUpdate(id as string, on === true)))
+  // PE-E part 1: what is being installed, and a person's cancel of it
+  ipcMain.handle('plugins.progress', () => plugins.progress())
+  ipcMain.handle('plugins.cancel', (_e, id: unknown) => plugins.cancel(id as string))
   ipcMain.handle('plugins.catalogInstall', (_e, a: unknown) => {
     const id = (a as { id?: unknown } | null)?.id
     if (typeof id === 'string') panelGuests.forget(id)
@@ -5355,6 +5422,8 @@ export function registerIpc(
   // guests forget every one (final review m19)
   ipcMain.handle('plugins.safeMode', (_e, on: unknown) => afterChange(plugins.safeMode(on === true)))
   ipcMain.handle('plugins.settings', (_e, id: unknown) => plugins.settings(id as string))
+  ipcMain.handle('plugins.grants', (_e, id: unknown) => plugins.grants(id as string))
+  ipcMain.handle('plugins.revoke', (_e, id: unknown, what: unknown) => plugins.revoke(id as string, what as Parameters<typeof plugins.revoke>[1]))
   ipcMain.handle('plugins.configure', (_e, id: unknown, set: unknown, unset: unknown) =>
     plugins.configure(id as string, set as Record<string, string | boolean>, unset as string[])
   )
@@ -6692,13 +6761,14 @@ export function registerIpc(
     try {
       account = core.accounts.get(accountId)
     } catch {
-      return { models: [], error: 'ACCOUNT_GONE' }
+      return { models: [], error: t(core.lang, 'settings.gen.listError.accountGone') }
     }
     const d = descriptorOf(core.descriptors, account)
+    const lang = core.lang
     const result =
       providerOf(account) === 'codex'
-        ? await listCodexModels(d.cliFile, account.configDir)
-        : await listClaudeModels(d.cliFile, account.configDir)
+        ? await listCodexModels(d.cliFile, account.configDir, lang)
+        : await listClaudeModels(d.cliFile, account.configDir, lang)
     // 실패는 캐시하지 않는다 — 로그인하고 다시 열면 바로 보여야 한다
     if (!result.error) modelCache.set(accountId, result)
     return result
@@ -6752,10 +6822,12 @@ export function registerIpc(
       r.args.length <= 20 &&
       r.args.every((x) => typeof x === 'string')
     if (!valid) return { ok: false, kind: 'protocol', message: 'invalid reviewer' }
+    // The preset it was added from, when it names one: its version gate applies (acp/version.ts)
+    const preset = REVIEWER_PRESETS.find((p) => p.key === (r as { preset?: unknown }).preset)?.key
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-reviewer-test-'))
     try {
       return await probeReviewer({
-        reviewer: { command: r.command as string, args: r.args as string[] },
+        reviewer: { command: r.command as string, args: r.args as string[], ...(preset ? { preset } : {}) },
         cwd,
         spawn: nodeProcFactory,
         baseEnv: process.env,
@@ -7245,6 +7317,21 @@ export function registerIpc(
         waiting.resolve({ status: m.status, body: m.body })
         return
       }
+      // A plugin's Host code posting to its panels (ctx.panels.post, PE-B part 1)
+      if (m.t === 'plugin-panel-post') {
+        panelGuests.deliverHostMessage(m.plugin, m.panel, m.message)
+        return
+      }
+      // An agent's change waiting for the person in a plugin's panel, and its end (plugin agent tools design §3)
+      if (m.t === 'plugin-attention' || m.t === 'plugin-attention-end') {
+        send('plugins:attention', m)
+        return
+      }
+      // A plugin's Host code changing one of its status bar items (batch C design §1a)
+      if (m.t === 'plugin-status-text') {
+        send('plugins:status-text', { plugin: m.plugin, item: m.item, text: m.text })
+        return
+      }
       if (m.t !== 'orch-act') return
       // Asked before the Host removes a worktree folder (host S3, the ruling on plan risk 3):
       // whatever this app runs itself, not through the Host, in or below the path — a local fallback
@@ -7315,7 +7402,7 @@ export function registerIpc(
       // answering — calling it unresponsive would be undone by the next pong a few seconds later, and
       // all it would leave behind is a banner that flickered (design F4).
       unanswered: (what: string) => {
-        if (hostClient && !hostSpeaksPing(hostClient.status())) hostClient.markUnresponsive(`the Host is not answering — ${what}`)
+        if (hostClient && !hostSpeaksPing(hostClient.status())) hostClient.markUnresponsive(`the Host is not answering: ${what}`)
       }
     }
     const { factory, attach } = createHostPtyFactory(transport)
@@ -8603,7 +8690,7 @@ export function registerIpc(
             ? found === null
               ? null
               : { ...windowsSpawn(cli, ['--version'], () => found), shell: false }
-            : { file: cli, args: ['--version'], shell: true }
+            : { file: shellLine(cli, ['--version']), args: [], shell: true }
         if (spawn === null) return resolve({ ok: false })
         execFile(
           spawn.file,

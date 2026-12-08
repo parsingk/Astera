@@ -516,32 +516,46 @@ describe('여러 스킬 설치', () => {
 describe('skillStubs', () => {
   const off = { workUnitTrackingEnabled: false, agentBrowserEnabled: false, agentAppEnabled: false, resumeStrategy: 'original' as const }
 
-  it('lists the five stubs in install order, orchestration first and always on', () => {
+  it('lists the six stubs in install order, orchestration first, with orchestration and plugin authoring always on', () => {
     const list = skillStubs('/skills', off)
-    expect(list.map((s) => s.skillName)).toEqual(['astera-orchestration', 'astera-task', 'astera-browser', 'astera-handoff', 'astera-app'])
+    expect(list.map((s) => s.skillName)).toEqual([
+      'astera-orchestration',
+      'astera-task',
+      'astera-browser',
+      'astera-handoff',
+      'astera-app',
+      'astera-plugin-authoring'
+    ])
     expect(list.map((s) => s.stubPath)).toEqual([
       path.join('/skills', 'orchestration-stub.md'),
       path.join('/skills', 'task-stub.md'),
       path.join('/skills', 'browser-stub.md'),
       path.join('/skills', 'handoff-stub.md'),
-      path.join('/skills', 'app-stub.md')
+      path.join('/skills', 'app-stub.md'),
+      path.join('/skills', 'plugin-authoring-stub.md')
     ])
-    expect(list.map((s) => s.enabled)).toEqual([true, false, false, false, false])
-    // the unconditional one has no setting to name; every gated one names the setting that turns it on
-    expect(list[0].setting).toBe(null)
-    for (const s of list.slice(1)) expect(typeof s.setting).toBe('string')
+    expect(list.map((s) => s.enabled)).toEqual([true, false, false, false, false, true])
+    // the unconditional ones have no setting to name; every gated one names the setting that turns it on
+    expect(list.map((s) => s.setting === null)).toEqual([true, false, false, false, false, true])
+    for (const s of list.filter((x) => x.setting !== null)) expect(typeof s.setting).toBe('string')
   })
 
   it('each gate follows its own setting', () => {
-    expect(skillStubs('/s', { ...off, workUnitTrackingEnabled: true }).map((s) => s.enabled)).toEqual([true, true, false, false, false])
-    expect(skillStubs('/s', { ...off, agentBrowserEnabled: true }).map((s) => s.enabled)).toEqual([true, false, true, false, false])
-    expect(skillStubs('/s', { ...off, resumeStrategy: 'smart' }).map((s) => s.enabled)).toEqual([true, false, false, true, false])
-    expect(skillStubs('/s', { ...off, agentAppEnabled: true }).map((s) => s.enabled)).toEqual([true, false, false, false, true])
+    expect(skillStubs('/s', { ...off, workUnitTrackingEnabled: true }).map((s) => s.enabled)).toEqual([true, true, false, false, false, true])
+    expect(skillStubs('/s', { ...off, agentBrowserEnabled: true }).map((s) => s.enabled)).toEqual([true, false, true, false, false, true])
+    expect(skillStubs('/s', { ...off, resumeStrategy: 'smart' }).map((s) => s.enabled)).toEqual([true, false, false, true, false, true])
+    expect(skillStubs('/s', { ...off, agentAppEnabled: true }).map((s) => s.enabled)).toEqual([true, false, false, false, true, true])
   })
 
   it('every stub it names ships in resources/skills', async () => {
     const real = path.resolve(__dirname, '../../../resources/skills')
     for (const s of skillStubs(real, off)) expect(await fs.readFile(s.stubPath, 'utf8')).toContain(STUB_MARKER)
+  })
+
+  // PE-B part 4: a stub's front matter names the skill it is installed as, so an agent finds it by the name it is listed by
+  it('every stub it names is the skill of that name', async () => {
+    const real = path.resolve(__dirname, '../../../resources/skills')
+    for (const s of skillStubs(real, off)) expect(/^---\nname: (.+)\n/.exec(await fs.readFile(s.stubPath, 'utf8'))?.[1], s.stubPath).toBe(s.skillName)
   })
 })
 

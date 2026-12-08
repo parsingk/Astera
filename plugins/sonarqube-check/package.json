@@ -1,0 +1,49 @@
+{
+  "name": "@astera-app/sonarqube-check",
+  "version": "0.1.0",
+  "private": true,
+  "displayName": "SonarQube Quality Gate",
+  "description": "A completion check: a Task passes when SonarQube's quality gate passes for the analysis of the Task's commit.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "files": [
+    "index.mjs",
+    "lib",
+    "CHANGELOG.md"
+  ],
+  "astera": {
+    "apiVersion": "1",
+    "entry": "index.mjs",
+    "minAsteraVersion": "1.5.7",
+    "capabilities": ["completion-check"],
+    "permissions": [],
+    "settingsSchema": {
+      "type": "object",
+      "required": ["serverUrl"],
+      "properties": {
+        "serverUrl": {
+          "type": "string",
+          "title": "Server URL",
+          "description": "Your SonarQube server, https (http only for this computer), with its context path if it has one."
+        },
+        "token": {
+          "type": "string",
+          "secret": true,
+          "title": "Token",
+          "description": "A SonarQube token that may browse the project. Leave it empty only for a server that lets anyone browse (SonarQube asks for a token unless an admin turned that off)."
+        },
+        "projectKey": {
+          "type": "string",
+          "title": "Project key",
+          "description": "Used when the project's sonar-project.properties names no sonar.projectKey."
+        },
+        "warnFails": {
+          "type": "boolean",
+          "default": false,
+          "title": "Fail on WARN",
+          "description": "Older servers can answer WARN; it passes with a note unless this is on."
+        }
+      }
+    }
+  }
+}

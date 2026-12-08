@@ -7,6 +7,7 @@ import {
   MAX_EXTERNAL_REVIEWERS,
   isRelativeCommandPath,
   newExternalReviewerId,
+  presetOf,
   type ExternalReviewer,
   type ReviewerSettings
 } from '../../../core/settings/externalReviewers'
@@ -31,13 +32,14 @@ const CHIP_NAME_MAX = 20
 type Fields = Omit<ExternalReviewer, 'id'>
 type FieldError = { error: 'name' | 'command' }
 
-/** The fields as the store keeps them, or the field that does not fit. Too many args reads as a bad command line. */
+/** The fields as the store keeps them, or the field that does not fit. Too many args reads as a bad command line. The
+ *  preset an agent was added from is kept (acp/version.ts reads it). */
 function cleaned(r: Fields): Fields | FieldError {
   const name = r.name.trim()
   const command = r.command.trim()
   if (!name || name.length > MAX_NAME_LENGTH || LINE_BREAK.test(name)) return { error: 'name' }
   if (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command) || r.args.length > MAX_ARGS) return { error: 'command' }
-  return { name, command, args: [...r.args] }
+  return { name, command, args: [...r.args], ...(r.preset ? { preset: r.preset } : {}) }
 }
 
 export function withReviewerAdded(s: ReviewerSettings, r: Fields): ReviewerSettings | { error: 'limit' | 'name' | 'command' } {
@@ -60,10 +62,12 @@ export function withReviewerRemoved(s: ReviewerSettings, id: string): ReviewerSe
   return { reviewers: s.reviewers.filter((r) => r.id !== id), reviewBy: s.reviewBy === id ? null : s.reviewBy }
 }
 
+/** An edit of the name and the line keeps the preset the agent was added from: presetOf drops it once the command is
+ *  another program. */
 export function withReviewerEdited(s: ReviewerSettings, r: ExternalReviewer): ReviewerSettings | FieldError {
   const c = cleaned(r)
   if ('error' in c) return c
-  return { ...s, reviewers: s.reviewers.map((x) => (x.id === r.id ? { id: r.id, ...c } : x)) }
+  return { ...s, reviewers: s.reviewers.map((x) => (x.id === r.id ? { id: r.id, ...c, ...(x.preset ? { preset: x.preset } : {}) } : x)) }
 }
 
 /** The args line the person edits. Whitespace separates args. A double-quoted section groups (its quotes are removed)
@@ -106,6 +110,12 @@ export function lineOfArgs(args: string[]): string {
     .join(' ')
 }
 
+/** Whether the OpenCode hint shows (its minimum version, what it reads and where it sends work with no provider set):
+ *  while an OpenCode is registered or picked in the add form. */
+export function showsOpencodeHint(s: ReviewerSettings | null, picked: string): boolean {
+  return picked === 'opencode' || (s?.reviewers.some((r) => presetOf(r) === 'opencode') ?? false)
+}
+
 /** The name a row or a chip shows in place of the provider: an external reviewer's, or an external agent's working the
  *  Task (Phase 5 A1), whose id stands until the run reads its name. Undefined for a Claude or Codex worker. */
 export function externalNameOf(x: { externalReviewer?: { id?: string; name: string }; externalAgent?: { id: string; name: string } }): string | undefined {
@@ -126,10 +136,12 @@ type Translate = (key: MessageKey, params?: MessageParams) => string
 export function probeText(p: ReviewerProbe, t: Translate): string {
   if (p.ok) {
     const { title, name, version } = p.agent
-    const agent = [title ?? name, version].filter((x): x is string => !!x).join(' ')
+    const agent = [title ?? name, version ?? p.cliVersion].filter((x): x is string => !!x).join(' ')
     return t('settings.reviewer.test.ok', { agent })
   }
   switch (p.kind) {
+    case 'too-old':
+      return t('settings.reviewer.test.too-old', { version: p.version, min: p.min })
     case 'not-found':
       return t('settings.reviewer.test.not-found')
     case 'timeout':

@@ -123,7 +123,7 @@ function rig(o: RigOpts = {}) {
     const checkResume = { ...o.checkResume, dispatchId: o.checkResume.dispatchId ?? d.value.id }
     state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, checkResume } : x)) }
   }
-  const pluginAsks: Array<{ plugin: string; input: CompletionCheckInput }> = []
+  const pluginAsks: Array<{ plugin: string; input: CompletionCheckInput; opts?: { timeoutMs?: number } }> = []
 
   const logs: string[] = []
   const startedOpts: StartOpts[] = []
@@ -161,8 +161,8 @@ function rig(o: RigOpts = {}) {
     startRepair,
     firstCheckpointHead: o.checkpointHead ?? (() => null),
     diffNames,
-    pluginCheck: async (plugin, input) => {
-      pluginAsks.push({ plugin, input })
+    pluginCheck: async (plugin, input, opts) => {
+      pluginAsks.push({ plugin, input, ...(opts ? { opts } : {}) })
       return o.pluginCheck ? o.pluginCheck(plugin, input) : { name: plugin.toUpperCase(), status: 'passed', summary: 'passed' }
     },
     ...(o.lifecycleCiBegin ? { lifecycleCiBegin: o.lifecycleCiBegin } : {}),
@@ -228,6 +228,28 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
     expect(h.pluginAsks[0].plugin).toBe('d')
     expect(h.pluginAsks[0].input).toMatchObject({ taskId: h.taskId, task: { title: 'T' }, workspace: { root: h.cwd } })
     expect(h.task().checks).toEqual([expect.objectContaining({ configId: 'plugin:d', name: 'D', status: 'passed' })])
+  })
+
+  // PE-B part 2: a pending check's next ask carries what it said inside the input, and every ask the limit its round has
+  it('asks a pending check again with what it said inside the input, and each ask within the limit its round has left', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let n = 0
+      const h = rig({
+        checks: ['plugin:d'],
+        pluginCheck: async () => (n++ === 0 ? { name: 'D', status: 'pending', summary: 'queued', state: 'job 7' } : { name: 'D', status: 'passed', summary: 'ok' })
+      })
+      h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
+      await vi.waitFor(() => expect(h.pluginAsks).toHaveLength(1))
+      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.waitFor(() => expect(h.task().status).toBe('completed'))
+      expect(h.pluginAsks[0].input.previous).toBeUndefined()
+      expect(h.pluginAsks[0].opts).toEqual({ timeoutMs: CHECK_TIMEOUT_MS })
+      expect(h.pluginAsks[1].input.previous).toMatchObject({ pending: 1, state: 'job 7' })
+      expect(h.pluginAsks[1].opts!.timeoutMs).toBeLessThan(CHECK_TIMEOUT_MS)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a failure in a convergence Job records the findings and opens a repair', async () => {

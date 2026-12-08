@@ -1,0 +1,900 @@
+/* Trivy Security Scanner's page draws only from the theme Astera hands a panel (the --astera-* variables, plugin panel theme
+   design), each with Umbra's value as the fallback for where Astera is not. Every Astera theme is dark. */
+:root {
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--astera-bg, #0a0a0a);
+  color: var(--astera-text, #fafafa);
+  font: 13px/1.5 var(--astera-font-sans, system-ui, sans-serif);
+  letter-spacing: var(--astera-tracking, 0);
+}
+[hidden] {
+  display: none !important;
+}
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+svg.i {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.grow {
+  flex: 1;
+}
+.dim {
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.faint {
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.small {
+  font-size: 11.5px;
+}
+pre,
+textarea,
+input {
+  font: inherit;
+}
+pre {
+  margin: 0;
+}
+
+/* ---- Controls */
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  font: 12px var(--astera-font-sans, system-ui, sans-serif);
+  letter-spacing: var(--astera-tracking, 0);
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-elevated, #262626);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover {
+  background: color-mix(in srgb, var(--astera-elevated, #262626), #fff 8%);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+.grid-wrap:focus-visible {
+  outline: none;
+  border-color: var(--astera-accent, #4c7ef3);
+  box-shadow: 0 0 0 2px var(--astera-ring, rgba(76, 126, 243, 0.35));
+}
+button.small {
+  padding: 1px 8px;
+  font-size: 11.5px;
+}
+button.primary {
+  font-weight: 600;
+  color: var(--astera-accent-ink, #06122b);
+  background: var(--astera-accent, #4c7ef3);
+  border-color: var(--astera-accent, #4c7ef3);
+}
+button.primary:hover {
+  filter: brightness(0.85);
+}
+button.confirm {
+  font-weight: 600;
+  color: #fff;
+  background: var(--astera-confirm, #2f9e6e);
+  border-color: var(--astera-confirm, #2f9e6e);
+}
+button.confirm:hover {
+  background: var(--astera-confirm-hover, #37b07b);
+}
+button.danger {
+  color: #fff;
+  background: var(--astera-danger, #e5534b);
+  border-color: var(--astera-danger, #e5534b);
+}
+button.ghost {
+  color: var(--astera-text-dim, #a1a1a1);
+  background: none;
+  border-color: transparent;
+}
+button.ghost:hover {
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-surface-hover, #1f1f1f);
+}
+button.icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+  color: var(--astera-text-dim, #a1a1a1);
+  background: none;
+  border-color: transparent;
+  border-radius: var(--astera-radius-sm, 6px);
+}
+button.icon-btn:hover {
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-elevated, #262626);
+}
+button.icon-btn.danger {
+  color: var(--astera-text-dim, #a1a1a1);
+}
+button.icon-btn.danger:hover {
+  color: var(--astera-danger, #e5534b);
+}
+input,
+textarea {
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-bg, #0a0a0a);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+}
+input {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+input.num {
+  width: 64px;
+  text-align: right;
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+}
+input[type='checkbox'] {
+  appearance: none;
+  position: relative;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--astera-text-faint, #7c7c7c);
+  border-radius: var(--astera-radius-sm, 6px);
+}
+input[type='checkbox']:checked,
+input[type='checkbox']:indeterminate {
+  background: var(--astera-accent, #4c7ef3);
+  border-color: var(--astera-accent, #4c7ef3);
+}
+input[type='checkbox']:checked::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--astera-accent-ink, #06122b);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+input[type='checkbox']:indeterminate::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 5px;
+  width: 8px;
+  height: 2px;
+  background: var(--astera-accent-ink, #06122b);
+}
+textarea {
+  width: 100%;
+  min-height: 104px;
+  resize: vertical;
+  padding: 10px 12px;
+  font: 12.5px/1.6 var(--astera-font-mono, ui-monospace, monospace);
+  background: var(--astera-term-bg, #000);
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--astera-text-dim, #a1a1a1);
+  cursor: pointer;
+}
+.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.inline.grow input {
+  flex: 1;
+}
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field .label {
+  font-size: 11.5px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* A listbox trigger and its list, and the menus (history, copy format): the app's own lists, never the OS's */
+.picker {
+  position: relative;
+}
+button.select {
+  width: 100%;
+  height: var(--astera-control-h, 30px);
+  padding: 0 8px 0 10px;
+  justify-content: flex-start;
+  font-size: 12.5px;
+  background: var(--astera-bg, #0a0a0a);
+}
+button.select:hover {
+  background: var(--astera-bg, #0a0a0a);
+  border-color: color-mix(in srgb, var(--astera-text-faint, #7c7c7c) 70%, transparent);
+}
+button.select[aria-expanded='true'] {
+  border-color: var(--astera-accent, #4c7ef3);
+  box-shadow: 0 0 0 2px var(--astera-ring, rgba(76, 126, 243, 0.35));
+}
+.select .v {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.select .chev {
+  color: var(--astera-text-faint, #7c7c7c);
+  width: 12px;
+  height: 12px;
+}
+.menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  display: grid;
+  gap: 1px;
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--astera-panel, #171717);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+  box-shadow: var(--astera-shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.7));
+}
+.menu.right {
+  left: auto;
+  right: 0;
+  width: 300px;
+}
+.menu .opt,
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: var(--astera-row-pad-y, 6px) 8px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--astera-text, #fafafa);
+  background: none;
+  border: 0;
+  border-radius: var(--astera-radius-sm, 6px);
+  cursor: pointer;
+}
+.menu .opt:hover,
+.menu .opt.active,
+.menu button:hover {
+  background: var(--astera-surface-hover, #1f1f1f);
+}
+.menu .opt[aria-selected='true'] {
+  background: var(--astera-elevated, #262626);
+}
+.menu .opt[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+.menu .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu .mono {
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+}
+.menu .pick {
+  color: var(--astera-accent, #4c7ef3);
+}
+.menu .sp {
+  width: 14px;
+  flex: none;
+}
+.menu kbd {
+  margin-left: auto;
+  padding: 0 5px;
+  font: 10.5px var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text-faint, #7c7c7c);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+}
+
+
+/* Agents (batch C design §8): a change's card, drawn in the theme's accent as the other official plugins draw theirs */
+.agents-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-origin {
+  display: grid;
+  gap: 3px;
+  padding: 7px 8px;
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+}
+.agent-origin-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.agent-origin .origin {
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--astera-text, #fafafa);
+}
+.agent-origin .sub {
+  font-size: 11px;
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.agent-requests {
+  display: grid;
+  gap: 10px;
+}
+.card.agent {
+  border-color: var(--astera-accent, #4c7ef3);
+  background: var(--astera-panel, #171717);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--astera-accent, #4c7ef3) 18%, transparent);
+}
+.card.agent.done {
+  border-color: var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  box-shadow: none;
+}
+.agent-pill {
+  padding: 0 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  border-radius: 999px;
+  color: var(--astera-accent, #4c7ef3);
+  background: color-mix(in srgb, var(--astera-accent, #4c7ef3) 16%, transparent);
+}
+.card.agent .meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.card.agent .meta dt {
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.card.agent .meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+pre.agent-request {
+  max-height: 260px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  font: 12px/1.55 var(--astera-font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+  background: var(--astera-term-bg, #000);
+}
+.agent-outcome {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.agent-outcome.ok {
+  color: var(--astera-ok, #3fb950);
+}
+.agent-outcome.warn {
+  color: var(--astera-warn-ink, #e8c35a);
+}
+.agent-outcome.err {
+  color: var(--astera-danger, #e5534b);
+}
+.activity-list {
+  display: grid;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+}
+.activity-list:empty {
+  display: none;
+}
+.activity-list li {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  border-top: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.activity-list li:first-child {
+  border-top: 0;
+}
+.activity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.activity-head code {
+  font: 11px var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text, #fafafa);
+}
+.activity-head .outcome {
+  margin-left: auto;
+  font-weight: 600;
+}
+.outcome.done {
+  color: var(--astera-ok, #3fb950);
+}
+.outcome.refused,
+.outcome.not-approved {
+  color: var(--astera-warn-ink, #e8c35a);
+}
+.outcome.failed {
+  color: var(--astera-danger, #e5534b);
+}
+.activity-summary {
+  color: var(--astera-text, #fafafa);
+  overflow-wrap: anywhere;
+}
+
+/* ---- GitLab Integration's layout (batch C design §7): a bar of four parts, each a page of sections with rows, cards and
+   status dots, in the theme Astera hands the panel */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--astera-rail, #0f0f0f);
+  border-bottom: 1px solid var(--astera-line, rgba(255, 255, 255, 0.1));
+}
+.top .name {
+  font-weight: 600;
+}
+.top .where {
+  color: var(--astera-text-dim, #a1a1a1);
+  font-size: 12px;
+}
+.tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-left: auto;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.tabs button {
+  flex: none;
+}
+/* A short panel (a sidebar view, a small split) keeps its bar in the flow: fixed, it would cover the buttons below it */
+@media (max-height: 480px) {
+  .top {
+    position: static;
+  }
+}
+.tabs button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.tabs button[aria-selected='true'] {
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-elevated, #262626);
+  border-color: var(--astera-line, rgba(255, 255, 255, 0.1));
+}
+.count {
+  min-width: 18px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+  text-align: center;
+  border-radius: 999px;
+  color: var(--astera-accent-ink, #fff);
+  background: var(--astera-accent, #4c7ef3);
+}
+.page {
+  display: grid;
+  gap: 18px;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 16px 14px 28px;
+}
+.block {
+  display: grid;
+  gap: 8px;
+}
+.block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.block-head h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.hint {
+  margin: 0;
+  color: var(--astera-text-dim, #a1a1a1);
+  font-size: 12px;
+}
+.empty {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--astera-text-faint, #7c7c7c);
+  border: 1px dashed var(--astera-line, rgba(255, 255, 255, 0.1));
+  border-radius: var(--astera-radius-sm, 6px);
+}
+.box {
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+  background: var(--astera-panel, #171717);
+}
+.rowx {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.rowx:first-child {
+  border-top: 0;
+}
+.rowx.head {
+  color: var(--astera-text-faint, #7c7c7c);
+  font-size: 11.5px;
+}
+.rowx.pipes {
+  grid-template-columns: 80px minmax(0, 1fr) 110px minmax(0, 1.4fr) 90px;
+}
+.rowx.jobs {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.rowx.calls {
+  grid-template-columns: 70px minmax(170px, 0.9fr) minmax(0, 0.9fr) minmax(0, 2fr);
+}
+.rowx.calls > span:last-child,
+.facts .link-line .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.form h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.mono {
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.stack {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.tag {
+  justify-self: start;
+  padding: 1px 6px;
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  border-radius: var(--astera-radius-sm, 6px);
+  background: var(--astera-elevated, #262626);
+}
+.state {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--astera-text-faint, #7c7c7c);
+}
+.dot.ok {
+  background: var(--astera-ok, #22c55e);
+}
+.dot.err {
+  background: var(--astera-danger, #ef4444);
+}
+.dot.run {
+  background: var(--astera-warn, #f59e0b);
+}
+.err-text {
+  color: var(--astera-danger, #ef4444);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius-sm, 6px);
+  background: var(--astera-panel, #171717);
+}
+.proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.proposal .stack {
+  flex: 999 1 380px;
+}
+.proposal .title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.badge {
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 17px;
+  border-radius: 999px;
+  color: var(--astera-accent-ink, #fff);
+  background: var(--astera-accent, #4c7ef3);
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.facts .k {
+  color: var(--astera-text-faint, #7c7c7c);
+  font-size: 11.5px;
+}
+.form {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px dashed var(--astera-line, rgba(255, 255, 255, 0.1));
+  border-radius: var(--astera-radius-sm, 6px);
+}
+.form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.choice button[aria-pressed='true'] {
+  border-color: var(--astera-accent, #4c7ef3);
+  color: var(--astera-text, #fafafa);
+}
+ol.steps {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--astera-text-dim, #a1a1a1);
+  font-size: 12px;
+}
+.note {
+  margin: 0;
+  color: var(--astera-text-dim, #a1a1a1);
+  font-size: 12px;
+}
+.switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.link-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 640px) {
+  .rowx,
+  .rowx.pipes,
+  .rowx.jobs,
+  .rowx.calls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rowx.head {
+    display: none;
+  }
+  /* With the heading row hidden, a cell names itself */
+  .rowx [data-col]::before {
+    content: attr(data-col);
+    margin-right: 6px;
+    color: var(--astera-text-faint, #7c7c7c);
+    font-size: 11.5px;
+  }
+  /* An agent call: when, the tool and who on one line, what came of it on the next */
+  .rowx.calls {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+  .rowx.calls > span:last-child {
+    flex-basis: 100%;
+  }
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Trivy Security Scanner: Trivy's and the database's cards, the findings by severity (red for CRITICAL, orange for
+   HIGH, the text colours below), the findings table and the ignore entries */
+.ok-text {
+  color: var(--astera-ok, #79c98f);
+}
+.warn-text {
+  color: var(--astera-warn-ink, #e8c35a);
+}
+.info-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.info-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--astera-line, rgba(255, 255, 255, 0.1));
+  border-radius: var(--astera-radius-lg, 8px);
+  background: var(--astera-panel, #111111);
+}
+.info-card.warn {
+  border-color: var(--astera-warn-line, #5a4a1e);
+  background: var(--astera-warn-bg, #3a2f14);
+}
+.info-card .k {
+  font-size: 11.5px;
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.info-card .v {
+  font-size: 15px;
+}
+.info-card .mono {
+  overflow-wrap: anywhere;
+}
+.confirm-update {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sev-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sev {
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 10px;
+  border: 1px solid var(--astera-line, rgba(255, 255, 255, 0.1));
+  color: var(--astera-text-dim, #a0a8b8);
+}
+.sev.crit {
+  border-color: var(--astera-danger-line, #5a2622);
+  background: var(--astera-danger-bg, #3a1a18);
+  color: var(--astera-danger, #e5534b);
+}
+.sev.high {
+  border-color: var(--astera-warn-line, #5a4a1e);
+  background: var(--astera-warn-bg, #3a2f14);
+  color: var(--astera-warn-ink, #e8c35a);
+}
+.sev-word {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--astera-text-dim, #a0a8b8);
+}
+.sev-word.crit {
+  color: var(--astera-danger, #e5534b);
+}
+.sev-word.high {
+  color: var(--astera-warn-ink, #e8c35a);
+}
+.rowx.findings {
+  grid-template-columns: 80px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.2fr);
+}
+.rowx.findings.since {
+  grid-template-columns: 80px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.2fr) 110px;
+}
+.rowx.findings > span,
+.rowx.ignore > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rowx.ignore {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 100px minmax(0, 1fr);
+}
+@media (max-width: 640px) {
+  .rowx.findings,
+  .rowx.findings.since,
+  .rowx.ignore {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

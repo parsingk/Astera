@@ -90,7 +90,7 @@ export async function connectHost(a: {
           if (m.t === 'protocol-mismatch') return done({ error: 'protocol' })
           if (m.t === 'hello' && (key === null || !proofMatches(key, nonce, m.proof))) {
             a.log(
-              `something at ${a.address} answered as a Host but could not prove it is this profile's Host${key === null ? ' (this profile has no Host key)' : ''} — nothing was sent to it`
+              `something at ${a.address} answered as a Host but could not prove it is this profile's Host${key === null ? ' (this profile has no Host key)' : ''}, so nothing was sent to it`
             )
             return done({ error: 'impostor' })
           }

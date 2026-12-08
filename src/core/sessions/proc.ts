@@ -34,6 +34,9 @@ export interface ProcSpawnOptions {
   env: Record<string, string | undefined>
   /** What the app needs to rebuild its record after a restart. Only the Host-backed factory uses it. */
   meta?: PtyMeta
+  /** An ACP agent (batch C 9): on macOS and Linux the process leads its own process group and a kill ends the whole
+   *  group, so what the agent started goes too. Windows already ends the tree. Only nodeProcFactory reads it. */
+  group?: boolean
 }
 
 export type ProcFactory = (file: string, args: string[], opts: ProcSpawnOptions) => ProcLike

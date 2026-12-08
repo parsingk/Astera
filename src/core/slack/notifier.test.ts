@@ -57,7 +57,7 @@ describe('SlackNotifier 훅 이벤트', () => {
     h.notifier.rename('s-1', '결제 리팩터링')
     h.notifier.onHookEvent('s-1', { hook_event_name: 'Notification', message: '권한 승인이 필요합니다' })
     await flush()
-    expect(h.sent).toEqual(['[결제 리팩터링 · work1] 🙋 입력 필요 — 권한 승인이 필요합니다'])
+    expect(h.sent).toEqual(['[결제 리팩터링 · work1] 🙋 입력 필요: 권한 승인이 필요합니다'])
   })
 
   it('모르는 세션 id 로 이름을 바꿔도 조용하다', async () => {
@@ -66,7 +66,7 @@ describe('SlackNotifier 훅 이벤트', () => {
     h.notifier.rename('없는-세션', '결제')
     h.notifier.onHookEvent('s-1', { hook_event_name: 'Notification', message: '권한 승인이 필요합니다' })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요 — 권한 승인이 필요합니다'])
+    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요: 권한 승인이 필요합니다'])
   })
 
   // 캡처가 sessions list 의 state 를 위해 턴 시작(UserPromptSubmit)도 적는다. Slack 은 모른 체한다 —
@@ -102,7 +102,7 @@ describe('SlackNotifier 훅 이벤트', () => {
     h.notifier.register(info())
     h.notifier.onHookEvent('s-1', stopFailure('overloaded', 'API Error: Repeated 529 Overloaded errors'))
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패 — API Error: Repeated 529 Overloaded errors'])
+    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패: API Error: Repeated 529 Overloaded errors'])
   })
 
   // 오류 문장은 던진 쪽의 글을 그대로 싣는다(공급자 SDK 의 메시지, 게이트웨이 주소). 채널의 모두가
@@ -120,7 +120,7 @@ describe('SlackNotifier 훅 이벤트', () => {
     )
     await flush()
     expect(h.sent).toEqual([
-      '[myproj · work1] ⚠️ 턴 실패 — API Error: request to https://gw.example.com/v1?api_key=[REDACTED] failed · using [REDACTED]'
+      '[myproj · work1] ⚠️ 턴 실패: API Error: request to https://gw.example.com/v1?api_key=[REDACTED] failed · using [REDACTED]'
     ])
   })
 
@@ -139,7 +139,7 @@ describe('SlackNotifier 훅 이벤트', () => {
     h.notifier.register(info())
     h.notifier.onHookEvent('s-1', stopFailure('authentication_failed'))
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패 — authentication_failed'])
+    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패: authentication_failed'])
   })
 
   // Stop 처럼 기다리던 질문 캡처를 지운다 — 턴이 끝났으면 화면에 그 질문은 없다. 남겨 두면 다음 답글이
@@ -177,7 +177,7 @@ describe('SlackNotifier 훅 이벤트', () => {
     h.notifier.onHookEvent('s-1', { ...stopFailure('server_error', 'API Error: 500'), astera_at: 1_000 })
     await flush()
     expect(h.notifier.pendingChoiceShape('s-1')).not.toBeNull()
-    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패 — API Error: 500'])
+    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패: API Error: 500'])
   })
 
   // 시각이 없는 줄(예전 캡처)과 같은 밀리초는 붙은 순서대로 — 턴 끝이 지운다.
@@ -249,7 +249,7 @@ describe('SlackNotifier 훅 이벤트', () => {
         h.advance(2_000)
         h.notifier.onHookEvent('s-1', stopFailure('rate_limit', FABLE))
         await vi.advanceTimersByTimeAsync(10_000)
-        expect(h.sent).toEqual(['[myproj · work1] ⛔ 한도 도달 — 자동 재개 없음'])
+        expect(h.sent).toEqual(['[myproj · work1] ⛔ 한도 도달, 자동 재개 없음'])
       }))
 
     it('감지가 훅 뒤에, 기다리는 몇 초 안에 물어도 한도 알림 하나만 남긴다', () =>
@@ -259,7 +259,7 @@ describe('SlackNotifier 훅 이벤트', () => {
         await vi.advanceTimersByTimeAsync(1_000)
         h.notifier.handleData({ sessionId: 's-1', data: SCREEN_LIMIT })
         await vi.advanceTimersByTimeAsync(10_000)
-        expect(h.sent).toEqual(['[myproj · work1] ⛔ 한도 도달 — 자동 재개 없음'])
+        expect(h.sent).toEqual(['[myproj · work1] ⛔ 한도 도달, 자동 재개 없음'])
       }))
 
     // 기다리는 몇 초 사이에 Host 재연결로 같은 id 의 기록이 다시 만들어지면, 감지는 새 기록에 적힌다.
@@ -283,7 +283,7 @@ describe('SlackNotifier 훅 이벤트', () => {
         h.notifier.handleData({ sessionId: 's-1', data: SCREEN_LIMIT })
         h.notifier.onHookEvent('s-1', stopFailure('rate_limit', FABLE))
         await vi.advanceTimersByTimeAsync(10_000)
-        expect(h.sent).toEqual(['[myproj · work1] ⛔ 한도 도달 — 자동 재개 없음'])
+        expect(h.sent).toEqual(['[myproj · work1] ⛔ 한도 도달, 자동 재개 없음'])
       }))
 
     it('감지가 물지 않았으면 문구가 무엇이든 턴 실패를 보낸다', () =>
@@ -298,7 +298,7 @@ describe('SlackNotifier 훅 이벤트', () => {
           h.notifier.onHookEvent('s-1', stopFailure('rate_limit', text))
           await vi.advanceTimersByTimeAsync(10_000)
         }
-        expect(h.sent).toEqual(texts.map((t) => `[myproj · work1] ⚠️ 턴 실패 — ${t}`))
+        expect(h.sent).toEqual(texts.map((t) => `[myproj · work1] ⚠️ 턴 실패: ${t}`))
       }))
 
     it('감지가 1분보다 오래전에 물었으면 이번 턴의 것이 아니다 — 턴 실패를 보낸다', () =>
@@ -309,8 +309,8 @@ describe('SlackNotifier 훅 이벤트', () => {
         h.notifier.onHookEvent('s-1', stopFailure('rate_limit', FABLE))
         await vi.advanceTimersByTimeAsync(10_000)
         expect(h.sent).toEqual([
-          '[myproj · work1] ⛔ 한도 도달 — 자동 재개 없음',
-          `[myproj · work1] ⚠️ 턴 실패 — ${FABLE}`
+          '[myproj · work1] ⛔ 한도 도달, 자동 재개 없음',
+          `[myproj · work1] ⚠️ 턴 실패: ${FABLE}`
         ])
       }))
 
@@ -321,8 +321,8 @@ describe('SlackNotifier 훅 이벤트', () => {
         h.notifier.onHookEvent('s-1', stopFailure('overloaded', 'API Error: Repeated 529 Overloaded errors'))
         await vi.advanceTimersByTimeAsync(0)
         expect(h.sent).toEqual([
-          '[myproj · work1] ⛔ 한도 도달 — 자동 재개 없음',
-          '[myproj · work1] ⚠️ 턴 실패 — API Error: Repeated 529 Overloaded errors'
+          '[myproj · work1] ⛔ 한도 도달, 자동 재개 없음',
+          '[myproj · work1] ⚠️ 턴 실패: API Error: Repeated 529 Overloaded errors'
         ])
       }))
   })
@@ -332,7 +332,7 @@ describe('SlackNotifier 훅 이벤트', () => {
     h.notifier.register(info())
     h.notifier.onHookEvent('s-1', { hook_event_name: 'Notification', message: '권한 승인이 필요합니다' })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요 — 권한 승인이 필요합니다'])
+    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요: 권한 승인이 필요합니다'])
   })
 
   it('Notification 유휴 문구는 입력 필요로 알리지 않는다 (턴 종료 60초 후 자동 발화)', async () => {
@@ -370,7 +370,7 @@ describe('SlackNotifier 훅 이벤트', () => {
       message: 'Claude is waiting for your input'
     })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요 — Claude is waiting for your input'])
+    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요: Claude is waiting for your input'])
   })
 
   it('Stop 훅 → transcript 꼬리의 마지막 assistant 텍스트를 발췌해 전송', async () => {
@@ -551,7 +551,7 @@ describe('SlackNotifier 훅 이벤트', () => {
     h.notifier.register(info())
     h.notifier.onHookEvent('s-1', { hook_event_name: 'Notification', message: 'm' })
     await flush()
-    expect(h.sent[0]).toBe('[myproj] 🙋 입력 필요 — m')
+    expect(h.sent[0]).toBe('[myproj] 🙋 입력 필요: m')
   })
 
   it('전송 실패(비 2xx·예외)는 로그만 남긴다', async () => {
@@ -706,7 +706,7 @@ describe('SlackNotifier 롤링·한도·종료', () => {
     h.notifier.register(info())
     h.notifier.onRollState({ sessionId: 's-1', state: 'nudged' })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] ▶️ 한도 리셋 — 자동 재개 프롬프트 전송'])
+    expect(h.sent).toEqual(['[myproj · work1] ▶️ 한도 리셋, 자동 재개 프롬프트 전송'])
   })
 
   it('rollState stalled → nudge 실패 후 사람 호출', async () => {
@@ -714,7 +714,7 @@ describe('SlackNotifier 롤링·한도·종료', () => {
     h.notifier.register(info())
     h.notifier.onRollState({ sessionId: 's-1', state: 'stalled' })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 세션이 멈춰 있습니다 — 자동 재개 실패, 확인이 필요합니다'])
+    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 세션이 멈춰 있습니다. 자동 재개에 실패해 확인이 필요합니다'])
   })
 
   it('onRolled → 새 liveId로 재키잉, 이후 훅 이벤트는 새 id로만 수신', async () => {
@@ -724,7 +724,7 @@ describe('SlackNotifier 롤링·한도·종료', () => {
     h.notifier.onHookEvent('s-1', { hook_event_name: 'Notification', message: '옛 id' })
     h.notifier.onHookEvent('s-2', { hook_event_name: 'Notification', message: '새 id' })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요 — 새 id'])
+    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요: 새 id'])
   })
 
   it('비롤링 세션 한도: 게이트(≥90%) 통과 시 리셋 시각 포함 알림', async () => {
@@ -736,7 +736,7 @@ describe('SlackNotifier 롤링·한도·종료', () => {
     h.notifier.register(info())
     h.notifier.handleData({ sessionId: 's-1', data: LIMIT_TEXT })
     await flush()
-    expect(h.sent[0]).toContain('⛔ 한도 도달 — 자동 재개 없음')
+    expect(h.sent[0]).toContain('⛔ 한도 도달, 자동 재개 없음')
     expect(h.sent[0]).toContain('리셋')
   })
 
@@ -747,7 +747,7 @@ describe('SlackNotifier 롤링·한도·종료', () => {
     h.notifier.register(info())
     h.notifier.handleData({ sessionId: 's-1', data: LIMIT_TEXT })
     await flush()
-    expect(h.sent[0]).toContain('⛔ 한도 도달 — 자동 재개 없음')
+    expect(h.sent[0]).toContain('⛔ 한도 도달, 자동 재개 없음')
     expect(h.sent[0]).not.toContain('리셋') // 42%는 GATE_PCT 미만이라 reset 표기 대상이 아니다
   })
 
@@ -756,7 +756,7 @@ describe('SlackNotifier 롤링·한도·종료', () => {
     h.notifier.register(info())
     h.notifier.handleData({ sessionId: 's-1', data: LIMIT_TEXT })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] ⛔ 한도 도달 — 자동 재개 없음'])
+    expect(h.sent).toEqual(['[myproj · work1] ⛔ 한도 도달, 자동 재개 없음'])
   })
 
   it('롤링 체인 세션(rollAccountIds 있음)은 handleData 한도 감지를 스킵한다', async () => {
@@ -913,7 +913,7 @@ describe('SlackNotifier 비롤링 한도 감지의 provider 분리', () => {
     h.notifier.register(codexSession('s-cx'))
     h.notifier.handleData({ sessionId: 's-cx', data: CODEX_ONLY })
     await flush()
-    expect(h.sent).toEqual(['[myproj · codex1] ⛔ 한도 도달 — 자동 재개 없음'])
+    expect(h.sent).toEqual(['[myproj · codex1] ⛔ 한도 도달, 자동 재개 없음'])
   })
 
   it('codex 세션: statusline을 아예 조회하지 않는다 (영원히 null인 소스 — scheduler와 같은 게이팅)', async () => {
@@ -942,7 +942,7 @@ describe('SlackNotifier 비롤링 한도 감지의 provider 분리', () => {
     h.notifier.register(info())
     h.notifier.handleData({ sessionId: 's-1', data: CLAUDE_ONLY })
     await flush()
-    expect(h.sent[0]).toContain('⛔ 한도 도달 — 자동 재개 없음')
+    expect(h.sent[0]).toContain('⛔ 한도 도달, 자동 재개 없음')
     expect(readStatusPayload).toHaveBeenCalledTimes(1) // reset 시각을 얻으려 계속 조회한다
   })
 
@@ -967,7 +967,7 @@ describe('SlackNotifier 비롤링 한도 감지의 provider 분리', () => {
     expect(h.sent).toEqual([])
     h.notifier.handleData({ sessionId: 's-cx', data: CODEX_ONLY })
     await flush()
-    expect(h.sent).toEqual(['[myproj] ⛔ 한도 도달 — 자동 재개 없음'])
+    expect(h.sent).toEqual(['[myproj] ⛔ 한도 도달, 자동 재개 없음'])
   })
 
   it('롤링 전환 후에도 codex 스캐너가 유지된다 (onRolled 재키잉)', async () => {
@@ -979,7 +979,7 @@ describe('SlackNotifier 비롤링 한도 감지의 provider 분리', () => {
     expect(h.sent).toEqual([])
     h.notifier.handleData({ sessionId: 's-cx2', data: CODEX_ONLY })
     await flush()
-    expect(h.sent).toEqual(['[myproj · codex1] ⛔ 한도 도달 — 자동 재개 없음'])
+    expect(h.sent).toEqual(['[myproj · codex1] ⛔ 한도 도달, 자동 재개 없음'])
   })
 })
 
@@ -1023,7 +1023,7 @@ describe('SlackNotifier 세션 스레드', () => {
     await flush()
 
     expect(h.posts[1]).toMatchObject({
-      text: '[myproj · work1] 🙋 입력 필요 — 권한 승인',
+      text: '[myproj · work1] 🙋 입력 필요: 권한 승인',
       threadTs: 'ts-1'
     })
   })
@@ -1543,10 +1543,10 @@ describe('SlackNotifier 대기 중 선택지 전송', () => {
       transcript_path: 'D:\\t.jsonl'
     })
     await flush()
-    // 형식: 🙋 입력 필요 — {message}\n{pending} — message를 버리지 않고 pending과 나란히 둔다
+    // 형식: 🙋 입력 필요: {message}\n{pending} — message를 버리지 않고 pending과 나란히 둔다
     expect(h.sent[0]).toBe(
-      '[myproj · work1] 🙋 입력 필요 — Claude needs your input\n' +
-        '❓ 어떻게 진행할까?\n1. 지금 고친다 — 이번 브랜치에서\n2. 나중에 — 별도 티켓으로'
+      '[myproj · work1] 🙋 입력 필요: Claude needs your input\n' +
+        '❓ 어떻게 진행할까?\n1. 지금 고친다: 이번 브랜치에서\n2. 나중에: 별도 티켓으로'
     )
   })
 
@@ -1561,7 +1561,7 @@ describe('SlackNotifier 대기 중 선택지 전송', () => {
     })
     await flush()
     expect(h.sent[0]).toBe(
-      '[myproj · work1] 🙋 입력 필요\n❓ 어떻게 진행할까?\n1. 지금 고친다 — 이번 브랜치에서\n2. 나중에 — 별도 티켓으로'
+      '[myproj · work1] 🙋 입력 필요\n❓ 어떻게 진행할까?\n1. 지금 고친다: 이번 브랜치에서\n2. 나중에: 별도 티켓으로'
     )
   })
 
@@ -1578,7 +1578,7 @@ describe('SlackNotifier 대기 중 선택지 전송', () => {
     })
     await flush()
     expect(h.sent[0]).toBe(
-      '[myproj · work1] 🙋 입력 필요 — Claude needs your permission to use WebFetch\n' +
+      '[myproj · work1] 🙋 입력 필요: Claude needs your permission to use WebFetch\n' +
         '🔧 Bash\ncommand: rm -rf build/'
     )
   })
@@ -1627,7 +1627,7 @@ describe('SlackNotifier 대기 중 선택지 전송', () => {
       transcript_path: 'D:\\t.jsonl'
     })
     await flush()
-    expect(h.sent[0]).toContain('🙋 입력 필요 — worker-1 needs your input')
+    expect(h.sent[0]).toContain('🙋 입력 필요: worker-1 needs your input')
     expect(h.sent[0]).toContain('🔧 Bash')
   })
 
@@ -1682,7 +1682,7 @@ describe('SlackNotifier 대기 중 선택지 전송', () => {
       transcript_path: 'D:\\t.jsonl'
     })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요 — 권한 승인이 필요합니다'])
+    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요: 권한 승인이 필요합니다'])
   })
 
   it('transcript_path가 없어도 종전 동작을 유지한다', async () => {
@@ -1694,7 +1694,7 @@ describe('SlackNotifier 대기 중 선택지 전송', () => {
       message: 'm'
     })
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요 — m'])
+    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요: m'])
   })
 
   it('처음 보는 notification_type은 로그로 남긴다 — 목록 갱신 시점을 알기 위해', async () => {
@@ -1762,7 +1762,7 @@ describe('SlackNotifier PreToolUse 대기 내용 캡처', () => {
     h.notifier.onHookEvent('s-1', notify('Claude needs your permission'))
     await flush()
     expect(h.sent).toHaveLength(1)
-    expect(h.sent[0]).toContain('입력 필요 — Claude needs your permission')
+    expect(h.sent[0]).toContain('입력 필요: Claude needs your permission')
     expect(h.sent[0]).toContain('❓ 뭐 드실래요?')
     expect(h.sent[0]).toContain('1. 짜장면')
     expect(h.sent[0]).toContain('2. 짬뽕')
@@ -1808,7 +1808,7 @@ describe('SlackNotifier PreToolUse 대기 내용 캡처', () => {
     tail = [useLine('t1', 'AskUserQuestion', ASK), resultLine('t1')].join('\n')
     h.notifier.onHookEvent('s-1', notify('m'))
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요 — m'])
+    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요: m'])
   })
 
   // 개수 비교는 꼬리 창이 고정이라고 가정한다. 실측에서 transcript는 3.6MB인데 꼬리는 256KB —
@@ -1901,7 +1901,7 @@ describe('SlackNotifier PreToolUse 대기 내용 캡처', () => {
     h.notifier.onHookEvent('s-1', notify('Claude needs your permission to use WebFetch'))
     await flush()
     expect(h.sent).toEqual([
-      '[myproj · work1] 🙋 입력 필요 — Claude needs your permission to use WebFetch'
+      '[myproj · work1] 🙋 입력 필요: Claude needs your permission to use WebFetch'
     ])
   })
 
@@ -1995,7 +1995,7 @@ describe('SlackNotifier chat events', () => {
     h.notifier.onChatEvent('s-1', { type: 'request', request: { id: 'q1', kind: 'question', form: questionForm } }, claudeAt(null))
     h.notifier.onChatEvent('s-1', { type: 'request', request: null }, claudeAt(null))
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요\n❓ Format — How?\n1. A\n2. B — b'])
+    expect(h.sent).toEqual(['[myproj · work1] 🙋 입력 필요\n❓ Format: How?\n1. A\n2. B: b'])
   })
 
   it('an approval request names the tool, the lines and the offered decisions', async () => {
@@ -2025,7 +2025,7 @@ describe('SlackNotifier chat events', () => {
     h.notifier.register(chatInfo())
     h.notifier.onChatEvent('s-1', { type: 'error', message: 'rate limited' }, claudeAt(null))
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패 — rate limited'])
+    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패: rate limited'])
   })
 
   // Task 10 e2e: a chat limit in a rolling chain posted the switch, then "turn failed" and "Response
@@ -2059,14 +2059,14 @@ describe('SlackNotifier chat events', () => {
     expect(h.sent).toEqual([])
     h.notifier.onChatEvent('s-1', { type: 'error', message: 'API Error: 500' }, at)
     await flush()
-    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패 — API Error: 500'])
+    expect(h.sent).toEqual(['[myproj · work1] ⚠️ 턴 실패: API Error: 500'])
     // Outside a rolling chain a chat limit still says so: nobody else will.
     const LIMIT = "You've hit your session " + 'limit · resets 10:38am'
     const g = setup()
     g.notifier.register(chatInfo())
     g.notifier.onChatEvent('s-1', { type: 'error', message: LIMIT }, claudeAt(null))
     await flush()
-    expect(g.sent).toEqual([`[myproj · work1] ⚠️ 턴 실패 — ${LIMIT}`])
+    expect(g.sent).toEqual([`[myproj · work1] ⚠️ 턴 실패: ${LIMIT}`])
   })
 
   it('a codex chat session’s summary reads the rollout with the codex extractor', async () => {

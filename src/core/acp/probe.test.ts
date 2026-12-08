@@ -63,4 +63,34 @@ describe('probeReviewer', () => {
     await probeReviewer({ ...base, spawn: spy, reviewer: fake('approve') })
     expect(kills.length).toBe(1)
   }, 20_000)
+
+  it('refuses an agent older than its preset’s minimum with both versions, and starts nothing', async () => {
+    const spawned: string[] = []
+    const r = await probeReviewer({
+      ...base,
+      spawn: (f, a, o) => (spawned.push(f), nodeProcFactory(f, a, o)),
+      reviewer: { ...fake('approve'), preset: 'opencode' },
+      version: async () => ({ version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0' })
+    })
+    expect(r).toEqual({ ok: false, kind: 'too-old', message: 'OpenCode 0.0.1 is older than 1.0.0', version: '0.0.1', min: '1.0.0' })
+    expect(spawned).toEqual([])
+  })
+
+  it('answers the version it found beside the agent info', async () => {
+    const r = await probeReviewer({ ...base, reviewer: fake('approve'), version: async () => ({ version: '2.0.0', min: '1.0.0', refusal: null }) })
+    expect(r).toEqual({ ok: true, agent: { name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' }, cliVersion: '2.0.0' })
+  }, 20_000)
+
+  it('starts the agent as the leader of its own process group', async () => {
+    const groups: (boolean | undefined)[] = []
+    await probeReviewer({ ...base, spawn: (f, a, o) => (groups.push(o.group), nodeProcFactory(f, a, o)), reviewer: fake('approve') })
+    expect(groups).toEqual([true])
+  }, 20_000)
+
+  it('passes the preset to the version check, asks afresh and with the environment the agent gets', async () => {
+    const seen: unknown[] = []
+    await probeReviewer({ ...base, reviewer: { ...fake('approve'), preset: 'opencode' }, version: async (agent, o) => (seen.push(agent, o), null) })
+    // Test is how a person sees an update: it never answers from what an earlier start learnt
+    expect(seen).toEqual([{ ...fake('approve'), preset: 'opencode' }, { platform: process.platform, fresh: true, env: base.baseEnv }])
+  }, 20_000)
 })

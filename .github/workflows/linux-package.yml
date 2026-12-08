@@ -19,6 +19,10 @@ on:
   # yet, swap this for a `push:` trigger scoped to that branch and take it back out afterwards.
   workflow_dispatch:
 
+# Read only: the build and its check write nothing to the repository (Plugin Ecosystem spec §4.4).
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -74,6 +78,11 @@ jobs:
             exit 1
           }
           cat dist-installer/latest-linux.yml
+
+      # `astera plugins guide --api` prints the package's own copy of docs/plugin-api.md (electron-builder.yml
+      # extraResources). A package without it still builds and only fails when someone asks, so the copy is compared here.
+      - name: Verify the plugin SDK reference ships beside the guides
+        run: cmp docs/plugin-api.md dist-installer/linux-unpacked/resources/skills/plugin-api.md
 
       - name: Upload release assets
         uses: actions/upload-artifact@v7

@@ -337,7 +337,8 @@ describe('humanFor', () => {
 
   it('one plugin reads as its fields, like one project', () => {
     const one = { id: 'astera-hello', version: '0.1.0', status: 'disabled', enabled: false }
-    for (const cmd of ['plugins-get', 'plugins-install', 'plugins-enable', 'plugins-disable', 'plugins-remove'])
+    // plugins-remove answers what it kept and deleted, not a plugin (PE-D part 3)
+    for (const cmd of ['plugins-get', 'plugins-install', 'plugins-enable', 'plugins-disable'])
       expect(humanFor(cmd, one), cmd).toBe(humanFor('projects-get', one))
   })
 
@@ -1348,7 +1349,7 @@ describe('humanFor and the catalog', () => {
       configured: true,
       url: 'https://x.invalid/index.json',
       sequence: 4,
-      fetchedAt: Date.UTC(2026, 10, 27, 9, 0, 0),
+      fetchedAt: new Date(2026, 10, 27, 1, 2, 3).getTime(),
       expired: false,
       plugins: [
         { id: 'astera-hello-panel', publisher: 'example', trustLevel: 'restricted-ui', latest: { version: '0.2.0' }, installed: { version: '0.1.0', enabled: true, fromCatalog: true }, newPermissions: ['workspace.read'] },
@@ -1356,15 +1357,30 @@ describe('humanFor and the catalog', () => {
       ]
     })
     expect(out).toContain('catalog https://x.invalid/index.json, index 4')
+    // PE-D part 2b final check: the time it was read where the person is, as plugins audit says times
+    expect(out).toContain('read 2026-11-27 01:02:03')
     expect(out).toMatch(/astera-hello-panel\s+0\.2\.0\s+0\.1\.0\s+restricted UI\s+example\s+update asks for workspace\.read/)
     expect(out).toMatch(/astera-dusk-theme\s+-\s+-\s+themes only\s+example/)
   })
 
-  it('says when no catalog is set, when the index expired, and why the last refresh failed', () => {
-    expect(humanFor('plugins-catalog', { configured: false })).toBe('no catalog is set: astera plugins catalog-configure --url <index> --key <id=publicKey>')
+  it('names the official catalog, says when the index expired, and why the last refresh failed', () => {
+    expect(humanFor('plugins-catalog', { configured: true, official: true, url: 'https://o.invalid/index.json', sequence: 2, plugins: [] })?.split('\n')[0]).toBe(
+      'official catalog https://o.invalid/index.json, index 2'
+    )
+    expect(humanFor('plugins-catalog', { configured: true, official: true, url: 'u', plugins: [], unavailable: [{ id: 'a', reason: 'r' }] })).toContain('1 entry needs a newer Astera')
     const out = humanFor('plugins-catalog', { configured: true, url: '/r/index.json', sequence: 1, expired: true, problem: 'the index is not a file', plugins: [] })
     expect(out).toContain('the index expired: it installs nothing until it is refreshed')
     expect(out).toContain('the last refresh failed: the index is not a file')
+  })
+
+  // PE-D part 2a: the Host's automatic check
+  it('says when revocations are not checked automatically, and what configure turned', () => {
+    expect(humanFor('plugins-catalog', { configured: true, url: 'u', plugins: [], autoCheck: false })).toContain(
+      'revocations are not checked automatically; refresh the catalog to check'
+    )
+    expect(humanFor('plugins-catalog', { configured: true, url: 'u', plugins: [], autoCheck: true })).not.toContain('not checked automatically')
+    expect(humanFor('plugins-catalog-configure', { configured: true, autoCheck: false, changed: true })).toBe('automatic catalog check off')
+    expect(humanFor('plugins-catalog-configure', { configured: true, autoCheck: true, changed: true })).toBe('automatic catalog check on')
   })
 
   it('plugins safe-mode says what it is now', () => {
@@ -1382,6 +1398,40 @@ describe('humanFor and the catalog', () => {
 
   it('plugins registry-keygen prints the public key and where the private one is', () => {
     expect(humanFor('plugins-registry-keygen', { keyId: 'main', publicKey: 'PUB', privateKeyFile: '/k/main.pem' })).toBe('key main\npublic key PUB\nprivate key /k/main.pem (keep it private)')
+    expect(humanFor('plugins-registry-keygen', { keyId: 'root-a', role: 'root', publicKey: 'PUB', privateKeyFile: '/k/root-a.root.pem' })).toBe(
+      'key root-a (root)\npublic key PUB\nprivate key /k/root-a.root.pem (keep it private)'
+    )
+  })
+
+  // PE-C: the key list, the stamp, and the review items
+  it('plugins registry-keys-sign, registry-stamp and registry-validate’s review items read as a person reads them', () => {
+    expect(humanFor('plugins-registry-keys-sign', { signature: '/r/keys.json.sig', keyId: 'root-a', version: 2 })).toBe('wrote /r/keys.json.sig (key root-a, key list version 2)')
+    expect(humanFor('plugins-registry-stamp', { sequence: 5, generatedAt: '2027-01-01T00:00:00Z', expires: '2027-04-01T00:00:00Z' })).toBe('index 5, generated 2027-01-01T00:00:00Z, good until 2027-04-01T00:00:00Z')
+    expect(humanFor('plugins-registry-validate', { sequence: 5, plugins: 2, artifactsChecked: 0, review: ['new plugin acme-b'] })).toBe(
+      'index 5: 2 plugins, 0 packages checked, no problem found\nfor a maintainer to review:\n  new plugin acme-b'
+    )
+  })
+
+  // PE-J: a warning (an SDK copy nothing imports, a version asking for more) reaches the maintainer reading the output
+  it('prints registry-validate warnings under their own heading', () => {
+    expect(humanFor('plugins-registry-validate', { sequence: 5, plugins: 2, artifactsChecked: 1, warnings: ['w1', 'w2'] })).toBe(
+      'index 5: 2 plugins, 1 packages checked, no problem found\nwarnings:\n  w1\n  w2'
+    )
+  })
+
+  // PE-E part 2: the snapshot astera.run is built from
+  it('plugins registry-snapshot reads as a person reads it', () => {
+    expect(humanFor('plugins-registry-snapshot', { out: '/w/content/plugins/snapshot.json', official: true, sequence: 2, plugins: 3, screenshots: 4, expires: '2027-03-01T00:00:00.000Z' })).toBe(
+      'snapshot of index 2 (3 plugins, 4 screenshots) written to /w/content/plugins/snapshot.json; good until 2027-03-01T00:00:00.000Z'
+    )
+  })
+
+  // PE-J design §6: the light metrics a maintainer reads without any server
+  it('prints the snapshot’s counts', () => {
+    const counts = { packages: 3, versions: 5, official: 2, community: 1, deprecated: 1, revoked: 2 }
+    expect(humanFor('plugins-registry-snapshot', { out: '/w/s.json', official: true, sequence: 2, plugins: 3, screenshots: 0, expires: 'E', counts })).toBe(
+      'snapshot of index 2 (3 plugins, 0 screenshots) written to /w/s.json; good until E\n3 packages, 5 versions; 2 official, 1 community; 1 deprecated; 2 versions revoked'
+    )
   })
 })
 
@@ -1392,7 +1442,7 @@ describe('humanFor the catalog changes', () => {
       humanFor('plugins-install', { id: 'astera-dusk-theme', version: '0.1.0', status: 'ready', permissions: ['themes.register'] })
     )
     expect(humanFor('plugins-catalog-configure', { configured: true, url: '/r/index.json', keys: ['main', 'next'], changed: true })).toBe('catalog set: /r/index.json, checked with keys main, next')
-    expect(humanFor('plugins-catalog-configure', { configured: false, changed: true })).toBe('catalog forgotten')
+    expect(humanFor('plugins-catalog-configure', { configured: true, official: true, url: 'https://o.invalid/index.json', changed: true })).toBe('using the official catalog: https://o.invalid/index.json')
   })
 })
 
@@ -1408,5 +1458,270 @@ describe('plugins list and the catalog', () => {
     const [a, b] = out.split('\n')
     expect(a).toMatch(/from the catalog\s+revoked: leaks a token\s+disabled$/)
     expect(b).not.toContain('catalog')
+  })
+
+  // PE-B part 3 final review minor: an install plugins dev made says so, as the app's badge does
+  it('marks an install plugins dev made', () => {
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { id: 'a', version: '0.1.0', status: 'running', trust: 'trusted', permissions: [], dev: true, source: { kind: 'folder', path: '/a' } },
+        { id: 'b', version: '0.1.0', status: 'running', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/b' } }
+      ]
+    }) as string
+    const [a, b] = out.split('\n')
+    expect(a).toMatch(/in development$/)
+    expect(b).not.toContain('development')
+  })
+
+  // PE-D part 2a: what the catalog says about an installed plugin
+  it('plugins list and get say update available, what to install instead, and a revocation elsewhere', () => {
+    const base = { status: 'running', trust: 'trusted', permissions: [], source: { kind: 'catalog' } }
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { ...base, id: 'a', version: '0.1.0', update: { version: '0.2.0' } },
+        { ...base, id: 'b', version: '0.1.0', enabled: false, revoked: 'leaks a token', replacement: { version: '0.2.0' } },
+        { ...base, id: 'c', version: '0.1.0', source: { kind: 'npm' }, catalogRevoked: 'leaks a token' }
+      ]
+    }) as string
+    const [a, b, c] = out.split('\n')
+    expect(a).toMatch(/update available: 0\.2\.0$/)
+    expect(b).toMatch(/revoked: leaks a token\s+install 0\.2\.0 instead$/)
+    expect(c).toMatch(/the catalog revoked this version: leaks a token$/)
+    const plain = { id: 'b', version: '0.1.0', status: 'disabled', enabled: false }
+    expect(humanFor('plugins-get', { ...plain, revoked: 'leaks a token', replacement: { version: '0.2.0' } })).toBe(
+      `revoked: leaks a token\ninstall 0.2.0 instead\n${humanFor('projects-get', plain)}`
+    )
+    expect(humanFor('plugins-get', { ...plain, update: { version: '0.3.0' }, catalogRevoked: 'old' })).toBe(
+      `update available: 0.3.0\nthe catalog revoked this version: old\n${humanFor('projects-get', plain)}`
+    )
+  })
+
+  // PE-J design §2: a deprecated plugin in plugins list and get, and in the catalog
+  it('marks a deprecated plugin in plugins list, plugins get and the catalog', () => {
+    const base = { status: 'running', trust: 'trusted', permissions: [], source: { kind: 'catalog' } }
+    const dep = { reason: 'Use b', replacement: 'b', replacementName: 'B Panel' }
+    const listed = humanFor('plugins-list', { plugins: [{ ...base, id: 'a', version: '0.1.0', deprecated: dep }] }) as string
+    expect(listed).toMatch(/deprecated: Use b \(replaced by B Panel\)$/)
+    const plain = { id: 'a', version: '0.1.0', status: 'running', enabled: true }
+    const got = humanFor('plugins-get', { ...plain, deprecated: { reason: 'Gone' } }) as string
+    expect(got).toBe(`deprecated: Gone\n${humanFor('projects-get', plain)}`)
+    const catalog = humanFor('plugins-catalog', {
+      configured: true,
+      url: 'u',
+      plugins: [
+        { id: 'a', publisher: 'example', trustLevel: 'trusted', latest: { version: '0.2.0' }, installed: null, deprecated: { reason: 'Use b' } },
+        { id: 'c', publisher: 'example', trustLevel: 'trusted', latest: { version: '0.2.0' }, installed: { version: '0.1.0' }, deprecated: { reason: 'Use d' }, installedRevoked: 'leaks' }
+      ]
+    }) as string
+    expect(catalog).toMatch(/\ba\s+0\.2\.0\s+-\s+.*example\s+deprecated: Use b/)
+    expect(catalog).toMatch(/\bc\s+.*installed version revoked: leaks/)
+    // PE-J final review M5: a deprecation does not hide what an update asks for
+    const both = humanFor('plugins-catalog', {
+      configured: true,
+      url: 'u',
+      plugins: [{ id: 'e', publisher: 'example', trustLevel: 'trusted', latest: { version: '0.2.0' }, installed: { version: '0.1.0' }, deprecated: { reason: 'Use f' }, newPermissions: ['jobs.read'] }]
+    }) as string
+    expect(both).toMatch(/deprecated: Use f; update asks for jobs\.read/)
+  })
+
+  // PE-D part 2b: auto-update and the backups
+  it('plugins list and get say auto-update, why it waits, what it skips and what it installed, and get lists the backups', () => {
+    const base = { status: 'running', trust: 'trusted', permissions: [], source: { kind: 'catalog' } }
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { ...base, id: 'a', version: '0.1.0', autoUpdate: true, update: { version: '0.2.0' }, autoUpdateWaits: { version: '0.2.0', why: 'changes', detail: 'new permission network.request' } },
+        { ...base, id: 'b', version: '0.3.0', autoUpdate: true, autoUpdated: { from: '0.2.0', to: '0.3.0', at: 1 } },
+        { ...base, id: 'c', version: '0.1.0', autoUpdate: false, autoUpdateSkip: '0.2.0' }
+      ]
+    }) as string
+    const [a, b, c] = out.split('\n')
+    expect(a).toMatch(/update available: 0\.2\.0\s+auto-update on\s+auto-update waits for 0\.2\.0: new permission network\.request$/)
+    expect(b).toMatch(/auto-update on\s+auto-updated from 0\.2\.0 to 0\.3\.0$/)
+    expect(c).toMatch(/0\.2\.0 skipped$/)
+    expect(c).not.toContain('auto-update on')
+    const plain = { id: 'a', version: '0.1.0', status: 'running', enabled: true }
+    const waits = (why: string, detail?: string) => humanFor('plugins-get', { ...plain, autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why, ...(detail ? { detail } : {}) } })
+    expect(waits('settings', 'token')).toBe(`auto-update on\nauto-update waits for 0.2.0: needs settings token\n${humanFor('projects-get', plain)}`)
+    expect(waits('check-off')).toContain('auto-update waits for 0.2.0: the automatic catalog check is off')
+    // Final review M7: with the check off and no update offered, the wait names no version
+    expect(humanFor('plugins-get', { ...plain, autoUpdate: true, autoUpdateWaits: { why: 'check-off' } })).toContain('auto-update waits: the automatic catalog check is off')
+    expect(waits('rolled-back')).toContain('auto-update waits for 0.2.0: it failed its check before')
+    expect(waits('failed', 'boom')).toContain('auto-update waits for 0.2.0: the last try failed: boom')
+    expect(humanFor('plugins-get', { ...plain, backups: [{ version: '0.1.0', at: new Date(2026, 11, 3, 1, 0).getTime() }, { version: '0.0.9', at: new Date(2026, 11, 1, 23, 30).getTime() }] })).toBe(
+      `backups: 0.1.0 (2026-12-03), 0.0.9 (2026-12-01)\n${humanFor('projects-get', plain)}`
+    )
+    expect(humanFor('plugins-get', { ...plain, backups: [] })).toBe(humanFor('projects-get', plain))
+    expect(humanFor('plugins-auto-update', { id: 'a', autoUpdate: false, trust: 'trusted' })).toBe('auto-update off for a')
+    expect(humanFor('plugins-auto-update', { id: 'a', autoUpdate: true, trust: 'restricted-ui' })).toBe('auto-update on for a')
+    expect(humanFor('plugins-auto-update', { id: 'a', autoUpdate: true, trust: 'trusted' })).toBe(
+      'auto-update on for a\nupdates from the same publisher at the same trust level that ask for nothing new now install without asking'
+    )
+  })
+
+  // PE-D part 3: what a removal kept and deleted, with no Host too, and the kept data of removed plugins in the list
+  it('plugins remove says what was kept and deleted, and that a token may still work', () => {
+    const out = humanFor('plugins-remove', {
+      id: 'a',
+      version: '1.0.0',
+      removed: true,
+      kept: { settings: 2, storageBytes: 10, backups: 1, dir: '/p' },
+      deletedSecrets: ['api', 'token']
+    }) as string
+    // Final review I4: where it was kept, and how to delete it, as the design's words say
+    expect(out.split('\n')).toEqual([
+      'removed a 1.0.0',
+      'kept its settings and panel data (2 settings, 10 bytes, 1 backup) in /p for an install from the same place',
+      'astera plugins remove --id a --delete-data deletes them, as Delete under the kept data in Settings, Plugins does',
+      'deleted its secrets: api, token; a token you gave it may still work at its service: revoke it there'
+    ])
+    expect(humanFor('plugins-remove', { id: 'a', version: '1.0.0', removed: true, deletedSecrets: [], offline: true })).toBe(
+      'removed a 1.0.0 (with no Host running; the Host reads it when it starts)'
+    )
+    expect(humanFor('plugins-remove', { id: 'a', removed: false, keptDataDeleted: true })).toBe('deleted the kept data of a')
+    expect(humanFor('plugins-disable', { disabled: ['a', 'b'], offline: true })).toBe('turned off: a, b (with no Host running; the Host reads it when it starts)')
+  })
+
+  it('plugins list shows kept data of removed plugins', () => {
+    const at = new Date(2026, 11, 4, 9, 30).getTime()
+    const kept = [{ id: 'gone', keptAt: at, from: { kind: 'npm' }, settings: 3, storageBytes: 20, backups: 2 }]
+    const out = humanFor('plugins-list', { plugins: [{ id: 'a', version: '1.0.0', status: 'running', trust: 'trusted', permissions: [] }], kept }) as string
+    const lines = out.split('\n')
+    expect(lines).toContain('kept data of removed plugins:')
+    expect(lines.at(-1)).toMatch(/^ {2}gone\s+kept 2026-12-04\s+3 settings, 20 bytes, 2 backups$/)
+    expect(humanFor('plugins-list', { plugins: [], kept })).toContain('kept data of removed plugins:')
+    expect(humanFor('plugins-list', { plugins: [], kept: [] })).toBe('no plugins installed')
+  })
+
+  // PE-E part 1: what is being installed, a cancel, and a cancelled auto-update in the list
+  it('plugins progress and cancel read as a person reads them', () => {
+    const changes = [
+      { id: 'astera-hello-panel', stage: 'downloading', bytes: 1258291, total: 5242880, startedAt: 1, cancellable: true },
+      { id: 'b', stage: 'installing-dependencies', startedAt: 1, cancellable: true },
+      { id: 'c', stage: 'copying', startedAt: 1, cancellable: true },
+      { id: 'd', stage: 'committing', startedAt: 1, cancellable: false },
+      { id: 'e', stage: 'downloading', bytes: 2048, startedAt: 1, cancellable: true },
+      // Final review minor 2: a cancel taken, still unwinding
+      { id: 'f', stage: 'installing-dependencies', startedAt: 1, cancellable: false, cancelling: true }
+    ]
+    expect((humanFor('plugins-progress', { changes }) as string).split('\n')).toEqual([
+      'downloading astera-hello-panel: 1.2 MB of 5.0 MB',
+      'installing dependencies of b',
+      'copying c',
+      'placing d (can no longer be cancelled)',
+      'downloading e: 2.0 KB',
+      'installing dependencies of f (cancelling)'
+    ])
+    expect(humanFor('plugins-progress', { changes: [] })).toBe('nothing is being installed')
+    expect(humanFor('plugins-cancel', { id: 'a', cancelled: true })).toBe('cancelled the install of a')
+    const row = { id: 'a', version: '1.0.0', status: 'running', trust: 'trusted', permissions: [], autoUpdate: true, autoUpdateCancelled: '1.1.0' }
+    expect(humanFor('plugins-list', { plugins: [row], kept: [] })).toContain('auto-update skips 1.1.0: you cancelled it')
+    expect(humanFor('plugins-get', row)).toContain('auto-update skips 1.1.0: you cancelled it')
+    expect(humanFor('plugins-get', row)).not.toContain('autoUpdateCancelled')
+  })
+
+  // Final review m8: an install with --yes says what it did with kept data
+  it('plugins install says it used or deleted kept data', () => {
+    const plain = { id: 'a', version: '1.0.0', status: 'ready', enabled: true }
+    expect((humanFor('plugins-install', { ...plain, keptDataUsed: true }) as string).split('\n')[0]).toBe('used the settings and panel data kept from the earlier install')
+    expect((humanFor('plugins-catalog-install', { ...plain, keptDataDeleted: true }) as string).split('\n')[0]).toBe(
+      'deleted the settings and panel data kept from an earlier install from another place'
+    )
+    expect(humanFor('plugins-install', { ...plain, keptDataUsed: true })).not.toContain('keptDataUsed')
+  })
+
+  it('plugins list says Safe Mode is on and why', () => {
+    const at = new Date(2026, 11, 4, 9, 30, 5).getTime()
+    const row = { id: 'a', version: '1.0.0', status: 'stopped', trust: 'trusted', permissions: [] }
+    const lines = (humanFor('plugins-list', { plugins: [row], kept: [], safeMode: true, safeModeBy: 'crash-loop', safeModeAt: at }) as string).split('\n')
+    expect(lines.slice(0, 2)).toEqual([
+      'Safe Mode is on: no plugin runs',
+      'the Host stopped 3 times within 10 minutes while starting plugins (2026-12-04 09:30:05); turn off or remove the plugin at fault, then astera plugins safe-mode --off'
+    ])
+    // Turned on by a person: only that it is on
+    const person = (humanFor('plugins-list', { plugins: [row], kept: [], safeMode: true }) as string).split('\n')
+    expect(person[0]).toBe('Safe Mode is on: no plugin runs')
+    expect(person[1]).not.toContain('the Host stopped')
+  })
+
+  // PE-D part 1: a new copy under its check, and the last rollback, as the app shows them
+  it('plugins get and list say checking and the rollback', () => {
+    const rolledBack = { from: '1.1.0', to: '1.0.0', reason: 'activate threw: boom', at: 1 }
+    const plain = { id: 'a', version: '1.1.0', status: 'running', enabled: true }
+    expect(humanFor('plugins-get', { ...plain, checking: true })).toBe(`checking that it starts\n${humanFor('projects-get', plain)}`)
+    expect(humanFor('plugins-get', { ...plain, version: '1.0.0', rolledBack })).toBe(
+      `rolled back from 1.1.0 to 1.0.0: activate threw: boom\n${humanFor('projects-get', { ...plain, version: '1.0.0' })}`
+    )
+    // The install's answer says the check began, once, and keeps its operation id among the fields
+    const installed = humanFor('plugins-install', { ...plain, checking: true, operationId: 'op-1', activation: 'checking' }) as string
+    expect(installed).toBe(`checking that it starts\n${humanFor('projects-get', { ...plain, operationId: 'op-1' })}`)
+    // An update to a disabled plugin is checked once it starts
+    expect(humanFor('plugins-catalog-install', { ...plain, status: 'disabled', enabled: false, activation: 'checking' })).toBe(
+      `checked once it starts\n${humanFor('projects-get', { ...plain, status: 'disabled', enabled: false })}`
+    )
+    const out = humanFor('plugins-list', {
+      plugins: [
+        { id: 'a', version: '1.1.0', status: 'running', trust: 'trusted', permissions: [], checking: true, source: { kind: 'folder', path: '/a' } },
+        { id: 'b', version: '1.0.0', status: 'running', trust: 'trusted', permissions: [], rolledBack, source: { kind: 'folder', path: '/b' } },
+        { id: 'c', version: '1.0.0', status: 'running', trust: 'trusted', permissions: [], source: { kind: 'folder', path: '/c' } }
+      ]
+    }) as string
+    const [a, b, c] = out.split('\n')
+    expect(a).toMatch(/checking that it starts$/)
+    expect(b).toMatch(/rolled back from 1\.1\.0 to 1\.0\.0: activate threw: boom$/)
+    expect(c).not.toMatch(/checking|rolled back/)
+  })
+})
+
+// PE-B part 1: astera plugins grants
+describe('plugins grants, for a person', () => {
+  it('lists origins, secrets and stored size', () => {
+    const body = {
+      id: 'http-client',
+      origins: [
+        { origin: 'https://api.example.com', access: 'send', private: false, at: 1, by: 'install' },
+        { origin: 'http://localhost:3000', access: 'read', private: true, at: 2, by: 'prompt' }
+      ],
+      secrets: [{ name: 'token', origins: ['https://api.example.com'] }],
+      storageBytes: 2048
+    }
+    expect(humanFor('plugins-grants', body)).toBe(
+      [
+        'https://api.example.com  read and send  (allowed at install)',
+        'http://localhost:3000  read, this computer or local network  (allowed when asked)',
+        'secret token: sent to https://api.example.com',
+        'stored panel state: 2048 bytes'
+      ].join('\n')
+    )
+    expect(humanFor('plugins-grants', { id: 'x', origins: [], secrets: [], storageBytes: 2 })).toBe(['no addresses allowed', 'no secrets', 'stored panel state: 2 bytes'].join('\n'))
+  })
+})
+
+// Final review m16: a revoke that matched nothing says so before the list
+describe('plugins grants --revoke-origin that matched nothing', () => {
+  it('says nothing was taken back', () => {
+    const out = humanFor('plugins-grants', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: false })
+    expect(out?.split('\n')[0]).toBe('nothing was taken back: no such address or secret')
+    expect(humanFor('plugins-grants', { id: 'x', origins: [], secrets: [], storageBytes: 2, changed: true })?.split('\n')[0]).toBe('no addresses allowed')
+  })
+})
+
+// PE-B part 2: a check that could not tell says so under its row while its question waits
+describe('runs checks --human, a check that could not tell', () => {
+  it('says it could not tell, in its own words', () => {
+    const out = humanFor('runs-checks', {
+      runId: 'run_1',
+      tasks: [
+        {
+          id: 't1',
+          title: 'api',
+          status: 'blocked',
+          validation: { status: 'pending', checks: [{ configId: 'plugin:s', name: 'Sonar', status: 'error', unknown: true, summary: 'still pending after 30 minutes (the plugin said: queued)' }] },
+          review: { status: 'not-required' },
+          failureSummary: null
+        }
+      ]
+    })
+    expect(out).toContain('  Sonar could not tell: still pending after 30 minutes (the plugin said: queued)')
+    expect(out).not.toContain('could not run')
   })
 })

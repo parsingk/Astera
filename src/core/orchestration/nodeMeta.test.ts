@@ -244,3 +244,13 @@ describe('nodeMetaOf: an external agent working a Task (Phase 5 A1)', () => {
     ).toEqual({ kind: 'permission-ask', name: 'OpenCode' })
   })
 })
+
+// PE-B part 2: a check that could not tell blocks a round as one that could not be made does, and says so
+describe('a check that could not tell', () => {
+  const unsure = [check('Typecheck', 'passed'), { ...check('Sonar', 'error'), unknown: true as const }, check('Tests', 'not-run')]
+
+  it('is the blocked check of a failed or stopped Task, flagged as such', () => {
+    expect(nodeMetaOf(task({ status: 'failed', checks: unsure, provider: 'claude' }))).toEqual({ kind: 'failed', name: 'Sonar', unavailable: true, unknown: true })
+    expect(nodeMetaOf(task({ status: 'failed', checks: unsure, convergence: conv({ stopped: true }) }))).toEqual({ kind: 'stopped', failed: 'Sonar', unavailable: true, unknown: true })
+  })
+})

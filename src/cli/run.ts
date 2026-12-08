@@ -4,7 +4,8 @@
 // main() does not call itself inside this file, so importing this module (as the tests do) does not
 // terminate the process.
 import { approvalMessage, configureArgs, configureStdinError, doctorEnd, installPlugin, type PluginCall } from './plugins'
-import { catalogConfigureArgs, catalogInstall, disableAll, safeModeArgs, setSafeModeOffline } from './pluginCatalog'
+import { autoUpdateArgs, catalogConfigureArgs, catalogInstall, disableAll, rollbackPlugin, safeModeArgs } from './pluginCatalog'
+import { pluginEditWithoutHost } from './pluginsWithoutHost'
 import { pluginRegistryCommand } from './pluginRegistry'
 import { randomBytes, randomUUID } from 'node:crypto'
 import fsSync, { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -27,7 +28,8 @@ import { capabilityTable } from '../core/providers/capabilities'
 import { installFailureOf, resolveSkillsDir, skillsCommand } from './skills'
 import { extensionsCommand } from './extensions'
 import { pluginDevCommand } from './pluginDev'
-import { chokidarWatch, devEventLine, runPluginDev } from './pluginDevWatch'
+import { readConsoleLine } from './consoleLine'
+import { chokidarWatch, devEventLine, runPluginDev, type DevEvent } from './pluginDevWatch'
 import { agentProfilesCommand } from './agentProfiles'
 import { auditCommand, policiesCommand } from './audit'
 import { readExtensionRegistry } from '../core/extensions/registry'
@@ -88,7 +90,15 @@ const CLI_VERSION = typeof __ASTERA_VERSION__ === 'string' ? __ASTERA_VERSION__ 
 /** The plugin author's commands, answered in this process without a Host (cli/pluginDev.ts). */
 const PLUGIN_DEV_COMMANDS: readonly string[] = ['plugins-validate', 'plugins-init', 'plugins-pack', 'plugins-test']
 /** The registry's author and maintainer tools (Phase 4, cli/pluginRegistry.ts): answered here too, with no Host. */
-const PLUGIN_REGISTRY_COMMANDS: readonly string[] = ['plugins-publish', 'plugins-registry-validate', 'plugins-registry-sign', 'plugins-registry-keygen']
+const PLUGIN_REGISTRY_COMMANDS: readonly string[] = [
+  'plugins-publish',
+  'plugins-registry-validate',
+  'plugins-registry-sign',
+  'plugins-registry-keygen',
+  'plugins-registry-keys-sign',
+  'plugins-registry-stamp',
+  'plugins-registry-snapshot'
+]
 import {
   DEFAULT_WAIT_TIMEOUT_MS
 } from '../core/orchestration/types'
@@ -193,12 +203,12 @@ export function connectFailureEnd(a: {
     return {
       fallback: false,
       code: 'VERSION_MISMATCH',
-      message: `the Host at ${a.address} speaks a different protocol version — it is running, so its state was not read from the file`
+      message: `the Host at ${a.address} speaks a different protocol version. It is running, so its state was not read from the file`
     }
   return {
     fallback: false,
     code: SILENT_HOST_CODE,
-    message: `the Host at ${a.address} accepted the connection but did not say hello — it is running and not answering, so its state was not read from the file`
+    message: `the Host at ${a.address} accepted the connection but did not say hello. It is running and not answering, so its state was not read from the file`
   }
 }
 
@@ -251,7 +261,7 @@ export function ensureTrailingNewline(text: string): string {
 export function stdinMissingError(a: { keys: readonly string[]; text: string }): string | null {
   if (a.keys.length === 0 || a.text !== '') return null
   const flags = a.keys.map((k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(', ')
-  return `${flags} read nothing from standard input — send the text in, or give the flag a value`
+  return `${flags} read nothing from standard input: send the text in, or give the flag a value`
 }
 
 /** Fills the wantsStdin keys parseArgs collected (the flags whose value was '-') with the stdin
@@ -313,7 +323,7 @@ export function argsForCall(a: {
 
 /** The commands that take a project (`--project <path>`): the lists a project narrows. The global
  *  `--project`, before the command, fills theirs in (`withDefaultProject`). */
-const PROJECT_COMMANDS: ReadonlySet<string> = new Set(['jobs-list', 'runs-list', 'sessions-list'])
+const PROJECT_COMMANDS: ReadonlySet<string> = new Set(['jobs-list', 'runs-list', 'sessions-list', 'plugins-call'])
 
 /**
  * The global `--project` as the default of a command's own (CLI spec §24).
@@ -411,7 +421,7 @@ export function requestForHost(a: {
   return {
     error: {
       code: codeForStatus(501),
-      message: `the Host at ${a.address} does not keep request receipts — it is an older build, and --request-id cannot protect this call against it`
+      message: `the Host at ${a.address} does not keep request receipts: it is an older build, and --request-id cannot protect this call against it`
     }
   }
 }
@@ -961,8 +971,12 @@ export function resolveGuidePath(a: {
   /** The skills folder beside this binary, or undefined when none was found. */
   bundled?: string
   /** Which guide. `astera help` is the orchestration guide; `astera browser help` the browser's;
-   *  `astera app help` the agent app workspace's. */
-  guide?: 'orchestration' | 'browser' | 'app'
+   *  `astera app help` the agent app workspace's; `astera plugins guide` the plugin authoring guide, and with `--api` the
+   *  plugin SDK reference. */
+  guide?: 'orchestration' | 'browser' | 'app' | 'plugin-authoring' | 'plugin-api'
+  /** Whether a file is there. Only the reference asks: docs/plugin-api.md is its one source, which the package copies
+   *  beside the guides (electron-builder.yml) and a development tree does not, so there it is read from docs/. */
+  exists?: (p: string) => boolean
 }): { ok: true; path: string } | { ok: false; error: string } {
   const dir =
     typeof a.args.skillsDir === 'string' && a.args.skillsDir.length > 0
@@ -974,7 +988,22 @@ export function resolveGuidePath(a: {
       error:
         'ASTERA_SKILLS is not set, no --skills-dir was given, and no resources/skills was found beside this build'
     }
-  const file = a.guide === 'browser' ? 'browser-guide.md' : a.guide === 'app' ? 'app-guide.md' : 'orchestration-guide.md'
+  if (a.guide === 'plugin-api') {
+    const beside = path.join(dir, 'plugin-api.md')
+    const inTree = path.resolve(dir, '..', '..', 'docs', 'plugin-api.md')
+    // docs/ only where it is (a development tree): a package missing its copy names that copy, the path it should hold
+    // (final review I2), never a docs/ path no package has
+    const useTree = a.exists !== undefined && !a.exists(beside) && a.exists(inTree)
+    return { ok: true, path: useTree ? inTree : beside }
+  }
+  const file =
+    a.guide === 'browser'
+      ? 'browser-guide.md'
+      : a.guide === 'app'
+        ? 'app-guide.md'
+        : a.guide === 'plugin-authoring'
+          ? 'plugin-authoring-guide.md'
+          : 'orchestration-guide.md'
   return { ok: true, path: path.join(dir, file) }
 }
 
@@ -984,7 +1013,7 @@ export function readGuide(
   try {
     return { ok: true, content: readFileSync(guidePath, 'utf8') }
   } catch {
-    return { ok: false, error: `cannot read ${guidePath} — is resources/skills packaged?` }
+    return { ok: false, error: `cannot read ${guidePath}. Is resources/skills packaged?` }
   }
 }
 
@@ -1188,8 +1217,8 @@ export async function main(): Promise<void> {
   /** `help`, `browser-help` and `app-help` are all the same shape: resolve the named guide, read it,
    *  print it, exit 0 — or `fail` through the usual seam when it cannot be found or read. One
    *  function rather than three copies, so a change to the shape cannot land in only two of them. */
-  const printGuideOrExit = (guide?: 'orchestration' | 'browser' | 'app'): never => {
-    const resolved = resolveGuidePath({ args: parsed.args, env: process.env, bundled: bundledSkills(), guide })
+  const printGuideOrExit = (guide?: 'orchestration' | 'browser' | 'app' | 'plugin-authoring' | 'plugin-api'): never => {
+    const resolved = resolveGuidePath({ args: parsed.args, env: process.env, bundled: bundledSkills(), guide, exists: existsSync })
     if (!resolved.ok) fail({ code: 'FAILED', message: resolved.error })
     const guideFile = readGuide(resolved.path)
     if (!guideFile.ok) fail({ code: 'FAILED', message: guideFile.error })
@@ -1204,6 +1233,9 @@ export async function main(): Promise<void> {
 
   // The app workspace guide works without a server too, the same shape as browser-help above.
   if (parsed.cmd === 'app-help') printGuideOrExit('app')
+
+  // The plugin authoring guide and the SDK reference (PE-B part 4) work without a Host too, the same shape again
+  if (parsed.cmd === 'plugins-guide') printGuideOrExit(parsed.args.api === true ? 'plugin-api' : 'plugin-authoring')
 
   // **세션 밖에서도 Host 를 찾는다**(설계 §4). 세션 안이면 앱이 자기 프로필 폴더를 실어 보내고
   // (`ASTERA_PROFILE_DIR`), 주소도 보고 큐도 그 폴더에서 나온다. 주소 하나로는 못 한다 — 주소는 그
@@ -1266,6 +1298,12 @@ export async function main(): Promise<void> {
     if ('error' in safe) fail({ code: 'INVALID_ARGUMENTS', message: safe.error })
     args = { on: safe.on }
   }
+  // PE-D part 2b: auto-update on or off, as the Host takes it
+  if (parsed.cmd === 'plugins-auto-update') {
+    const auto = autoUpdateArgs(args)
+    if ('error' in auto) fail({ code: 'INVALID_ARGUMENTS', message: auto.error })
+    args = auto.args
+  }
   const lifted = liftRequestId(args)
   if ('error' in lifted) fail({ code: 'INVALID_ARGUMENTS', message: lifted.error })
   args = withDefaultProject({ cmd: parsed.cmd, args: lifted.args, project: parsed.project })
@@ -1312,7 +1350,7 @@ export async function main(): Promise<void> {
     if (!written.ok)
       fail({
         code: 'HOST_NOT_RUNNING',
-        message: `${reason} — and the report could not be recorded either: ${written.error}`,
+        message: `${reason}, and the report could not be recorded either: ${written.error}`,
         details: lost
       })
     // 다른 모든 응답과 같은 봉투로 나간다 — 이것만 예외면 `jq .ok` 가 이 한 경우에만 null 이 된다.
@@ -1547,18 +1585,54 @@ export async function main(): Promise<void> {
         conn.close()
       }
     }
+    // PE-B part 3 (the person's choice, 2026-12-03): one connection held open for as long as dev runs, which holds its
+    // install; when it closes, however this process ended, the Host removes that install keeping its settings and secrets
+    const hold = async (id: string): Promise<{ release(): void } | null> => {
+      const conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
+      if ('error' in conn) return null
+      try {
+        const token = workloadTokenFor({ env: process.env, platform: process.platform, home: homedir(), profileDir, address })
+        const held = await callHost({ conn, cmd: 'plugins-dev-hold', args: { id }, sessionId, request: undefined, timeoutMs: clientTimeoutMs({ cmd: 'plugins-dev-hold', args: { id } }), ...(token === undefined ? {} : { token }) })
+        if (!('status' in held) || held.status !== 200) {
+          conn.close()
+          return null
+        }
+      } catch {
+        conn.close()
+        return null
+      }
+      return { release: () => conn.close() }
+    }
+    const emit = (e: DevEvent): void => {
+      if (mode !== 'quiet') out(mode === 'human' ? terminalSafe(devEventLine(e)) : jsonSafe(okEnvelope('plugins-dev', e)))
+    }
     const done = await runPluginDev({
       args,
       cwd: process.cwd(),
       version: CLI_VERSION,
       call,
+      hold,
       watch: chokidarWatch,
-      emit: (e) => {
-        if (mode !== 'quiet') out(mode === 'human' ? terminalSafe(devEventLine(e)) : jsonSafe(okEnvelope('plugins-dev', e)))
-      },
+      emit,
+      // PE-B part 3: a folder asking for more is asked about here, in dev's own console (CONIN$ on Windows, the terminal
+      // elsewhere). Once the console is open the prompt is printed, or in --json output an asking event says an answer is
+      // awaited after the needsApproval question. y or yes installs, anything else does not.
+      ...(mode === 'quiet'
+        ? {}
+        : {
+            ask: () => {
+              const read = readConsoleLine({
+                onOpen: () => (mode === 'human' ? void process.stdout.write('Install with these? [y/N] ') : emit({ event: 'asking', prompt: 'Install with these? [y/N]' }))
+              })
+              return { answer: read.line.then((l) => (l === null ? null : /^\s*y(?:es)?\s*$/i.test(l))), cancel: () => read.cancel() }
+            }
+          }),
+      // Stopping removes the install dev made before runPluginDev returns (the removal waits at most 10 s for the Host)
       onStop: (stop) => {
         process.once('SIGINT', stop)
         process.once('SIGTERM', stop)
+        // A terminal closed under it stops it the same way
+        process.once('SIGHUP', stop)
       }
     })
     if (!done.ok) fail(done.error)
@@ -1604,11 +1678,25 @@ export async function main(): Promise<void> {
       const found = await otherProtocolHost({ profileDir, platform: process.platform, tmpDir: os.tmpdir() })
       if (found !== null) fail(siblingHostError({ found, cliProtocol: HOST_PROTOCOL }))
     }
-    // Safe Mode with no Host (Phase 4): set in the profile, for when the app does not start; a Host that starts reads it
-    if (parsed.cmd === 'plugins-safe-mode') {
-      if (sessionId !== '')
-        fail({ code: 'PERMISSION_DENIED', message: 'plugins safe-mode is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)' })
-      return { status: 200, body: await setSafeModeOffline(profileDir, args.on === true) }
+    // Safe Mode (Phase 4), turning plugins off and removing one (PE-D part 3, spec §5.3) with no Host: edited in the profile
+    // under the lock a starting Host waits for, for when the app or the Host does not start. Never for a command already
+    // sent (`lost`): that Host may have done it before it fell.
+    const edited = await pluginEditWithoutHost({
+      cmd: parsed.cmd,
+      args,
+      profileDir,
+      sessionId,
+      sent: lost !== undefined,
+      hostThere: async () => {
+        const again = await connectHost({ address, profileDir, app: CLI_VERSION, log: () => {} })
+        if ('error' in again) return again.error !== 'unreachable'
+        again.close()
+        return true
+      }
+    })
+    if (edited !== null) {
+      if ('error' in edited) fail(edited.error)
+      return edited.answer
     }
     if (!fileAnswerable(parsed.cmd)) unreachable(reason, lost)
     const stateFile = path.join(profileDir, 'orchestration.json')
@@ -1680,7 +1768,7 @@ export async function main(): Promise<void> {
         fail({ code: end.code, message: end.message, ...(end.details ? { details: end.details } : {}) })
       }
       return withoutHost(
-        `cannot reach the Host at ${address} (${conn.error}) — start one with \`astera host start\``
+        `cannot reach the Host at ${address} (${conn.error}); start one with \`astera host start\``
       )
     }
     // **말할 줄 아는지 먼저 본다.** 이 기능을 알리지 않은 Host 는 `orch-call` 을 모르는 메시지로
@@ -1777,6 +1865,29 @@ export async function main(): Promise<void> {
         fail({
           code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
           message: approvalMessage(installed.approve, { agent: sessionId !== '' }).replace('astera plugins install', 'astera plugins catalog-install'),
+          details: { plugin: installed.approve }
+        })
+      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      if ('stuck' in installed) fail({ code: SILENT_HOST_CODE, message: installed.stuck, details: lost })
+      if ('unreachable' in installed) return withoutHost(installed.unreachable, lost)
+      return installed
+    }
+    // **`plugins rollback` is the catalog install of an older version** (PE-D part 2b): shown with what happens to the data,
+    // and installed only with an approval and the data choice, on this one connection
+    if (parsed.cmd === 'plugins-rollback') {
+      const installed = await keepaliveDuring(keepalive, () =>
+        rollbackPlugin({
+          args,
+          request: carried.send,
+          call: (cmd, callArgs, request) =>
+            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+        })
+      )
+      conn.close()
+      if ('approve' in installed)
+        fail({
+          code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
+          message: approvalMessage(installed.approve, { agent: sessionId !== '' }).replace('astera plugins install', 'astera plugins rollback'),
           details: { plugin: installed.approve }
         })
       const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })

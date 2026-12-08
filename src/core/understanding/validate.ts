@@ -76,7 +76,7 @@ function readNode(v: unknown, at: string, sink: string[]): FlowNode | string {
   for (const e of v.next) {
     if (!isObj(e) || !isStr(e.targetId)) return `${at}: next 의 간선이 targetId 를 잃었다`
     if (typeof e.condition === 'string' && e.condition.length > MAX_CONDITION)
-      return `${at}: 분기 조건이 ${MAX_CONDITION}자를 넘는다 ("${e.condition.slice(0, 30)}…") — 조건은 문장이 아니라 딱지다`
+      return `${at}: 분기 조건이 ${MAX_CONDITION}자를 넘는다 ("${e.condition.slice(0, 30)}…"). 조건은 문장이 아니라 딱지다`
     next.push(
       typeof e.condition === 'string'
         ? { targetId: e.targetId, condition: e.condition }
@@ -134,7 +134,7 @@ export function validateRecord(
   const cited: string[] = []
   const flow = readFlow(raw.flow, 'flow', cited)
   if (typeof flow === 'string') return bad(flow)
-  if (flow.length === 0) return bad('flow 가 비어 있다 — 흐름 없는 설명은 화면이 그릴 것이 없다')
+  if (flow.length === 0) return bad('flow 가 비어 있다. 흐름 없는 설명은 화면이 그릴 것이 없다')
 
   if (!Array.isArray(raw.decisions)) return bad('decisions 가 배열이 아니다')
   const decisions: ValidatedRecord['decisions'] = []
@@ -147,7 +147,7 @@ export function validateRecord(
   }
 
   if (!Array.isArray(raw.implementation) || raw.implementation.length === 0)
-    return bad('implementation 이 비어 있다 — 근거 없는 설명이다 (§24-12)')
+    return bad('implementation 이 비어 있다. 근거 없는 설명이다 (§24-12)')
   const implementation: ValidatedRecord['implementation'] = []
   for (const i of raw.implementation) {
     if (!isObj(i) || !isStr(i.role) || !isStr(i.path))
@@ -175,7 +175,7 @@ export function validateRecord(
   const needsReview = raw.needsReview === true
   const needsReviewReason = typeof raw.needsReviewReason === 'string' ? raw.needsReviewReason : undefined
   if (needsReview && !isStr(needsReviewReason))
-    return bad('needsReview 인데 사유가 없다 — §24-13 은 사유까지가 계약이다')
+    return bad('needsReview 인데 사유가 없다. §24-13 은 사유까지가 계약이다')
 
   return {
     ok: true,

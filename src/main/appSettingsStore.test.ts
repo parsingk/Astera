@@ -626,6 +626,23 @@ describe('theme', () => {
   })
 })
 
+// PE-D part 3 final review m10: the crash loop the desktop notification last told of, so a restart does not tell it again
+describe('AppSettingsStore and the crash loop told', () => {
+  it('remembers the crash loop it last told of across a reload, and forgets it with a corrupt file', async () => {
+    const f = file()
+    const a = new AppSettingsStore(f)
+    await a.load()
+    expect(a.getPluginsCrashLoopToldAt()).toBeNull()
+    await a.setPluginsCrashLoopToldAt(1234)
+    const b = new AppSettingsStore(f)
+    await b.load()
+    expect(b.getPluginsCrashLoopToldAt()).toBe(1234)
+    await fs.writeFile(f, '{ not json', 'utf8')
+    await b.load()
+    expect(b.getPluginsCrashLoopToldAt()).toBeNull()
+  })
+})
+
 describe('AppSettingsStore desktop notifications', () => {
   it('defaults: the two stopped-work events on, the two progress events off', async () => {
     const s = new AppSettingsStore(file())
@@ -633,18 +650,22 @@ describe('AppSettingsStore desktop notifications', () => {
     expect(s.getDesktopNotify()).toEqual({
       inputNeeded: true,
       limitWaiting: true,
-      accountSwitched: false
+      accountSwitched: false,
+      pluginRevoked: true,
+      pluginsCrashLoop: true
     })
   })
 
-  it('stores and reloads all four', async () => {
+  it('stores and reloads every flag', async () => {
     const f = file()
     const a = new AppSettingsStore(f)
     await a.load()
     await a.setDesktopNotify({
       inputNeeded: false,
       limitWaiting: true,
-      accountSwitched: true
+      accountSwitched: true,
+      pluginRevoked: false,
+      pluginsCrashLoop: false
     })
 
     const b = new AppSettingsStore(f)
@@ -652,7 +673,9 @@ describe('AppSettingsStore desktop notifications', () => {
     expect(b.getDesktopNotify()).toEqual({
       inputNeeded: false,
       limitWaiting: true,
-      accountSwitched: true
+      accountSwitched: true,
+      pluginRevoked: false,
+      pluginsCrashLoop: false
     })
   })
 
@@ -664,7 +687,7 @@ describe('AppSettingsStore desktop notifications', () => {
     await fs.writeFile(
       f,
       JSON.stringify({
-        desktopNotify: { inputNeeded: 'no', limitWaiting: 0, accountSwitched: 'yes' }
+        desktopNotify: { inputNeeded: 'no', limitWaiting: 0, accountSwitched: 'yes', pluginRevoked: 'no', pluginsCrashLoop: 'no' }
       }),
       'utf8'
     )
@@ -673,7 +696,9 @@ describe('AppSettingsStore desktop notifications', () => {
     expect(s.getDesktopNotify()).toEqual({
       inputNeeded: true, // not an explicit false
       limitWaiting: true, // not an explicit false
-      accountSwitched: false // not an explicit true
+      accountSwitched: false, // not an explicit true
+      pluginRevoked: true, // not an explicit false
+      pluginsCrashLoop: true // not an explicit false
     })
   })
 
@@ -693,7 +718,9 @@ describe('AppSettingsStore desktop notifications', () => {
     expect(s.getDesktopNotify()).toEqual({
       inputNeeded: true, // not an explicit false
       limitWaiting: true, // not an explicit false
-      accountSwitched: false // not an explicit true
+      accountSwitched: false, // not an explicit true
+      pluginRevoked: true, // absent
+      pluginsCrashLoop: true // absent
     })
   })
 
@@ -706,7 +733,9 @@ describe('AppSettingsStore desktop notifications', () => {
       expect(s.getDesktopNotify()).toEqual({
         inputNeeded: true,
         limitWaiting: true,
-        accountSwitched: false
+        accountSwitched: false,
+        pluginRevoked: true,
+        pluginsCrashLoop: true
       })
     }
   })
@@ -720,7 +749,9 @@ describe('AppSettingsStore desktop notifications', () => {
     await s.setDesktopNotify({
       inputNeeded: false,
       limitWaiting: false,
-      accountSwitched: true
+      accountSwitched: true,
+      pluginRevoked: false,
+      pluginsCrashLoop: false
     })
     await fs.writeFile(f, '{ not json', 'utf8')
     const r = await s.load()
@@ -728,7 +759,9 @@ describe('AppSettingsStore desktop notifications', () => {
     expect(s.getDesktopNotify()).toEqual({
       inputNeeded: true,
       limitWaiting: true,
-      accountSwitched: false
+      accountSwitched: false,
+      pluginRevoked: true,
+      pluginsCrashLoop: true
     })
   })
 
@@ -739,7 +772,9 @@ describe('AppSettingsStore desktop notifications', () => {
     await s.setDesktopNotify({
       inputNeeded: true,
       limitWaiting: true,
-      accountSwitched: false
+      accountSwitched: false,
+      pluginRevoked: true,
+      pluginsCrashLoop: true
     })
     const parsed = JSON.parse(await fs.readFile(f, 'utf8')) as Record<string, unknown>
     expect(parsed.desktopNotify).toBeUndefined()

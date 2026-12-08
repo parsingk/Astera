@@ -252,7 +252,8 @@ export interface CheckResult {
   /** A run configuration's id, or `plugin:<pluginId>` for a completion check plugin's check. */
   readonly configId: string
   readonly name: string
-  /** `error`: a plugin's check could not be made (twice); the Task waits on a `check-unavailable` question. */
+  /** `error`: a plugin's check could not be made (twice), or, with `unknown`, could not tell whether the work passes;
+   *  the Task waits on a `check-unavailable` question. */
   readonly status: 'passed' | 'failed' | 'timed-out' | 'not-run' | 'error'
   readonly exitCode?: number
   /** The last 4000 characters of the check's output. */
@@ -270,6 +271,13 @@ export interface CheckResult {
   readonly externalUrl?: string
   /** A person let the round go on without this check; its status is `not-run`. */
   readonly skipped?: true
+  /** The check ran but could not tell whether this work passes (its status is `error`): its result was for another commit
+   *  or for a folder holding changes in no commit, it was still pending after 30 minutes, or it said so. */
+  readonly unknown?: true
+  /** The commit a completion check plugin's result named, as Astera judged it. */
+  readonly revision?: string
+  /** That commit was not the Task's, so the result is `unknown`. */
+  readonly revisionNotHead?: true
   /** The check ran outside any sandbox though the Task's workers were sandboxed: Claude Code on Windows has none. */
   readonly outsideSandbox?: true
   /** The variables Astera's Credentials list kept from the check's environment, by name, never a value. */
@@ -423,6 +431,12 @@ export interface CompletionCheckDetail {
   readonly diagnosticsTotal?: number
   readonly externalUrl?: string
   readonly skipped?: true
+  /** It ran but could not tell whether the work passes; its status is `error`. */
+  readonly unknown?: true
+  /** The commit a completion check plugin's result named, as Astera judged it. */
+  readonly revision?: string
+  /** That commit was not the Task's, so the result is `unknown`. */
+  readonly revisionNotHead?: true
   readonly outsideSandbox?: true
   readonly hiddenEnv?: readonly string[]
 }

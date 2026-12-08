@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hello tools</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="panel.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Hello tools</h1>
+      <dl>
+        <dt>Greeting</dt>
+        <dd id="greeting">…</dd>
+      </dl>
+      <section aria-labelledby="asks-title">
+        <h2 id="asks-title">Waiting for you</h2>
+        <ul id="asks"></ul>
+        <p id="none">No agent is asking anything.</p>
+      </section>
+      <section aria-labelledby="calls-title">
+        <h2 id="calls-title">Agent activity</h2>
+        <ul id="calls"></ul>
+      </section>
+      <p id="note"></p>
+    </main>
+  </body>
+</html>

@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, npmNotice, permissionLabel, reasonLine, statusLabel, trustLabel } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, changelogOf, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, unusableLine, updateConfirm } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
+const ja = (key: MessageKey, params?: MessageParams): string => translate('ja', key, params)
+const es = (key: MessageKey, params?: MessageParams): string => translate('es', key, params)
 const lf = String.fromCharCode(10)
 
 const INSPECTION = {
@@ -43,6 +45,146 @@ describe('permissionLabel and statusLabel', () => {
   })
 })
 
+// PE-D part 1 (source pinning): the dialog names where the installed copy came from when the install changes it
+// PE-D part 2a: what the catalog says about an installed plugin
+describe('noticeLines', () => {
+  // PE-J design §2
+  it('adds a warning line for a deprecated plugin, naming its replacement when there is one', () => {
+    expect(noticeLines({ deprecated: { reason: 'Use Next', replacement: 'next', replacementName: 'Next Panel' } }, en)).toEqual([
+      { text: 'No longer maintained: Use Next', warning: true },
+      { text: 'Next Panel replaces it.', warning: false }
+    ])
+    expect(noticeLines({ deprecated: { reason: 'Gone' } }, en)).toEqual([{ text: 'No longer maintained: Gone', warning: true }])
+    for (const t of [ko, ja, es]) expect(noticeLines({ deprecated: { reason: 'R', replacement: 'n', replacementName: 'N' } }, t).map((l) => l.text).join(' ')).toMatch(/R[\s\S]*N/)
+  })
+
+  it('reads each notice in each language', () => {
+    const all = { update: { version: '0.3.0' }, replacement: { version: '0.2.0' }, catalogRevoked: 'leaks a token' }
+    expect(noticeLines(all, en)).toEqual([
+      { text: 'Update available: 0.3.0', warning: false },
+      { text: 'Install 0.2.0 instead.', warning: false },
+      { text: 'The catalog revoked this version: leaks a token', warning: true }
+    ])
+    expect(noticeLines({}, en)).toEqual([])
+    for (const t of [ko, ja, es]) {
+      const lines = noticeLines(all, t).map((l) => l.text)
+      expect(lines[0]).toContain('0.3.0')
+      expect(lines[1]).toContain('0.2.0')
+      expect(lines[2]).toContain('leaks a token')
+      expect(lines).not.toEqual(noticeLines(all, en).map((l) => l.text))
+    }
+  })
+})
+
+// PE-D part 3: what a removal kept and deleted, the kept data of a removed plugin, an install over it, and why Safe Mode
+// is on
+describe('removal, kept data and Safe Mode', () => {
+  it('removeDoneLines say what was kept and deleted in each language', () => {
+    const body = { id: 'a', removed: true, kept: { settings: 2, storageBytes: 10, backups: 1, dir: 'D:/p/plugins' }, deletedSecrets: ['api', 'token'] }
+    // Final review I4: where it was kept, and how to delete it
+    expect(removeDoneLines('Jira', body, en)).toEqual([
+      'Removed the Jira plugin. Its settings and panel data are kept in D:/p/plugins for an install from the same place. Delete them under Kept data of removed plugins, or with astera plugins remove --id a --delete-data.',
+      'Deleted its secrets: api, token. A token you gave it may still work at its service: revoke it there.'
+    ])
+    expect(removeDoneLines('Jira', { id: 'a', removed: true, deletedSecrets: [] }, en)).toEqual(['Removed the Jira plugin.'])
+    expect(removeDoneLines('Jira', { id: 'a', removed: true, deletedSecrets: [], warning: 'x' }, en)).toEqual(['Removed the Jira plugin, but something could not be deleted: x'])
+    for (const t of [ko, ja, es]) {
+      const lines = removeDoneLines('Jira', body, t)
+      expect(lines).toHaveLength(2)
+      expect(lines[0]).toContain('Jira')
+      expect(lines[0]).toContain('D:/p/plugins')
+      expect(lines[0]).toContain('astera plugins remove --id a --delete-data')
+      expect(lines[1]).toContain('api, token')
+      expect(lines).not.toEqual(removeDoneLines('Jira', body, en))
+    }
+  })
+
+  it('keptLine names the plugin, the day and what was kept', () => {
+    const at = new Date(2026, 11, 4, 9, 30).getTime()
+    const entry = { id: 'gone', keptAt: at, settings: 3, storageBytes: 2048, backups: 2, from: null }
+    expect(keptLine(entry, en)).toBe(`gone: kept on ${new Date(at).toLocaleDateString()} (settings: 3, panel data: 2.0KB, backups: 2)`)
+    for (const t of [ko, ja, es]) {
+      const line = keptLine(entry, t)
+      for (const part of ['gone', new Date(at).toLocaleDateString(), '2.0KB']) expect(line).toContain(part)
+      expect(line).not.toBe(keptLine(entry, en))
+    }
+  })
+
+  it('the install dialog says kept data will be used or deleted', () => {
+    const at = new Date(2026, 11, 4).getTime()
+    const day = new Date(at).toLocaleDateString()
+    const kept = (used: boolean) => ({ ...INSPECTION, kept: { from: { kind: 'npm' }, keptAt: at, used } })
+    expect(installPrompt(kept(true), 'D:/work/jira', en).body.split(lf)).toContain(`Uses the settings and panel data kept from the earlier install (${day}).`)
+    expect(installPrompt(kept(false), 'D:/work/jira', en).body.split(lf)).toContain(
+      `Deletes the settings and panel data kept from an earlier install from another place (${day}).`
+    )
+    expect(installPrompt(INSPECTION, 'D:/work/jira', en).body).not.toContain(day)
+    // Plugin agent tools design §1
+    const tools = { ...INSPECTION, agentTools: [{ name: 'query', title: 'Run a read', effect: 'read' }, { name: 'write', title: 'Run a write', effect: 'change' }] }
+    expect(installPrompt(tools, 'D:/work/jira', en).body.split(lf)).toContain('Agent tools: query, write (changes things)')
+    const updated = { ...INSPECTION, installed: { version: '0.9.0', change: { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], newTools: ['logs'], toolsNowChange: ['query'] } } }
+    expect(installPrompt(updated, 'D:/work/jira', en).body.split(lf)).toEqual(expect.arrayContaining(['New agent tools: logs', 'Agent tools that now change things: query']))
+    for (const t of [ko, ja, es]) {
+      expect(installPrompt(kept(true), 'D:/work/jira', t).body).toContain(day)
+      expect(installPrompt(kept(true), 'D:/work/jira', t).body).not.toBe(installPrompt(kept(false), 'D:/work/jira', t).body)
+    }
+  })
+
+  it('safeModeLine says why Safe Mode is on', () => {
+    const at = new Date(2026, 11, 4, 9, 30, 5).getTime()
+    const when = new Date(at).toLocaleString()
+    const body = { safeMode: true, safeModeBy: 'crash-loop', safeModeAt: at }
+    expect(safeModeLine(body, en)).toBe(
+      `Astera turned Safe Mode on at ${when}: the Host stopped 3 times within 10 minutes while starting plugins. Turn off or remove the plugin at fault, then turn Safe Mode off.`
+    )
+    expect(safeModeLine({ safeMode: true }, en)).toBeNull()
+    expect(safeModeLine({}, en)).toBeNull()
+    for (const t of [ko, ja, es]) {
+      expect(safeModeLine(body, t)).toContain(when)
+      expect(safeModeLine(body, t)).not.toBe(safeModeLine(body, en))
+    }
+  })
+})
+
+// PE-D part 1: a new copy under its check, and the last rollback
+describe('checkingLabel and rolledBackLine', () => {
+  it('a checking plugin and a rolled back one read as such in each language', () => {
+    const rolledBack = { from: '1.1.0', to: '1.0.0', reason: 'activate threw: boom', at: 1 }
+    expect(checkingLabel({ checking: true }, en)).toBe('Checking')
+    expect(checkingLabel({}, en)).toBeNull()
+    expect(rolledBackLine({ rolledBack }, en)).toBe('Rolled back from 1.1.0 to 1.0.0: activate threw: boom')
+    expect(rolledBackLine({}, en)).toBeNull()
+    expect(rolledBackLine({ rolledBack: { from: 1 } }, en)).toBeNull()
+    for (const t of [ko, ja, es]) {
+      expect(checkingLabel({ checking: true }, t)).not.toBe(checkingLabel({ checking: true }, en))
+      const line = rolledBackLine({ rolledBack }, t) ?? ''
+      for (const part of ['1.1.0', '1.0.0', 'activate threw: boom']) expect(line).toContain(part)
+      expect(line).not.toBe(rolledBackLine({ rolledBack }, en))
+    }
+  })
+})
+
+describe('installPrompt and a source change', () => {
+  const changed = (source: Record<string, unknown>) => ({ ...INSPECTION, installed: { version: '0.9.0', enabled: true, source, sourceChange: true, replaces: 'x' } })
+
+  it('names the folder it replaces', () => {
+    expect(installPrompt(changed({ kind: 'folder', path: 'D:/old' }), 'D:/new', en).body.split(lf)).toContain('It replaces 0.9.0, installed from the folder D:/old.')
+  })
+
+  it('names the catalog and publisher it replaces, or a catalog when they are unknown', () => {
+    const catalog = { kind: 'catalog', id: 'p', version: '0.9.0', sha256: 'a', url: 'u' }
+    expect(installPrompt(changed({ ...catalog, index: 'https://c/index.json', publisher: 'acme' }), 'D:/new', en).body.split(lf)).toContain(
+      'It replaces 0.9.0, installed from the catalog https://c/index.json, published by acme.'
+    )
+    expect(installPrompt(changed(catalog), 'D:/new', en).body.split(lf)).toContain('It replaces 0.9.0, installed from a catalog.')
+  })
+
+  it('keeps the plain line when the source does not change', () => {
+    const same = { ...INSPECTION, installed: { version: '0.9.0', enabled: true, source: { kind: 'npm', spec: 'p', version: '0.9.0' }, sourceChange: false } }
+    expect(installPrompt(same, 'D:/new', en).body.split(lf)).toContain('It replaces the installed version 0.9.0.')
+  })
+})
+
 describe('installPrompt (spec §31)', () => {
   // 2d final review M7: spec §31 lists the permissions, then the trust sentence, then the buttons.
   it('asks for each permission, all checked, and puts the trust sentence after them', () => {
@@ -57,8 +199,10 @@ describe('installPrompt (spec §31)', () => {
     expect(p.confirmLabel).toBe('Install')
   })
 
-  // 2d final review I2: an update asks again (design P6), and what the person withheld stays unchecked.
-  it('leaves unchecked on an update what was withheld before, and checks what is newly asked for', () => {
+  // 2d final review I2: an update asks again (design P6), and what the person withheld stays unchecked. PE-D part 2b: what
+  // the update newly asks for starts unchecked too, read from what the installed copy asked for when the Host does not
+  // say what changed
+  it('leaves unchecked on an update what was withheld before, and what is newly asked for', () => {
     const p = installPrompt(
       { ...INSPECTION, permissions: ['jobs.read', 'jobs.create', 'events.subscribe'], installed: { version: '0.9.0', enabled: true } },
       'D:/work/jira',
@@ -68,7 +212,7 @@ describe('installPrompt (spec §31)', () => {
     expect(p.choices).toEqual([
       { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
       { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create · not granted before', defaultChecked: false },
-      { id: 'events.subscribe', label: 'Subscribe to events', hint: 'events.subscribe', defaultChecked: true }
+      { id: 'events.subscribe', label: 'Subscribe to events', hint: 'events.subscribe · new in this version', defaultChecked: false }
     ])
   })
 
@@ -111,6 +255,216 @@ describe('installPrompt (spec §31)', () => {
 
   it('reads in Korean too', () => {
     expect(installPrompt(INSPECTION, 'D:/x', ko).footer).toContain('신뢰된 코드')
+  })
+})
+
+// PE-D part 2b: an update's dialog reads what the Host says it changes
+describe('an update’s dialog', () => {
+  const change = (over: Record<string, unknown> = {}) => ({ newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: [], ...over })
+  const update = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+    ...INSPECTION,
+    version: '1.1.0',
+    permissions: ['jobs.read', 'jobs.create', 'network.request'],
+    installed: { version: '1.0.0', enabled: true, change: change(over) },
+    ...extra
+  })
+  const PREVIOUS = { permissions: ['jobs.read'], requested: ['jobs.read', 'jobs.create'] }
+
+  it('a new permission starts unchecked, a withheld one says it was not granted before', () => {
+    const p = installPrompt(update({ newPermissions: ['network.request'] }), 'D:/work/jira', en, PREVIOUS)
+    expect(p.choices).toEqual([
+      { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
+      { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create · not granted before', defaultChecked: false },
+      { id: 'network.request', label: expect.any(String), hint: 'network.request · new in this version', defaultChecked: false }
+    ])
+  })
+
+  it('a new origin and a widened one start unchecked', () => {
+    const network = [
+      { origin: 'https://a.example', access: 'send' },
+      { origin: 'https://b.example', access: 'read' }
+    ]
+    const p = installPrompt(
+      update({ newOrigins: [{ origin: 'https://a.example', access: 'send', widened: true }, { origin: 'https://b.example', access: 'read' }] }, { network }),
+      'D:/work/jira',
+      en,
+      { ...PREVIOUS, network: [{ origin: 'https://a.example', access: 'read' }], origins: [{ origin: 'https://a.example', access: 'read' }] }
+    )
+    const origins = p.choices.filter((c) => c.id.startsWith('origin:'))
+    expect(origins.map((c) => [c.id, c.defaultChecked, c.hint])).toEqual([
+      ['origin:https://a.example', false, 'https://a.example · new in this version'],
+      ['origin:https://b.example', false, 'https://b.example · new in this version']
+    ])
+  })
+
+  it('says what it no longer asks for and a lower trust level', () => {
+    const p = installPrompt(update({ removedPermissions: ['tasks.read'], trust: { from: 'trusted', to: 'restricted-ui', raised: false } }), 'D:/work/jira', en, PREVIOUS)
+    expect(p.body.split(lf)).toContain('No longer asks for: Read tasks')
+    expect(p.body.split(lf)).toContain('Its trust level goes from Trusted code to Restricted UI.')
+    expect(updateConfirm(update({ trust: { from: 'trusted', to: 'restricted-ui', raised: false } }), en)).toBeNull()
+  })
+
+  it('going back offers the restore, checked, in its own group; without a backup a warning line', () => {
+    const at = Date.UTC(2026, 11, 3)
+    const back = installPrompt(update({ downgrade: true, backup: { version: '0.9.0', at } }, { version: '0.9.0' }), 'D:/work/jira', en, PREVIOUS)
+    expect(back.body.split(lf)).toContain('This goes back from 1.0.0 to 0.9.0.')
+    const restore = back.choices.find((c) => c.id === 'data:restore')
+    expect(restore).toEqual({
+      id: 'data:restore',
+      label: `Restore the data backed up from 0.9.0 on ${new Date(at).toLocaleDateString()}`,
+      hint: 'Settings and panel data changed since are replaced. Secrets stay as they are. Today’s data is backed up first.',
+      group: 'Data',
+      defaultChecked: true
+    })
+    const bare = installPrompt(update({ downgrade: true }, { version: '0.9.0' }), 'D:/work/jira', en, PREVIOUS)
+    expect(bare.choices.some((c) => c.id === 'data:restore')).toBe(false)
+    expect(bare.body.split(lf)).toContain('No data was backed up from 0.9.0: today’s data stays, and the older version may not read it.')
+  })
+
+  it('a raised trust level or another publisher asks first, with no button focused', () => {
+    const raised = updateConfirm(update({ trust: { from: 'restricted-ui', to: 'trusted', raised: true } }), en)
+    expect(raised).toMatchObject({ title: 'Jira asks for more trust', confirmLabel: 'Continue', focusNone: true })
+    expect(raised?.body.split(lf)[0]).toBe('Its trust level goes from Restricted UI to Trusted code.')
+    expect(raised?.body).toContain(PLUGIN_TRUST_WARNING)
+    const other = updateConfirm(update({ publisher: { from: 'acme', to: 'evil' } }), en)
+    expect(other).toMatchObject({ title: 'Jira comes from another publisher', body: 'It was published by acme; this version is published by evil.', focusNone: true })
+    expect(updateConfirm(update(), en)).toBeNull()
+    expect(updateConfirm(INSPECTION, en)).toBeNull()
+  })
+
+  it('splitChoices takes data:restore out of the grant', () => {
+    expect(splitChoices(['jobs.read', 'data:restore'])).toEqual({ grant: ['jobs.read'], data: 'restore' })
+    expect(splitChoices(['jobs.read'])).toEqual({ grant: ['jobs.read'] })
+  })
+
+  // Final review M8: what is new is worded from the Host's items, in the person's language
+  it('a wait on changes is worded from its items in each language', () => {
+    const items = {
+      permissions: ['network.request'],
+      origins: [{ origin: 'https://b.example', access: 'read' }],
+      trust: { from: 'restricted-ui', to: 'trusted' },
+      publisher: { from: 'acme', to: 'other' }
+    }
+    const plugin = { autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why: 'changes', detail: 'new permission network.request', items } }
+    for (const t of [en, ko, ja, es]) {
+      const [line] = autoUpdateLines(plugin, t)
+      expect(line.text).toContain(permissionLabel('network.request', t))
+      expect(line.text).toContain('https://b.example')
+      expect(line.text).toContain(`${trustLabel('restricted-ui', t)} → ${trustLabel('trusted', t)}`)
+      expect(line.text).toContain('acme → other')
+      expect(line.text).not.toContain('new permission')
+    }
+    const unread = autoUpdateLines({ autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why: 'changes', items: { permissions: [], origins: [], unreadable: true } } }, en)
+    expect(unread[0].text).toBe('Waiting to update to 0.2.0: it asks for something new (the installed copy cannot be read).')
+    // With no version (the check is off and no update is offered), the line still reads
+    expect(autoUpdateLines({ autoUpdate: true, autoUpdateWaits: { why: 'check-off' } }, en)[0].text).toBe('Updates by itself only while the catalog is checked automatically.')
+  })
+
+  it('autoUpdateLines and autoUpdateConfirm read each case in each language', () => {
+    const wait = (why: string, detail?: string) => ({ autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why, ...(detail ? { detail } : {}) } })
+    expect(autoUpdateLines(wait('changes', 'new permission network.request'), en)).toEqual([
+      { text: 'Waiting to update to 0.2.0: it asks for something new (new permission network.request).', warning: false }
+    ])
+    expect(autoUpdateLines(wait('settings', 'token'), en)[0].text).toBe('Waiting to update to 0.2.0: it needs settings (token).')
+    expect(autoUpdateLines(wait('check-off'), en)[0].text).toBe('Updates by itself only while the catalog is checked automatically.')
+    expect(autoUpdateLines(wait('rolled-back'), en)[0].text).toBe('0.2.0 failed its check before, so it is not installed by itself.')
+    expect(autoUpdateLines(wait('failed', 'boom'), en)).toEqual([{ text: 'Could not update to 0.2.0 by itself: boom', warning: true }])
+    const both = { autoUpdated: { from: '0.1.0', to: '0.2.0', at: 1 }, autoUpdateSkip: '0.3.0' }
+    expect(autoUpdateLines(both, en).map((l) => l.text)).toEqual(['Updated by itself from 0.1.0 to 0.2.0', '0.3.0 skipped'])
+    expect(autoUpdateLines({}, en)).toEqual([])
+    for (const t of [ko, ja, es]) {
+      const lines = autoUpdateLines({ ...wait('changes', 'x'), ...both }, t).map((l) => l.text)
+      expect(lines.join(' ')).toContain('0.2.0')
+      expect(lines.join(' ')).toContain('0.3.0')
+      expect(lines).not.toEqual(autoUpdateLines({ ...wait('changes', 'x'), ...both }, en).map((l) => l.text))
+    }
+    expect(autoUpdateConfirm({ displayName: 'Jira', trust: 'trusted' }, en)).toMatchObject({ title: 'Let Jira update by itself?', confirmLabel: 'Continue' })
+    expect(autoUpdateConfirm({ displayName: 'Jira', trust: 'trusted' }, en)?.body).toContain('Jira runs code on this computer.')
+    expect(autoUpdateConfirm({ displayName: 'Hello', trust: 'restricted-ui' }, en)).toBeNull()
+  })
+
+  // PE-E part 1: an auto-update a person cancelled waits on that version, and the row says so
+  it('autoUpdateLines says a cancelled version', () => {
+    expect(autoUpdateLines({ autoUpdate: true, autoUpdateCancelled: '0.3.0' }, en)).toEqual([{ text: 'Does not update to 0.3.0 by itself: you cancelled it.', warning: false }])
+    for (const t of [ko, ja, es]) {
+      const [line] = autoUpdateLines({ autoUpdate: true, autoUpdateCancelled: '0.3.0' }, t)
+      expect(line.text).toContain('0.3.0')
+      expect(line.text).not.toBe('Does not update to 0.3.0 by itself: you cancelled it.')
+    }
+    expect(autoUpdateLines({ autoUpdate: true, autoUpdateCancelled: 3 }, en)).toEqual([])
+  })
+})
+
+// PE-E part 1: what an install in flight is doing, and every version of a catalog entry
+describe('progressLine and changelogOf', () => {
+  const rec = (stage: string, o: Record<string, unknown> = {}) => ({ id: 'astera-hello-panel', stage, startedAt: 1, cancellable: stage !== 'committing', ...o })
+  it('progressLine reads each stage in each language', () => {
+    expect(progressLine(rec('downloading', { bytes: 1536, total: 4096 }), en)).toBe('Downloading 1.5KB of 4.0KB')
+    expect(progressLine(rec('downloading', { bytes: 1536 }), en)).toBe('Downloading 1.5KB')
+    // Final review minor 1: no byte count yet (npm's pack) is said with none, not as 0B
+    expect(progressLine(rec('downloading'), en)).toBe('Downloading')
+    expect(progressLine(rec('installing-dependencies'), en)).toBe('Installing dependencies')
+    expect(progressLine(rec('copying'), en)).toBe('Copying')
+    expect(progressLine(rec('committing'), en)).toBe('Placing it, can no longer be cancelled')
+    // A stage a newer Host names is shown by its name
+    expect(progressLine(rec('verifying'), en)).toBe('verifying')
+    // Final review minor 2: a cancel taken, still unwinding
+    expect(progressLine(rec('installing-dependencies', { cancellable: false, cancelling: true }), en)).toBe('Cancelling')
+    for (const t of [ko, ja, es]) {
+      const lines = ['downloading', 'installing-dependencies', 'copying', 'committing'].map((s) => progressLine(rec(s, { bytes: 1536, total: 4096 }), t))
+      expect(lines[0]).toContain('1.5KB')
+      expect(lines[0]).toContain('4.0KB')
+      expect(new Set(lines).size).toBe(4)
+      expect(lines).not.toEqual(['downloading', 'installing-dependencies', 'copying', 'committing'].map((s) => progressLine(rec(s, { bytes: 1536, total: 4096 }), en)))
+    }
+  })
+
+  it('changelogOf lists every version newest first', () => {
+    const entry = {
+      revokedVersions: { '0.9.0': 'leaks a token' },
+      // Final review I2: why each version cannot be used here, as the Host says it
+      unusable: { '2.0.0': 'astera', '1.10.0': 'platform' },
+      versions: [
+        { version: '0.9.0', releaseNotes: 'Old' },
+        { version: '1.10.0', releaseNotes: 'Newest', platforms: [{ os: 'linux', arch: 'x64' }, { os: 'darwin', arch: 'arm64' }] },
+        { version: '2.0.0', asteraRange: '>=9.0.0' },
+        { version: '1.2.0', platforms: [] },
+        { version: 7 }
+      ]
+    }
+    // Found by the PE-E part 1 real run: a version for another platform read as any other in the changelog
+    expect(changelogOf(entry)).toEqual([
+      { version: '2.0.0', notes: '', needs: 'astera', range: '>=9.0.0' },
+      { version: '1.10.0', notes: 'Newest', platforms: 'linux/x64, darwin/arm64', needs: 'platform', range: '' },
+      { version: '1.2.0', notes: '' },
+      { version: '0.9.0', notes: 'Old', revoked: 'leaks a token' }
+    ])
+    expect(changelogOf({})).toEqual([])
+  })
+
+  it('unusableLine says why a version cannot be used here, in each language', () => {
+    expect(unusableLine({ needs: 'astera', range: '>=9.0.0' }, en)).toBe('Needs Astera >=9.0.0')
+    expect(unusableLine({ needs: 'platform', range: '' }, en)).toBe('Not for this platform')
+    expect(unusableLine({}, en)).toBeNull()
+    for (const t of [ko, ja, es]) {
+      expect(unusableLine({ needs: 'astera', range: '>=9.0.0' }, t)).toContain('>=9.0.0')
+      expect(unusableLine({ needs: 'platform', range: '' }, t)).not.toBe('Not for this platform')
+    }
+  })
+
+  // Final review I4: Cancel's two expected refusals were red errors in the Host's English
+  it('cancelRefusal words the expected refusals as information in each language', () => {
+    expect(cancelRefusal({ ok: false, code: 'CONFLICT', message: 'a is being placed; it can no longer be cancelled', reason: 'committing' }, 'Hello', en)).toEqual({ text: 'Placing it, can no longer be cancelled', info: true })
+    expect(cancelRefusal({ ok: false, code: 'CONFLICT', message: 'a is already being cancelled', reason: 'cancelling' }, 'Hello', en)).toEqual({ text: 'Cancelling', info: true })
+    expect(cancelRefusal({ ok: false, code: 'NOT_FOUND', message: 'nothing of a is being installed' }, 'Hello', en)).toEqual({ text: 'Hello is no longer being installed.', info: true })
+    expect(cancelRefusal({ ok: false, code: 'HOST_NOT_RUNNING', message: 'x' }, 'Hello', en).info).toBe(false)
+    for (const t of [ko, ja, es]) expect(cancelRefusal({ ok: false, code: 'NOT_FOUND', message: 'nothing of a is being installed' }, 'Hello', t).text).not.toContain('nothing of')
+  })
+
+  // Found by the PE-E part 1 real run: in Korean and Japanese the catalog's details and a row's Inspector button read
+  // the same word, side by side in one tab
+  it('the catalog card’s details are not named as a row’s Inspector in any language', () => {
+    for (const t of [en, ko, ja, es]) expect(t('settings.plugins.catalog.details')).not.toBe(t('settings.plugins.inspect'))
   })
 })
 
@@ -178,6 +532,15 @@ describe('reasonLine', () => {
     expect(reasonLine('needs settings: baseUrl, token; set them with astera plugins configure --id @acme/jira', en)).toBe(
       'Needs settings: baseUrl, token. Set them with Configure.'
     )
+  })
+
+  // The 2026-12-08 Mac check: every row said "Safe Mode is on: no plugin runs" in English on a Korean screen
+  it('says in the app’s words that Safe Mode keeps a plugin from running, or did not stop one already running', () => {
+    expect(reasonLine('Safe Mode is on: no plugin runs', ko)).toBe('Safe Mode 가 켜져 있어 어떤 플러그인도 실행되지 않습니다.')
+    expect(reasonLine('Safe Mode is on: no plugin runs', en)).toBe('Safe Mode is on: no plugin runs.')
+    const still = 'Safe Mode is on, but this plugin was already running: turn Safe Mode off and on again, or restart the Host, to stop it'
+    expect(reasonLine(still, ko)).toBe('Safe Mode 가 켜졌지만 이 플러그인은 이미 실행 중이었습니다. 멈추려면 Safe Mode 를 껐다가 다시 켜거나 Host 를 다시 시작하세요.')
+    expect(reasonLine(still, ja)).toBe('Safe Mode がオンですが、このプラグインはすでに実行中でした。止めるには Safe Mode をオフにしてからオンに戻すか、Host を再起動してください。')
   })
 
   it('gives any other reason as the Host said it', () => {
@@ -250,6 +613,13 @@ describe('failureLine', () => {
     expect(failureLine(other, en, { read: true })).toBe('This is not an Astera plugin: its package.json has no plugin section (astera).')
   })
 
+  // Mac check 2026-12-08: a folder installed before its dependencies were installed, then failed on first use
+  it('says in the app’s words which dependencies a picked folder lacks', () => {
+    const r = { ok: false as const, code: 'PLUGIN_DEPENDENCIES_MISSING', message: 'cannot install from D:\\x: pg is not in its node_modules: …', reason: 'pg, @redis/client' }
+    expect(failureLine(r, ko, { read: true })).toBe('이 폴더에는 플러그인이 쓰는 의존성(pg, @redis/client)이 없습니다. 폴더에서 npm ci 나 npm install 을 먼저 실행한 뒤 다시 고르세요.')
+    expect(failureLine(r, en, { read: true })).toBe('This folder lacks dependencies the plugin uses (pg, @redis/client). Run npm ci or npm install in the folder first, then choose it again.')
+  })
+
   it('gives the Host’s own sentence otherwise', () => {
     expect(failureLine({ ok: false, code: 'CONFLICT', message: 'D:/x changed since it was shown' }, en)).toBe('D:/x changed since it was shown')
   })
@@ -312,5 +682,31 @@ describe('the Plugins tab hint', () => {
       expect(tr('settings.plugins.hint'), lang).toContain(tr('settings.plugins.trust.restrictedUi'))
       expect(tr('settings.plugins.hint'), lang).toContain(tr('settings.plugins.trust.declarative'))
     }
+  })
+})
+
+// PE-B part 1: the origins a plugin declares are asked for with its permissions
+describe('installPrompt and declared origins', () => {
+  const UI = { id: 'http-client', displayName: 'HTTP', version: '1.0.0', trust: 'restricted-ui', permissions: ['panels.register', 'network.request'] }
+  it('an install shows a choice per declared origin', () => {
+    const p = installPrompt({ ...UI, network: [{ origin: 'https://api.example.com', access: 'send' }, { origin: 'http://localhost:3000', access: 'read' }] }, 'D:/work/http', en)
+    expect(p.choices.slice(2)).toEqual([
+      { id: 'origin:https://api.example.com', label: 'Connect to https://api.example.com (read and send)', hint: 'https://api.example.com', defaultChecked: true },
+      { id: 'origin:http://localhost:3000', label: 'Connect to http://localhost:3000 (read)', hint: 'http://localhost:3000', defaultChecked: true }
+    ])
+    expect(p.choices[1]).toMatchObject({ id: 'network.request', label: 'Make network requests you allow' })
+  })
+  // PE-D part 2b: an origin declared only now starts unchecked too
+  it('an update leaves unchecked an origin declared before and not granted, and one declared only now', () => {
+    const p = installPrompt(
+      { ...UI, installed: { version: '0.9.0', enabled: true }, network: [{ origin: 'https://a.com', access: 'read' }, { origin: 'https://b.com', access: 'read' }] },
+      'D:/work/http',
+      en,
+      { permissions: ['panels.register', 'network.request'], requested: ['panels.register', 'network.request'], network: [{ origin: 'https://a.com', access: 'read' }], origins: [] }
+    )
+    expect(p.choices.slice(2).map((c) => [c.id, c.defaultChecked])).toEqual([
+      ['origin:https://a.com', false],
+      ['origin:https://b.com', false]
+    ])
   })
 })

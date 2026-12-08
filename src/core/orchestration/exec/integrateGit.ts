@@ -198,7 +198,7 @@ export async function integrateWorktrees(
     return {
       kind: 'human',
       reason:
-        `합칠 폴더(${mergeInto})에서 git 을 돌릴 수 없어 워크트리를 합치지 못했습니다 — 그 폴더가 ` +
+        `합칠 폴더(${mergeInto})에서 git 을 돌릴 수 없어 워크트리를 합치지 못했습니다. 그 폴더가 ` +
         `사라졌거나 git 저장소가 아닙니다.`
     }
   const head = await (ctx.git ?? realGit)(['symbolic-ref', '--quiet', 'HEAD'], { cwd: mergeInto })
@@ -207,7 +207,7 @@ export async function integrateWorktrees(
       kind: 'human',
       reason:
         `합칠 폴더(${mergeInto})의 HEAD 가 브랜치를 가리키지 않아 워크트리를 합치지 않았습니다` +
-        `(분리된 HEAD — bisect 나 rebase 중일 수도 있습니다). 그 위에 병합하면 만든 커밋이 어느 ` +
+        `(분리된 HEAD 로, bisect 나 rebase 중일 수도 있습니다). 그 위에 병합하면 만든 커밋이 어느 ` +
         `브랜치에도 남지 않고, 진행 중인 작업이 있다면 그것이 깨집니다. 브랜치를 체크아웃한 뒤 ` +
         `이 Gate 를 해결해 주세요.`
     }
@@ -238,7 +238,7 @@ export async function integrateWorktrees(
       kind: 'human',
       reason:
         `합칠 폴더의 git 디렉터리(${dir})에서 진행 중인 작업이 있는지 확인하지 못해 워크트리를 합치지 ` +
-        `않았습니다(${m[0]} 에 닿지 못했습니다 — 네트워크 드라이브가 끊겼을 수 있습니다). 폴더에 닿는지 ` +
+        `않았습니다(${m[0]} 에 닿지 못했습니다. 네트워크 드라이브가 끊겼을 수 있습니다). 폴더에 닿는지 ` +
         `확인한 뒤 이 Gate 를 해결해 주세요.`
     }
   }
@@ -247,7 +247,7 @@ export async function integrateWorktrees(
       kind: 'human',
       reason:
         `합칠 폴더에서 ${busy[1]} 작업이 진행 중(${busy[0]})이어서 워크트리를 합치지 ` +
-        `않았습니다. 그 중간에 병합하면 진행 중인 작업이 깨집니다 — 끝내거나 중단한 뒤 이 Gate 를 ` +
+        `않았습니다. 그 중간에 병합하면 진행 중인 작업이 깨지므로 끝내거나 중단한 뒤 이 Gate 를 ` +
         `해결해 주세요.`
     }
 
@@ -303,7 +303,7 @@ export async function integrateWorktrees(
       // 뜨고, 그것은 조용히 틀린 결과다.
       reason: `the app could not work out which branch belongs to ${unknown
         .map((x) => x.path)
-        .join(', ')} — the worktree may have been removed, or its HEAD may be detached`,
+        .join(', ')}; the worktree may have been removed, or its HEAD may be detached`,
       worktrees: targets
     }
 
@@ -382,7 +382,7 @@ export async function integrateWorktrees(
         // 것인데 spec 의 첫 문장이 "충돌한다"이면 에이전트는 없는 충돌을 찾아 헤매다 결국
         // `git merge` 를 돌려 진짜 오류를 다시 발견해야 한다. 앱이 아는 것을 그대로 넘긴다.
         reason: probe.stderr
-          ? `the app could not test whether ${target.branch} merges into the branch this folder is on — git merge-tree failed: ${probe.stderr}`
+          ? `the app could not test whether ${target.branch} merges into the branch this folder is on, because git merge-tree failed: ${probe.stderr}`
           : `git merge-tree says ${target.branch} does not merge cleanly into the branch this folder is on`,
         worktrees: targets
       }
@@ -418,7 +418,7 @@ export async function integrateWorktrees(
         const left =
           after.ok && after.stdout === ''
             ? '합칠 폴더는 병합 전 상태로 되돌렸습니다.'
-            : '**합칠 폴더가 병합 중간 상태로 남아 있을 수 있습니다 — git status 로 직접 확인해 주세요.**'
+            : '**합칠 폴더가 병합 중간 상태로 남아 있을 수 있습니다. git status 로 직접 확인해 주세요.**'
         return {
           kind: 'human',
           reason: `${target.branch} 브랜치를 합칠 폴더에 합치지 못했습니다: ${merged.stderr || merged.stdout}. ${left}`

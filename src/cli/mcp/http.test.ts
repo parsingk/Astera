@@ -127,11 +127,11 @@ const INIT = JSON.stringify({
 const JSON_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
 
 describe('serveMcpHttp', () => {
-  it('serves initialize, the 40 tools and a tool call to a client with the token', async () => {
+  it('serves initialize, the 42 tools and a tool call to a client with the token', async () => {
     const s = await start()
     const { client } = await connect(s.url, TOKEN, 'alpha')
     const { tools } = await client.listTools()
-    expect(tools).toHaveLength(40)
+    expect(tools).toHaveLength(42)
     const r = await client.callTool({ name: 'list_projects', arguments: {} })
     expect(r.isError).toBeFalsy()
     expect(s.links).toHaveLength(1)
@@ -192,11 +192,13 @@ describe('serveMcpHttp', () => {
     await a.transport.terminateSession()
     expect(s.links.map((l) => l.closed)).toEqual([true, false])
     // The other session still answers.
-    expect((await b.client.listTools()).tools).toHaveLength(40)
+    expect((await b.client.listTools()).tools).toHaveLength(42)
   })
 
   it('closes a session unseen for the idle time, and its link with it', async () => {
-    const s = await start({ idleMs: 50 })
+    // Long enough that a slow runner connects and calls before the session goes (CI 47273428564: with 50 ms, macOS
+    // closed it between the handshake and the call, "Session not found")
+    const s = await start({ idleMs: 1000 })
     const a = await connect(s.url, TOKEN, 'alpha')
     await a.client.callTool({ name: 'list_projects', arguments: {} })
     await expect.poll(() => s.links[0].closed, { timeout: 5000 }).toBe(true)
@@ -306,7 +308,7 @@ describe('serveMcpHttp', () => {
     expect(s.links[1].closed).toBe(true)
     // Still serving.
     const c = await connect(s.url, TOKEN, 'gamma')
-    expect((await c.client.listTools()).tools).toHaveLength(40)
+    expect((await c.client.listTools()).tools).toHaveLength(42)
     expect(s.logs.some((l) => l.includes('link close failed'))).toBe(true)
   })
 

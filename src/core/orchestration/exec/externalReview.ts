@@ -15,6 +15,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { AcpFailure, killOnce, openAcpSession, type AcpSession } from '../../acp/client'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
+import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
@@ -274,11 +275,17 @@ export function createExternalReviews(c: {
       if (!resolved.ok) return await fail(`the external reviewer ${name} could not be started: ${resolved.error}`)
       const baseEnv = await ext.env(cwd)
       if (dropped()) return
+      // Every start, so a reviewer downgraded since its Test is caught before it runs; asked with the environment the
+      // reviewer gets in that folder
+      const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform, env: baseEnv })
+      if (dropped()) return
+      if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}`)
+      if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
 
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls
       try {
         // Killed once, however many ends call `stop` and whatever the session's close did before (final fix wave D2)
-        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform) }))
+        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
       } catch (e) {
         return await fail(`the external reviewer ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }

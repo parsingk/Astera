@@ -5,19 +5,49 @@
 import { parseSettingsSchema, type SettingField } from './settings'
 import { pluginThemeProblem, type PluginThemeDecl } from './pluginThemes'
 import type { ThemeColors, ThemeId } from '../theme/themes'
+import { BROKER_LIMITS, originOf, type OriginAccess } from './broker'
 
 /** The Plugin API versions this Astera speaks (spec §28): versioned apart from the Host protocol. API 2 (Workspace &
  *  Plugin Platform V2, spec E2) adds a UI page, contributed commands and panels, and an engines range, and makes the host
  *  entry optional; a v1 manifest reads exactly as before. */
 export const PLUGIN_API_VERSIONS = ['1', '2'] as const
 
-/** Spec §10's P0 capability types. Which of them this Astera serves is the Host's to say (design P8). */
-export const PLUGIN_CAPABILITIES = ['event', 'job-source', 'completion-check', 'notification'] as const
+/** Spec §10's P0 capability types, and `agent-tool` (plugin agent tools design §1). Which of them this Astera serves is
+ *  the Host's to say (design P8). */
+export const PLUGIN_CAPABILITIES = ['event', 'job-source', 'completion-check', 'notification', 'agent-tool'] as const
 export type PluginCapability = (typeof PLUGIN_CAPABILITIES)[number]
 /** The plugin capabilities this Astera serves (design P8): `event` and `notification` from plugin Phase 3, `job-source`
- *  from Phase 4, `completion-check` from Phase 5. A plugin that names another one installs and does not run;
- *  docs/plugins.md names each of those as not yet (pluginsDoc.test.ts). */
-export const PLUGIN_SERVED_CAPABILITIES: readonly PluginCapability[] = ['event', 'notification', 'job-source', 'completion-check']
+ *  from Phase 4, `completion-check` from Phase 5, `agent-tool` from the plugin agent tools design. A plugin that names
+ *  another one installs and does not run; docs/plugins.md names each of those as not yet (pluginsDoc.test.ts). */
+export const PLUGIN_SERVED_CAPABILITIES: readonly PluginCapability[] = ['event', 'notification', 'job-source', 'completion-check', 'agent-tool']
+
+/** A property of an agent tool's input: the subset of JSON Schema the Host checks a call against (plugin agent tools
+ *  design §1). */
+export type AgentToolProp =
+  | { type: 'string'; description?: string; maxLength?: number; enum?: string[] }
+  | { type: 'integer' | 'number'; description?: string; minimum?: number; maximum?: number }
+  | { type: 'boolean'; description?: string }
+  | { type: 'array'; description?: string; items: { type: 'string' }; maxItems?: number }
+export type AgentToolSchema = { type: 'object'; properties: Record<string, AgentToolProp>; required?: string[] }
+/** A tool a plugin offers agents (`astera.agentTools`), answered by its entry's `callTool`. */
+export interface AgentToolDecl {
+  name: string
+  title: string
+  description: string
+  /** `change` waits for the person's approval in the plugin's panel. */
+  effect: 'read' | 'change'
+  input: AgentToolSchema
+}
+export const AGENT_TOOLS_MAX = 20
+export const AGENT_TOOL_TITLE_MAX = 80
+export const AGENT_TOOL_DESCRIPTION_MAX = 1000
+const AGENT_TOOL_NAME = /^[a-z][a-z0-9_]{0,39}$/
+/** An input property's name: what every agent's tool schema accepts (final review M10). */
+const AGENT_TOOL_PROP_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
+const AGENT_TOOL_PROPS_MAX = 30
+const AGENT_TOOL_PROP_DESCRIPTION_MAX = 500
+/** A description may run over lines; no other control character reaches an agent or a terminal (final review M10). */
+const DESCRIPTION_CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/
 
 /** Spec §11's permissions, completed so that every SDK command has exactly one (design §2). */
 export const PLUGIN_PERMISSIONS = [
@@ -40,8 +70,17 @@ export const PLUGIN_PERMISSIONS = [
 export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number]
 
 /** What a plugin's UI may do (API 2 only), kept apart from the Host command permissions above, which each open SDK methods
- *  (core/host/pluginGate.ts): contribute commands, contribute panels, and read which project is open. */
-export const PLUGIN_UI_PERMISSIONS = ['commands.register', 'panels.register', 'workspace.read', 'themes.register'] as const
+ *  (core/host/pluginGate.ts): contribute commands, contribute panels, read which project is open, and, through the panel
+ *  broker (PE-B part 1), make the network requests the person allows and read and save the files the person picks. */
+export const PLUGIN_UI_PERMISSIONS = [
+  'commands.register',
+  'panels.register',
+  'workspace.read',
+  'themes.register',
+  'network.request',
+  'files.read',
+  'files.write'
+] as const
 /** The UI permission that needs no page (Phase 2 remaining): a theme is colours, which the app applies itself. */
 const PAGELESS_UI_PERMISSIONS: readonly string[] = ['themes.register']
 export type PluginUiPermission = (typeof PLUGIN_UI_PERMISSIONS)[number]
@@ -75,6 +114,7 @@ export function contributionPermissionProblem(c: PluginContributions, permission
   if (c.panels.length > 0 && !permissions.includes('panels.register')) return 'contributing panels needs the panels.register permission'
   if ((c.statusBar?.length ?? 0) > 0 && !permissions.includes('commands.register')) return 'contributing status bar items needs the commands.register permission'
   if ((c.themes?.length ?? 0) > 0 && !permissions.includes('themes.register')) return 'contributing themes needs the themes.register permission'
+  if (c.panels.some((p) => (p.fileTypes?.length ?? 0) > 0) && !permissions.includes('files.read')) return 'a panel’s fileTypes needs the files.read permission'
   return null
 }
 
@@ -100,7 +140,8 @@ export type PluginTrust = 'trusted' | 'restricted-ui' | 'declarative'
 export interface PluginContributions {
   /** Phase 2: a command opens its panel. */
   commands: { id: string; title: string; panel: string }[]
-  panels: { id: string; title: string }[]
+  /** `fileTypes` (PE-B part 1): the extensions, lower case and without a dot, whose files "Open in <panel>" offers. */
+  panels: { id: string; title: string; fileTypes?: string[] }[]
   /** Phase 2 remaining, each present only when declared: a panel shown in the sidebar from a rail button. */
   sidebar?: { id: string; title: string; panel: string }[]
   /** A short text in the status bar that runs one of the plugin's commands. */
@@ -132,6 +173,10 @@ export interface PluginManifest {
   trust: PluginTrust
   /** `astera.settingsSchema`, read (settings.ts); none when the plugin has no settings. */
   settings: SettingField[]
+  /** `astera.network.origins` (API 2, PE-B part 1): the origins the plugin always needs, granted with the install. */
+  network?: { origins: { origin: string; access: OriginAccess }[] }
+  /** `astera.agentTools` (plugin agent tools design §1): present only when the plugin declares tools. */
+  agentTools?: AgentToolDecl[]
 }
 
 /** npm's rule for new names, which also leaves out `~`: on Windows `astera~1` can be another folder's short name. */
@@ -202,6 +247,16 @@ export const PLUGIN_CONTRIBUTION_LIMITS = { sidebar: 2, statusBar: 2, statusText
 const MAX_SIDEBAR = PLUGIN_CONTRIBUTION_LIMITS.sidebar
 const MAX_STATUS_ITEMS = PLUGIN_CONTRIBUTION_LIMITS.statusBar
 const STATUS_TEXT_MAX = PLUGIN_CONTRIBUTION_LIMITS.statusText
+
+/** Why a status bar text a plugin's Host code sets cannot be shown, or null (batch C design §1a): the rules of an item's
+ *  manifest text, at most STATUS_TEXT_MAX characters with no control, invisible or direction-changing character. */
+export function statusTextProblem(text: string): string | null {
+  if (text.length > STATUS_TEXT_MAX) return `a status bar text is at most ${STATUS_TEXT_MAX} characters`
+  if (text !== '' && text.trim() === '') return "a status bar text needs a visible character; an empty text shows the manifest's"
+  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(text) || INVISIBLE.test(text)) return 'a status bar text is one line of plain text'
+  return null
+}
+
 const MAX_THEMES = PLUGIN_CONTRIBUTION_LIMITS.themes
 
 /** `astera.contributes` (API 2), with each problem named by its field. */
@@ -264,7 +319,10 @@ function contributionsOf(v: unknown, problems: string[]): PluginContributions {
     }
     return kept
   }
-  out.panels = items('panels', MAX_PANELS).map((p) => ({ id: p.id as string, title: p.title as string }))
+  out.panels = items('panels', MAX_PANELS).map((p) => {
+    const fileTypes = fileTypesOf(p.id as string, p.fileTypes, problems)
+    return { id: p.id as string, title: p.title as string, ...(fileTypes !== undefined ? { fileTypes } : {}) }
+  })
   const panelIds = new Set(out.panels.map((p) => p.id))
   for (const c of items('commands', MAX_COMMANDS)) {
     const panel = c.panel
@@ -309,6 +367,178 @@ function contributionsOf(v: unknown, problems: string[]): PluginContributions {
     themes.push({ id: th.id as string, title: th.title as string, base: th.base as ThemeId, colors: { ...(th.colors as Partial<ThemeColors>) } })
   }
   if (themes.length > 0) out.themes = themes
+  return out
+}
+
+const EXTENSION = /^[a-z0-9][a-z0-9+_-]{0,15}$/
+
+/** The limits and patterns above that the SDK's manifest JSON Schema repeats (packages/plugin-sdk/manifest.schema.json),
+ *  for the test that holds the two together (manifestSchema.test.ts). */
+export const MANIFEST_MAX = { name: NAME_MAX, displayName: DISPLAY_NAME_MAX, title: TITLE_MAX, commands: MAX_COMMANDS, panels: MAX_PANELS } as const
+export const MANIFEST_PATTERNS = { name: NAME, version: SEMVER, contributionId: CONTRIBUTION_ID, extension: EXTENSION } as const
+
+/** A panel's `fileTypes`, or undefined when it declares none. */
+function fileTypesOf(id: string, v: unknown, problems: string[]): string[] | undefined {
+  if (v === undefined) return undefined
+  const field = `astera.contributes.panels: ${id}’s fileTypes`
+  if (!Array.isArray(v)) {
+    problems.push(`${field} is not a list`)
+    return undefined
+  }
+  if (v.length > BROKER_LIMITS.fileTypesMax) {
+    problems.push(`${field} lists ${v.length}; at most ${BROKER_LIMITS.fileTypesMax}`)
+    return undefined
+  }
+  const out: string[] = []
+  for (const x of v) {
+    if (typeof x !== 'string' || !EXTENSION.test(x)) {
+      problems.push(`${field}: ${String(x)} is not an extension (lower-case letters, digits, + _ -, no dot, at most 16)`)
+      continue
+    }
+    if (!out.includes(x)) out.push(x)
+  }
+  return out
+}
+
+/** `astera.network` (API 2): the origins the plugin always needs, each canonical and named once. */
+function networkOf(v: unknown, problems: string[]): PluginManifest['network'] {
+  if (v === undefined) return undefined
+  if (!isObject(v)) {
+    problems.push('astera.network is not an object')
+    return undefined
+  }
+  const list = v.origins
+  if (list === undefined) return undefined
+  if (!Array.isArray(list)) {
+    problems.push('astera.network.origins is not a list')
+    return undefined
+  }
+  if (list.length > BROKER_LIMITS.declaredOriginsMax) {
+    problems.push(`astera.network.origins lists ${list.length}; at most ${BROKER_LIMITS.declaredOriginsMax}`)
+    return undefined
+  }
+  const origins: { origin: string; access: OriginAccess }[] = []
+  for (const item of list) {
+    if (!isObject(item)) {
+      problems.push('astera.network.origins: an entry is not an object')
+      continue
+    }
+    const origin = originOf(item.origin)
+    if (origin === null) {
+      problems.push(`astera.network.origins: ${String(item.origin)} is not an origin (https:// or http://, a host and an optional port, no path)`)
+      continue
+    }
+    if (item.access !== 'read' && item.access !== 'send') {
+      problems.push(`astera.network.origins: ${origin} needs access read or send`)
+      continue
+    }
+    if (origins.some((o) => o.origin === origin)) {
+      problems.push(`astera.network.origins names ${origin} twice`)
+      continue
+    }
+    origins.push({ origin, access: item.access })
+  }
+  return { origins }
+}
+
+/** One property of an agent tool's input, kept to the subset the Host checks, or null. */
+function agentToolPropOf(v: unknown): AgentToolProp | null {
+  if (!isObject(v)) return null
+  const description = typeof v.description === 'string' ? { description: v.description } : {}
+  const nat = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0
+  if (v.type === 'string') {
+    if (v.maxLength !== undefined && !nat(v.maxLength)) return null
+    if (v.enum !== undefined && !(Array.isArray(v.enum) && v.enum.length > 0 && v.enum.every((e) => typeof e === 'string'))) return null
+    return { type: 'string', ...description, ...(v.maxLength !== undefined ? { maxLength: v.maxLength as number } : {}), ...(v.enum !== undefined ? { enum: v.enum as string[] } : {}) }
+  }
+  if (v.type === 'integer' || v.type === 'number') {
+    const num = (x: unknown): boolean => x === undefined || (typeof x === 'number' && Number.isFinite(x))
+    if (!num(v.minimum) || !num(v.maximum)) return null
+    return { type: v.type, ...description, ...(v.minimum !== undefined ? { minimum: v.minimum as number } : {}), ...(v.maximum !== undefined ? { maximum: v.maximum as number } : {}) }
+  }
+  if (v.type === 'boolean') return { type: 'boolean', ...description }
+  if (v.type === 'array') {
+    if (!isObject(v.items) || v.items.type !== 'string') return null
+    if (v.maxItems !== undefined && !nat(v.maxItems)) return null
+    return { type: 'array', ...description, items: { type: 'string' }, ...(v.maxItems !== undefined ? { maxItems: v.maxItems as number } : {}) }
+  }
+  return null
+}
+
+/** `astera.agentTools` (plugin agent tools design §1): each tool checked, named once, at most AGENT_TOOLS_MAX. */
+function agentToolsOf(v: unknown, problems: string[]): AgentToolDecl[] {
+  const field = 'astera.agentTools'
+  if (!Array.isArray(v)) {
+    problems.push(`${field} is not a list`)
+    return []
+  }
+  if (v.length > AGENT_TOOLS_MAX) {
+    problems.push(`${field} lists ${v.length}; at most ${AGENT_TOOLS_MAX}`)
+    return []
+  }
+  const out: AgentToolDecl[] = []
+  for (const t of v) {
+    if (!isObject(t)) {
+      problems.push(`${field}: an entry is not an object`)
+      continue
+    }
+    const name = t.name
+    if (typeof name !== 'string' || !AGENT_TOOL_NAME.test(name)) {
+      problems.push(`${field}: ${String(name)} is not a tool name (a lowercase letter, then up to 39 lowercase letters, digits or _)`)
+      continue
+    }
+    if (out.some((x) => x.name === name)) {
+      problems.push(`${field} names ${name} twice`)
+      continue
+    }
+    const before = problems.length
+    if (t.effect !== 'read' && t.effect !== 'change') problems.push(`${field}: ${name} needs effect read or change`)
+    if (typeof t.title !== 'string' || t.title.trim() === '' || t.title.length > AGENT_TOOL_TITLE_MAX || CONTROL.test(t.title))
+      problems.push(`${field}: ${name} needs a title of 1 to ${AGENT_TOOL_TITLE_MAX} characters`)
+    if (
+      typeof t.description !== 'string' ||
+      t.description.trim() === '' ||
+      t.description.length > AGENT_TOOL_DESCRIPTION_MAX ||
+      DESCRIPTION_CONTROL.test(t.description)
+    )
+      problems.push(`${field}: ${name} needs a description of 1 to ${AGENT_TOOL_DESCRIPTION_MAX} characters`)
+    const input = t.input
+    const props: Array<[string, AgentToolProp]> = []
+    let required: string[] | undefined
+    if (!isObject(input) || input.type !== 'object' || !isObject(input.properties)) problems.push(`${field}: ${name} needs input as { type: "object", properties }`)
+    else {
+      const entries = Object.entries(input.properties)
+      if (entries.length > AGENT_TOOL_PROPS_MAX) problems.push(`${field}: ${name} input has ${entries.length} properties; at most ${AGENT_TOOL_PROPS_MAX}`)
+      else
+        for (const [key, prop] of entries) {
+          if (!AGENT_TOOL_PROP_NAME.test(key)) {
+            problems.push(`${field}: ${name} input ${key} is not a property name (a letter, then up to 63 letters, digits or _)`)
+            continue
+          }
+          const p = agentToolPropOf(prop)
+          if (p === null) problems.push(`${field}: ${name} input ${key} is not string, integer, number, boolean or an array of strings`)
+          else if (p.description !== undefined && (p.description.length > AGENT_TOOL_PROP_DESCRIPTION_MAX || DESCRIPTION_CONTROL.test(p.description)))
+            problems.push(`${field}: ${name} input ${key} has a description over ${AGENT_TOOL_PROP_DESCRIPTION_MAX} characters`)
+          else props.push([key, p])
+        }
+      if (input.required !== undefined) {
+        if (!Array.isArray(input.required) || !input.required.every((r) => typeof r === 'string')) problems.push(`${field}: ${name} input required is not a list of names`)
+        else {
+          for (const r of input.required as string[]) if (!Object.hasOwn(input.properties, r)) problems.push(`${field}: ${name} requires ${r}, which is not one of its properties`)
+          required = input.required as string[]
+        }
+      }
+    }
+    if (problems.length > before) continue
+    out.push({
+      name,
+      title: t.title as string,
+      description: t.description as string,
+      effect: t.effect as 'read' | 'change',
+      // Built from entries, so no name can reach the object's prototype
+      input: { type: 'object', properties: Object.fromEntries(props), ...(required !== undefined ? { required } : {}) }
+    })
+  }
   return out
 }
 
@@ -407,6 +637,10 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
   )
   const needs = capabilityPermissionProblem(capabilities, permissions)
   if (needs !== null) problems.push(needs)
+  const declaresTools = astera.agentTools !== undefined && !(Array.isArray(astera.agentTools) && astera.agentTools.length === 0)
+  if (declaresTools && !capabilities.includes('agent-tool')) problems.push('astera.agentTools needs the agent-tool capability')
+  else if (!declaresTools && capabilities.includes('agent-tool')) problems.push('the agent-tool capability needs astera.agentTools')
+  const agentTools = declaresTools && capabilities.includes('agent-tool') ? agentToolsOf(astera.agentTools, problems) : []
   if (v2 && !hasEntry) {
     // A restricted UI plugin runs no program (ADR-008): a capability is served by a host program, settings are handed to
     // one, and a Host command permission is what a host program calls with (final review I1, I2)
@@ -422,6 +656,14 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
       if ((PLUGIN_UI_PERMISSIONS as readonly string[]).includes(p) && !PAGELESS_UI_PERMISSIONS.includes(p)) problems.push(`astera.permissions: ${p} needs astera.ui`)
   }
   const contributes = v2 ? contributionsOf(astera.contributes, problems) : { commands: [], panels: [] }
+  // A change waits for the person's approval in the plugin's own panel (plugin agent tools design §3, final review M3)
+  if (contributes.panels.length === 0)
+    for (const t of agentTools)
+      if (t.effect === 'change') problems.push(`astera.agentTools: ${t.name} changes things and needs a contributed panel for the person to approve it in`)
+  if (!v2 && astera.network !== undefined) problems.push('astera.network needs Plugin API 2')
+  const network = v2 ? networkOf(astera.network, problems) : undefined
+  if (network !== undefined && network.origins.length > 0 && !permissions.includes('network.request'))
+    problems.push('astera.network.origins needs the network.request permission')
   const contributed =
     contributes.commands.length > 0 || contributes.panels.length > 0 || (contributes.sidebar?.length ?? 0) > 0 || (contributes.statusBar?.length ?? 0) > 0
   if (contributed && !hasUi) problems.push('astera.contributes needs astera.ui: a panel is a page of the plugin’s UI')
@@ -455,6 +697,8 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
       ...(typeof range === 'string' ? { engines: range.trim() } : {}),
       settings: schema.ok ? schema.fields : [],
       contributes,
+      ...(network !== undefined && network.origins.length > 0 ? { network } : {}),
+      ...(agentTools.length > 0 ? { agentTools } : {}),
       trust: hasEntry ? 'trusted' : hasUi ? 'restricted-ui' : 'declarative'
     }
   }

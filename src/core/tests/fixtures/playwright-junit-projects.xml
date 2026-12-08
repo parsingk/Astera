@@ -1,0 +1,114 @@
+<testsuites id="" name="" tests="4" failures="2" skipped="0" errors="0" time="1.8373880000000002">
+<testsuite name="basic.spec.ts" timestamp="2026-12-05T22:54:57.076Z" hostname="desktop" tests="2" failures="1" skipped="0" time="0.857" errors="0">
+<testcase name="[desktop] passes" classname="basic.spec.ts" time="0.2">
+</testcase>
+<testcase name="[desktop] group › fails" classname="basic.spec.ts" time="0.657">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|output\basic-group-fails-desktop\test-failed-1.png]]
+
+[[ATTACHMENT|output\basic-group-fails-desktop\error-context.md]]
+
+[[ATTACHMENT|output\basic-group-fails-desktop\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toHaveText(expected) failed" type="expect.toHaveText">
+<![CDATA[  [desktop] › basic.spec.ts:11:3 › group › fails ───────────────────────────────────────────────────
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  locator('h1')
+    Expected: "Goodbye"
+    Received: "Hello"
+    Timeout:  500ms
+
+    Call log:
+      - Expect "toHaveText" locator('h1') with timeout 500ms
+      - waiting for locator('h1')
+        6 × locator resolved to <h1>Hello</h1>
+          - unexpected value "Hello"
+
+
+      11 |   test('fails', async ({ page }) => {
+      12 |     await page.goto('/')
+    > 13 |     await expect(page.locator('h1')).toHaveText('Goodbye', { timeout: 500 })
+         |                                      ^
+      14 |   })
+      15 |
+      16 |   test('times out', async ({ page }) => {
+        at C:\work\shop\tests\basic.spec.ts:13:38
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\..\runs\two2\output\basic-group-fails-desktop\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\..\runs\two2\output\basic-group-fails-desktop\error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\..\runs\two2\output\basic-group-fails-desktop\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\..\runs\two2\output\basic-group-fails-desktop\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+</testsuite>
+<testsuite name="basic.spec.ts" timestamp="2026-12-05T22:54:57.076Z" hostname="mobile" tests="2" failures="1" skipped="0" time="0.848" errors="0">
+<testcase name="[mobile] passes" classname="basic.spec.ts" time="0.193">
+</testcase>
+<testcase name="[mobile] group › fails" classname="basic.spec.ts" time="0.655">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|output\basic-group-fails-mobile\test-failed-1.png]]
+
+[[ATTACHMENT|output\basic-group-fails-mobile\error-context.md]]
+
+[[ATTACHMENT|output\basic-group-fails-mobile\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toHaveText(expected) failed" type="expect.toHaveText">
+<![CDATA[  [mobile] › basic.spec.ts:11:3 › group › fails ────────────────────────────────────────────────────
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  locator('h1')
+    Expected: "Goodbye"
+    Received: "Hello"
+    Timeout:  500ms
+
+    Call log:
+      - Expect "toHaveText" locator('h1') with timeout 500ms
+      - waiting for locator('h1')
+        6 × locator resolved to <h1>Hello</h1>
+          - unexpected value "Hello"
+
+
+      11 |   test('fails', async ({ page }) => {
+      12 |     await page.goto('/')
+    > 13 |     await expect(page.locator('h1')).toHaveText('Goodbye', { timeout: 500 })
+         |                                      ^
+      14 |   })
+      15 |
+      16 |   test('times out', async ({ page }) => {
+        at C:\work\shop\tests\basic.spec.ts:13:38
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\..\runs\two2\output\basic-group-fails-mobile\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\..\runs\two2\output\basic-group-fails-mobile\error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\..\runs\two2\output\basic-group-fails-mobile\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\..\runs\two2\output\basic-group-fails-mobile\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+</testsuite>
+</testsuites>

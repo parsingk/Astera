@@ -386,6 +386,12 @@ describe('nextStepsFor — 무엇을 치면 되는가', () => {
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'host-stop' })).toEqual(['astera host status'])
   })
 
+  // PE-E part 1 final review minor 9: a person's own cancel of an install needs no next step
+  it('사람이 취소한 설치의 6 에는 다음 단계가 없다', () => {
+    for (const cmd of ['plugins-install', 'plugins-catalog-install', 'plugins-catalog-inspect'])
+      expect(nextStepsFor({ code: 'CONFLICT', cmd, details: { cancelled: true } })).toEqual([])
+  })
+
   // Phase 3 Part 1 screen check: a refused repair request pointed at `astera status`, which says nothing about why
   it('points a refused repair request at what its reason calls for', () => {
     const steps = (reason: string): readonly string[] => nextStepsFor({ code: 'CONFLICT', cmd: 'tasks-repair', details: { reason } })

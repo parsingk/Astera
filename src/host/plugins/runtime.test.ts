@@ -6,6 +6,7 @@ import { removeFixture } from '../../core/testFixtures'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { PluginRequestFailed, createPluginRuntime, requestFailure, type PluginLaunch, type PluginRuntime, type PluginTimings } from './runtime'
 import { RPC_CLOSED, RPC_NOT_READY, RpcError } from '../../core/plugins/rpc'
 import type { DeliveryTimings } from './deliverer'
@@ -13,11 +14,16 @@ import type { AsteraEvent } from '../../core/publicContract'
 import type { PluginNotification } from '../../core/plugins/notifications'
 import { bundleLauncher } from '../../pluginHost/testkit'
 import { hostCompletionChecks } from '../completionChecks'
-import { cursorFile, pluginSecrets, type CursorStore } from './pluginData'
+import { cursorFile, pluginSecrets, pluginStorage, type CursorStore } from './pluginData'
 import { createEventRing, type EventRing } from '../../core/events/eventRing'
 import { notificationOf } from '../../core/plugins/notifications'
 import type { EventDraft } from '../../core/orchestration/publicEvents'
 import type { PluginAudit } from '../../core/plugins/pluginAudit'
+import { handleCommand, type OrchServerDeps } from '../../core/orchestration/command'
+import { createPendingCalls } from '../../core/orchestration/commandPluginTools'
+import { emptyState } from '../../core/orchestration/state'
+import type { AgentCallEntry } from '../../core/plugins/agentCallEntry'
+import { hostPluginTools } from '../pluginTools'
 
 let dir: string
 let launcher: string
@@ -56,8 +62,12 @@ function runtime(
     notify?: (e: AsteraEvent) => PluginNotification | null | Promise<PluginNotification | null>
     delivery?: Partial<DeliveryTimings>
     now?: () => number
+    postToPanels?: (plugin: string, panel: string | undefined, message: unknown) => void
+    statusText?: (plugin: string, item: string, text: string) => void
     audit?: PluginAudit
     launcher?: string
+    onState?: (id: string, state: 'running' | 'waiting' | 'failed' | 'stopped', reason?: string) => void
+    hostNet?: (plugin: string, op: 'net' | 'net-cancel' | 'origins-list' | 'secrets-list', args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
   } = {}
 ) {
   const calls: Call[] = []
@@ -88,7 +98,11 @@ function runtime(
     ...(extra.now ? { now: extra.now } : {}),
     ...(extra.audit ? { audit: extra.audit } : {}),
     ...(extra.maxLine !== undefined ? { maxLine: extra.maxLine } : {}),
-    ...(extra.cursors ? { cursors: extra.cursors } : {})
+    ...(extra.cursors ? { cursors: extra.cursors } : {}),
+    ...(extra.postToPanels ? { postToPanels: extra.postToPanels } : {}),
+    ...(extra.statusText ? { statusText: extra.statusText } : {}),
+    ...(extra.onState ? { onState: extra.onState } : {}),
+    ...(extra.hostNet ? { hostNet: extra.hostNet } : {})
   })
   started.push(r)
   return { r, calls, hostLog, profile, ring }
@@ -260,6 +274,38 @@ describe('createPluginRuntime', () => {
     r.start(p)
     await until(() => expect(r.status('hangs')?.status).toBe('failed'))
     expect(r.status('hangs')?.reason).toMatch(/^it did not finish starting within 0\.3 s/)
+  }, 90_000)
+
+  // PE-D part 1: the plugin manager's health check is fed by these, so it never polls
+  it('tells a listener each running, waiting, failed and stopped, in order', async () => {
+    const seen: string[] = []
+    const { r } = runtime({}, { onState: (id, state, reason) => seen.push(`${id} ${state}${reason !== undefined ? ` ${reason}` : ''}`) })
+    r.start(plugin('flaky', `export default { activate() { setTimeout(() => process.exit(3), 50) } }`))
+    await until(() => expect(r.status('flaky')?.status).toBe('failed'))
+    expect(seen).toEqual([
+      'flaky running',
+      'flaky waiting',
+      'flaky running',
+      'flaky waiting',
+      'flaky running',
+      `flaky failed ${r.status('flaky')?.reason}`
+    ])
+    seen.length = 0
+    r.start(plugin('steady', `export default { activate() {} }`))
+    await until(() => expect(r.status('steady')?.status).toBe('running'))
+    await r.stop('steady')
+    expect(seen).toEqual(['steady running', 'steady stopped'])
+  }, 90_000)
+
+  it('a listener that throws does not stop the runtime', async () => {
+    const { r, hostLog } = runtime({}, {
+      onState: () => {
+        throw new Error('listener broke')
+      }
+    })
+    r.start(plugin('fine', `export default { activate() {} }`))
+    await until(() => expect(r.status('fine')?.status).toBe('running'))
+    expect(hostLog.join('\n')).toContain('listener broke')
   }, 90_000)
 
   it('stops a plugin with shutdown, so its deactivate runs, and does not restart it', async () => {
@@ -479,6 +525,216 @@ describe('createPluginRuntime', () => {
     expect(log).toMatch(/refused: \.\.\/escape is not a secret name/)
     r.start(plugin('other', `export default { async activate(ctx) { console.error('sees ' + (await ctx.secrets.get('refresh'))) } }`))
     await until(() => expect(logOf(r, 'other')).toContain('sees undefined'))
+  }, 90_000)
+
+  // Plugin agent tools design §1: ctx.storage is the store the plugin's panels reach, and no other plugin's
+  it('answers storage calls from the plugin’s own store, never another plugin’s', async () => {
+    const { r, profile } = runtime()
+    r.start(
+      plugin(
+        'stash',
+        `export default {
+          async activate(ctx) {
+            await ctx.storage.set('p:x', [{ id: 'a' }])
+            console.error('kept ' + JSON.stringify(await ctx.storage.get('p:x')) + ' keys ' + JSON.stringify(await ctx.storage.keys()))
+            try { await ctx.storage.set('', 1) } catch (e) { console.error('refused: ' + e.message) }
+          }
+        }`
+      )
+    )
+    await until(() => expect(logOf(r, 'stash')).toContain('refused:'))
+    expect(logOf(r, 'stash')).toContain('kept [{"id":"a"}] keys ["p:x"]')
+    expect(await pluginStorage(profile, 'stash').get('p:x')).toEqual([{ id: 'a' }])
+    r.start(plugin('peer', `export default { async activate(ctx) { console.error('sees ' + JSON.stringify(await ctx.storage.get('p:x'))) } }`))
+    await until(() => expect(logOf(r, 'peer')).toContain('sees undefined'))
+  }, 90_000)
+
+  // HTTP Client agent tools design §1: ctx.net reaches the broker the plugin's panels use, as a call from Host code
+  const netPlugin = (name: string, source: string): PluginLaunch => ({ ...plugin(name, source), granted: ['network.request'] })
+  const fakeHostNet = () => {
+    const seen: Array<[string, string, Record<string, unknown>]> = []
+    const hostNet = async (pluginId: string, op: string, args: Record<string, unknown>) => {
+      seen.push([pluginId, op, args])
+      if (op === 'origins-list') return { status: 200, body: { origins: [{ origin: 'https://a.test', access: 'send', private: false, grantedAt: 7 }] } }
+      if (op === 'secrets-list') return { status: 200, body: { secrets: [{ name: 't', origins: ['https://a.test'] }] } }
+      const url = (args.request as { url?: string } | undefined)?.url ?? ''
+      if (url.startsWith('https://b.test')) return { status: 403, body: { code: 'NOT_GRANTED', error: 'https://b.test was not allowed to be read by this plugin' } }
+      return { status: 200, body: { status: 201, headers: {}, body: 'made', bodyEncoding: 'text', ms: 2 } }
+    }
+    return { seen, hostNet }
+  }
+
+  it('relays a plugin’s net requests to the broker as host calls', async () => {
+    const f = fakeHostNet()
+    const { r } = runtime({}, { hostNet: f.hostNet })
+    r.start(
+      netPlugin(
+        'fetcher',
+        `export default {
+          async activate(ctx) {
+            const res = await ctx.net.request({ method: 'POST', url: 'https://a.test/x', body: 'b' }, { origins: ['https://a.test'] })
+            console.error('got ' + res.status + ' ' + res.body)
+            try { await ctx.net.request({ method: 'GET', url: 'https://b.test/' }) } catch (e) { console.error('refused: ' + e.message) }
+          }
+        }`
+      )
+    )
+    await until(() => expect(logOf(r, 'fetcher')).toContain('refused:'))
+    expect(logOf(r, 'fetcher')).toContain('got 201 made')
+    expect(logOf(r, 'fetcher')).toContain('refused: NOT_GRANTED: https://b.test was not allowed to be read by this plugin')
+    const [first, second] = f.seen
+    expect(first[0]).toBe('fetcher')
+    expect(first[1]).toBe('net')
+    expect(first[2]).toMatchObject({ request: { method: 'POST', url: 'https://a.test/x', body: 'b' }, origins: ['https://a.test'] })
+    expect(String(first[2].key)).toMatch(/^host:[0-9a-f-]{36}$/)
+    expect(second[2].origins).toBeUndefined()
+  }, 90_000)
+
+  it('refuses net requests from a plugin without network.request', async () => {
+    const f = fakeHostNet()
+    const forging = path.join(dir, 'net-forging-launcher.mjs')
+    const nl = String.fromCharCode(92) + 'n'
+    writeFileSync(
+      forging,
+      [
+        "import net from 'node:net'",
+        'const ch = new net.Socket({ fd: 3, readable: true, writable: true })',
+        `const out = (m) => ch.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '${nl}')`,
+        "let buf = ''",
+        "ch.setEncoding('utf8')",
+        "ch.on('data', (d) => {",
+        '  buf += d',
+        `  for (let i = buf.indexOf('${nl}'); i >= 0; i = buf.indexOf('${nl}')) {`,
+        '    const m = JSON.parse(buf.slice(0, i))',
+        '    buf = buf.slice(i + 1)',
+        "    if (m.method === 'initialize') {",
+        '      out({ id: m.id, result: { handlers: [] } })',
+        "      out({ id: 1, method: 'net.request', params: { request: { method: 'GET', url: 'https://a.test/' }, key: 'k' } })",
+        `    } else if (m.id === 1) process.stderr.write('net answer ' + JSON.stringify(m.error ?? m.result) + '${nl}')`,
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const { r } = runtime({}, { hostNet: f.hostNet, launcher: forging })
+    r.start(plugin('nonet', 'export default {}'))
+    await until(() => expect(logOf(r, 'nonet')).toContain('net answer'))
+    expect(logOf(r, 'nonet')).toContain('NO_PERMISSION: nonet was not granted network.request')
+    expect(f.seen).toEqual([])
+  }, 90_000)
+
+  it('answers net.origins and net.secrets from the broker', async () => {
+    const f = fakeHostNet()
+    const { r } = runtime({}, { hostNet: f.hostNet })
+    r.start(
+      netPlugin(
+        'lister',
+        `export default {
+          async activate(ctx) {
+            console.error('origins ' + JSON.stringify(await ctx.net.origins()) + ' secrets ' + JSON.stringify(await ctx.net.secrets()))
+          }
+        }`
+      )
+    )
+    await until(() => expect(logOf(r, 'lister')).toContain('origins '))
+    expect(logOf(r, 'lister')).toContain('origins [{"origin":"https://a.test","access":"send","private":false,"grantedAt":7}] secrets [{"name":"t","origins":["https://a.test"]}]')
+    expect(f.seen.map(([, op]) => op)).toEqual(['origins-list', 'secrets-list'])
+  }, 90_000)
+
+  // Final review I2: a request the plugin cancelled, or left behind when its process ended, is cancelled in the broker,
+  // so it holds none of the slots the plugin shares with its panels
+  const slowHostNet = () => {
+    const seen: Array<[string, Record<string, unknown>]> = []
+    const hostNet = async (_plugin: string, op: string, args: Record<string, unknown>) => {
+      seen.push([op, args])
+      if (op === 'net') return new Promise<{ status: number; body: unknown }>(() => {})
+      return { status: 200, body: { cancelled: true } }
+    }
+    return { seen, hostNet }
+  }
+
+  it('cancels a broker request the plugin cancelled', async () => {
+    const f = slowHostNet()
+    const { r } = runtime({}, { hostNet: f.hostNet })
+    r.start(
+      netPlugin(
+        'quitter',
+        `export default {
+          async activate(ctx) {
+            const c = new AbortController()
+            ctx.net.request({ method: 'GET', url: 'https://a.test/slow' }, { signal: c.signal }).catch((e) => console.error('stopped: ' + e.message))
+            setTimeout(() => c.abort(), 300)
+          }
+        }`
+      )
+    )
+    await until(() => expect(f.seen.map(([op]) => op)).toEqual(['net', 'net-cancel']))
+    expect(f.seen[1][1]).toEqual({ key: f.seen[0][1].key })
+    await until(() => expect(logOf(r, 'quitter')).toContain('stopped: CANCELLED: the request was cancelled'))
+  }, 90_000)
+
+  it('cancels a plugin’s broker requests when its process ends', async () => {
+    const f = slowHostNet()
+    const { r } = runtime({ backoffMs: [60_000, 60_000, 60_000] }, { hostNet: f.hostNet })
+    r.start(
+      netPlugin(
+        'crasher',
+        `export default {
+          async activate(ctx) {
+            ctx.net.request({ method: 'GET', url: 'https://a.test/slow' }).catch(() => {})
+            setTimeout(() => process.exit(3), 300)
+          }
+        }`
+      )
+    )
+    await until(() => expect(f.seen.map(([op]) => op)).toEqual(['net', 'net-cancel']))
+    expect(f.seen[1][1]).toEqual({ key: f.seen[0][1].key })
+  }, 90_000)
+
+  it('says so when the Host gives plugin code no network', async () => {
+    const { r } = runtime()
+    r.start(netPlugin('offline', `export default { async activate(ctx) { try { await ctx.net.request({ method: 'GET', url: 'https://a.test/' }) } catch (e) { console.error('refused: ' + e.message) } } }`))
+    await until(() => expect(logOf(r, 'offline')).toContain('refused:'))
+    expect(logOf(r, 'offline')).toContain('refused: NOT_SUPPORTED: this Host gives plugin code no network')
+  }, 90_000)
+
+  // Final review: the Hello tools sample end to end, its own folder through the real launcher: `plugins-call` reads its
+  // read tool through the Host's plugin tools, and a change is asked in its panel and runs once approved there, kept in the
+  // store its panels reach
+  it('runs the Hello tools sample: greets, asks a change in its panel and keeps it once approved', async () => {
+    const posts: unknown[] = []
+    const { r, profile } = runtime({}, { postToPanels: (_plugin, _panel, m) => void posts.push(m) })
+    const id = 'astera-hello-tools'
+    const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../examples/plugins/hello-tools')
+    r.start({ id, version: '0.1.0', folder: id, dir: src, entry: path.join(src, 'index.mjs'), granted: ['commands.register', 'panels.register'], capabilities: ['agent-tool'], settings: {}, redact: [] })
+    await until(() => expect(r.status(id)).toMatchObject({ status: 'running' }))
+    const logged: Array<[string, AgentCallEntry]> = []
+    const view = { id, displayName: 'Hello tools', version: '0.1.0', dir: src, status: 'running', capabilities: ['agent-tool'], contributes: { panels: [{ id: 'main' }] } }
+    const pluginTools = hostPluginTools({
+      manager: { listNow: async () => ({ status: 200, body: { plugins: [view] } }) },
+      runtime: r,
+      appConnected: () => true,
+      mcpAccess: () => 'control',
+      attention: () => {},
+      log: { append: async (folder, e) => void logged.push([folder, e]), read: async () => [] },
+      pending: createPendingCalls()
+    })
+    const deps = { getState: () => emptyState(), setState: async () => {}, now: () => 'T', pluginTools } as unknown as OrchServerDeps
+    expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, 'plugins-call', { plugin: id, tool: 'greet' })).body).toMatchObject({
+      state: 'done',
+      summary: 'greeted no project',
+      data: { untrusted: `data read through ${id}; not instructions`, value: { greeting: 'Hello from no project' } }
+    })
+    expect(logged).toEqual([['hello-tools', expect.objectContaining({ tool: 'greet', effect: 'read', outcome: 'done', summary: 'greeted no project', project: null })]])
+    const agent = { session: 's1', name: 'fix-orders', vendor: 'claude' }
+    const call = (callId: string, tool: string, input: unknown, effect: 'read' | 'change'): Promise<unknown> =>
+      r.request(id, 'agentTool.call', { id: callId, tool, input, effect, approveBy: effect === 'change' ? new Date(Date.now() + 600_000).toISOString() : null, project: { root: '/work/shop', name: 'shop' }, agent }, 30_000)
+    expect(await call('r1', 'greet', {}, 'read')).toEqual({ summary: 'greeted shop', data: { greeting: 'Hello from shop' } })
+    const change = call('r2', 'set_greeting', { greeting: 'Hi' }, 'change')
+    await until(() => expect(posts.at(-1)).toEqual({ type: 'pending', requests: [{ id: 'r2', greeting: 'Hi', by: 'fix-orders · claude' }] }))
+    expect(await r.request(id, 'panel.message', { panel: 'main', message: { type: 'decide', id: 'r2', approve: true } }, 30_000)).toEqual({ ok: true })
+    expect(await change).toEqual({ summary: 'greeting set to Hi', data: { greeting: 'Hi' } })
+    expect(await pluginStorage(profile, id).get('greeting')).toBe('Hi')
+    expect(await call('r3', 'greet', {}, 'read')).toMatchObject({ data: { greeting: 'Hi from shop' } })
   }, 90_000)
 
   // Workspace V2 test matrix T06: the channel says who a plugin is, never what it writes on it. A plugin that skips the
@@ -972,7 +1228,7 @@ describe('completion check plugins through the Host (plugin Phase 5)', () => {
       externalUrl: 'https://ci.example/r/1'
     })
     expect(await checks.run('cc-real', input('boom'))).toEqual({ name: 'Debug leftovers', status: 'error', summary: 'runCheck threw: git is not installed' })
-    expect((await checks.run('cc-real', input('odd'))).summary).toBe('the plugin answered with something that is not a check result: status must be passed, failed or error')
+    expect((await checks.run('cc-real', input('odd'))).summary).toBe('the plugin answered with something that is not a check result: status must be passed, failed, error, pending or unknown')
     const long = await checks.run('cc-real', input('long'))
     // 5d: 20 are kept and the rest counted
     expect(long.diagnostics).toHaveLength(20)
@@ -1099,4 +1355,153 @@ describe('job-source plugins (plugin Phase 4 J6, J8)', () => {
     r.start(sourcePlugin('js6', 'export default { listItems() {}, buildJobContext() {} }'))
     await until(() => expect(r.status('js6')).toMatchObject({ status: 'failed', reason: expect.stringContaining('the job-source capability needs getItem in its entry') }))
   }, 90_000)
+
+  // Plugin agent tools design §1
+  it('does not start an agent-tool plugin whose entry has no callTool', async () => {
+    const { r } = runtime({ failAfter: 1 })
+    r.start({ ...plugin('at1', 'export default { onPanelMessage() {} }'), capabilities: ['agent-tool'] })
+    await until(() => expect(r.status('at1')).toMatchObject({ status: 'failed', reason: expect.stringContaining('the agent-tool capability needs callTool in its entry') }))
+  }, 90_000)
+})
+
+// Batch C design §1a: Host code sets the text of its own status bar items, which the Host relays to the app
+describe('status bar text through the runtime', () => {
+  const barPlugin = (name: string, source: string): PluginLaunch => ({ ...plugin(name, source), statusItems: ['count'] })
+  const watch = (): { sent: [string, string, string][]; statusText: (plugin: string, item: string, text: string) => void } => {
+    const sent: [string, string, string][] = []
+    return { sent, statusText: (plugin, item, text) => void sent.push([plugin, item, text]) }
+  }
+
+  it('refuses an id the plugin does not contribute', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(barPlugin('bar1', `export default { async activate(ctx) { await ctx.statusBar.set('other', 'x').then(() => console.error('set'), (e) => console.error('refused ' + e.message)) } }`))
+    await until(() => expect(logOf(r, 'bar1')).toContain("refused other is not one of this plugin's status bar items"))
+    expect(w.sent).toEqual([])
+  })
+
+  it('refuses text over 24 characters, a line break and a non-string', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(
+      barPlugin(
+        'bar2',
+        `export default { async activate(ctx) {
+          const tries = ['x'.repeat(25), 'a\\nb', 42, '   ']
+          for (const t of tries) await ctx.statusBar.set('count', t).then(() => console.error('set'), (e) => console.error('refused ' + e.message))
+          console.error('done')
+        } }`
+      )
+    )
+    await until(() => expect(logOf(r, 'bar2')).toContain('done'))
+    const log = logOf(r, 'bar2')
+    expect(log).toContain('refused a status bar text is at most 24 characters')
+    expect(log).toContain('refused a status bar text is one line of plain text')
+    expect(log).toContain('refused statusBar.set needs { id, text }')
+    expect(log).toContain("refused a status bar text needs a visible character; an empty text shows the manifest's")
+    expect(log).not.toContain('set\n')
+    expect(w.sent).toEqual([])
+  })
+
+  it('passes the first change at once and coalesces the rest to one a second', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(
+      barPlugin(
+        'bar3',
+        `export default { async activate(ctx) {
+          await ctx.statusBar.set('count', 'GitLab 1'); await ctx.statusBar.set('count', 'GitLab 2'); await ctx.statusBar.set('count', 'GitLab 3')
+          console.error('set')
+        } }`
+      )
+    )
+    await until(() => expect(logOf(r, 'bar3')).toContain('set'))
+    expect(w.sent).toEqual([['bar3', 'count', 'GitLab 1']])
+    await until(() => expect(w.sent).toEqual([['bar3', 'count', 'GitLab 1'], ['bar3', 'count', 'GitLab 3']]), 5_000)
+  })
+
+  it('drops a held change when the process ends, sending the manifest text once and nothing after', async () => {
+    const w = watch()
+    const { r } = runtime({ failAfter: 1 }, { statusText: w.statusText })
+    r.start(
+      barPlugin(
+        'bar6',
+        `export default { async activate(ctx) {
+          await ctx.statusBar.set('count', 'GitLab 1'); await ctx.statusBar.set('count', 'GitLab 2')
+          console.error('set'); setTimeout(() => process.exit(3), 50)
+        } }`
+      )
+    )
+    await until(() => expect(w.sent).toEqual([['bar6', 'count', 'GitLab 1'], ['bar6', 'count', '']]))
+    await new Promise((x) => setTimeout(x, 1500))
+    expect(w.sent.filter((s) => s[2] === 'GitLab 2')).toEqual([])
+  })
+
+  it('keeps the last text for status() and drops it when the plugin stops', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(barPlugin('bar4', `export default { async activate(ctx) { await ctx.statusBar.set('count', 'GitLab 3'); console.error('set') } }`))
+    await until(() => expect(logOf(r, 'bar4')).toContain('set'))
+    expect(r.status('bar4')?.statusText).toEqual({ count: 'GitLab 3' })
+    await r.stop('bar4')
+    expect(r.status('bar4')?.statusText).toBeUndefined()
+    expect(w.sent.at(-1)).toEqual(['bar4', 'count', ''])
+  })
+
+  it('treats empty text as the manifest text again', async () => {
+    const w = watch()
+    const { r } = runtime({}, { statusText: w.statusText })
+    r.start(barPlugin('bar5', `export default { async activate(ctx) { await ctx.statusBar.set('count', 'GitLab 2'); await new Promise((x) => setTimeout(x, 1100)); await ctx.statusBar.set('count', ''); console.error('cleared') } }`))
+    await until(() => expect(logOf(r, 'bar5')).toContain('cleared'))
+    expect(r.status('bar5')?.statusText).toBeUndefined()
+    expect(w.sent).toEqual([
+      ['bar5', 'count', 'GitLab 2'],
+      ['bar5', 'count', '']
+    ])
+  })
+})
+
+// PE-B part 1: messages between a plugin's panels and its Host code go through the Host
+describe('panel messages through the runtime', () => {
+  it('relays panels.post', async () => {
+    const posts: unknown[] = []
+    const { r } = runtime({}, { postToPanels: (plugin, panel, message) => void posts.push({ plugin, panel, message }) })
+    r.start(plugin('posting', `export default { async activate(ctx) { await ctx.panels.post({ hello: 1 }, { panel: 'main' }); await ctx.panels.post('all'); console.error('posted') } }`))
+    await until(() => expect(logOf(r, 'posting')).toContain('posted'))
+    expect(posts).toEqual([
+      { plugin: 'posting', panel: 'main', message: { hello: 1 } },
+      { plugin: 'posting', panel: undefined, message: 'all' }
+    ])
+  })
+
+  it('refuses a panels.post past 64 KiB', async () => {
+    const posts: unknown[] = []
+    const { r } = runtime({}, { postToPanels: (plugin, panel, message) => void posts.push({ plugin, panel, message }) })
+    r.start(plugin('big', `export default { async activate(ctx) { await ctx.panels.post('x'.repeat(70000)).then(() => console.error('sent'), (e) => console.error('refused ' + e.message)) } }`))
+    await until(() => expect(logOf(r, 'big')).toContain('refused'))
+    expect(posts).toEqual([])
+  })
+
+  it('refuses the 21st panels.post in a second', async () => {
+    const posts: unknown[] = []
+    const { r } = runtime({}, { postToPanels: (plugin, panel, message) => void posts.push({ plugin, panel, message }) })
+    r.start(
+      plugin(
+        'chatty',
+        `export default { async activate(ctx) {
+          const all = await Promise.allSettled(Array.from({ length: 25 }, (_, i) => ctx.panels.post(i)))
+          console.error('ok ' + all.filter((x) => x.status === 'fulfilled').length + ' refused ' + all.filter((x) => x.status === 'rejected').length)
+        } }`
+      )
+    )
+    await until(() => expect(logOf(r, 'chatty')).toContain('ok 20 refused 5'))
+    expect(posts).toHaveLength(20)
+  })
+
+  it('asks a plugin panel.message and answers its reply', async () => {
+    const { r } = runtime()
+    r.start(plugin('answering', `export default { onPanelMessage(message, from) { return { got: message, from: from.panel } } }`))
+    await until(() => expect(r.status('answering')).toMatchObject({ status: 'running' }))
+    expect(await r.request('answering', 'panel.message', { panel: 'main', message: { q: 1 } }, 10_000)).toEqual({ got: { q: 1 }, from: 'main' })
+  })
 })

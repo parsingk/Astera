@@ -11,6 +11,11 @@ describe('vitest.config', () => {
     expect(config.test?.hookTimeout).toBe(60_000)
   })
 
+  // PE-F: the official plugins' own tests (plugins/README.md) run with the app's
+  it('runs the official plugins’ tests', () => {
+    expect(config.test?.include).toContain('plugins/*/test/**/*.test.ts')
+  })
+
   it('runs the workers workersFor gives this machine', () => {
     expect(config.test?.maxWorkers).toBe(workersFor(os.availableParallelism()))
   })

@@ -69,8 +69,8 @@ export interface ValidationContext {
   diffNames(cwd: string, fromHead: string): Promise<string[] | null>
   /** Asks a completion check plugin (plugin Phase 5 C8): the Host's plugin runtime where the Host drives, the Host
    *  command `checks-plugin-run` where the app does. Never rejects: a plugin that could not answer is an `error`
-   *  answer, its reason in `summary`. */
-  pluginCheck(plugin: string, input: CompletionCheckInput): Promise<PluginCheckAnswer>
+   *  answer, its reason in `summary`. `timeoutMs`: the limit the check's round has left for this call (PE-B part 2). */
+  pluginCheck(plugin: string, input: CompletionCheckInput, opts?: { timeoutMs?: number }): Promise<PluginCheckAnswer>
   /** The Host command `lifecycle-ci-begin` (GitHub lifecycle §4): `orch.handle` in the Host, the Host socket from the
    *  app. A round reaching `github:ci` hands its results so far through it. Absent: that entry cannot be run here. */
   lifecycleCiBegin?(a: { taskId: string; done: CheckResult[] }): Promise<{ status: number; body: unknown }>
@@ -287,13 +287,15 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
     // A `plugin:` check (plugin Phase 5 C8): the same gates as a run's start — the Task still validating, the folder
     // through the path guard (a refusal is a Gate) — then the plugin is asked with the Task's input (C3).
     plugins: {
-      run: async ({ cwd, taskId, configId }) => {
+      run: async ({ cwd, taskId, configId, timeoutMs, previous }) => {
         const st = c.getState()
         const task = st.tasks.find((t) => t.id === taskId)
         if (!task) throw new Error(`unknown task ${taskId}`)
         if (task.status !== 'validating' || task.ciWait !== undefined) return 'skip'
         await c.assertAllowedPath(cwd)
-        return c.pluginCheck(pluginIdOfCheck(configId)!, checkInputOf(st, task, cwd))
+        // A pending check's next ask carries what it said, and every ask the limit its round has left (PE-B part 2)
+        const input = { ...checkInputOf(st, task, cwd), ...(previous ? { previous } : {}) }
+        return c.pluginCheck(pluginIdOfCheck(configId)!, input, { timeoutMs })
       }
     },
     onSettled: ({ taskId, results }) =>

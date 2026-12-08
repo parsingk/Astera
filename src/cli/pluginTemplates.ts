@@ -1,10 +1,12 @@
 // The plugins `astera plugins init` writes (Plugin Platform V2, Phase 2 step 4a, spec E4): one restricted UI plugin and
-// three trusted ones, a Host plugin, a completion check and a job source. Each is the smallest plugin of its kind that
+// four trusted ones, a Host plugin, a completion check, a job source and an agent tool plugin (plugin agent tools design). Each is the smallest plugin of its kind that
 // installs and runs, in plain JavaScript with no dependency, so its folder installs as it is; the plugin SDK's types are
 // named in JSDoc for an editor and tsc only, as the samples in examples/plugins do. cli/pluginTemplates.test.ts checks
-// each passes the folder check an install makes.
+// each passes the folder check an install makes. Each package.json names its license and pins, as a devDependency only,
+// the plugin SDK this Astera build ships beside (PE-B part 3), and a LICENSE file goes with it (cli/licenseTexts.ts).
+import { licenseText, type PluginLicense } from './licenseTexts'
 
-export const PLUGIN_TEMPLATES = ['ui', 'host', 'check', 'source'] as const
+export const PLUGIN_TEMPLATES = ['ui', 'host', 'check', 'source', 'tools'] as const
 export type PluginTemplate = (typeof PLUGIN_TEMPLATES)[number]
 
 /** The name people see: the npm name's last part, its dashes as spaces, its first letter capital. */
@@ -12,6 +14,20 @@ export function displayNameOf(name: string): string {
   const last = name.split('/').pop() ?? name
   const words = last.replace(/[-_.]+/g, ' ').trim()
   return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** The plugin SDK version this build ships beside, which a new plugin pins. A build without it is a broken build, said
+ *  so, rather than a plugin pinned to a guess. */
+export function pluginSdkVersion(): string {
+  if (typeof __PLUGIN_SDK_VERSION__ !== 'string' || __PLUGIN_SDK_VERSION__ === '') throw new Error('this Astera build does not know its plugin SDK version')
+  return __PLUGIN_SDK_VERSION__
+}
+
+/** What a template is written with: the license its package.json names and its LICENSE holds. */
+export interface TemplateLicense {
+  id: PluginLicense
+  holder?: string
+  year: number
 }
 
 const lines = (...l: string[]): string => l.join('\n') + '\n'
@@ -33,6 +49,8 @@ const readme = (display: string, about: string, use: string[]): string =>
     '```',
     '',
     ...use,
+    '',
+    '`npm install` gives an editor the plugin SDK\'s types; the plugin runs without it.',
     '',
     'The plugin guide (docs/plugins.md in the Astera repository) says what each field of package.json means and what the',
     'plugin may do.'
@@ -68,6 +86,8 @@ function ui(name: string, display: string): Record<string, string> {
       '</html>'
     ),
     'ui/panel.js': lines(
+      '// @ts-check',
+      '/// <reference types="@astera-app/plugin-sdk/panel" />',
       "// The panel's page. It runs in a sandboxed panel of its own: no Node, no network, no inline script, and one bridge,",
       '// window.astera, whose context() says which plugin and panel this is and, with workspace.read, which project is open.',
       'window.astera.context().then(',
@@ -78,16 +98,45 @@ function ui(name: string, display: string): Record<string, string> {
       ')'
     ),
     'ui/panel.css': lines(
-      "/* Every Astera theme is dark: a page that follows the system's light mode stands white beside the app */",
+      '/* The page draws only from the theme Astera hands a panel (the --astera-* variables), so it looks like the app in',
+      '   every theme; each has a fallback for where Astera is not. Every Astera theme is dark. */',
       ':root {',
       '  color-scheme: dark;',
-      '  font: 13px/1.5 system-ui, sans-serif;',
       '}',
       'body {',
       '  margin: 0;',
       '  padding: 24px;',
-      '  background: Canvas;',
-      '  color: CanvasText;',
+      '  background: var(--astera-bg, #0a0a0a);',
+      '  color: var(--astera-text, #fafafa);',
+      '  font: 13px/1.5 var(--astera-font-sans, system-ui, sans-serif);',
+      '  letter-spacing: var(--astera-tracking, 0);',
+      '}',
+      'button {',
+      '  padding: 3px 9px;',
+      '  font: 12px var(--astera-font-sans, system-ui, sans-serif);',
+      '  color: var(--astera-text, #fafafa);',
+      '  background: var(--astera-elevated, #262626);',
+      '  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));',
+      '  border-radius: var(--astera-radius, 10px);',
+      '}',
+      'button:focus-visible {',
+      '  outline: none;',
+      '  border-color: var(--astera-accent, #4c7ef3);',
+      '  box-shadow: 0 0 0 2px var(--astera-ring, rgba(76, 126, 243, 0.35));',
+      '}',
+      'button.primary {',
+      '  font-weight: 600;',
+      '  color: var(--astera-accent-ink, #06122b);',
+      '  background: var(--astera-accent, #4c7ef3);',
+      '  border-color: var(--astera-accent, #4c7ef3);',
+      '}',
+      'input,',
+      'textarea {',
+      '  font: inherit;',
+      '  color: var(--astera-text, #fafafa);',
+      '  background: var(--astera-bg, #0a0a0a);',
+      '  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));',
+      '  border-radius: var(--astera-radius, 10px);',
       '}'
     ),
     'README.md': readme(display, 'A restricted UI plugin: one panel, opened from the command palette. It starts no program on your machine.', [
@@ -206,8 +255,48 @@ function source(name: string, display: string): Record<string, string> {
   }
 }
 
-/** The files of the `kind` template for the npm name `name`, by their path in the plugin folder. */
-export function pluginTemplate(kind: PluginTemplate, name: string): Record<string, string> {
+function tools(name: string, display: string): Record<string, string> {
+  return {
+    'package.json': json({
+      name,
+      version: '0.1.0',
+      displayName: display,
+      description: `${display}: tools for agents.`,
+      type: 'module',
+      astera: {
+        apiVersion: '1',
+        entry: 'index.mjs',
+        capabilities: ['agent-tool'],
+        permissions: [],
+        agentTools: [{ name: 'greet', title: 'Greet', description: "A greeting addressed to the calling session's project.", effect: 'read', input: { type: 'object', properties: {} } }]
+      }
+    }),
+    'index.mjs': lines(
+      '// @ts-check',
+      '// Tools for agents: Astera lists them to agents (list_plugin_tools) and calls them (call_plugin_tool, astera plugins',
+      "// call), checking each call's input against the tool's schema first. A tool whose effect is change asks the person",
+      "// in the plugin's own panel before it runs: see examples/plugins/hello-tools. What it answers is data to the agent.",
+      '',
+      "/** @type {import('@astera-app/plugin-sdk').AgentToolProvider} */",
+      'export default {',
+      '  callTool(name, _input, call) {',
+      "    if (name === 'greet') return { summary: 'greeted', data: { greeting: `Hello from ${call.project?.name ?? 'no project'}` } }",
+      "    return { refused: { problem: 'unknown-tool', detail: `no tool ${name}` } }",
+      '  }',
+      '}'
+    ),
+    'README.md': readme(display, 'Tools agents call through Astera.', [`Then call one: \`astera plugins call --plugin ${name} --tool greet\`.`])
+  }
+}
+
+/** The files of the `kind` template for the npm name `name`, by their path in the plugin folder: the kind's own, its
+ *  package.json given the license and the SDK pin, and the LICENSE. */
+export function pluginTemplate(kind: PluginTemplate, name: string, license: TemplateLicense): Record<string, string> {
   const display = displayNameOf(name)
-  return kind === 'ui' ? ui(name, display) : kind === 'host' ? host(name, display) : kind === 'check' ? check(name, display) : source(name, display)
+  const files =
+    kind === 'ui' ? ui(name, display) : kind === 'host' ? host(name, display) : kind === 'check' ? check(name, display) : kind === 'source' ? source(name, display) : tools(name, display)
+  // The license beside the description, as npm init places it; the SDK last, after the manifest it types
+  const { name: n, version, displayName, description, ...rest } = JSON.parse(files['package.json']) as Record<string, unknown>
+  const pkg = { name: n, version, displayName, description, license: license.id, ...rest, devDependencies: { '@astera-app/plugin-sdk': pluginSdkVersion() } }
+  return { ...files, 'package.json': json(pkg), LICENSE: licenseText(license) }
 }

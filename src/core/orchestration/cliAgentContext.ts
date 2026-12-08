@@ -655,18 +655,28 @@ const NOT_SWITCHED = [
   'plugins-logs',
   'plugins-audit',
   'plugins-doctor',
+  'plugins-grants',
   'plugins-settings',
   'plugins-configure',
   // Phase 4: the signed catalog and Safe Mode, answered by the Host's plugin manager
   'plugins-catalog',
   'plugins-catalog-configure',
   'plugins-catalog-install',
+  // PE-D part 2b: rollback is the catalog install of an older version (src/cli/pluginCatalog.ts); auto-update the Host answers
+  'plugins-rollback',
+  'plugins-auto-update',
+  // PE-E part 1: what is being installed, and a person's cancel of it, answered by the Host
+  'plugins-progress',
+  'plugins-cancel',
   'plugins-safe-mode',
   // The registry's author and maintainer tools, answered in the CLI process (src/cli/pluginRegistry.ts)
   'plugins-publish',
   'plugins-registry-validate',
   'plugins-registry-sign',
   'plugins-registry-keygen',
+  'plugins-registry-keys-sign',
+  'plugins-registry-stamp',
+  'plugins-registry-snapshot',
   // The plugin author's, answered in the CLI process (src/cli/pluginDev.ts)
   'plugins-validate',
   'plugins-init',
@@ -675,6 +685,11 @@ const NOT_SWITCHED = [
   'plugins-dev',
   // Runs a plugin against a fake Host in the CLI process (src/cli/pluginTest.ts)
   'plugins-test',
+  // Prints the plugin authoring guide or the SDK reference in the CLI process, beside `help` (src/cli/run.ts)
+  'plugins-guide',
+  // Answered before the switch by the plugin agent tool commands (src/core/orchestration/commandPluginTools.ts).
+  'plugins-tools',
+  'plugins-call',
   // Answered before the switch by the job-source commands (plugin Phase 4, src/core/orchestration/commandSources.ts).
   'sources-list',
   'sources-items',

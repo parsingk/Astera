@@ -138,6 +138,6 @@ export function parseHandoffBody(text: string): ParseResult {
     STRING_LISTS.every((f) => body[f].length === 0) &&
     body.decisions.length === 0 &&
     body.verification.length === 0
-  if (empty) return { ok: false, error: 'memo is empty — nothing to hand over' }
+  if (empty) return { ok: false, error: 'memo is empty: nothing to hand over' }
   return { ok: true, value: body }
 }
