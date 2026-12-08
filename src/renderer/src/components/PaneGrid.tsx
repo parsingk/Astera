@@ -20,6 +20,7 @@ import { mediaKindOf } from '../../../core/files/media'
 import { MediaViewer } from './MediaViewer'
 import { KubeObjectTab, type KubeTabHost } from './kube/cluster/KubeObjectTab'
 import { GitDiffTab, gitDiffTitle } from './git/GitDiffTab'
+import type { GitAgent } from '../lib/gitAgents'
 import { HeldTab } from './HeldTab'
 import { PluginPanelTab } from './PluginPanelTab'
 import { useDocumentShown } from '../hooks/useDocumentShown'
@@ -71,6 +72,7 @@ export function PaneGrid({
   dirtyFileIds,
   kubeKinds,
   kubeHost,
+  gitAgentsIn,
   held,
   onRelease,
   recordTabs,
@@ -130,6 +132,8 @@ export function PaneGrid({
   kubeKinds?: Record<string, KubeFileKind>
   /** What every cluster object tab asks of the app: its write dialog, its dirty flag and the edit asks. */
   kubeHost: KubeTabHost
+  /** The agent sessions working in a Git diff tab's folder, named by its discard question (git panel design §11.2). */
+  gitAgentsIn: (root: string) => GitAgent[]
   /** Restored preview and cluster object tabs that have read nothing yet (spec W3): drawn as a placeholder instead of
    *  their page or their object, until onRelease. */
   held: ReadonlySet<string>
@@ -639,7 +643,7 @@ export function PaneGrid({
             }
             onMouseDown={() => onFocusPane(pane.id)}
           >
-            <GitDiffTab target={target} visible={visible && windowShown} />
+            <GitDiffTab target={target} visible={visible && windowShown} agents={gitAgentsIn(target.root)} />
           </div>
         )
       })}

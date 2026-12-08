@@ -40,3 +40,22 @@ describe('DiffView with findings', () => {
     expect(render([finding({})])).not.toContain(en('problems.finding.open'))
   })
 })
+
+// The Git panel's diff tab (G2): buttons in a hunk's header row, and picked lines by their number cells
+describe('DiffView hunk buttons and line picking', () => {
+  const base = { diff: DIFF, truncated: false, binary: false }
+  it('draws what hunkActions returns in the hunk row', () => {
+    const html = renderToStaticMarkup(React.createElement(DiffView, { ...base, hunkActions: (i: number) => React.createElement('button', { className: 'probe-hunk' }, `H${i}`) }))
+    expect(html).toContain('probe-hunk')
+    expect(html).toContain('H3')
+  })
+  it('makes the number cells of added and removed rows pickable, and marks picked rows', () => {
+    const html = renderToStaticMarkup(React.createElement(DiffView, { ...base, picked: new Set([5]), onPickLine: () => {} }))
+    expect(html.match(/diff-no pickable/g)).toHaveLength(2)
+    expect(html.match(/diff-picked/g)).toHaveLength(1)
+  })
+  it('without those props draws none of it', () => {
+    const html = renderToStaticMarkup(React.createElement(DiffView, base))
+    for (const s of ['pickable', 'diff-picked', 'probe-hunk']) expect(html).not.toContain(s)
+  })
+})

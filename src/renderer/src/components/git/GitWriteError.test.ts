@@ -1,0 +1,35 @@
+import { describe, it, expect, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { GitWriteFailure } from '../../../../core/git/panelTypes'
+
+vi.mock('../../i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'ko', t: (key: string) => key, tm: (m: unknown) => String(m) })
+}))
+const { GitWriteError } = await import('./GitWriteError')
+
+const render = (reason: GitWriteFailure, output = '', retry = true): string =>
+  renderToStaticMarkup(React.createElement(GitWriteError, { reply: { ok: false, reason, output }, onRetry: retry ? () => {} : undefined, onDismiss: () => {} }))
+
+describe('GitWriteError', () => {
+  it('says why by the reason and shows git output when there is some', () => {
+    expect(render('locked', 'fatal: Unable to create index.lock')).toContain('git.write.locked')
+    expect(render('locked', 'fatal: Unable to create index.lock')).toContain('<pre')
+    expect(render('split')).toContain('git.write.split')
+    expect(render('split')).not.toContain('<pre')
+    expect(render('failed', 'error: patch failed')).toContain('error: patch failed')
+  })
+  it('shows the two config commands for a missing identity, with the translated placeholders', () => {
+    const html = render('identity', 'Author identity unknown')
+    expect(html).toContain('git config --global user.name &quot;git.write.identityName&quot;')
+    expect(html).toContain('git config --global user.email &quot;git.write.identityEmail&quot;')
+  })
+  it('offers a retry for a lock or a refusal only, and always a close', () => {
+    expect(render('locked')).toContain('git.write.retry')
+    expect(render('failed')).toContain('git.write.retry')
+    expect(render('identity')).not.toContain('git.write.retry')
+    expect(render('split')).not.toContain('git.write.retry')
+    expect(render('locked', '', false)).not.toContain('git.write.retry')
+    for (const r of ['locked', 'identity', 'split', 'failed'] as const) expect(render(r)).toContain('git.write.dismiss')
+  })
+})

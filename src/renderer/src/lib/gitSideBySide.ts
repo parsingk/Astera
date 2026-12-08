@@ -4,7 +4,8 @@
 import type { DiffRow } from './diffLines'
 import { toSideBySide, type SideRow } from './sideBySide'
 
-export type GitSplitRow = { hunk: string } | SideRow
+/** A hunk row carries its header's index among the unified rows, so its buttons act on the same lines. */
+export type GitSplitRow = { hunk: string; row: number } | SideRow
 
 export function gitSideBySideRows(rows: DiffRow[]): GitSplitRow[] {
   const out: GitSplitRow[] = []
@@ -13,10 +14,10 @@ export function gitSideBySideRows(rows: DiffRow[]): GitSplitRow[] {
     if (run.length > 0) out.push(...toSideBySide(run))
     run = []
   }
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
     if (r.kind === 'hunk') {
       flush()
-      out.push({ hunk: r.text })
+      out.push({ hunk: r.text, row: i })
     } else if (r.kind !== 'meta') {
       run.push({ kind: r.kind, text: r.text, ...(r.oldNo !== undefined ? { oldNo: r.oldNo } : {}), ...(r.newNo !== undefined ? { newNo: r.newNo } : {}) })
     }

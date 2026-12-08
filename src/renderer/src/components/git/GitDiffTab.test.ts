@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { GitDiffTab, gitDiffTitle, nextHunkTop } from './GitDiffTab'
+import { GitDiffTab, diffButtons, gitDiffTitle, nextHunkTop } from './GitDiffTab'
+import { discardFooter } from '../../lib/gitAgents'
 
 vi.mock('../../i18n/I18nProvider', () => ({
   useI18n: () => ({
@@ -18,7 +19,7 @@ const t = (key: string): string => key
 describe('GitDiffTab', () => {
   it('renders the header with both views and the change buttons while it reads', () => {
     const html = renderToStaticMarkup(
-      React.createElement(GitDiffTab, { target: { root: '/repo', side: 'working', path: 'src/app/a.ts' }, visible: true })
+      React.createElement(GitDiffTab, { target: { root: '/repo', side: 'working', path: 'src/app/a.ts' }, visible: true, agents: [] })
     )
     for (const key of ['git.diff.unified', 'git.diff.split', 'git.diff.prev', 'git.diff.next', 'git.diff.loading']) expect(html).toContain(key)
     expect(html).toContain('src/app/')
@@ -63,5 +64,34 @@ describe('GitDiffTab reading', () => {
   })
   it('says a folder holds another repository instead of saying it has no changes', () => {
     expect(src).toMatch(/reply\.folder \? t\('git\.diff\.folder'\)/)
+  })
+})
+
+const PLAIN = 'diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n a\n+b\n c\n'
+const reply = (diff: string, o: { binary?: boolean; truncated?: boolean } = {}) => ({ diff, binary: o.binary ?? false, truncated: o.truncated ?? false })
+const NONE = { hunk: [], lines: false }
+
+describe('diffButtons', () => {
+  it('gives hunk staging and discarding on a working diff, unstaging on a staged one', () => {
+    expect(diffButtons('working', reply(PLAIN))).toEqual({ hunk: ['stage', 'discard'], lines: true })
+    expect(diffButtons('staged', reply(PLAIN))).toEqual({ hunk: ['unstage'], lines: true })
+  })
+  it('gives nothing on a commit, a binary or cut diff, an added file or an untracked file', () => {
+    expect(diffButtons({ commit: 'abc1234' }, reply(PLAIN))).toEqual(NONE)
+    expect(diffButtons('working', reply(PLAIN, { binary: true }))).toEqual(NONE)
+    expect(diffButtons('working', reply(PLAIN, { truncated: true }))).toEqual(NONE)
+    expect(diffButtons('staged', reply('diff --git a/n b/n\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+n\n'))).toEqual(NONE)
+    expect(diffButtons('working', reply('@@ -0,0 +1,2 @@\n+a\n+b\n'))).toEqual(NONE)
+    expect(diffButtons('working', null)).toEqual(NONE)
+  })
+})
+
+describe('discardFooter', () => {
+  const tr = (key: string, p?: Record<string, unknown>): string => (p ? `${key}${JSON.stringify(p)}` : key)
+  it('names each agent session in the folder, one line each', () => {
+    expect(discardFooter([{ id: 'a', name: 'wide', working: true }, { id: 'b', name: 'Codex', working: false }], tr)).toBe(
+      'git.agent.inQuestion{"name":"wide"}\ngit.agent.inQuestion{"name":"Codex"}',
+    )
+    expect(discardFooter([], tr)).toBeUndefined()
   })
 })

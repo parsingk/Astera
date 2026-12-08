@@ -6491,6 +6491,7 @@ export default function App(): React.JSX.Element {
                 dirtyFileIds={dirtyIds}
                 kubeKinds={kubeKinds}
                 kubeHost={kubeHost}
+                gitAgentsIn={() => []}
                 recordTabs={recordTabs}
                 recordStatuses={recordStatuses}
                 browserTabs={browserTabs}

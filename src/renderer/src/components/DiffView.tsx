@@ -60,7 +60,10 @@ export function DiffView({
   binary,
   onDraftRepair,
   findings,
-  onFixFinding
+  onFixFinding,
+  hunkActions,
+  picked,
+  onPickLine
 }: {
   diff: string
   truncated: boolean
@@ -71,6 +74,12 @@ export function DiffView({
   findings?: DiffFinding[]
   /** A finding's fix button: Part 1's repair request on its Task. Absent: no buttons. */
   onFixFinding?: (f: DiffFinding) => void
+  /** What a hunk header row holds after its text: the Git panel's hunk buttons (git panel design §7). */
+  hunkActions?: (rowIndex: number) => React.ReactNode
+  /** Rows picked for a line write, drawn marked. */
+  picked?: ReadonlySet<number>
+  /** With it, the number cells of added and removed rows pick their row: a click toggles, Shift adds the run. */
+  onPickLine?: (rowIndex: number, mode: 'toggle' | 'range') => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const rows = useMemo(() => diffLines(diff), [diff])
@@ -96,13 +105,15 @@ export function DiffView({
         <tbody>
           {rows.slice(0, shown).map((r, i) => {
             const here = r.kind !== 'del' && r.newNo !== undefined ? grouped.inline.get(r.newNo) : undefined
+            const pick = onPickLine && (r.kind === 'add' || r.kind === 'del') ? (e: React.MouseEvent) => onPickLine(i, e.shiftKey ? 'range' : 'toggle') : undefined
             return (
               <Fragment key={i}>
-                <tr className={`diff-row diff-${r.kind}`}>
-                  <td className="diff-no">{r.oldNo ?? ''}</td>
-                  <td className="diff-no">{r.newNo ?? ''}</td>
+                <tr className={`diff-row diff-${r.kind}${picked?.has(i) ? ' diff-picked' : ''}`}>
+                  <td className={pick ? 'diff-no pickable' : 'diff-no'} onClick={pick}>{r.oldNo ?? ''}</td>
+                  <td className={pick ? 'diff-no pickable' : 'diff-no'} onClick={pick}>{r.newNo ?? ''}</td>
                   <td className="diff-text">
                     {r.text}
+                    {r.kind === 'hunk' && hunkActions?.(i)}
                     {r.kind === 'hunk' && onDraftRepair && (
                       <button type="button" className="diff-draft" onClick={() => onDraftRepair(i)}>
                         {t('context.diff.draft')}
