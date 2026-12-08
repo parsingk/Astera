@@ -328,6 +328,8 @@ import { decideStart } from '../core/run/instances'
 import { createGithubPrs } from './githubPrs'
 import { registerHiggsfieldIpc } from './higgsfield'
 import { registerKubeIpc } from './kube/ipc'
+import { registerGitPanelIpc } from './git/ipc'
+import * as gitPanelReads from './git/reads'
 import { createKubeService } from './kube/service'
 import { createRealKubeDeps, kubeEnv, kubectlDisplayPath } from './kube/runtime'
 import { createClusterReads } from './kube/cluster'
@@ -6206,6 +6208,24 @@ export function registerIpc(
     await gitWatcher.watch(root)
   })
   ipcMain.handle('git.unwatch', () => gitWatcher.unwatch())
+
+  // ---- The Git panel (git panel design §2). Its own watcher: the explorer's above lives and dies with the explorer pane,
+  // and the panel may show another work tree than the explorer's.
+  const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined))
+  registerGitPanelIpc(ipcMain, {
+    assertAllowedPath,
+    opened: core.gitOpenedRepos,
+    pickFolder: async () => {
+      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
+      return r.canceled ? null : (r.filePaths[0] ?? null)
+    },
+    watcher: gitPanelWatcher,
+    reads: gitPanelReads,
+    // Only "git could not be started" means it is missing; any answer from git, even a failure, means it is there.
+    gitInstalled: async () => (await git(['--version'], { timeoutMs: 10_000 })).errorCode !== 'ENOENT',
+    exists: (p) => fs.stat(p).then(() => true, () => false)
+  })
+  onNewDocument.push(() => void gitPanelWatcher.unwatch())
 
   // ---- File operations. Validation runs a second time through the same pure module the renderer uses
   // (ops.ts) — this is a trust boundary.

@@ -55,6 +55,7 @@ const EVENT_CHANNELS = [
   'files:opProgress',
   'worktree:createProgress',
   'git:changed',
+  'gitPanel:changed',
   'cli:install',
   'run:data',
   'run:status',
@@ -354,6 +355,22 @@ const api = {
     status: invoke('git.status'),
     watch: invoke('git.watch'),
     unwatch: invoke('git.unwatch')
+  },
+  gitPanel: {
+    probe: invoke('gitPanel.probe'),
+    repoOf: invoke('gitPanel.repoOf'),
+    workTrees: invoke('gitPanel.workTrees'),
+    opened: invoke('gitPanel.opened'),
+    openRepo: invoke('gitPanel.openRepo'),
+    forget: invoke('gitPanel.forget'),
+    use: invoke('gitPanel.use'),
+    status: invoke('gitPanel.status'),
+    log: invoke('gitPanel.log'),
+    refs: invoke('gitPanel.refs'),
+    detail: invoke('gitPanel.detail'),
+    diff: invoke('gitPanel.diff'),
+    watch: invoke('gitPanel.watch'),
+    unwatch: invoke('gitPanel.unwatch')
   },
   run: {
     list: invoke('run.list'),

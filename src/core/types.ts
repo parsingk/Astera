@@ -47,6 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
+import type { GitCommitDetail, GitDiffReply, GitDiffTarget, GitLogPage, GitSidebarRefs, GitStatusSummary, GitWorkTree, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -999,6 +1000,8 @@ export interface CoreEvents {
   /** Progress of one explorer delete or copy that carried an opId, about 4 a second (core/files/fileOpProgress.ts). */
   'files:opProgress': FileOpEvent
   'git:changed': void // index/HEAD changes in the git dir, e.g. a commit from a session terminal — triggers a tree state refresh
+  /** The Git panel's work tree changed (its index, HEAD or refs): the panel, the status bar item and open diff tabs read again. */
+  'gitPanel:changed': void
   /** One repository's PR snapshot was refreshed (or marked stale by the rate-limit breaker).
    *  The whole snapshot rides along — the renderer replaces, never merges. */
   'github:prs-updated': { repoRoot: string; snapshot: RepoPrSnapshot }
@@ -1861,6 +1864,28 @@ export interface CoreApi {
     // rather than overwriting it with an empty one.
     status(root: string): Promise<Record<string, GitState> | null>
     watch(root: string): Promise<void> // start or replace watching the git dir's index and HEAD — emits 'git:changed'
+    unwatch(): Promise<void>
+  }
+  /** The Git panel (git panel design §2). A root is a work tree top main answered (repoOf, workTrees, opened, openRepo);
+   *  any other root is refused unless the path guard allows it. Reads answer null when git cannot. */
+  gitPanel: {
+    probe(): Promise<{ installed: boolean }>
+    /** The repository holding a project folder the path guard allows. */
+    repoOf(projectPath: string): Promise<{ root: string } | { notRepo: true }>
+    workTrees(root: string): Promise<GitWorkTree[] | null>
+    /** The opened repositories, most recently used first. */
+    opened(): Promise<OpenedRepo[]>
+    /** main's folder dialog; null when cancelled. The only way to add an opened repository. */
+    openRepo(): Promise<{ root: string } | { notRepo: true } | null>
+    forget(root: string): Promise<void>
+    use(root: string): Promise<void>
+    status(root: string): Promise<GitStatusSummary | null>
+    log(root: string, page: { skip: number; scope: 'all' | 'current' }): Promise<GitLogPage | null>
+    refs(root: string): Promise<GitSidebarRefs | null>
+    detail(root: string, hash: string): Promise<GitCommitDetail | null>
+    diff(target: GitDiffTarget): Promise<GitDiffReply | null>
+    /** Start or replace watching a work tree: emits 'gitPanel:changed'. */
+    watch(root: string): Promise<void>
     unwatch(): Promise<void>
   }
   run: {
