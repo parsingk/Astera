@@ -4163,26 +4163,43 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .settings-subhead { margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: var(--text); }
 .plugin-catalog { display: flex; flex-direction: column; gap: 8px; }
 .plugin-catalog-head, .plugin-catalog-filter, .plugin-catalog-source { gap: 8px; flex-wrap: wrap; }
-.plugin-catalog-from { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .plugin-catalog-filter .settings-gen-input, .plugin-catalog-source .settings-gen-input { flex: 1; min-width: 160px; }
 /* The person, 2026-12-08 (the B mockup): the catalog's plugins as cards two to a row (one where Settings is too narrow for
-   two of 240px), 10 to a page, on a tab of their own so the page scrolls them; while nothing is listed yet the area keeps
-   some height, so the pages do not jump */
-.plugin-catalog-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
+   two of 260px), 10 to a page, on a tab of their own so the page scrolls them; while nothing is listed yet the area keeps
+   some height, so the pages do not jump, and while the catalog is read it says so with the app's spinner */
+.plugin-catalog-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; align-items: start; }
 .plugin-catalog-list.is-empty { display: flex; align-items: center; justify-content: center; min-height: 160px; border: 1px dashed var(--line-soft); border-radius: var(--radius); }
+.plugin-catalog-reading { display: flex; align-items: center; gap: 6px; }
+/* Refresh's icon while the catalog is read again: the app's one turn (cm-spin), as the file explorer's refresh */
+.plugin-catalog-refreshing { transform-origin: 50% 50%; animation: cm-spin .8s linear infinite; }
 .plugin-catalog-list > .settings-hint { grid-column: 1 / -1; }
 .plugin-catalog-pages { justify-content: flex-end; gap: 8px; }
 .plugin-catalog-range { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.plugin-catalog-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12.5px; }
-/* Open, a card's details take the whole row rather than stretch one column */
-.plugin-catalog-card:has(> .plugin-catalog-details[open]) { grid-column: 1 / -1; }
-.plugin-catalog-card > button { align-self: flex-start; }
-.plugin-catalog-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.plugin-catalog-title > strong { font-size: 13.5px; font-weight: 600; color: var(--text); }
+/* The person, 2026-12-08: every card one size, whatever it says and however many there are. The title, the badges, the
+   foot and the details line are one line each; the body (an install's stage, then the notices a line each, then the
+   description) takes what is left and is cut there, a notice's whole text on hover */
+.plugin-catalog-card { display: flex; flex-direction: column; gap: 6px; height: 200px; padding: 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12.5px; }
+/* Open, a card's details take the whole row rather than stretch one column, and the card shows all it says */
+.plugin-catalog-card:has(> .plugin-catalog-details[open]) { grid-column: 1 / -1; height: auto; }
+.plugin-catalog-card:has(> .plugin-catalog-details[open]) .plugin-catalog-body { flex: none; overflow: visible; }
+.plugin-catalog-card:has(> .plugin-catalog-details[open]) .plugin-catalog-notice { white-space: normal; }
+.plugin-catalog-card:has(> .plugin-catalog-details[open]) .plugin-catalog-desc { display: block; }
+.plugin-catalog-title { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+.plugin-catalog-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--text); }
 .plugin-catalog-title > .plugin-tile { width: 32px; height: 32px; }
+.plugin-catalog-badges { display: flex; gap: 6px; flex: none; min-width: 0; overflow: hidden; white-space: nowrap; }
+.plugin-catalog-body { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.plugin-catalog-body > * { flex: none; }
+.plugin-catalog-notice { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-catalog-desc { color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.plugin-catalog-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
-.plugin-catalog-versions { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+/* The two lines of the body, less the notices' and the replacement's: one, or none until the details are open */
+.plugin-catalog-desc.is-one-line { -webkit-line-clamp: 1; }
+.plugin-catalog-desc.is-folded { display: none; }
+.plugin-catalog-replacement { align-self: flex-start; max-width: 100%; background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* As tall with a button as without (an update's button is the tallest), so the versions line sits in one place */
+.plugin-catalog-foot { display: flex; align-items: center; gap: 8px; height: 30px; flex: none; min-width: 0; }
+.plugin-catalog-versions { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.plugin-catalog-foot > button { flex: none; white-space: nowrap; }
 .plugin-catalog-id { font-family: var(--mono); }
 .plugins-box.plugin-catalog-head { flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: space-between; }
 .plugins-box.plugin-catalog-head > .plugins-box-text { flex: 1; }
@@ -4199,9 +4216,9 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-trust.is-official { color: var(--accent); border-color: var(--accent); }
 /* PE-J: a plugin its catalog says is no longer maintained */
 .plugin-trust.is-deprecated { color: var(--warn); border-color: var(--warn); }
-.plugin-catalog-replacement { align-self: flex-start; }
 /* PE-E part 1: a plugin's details, an install's stage with Cancel, what this Astera cannot use, and what a screen reader
    alone hears */
+.plugin-catalog-details { flex: none; }
 .plugin-catalog-details > summary { cursor: pointer; color: var(--text-dim); }
 .plugin-catalog-details[open] { display: flex; flex-direction: column; gap: 4px; }
 .plugin-catalog-details > p { margin: 0; overflow-wrap: anywhere; }

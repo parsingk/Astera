@@ -18,6 +18,7 @@ import type { CliError } from '../core/orchestration/cliOutput'
 import { CATALOG_CATEGORIES, CATALOG_DEPRECATED_REASON_MAX, CATALOG_EXPIRES_CEILING_DAYS, CATALOG_SCREENSHOT_ALT_MAX, CATALOG_SCREENSHOT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX, catalogText, entryMismatch, generatedAtProblem, isBesideIndex, officialProblems, parseCatalog, type Catalog } from '../core/plugins/catalog'
 import { parseKeyList } from '../core/plugins/keyList'
 import { parseManifest } from '../core/plugins/manifest'
+import { isSidebarIcon } from '../core/plugins/sidebarIcons'
 import { parseStrictJson } from '../core/plugins/strictJson'
 import { acceptKeyList, generateCatalogKey, isEd25519PublicKey, signIndex, verifyIndex, type CatalogKey } from '../host/plugins/catalogVerify'
 import { createFetcher } from '../host/plugins/fetchBytes'
@@ -40,8 +41,9 @@ const isHttps = (v: string): boolean => {
 }
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const DAY_MS = 86_400_000
-/** How long the signing run makes an index good for (trust root design: quarterly signing). */
-const STAMP_DAYS = 90
+/** How long the signing run makes an index good for: the most the official catalog may say, so it is signed again about
+ *  twice a year rather than every quarter (the person, 2026-12-08; the trust root design had quarterly signing). */
+const STAMP_DAYS = CATALOG_EXPIRES_CEILING_DAYS
 
 /** What a command runs with: `now`, the official trust root and `fetch` are the real ones unless a test gives its own. */
 type Ctx = { args: Record<string, unknown>; cwd: string; version: string; now: () => number; official: OfficialCatalog; fetch?: typeof fetch }
@@ -191,6 +193,7 @@ async function entryOf(
   const repo = typeof pkg.repository === 'string' ? pkg.repository : typeof (pkg.repository as { url?: unknown } | undefined)?.url === 'string' ? (pkg.repository as { url: string }).url : undefined
   const sourceUrl = repo !== undefined ? repo.replace(/^git\+/, '').replace(/\.git$/, '') : undefined
   const bytes = await fs.readFile(file)
+  const icon = m.contributes.sidebar?.find((s) => s.icon !== undefined)?.icon
   const entry: PublishEntry = {
     id: m.id,
     publisher,
@@ -200,6 +203,8 @@ async function entryOf(
     ...(m.description !== undefined ? { description: m.description } : {}),
     ...(typeof pkg.license === 'string' ? { license: pkg.license } : {}),
     ...(sourceUrl !== undefined && isHttps(sourceUrl) ? { sourceUrl } : {}),
+    // The icon of its first sidebar view that names one, for the catalog card of a plugin not installed (2026-12-08)
+    ...(icon !== undefined ? { icon } : {}),
     versions: [
       {
         version: m.version,
@@ -378,6 +383,8 @@ async function presentationProblems(text: string, base: string): Promise<string[
     const e = p as Record<string, unknown>
     const id = String(e.id)
     if (e.docsUrl !== undefined && !(typeof e.docsUrl === 'string' && isHttps(e.docsUrl))) out.push(`${id}: docsUrl must be an https address`)
+    // What the parser would drop of an icon name (2026-12-08)
+    if (e.icon !== undefined && !isSidebarIcon(e.icon)) out.push(`${id}: icon ${String(e.icon)} is not one of Astera’s sidebar icons`)
     // PE-J: what the parser would drop of a deprecation
     if (e.deprecated !== undefined) {
       const d = e.deprecated
@@ -622,8 +629,8 @@ async function keysSign(a: Ctx): Promise<Outcome> {
 
 /** Sets the three fields the signing run owns (PE-C): `sequence` one above the higher of the deployed index's and the
  *  file's own (the index committed on main carries the last signed number, so a deployed index that cannot be read
- *  never makes the run sign number 1), `generatedAt` now, `expires` `--days` ahead (90 by default, at most the official
- *  ceiling). */
+ *  never makes the run sign number 1), `generatedAt` now, `expires` `--days` ahead (by default and at most the official
+ *  ceiling, 180). */
 async function stamp(a: Ctx): Promise<Outcome> {
   const { path: index, previous } = a.args
   if (typeof index !== 'string' || (previous !== undefined && typeof previous !== 'string'))

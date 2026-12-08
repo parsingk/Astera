@@ -2,6 +2,7 @@
 // plugin with the newest version this Astera runs and the one installed, its trust level, publisher, license, source and
 // report address, and install or update through the same approval as any install. No download count or rating is
 // shown: none is measured. The Host fetches, verifies and installs; this only shows and asks.
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '../../../core/i18n'
 import { CATALOG_CATEGORIES, compareVersions } from '../../../core/plugins/catalog'
@@ -123,12 +124,13 @@ export function PluginCatalogView({
         </div>
       </div>
     )
-  // The list area keeps its place while the catalog is read (the person, 2026-12-08)
+  // The list area keeps its place while the catalog is read, and says so with the app's spinner: it shows a beat late as
+  // the tab opens (the person, 2026-12-08)
   if (catalog === null)
     return (
       <div className="plugin-catalog">
         <div className="plugin-catalog-list is-empty">
-          <p className="settings-hint">{t('settings.plugins.catalog.reading')}</p>
+          <Reading text={t('settings.plugins.catalog.reading')} />
         </div>
       </div>
     )
@@ -150,20 +152,23 @@ export function PluginCatalogView({
   const notRead = typeof catalog.sequence !== 'number' && plugins.length === 0
   return (
     <div className="plugin-catalog">
-      {/* Which catalog, when its index was read and until when it installs, and Refresh; one's own catalog and the
-          automatic check are set on the Advanced tab */}
+      {/* Which catalog, and Refresh; its index's address, number, read time and expiry are not shown (the person,
+          2026-12-08), a plugin's details naming the index it was verified in. One's own catalog and the automatic check
+          are set on the Advanced tab */}
       <div className="plugins-box plugin-catalog-head">
         <div className="plugins-box-text">
           <strong className="plugin-catalog-official">{official ? t('settings.plugins.catalog.official') : str(catalog.url)}</strong>
-          <span className="plugin-catalog-from">
-            {read !== null && typeof catalog.sequence === 'number'
-              ? t('settings.plugins.catalog.from', { url: str(catalog.url), sequence: catalog.sequence, when: read })
-              : `${str(catalog.url)} · ${t('settings.plugins.catalog.notRead')}`}
-          </span>
-          {typeof catalog.expires === 'number' && <span className="plugin-catalog-from">{t('settings.plugins.catalog.expires', { when: new Date(catalog.expires).toLocaleDateString() })}</span>}
         </div>
-        <button className="settings-gen-refresh" disabled={busy !== null} onClick={onRefresh}>
-          {busy === 'refresh' ? t('settings.plugins.catalog.refreshing') : t('settings.plugins.catalog.refresh')}
+        {/* The refresh icon, its name on hover and for a screen reader; it turns while the catalog is read again (the
+            person, 2026-12-08) */}
+        <button
+          className="plugin-icon-btn"
+          aria-label={busy === 'refresh' ? t('settings.plugins.catalog.refreshing') : t('settings.plugins.catalog.refresh')}
+          title={busy === 'refresh' ? t('settings.plugins.catalog.refreshing') : t('settings.plugins.catalog.refresh')}
+          disabled={busy !== null}
+          onClick={onRefresh}
+        >
+          <RefreshCw size={14} className={busy === 'refresh' ? 'plugin-catalog-refreshing' : undefined} />
         </button>
       </div>
       {expired && <p className="settings-hint is-warning">{t('settings.plugins.catalog.expired')}</p>}
@@ -210,7 +215,7 @@ export function PluginCatalogView({
       {/* The person, 2026-12-08: the plugins in a list area of its own, a page of 10 at a time */}
       <div ref={list} className={current.rows.length === 0 ? 'plugin-catalog-list is-empty' : 'plugin-catalog-list'}>
         {/* An index not read yet is being read as the tab opens (needsFirstRead); one that is still not read says so */}
-        {notRead && <p className="settings-hint">{busy === 'refresh' ? t('settings.plugins.catalog.refreshing') : t('settings.plugins.catalog.notRead')}</p>}
+        {notRead && (busy === 'refresh' ? <Reading text={t('settings.plugins.catalog.refreshing')} /> : <p className="settings-hint">{t('settings.plugins.catalog.notRead')}</p>)}
         {/* PE-E part 1: an official catalog with nothing in it yet says so, not that nothing matched; an index never read
             is not known to be empty, and the head says it was not read */}
         {shown.length === 0 && (typeof catalog.sequence === 'number' || plugins.length > 0) && (
@@ -232,42 +237,62 @@ export function PluginCatalogView({
           const deprecated = isRow(p.deprecated) && str(p.deprecated.reason) !== '' ? p.deprecated : null
           const replacement = deprecated ? str(deprecated.replacement) : ''
           const replacementName = replacement !== '' ? str(plugins.find((x) => str(x.id) === replacement)?.name) || replacement : ''
+          const name = str(p.name) || id
+          const versions = `${installed ? t('settings.plugins.catalog.installedVersion', { version: str(installed.version) }) : ''}${installed && latest ? ' · ' : ''}${
+            latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')
+          }`
+          // What the person must see before choosing, a line each ahead of the description: no longer maintained, why there
+          // is no version for this Astera (final review I2, from its newest version not revoked), a revoked install (an
+          // install from elsewhere gets the softer warning its row gives, PE-D part 2a) and the newer version to install
+          // instead
+          const notices: { text: string; warning: boolean }[] = [
+            ...(deprecated ? [{ text: t('settings.plugins.deprecated', { reason: str(deprecated.reason) }), warning: true }] : []),
+            ...(!latest && whyNot !== null ? [{ text: whyNot, warning: true }] : []),
+            ...(typeof p.installedRevoked === 'string' ? [{ text: t('settings.plugins.catalog.revoked', { reason: p.installedRevoked }), warning: true }] : []),
+            ...(typeof p.installedCatalogRevoked === 'string' ? [{ text: t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked }), warning: true }] : []),
+            ...(typeof p.installedRevoked === 'string' && canInstall && latest && installed ? [{ text: t('settings.plugins.replacement', { version: str(latest.version) }), warning: false }] : [])
+          ]
+          // The body holds two lines: the description has those the notices and the replacement leave, and shows whole once
+          // the details are open
+          const lines = notices.length + (replacement !== '' ? 1 : 0)
+          const descClass = lines === 0 ? 'plugin-catalog-desc' : lines === 1 ? 'plugin-catalog-desc is-one-line' : 'plugin-catalog-desc is-folded'
           return (
             <div key={id} className="plugin-catalog-card">
+              {/* Its own rail icon once installed, else the one its catalog entry names (the person, 2026-12-08) */}
               <div className="plugin-catalog-title">
                 <span className="plugin-tile" aria-hidden="true">
-                  <SidebarIcon name={iconOf?.(id)} size={16} />
+                  <SidebarIcon name={iconOf?.(id) ?? (str(p.icon) || undefined)} size={16} />
                 </span>
-                <strong>{str(p.name) || id}</strong>
+                <strong title={name}>{name}</strong>
+              </div>
+              <div className="plugin-catalog-badges">
                 {p.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
                 {deprecated && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
                 <span className={`plugin-trust is-${str(p.trustLevel) === 'restricted-ui' || str(p.trustLevel) === 'declarative' ? str(p.trustLevel) : 'trusted'}`}>{trustLabel(p.trustLevel, t)}</span>
               </div>
-              {str(p.description) !== '' && (
-                <p className="plugin-catalog-desc" title={str(p.description)}>
-                  {str(p.description)}
-                </p>
-              )}
-              {/* What the person must see before choosing: no longer maintained and its replacement, a revoked install,
-                  why there is no version for this Astera */}
-              {deprecated && <p className="settings-hint is-warning">{t('settings.plugins.deprecated', { reason: str(deprecated.reason) })}</p>}
-              {replacement !== '' && (
-                <button className="settings-gen-refresh plugin-catalog-replacement" onClick={() => filterTo(replacementFilter(replacement))}>
-                  {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
-                </button>
-              )}
-              {/* Final review I2: and why, from its newest version not revoked */}
-              {!latest && whyNot !== null && <p className="settings-hint is-warning">{whyNot}</p>}
-              {typeof p.installedRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: p.installedRevoked })}</p>}
-              {/* PE-D part 2a: an install from elsewhere gets the softer warning the plugin's row gives */}
-              {typeof p.installedCatalogRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked })}</p>}
-              {/* PE-D part 2a: the newer version to install instead, beside the revoked line */}
-              {typeof p.installedRevoked === 'string' && canInstall && latest && installed && <p className="settings-hint">{t('settings.plugins.replacement', { version: str(latest.version) })}</p>}
+              <div className="plugin-catalog-body">
+                {/* PE-E part 1: what the install is doing, and Cancel until it is being placed */}
+                {doing && <InstallProgress record={doing} onCancel={() => onCancel(id)} />}
+                {notices.map((n) => (
+                  <p key={n.text} className={n.warning ? 'settings-hint is-warning plugin-catalog-notice' : 'settings-hint plugin-catalog-notice'} title={n.text}>
+                    {n.text}
+                  </p>
+                ))}
+                {/* PE-J: the plugin that replaces a deprecated one, found in this catalog, under its notice */}
+                {replacement !== '' && (
+                  <button className="plugin-catalog-replacement" title={t('settings.plugins.catalog.showReplacement', { name: replacementName })} onClick={() => filterTo(replacementFilter(replacement))}>
+                    {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
+                  </button>
+                )}
+                {str(p.description) !== '' && (
+                  <p className={descClass} title={str(p.description)}>
+                    {str(p.description)}
+                  </p>
+                )}
+              </div>
               <div className="plugin-catalog-foot">
-                <span className="plugin-catalog-versions">
-                  {installed ? t('settings.plugins.catalog.installedVersion', { version: str(installed.version) }) : null}
-                  {installed && latest ? ' · ' : null}
-                  {latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')}
+                <span className="plugin-catalog-versions" title={versions}>
+                  {versions}
                 </span>
                 {canInstall && latest && (
                   <button className={installed ? 'settings-gen-refresh' : 'primary'} disabled={busy !== null} onClick={() => onInstall(id, str(latest.version))}>
@@ -279,8 +304,6 @@ export function PluginCatalogView({
                   </button>
                 )}
               </div>
-              {/* PE-E part 1: what the install is doing, and Cancel until it is being placed */}
-              {doing && <InstallProgress record={doing} onCancel={() => onCancel(id)} />}
               {/* What a person judges a plugin by (PE-E part 1, spec §6.1 Details), folded; open, the card takes the row */}
               <details className="plugin-catalog-details">
                 <summary>{t('settings.plugins.catalog.details')}</summary>
@@ -331,6 +354,16 @@ export function PluginCatalogView({
         </div>
       )}
     </div>
+  )
+}
+
+/** That the catalog is being read, with the app's spinner (the person, 2026-12-08). */
+function Reading({ text }: { text: string }): React.JSX.Element {
+  return (
+    <p className="settings-hint plugin-catalog-reading" role="status">
+      <span className="loading-spinner small" aria-hidden="true" />
+      {text}
+    </p>
   )
 }
 

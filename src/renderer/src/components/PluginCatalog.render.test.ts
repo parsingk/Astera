@@ -293,9 +293,124 @@ describe('PluginCatalogView, final review fixes', () => {
     })
   })
 
-  it('shows when the index stops being good to install from', () => {
-    const html = render({ configured: true, url: 'u', sequence: 1, fetchedAt: Date.UTC(2026, 10, 27), expires: Date.UTC(2027, 0, 1), plugins: [] })
-    expect(html).toContain(en('settings.plugins.catalog.expires', { when: new Date(Date.UTC(2027, 0, 1)).toLocaleDateString() }))
+  // The person, 2026-12-08: the index's address, number, read time and expiry were not needed in the head; it names the
+  // catalog and has Refresh. The expired and problem warnings stay, and a plugin's details still name the index it was
+  // verified in
+  it('names the catalog and offers Refresh, with no address, number, read time or expiry in the head', () => {
+    const fetchedAt = Date.UTC(2026, 10, 27)
+    const expires = Date.UTC(2027, 2, 8)
+    const html = render({ configured: true, official: true, url: 'https://o.invalid/index.json', sequence: 4, fetchedAt, expires, plugins: [] })
+    expect(html).toContain(en('settings.plugins.catalog.official'))
+    expect(html).toContain(en('settings.plugins.catalog.refresh'))
+    expect(html).not.toContain('https://o.invalid/index.json')
+    expect(html).not.toContain(new Date(fetchedAt).toLocaleString())
+    expect(html).not.toContain(new Date(expires).toLocaleDateString())
+    expect(html).not.toContain('plugin-catalog-from')
+  })
+
+  // The person, 2026-12-08: Refresh is the refresh icon, named for a screen reader and on hover; its icon turns while it
+  // reads
+  it('offers Refresh as the refresh icon, turning and waiting while the catalog is read again', () => {
+    const catalog = { configured: true, official: true, url: 'u', sequence: 4, plugins: [] }
+    const head = (html: string): string => html.slice(html.indexOf('plugin-catalog-head'), html.indexOf('plugin-catalog-filter'))
+    const idle = head(render(catalog))
+    expect(idle).toMatch(new RegExp(`<button class="plugin-icon-btn" aria-label="${en('settings.plugins.catalog.refresh')}" title="${en('settings.plugins.catalog.refresh')}"><svg[^>]*lucide-refresh-cw`))
+    expect(idle).not.toContain(`>${en('settings.plugins.catalog.refresh')}<`)
+    const reading = head(render(catalog, { busy: 'refresh' }))
+    expect(reading).toMatch(new RegExp(`<button class="plugin-icon-btn" aria-label="${en('settings.plugins.catalog.refreshing')}" title="${en('settings.plugins.catalog.refreshing')}" disabled=""><svg[^>]*class="[^"]*plugin-catalog-refreshing`))
+  })
+})
+
+// The person, 2026-12-08: the catalog shows a beat late as its tab opens, and Docker Explorer's card was smaller than the
+// others; a reading line with the app's spinner, and every card one size whatever it says and however many there are
+describe('the catalog while it is read, and its cards', () => {
+  it('says it is reading with the app’s spinner, in the list area, while the catalog is read', () => {
+    const html = render(null)
+    expect(html).toMatch(/class="plugin-catalog-list is-empty"><p class="settings-hint plugin-catalog-reading" role="status"><span class="loading-spinner small" aria-hidden="true"><\/span>/)
+    expect(html).toContain(en('settings.plugins.catalog.reading'))
+    // An official index the Host never read, read as the tab opens
+    const first = render({ official: true, url: 'u', plugins: [] }, { busy: 'refresh' })
+    expect(first).toMatch(/<p class="settings-hint plugin-catalog-reading" role="status"><span class="loading-spinner small" aria-hidden="true"><\/span>/)
+    expect(first).toContain(en('settings.plugins.catalog.refreshing'))
+    // Not being read, it says so with no spinner
+    expect(render({ official: true, url: 'u', plugins: [] })).not.toContain('loading-spinner')
+  })
+
+  it('draws a plugin not installed with the icon its catalog entry names; an installed one’s own rail icon wins', () => {
+    const html = render(
+      { configured: true, url: 'u', sequence: 1, plugins: [{ ...DUSK, icon: 'palette' }, { ...HELLO, icon: 'database' }, { ...HELLO, id: 'astera-x', icon: 'not-an-icon' }] },
+      { iconOf: (id: string) => (id === HELLO.id ? 'server' : undefined) }
+    )
+    expect(html).toContain('lucide-palette')
+    expect(html).toContain('lucide-server')
+    expect(html).not.toContain('lucide-database')
+    expect(html).toContain('lucide-puzzle')
+  })
+
+  it('lays out every card in the same parts: title, badges, a body with the notices before the description, and the foot', () => {
+    const OLD = { ...HELLO, id: 'astera-old', name: 'Old', installed: null, newPermissions: undefined, description: 'The old one', deprecated: { reason: 'Moved to Next', replacement: 'astera-next' } }
+    const NEXT = { ...HELLO, id: 'astera-next', name: 'Next Panel', installed: null, newPermissions: undefined }
+    const html = render({ configured: true, url: 'u', sequence: 1, plugins: [OLD, NEXT, DUSK] })
+    for (const part of ['plugin-catalog-title', 'plugin-catalog-badges', 'plugin-catalog-body', 'plugin-catalog-foot']) expect(html.match(new RegExp(`class="${part}"`, 'g')), part).toHaveLength(3)
+    // The badges have a row of their own, so a long name never pushes them onto a second line
+    expect(html).not.toMatch(/class="plugin-catalog-title">(?:(?!class="plugin-catalog-badges").)*class="plugin-trust/)
+    // A deprecated plugin is listed last
+    const old = html.slice(html.lastIndexOf('class="plugin-catalog-card"'))
+    expect(old).toContain('astera-old')
+    const notice = en('settings.plugins.deprecated', { reason: 'Moved to Next' })
+    // A notice is one line, cut short with its whole text on hover and in full once the details are open
+    expect(old).toContain(`title="${notice}"`)
+    expect(old.indexOf(notice)).toBeLessThan(old.indexOf('The old one'))
+    // The replacement is a line of the body under its notice, leaving the foot to the versions and Install; the two lines
+    // leave no room for the description on the card, which shows once the details are open
+    expect(old).toMatch(/class="plugin-catalog-body">(?:(?!class="plugin-catalog-foot").)*plugin-catalog-replacement(?:(?!class="plugin-catalog-foot").)*class="plugin-catalog-desc is-folded"/)
+    expect(old.indexOf(notice)).toBeLessThan(old.indexOf('plugin-catalog-replacement'))
+  })
+
+  it('gives the description the lines the notices leave: two, one beside a notice, none beside two', () => {
+    const desc = (over: Record<string, unknown>): string => {
+      const html = render({ configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, description: 'What it does', ...over }] })
+      return /class="(plugin-catalog-desc[^"]*)"/.exec(html)?.[1] ?? ''
+    }
+    expect(desc({})).toBe('plugin-catalog-desc')
+    expect(desc({ installedCatalogRevoked: 'leaks a token' })).toBe('plugin-catalog-desc is-one-line')
+    expect(desc({ installedCatalogRevoked: 'leaks a token', deprecated: { reason: 'Unmaintained' } })).toBe('plugin-catalog-desc is-folded')
+  })
+
+  it('a card being installed shows its stage inside its body, keeping its size', () => {
+    const catalog = { configured: true, url: 'u', sequence: 1, plugins: [{ ...HELLO, installed: null }] }
+    const html = render(catalog, { busy: 'astera-hello-panel', progress: [{ id: 'astera-hello-panel', stage: 'copying', startedAt: 1, cancellable: true }] })
+    expect(html).toMatch(/class="plugin-catalog-body">(?:(?!class="plugin-catalog-foot").)*plugin-progress/)
+  })
+
+  it('holds a card to one height, gives the body what is left, and lets a card with its details open grow and take the row', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
+    // The rule whose selector starts its line: `.x {`, never the `.y .x {` of another
+    const rule = (selector: string): string => {
+      const at = css.indexOf(`\n${selector} {`)
+      expect(at, selector).toBeGreaterThan(-1)
+      return css.slice(at, css.indexOf('}', at))
+    }
+    expect(rule('.plugin-catalog-card')).toMatch(/(?:^|[;{\s])height:\s*\d+px/)
+    const open = rule('.plugin-catalog-card:has(> .plugin-catalog-details[open])')
+    expect(open).toMatch(/grid-column:\s*1 \/ -1/)
+    expect(open).toMatch(/height:\s*auto/)
+    // Open, the card is as tall as what it says: a body still sized from 0 would be 0 tall in it, and its lines would lie
+    // over the foot and the details (found on screen, 2026-12-08)
+    const openBody = rule('.plugin-catalog-card:has(> .plugin-catalog-details[open]) .plugin-catalog-body')
+    expect(openBody).toMatch(/flex:\s*none/)
+    expect(openBody).toMatch(/overflow:\s*visible/)
+    const body = rule('.plugin-catalog-body')
+    expect(body).toMatch(/flex:\s*1 1 0/)
+    expect(body).toMatch(/min-height:\s*0/)
+    expect(body).toMatch(/overflow:\s*hidden/)
+    expect(rule('.plugin-catalog-badges')).toMatch(/white-space:\s*nowrap/)
+    expect(rule('.plugin-catalog-title strong')).toMatch(/text-overflow:\s*ellipsis/)
+    // The foot is as tall with a button as without, so the versions line sits in one place on every card
+    expect(rule('.plugin-catalog-foot')).toMatch(/(?:^|[;{\s])height:\s*\d+px/)
+    expect(rule('.plugin-catalog-desc.is-one-line')).toMatch(/-webkit-line-clamp:\s*1/)
+    expect(rule('.plugin-catalog-desc.is-folded')).toMatch(/display:\s*none/)
   })
 })
 

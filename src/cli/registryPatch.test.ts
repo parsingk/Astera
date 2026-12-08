@@ -121,6 +121,16 @@ describe('addToIndex', () => {
     )
   })
 
+  // The person, 2026-12-08: the catalog card's icon comes from the version published, as the name does
+  it('takes the plugin’s icon, and drops one the new version no longer names', () => {
+    const r = ok(addToIndex(index(), publishing({ icon: 'database' })))
+    expect(plugins(r.index)[0].icon).toBe('database')
+    expect(r.changes).toContain('acme-a: icon set to "database"')
+    const gone = ok(addToIndex(index({ plugins: [listed('acme-a', { icon: 'database' })] }), publishing()))
+    expect('icon' in plugins(gone.index)[0]).toBe(false)
+    expect(gone.changes).toContain('acme-a: icon removed (it was "database")')
+  })
+
   // Final review minor: a listed plugin keeps its category, and the draft says the one given was not applied
   it('keeps a listed plugin in its category, saying so when another was given', () => {
     const r = ok(addToIndex(index(), publishing({ category: 'agents' })))

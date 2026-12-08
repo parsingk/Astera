@@ -3,6 +3,7 @@
 // for, and the trust level its manifest must have; and the versions revoked. Pure: the signature, the fetch and the
 // cache are the Host's (host/plugins/catalog*.ts).
 import { PLUGIN_API_VERSIONS, isSemver, npmNameProblem, satisfiesRange, type PluginManifest, type PluginTrust } from './manifest'
+import { isSidebarIcon, type SidebarIconName } from './sidebarIcons'
 import { parseStrictJson } from './strictJson'
 
 export const CATALOG_SCHEMA_VERSION = 1
@@ -102,6 +103,8 @@ export interface CatalogEntry {
   screenshots?: CatalogScreenshot[]
   /** No longer maintained (PE-J): shown beside the entry, which stays installable. */
   deprecated?: CatalogDeprecation
+  /** The icon its sidebar view names, from Astera's own set, for the catalog card of a plugin not installed (2026-12-08). */
+  icon?: SidebarIconName
   /** Honoured only from the built-in official catalog (the Host drops it for any other, PE-C). */
   official?: boolean
   tags?: string[]
@@ -275,6 +278,8 @@ function entryOf(p: unknown, problems: string[]): EntryRead | null {
   const docsUrl = isHttps(p.docsUrl) ? p.docsUrl : undefined
   const screenshots = screenshotsOf(p.screenshots)
   const deprecated = deprecatedOf(p.deprecated)
+  // An icon name this Astera does not have (a later one may add it) is dropped too: the card draws the puzzle
+  const icon = isSidebarIcon(p.icon) ? p.icon : undefined
   const description = p.description === undefined ? undefined : text(p.description, DESCRIPTION_MAX)
   if (description === null) problems.push(`plugins: ${id}: description must be text of at most ${DESCRIPTION_MAX} characters`)
   const license = p.license === undefined ? undefined : text(p.license, TEXT_MAX)
@@ -315,6 +320,7 @@ function entryOf(p: unknown, problems: string[]): EntryRead | null {
       ...(docsUrl !== undefined ? { docsUrl } : {}),
       ...(screenshots !== undefined ? { screenshots } : {}),
       ...(deprecated !== undefined ? { deprecated } : {}),
+      ...(icon !== undefined ? { icon } : {}),
       ...(typeof p.official === 'boolean' ? { official: p.official } : {}),
       ...(tags !== undefined ? { tags: [...tags] } : {}),
       versions

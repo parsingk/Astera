@@ -1188,7 +1188,8 @@ theme back. [Dusk theme](../examples/plugins/dusk-theme) is a themes-only plugin
 
 A catalog lists plugins at exact versions in a signed index, and Astera installs from it only the bytes the index
 names. Astera ships with the official catalog: its address and root keys are built in, so Settings, Plugins, Catalog
-lists it with no setup. To use a catalog you trust instead, set it with `astera plugins catalog-configure --url <index>
+lists it with no setup; the tab names the catalog and has Refresh, says when its index is past its date or could not be
+read, and says it is reading while it reads. To use a catalog you trust instead, set it with `astera plugins catalog-configure --url <index>
 --key <id=publicKey>` (an https address, or the path of an index.json on this computer), or with the form under "Use my
 own catalog instead" in Settings, Plugins, Advanced; `astera plugins catalog-configure --clear` goes back to the official catalog.
 [The registry guide](plugin-registry.md) says how a catalog is laid out, signed, reviewed and revoked.
@@ -1236,7 +1237,9 @@ own catalog instead" in Settings, Plugins, Advanced; `astera plugins catalog-con
   category, source (Official or Community), trust level, and what it shows: Runs on this Astera, the default, lists
   what this Astera can install or has installed, and All adds each entry that needs a newer Astera or another platform,
   with why and no install. The official plugins come first, then the others, then those no longer maintained, 10 to a
-  page. When the Host holds no verified index yet, or one past its date, the tab reads the
+  page. Every card is one size: its name, its badges, the notices it has a line each and its description cut to what
+  fits, hovering a cut line shows all of it, and opening its Details shows it whole. A card draws the plugin's own rail
+  icon once installed, before that the `icon` its entry names, else the puzzle. When the Host holds no verified index yet, or one past its date, the tab reads the
   catalog once as it opens, as Refresh does. An official catalog with no plugins yet says so, once its index was read. Each plugin's
   Details show the signed index it was verified in and when, the package's sha256, the Astera versions and platforms its
   newest version runs on, the Plugin API it speaks, its documentation, and a changelog of every version: the platforms

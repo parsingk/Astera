@@ -86,7 +86,10 @@ repository, named by exact version and pinned by their sha256.
   devops, themes, quality. `tags` are up to 8 short lower-case words for search. `docsUrl`, optional, is the plugin's
   documentation (https). `screenshots`, optional, lists up to 6 PNG or WebP files beside the index, each at most 1 MiB,
   with its sha256 and alt text of at most 200 characters; astera.run shows them, the app does not. `registry-validate`
-  checks each file.
+  checks each file. `icon`, optional, is the icon the plugin's sidebar view names, one of Astera's own (see
+  [Sidebar views](plugins.md#sidebar-views)); the catalog's card draws it before the plugin is installed.
+  `plugins publish` fills it from the manifest. A name this Astera does not have is left out, and the card draws the
+  puzzle; `registry-validate` names it.
 - `trustLevel` is the level the package's manifest gives: `trusted` (a host program, native code with the person's
   rights), `restricted-ui` (pages only) or `declarative` (themes only). Astera refuses a package whose manifest says
   otherwise.
@@ -187,7 +190,8 @@ is trusted for its sha256 in a signed index, never for where it was downloaded f
   writes `keys.json.sig`, refusing a list Astera would not read, a catalog key that is not Ed25519, a list already
   expired, and a `version` not above the previous one.
 - `astera plugins registry-stamp --path index.json [--previous <deployed index.json>] [--days <n>]` sets `sequence` to
-  one above the deployed index's, `generatedAt` to now and `expires` to 90 days ahead (or `--days`, at most 180).
+  one above the deployed index's, `generatedAt` to now and `expires` to 180 days ahead, the most the official catalog
+  may say (or `--days`, fewer).
 - `astera plugins registry-validate --path index.json [--official] [--previous <index.json>] [--key <id=publicKey>]
   [--same-stamp] [--fetch-artifacts]`: `--official` holds the official rules and needs a `license` on every plugin.
   `--previous` checks the deployed index's signature (with the key list beside it, checked with the root keys, or with
@@ -269,8 +273,9 @@ waits until a person approves it, as does a version a person went back from.
   those three may differ from the reviewed commit, commits the index with its signature, and deploys. Actions are pinned
   by commit SHA.
 - **Pages** (`pages.yml`) deploys `index.json`, `keys.json` and their signatures, nothing else.
-- **Cadence:** sign at least quarterly (the 90-day `expires`); a re-sign with no content change raises `sequence` too.
-  Renew keys.json yearly with a root key, setting its `minIndexSequence` to the current `sequence`.
+- **Cadence:** sign at least every six months (the 180-day `expires`); a re-sign with no content change raises
+  `sequence` too. Renew keys.json yearly with a root key, setting its `minIndexSequence` to the current `sequence`.
+  `expiry-reminder.yml` reads both `expires` once a day and opens an issue 30 days before either.
 - **Deploy after signing, not before.** `pages.yml` run by hand after a content merge but before the signing run
   deploys an index that no longer matches its signature. Astera refuses it and keeps the copy it had, so the catalog
   looks stale until the next signing run deploys. Let `sign.yml` deploy.
@@ -314,7 +319,7 @@ permissions and categories. The screenshots go in the `screenshots` folder besid
 marks and replaces each time (it refuses a `screenshots` folder it did not write); when anything fails, the previous
 snapshot and screenshots stay as they were.
 
-Run it after every signing run (at least every 90 days, before the index expires) and right after a revocation is
+Run it after every signing run (at least every 180 days, before the index expires) and right after a revocation is
 signed, then build, check and publish the site as [astera-web's README](https://github.com/parsingk/astera-web#plugin-pages)
 says. A site built from a snapshot past its
 `expires` leaves the plugin pages out, and a published page read after it hides its install steps.
