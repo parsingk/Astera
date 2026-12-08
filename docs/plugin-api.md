@@ -444,7 +444,8 @@ is Astera's. It answers at most 20 calls a second.
 
 The type of `window.astera`. Each method answers a promise that rejects with an `Error` whose message is
 `CODE: sentence` when Astera refuses the call: read the code before the first `:`. "Gesture" means a key press or click
-in the panel within the last 5 seconds.
+in the panel within the last 5 seconds. A file the person picks or names in Astera's window for `files.pick` or
+`files.create` counts as one from the moment they answer, so the save that follows needs no second click.
 
 | Method | Needs | Gesture | Answers |
 |---|---|---|---|

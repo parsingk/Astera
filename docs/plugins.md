@@ -1045,7 +1045,8 @@ A panel reaches the network, files, secrets, a lasting store and its plugin's ow
 `window.astera`, which Astera answers; its clipboard write (below) is there too. Astera decides which plugin a call is
 from by the panel that sent it, never by
 what the call says, and checks each call: the permission the person granted, and, for a method marked below, a key press
-or click in that panel within the last 5 seconds. A refused call rejects with an error whose message starts with a
+or click in that panel within the last 5 seconds. A file the person picks or names in Astera's window counts as one from
+the moment they answer. A refused call rejects with an error whose message starts with a
 code, such as `NO_GESTURE: ...` or `NOT_GRANTED: ...`, and is recorded in the audit.
 
 The plugin SDK types `window.astera` for a panel's page from `@astera-app/plugin-sdk/panel`: add

@@ -1381,6 +1381,37 @@ describe('files through the broker in main', () => {
     expect(seen[seen.length - 1]).toEqual(['forget', 3])
   })
 
+  // The 2026-12-08 Mac check: naming the file took longer than 5 s, so the export's save after it was refused
+  it('counts a file the person picks or names in Astera’s window as a click in the panel, a cancelled one not', async () => {
+    let answer: { handle: string; name: string } | null = { handle: 'h1', name: 'flow.svg' }
+    const { m, g } = await open({
+      // The person takes 20 s to name the file
+      create: async () => {
+        clock += 20_000
+        return answer
+      },
+      pick: async () => {
+        clock += 20_000
+        return answer
+      },
+      save: async () => ({ revision: 'r2' }),
+      forget: () => {}
+    })
+    g.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await m.guests.call(3, 'files.create', { extensions: ['svg'] })).toEqual({ handle: 'h1', name: 'flow.svg' })
+    expect(await m.guests.call(3, 'files.save', { handle: 'h1', text: '<svg/>', revision: null })).toEqual({ revision: 'r2' })
+    // Picked, too; and the 5 s run from the answer, not past them
+    g.emit('input-event', {}, { type: 'mouseDown' })
+    await m.guests.call(3, 'files.pick', { extensions: ['mmd'] })
+    clock += 5_001
+    await expect(m.guests.call(3, 'files.save', { handle: 'h1', text: 'x', revision: 'r1' })).rejects.toThrow(/^NO_GESTURE/)
+    // Cancelled: nothing the person did in the panel since
+    answer = null
+    g.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await m.guests.call(3, 'files.create', { extensions: ['svg'] })).toBeNull()
+    await expect(m.guests.call(3, 'files.save', { handle: 'h1', text: '<svg/>', revision: null })).rejects.toThrow(/^NO_GESTURE/)
+  })
+
   it('an Open in panel reaches the guest once it listens', async () => {
     const offered: unknown[] = []
     const { m, g } = await open({

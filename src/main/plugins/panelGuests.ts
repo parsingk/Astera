@@ -337,6 +337,12 @@ export function createPanelGuests(d: {
     }
   }
 
+  /** A file the person picked or named in Astera's own window is their click for this panel: the save that follows has
+   *  its 5 seconds from that answer, not from the click that opened the window (2026-12-08 Mac check). A cancel is not. */
+  const answeredInAstera = (g: Guest, answer: unknown): void => {
+    if (answer !== null && answer !== undefined) g.lastInputAt = d.now()
+  }
+
   /** Asks the person, for this guest: the ask ends when the guest goes. */
   const askFor = (g: Guest, a: PanelAsk): Promise<PanelAnswer | null> => (broker ? broker.ask(a, { signal: g.ctl.signal }) : Promise.resolve(null))
 
@@ -512,6 +518,7 @@ export function createPanelGuests(d: {
         const picked = await oneAsk(g, () => filesOf().pick(fileGuest(guestId, g), p))
         if (!guests.has(guestId)) filesOf().forget(guestId)
         stillThere(guestId)
+        answeredInAstera(g, picked)
         return picked
       }
       case 'files.read':
@@ -520,6 +527,7 @@ export function createPanelGuests(d: {
         const made = await oneAsk(g, () => filesOf().create(fileGuest(guestId, g), p))
         if (!guests.has(guestId)) filesOf().forget(guestId)
         stillThere(guestId)
+        answeredInAstera(g, made)
         return made
       }
       // Astera's own window for making a Job from one of this plugin's items (batch C design §1b): the plugin's own source,
