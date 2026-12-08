@@ -1,0 +1,121 @@
+// What the Git panel reads and shows (design: docs/superpowers/specs/2026-12-08-git-panel-design.md).
+// Node-free: the renderer imports it.
+import type { ChangedFile } from './changedFile'
+
+/** One column of a status entry: what the index holds against HEAD, or the work tree against the index. */
+export type GitFileState = 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'typechange' | 'untracked' | 'conflicted'
+
+export interface GitStatusEntry {
+  /** Relative to the work tree top, forward slashes, as git printed it. */
+  path: string
+  /** A rename's or copy's source. */
+  oldPath?: string
+  /** null: the index has nothing for this file. */
+  index: GitFileState | null
+  /** null: the work tree matches the index. */
+  worktree: GitFileState | null
+}
+
+export interface GitStatusSummary {
+  /** null: detached HEAD. */
+  branch: string | null
+  /** null: no commit yet. */
+  head: string | null
+  upstream: string | null
+  /** null: no upstream. */
+  ahead: number | null
+  behind: number | null
+  /** At most CHANGES_MAX_FILES; `total` says how many there were. */
+  entries: GitStatusEntry[]
+  total: number
+}
+
+export interface GitRefChip {
+  kind: 'branch' | 'remote' | 'tag' | 'head'
+  name: string
+  /** The branch HEAD points at. */
+  current?: true
+}
+
+export interface GitCommitRow {
+  hash: string
+  /** Empty for a root commit. */
+  parents: string[]
+  author: string
+  email: string
+  /** Author time, seconds since the epoch. */
+  time: number
+  subject: string
+  refs: GitRefChip[]
+}
+
+export interface GitLogPage {
+  rows: GitCommitRow[]
+  /** Another page follows. */
+  more: boolean
+}
+
+export interface GitBranchRow {
+  name: string
+  current: boolean
+  upstream: string | null
+  /** null: no upstream, or it is gone. */
+  ahead: number | null
+  behind: number | null
+  tip: string
+}
+
+export interface GitSidebarRefs {
+  branches: GitBranchRow[]
+  remotes: { name: string; branches: { name: string; tip: string }[] }[]
+  tags: { name: string; tip: string }[]
+  stashes: { ref: string; message: string }[]
+}
+
+export interface GitCommitDetail {
+  hash: string
+  parents: string[]
+  author: string
+  email: string
+  time: number
+  /** The whole message, without its trailing newline. */
+  message: string
+  /** Against the first parent, or the empty tree for a root commit. */
+  files: ChangedFile[]
+  total: number
+}
+
+/** Which two sides a diff compares: a commit against its first parent, the index against HEAD, or the work tree
+ *  against the index. */
+export type GitDiffSide = { commit: string } | 'working' | 'staged'
+
+export interface GitDiffTarget {
+  /** The work tree top. */
+  root: string
+  side: GitDiffSide
+  path: string
+  oldPath?: string
+}
+
+export interface GitDiffReply {
+  diff: string
+  truncated: boolean
+  binary: boolean
+}
+
+export interface GitWorkTree {
+  path: string
+  /** null: detached. */
+  branch: string | null
+  /** The repository's main work tree (the first `git worktree list` row). */
+  main: boolean
+}
+
+export interface OpenedRepo {
+  root: string
+  /** Its folder is gone. */
+  missing: boolean
+}
+
+/** Commits read per page of the history. */
+export const GIT_LOG_PAGE = 500
