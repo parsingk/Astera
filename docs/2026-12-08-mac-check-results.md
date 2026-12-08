@@ -27,7 +27,7 @@ Claude Code 에이전트가 했습니다. v1.5.7 의 중심은 플러그인 플�
   때는 창이 투명했지만 약 7초 동안 포커스를 가져갔습니다.
 - 결과: 아래 자동 점검과 손 점검 27개가 모두 통과했고, Mac 에서만 생기는 문제는 없었습니다. 다만 **릴리스 노트와
   공개된 것이 맞지 않는 것 4개**(아래 '릴리스 전에 볼 것')를 찾았습니다. 이것은 Mac 과 상관없이 v1.5.7 을 내기 전에 정해야
-  합니다. 작은 것 6개도 '찾은 것'에 적었습니다.
+  합니다. 작은 것 6개도 '찾은 것'에 적었고, 그 가운데 3개(1, 2 의 Safe Mode 문구, 3)는 그 뒤에 고쳤습니다.
 
 ## 자동 점검
 
@@ -133,16 +133,31 @@ npm error notarget No matching version found for @astera-app/plugin-sdk@0.4.0.
 사람이 파일 이름을 치는 시간은 거의 늘 5초를 넘으므로, Astera 의 창에서 고른 것은 클릭으로 쳐 주는 편이 맞아 보입니다.
 macOS 전용이 아닙니다.
 
+**이후 고쳤습니다.** 사람이 Astera 의 창에서 파일을 고르거나 이름을 붙이면(`files.pick`, `files.create`), main 이 그 답을
+그 패널의 클릭으로 칩니다. 그래서 뒤따르는 저장은 답한 때부터 5초 안이면 됩니다. 취소는 클릭으로 치지 않습니다
+(`src/main/plugins/panelGuests.ts`). 이름을 짓는 데 20초가 걸려도 저장되고, 답한 뒤 5초가 지나거나 취소하면 여전히
+`NO_GESTURE` 인지 보는 테스트를 더했습니다. `docs/plugin-api.md` 와 `docs/plugins.md` 의 클릭 규칙에도 적었습니다.
+
 ### 2. 한국어 화면에 영어 문구 2개
 
 - 설정 › 플러그인의 각 행: `Safe Mode is on: no plugin runs` (`src/host/plugins/manager.ts:131` 의 `SAFE_MODE_REASON`,
   v1.5.6 부터 있었음).
 - Mermaid 에서 파일 창이 떠 있을 때 한 번 더 누르면: `하지 못했습니다 (BUSY): Mermaid Editor is already asking you something`.
 
+**Safe Mode 문구는 이후 고쳤습니다.** Host 가 플러그인의 `reason` 에 쓰는 Safe Mode 문장 두 개를
+`src/core/plugins/safeModeReasons.ts` 로 옮겨 Host 와 앱이 함께 읽고, 설정 화면은 그 문장을 사람의 언어로 보여 줍니다
+(`Safe Mode 가 켜져 있어 어떤 플러그인도 실행되지 않습니다.`). 같은 종류의 문장(Safe Mode 를 켤 때 이미 돌던 플러그인)도
+4개 언어로 넣었습니다. CLI 는 전처럼 Host 의 영어 문장을 그대로 보여 줍니다. BUSY 문구는 Mermaid 패널의 것이라 그대로입니다.
+
 ### 3. `catalog-configure` 바로 뒤의 `catalog-install` 이 거절됩니다
 
 카탈로그를 바꾼 직후에는 `CONFLICT: the catalog has no verified index yet; refresh it` 이고, `catalog --refresh` 를 한 번
 해야 설치됩니다. 바꿀 때 한 번 읽어 두면 한 단계가 줄어듭니다.
+
+**이후 고쳤습니다.** 다만 바꿀 때가 아니라, 설치하거나 세부 정보를 볼 때 읽습니다. 카탈로그를 설정하기만 해서는 아무 데도
+연락하지 않는다는 원칙이 테스트로 지켜지고 있기 때문입니다. `catalog-install` 과 `catalog-inspect` 는 검증된 인덱스가
+아직 없으면 새로 읽기와 똑같이(회수 처리까지) 한 번 읽고 이어 가며, 읽지 못하면 그 이유를 거절 문구에 넣습니다
+(`src/host/plugins/manager.ts` 의 `readCatalogIfNone`). CLI 도움말과 `docs/plugins.md` 에도 적었습니다.
 
 ### 4. 폴더 설치에는 묶인 의존성이 따라오지 않습니다
 
