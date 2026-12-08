@@ -613,6 +613,13 @@ describe('failureLine', () => {
     expect(failureLine(other, en, { read: true })).toBe('This is not an Astera plugin: its package.json has no plugin section (astera).')
   })
 
+  // Mac check 2026-12-08: a folder installed before its dependencies were installed, then failed on first use
+  it('says in the app’s words which dependencies a picked folder lacks', () => {
+    const r = { ok: false as const, code: 'PLUGIN_DEPENDENCIES_MISSING', message: 'cannot install from D:\\x: pg is not in its node_modules: …', reason: 'pg, @redis/client' }
+    expect(failureLine(r, ko, { read: true })).toBe('이 폴더에는 플러그인이 쓰는 의존성(pg, @redis/client)이 없습니다. 폴더에서 npm ci 나 npm install 을 먼저 실행한 뒤 다시 고르세요.')
+    expect(failureLine(r, en, { read: true })).toBe('This folder lacks dependencies the plugin uses (pg, @redis/client). Run npm ci or npm install in the folder first, then choose it again.')
+  })
+
   it('gives the Host’s own sentence otherwise', () => {
     expect(failureLine({ ok: false, code: 'CONFLICT', message: 'D:/x changed since it was shown' }, en)).toBe('D:/x changed since it was shown')
   })

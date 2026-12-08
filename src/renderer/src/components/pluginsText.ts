@@ -580,6 +580,9 @@ export function failureLine(r: { ok: false; code: string; message: string; reaso
       return t('settings.plugins.fail.noPackage')
     case 'PLUGIN_NOT_A_PLUGIN':
       return t('settings.plugins.fail.notPlugin')
+    // A folder whose dependencies were never installed (Mac check 2026-12-08), with their names
+    case 'PLUGIN_DEPENDENCIES_MISSING':
+      return t('settings.plugins.fail.dependenciesMissing', { names: r.reason ?? r.message })
     default:
       return r.message
   }

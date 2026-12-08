@@ -817,6 +817,7 @@ export const es: Catalog = {
   'settings.plugins.fail.npmFailed': 'Astera no pudo preparar npm. Instala Node.js o usa Instalar desde una carpeta. ({message})',
   'settings.plugins.fail.noPackage': 'Esta carpeta no tiene package.json, así que no es un plugin de Astera. Elige la carpeta donde está el plugin.',
   'settings.plugins.fail.notPlugin': 'No es un plugin de Astera: su package.json no tiene la sección del plugin (astera).',
+  'settings.plugins.fail.dependenciesMissing': 'A esta carpeta le faltan dependencias que usa el plugin ({names}). Ejecuta primero npm ci o npm install en la carpeta y vuelve a elegirla.',
   'settings.plugins.fail.noHost': 'La aplicación no está conectada al Host.',
   'settings.plugins.fail.notSupported': 'El Host en ejecución no admite plugins ({message}). Reinicia el Host.',
   'settings.plugins.fail.timeout': 'El Host no respondió a tiempo. La lista muestra si se llegó a hacer.',

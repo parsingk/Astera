@@ -823,6 +823,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.plugins.fail.npmFailed': 'Astera could not set npm up. Install Node.js, or use Install from a folder. ({message})',
   'settings.plugins.fail.noPackage': 'This folder has no package.json, so it is not an Astera plugin. Choose the folder a plugin is in.',
   'settings.plugins.fail.notPlugin': 'This is not an Astera plugin: its package.json has no plugin section (astera).',
+  'settings.plugins.fail.dependenciesMissing': 'This folder lacks dependencies the plugin uses ({names}). Run npm ci or npm install in the folder first, then choose it again.',
   'settings.plugins.fail.noHost': 'The app is not connected to the Host.',
   'settings.plugins.fail.notSupported': 'The running Host does not support plugins ({message}). Restart the Host.',
   'settings.plugins.fail.timeout': 'The Host did not answer in time. The list shows whether it was done.',

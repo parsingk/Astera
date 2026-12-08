@@ -776,7 +776,8 @@ A link inside
 the folder that leads outside it stops the install; bundle the plugin or replace the link with a copy. A copy holds
 plain files and folders, so dependencies installed with pnpm's isolated layout (`node_modules/.pnpm`) or npm's linked
 strategy (`node_modules/.store`) cannot work from it and stop the install too: bundle the plugin, or install its
-dependencies hoisted. A plugin written for a
+dependencies hoisted. A dependency in its `package.json` that is not in the folder's own `node_modules` stops it as
+well, naming it: run `npm ci` or `npm install` in the folder first. A plugin written for a
 newer Astera, or for a kind of plugin this Astera does not run yet, installs but does not run, and `plugins list`
 says why.
 

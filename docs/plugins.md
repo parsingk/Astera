@@ -770,7 +770,9 @@ that is approved: without `--yes` the install shows it, and `--yes` approves wha
 do nothing until you install it again. The copy holds plain files and folders:
 
 - `node_modules` is copied as it is, so the dependencies `npm install` puts there (hoisted, npm's default) work;
-  their dev tools are copied too, unless you install with `npm install --omit=dev` first.
+  their dev tools are copied too, unless you install with `npm install --omit=dev` first. A dependency in
+  `package.json` that is not in the folder's own `node_modules` stops the install, naming it: the copy finds nothing
+  above itself, so run `npm ci` or `npm install` in the folder first (optional dependencies may be missing).
 - A link that stays inside the folder is followed and what it leads to is copied. A link that leads outside it,
   leads nowhere or loops stops the install. `npm install <a folder>` makes such a link: install a packed copy of that
   package (`npm pack` there, then `npm install` the `.tgz`), or bundle.
@@ -971,7 +973,8 @@ Installing it again starts it too.
 answer to a call the plugin made, refused with `PERMISSION_DENIED`: the person who installed it did not grant that
 permission. Install it again and grant it.
 
-**The install stops on a link, pnpm or `.store`.** See [From a folder](#from-a-folder).
+**The install stops on a link, pnpm or `.store`, or on a dependency not in `node_modules`.** See
+[From a folder](#from-a-folder).
 
 **An npm install fails.** The answer carries npm's last lines, with registry tokens taken out. When Astera could not
 fetch an npm of its own (a company network, a firewall or a proxy may block registry.npmjs.org), the answer says so:

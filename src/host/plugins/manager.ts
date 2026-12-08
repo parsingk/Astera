@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { capabilityPermissionProblem, incompatibility, isSemver, parseManifest, pluginFolderName, type PluginManifest, type PluginPermission, contributionPermissionProblem, type PluginUiPermission, PLUGIN_SERVED_CAPABILITIES, satisfiesRange, trustWords } from '../../core/plugins/manifest'
-import { PluginCopyRefused, copyPluginFolder, layoutProblem } from './copyFolder'
+import { PluginCopyRefused, copyPluginFolder, layoutProblem, missingDependencies } from './copyFolder'
 import { readPackage } from './packageFile'
 import type { PluginCalls } from '../../core/plugins/pluginCalls'
 import { compareVersions, entryMismatch, isRevoked, latestCompatible, runsOn, type CatalogEntry, type CatalogPlatform, type CatalogVersion } from '../../core/plugins/catalog'
@@ -1015,6 +1015,20 @@ export function createPluginManager(d: {
     })
   }
 
+  /** A folder install refused while the folder's node_modules lacks a dependency it names (Mac check 2026-12-08), with a
+   *  code and the names so the app words it. */
+  async function folderDependencies(folder: string, shownAs: string): Promise<void> {
+    const missing = await missingDependencies(folder)
+    if (missing.length === 0) return
+    const names = missing.join(', ')
+    throw new Refused(
+      400,
+      `cannot install from ${shownAs}: ${names} ${missing.length === 1 ? 'is' : 'are'} not in its node_modules: run npm ci or npm install in the folder first`,
+      'PLUGIN_DEPENDENCIES_MISSING',
+      names
+    )
+  }
+
   /** What `folder` holds, as a person approves it; refusals name `shownAs`, where it came from. `incoming` is the source
    *  it would be installed from: an installed copy from another source says so (PE-D part 1, source pinning), with the key
    *  the install must carry back as `expect.replaces`. */
@@ -1023,6 +1037,7 @@ export function createPluginManager(d: {
     if (layout !== null) throw new Refused(400, `cannot install from ${shownAs}: ${layout}`)
     const read = await readManifest(folder)
     if (!read.ok) throw new Refused(400, read.error.split(folder).join(shownAs), read.notPlugin)
+    if (incoming.kind === 'folder') await folderDependencies(folder, shownAs)
     const m = read.manifest
     const installed = (await readRegistry(root)).find((r) => r.id === m.id)
     const reason = incompatibility(m, host)
@@ -1142,6 +1157,7 @@ export function createPluginManager(d: {
       // The folder is checked before it is copied, so a refusal costs no copy (final review m2), and the copy is checked
       // again, because the copy is what will run (design P6).
       const { manifest } = await installable(source.folder, source.folder, grant as string[], expected)
+      await folderDependencies(source.folder, source.folder)
       return locks.run(manifest.id, 'change', op, () =>
         tracked(manifest.id, 'copying', op, (t) => place(source.folder, source.folder, grant as string[], expected, { kind: 'folder', path: source.folder }, op, dev, manifest.id, o, t))
       )

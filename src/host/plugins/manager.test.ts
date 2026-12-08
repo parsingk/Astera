@@ -130,6 +130,31 @@ describe('inspect', () => {
     expect(body(await manager.inspect({ path: bad })).code).toBeUndefined()
   })
 
+  // Mac check 2026-12-08: a plugin folder whose dependencies were never installed (one from the repository, before npm ci)
+  // installed and ran, then failed on its first connection. The copy is the folder, node_modules and all, so what is
+  // missing there is missing in the copy: refused before anything is copied, with a code and the names
+  it('refuses a folder whose dependencies are not in its node_modules, naming them', async () => {
+    const src = await plugin('deps', { top: { dependencies: { pg: '^8.0.0', '@redis/client': '^1.0.0', there: '^1.0.0' }, optionalDependencies: { maybe: '^1.0.0' } } })
+    const dep = async (name: string): Promise<void> => {
+      await fs.mkdir(path.join(src, 'node_modules', name), { recursive: true })
+      await fs.writeFile(path.join(src, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '1.0.0' }))
+    }
+    await dep('there')
+    const shown = await manager.inspect({ path: src })
+    expect(shown.status).toBe(400)
+    expect(body(shown)).toMatchObject({ code: 'PLUGIN_DEPENDENCIES_MISSING', reason: 'pg, @redis/client' })
+    expect(body(shown).error).toBe(`cannot install from ${src}: pg, @redis/client are not in its node_modules: run npm ci or npm install in the folder first`)
+    const r = await manager.install({ path: src, grant: ['jobs.read', 'jobs.create'] })
+    expect(r.status).toBe(400)
+    expect(body(r).code).toBe('PLUGIN_DEPENDENCIES_MISSING')
+    expect(await listed()).toEqual([])
+    // With them there, the same folder installs; an optional dependency may stay missing
+    await dep('pg')
+    await dep('@redis/client')
+    expect((await manager.inspect({ path: src })).status).toBe(200)
+    expect((await manager.install({ path: src, grant: ['jobs.read', 'jobs.create'] })).status).toBe(200)
+  })
+
   // Test matrix T17 screen check: the folder a person picks by mistake is most often some other project, one with a
   // package.json that is no plugin. Said with a code, as no package.json at all is, so the app words it.
   it('says with a code that a package.json with no astera section is no plugin', async () => {
