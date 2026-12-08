@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+The rail button shows a globe icon instead of the puzzle, on an Astera that draws plugin rail icons; an older one keeps the puzzle.
+
 ## 0.2.0
 
 The panel draws from Astera's theme, in every theme (needs Astera 1.5.7's theme variables): the environment, history,

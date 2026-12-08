@@ -30,7 +30,7 @@ describe('Database Explorer’s manifest', () => {
     if (!parsed.ok) throw new Error(parsed.problems.join('; '))
     expect(parsed.manifest).toMatchObject({
       name: '@astera-app/database-explorer',
-      version: '0.1.0',
+      version: '0.1.1',
       apiVersion: '2',
       entry: 'index.mjs',
       ui: 'ui/index.html',
@@ -43,7 +43,7 @@ describe('Database Explorer’s manifest', () => {
     expect(json('package.json').astera.contributes).toEqual({
       panels: [{ id: 'explorer', title: 'Database' }],
       commands: [{ id: 'open', title: 'Open Database Explorer', panel: 'explorer' }],
-      sidebar: [{ id: 'side', title: 'Database', panel: 'explorer' }]
+      sidebar: [{ id: 'side', title: 'Database', panel: 'explorer', icon: 'database' }]
     })
   })
 

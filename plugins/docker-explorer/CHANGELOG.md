@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+The rail button shows a container icon instead of the puzzle, on an Astera that draws plugin rail icons; an older one keeps the puzzle.
+
 ## 0.1.0
 
 The first version. A panel onto this computer's Docker: the context and its endpoint, containers grouped by Compose
