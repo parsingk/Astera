@@ -9,6 +9,7 @@ import { parseStatusV2 } from '../../core/git/statusV2'
 import { DETAIL_FORMAT, EMPTY_TREE, UTF8_LOG, logArgs, logPageSize, parseCommitDetail, parseLog } from '../../core/git/log'
 import { REFS_FORMAT, parseRefs, parseStashList } from '../../core/git/refs'
 import type {
+  GitAmendInfo,
   GitCommitDetail,
   GitDiffReply,
   GitDiffTarget,
@@ -24,6 +25,8 @@ const READ_TIMEOUT_MS = 30_000
 const opts = (cwd: string): { cwd: string; timeoutMs: number; trim: false } => ({ cwd, timeoutMs: READ_TIMEOUT_MS, trim: false })
 /** A file is binary, as git decides it, when a NUL byte is in its first 8000 bytes. */
 const BINARY_SNIFF_BYTES = 8000
+
+const PATCH_SHAPE = ['--src-prefix=a/', '--dst-prefix=b/', '-U3']
 
 const emptyTreeFor = (hash: string): string => EMPTY_TREE[hash.length === 64 ? 'sha256' : 'sha1']
 
@@ -92,7 +95,9 @@ export async function readDiff(t: GitDiffTarget, run?: Run): Promise<GitDiffRepl
     const r = await readFileDiff(t.root, first ?? emptyTreeFor(hash), hash, file, { run })
     return r && withBinary(r)
   }
-  const args = [...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, ...(t.side === 'staged' ? ['--cached'] : []), '-M', '--', ...paths]
+  // Prefixes and context pinned: the panel builds patches from this text for `git apply`, so a person's diff.noprefix,
+  // diff.mnemonicPrefix or diff.context must not change it.
+  const args = [...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, ...PATCH_SHAPE, ...(t.side === 'staged' ? ['--cached'] : []), '-M', '--', ...paths]
   const r = await boundedDiff(args, t.root, { run })
   if (!r) return null
   if (r.diff !== '' || t.side === 'staged') return withBinary(r)
@@ -136,6 +141,18 @@ export function addedFileDiff(text: string): string {
   const lines = (endsWithNewline ? text.slice(0, -1) : text).split('\n')
   const header = lines.length === 1 ? '@@ -0,0 +1 @@' : `@@ -0,0 +1,${lines.length} @@`
   return [header, ...lines.map((l) => '+' + l), ...(endsWithNewline ? [] : ['\\ No newline at end of file'])].join('\n') + '\n'
+}
+
+/** The last commit's message and whether HEAD is already on its upstream; null before the first commit. */
+export async function readAmendInfo(root: string, run: Run = git): Promise<GitAmendInfo | null> {
+  const log = await run([...UTF8_LOG, '-c', 'log.showSignature=false', 'log', '-1', '--no-color', '--format=%B'], opts(root))
+  if (!log.ok) return null
+  const message = log.stdout.replace(/\n+$/, '')
+  const up = await run(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], opts(root))
+  const upstream = up.ok ? up.stdout.trim() : ''
+  if (upstream === '') return { message, upstream: null, pushed: false }
+  const pushed = await run(['merge-base', '--is-ancestor', 'HEAD', '@{upstream}'], opts(root))
+  return { message, upstream, pushed: pushed.ok }
 }
 
 /** The repository's work trees, the main one first. */

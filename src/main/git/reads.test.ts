@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, tempDir, addOrigin } from '../../core/worktrees/testRepo'
-import { repoTop, readStatus, readLogPage, readRefs, readCommitDetail, readDiff, addedFileDiff, readWorkTrees } from './reads'
+import { repoTop, readStatus, readLogPage, readRefs, readCommitDetail, readDiff, addedFileDiff, readWorkTrees, readAmendInfo } from './reads'
 
 const CR = String.fromCharCode(13)
 const LF = String.fromCharCode(10)
@@ -286,5 +286,24 @@ describe('addedFileDiff', () => {
 
   it('counts one line for a single line with its newline', () => {
     expect(addedFileDiff('only\n')).toBe('@@ -0,0 +1 @@\n+only\n')
+  })
+})
+
+describe('readAmendInfo', { timeout: 30_000 }, () => {
+  it('is null before the first commit', async () => {
+    const repo = await tempDir('astera-gp-amend-')
+    gitSync(repo, ['init', '-q', '-b', 'main'])
+    expect(await readAmendInfo(repo)).toBeNull()
+  })
+
+  it('says whether HEAD is already on its upstream', async () => {
+    const repo = await makeRepo('astera-gp-amend-')
+    expect(await readAmendInfo(repo)).toEqual({ message: 'init', upstream: null, pushed: false })
+    await addOrigin(repo)
+    expect(await readAmendInfo(repo)).toEqual({ message: 'init', upstream: 'origin/main', pushed: true })
+    await write(repo, 'a.txt', '1\n')
+    gitSync(repo, ['add', '-A'])
+    gitSync(repo, ['commit', '-q', '-m', '둘째 줄까지\n\n본문'])
+    expect(await readAmendInfo(repo)).toEqual({ message: '둘째 줄까지\n\n본문', upstream: 'origin/main', pushed: false })
   })
 })

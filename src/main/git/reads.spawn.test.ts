@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import type { GitResult } from '../../core/worktrees/git'
 import { logArgs } from '../../core/git/log'
-import { readStatus, readLogPage, readRefs, readCommitDetail, readDiff } from './reads'
+import { readStatus, readLogPage, readRefs, readCommitDetail, readDiff, readAmendInfo } from './reads'
 
 function recorder(stdout = ''): { run: (args: string[]) => Promise<GitResult>; calls: string[][] } {
   const calls: string[][] = []
@@ -66,13 +66,21 @@ describe('the git the Git panel reads with', () => {
       const r = recorder('diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n')
       await readDiff({ root: 'C:/repo', side, path: 'x' }, r.run)
       const diff = r.calls.find((c) => c.includes('diff'))!
-      for (const flag of ['--literal-pathspecs', 'diff.autoRefreshIndex=false', '--no-color', '--no-ext-diff', '--no-textconv']) {
+      // The prefixes and context pinned too: a person's diff.noprefix or diff.context must not reach a patch git applies.
+      for (const flag of ['--literal-pathspecs', 'diff.autoRefreshIndex=false', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3']) {
         expect(diff).toContain(flag)
       }
       expect(diff.includes('--cached')).toBe(side === 'staged')
       expect(diff.slice(diff.indexOf('--'))).toEqual(['--', 'x'])
     })
   }
+
+  it('reads the last commit message without a signature or colour', async () => {
+    const r = recorder('m')
+    await readAmendInfo('C:/repo', r.run)
+    const log = r.calls.find((c) => c.includes('log'))!
+    expect(log).toEqual(expect.arrayContaining(['-c', 'log.showSignature=false', '--no-color', '-1']))
+  })
 
   it('reads a commit diff against its first parent without writing the index', async () => {
     const r = recorder(`${HASH} ${'b'.repeat(40)}\n`)
