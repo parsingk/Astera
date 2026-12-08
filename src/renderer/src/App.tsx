@@ -222,6 +222,7 @@ import { clusterSeen, kubeRailClick } from './lib/kubeRail'
 import { gitRailClick } from './lib/gitRail'
 import { useProjectRepo } from './hooks/useProjectRepo'
 import { GitStatusItem } from './components/git/GitStatusItem'
+import { GitPanel } from './components/git/GitPanel'
 import { kubeTabCloseNeedsAsk } from './lib/kubeEditTabs'
 import { compareAtClick, type KubeTabHost } from './components/kube/cluster/KubeObjectTab'
 import { closeLogTab, isLogTabId, newLogTabId, openPodLogs, setLogTabContainer, type KubeLogTab } from './lib/kubeLogTabs'
@@ -3588,8 +3589,18 @@ export default function App(): React.JSX.Element {
       alive = false
     }
   }, [])
-  /** The project's repository, for the status bar's branch item. */
+  /** The project's repository, for the status bar's branch item and the Git panel's default. */
   const projectRepo = useProjectRepo(currentProject)
+  /** The repository the Git panel shows, as it reports it; kept while the tab is not drawn, so the panel comes back on
+   *  it, and dropped when the project changes (the panel goes back to the project's own work tree then). */
+  const [gitPanelRoot, setGitPanelRoot] = useState<string | null>(null)
+  // Not at mount: a panel drawn at startup may already have reported its repository (child effects run first)
+  const gitPanelProject = useRef(currentProject)
+  useEffect(() => {
+    if (gitPanelProject.current === currentProject) return
+    gitPanelProject.current = currentProject
+    setGitPanelRoot(null)
+  }, [currentProject])
 
   /** NewRunModal 이 열려 있는지. currentProject 아래에 두는 것은 이 파일이 지켜 온 자리 규칙이다 —
    *  바로 아래 두 효과의 주석이 기록하듯, 이 파일은 currentProject 보다 위에서 그 값을 참조해 TDZ
@@ -4430,6 +4441,20 @@ export default function App(): React.JSX.Element {
     testsAvailable: workspaceFeatures?.testsTab === true,
     terminalIds: terminals.map((x) => x.id)
   })
+  /** One git watcher for the panel and the status bar (git panel design §12): the panel's repository while the Git tab
+   *  shows, else the project's, so the branch item and open working diff tabs follow the work tree with the panel shut. */
+  const gitTabShown = runPanelOpen && bottomTabShown === 'git'
+  const gitWatchRoot = !gitInstalled
+    ? null
+    : gitTabShown && gitPanelRoot !== null
+      ? gitPanelRoot
+      : projectRepo !== null && 'root' in projectRepo
+        ? projectRepo.root
+        : null
+  useEffect(() => {
+    if (gitWatchRoot === null) void window.api.gitPanel.unwatch().catch(() => undefined)
+    else void window.api.gitPanel.watch(gitWatchRoot).catch(() => undefined)
+  }, [gitWatchRoot])
   const windowShown = useDocumentShown()
   /** The cluster view follows the cluster only while it is seen (K4). */
   const clusterVisible = clusterSeen({
@@ -6619,7 +6644,16 @@ export default function App(): React.JSX.Element {
                     kubeSegment={kubeSegment}
                     onKubeSegment={setKubeSegment}
                     gitAvailable={gitInstalled}
-                    gitPanel={() => null}
+                    gitPanel={() => (
+                      <GitPanel
+                        projectRoot={currentProject}
+                        projectRepo={projectRepo}
+                        rememberedRoot={gitPanelRoot}
+                        visible={runPanelOpen}
+                        onOpenDiff={openGitDiff}
+                        onRoot={setGitPanelRoot}
+                      />
+                    )}
                     kubeForwardCount={forwards.forwards.length}
                     kubeForward={(switcher) => (
                       <KubeForwardPanel

@@ -1,0 +1,75 @@
+import { describe, it, expect } from 'vitest'
+import { layoutGraph } from '../../../core/git/graph'
+import type { GitCommitRow } from '../../../core/git/panelTypes'
+import { GIT_ROW_H, appendPage, commitDate, emptyHistory, initialTarget, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
+
+const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
+
+describe('visibleRange', () => {
+  it('visibleRange draws only the rows in view', () => {
+    expect(GIT_ROW_H).toBe(26)
+    expect(visibleRange(26_000, 260, 10_000)).toEqual({ start: 990, end: 1020 })
+    expect(visibleRange(0, 260, 5)).toEqual({ start: 0, end: 5 })
+  })
+})
+
+describe('appendPage', () => {
+  it('appendPage lays out across pages like one layout', () => {
+    const all = [row('e', ['d', 'c']), row('d', ['b']), row('c', ['b']), row('b', ['a']), row('a', [])]
+    const one = layoutGraph(all).rows
+    const s1 = appendPage(emptyHistory(), { rows: all.slice(0, 2), more: true })
+    const s2 = appendPage(s1, { rows: all.slice(2), more: false })
+    expect(s2.graph).toEqual(one)
+    expect(s2.rows.map((r) => r.hash)).toEqual(['e', 'd', 'c', 'b', 'a'])
+    expect(s2.more).toBe(false)
+    expect(s2.loading).toBe(false)
+  })
+})
+
+describe('selectionAfterReload', () => {
+  it('selectionAfterReload keeps a hash still there and drops a gone one', () => {
+    const rows = [row('a', []), row('b', ['a'])]
+    expect(selectionAfterReload(rows, 'b')).toBe('b')
+    expect(selectionAfterReload(rows, 'z')).toBeNull()
+    expect(selectionAfterReload(rows, null)).toBeNull()
+  })
+})
+
+describe('initialTarget', () => {
+  const opened = [
+    { root: '/gone', missing: true },
+    { root: '/other', missing: false },
+    { root: '/third', missing: false }
+  ]
+  it('shows the project repository first', () => {
+    expect(initialTarget({ projectRepo: { root: '/p' }, opened })).toEqual({ kind: 'repo', root: '/p', source: 'project' })
+  })
+  it('without a project, opens the most recently used opened repository that is still there', () => {
+    expect(initialTarget({ projectRepo: null, opened })).toEqual({ kind: 'repo', root: '/other', source: 'opened' })
+  })
+  it('without anything to show, shows none', () => {
+    expect(initialTarget({ projectRepo: null, opened: [] })).toEqual({ kind: 'none' })
+    expect(initialTarget({ projectRepo: null, opened: [{ root: '/gone', missing: true }] })).toEqual({ kind: 'none' })
+  })
+  it('says so for a project that is not a repository', () => {
+    expect(initialTarget({ projectRepo: { notRepo: true }, opened })).toEqual({ kind: 'notRepo' })
+  })
+})
+
+// Git panel design §4: the uncommitted row's dashed line runs to HEAD in a lane no row between them draws in.
+describe('workingLane', () => {
+  it('uses HEAD\'s own lane when HEAD is the first row, else the first lane free in every row above HEAD', () => {
+    const g = layoutGraph([row('x', ['b']), row('h', ['b']), row('b', [])]).rows
+    expect(workingLane(g, 0)).toBe(g[0].lane)
+    expect(workingLane(g, 1)).toBe(g[0].width)
+    expect(workingLane(g, -1)).toBe(0)
+  })
+})
+
+describe('commitDate', () => {
+  it('shows month, day and time this year, and the full date before', () => {
+    const now = new Date(2026, 11, 9, 12, 0).getTime()
+    expect(commitDate(new Date(2026, 1, 3, 7, 5).getTime() / 1000, now)).toBe('02-03 07:05')
+    expect(commitDate(new Date(2025, 11, 31, 23, 0).getTime() / 1000, now)).toBe('2025-12-31')
+  })
+})

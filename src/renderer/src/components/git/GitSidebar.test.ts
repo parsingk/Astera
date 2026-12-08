@@ -1,0 +1,56 @@
+import { describe, it, expect, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { GitSidebar } from './GitSidebar'
+
+vi.mock('../../i18n/I18nProvider', () => ({
+  useI18n: () => ({
+    lang: 'ko',
+    t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key),
+    tm: (m: unknown) => String(m)
+  })
+}))
+
+const noop = (): void => {}
+const html = renderToStaticMarkup(
+  React.createElement(GitSidebar, {
+    statusTotal: 3,
+    refs: {
+      branches: [
+        { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 0, tip: 'a'.repeat(40) },
+        { name: 'feat/x', current: false, upstream: null, ahead: null, behind: null, tip: 'b'.repeat(40) }
+      ],
+      remotes: [{ name: 'origin', branches: [{ name: 'main', tip: 'c'.repeat(40) }] }],
+      tags: [{ name: 'v1.0', tip: 'd'.repeat(40) }],
+      stashes: [{ ref: 'stash@{0}', message: 'WIP on main: experiment' }]
+    },
+    view: 'history',
+    onFileStatus: noop,
+    onHistory: noop,
+    onTip: noop
+  })
+)
+
+describe('GitSidebar', () => {
+  it('lists its sections in Sourcetree\'s order', () => {
+    const keys = ['git.sidebar.workspace', 'git.sidebar.branches', 'git.sidebar.tags', 'git.sidebar.remotes', 'git.sidebar.stashes']
+    const at = keys.map((k) => html.indexOf(k))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+  })
+
+  it('marks the current branch and how far it is ahead', () => {
+    expect(html).toContain('● main')
+    expect(html).toContain('↑2')
+    expect(html).toContain('feat/x')
+  })
+
+  it('folds the tags and counts them, and lists the stash', () => {
+    expect(html).toContain('git.sidebar.tagCount{&quot;count&quot;:1}')
+    expect(html).toContain('WIP on main: experiment')
+  })
+
+  it('has no search entry in G1', () => {
+    expect(html).not.toContain('git.sidebar.search')
+  })
+})

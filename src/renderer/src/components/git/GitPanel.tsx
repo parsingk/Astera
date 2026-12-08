@@ -1,0 +1,382 @@
+// The Git tab's body (git panel design §2 to §5, board 1): the toolbar with the repository picker, then the sidebar, the
+// history graph and the right column (the selected commit, or the uncommitted changes). Read only in G1. The panel
+// reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status bar).
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { GitCommitDetail, GitDiffTarget, GitSidebarRefs, GitStatusSummary, GitWorkTree, OpenedRepo } from '../../../../core/git/panelTypes'
+import type { ProjectRepo } from '../../hooks/useProjectRepo'
+import { appendPage, emptyHistory, initialTarget, selectionAfterReload, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
+import { toast } from '../../lib/toast'
+import { useI18n } from '../../i18n/I18nProvider'
+import { CommitDetails } from './CommitDetails'
+import { GitGraph } from './GitGraph'
+import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
+import { GitSidebar } from './GitSidebar'
+import { ResizableColumn } from './ResizableColumn'
+import { WorkingChanges } from './WorkingChanges'
+
+const SCOPE_KEY = 'astera.git.scope'
+const savedScope = (): 'all' | 'current' => {
+  try {
+    return localStorage.getItem(SCOPE_KEY) === 'current' ? 'current' : 'all'
+  } catch {
+    return 'all'
+  }
+}
+/** A burst of work tree events reads once. */
+const REFRESH_DELAY = 200
+
+/** What says HEAD or a ref moved, so the history must be read again. */
+const refsKey = (s: GitStatusSummary, r: GitSidebarRefs): string =>
+  [s.head ?? '', ...r.branches.map((b) => `${b.name}=${b.tip}`), ...r.remotes.flatMap((x) => x.branches.map((b) => `${x.name}/${b.name}=${b.tip}`)), ...r.tags.map((x) => `t:${x.name}=${x.tip}`)].join('\n')
+
+export function GitPanel({
+  projectRoot,
+  projectRepo,
+  rememberedRoot,
+  visible,
+  onOpenDiff,
+  onRoot
+}: {
+  projectRoot: string | null
+  projectRepo: ProjectRepo
+  /** The repository the panel showed when it was last drawn (App keeps it while the tab is not shown). */
+  rememberedRoot: string | null
+  /** The bottom panel is open: it reads again when shown. */
+  visible: boolean
+  onOpenDiff: (t: GitDiffTarget) => void
+  onRoot: (root: string | null) => void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const [opened, setOpened] = useState<OpenedRepo[] | null>(null)
+  const [workTrees, setWorkTrees] = useState<GitWorkTree[]>([])
+  const projectTop = projectRepo !== null && 'root' in projectRepo ? projectRepo.root : null
+  const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(() =>
+    rememberedRoot !== null && !sameRoot(rememberedRoot, projectTop) ? { root: rememberedRoot, source: 'opened' } : null
+  )
+
+  const loadOpened = useCallback((): void => {
+    void window.api.gitPanel.opened().then(setOpened, () => setOpened([]))
+  }, [])
+  useEffect(loadOpened, [loadOpened])
+
+  // The choice goes back to the project's own work tree when the project changes
+  const firstProject = useRef(true)
+  useEffect(() => {
+    if (firstProject.current) {
+      firstProject.current = false
+      return
+    }
+    setChosen(null)
+  }, [projectRoot])
+
+  useEffect(() => {
+    setWorkTrees([])
+    if (projectTop === null) return
+    let live = true
+    void window.api.gitPanel.workTrees(projectTop).then(
+      (w) => {
+        if (live) setWorkTrees(w ?? [])
+      },
+      () => undefined
+    )
+    return () => {
+      live = false
+    }
+  }, [projectTop])
+
+  // Still asking which repository holds the project, or reading the opened list: nothing to show yet
+  const waiting = chosen === null && ((projectRoot !== null && projectRepo === null) || (projectRoot === null && opened === null))
+  const target: PanelTarget | null = waiting ? null : chosen ? { kind: 'repo', ...chosen } : initialTarget({ projectRepo: projectRoot === null ? null : projectRepo, opened: opened ?? [] })
+  const root = target?.kind === 'repo' ? target.root : null
+  useEffect(() => onRoot(root), [root, onRoot])
+
+  const choose = (r: string, source: 'project' | 'opened'): void => {
+    if (source === 'opened') void window.api.gitPanel.use(r).then(loadOpened, () => undefined)
+    setChosen({ root: r, source })
+  }
+  const forget = (r: string): void => {
+    void window.api.gitPanel.forget(r).then(loadOpened, () => undefined)
+    if (sameRoot(chosen?.root ?? null, r)) setChosen(null)
+  }
+  const openOther = (): void => {
+    void window.api.gitPanel.openRepo().then(
+      (r) => {
+        if (r === null) return
+        if ('notRepo' in r) {
+          toast.info(t('git.picker.notRepo'))
+          return
+        }
+        loadOpened()
+        setChosen({ root: r.root, source: 'opened' })
+      },
+      () => toast.info(t('git.error.read'))
+    )
+  }
+
+  return (
+    <div className="git-panel">
+      <div className="git-toolbar">
+        <GitPicker current={root} workTrees={workTrees} opened={opened ?? []} onChoose={choose} onForget={forget} onOpenOther={openOther} />
+      </div>
+      {root !== null ? (
+        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} />
+      ) : target === null ? null : (
+        <div className="git-empty">
+          <p className="git-note">{t(target.kind === 'notRepo' ? 'git.empty.notRepo' : 'git.empty.noRepos')}</p>
+          {opened !== null && opened.length > 0 && (
+            <GitPickerMenu current={null} workTrees={[]} opened={opened} onChoose={choose} onForget={forget} onOpenOther={openOther} openOther={false} />
+          )}
+          <button type="button" className="primary git-empty-open" onClick={openOther}>
+            {t('git.empty.open')}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+type Detail = { hash: string; value: GitCommitDetail | null | 'loading' }
+
+/** One repository's sidebar, graph and right column. Keyed by root, so a switch starts from nothing. */
+function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolean; onOpenDiff: (t: GitDiffTarget) => void }): React.JSX.Element {
+  const { t } = useI18n()
+  const [status, setStatus] = useState<GitStatusSummary | null>(null)
+  const [refs, setRefs] = useState<GitSidebarRefs | null>(null)
+  const [hist, setHist] = useState<HistoryState>(emptyHistory)
+  const [scope, setScope] = useState<'all' | 'current'>(savedScope)
+  const [sel, setSel] = useState<GitSelection | null>(null)
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [reveal, setReveal] = useState<{ index: number; n: number } | null>(null)
+
+  // History reads run one after another, from the latest state, and a read for an older scope or a later reset lands
+  // nowhere.
+  const histRef = useRef(hist)
+  const gen = useRef(0)
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const lastKey = useRef<string | null>(null)
+  const scopeRef = useRef(scope)
+  scopeRef.current = scope
+  const put = (h: HistoryState): void => {
+    histRef.current = h
+    setHist(h)
+  }
+  const enqueue = (job: (g: number) => Promise<void>): void => {
+    const g = gen.current
+    queue.current = queue.current.then(() => (g === gen.current ? job(g) : undefined)).catch(() => undefined)
+  }
+  /** Pages from the top until `count` rows or the end. */
+  const readFromTop = async (g: number, count: number): Promise<HistoryState | null> => {
+    let h = emptyHistory()
+    do {
+      const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current }).catch(() => null)
+      if (g !== gen.current) return null
+      if (page === null) {
+        setFailed(true)
+        return null
+      }
+      h = appendPage(h, page)
+    } while (h.more && h.rows.length < count)
+    return h
+  }
+
+  const firstSelection = (s: GitStatusSummary, h: HistoryState): GitSelection | null =>
+    s.total > 0 ? { kind: 'working' } : h.rows.length > 0 ? { kind: 'commit', hash: h.rows[0].hash } : null
+
+  const load = (): void => {
+    gen.current++
+    setFailed(false)
+    put({ ...emptyHistory(), loading: true })
+    enqueue(async (g) => {
+      const [s, r] = await Promise.all([window.api.gitPanel.status(root).catch(() => null), window.api.gitPanel.refs(root).catch(() => null)])
+      if (g !== gen.current) return
+      if (s === null || r === null) {
+        setFailed(true)
+        return
+      }
+      setStatus(s)
+      setRefs(r)
+      lastKey.current = refsKey(s, r)
+      const h = await readFromTop(g, 1)
+      if (h === null) return
+      put(h)
+      setSel((cur) => (cur?.kind === 'commit' && selectionAfterReload(h.rows, cur.hash) !== null ? cur : firstSelection(s, h)))
+    })
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(load, [root, scope])
+
+  const loadMore = useCallback((): void => {
+    if (!histRef.current.more || histRef.current.loading) return
+    put({ ...histRef.current, loading: true })
+    enqueue(async (g) => {
+      const h = histRef.current
+      const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current }).catch(() => null)
+      if (g !== gen.current) return
+      if (page === null) {
+        put({ ...histRef.current, loading: false, more: false })
+        setFailed(true)
+        return
+      }
+      put(appendPage(histRef.current, page))
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root])
+
+  /** Status and refs again; the history from the top when HEAD or a ref moved, as many rows as were read. */
+  const refresh = useCallback((): void => {
+    enqueue(async (g) => {
+      const [s, r] = await Promise.all([window.api.gitPanel.status(root).catch(() => null), window.api.gitPanel.refs(root).catch(() => null)])
+      if (g !== gen.current || s === null || r === null) return
+      setStatus(s)
+      setRefs(r)
+      setSel((cur) => (cur?.kind === 'working' && s.total === 0 ? firstSelection(s, histRef.current) : cur))
+      const key = refsKey(s, r)
+      if (key === lastKey.current) return
+      lastKey.current = key
+      const h = await readFromTop(g, Math.max(1, histRef.current.rows.length))
+      if (h === null) return
+      put(h)
+      setSel((cur) => (cur?.kind === 'commit' ? (selectionAfterReload(h.rows, cur.hash) !== null ? cur : firstSelection(s, h)) : cur))
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root])
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const soon = (): void => {
+      clearTimeout(timer)
+      timer = setTimeout(refresh, REFRESH_DELAY)
+    }
+    const off = window.api.on('gitPanel:changed', soon)
+    window.addEventListener('focus', soon)
+    return () => {
+      clearTimeout(timer)
+      off()
+      window.removeEventListener('focus', soon)
+    }
+  }, [refresh])
+  const wasVisible = useRef(visible)
+  useEffect(() => {
+    if (visible && !wasVisible.current) refresh()
+    wasVisible.current = visible
+  }, [visible, refresh])
+
+  // The selected commit's details
+  const selectedHash = sel?.kind === 'commit' ? sel.hash : null
+  useEffect(() => {
+    if (selectedHash === null) {
+      setDetail(null)
+      return
+    }
+    let live = true
+    setDetail({ hash: selectedHash, value: 'loading' })
+    void window.api.gitPanel.detail(root, selectedHash).then(
+      (d) => {
+        if (live) setDetail({ hash: selectedHash, value: d })
+      },
+      () => {
+        if (live) setDetail({ hash: selectedHash, value: null })
+      }
+    )
+    return () => {
+      live = false
+    }
+  }, [root, selectedHash])
+
+  /** A branch, tag or parent: select its commit, reading further pages until it shows or the history ends. */
+  const selectCommit = (hash: string): void => {
+    enqueue(async (g) => {
+      let h = histRef.current
+      while (!h.rows.some((r) => r.hash === hash) && h.more) {
+        put({ ...h, loading: true })
+        const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current }).catch(() => null)
+        if (g !== gen.current) return
+        if (page === null) {
+          put({ ...histRef.current, loading: false })
+          return
+        }
+        h = appendPage(histRef.current, page)
+        put(h)
+      }
+      const index = h.rows.findIndex((r) => r.hash === hash)
+      if (index < 0) return
+      setSel({ kind: 'commit', hash })
+      setReveal((cur) => ({ index, n: (cur?.n ?? 0) + 1 }))
+    })
+  }
+
+  const chooseScope = (s: 'all' | 'current'): void => {
+    setScope(s)
+    try {
+      localStorage.setItem(SCOPE_KEY, s)
+    } catch {
+      // the scope just is not remembered
+    }
+  }
+  const copy = (hash: string): void => {
+    window.api.clipboard.writeText(hash)
+    toast.info(t('git.details.copied'))
+  }
+
+  if (failed)
+    return (
+      <div className="git-empty">
+        <p className="git-note">{t('git.error.read')}</p>
+        <button type="button" onClick={load}>
+          {t('git.error.retry')}
+        </button>
+      </div>
+    )
+
+  const total = status?.total ?? 0
+  let right: React.ReactNode = null
+  if (sel?.kind === 'working' && status) right = <WorkingChanges status={status} onOpen={(e, side) => onOpenDiff({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) })} />
+  else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
+  else if (detail && detail.value === null) right = <p className="git-note">{t('git.error.read')}</p>
+  else if (detail && detail.value)
+    right = (
+      <CommitDetails
+        detail={detail.value}
+        onSelectParent={selectCommit}
+        onCopy={() => copy(detail.hash)}
+        onOpenFile={(f) => onOpenDiff({ root, side: { commit: detail.hash }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) })}
+      />
+    )
+
+  return (
+    <div className="git-main">
+      <ResizableColumn edge="right" storageKey="astera.git.sidebarW" def={190} min={140} max={360} label={t('git.resizeSidebar')} className="git-side-col">
+        <GitSidebar
+          statusTotal={total}
+          refs={refs}
+          view={sel?.kind === 'working' ? 'working' : 'history'}
+          onFileStatus={() => {
+            if (total > 0) setSel({ kind: 'working' })
+          }}
+          onHistory={() => undefined}
+          onTip={selectCommit}
+        />
+      </ResizableColumn>
+      <GitGraph
+        rows={hist.rows}
+        graph={hist.graph}
+        head={status?.head ?? null}
+        statusTotal={total}
+        selected={sel}
+        onSelect={setSel}
+        loading={hist.loading}
+        more={hist.more}
+        onNearEnd={loadMore}
+        reveal={reveal}
+        scope={scope}
+        onScope={chooseScope}
+      />
+      <ResizableColumn edge="left" storageKey="astera.git.detailW" def={330} min={240} max={560} label={t('git.resizeDetail')} className="git-detail-col">
+        <section className="git-right" aria-label={t('git.details.label')}>
+          {right}
+        </section>
+      </ResizableColumn>
+    </div>
+  )
+}

@@ -1,0 +1,240 @@
+// The Git panel's history table (git panel design §4): graph, description with ref chips, date, author and short hash,
+// 26px rows drawn only while in view, the uncommitted row first when the work tree has changes, and the next page read
+// as the person nears the end. Each row draws its own graph cell, so no single drawing grows with the history.
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { GraphRow } from '../../../../core/git/graph'
+import { laneColor } from '../../../../core/git/laneColors'
+import type { GitCommitRow, GitRefChip } from '../../../../core/git/panelTypes'
+import { GIT_ROW_H, commitDate, visibleRange, workingLane, type GitSelection } from '../../lib/gitPanelModel'
+import { useI18n } from '../../i18n/I18nProvider'
+import { Select } from '../Select'
+
+const LANE_W = 12
+const MID = GIT_ROW_H / 2
+const laneX = (lane: number): number => 8 + lane * LANE_W
+/** The next page is asked for this many rows before the end. */
+const NEAR_END = 50
+
+/** A line from lane `a` at height `y1` to lane `b` at `y2`: straight in one lane, a curve between two. */
+const seg = (a: number, y1: number, b: number, y2: number): string => {
+  const x1 = laneX(a)
+  const x2 = laneX(b)
+  if (a === b) return `M${x1} ${y1}V${y2}`
+  const ym = (y1 + y2) / 2
+  return `M${x1} ${y1}C${x1} ${ym} ${x2} ${ym} ${x2} ${y2}`
+}
+
+/** The dashed line from the uncommitted row to HEAD, as each row draws its part: the node itself, a line passing
+ *  through, or the end joining HEAD's node. */
+type WorkingMark = { node: number; down: boolean } | { pass: number } | { join: number; to: number } | null
+
+function GraphCell({ g, width, mark, merge }: { g: GraphRow | null; width: number; mark: WorkingMark; merge: boolean }): React.JSX.Element {
+  return (
+    <svg className="git-graph-cell" width={width} height={GIT_ROW_H} aria-hidden="true">
+      {g?.up.map((e, i) => <path key={`u${i}`} d={seg(e.from, 0, e.to, MID)} stroke={laneColor(e.color)} />)}
+      {g?.down.map((e, i) => <path key={`d${i}`} d={seg(e.from, MID, e.to, GIT_ROW_H)} stroke={laneColor(e.color)} />)}
+      {mark && 'pass' in mark && <path className="git-working-line" d={seg(mark.pass, 0, mark.pass, GIT_ROW_H)} />}
+      {mark && 'join' in mark && <path className="git-working-line" d={seg(mark.join, 0, mark.to, MID)} />}
+      {mark && 'node' in mark && mark.down && <path className="git-working-line" d={seg(mark.node, MID, mark.node, GIT_ROW_H)} />}
+      {mark && 'node' in mark && <circle className="git-working-node" cx={laneX(mark.node)} cy={MID} r={4} />}
+      {g &&
+        (merge ? (
+          <circle cx={laneX(g.lane)} cy={MID} r={4} fill="var(--panel)" stroke={laneColor(g.color)} strokeWidth={2} />
+        ) : (
+          <circle cx={laneX(g.lane)} cy={MID} r={4} fill={laneColor(g.color)} />
+        ))}
+    </svg>
+  )
+}
+
+function Chip({ chip }: { chip: GitRefChip }): React.JSX.Element {
+  if (chip.kind === 'head') return <span className="git-chip head">HEAD</span>
+  return (
+    <span className={chip.current ? `git-chip ${chip.kind} current` : `git-chip ${chip.kind}`} title={chip.name}>
+      {chip.current ? `● ${chip.name}` : chip.name}
+    </span>
+  )
+}
+
+export function GitGraph({
+  rows,
+  graph,
+  head,
+  statusTotal,
+  selected,
+  onSelect,
+  loading,
+  more,
+  onNearEnd,
+  reveal,
+  scope,
+  onScope
+}: {
+  rows: GitCommitRow[]
+  graph: GraphRow[]
+  /** HEAD's hash; null with no commit yet. */
+  head: string | null
+  /** The work tree's changes: the uncommitted row shows above 0. */
+  statusTotal: number
+  selected: GitSelection | null
+  onSelect: (s: GitSelection) => void
+  loading: boolean
+  more: boolean
+  onNearEnd: () => void
+  /** Scroll the commit at `index` into view; `n` changes for each ask. */
+  reveal: { index: number; n: number } | null
+  scope: 'all' | 'current'
+  onScope: (s: 'all' | 'current') => void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewH, setViewH] = useState(400)
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!body || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setViewH(body.clientHeight))
+    ro.observe(body)
+    return () => ro.disconnect()
+  }, [])
+
+  const offset = statusTotal > 0 ? 1 : 0
+  const total = offset + rows.length + (loading ? 1 : 0)
+  const range = visibleRange(scrollTop, viewH, total)
+  const headIndex = head === null ? -1 : rows.findIndex((r) => r.hash === head)
+  const wLane = workingLane(graph, headIndex)
+  // One width for the whole column, so the description does not move as rows scroll by
+  const width = useMemo(() => {
+    let lanes = offset > 0 ? wLane + 1 : 1
+    for (const g of graph) lanes = Math.max(lanes, g.width)
+    return Math.min(220, Math.max(56, laneX(lanes - 1) + 10))
+  }, [graph, offset, wLane])
+
+  useEffect(() => {
+    if (more && !loading && range.end >= offset + rows.length - NEAR_END) onNearEnd()
+  }, [range.end, rows.length, offset, more, loading, onNearEnd])
+
+  const show = (index: number): void => {
+    const body = bodyRef.current
+    if (!body) return
+    const top = index * GIT_ROW_H
+    if (top < body.scrollTop) body.scrollTop = top
+    else if (top + GIT_ROW_H > body.scrollTop + body.clientHeight) body.scrollTop = top + GIT_ROW_H - body.clientHeight
+  }
+  useEffect(() => {
+    if (reveal) show(offset + reveal.index)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal?.n])
+
+  const selectedIndex =
+    selected === null ? -1 : selected.kind === 'working' ? (offset > 0 ? 0 : -1) : (() => {
+      const i = rows.findIndex((r) => r.hash === selected.hash)
+      return i < 0 ? -1 : offset + i
+    })()
+  const selectAt = (index: number): void => {
+    if (index < offset) onSelect({ kind: 'working' })
+    else if (index - offset < rows.length) onSelect({ kind: 'commit', hash: rows[index - offset].hash })
+    show(index)
+  }
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const last = offset + rows.length - 1
+    if (last < 0) return
+    const next = selectedIndex < 0 ? 0 : Math.max(0, Math.min(last, selectedIndex + (e.key === 'ArrowDown' ? 1 : -1)))
+    selectAt(next)
+  }
+
+  const now = Date.now()
+  const drawn: React.ReactNode[] = []
+  for (let i = range.start; i < range.end; i++) {
+    const on = i === selectedIndex
+    if (i < offset) {
+      drawn.push(
+        <div key="working" className={on ? 'git-row working on' : 'git-row working'} role="option" aria-selected={on} onClick={() => selectAt(i)}>
+          <span className="git-cell-graph" style={{ width }}>
+            <GraphCell g={null} width={width} mark={{ node: wLane, down: headIndex >= 0 }} merge={false} />
+          </span>
+          <span className="git-cell-desc">{t('git.graph.uncommitted', { count: statusTotal })}</span>
+          <span className="git-cell-date" />
+          <span className="git-cell-author" />
+          <span className="git-cell-hash" />
+        </div>
+      )
+      continue
+    }
+    const k = i - offset
+    if (k >= rows.length) {
+      drawn.push(
+        <div key="loading" className="git-row loading" role="option" aria-selected={false}>
+          <span className="git-cell-graph" style={{ width }} />
+          <span className="git-cell-desc">{t('git.graph.loading')}</span>
+        </div>
+      )
+      continue
+    }
+    const r = rows[k]
+    const mark: WorkingMark =
+      offset === 0 || headIndex < 0 ? null : k < headIndex ? { pass: wLane } : k === headIndex ? { join: wLane, to: graph[k].lane } : null
+    drawn.push(
+      <div key={r.hash} className={on ? 'git-row on' : 'git-row'} role="option" aria-selected={on} onClick={() => selectAt(i)}>
+        <span className="git-cell-graph" style={{ width }}>
+          <GraphCell g={graph[k] ?? null} width={width} mark={mark} merge={r.parents.length > 1} />
+        </span>
+        <span className="git-cell-desc">
+          {r.refs.map((c) => (
+            <Chip key={`${c.kind}:${c.name}`} chip={c} />
+          ))}
+          <span className="git-subject" title={r.subject}>
+            {r.subject}
+          </span>
+        </span>
+        <span className="git-cell-date">{commitDate(r.time, now)}</span>
+        <span className="git-cell-author" title={r.email}>
+          {r.author}
+        </span>
+        <span className="git-cell-hash">{r.hash.slice(0, 8)}</span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="git-graph">
+      <div className="git-graph-head">
+        <span className="git-cell-graph" style={{ width }}>
+          {t('git.graph.col.graph')}
+        </span>
+        <span className="git-cell-desc">{t('git.graph.col.description')}</span>
+        <span className="git-cell-date">{t('git.graph.col.date')}</span>
+        <span className="git-cell-author">{t('git.graph.col.author')}</span>
+        <span className="git-cell-hash">{t('git.graph.col.commit')}</span>
+        <span className="git-graph-scope">
+          <Select
+            className="dense git-scope"
+            ariaLabel={t('git.graph.scope')}
+            items={[
+              { value: 'all', label: t('git.graph.scope.all') },
+              { value: 'current', label: t('git.graph.scope.current') }
+            ]}
+            value={scope}
+            onChange={(v) => onScope(v === 'current' ? 'current' : 'all')}
+            noCheck
+          />
+        </span>
+      </div>
+      <div
+        className="git-graph-body"
+        ref={bodyRef}
+        role="listbox"
+        aria-label={t('git.graph.label')}
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      >
+        <div style={{ height: range.start * GIT_ROW_H }} />
+        {drawn}
+        <div style={{ height: (total - range.end) * GIT_ROW_H }} />
+      </div>
+    </div>
+  )
+}

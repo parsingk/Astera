@@ -1,0 +1,70 @@
+// The Git panel's state that is not drawing (git panel design §2 to §4): which rows of the graph are in view, history
+// pages laid out one after another, the selection kept across a reload, and which repository the panel opens on.
+import { layoutGraph, type GraphRow, type LaneState } from '../../../core/git/graph'
+import type { GitCommitRow, GitLogPage, OpenedRepo } from '../../../core/git/panelTypes'
+import type { ProjectRepo } from '../hooks/useProjectRepo'
+
+/** One row of the graph table, in px. */
+export const GIT_ROW_H = 26
+
+/** The rows to draw for a scroll position: those in view and `overscan` more on each side. */
+export function visibleRange(scrollTop: number, viewportH: number, total: number, overscan = 10): { start: number; end: number } {
+  const first = Math.floor(Math.max(0, scrollTop) / GIT_ROW_H)
+  const count = Math.ceil(Math.max(0, viewportH) / GIT_ROW_H)
+  return { start: Math.min(total, Math.max(0, first - overscan)), end: Math.min(total, first + count + overscan) }
+}
+
+export interface HistoryState {
+  rows: GitCommitRow[]
+  graph: GraphRow[]
+  lanes: LaneState | undefined
+  /** Another page follows. */
+  more: boolean
+  /** A page is being read. */
+  loading: boolean
+}
+
+export const emptyHistory = (): HistoryState => ({ rows: [], graph: [], lanes: undefined, more: true, loading: false })
+
+/** A page after the rows already there, laid out from where the last page's lanes stopped. */
+export function appendPage(s: HistoryState, page: GitLogPage): HistoryState {
+  const laid = layoutGraph(page.rows, s.lanes)
+  return { rows: [...s.rows, ...page.rows], graph: [...s.graph, ...laid.rows], lanes: laid.state, more: page.more, loading: false }
+}
+
+/** The selected commit after the history was read again: kept while it is still there. */
+export function selectionAfterReload(rows: GitCommitRow[], prev: string | null): string | null {
+  return prev !== null && rows.some((r) => r.hash === prev) ? prev : null
+}
+
+/** What the graph has selected: the uncommitted row or a commit. */
+export type GitSelection = { kind: 'working' } | { kind: 'commit'; hash: string }
+
+export type PanelTarget = { kind: 'repo'; root: string; source: 'project' | 'opened' } | { kind: 'notRepo' } | { kind: 'none' }
+
+/** What the panel shows before the person picks: the project's repository; with no project, the most recently used
+ *  opened repository whose folder is still there; a project that is not a repository says so. */
+export function initialTarget(a: { projectRepo: ProjectRepo; opened: OpenedRepo[] }): PanelTarget {
+  if (a.projectRepo !== null) return 'root' in a.projectRepo ? { kind: 'repo', root: a.projectRepo.root, source: 'project' } : { kind: 'notRepo' }
+  const first = a.opened.find((r) => !r.missing)
+  return first ? { kind: 'repo', root: first.root, source: 'opened' } : { kind: 'none' }
+}
+
+/** The lane the uncommitted row's node and its dashed line to HEAD (row `headIndex`, -1 when not read) take: HEAD's own
+ *  lane when HEAD is the first row, else the first lane none of the rows above HEAD draws in. */
+export function workingLane(graph: GraphRow[], headIndex: number): number {
+  if (headIndex < 0) return 0
+  if (headIndex === 0) return graph[0].lane
+  let lane = 0
+  for (let i = 0; i < headIndex; i++) lane = Math.max(lane, graph[i].width)
+  return lane
+}
+
+const two = (n: number): string => String(n).padStart(2, '0')
+
+/** A commit's date in the table: `MM-DD HH:mm` this year, `YYYY-MM-DD` before. `time` in seconds, `now` in ms. */
+export function commitDate(time: number, now: number): string {
+  const d = new Date(time * 1000)
+  if (d.getFullYear() === new Date(now).getFullYear()) return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
