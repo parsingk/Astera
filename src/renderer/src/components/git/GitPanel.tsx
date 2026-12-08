@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GitCommitDetail, GitDiffTarget, GitSidebarRefs, GitStatusSummary, GitWorkTree, OpenedRepo } from '../../../../core/git/panelTypes'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
-import { appendPage, emptyHistory, initialTarget, scopeForTip, selectionAfterReload, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
+import { appendPage, batchTouches, emptyHistory, initialTarget, scopeForTip, selectionAfterReload, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
+import { onFileChanges } from '../../lib/fileChanges'
 import { toast } from '../../lib/toast'
 import { useI18n } from '../../i18n/I18nProvider'
 import { CommitDetails } from './CommitDetails'
@@ -159,6 +160,8 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
   scopeRef.current = scope
   /** A sidebar tip clicked while the scope switched to all branches: looked for once the new history is read. */
   const pendingTip = useRef<string | null>(null)
+  /** A refresh is queued and has not started: another changes nothing, so a burst of edits never piles reads up. */
+  const refreshWaiting = useRef(false)
   // Queued reads end with the view (a switch of repository or tab), not after it
   useEffect(
     () => () => {
@@ -194,6 +197,7 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
 
   const load = (): void => {
     gen.current++
+    refreshWaiting.current = false
     setFailed(false)
     put({ ...emptyHistory(), loading: true })
     enqueue(async (g) => {
@@ -237,7 +241,10 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
 
   /** Status and refs again; the history from the top when HEAD or a ref moved, as many rows as were read. */
   const refresh = useCallback((): void => {
+    if (refreshWaiting.current) return
+    refreshWaiting.current = true
     enqueue(async (g) => {
+      refreshWaiting.current = false
       const [s, r] = await Promise.all([window.api.gitPanel.status(root).catch(() => null), window.api.gitPanel.refs(root).catch(() => null)])
       if (g !== gen.current || s === null || r === null) return
       setStatus(s)
@@ -261,13 +268,18 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
       timer = setTimeout(refresh, REFRESH_DELAY)
     }
     const off = window.api.on('gitPanel:changed', soon)
+    // The git watcher sees the git dir only; an agent's edits to the work tree come through the file watcher
+    const offFiles = onFileChanges((b) => {
+      if (batchTouches(root, b)) soon()
+    })
     window.addEventListener('focus', soon)
     return () => {
       clearTimeout(timer)
       off()
+      offFiles()
       window.removeEventListener('focus', soon)
     }
-  }, [refresh])
+  }, [refresh, root])
   const wasVisible = useRef(visible)
   useEffect(() => {
     if (visible && !wasVisible.current) refresh()

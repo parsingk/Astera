@@ -2,6 +2,8 @@
 // pages laid out one after another, the selection kept across a reload, and which repository the panel opens on.
 import { layoutGraph, type GraphRow, type LaneState } from '../../../core/git/graph'
 import type { GitCommitRow, GitLogPage, OpenedRepo } from '../../../core/git/panelTypes'
+import type { FileChangeBatch } from '../../../core/files/changeBatch'
+import { foldPathCase } from '../../../core/files/paths'
 import type { ProjectRepo } from '../hooks/useProjectRepo'
 
 /** One row of the graph table, in px. */
@@ -48,6 +50,18 @@ export function selectionAfterReload(rows: GitCommitRow[], prev: string | null):
 
 /** What the graph has selected: the uncommitted row or a commit. */
 export type GitSelection = { kind: 'working' } | { kind: 'commit'; hash: string }
+
+const comparable = (p: string, platform?: string): string => foldPathCase(p.replace(/\\/g, '/').replace(/\/+$/, ''), platform)
+
+/** Whether a file watcher batch changed something inside the work tree `root`: the file watcher sees the work tree's
+ *  files (an agent's edits) where the git watcher sees only the git dir. */
+export function batchTouches(root: string, batch: FileChangeBatch, platform?: string): boolean {
+  const r = comparable(root, platform)
+  return batch.changes.some((c) => {
+    const p = comparable(c.path, platform)
+    return p === r || p.startsWith(r + '/')
+  })
+}
 
 /** The scope to look for a sidebar tip in. The current branch's history holds only what that branch reaches, so a tip
  *  it has not shown is looked for in all branches; otherwise the search pages to the end and finds nothing. */

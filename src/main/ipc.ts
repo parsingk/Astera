@@ -6209,9 +6209,10 @@ export function registerIpc(
   })
   ipcMain.handle('git.unwatch', () => gitWatcher.unwatch())
 
-  // ---- The Git panel (git panel design §2). Its own watcher: the explorer's above lives and dies with the explorer pane,
-  // and the panel may show another work tree than the explorer's.
-  const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined))
+  // ---- The Git panel (git panel design §2). Its own watcher, which also sees refs move (the history shows every ref):
+  // the explorer's above lives and dies with the explorer pane, and the panel may show another work tree than the
+  // explorer's.
+  const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined), undefined, { refs: true })
   registerGitPanelIpc(ipcMain, {
     assertAllowedPath,
     opened: core.gitOpenedRepos,

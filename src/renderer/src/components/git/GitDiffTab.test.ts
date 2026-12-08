@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { GitDiffTab, gitDiffTitle, nextHunkTop } from './GitDiffTab'
@@ -41,5 +43,16 @@ describe('nextHunkTop', () => {
     expect(nextHunkTop(tops, 900, 'prev')).toBe(300)
     expect(nextHunkTop(tops, 500, 'prev')).toBe(300)
     expect(nextHunkTop(tops, 0, 'prev')).toBeNull()
+  })
+})
+
+describe('GitDiffTab reading', () => {
+  const src = readFileSync(path.join(__dirname, 'GitDiffTab.tsx'), 'utf8')
+  it('a working or staged tab reads again, debounced, on a repository or file change inside it, and only while shown', () => {
+    expect(src).toMatch(/onFileChanges\(\(b\) => \{\s*if \(batchTouches\(target\.root, b\)\) soon\(\)/)
+    expect(src).toMatch(/if \(!visibleRef\.current\) return/)
+  })
+  it('only the latest read lands', () => {
+    expect(src).toMatch(/n !== asked\.current/)
   })
 })

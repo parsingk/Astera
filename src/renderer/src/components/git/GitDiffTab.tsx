@@ -8,9 +8,13 @@ import type { MessageKey } from '../../../../core/i18n'
 import { DIFF_ROWS_STEP, diffLines } from '../../lib/diffLines'
 import { gitSideBySideRows } from '../../lib/gitSideBySide'
 import { DiffView } from '../DiffView'
+import { onFileChanges } from '../../lib/fileChanges'
+import { batchTouches } from '../../lib/gitPanelModel'
 import { useI18n } from '../../i18n/I18nProvider'
 
 const VIEW_KEY = 'astera.git.diffView'
+/** A burst of repository or file events reads once. */
+const REREAD_DELAY = 200
 type View = 'unified' | 'split'
 
 const savedView = (): View => {
@@ -46,9 +50,15 @@ export function GitDiffTab({ target, visible }: { target: GitDiffTarget; visible
   const live = typeof target.side !== 'object'
   const key = JSON.stringify(target)
 
+  // Only the latest read lands: an older reply arriving last must not put back an older diff
+  const asked = useRef(0)
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
   const load = useCallback(async (): Promise<void> => {
+    const n = ++asked.current
     const top = bodyRef.current?.scrollTop ?? 0
     const reply = await window.api.gitPanel.diff(target).catch(() => null)
+    if (n !== asked.current) return
     setRead(reply ? { kind: 'ready', reply } : { kind: 'failed' })
     requestAnimationFrame(() => {
       if (bodyRef.current) bodyRef.current.scrollTop = top
@@ -59,7 +69,27 @@ export function GitDiffTab({ target, visible }: { target: GitDiffTarget; visible
   useEffect(() => {
     void load()
   }, [load])
-  useEffect(() => (live ? window.api.on('gitPanel:changed', () => void load()) : undefined), [live, load])
+  useEffect(() => {
+    if (!live) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // A hidden tab reads nothing now: it reads every time it is shown again (below)
+    const soon = (): void => {
+      if (!visibleRef.current) return
+      clearTimeout(timer)
+      timer = setTimeout(() => void load(), REREAD_DELAY)
+    }
+    const offPanel = window.api.on('gitPanel:changed', soon)
+    // The work tree's own edits (an agent's) come through the file watcher, not the git watcher
+    const offFiles = onFileChanges((b) => {
+      if (batchTouches(target.root, b)) soon()
+    })
+    return () => {
+      clearTimeout(timer)
+      offPanel()
+      offFiles()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, load])
   const wasVisible = useRef(visible)
   useEffect(() => {
     if (visible && !wasVisible.current && live) void load()

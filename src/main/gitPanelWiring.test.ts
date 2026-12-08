@@ -13,7 +13,7 @@ const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget'
 describe('Git panel wiring', () => {
   it('registers the handlers with their own watcher, which dies with the document', () => {
     expect(ipc).toContain('registerGitPanelIpc(ipcMain, {')
-    expect(ipc).toContain("const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined))")
+    expect(ipc).toContain("const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined), undefined, { refs: true })")
     expect(ipc).toContain('opened: core.gitOpenedRepos,')
     expect(ipc).toContain('onNewDocument.push(() => void gitPanelWatcher.unwatch())')
   })

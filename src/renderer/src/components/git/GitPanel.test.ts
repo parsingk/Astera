@@ -12,4 +12,9 @@ describe('GitPanel', () => {
   it('a sidebar tip goes through scopeForTip before it is looked for', () => {
     expect(src).toMatch(/scopeForTip\(scope(Ref\.current)?, histRef\.current\.rows, hash\)/)
   })
+
+  it('reads status again when a file inside its work tree changes, and keeps at most one refresh waiting', () => {
+    expect(src).toMatch(/onFileChanges\(\(b\) => \{\s*if \(batchTouches\(root, b\)\) soon\(\)/)
+    expect(src).toMatch(/if \(refreshWaiting\.current\) return/)
+  })
 })

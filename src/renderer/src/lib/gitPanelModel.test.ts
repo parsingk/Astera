@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, appendPage, commitDate, emptyHistory, initialTarget, scopeForTip, scrollToShow, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
+import { GIT_ROW_H, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, scrollToShow, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -49,6 +49,17 @@ describe('selectionAfterReload', () => {
     expect(selectionAfterReload(rows, 'b')).toBe('b')
     expect(selectionAfterReload(rows, 'z')).toBeNull()
     expect(selectionAfterReload(rows, null)).toBeNull()
+  })
+})
+
+describe('batchTouches', () => {
+  const batch = (...paths: string[]) => ({ parents: [], changes: paths.map((p) => ({ path: p, kind: 'change' as const })) })
+  it('says whether a file change is inside the work tree, folding case on win32', () => {
+    expect(batchTouches('C:\\repo', batch('C:\\repo\\src\\a.ts'), 'win32')).toBe(true)
+    expect(batchTouches('c:/Repo', batch('C:\\REPO\\b.txt'), 'win32')).toBe(true)
+    expect(batchTouches('C:\\repo', batch('C:\\repo-other\\a.ts'), 'win32')).toBe(false)
+    expect(batchTouches('/home/u/repo', batch('/home/u/Repo/a.ts'), 'linux')).toBe(false)
+    expect(batchTouches('/home/u/repo', batch('/home/u/repo/a.ts'), 'linux')).toBe(true)
   })
 })
 

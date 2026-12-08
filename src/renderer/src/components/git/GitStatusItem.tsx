@@ -6,6 +6,11 @@ import type { GitStatusSummary } from '../../../../core/git/panelTypes'
 import type { MessageKey, MessageParams } from '../../../../core/i18n'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
 import { useI18n } from '../../i18n/I18nProvider'
+import { onFileChanges } from '../../lib/fileChanges'
+import { batchTouches } from '../../lib/gitPanelModel'
+
+/** A burst of file events reads once. */
+const REREAD_DELAY = 200
 
 type TFn = (key: MessageKey, params?: MessageParams) => string
 
@@ -46,11 +51,22 @@ export function GitStatusItem({ repo, onOpen }: { repo: ProjectRepo; onOpen: () 
     read()
     const offPanel = window.api.on('gitPanel:changed', read)
     const offGit = window.api.on('git:changed', read)
+    // An agent's edits to the work tree come through the file watcher, in bursts: one read after a burst
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const soon = (): void => {
+      clearTimeout(timer)
+      timer = setTimeout(read, REREAD_DELAY)
+    }
+    const offFiles = onFileChanges((b) => {
+      if (batchTouches(root, b)) soon()
+    })
     window.addEventListener('focus', read)
     return () => {
       live = false
+      clearTimeout(timer)
       offPanel()
       offGit()
+      offFiles()
       window.removeEventListener('focus', read)
     }
   }, [root])

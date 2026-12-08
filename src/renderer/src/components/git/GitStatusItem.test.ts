@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { GitStatusSummary } from '../../../../core/git/panelTypes'
 import { branchStatusText } from './GitStatusItem'
 
@@ -29,5 +31,12 @@ describe('branchStatusText', () => {
 
   it('adds the uncommitted changes when there are any', () => {
     expect(branchStatusText(summary({ upstream: null, ahead: null, behind: null, total: 3 }), t)).toBe('main · git.status.changes{"count":3}')
+  })
+})
+
+describe('GitStatusItem reading', () => {
+  const src = readFileSync(path.join(__dirname, 'GitStatusItem.tsx'), 'utf8')
+  it('reads again, debounced, when a file inside the repository changes', () => {
+    expect(src).toMatch(/onFileChanges\(\(b\) => \{\s*if \(batchTouches\(root, b\)\) soon\(\)/)
   })
 })
