@@ -196,7 +196,8 @@
       "properties": {
         "id": { "$ref": "#/$defs/contributionId" },
         "title": { "$ref": "#/$defs/title" },
-        "panel": { "description": "The id of a panel the plugin contributes.", "type": "string" }
+        "panel": { "description": "The id of a panel the plugin contributes.", "type": "string" },
+        "icon": { "description": "One of Astera's own icons for the rail button; another value installs and shows the puzzle.", "enum": ["activity", "bell", "book", "box", "braces", "bug", "chart", "cloud", "code", "container", "cpu", "database", "file-code", "file-text", "flask", "git-branch", "git-merge", "globe", "image", "kanban", "key", "layers", "list-checks", "lock", "network", "package", "palette", "radar", "send", "server", "shield", "shield-check", "table", "test-tube", "ticket", "webhook", "workflow"] }
       }
     },
     "statusItem": {

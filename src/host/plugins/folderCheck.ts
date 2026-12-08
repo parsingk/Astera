@@ -10,6 +10,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { licenseProblem, reservedName } from '../../core/plugins/licenseIds'
 import { incompatibility, parseManifest, type PluginManifest } from '../../core/plugins/manifest'
+import { SIDEBAR_ICONS, isSidebarIcon } from '../../core/plugins/sidebarIcons'
 import { PluginCopyRefused, checkPluginTree, copyPluginFolder, layoutProblem } from './copyFolder'
 import { readPackage } from './packageFile'
 
@@ -36,6 +37,8 @@ export type FolderProblemCode =
   | 'LOCKFILE_MISSING'
   /** A warning (PE-J design §4): the package carries @astera-app/plugin-sdk and no script it ships seems to load it. */
   | 'SDK_UNUSED'
+  /** A warning (plugin rail icons): a sidebar view names an icon Astera does not draw, so its rail button shows the puzzle. */
+  | 'SIDEBAR_ICON_UNKNOWN'
 
 export interface FolderProblem {
   code: FolderProblemCode
@@ -87,7 +90,12 @@ export async function checkPluginFolder(
   const problems: FolderProblem[] = []
   const incompatible = incompatibility(m, host)
   const sdk = await sdkCopyWarning(folder)
-  const warnings = [...(incompatible !== null ? [problemOf('INCOMPATIBLE', incompatible)] : []), ...(await namingWarnings(folder, pkg.pkg, m.name)), ...(sdk !== null ? [sdk] : [])]
+  const warnings = [
+    ...(incompatible !== null ? [problemOf('INCOMPATIBLE', incompatible)] : []),
+    ...(await namingWarnings(folder, pkg.pkg, m.name)),
+    ...(sdk !== null ? [sdk] : []),
+    ...sidebarIconWarnings(pkg.pkg)
+  ]
 
   const layout = await layoutProblem(folder)
   if (layout !== null) return { plugin, problems: [problemOf('LAYOUT_REFUSED', layout)], warnings }
@@ -182,6 +190,21 @@ export async function sdkCopyWarning(root: string): Promise<FolderProblem | null
     code: 'SDK_UNUSED',
     message: `the package carries ${SDK_NAME}, and no script it ships seems to load it: if nothing loads it at run time, list it in devDependencies instead, or drop it from bundleDependencies`
   }
+}
+
+/** A sidebar view naming an icon Astera does not draw (plugin rail icons): it installs, and its rail button is the puzzle. */
+function sidebarIconWarnings(pkg: unknown): FolderProblem[] {
+  const astera = typeof pkg === 'object' && pkg !== null ? (pkg as Record<string, unknown>).astera : undefined
+  const contributes = typeof astera === 'object' && astera !== null ? (astera as Record<string, unknown>).contributes : undefined
+  const sidebar = typeof contributes === 'object' && contributes !== null ? (contributes as Record<string, unknown>).sidebar : undefined
+  if (!Array.isArray(sidebar)) return []
+  return sidebar
+    .filter((v): v is Record<string, unknown> => typeof v === 'object' && v !== null && v.icon !== undefined && !isSidebarIcon(v.icon))
+    .map((v) => ({
+      code: 'SIDEBAR_ICON_UNKNOWN' as const,
+      field: 'astera.contributes.sidebar',
+      message: `${String(v.id)} names the icon ${JSON.stringify(v.icon)}, which Astera does not draw, so its rail button shows the puzzle: name one of ${SIDEBAR_ICONS.join(', ')}`
+    }))
 }
 
 /** A LICENSE or LICENCE file at the folder's top, with any extension (what pack always carries). */

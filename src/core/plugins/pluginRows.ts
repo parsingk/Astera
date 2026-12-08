@@ -3,6 +3,7 @@
 // node: no imports, the renderer imports this.
 import { INVISIBLE, contributionKey, statusTextProblem, type ContributionKey, type PluginContributions } from './manifest'
 import { pluginThemeOf, pluginThemeProblem, type PluginTheme, type PluginThemeDecl } from './pluginThemes'
+import { isSidebarIcon, type SidebarIconName } from './sidebarIcons'
 
 /** One installed plugin as the Host lists it, the fields a panel needs. */
 export interface PluginRow {
@@ -66,7 +67,11 @@ function contributionsOf(v: unknown): PluginContributions | undefined {
     return Array.isArray(raw) ? { ...p, fileTypes: raw.filter(isText) } : p
   })
   const out: PluginContributions = { commands: itemsOf(v.commands, ['id', 'title', 'panel'] as const), panels }
-  const sidebar = itemsOf(v.sidebar, ['id', 'title', 'panel'] as const)
+  // Plugin rail icons: an icon name kept only when Astera draws it
+  const sidebar = itemsOf(v.sidebar, ['id', 'title', 'panel'] as const).map((s, i) => {
+    const icon = (v.sidebar as Record<string, unknown>[]).filter((x) => isRecord(x) && isText(x.id) && isText(x.title) && isText(x.panel))[i]?.icon
+    return isSidebarIcon(icon) ? { ...s, icon } : s
+  })
   if (sidebar.length > 0) out.sidebar = sidebar
   const statusBar = itemsOf(v.statusBar, ['id', 'text', 'command'] as const)
   if (statusBar.length > 0) out.statusBar = statusBar
@@ -220,6 +225,8 @@ export interface SidebarViewEntry {
   panelId: string
   title: string
   pluginName: string
+  /** The icon the view names, one Astera draws (plugin rail icons); absent, the rail draws the puzzle. */
+  icon?: SidebarIconName
 }
 
 /** The sidebar views of the plugins that can show a panel now and were granted panels.register, in the Host's order; a
@@ -230,7 +237,7 @@ export function sidebarViewsOf(rows: readonly PluginRow[]): SidebarViewEntry[] {
     const panels = new Set(p.contributes.panels.map((x) => x.id))
     return (p.contributes.sidebar ?? [])
       .filter((v) => panels.has(v.panel))
-      .map((v) => ({ key: contributionKey(p.id, v.id), pluginId: p.id, viewId: v.id, panelId: v.panel, title: v.title, pluginName: shownName(p) }))
+      .map((v) => ({ key: contributionKey(p.id, v.id), pluginId: p.id, viewId: v.id, panelId: v.panel, title: v.title, pluginName: shownName(p), ...(v.icon ? { icon: v.icon } : {}) }))
   })
 }
 

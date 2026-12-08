@@ -161,6 +161,17 @@ describe('sidebarViewsOf', () => {
     expect(sidebarViewsOf([withSide({ contributes: { commands: [], panels: [], sidebar: [{ id: 'side', title: 'S', panel: 'hello' }] } })])).toEqual([])
   })
 
+  // Plugin rail icons (2026-12-08): the icon a view names reaches the rail when it is one Astera draws
+  it('carries a view’s icon from the Host’s list when Astera draws it, and none otherwise', () => {
+    const listed = (icon: unknown) =>
+      pluginRowsOf({
+        plugins: [{ id: 'hello-panel', dir: '/p/hello', displayName: 'Hello', enabled: true, status: 'ready', ui: 'ui/index.html', permissions: ['panels.register'], contributes: { commands: [], panels: [{ id: 'hello', title: 'Hello' }], sidebar: [{ id: 'side', title: 'Hello side', panel: 'hello', icon }] } }]
+      })
+    expect(sidebarViewsOf(listed('database'))[0]).toMatchObject({ key: 'hello-panel:side', icon: 'database' })
+    expect(sidebarViewsOf(listed('rocket-ship'))[0]).not.toHaveProperty('icon')
+    expect(sidebarViewsOf(listed(undefined))[0]).not.toHaveProperty('icon')
+  })
+
   it('leaves out a plugin not granted panels.register', () => {
     expect(sidebarViewsOf([withSide({ permissions: [] })])).toEqual([])
   })

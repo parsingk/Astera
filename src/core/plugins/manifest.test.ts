@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { SIDEBAR_ICONS } from './sidebarIcons'
 import {
   PLUGIN_API_VERSIONS,
   PLUGIN_DECLARATIVE_NOTICE,
@@ -516,6 +517,25 @@ describe('Plugin API 2: sidebar, status bar and themes', () => {
     expect(manifestOf(base({}, { sidebar: [{ id: 'side', title: 'Hello side', panel: 'main' }] })).contributes.sidebar).toEqual([
       { id: 'side', title: 'Hello side', panel: 'main' }
     ])
+  })
+
+  // Plugin rail icons (2026-12-08): a sidebar view names one of Astera's own icons, never art of its own
+  it('keeps a sidebar view’s icon when it is one Astera draws, and installs with the puzzle for any other', () => {
+    expect(manifestOf(base({}, { sidebar: [{ id: 'side', title: 'S', panel: 'main', icon: 'database' }] })).contributes.sidebar).toEqual([
+      { id: 'side', title: 'S', panel: 'main', icon: 'database' }
+    ])
+    // A name a newer Astera may know, or no name at all, is no reason to refuse the plugin
+    for (const icon of ['rocket-ship', 7, '<svg/>', 'settings'])
+      expect(manifestOf(base({}, { sidebar: [{ id: 'side', title: 'S', panel: 'main', icon }] })).contributes.sidebar, String(icon)).toEqual([
+        { id: 'side', title: 'S', panel: 'main' }
+      ])
+  })
+
+  it('offers no icon that reads as one of the rail’s own buttons', () => {
+    for (const own of ['house', 'home', 'settings', 'terminal', 'folder', 'map', 'puzzle', 'panel-left', 'list']) expect(SIDEBAR_ICONS, own).not.toContain(own)
+    expect(SIDEBAR_ICONS.length).toBeGreaterThanOrEqual(30)
+    expect(new Set(SIDEBAR_ICONS).size).toBe(SIDEBAR_ICONS.length)
+    for (const name of SIDEBAR_ICONS) expect(name).toMatch(/^[a-z][a-z-]*$/)
   })
 
   it('refuses a sidebar view whose panel is not contributed, and more than 2', () => {

@@ -235,7 +235,8 @@ import { ContextMenu, type MenuItem } from './components/ContextMenu'
 import { onFileChanges } from './lib/fileChanges'
 import type { FileChange } from '../../core/files/changeBatch'
 import { HostRuntimeNotice } from './components/HostRuntimeNotice'
-import { House, PanelLeft, Puzzle, Settings, X } from 'lucide-react'
+import { House, PanelLeft, Settings, X } from 'lucide-react'
+import { SidebarIcon } from './components/SidebarIcon'
 import { deleteKey, isMac as isMacPlatform, modKey } from './lib/platformKeys'
 import { backdropProps } from './lib/backdrop'
 import { createTouched } from './lib/touched'
@@ -5886,8 +5887,8 @@ export default function App(): React.JSX.Element {
               </g>
             </svg>
           </button>
-          {/* A plugin's sidebar views (Phase 2 remaining): one generic icon each, never the plugin's own art, named by the
-              view and its plugin */}
+          {/* A plugin's sidebar views (Phase 2 remaining): the icon the view names from Astera's own set (plugin rail
+              icons), the puzzle otherwise, never the plugin's own art, named by the view and its plugin */}
           {sidebarViews.map((v) => (
             <button
               key={v.key}
@@ -5896,7 +5897,7 @@ export default function App(): React.JSX.Element {
               title={t('plugin.sidebar.rail', { title: v.title, plugin: v.pluginName })}
               onClick={() => toggleSidebar(pluginSidebarView(v.key))}
             >
-              <Puzzle size={16} />
+              <SidebarIcon name={v.icon} size={16} />
               {waitingPlugins.has(v.pluginId) && <span className="rail-dot" aria-hidden="true" />}
             </button>
           ))}
