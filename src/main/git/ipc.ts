@@ -51,27 +51,25 @@ function inside(root: string, v: unknown): string {
 
 export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelIpcDeps): void {
   const { assertAllowedPath, opened, reads, watcher } = deps
-  // In memory only: empty at each launch, filled as main resolves roots for the renderer.
+  // In memory only: empty at each launch, filled as main resolves roots for the renderer. An opened repository is
+  // allowed by the list itself, not by a grant, so taking it off the list leaves a grant the project made.
   const grants: string[] = []
   const grant = (root: string): void => {
     if (!grants.some((g) => isSamePath(g, root))) grants.push(root)
   }
-  const revoke = (root: string): void => {
-    const i = grants.findIndex((g) => isSamePath(g, root))
-    if (i >= 0) grants.splice(i, 1)
-  }
 
   const checkRoot = async (v: unknown): Promise<string> => {
     const root = path.resolve(str(v, 'root'))
-    // An opened repository may sit on a share that has gone to sleep: ask first, every time, and run no git there
-    if (opened.has(root) && (await deps.presence(root)) !== 'present') throw new Error('gitPanel: repository cannot be reached')
+    if (opened.has(root)) {
+      // An opened repository may sit on a share that has gone to sleep: ask first, every time, and run no git there
+      if ((await deps.presence(root)) !== 'present') throw new Error('gitPanel: repository cannot be reached')
+      return root
+    }
     if (grants.some((g) => isSamePath(g, root))) return root
-    if (!opened.has(root)) {
-      try {
-        await assertAllowedPath(root)
-      } catch {
-        throw new Error('gitPanel: root not allowed')
-      }
+    try {
+      await assertAllowedPath(root)
+    } catch {
+      throw new Error('gitPanel: root not allowed')
     }
     grant(root)
     return root
@@ -110,7 +108,6 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const top = await reads.repoTop(picked)
     if (!top) return { notRepo: true }
     await opened.add(top)
-    grant(top)
     return { root: top }
   })
 
@@ -118,7 +115,6 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const r = path.resolve(str(root, 'root'))
     if (!opened.has(r)) throw new Error('gitPanel: not an opened repository')
     await opened.remove(r)
-    revoke(r)
   })
 
   ipcMain.handle('gitPanel.use', async (_e, root) => {

@@ -133,11 +133,18 @@ describe('Git panel IPC', () => {
     expect(store.remove).not.toHaveBeenCalled()
   })
 
-  it('forget takes the root out of the grants', async () => {
+  it('forget stops a root that only the list allowed', async () => {
     const { call } = setup({ opened: ['/opened'] })
     await call('gitPanel.status', P('/opened'))
     await call('gitPanel.forget', P('/opened'))
     await expect(call('gitPanel.status', P('/opened'))).rejects.toThrow('gitPanel: root not allowed')
+  })
+
+  it('forget leaves a grant the project made: the project above a subfolder still reads', async () => {
+    const { call } = setup({ allowed: ['/repo/app'], opened: ['/repo'], top: { [P('/repo/app')]: '/repo' } })
+    await call('gitPanel.repoOf', P('/repo/app'))
+    await call('gitPanel.forget', P('/repo'))
+    await expect(call('gitPanel.status', P('/repo'))).resolves.toBeTruthy()
   })
 
   it('diff refuses a path outside the root and a hash that is not hex', async () => {
