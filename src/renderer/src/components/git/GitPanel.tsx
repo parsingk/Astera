@@ -2,7 +2,7 @@
 // history graph and the right column (the selected commit, or the uncommitted changes). Read only in G1. The panel
 // reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status bar).
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { GitCommitDetail, GitDiffTarget, GitSidebarRefs, GitStatusSummary, GitWorkTree, OpenedRepo } from '../../../../core/git/panelTypes'
+import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitSidebarRefs, type GitStatusSummary, type GitWorkTree, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
 import { appendPage, batchTouches, emptyHistory, initialTarget, scopeForTip, selectionAfterReload, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
 import { onFileChanges } from '../../lib/fileChanges'
@@ -175,11 +175,12 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
     const g = gen.current
     queue.current = queue.current.then(() => (g === gen.current ? job(g) : undefined)).catch(() => undefined)
   }
-  /** Pages from the top until `count` rows or the end. */
+  /** Reads from the top until `count` rows or the end, as few reads as GIT_LOG_MAX_COUNT allows: a refresh after a ref
+   *  move reads back every row shown, which a page at a time took one full history walk per page. */
   const readFromTop = async (g: number, count: number): Promise<HistoryState | null> => {
     let h = emptyHistory()
     do {
-      const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current }).catch(() => null)
+      const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current, count: Math.min(GIT_LOG_MAX_COUNT, count - h.rows.length) }).catch(() => null)
       if (g !== gen.current) return null
       if (page === null) {
         setFailed(true)

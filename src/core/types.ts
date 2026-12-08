@@ -1880,7 +1880,8 @@ export interface CoreApi {
     forget(root: string): Promise<void>
     use(root: string): Promise<void>
     status(root: string): Promise<GitStatusSummary | null>
-    log(root: string, page: { skip: number; scope: 'all' | 'current' }): Promise<GitLogPage | null>
+    /** `count`: rows wanted, a page at least and GIT_LOG_MAX_COUNT at most (a refresh reads back what was shown). */
+    log(root: string, page: { skip: number; scope: 'all' | 'current'; count?: number }): Promise<GitLogPage | null>
     refs(root: string): Promise<GitSidebarRefs | null>
     detail(root: string, hash: string): Promise<GitCommitDetail | null>
     diff(target: GitDiffTarget): Promise<GitDiffReply | null>

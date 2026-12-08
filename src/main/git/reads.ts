@@ -6,7 +6,7 @@ import path from 'node:path'
 import { git, listGitWorktrees } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF, NO_INDEX_WRITE, PLAIN, DIFF_MAX_BYTES, boundedDiff, readChanges, readFileDiff, totalOf } from '../../core/git/changes'
 import { parseStatusV2 } from '../../core/git/statusV2'
-import { DETAIL_FORMAT, EMPTY_TREE, UTF8_LOG, logArgs, parseCommitDetail, parseLog } from '../../core/git/log'
+import { DETAIL_FORMAT, EMPTY_TREE, UTF8_LOG, logArgs, logPageSize, parseCommitDetail, parseLog } from '../../core/git/log'
 import { REFS_FORMAT, parseRefs, parseStashList } from '../../core/git/refs'
 import type {
   GitCommitDetail,
@@ -38,10 +38,11 @@ export async function readStatus(root: string, run: Run = git): Promise<GitStatu
   return r.ok ? parseStatusV2(r.stdout) : null
 }
 
-/** One page of history. A repository with no commit yet answers an empty page. */
-export async function readLogPage(root: string, o: { skip: number; scope: 'all' | 'current' }, run: Run = git): Promise<GitLogPage | null> {
+/** One page of history, or `count` rows (logPageSize). A repository with no commit yet answers an empty page. */
+export async function readLogPage(root: string, o: { skip: number; scope: 'all' | 'current'; count?: number }, run: Run = git): Promise<GitLogPage | null> {
+  const size = logPageSize(o.count)
   const r = await run(logArgs(o), opts(root))
-  if (r.ok) return parseLog(r.stdout)
+  if (r.ok) return parseLog(r.stdout, size)
   // git log names HEAD, which an unborn branch does not have: rev-parse says so with exit 1 (not a repository: 128).
   const head = await run(['rev-parse', '--verify', '-q', 'HEAD'], opts(root))
   if (head.exitCode !== 1) return null
@@ -50,7 +51,7 @@ export async function readLogPage(root: string, o: { skip: number; scope: 'all' 
   // An orphan branch in a repository with history: all branches is what the other refs reach. With no ref at all, git
   // log falls back on HEAD and fails again.
   const rest = await run(logArgs({ ...o, head: false }), opts(root))
-  return rest.ok ? parseLog(rest.stdout) : none
+  return rest.ok ? parseLog(rest.stdout, size) : none
 }
 
 export async function readRefs(root: string, run: Run = git): Promise<GitSidebarRefs | null> {

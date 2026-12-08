@@ -24,6 +24,10 @@ describe('GitPanel', () => {
     expect(load).toMatch(/lastKey\.current = s !== null && r !== null \? refsKey\(s, r\) : null/)
   })
 
+  it('reads the history from the top in as few calls as the cap allows (a refresh after a ref move)', () => {
+    expect(src).toMatch(/count: Math\.min\(GIT_LOG_MAX_COUNT, count - h\.rows\.length\)/)
+  })
+
   it('reads nothing while hidden and reads again when shown', () => {
     expect(src).toMatch(/const soon = \(\): void => \{\s*if \(!visibleRef\.current\) return/)
   })

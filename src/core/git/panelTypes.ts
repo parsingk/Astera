@@ -123,3 +123,6 @@ export interface OpenedRepo {
 
 /** Commits read per page of the history. */
 export const GIT_LOG_PAGE = 500
+/** The most commits one history read returns: a refresh after a ref move reads back what was shown in reads this big,
+ *  not a page at a time (about 1 MB of output; git's buffer is 64 MB). */
+export const GIT_LOG_MAX_COUNT = 5000

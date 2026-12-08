@@ -72,6 +72,15 @@ describe('logArgs', () => {
     ])
   })
 
+  it('reads up to count rows in one call, never less than a page nor more than the cap', () => {
+    const n = (count?: number): string => { const a = logArgs({ skip: 0, scope: 'current', count }); return a[a.indexOf('-n') + 1] }
+    expect(n()).toBe('501')
+    expect(n(1)).toBe('501')
+    expect(n(2000)).toBe('2001')
+    expect(n(5000)).toBe('5001')
+    expect(n(9000)).toBe('5001')
+  })
+
   it('reads every branch, remote and tag for all branches', () => {
     expect(logArgs({ skip: 0, scope: 'all' }).slice(-6)).toEqual(['501', '--branches', '--remotes', '--tags', 'HEAD', '--'])
   })

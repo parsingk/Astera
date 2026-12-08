@@ -161,12 +161,21 @@ describe('Git panel IPC', () => {
     expect(reads.readDiff).toHaveBeenCalledWith({ root, side: { commit: 'abc1234' }, path: 'dir/a.txt', oldPath: 'b.txt' })
   })
 
-  it('log takes only a page offset and a scope', async () => {
+  it('log takes a page offset and a scope', async () => {
     const { call, reads } = setup({ allowed: ['/repo'] })
     await expect(call('gitPanel.log', P('/repo'), { skip: -1, scope: 'all' })).rejects.toThrow('gitPanel: page')
     await expect(call('gitPanel.log', P('/repo'), { skip: 0, scope: 'some' })).rejects.toThrow('gitPanel: page')
     await call('gitPanel.log', P('/repo'), { skip: 500, scope: 'current' })
     expect(reads.readLogPage).toHaveBeenCalledWith(P('/repo'), { skip: 500, scope: 'current' })
+  })
+
+  it('log takes a row count up to the cap, as a whole number', async () => {
+    const { call, reads } = setup({ allowed: ['/repo'] })
+    for (const count of [0, 1.5, 5001, '10']) {
+      await expect(call('gitPanel.log', P('/repo'), { skip: 0, scope: 'all', count })).rejects.toThrow('gitPanel: page')
+    }
+    await call('gitPanel.log', P('/repo'), { skip: 0, scope: 'all', count: 5000 })
+    expect(reads.readLogPage).toHaveBeenCalledWith(P('/repo'), { skip: 0, scope: 'all', count: 5000 })
   })
 
   it('watches only a root the rule accepts', async () => {

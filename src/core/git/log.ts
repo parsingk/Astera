@@ -1,5 +1,5 @@
 // The Git panel's history: the `git log` command for one page and its output parsed. Node-free.
-import { GIT_LOG_PAGE, type GitCommitDetail, type GitLogPage, type GitRefChip, type GitCommitRow } from './panelTypes'
+import { GIT_LOG_MAX_COUNT, GIT_LOG_PAGE, type GitCommitDetail, type GitLogPage, type GitRefChip, type GitCommitRow } from './panelTypes'
 
 const NUL = String.fromCharCode(0)
 const US = String.fromCharCode(31)
@@ -22,11 +22,14 @@ export const EMPTY_TREE: Record<'sha1' | 'sha256', string> = {
  *  UTF-8. */
 export const UTF8_LOG = ['-c', 'i18n.logOutputEncoding=UTF-8']
 
-export function logArgs(o: { skip: number; scope: 'all' | 'current'; head?: boolean }): string[] {
+/** The rows one read returns for `count` asked: a page at least, GIT_LOG_MAX_COUNT at most. */
+export const logPageSize = (count?: number): number => Math.min(GIT_LOG_MAX_COUNT, Math.max(GIT_LOG_PAGE, count ?? GIT_LOG_PAGE))
+
+export function logArgs(o: { skip: number; scope: 'all' | 'current'; head?: boolean; count?: number }): string[] {
   const head = o.head === false ? [] : ['HEAD']
   return [
     ...UTF8_LOG, '-c', 'log.showSignature=false', 'log', '--no-color', '--topo-order', '--decorate=full', '-z',
-    `--format=${LOG_FORMAT}`, `--skip=${o.skip}`, '-n', String(GIT_LOG_PAGE + 1),
+    `--format=${LOG_FORMAT}`, `--skip=${o.skip}`, '-n', String(logPageSize(o.count) + 1),
     ...(o.scope === 'all' ? ['--branches', '--remotes', '--tags', ...head] : ['HEAD']),
     '--',
   ]

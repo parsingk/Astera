@@ -31,6 +31,18 @@ describe('the git the Git panel reads with', () => {
     expect(r.calls[0]).toEqual(logArgs({ skip: 500, scope: 'all' }))
   })
 
+  it('reads as many rows as asked in one call and cuts the reply there', async () => {
+    const US = String.fromCharCode(31)
+    const NUL = String.fromCharCode(0)
+    const row = (i: number): string => [String(i).padStart(40, '0'), '', 'a', 'a@x', '1', 's' + i, ''].join(US)
+    const r = recorder(Array.from({ length: 1201 }, (_, i) => row(i)).join(NUL))
+    const page = (await readLogPage('C:/repo', { skip: 0, scope: 'current', count: 1200 }, r.run))!
+    expect(r.calls).toHaveLength(1)
+    expect(r.calls[0]).toEqual(logArgs({ skip: 0, scope: 'current', count: 1200 }))
+    expect(page.rows).toHaveLength(1200)
+    expect(page.more).toBe(true)
+  })
+
   it('reads refs and stashes without a signature or colour', async () => {
     const r = recorder()
     await readRefs('C:/repo', r.run)

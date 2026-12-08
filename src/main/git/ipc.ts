@@ -4,7 +4,7 @@
  *  guard as it is. Only main's folder dialog adds an opened repository; no channel takes a path to add. */
 import path from 'node:path'
 import { isPathWithin, isSamePath } from '../../core/files/tree'
-import type { GitDiffSide, GitDiffTarget, OpenedRepo } from '../../core/git/panelTypes'
+import { GIT_LOG_MAX_COUNT, type GitDiffSide, type GitDiffTarget, type OpenedRepo } from '../../core/git/panelTypes'
 import type { OpenedReposStore } from './openedRepos'
 import type * as Reads from './reads'
 
@@ -124,11 +124,15 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
   ipcMain.handle('gitPanel.status', async (_e, root) => reads.readStatus(await checkRoot(root)))
 
   ipcMain.handle('gitPanel.log', async (_e, root, page) => {
-    const p = page as { skip?: unknown; scope?: unknown } | null
+    const p = page as { skip?: unknown; scope?: unknown; count?: unknown } | null
     if (!p || typeof p.skip !== 'number' || !Number.isInteger(p.skip) || p.skip < 0 || (p.scope !== 'all' && p.scope !== 'current')) {
       throw new Error('gitPanel: page must be { skip, scope }')
     }
-    return reads.readLogPage(await checkRoot(root), { skip: p.skip, scope: p.scope })
+    const c = p.count
+    if (c !== undefined && (typeof c !== 'number' || !Number.isInteger(c) || c < 1 || c > GIT_LOG_MAX_COUNT)) {
+      throw new Error(`gitPanel: page count must be a whole number from 1 to ${GIT_LOG_MAX_COUNT}`)
+    }
+    return reads.readLogPage(await checkRoot(root), { skip: p.skip, scope: p.scope, ...(c !== undefined ? { count: c } : {}) })
   })
 
   ipcMain.handle('gitPanel.refs', async (_e, root) => reads.readRefs(await checkRoot(root)))
