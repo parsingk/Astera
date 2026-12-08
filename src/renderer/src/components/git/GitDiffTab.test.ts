@@ -32,6 +32,9 @@ describe('gitDiffTitle', () => {
     expect(gitDiffTitle({ root: '/r', side: 'working', path: 'a.ts' }, t)).toEqual({ name: 'a.ts', side: 'git.diff.side.working' })
     expect(gitDiffTitle({ root: '/r', side: 'staged', path: 'x/y/b.ts' }, t)).toEqual({ name: 'b.ts', side: 'git.diff.side.staged' })
   })
+  it('names a folder git lists whole by its own name, as its row does (the screen showed nested/nested/)', () => {
+    expect(gitDiffTitle({ root: '/r', side: 'working', path: 'libs/nested/' }, t).name).toBe('nested/')
+  })
 })
 
 describe('nextHunkTop', () => {
@@ -54,6 +57,9 @@ describe('GitDiffTab reading', () => {
   })
   it('only the latest read lands', () => {
     expect(src).toMatch(/n !== asked\.current/)
+  })
+  it('splits the path in its heading as the file rows do', () => {
+    expect(src).toMatch(/const \{ name, dir \} = splitPath\(target\.path\)/)
   })
   it('says a folder holds another repository instead of saying it has no changes', () => {
     expect(src).toMatch(/reply\.folder \? t\('git\.diff\.folder'\)/)

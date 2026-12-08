@@ -11,6 +11,7 @@ import { DiffView } from '../DiffView'
 import { onFileChanges } from '../../lib/fileChanges'
 import { batchTouches } from '../../lib/gitPanelModel'
 import { useI18n } from '../../i18n/I18nProvider'
+import { splitPath } from './fileRow'
 
 const VIEW_KEY = 'astera.git.diffView'
 /** A burst of repository or file events reads once. */
@@ -27,7 +28,7 @@ const savedView = (): View => {
 
 /** The tab's title: the file name, and the side dimmed after it (a commit's short hash, 작업 중 or 스테이징됨). */
 export function gitDiffTitle(t: GitDiffTarget, tr: (key: MessageKey) => string): { name: string; side: string } {
-  const name = t.path.split('/').pop() || t.path
+  const { name } = splitPath(t.path)
   const side = typeof t.side === 'object' ? t.side.commit.slice(0, 8) : tr(t.side === 'working' ? 'git.diff.side.working' : 'git.diff.side.staged')
   return { name, side }
 }
@@ -100,9 +101,7 @@ export function GitDiffTab({ target, visible }: { target: GitDiffTarget; visible
   const split = useMemo(() => (view === 'split' ? gitSideBySideRows(rows) : []), [rows, view])
   const added = rows.filter((r) => r.kind === 'add').length
   const removed = rows.filter((r) => r.kind === 'del').length
-  const { name } = gitDiffTitle(target, t)
-  const slash = target.path.lastIndexOf('/')
-  const dir = slash < 0 ? '' : target.path.slice(0, slash + 1)
+  const { name, dir } = splitPath(target.path)
   const side = gitDiffTitle(target, t).side
 
   const choose = (v: View): void => {
