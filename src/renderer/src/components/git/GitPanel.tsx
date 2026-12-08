@@ -1,10 +1,15 @@
 // The Git tab's body (git panel design §2 to §5, board 1): the toolbar with the repository picker, then the sidebar, the
-// history graph and the right column (the selected commit, or the uncommitted changes). Read only in G1. The panel
-// reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status bar).
+// history graph and the right column (the selected commit, or the uncommitted changes). The toolbar's 커밋 and 버리기
+// and the uncommitted lists' buttons write (G2, design §7), one write at a time, and the status reads again after each.
+// The panel reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status
+// bar).
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitSidebarRefs, type GitStatusSummary, type GitWorkTree, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { GitCommitHorizontal, Undo2 } from 'lucide-react'
+import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
-import { appendPage, batchTouches, emptyHistory, initialTarget, scopeForTip, selectionAfterReload, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
+import { appendPage, batchTouches, emptyHistory, initialTarget, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
+import { discardFooter, type GitAgent } from '../../lib/gitAgents'
+import { confirmModal, confirmModalWithChoices } from '../../lib/confirm'
 import { onFileChanges } from '../../lib/fileChanges'
 import { toast } from '../../lib/toast'
 import { useI18n } from '../../i18n/I18nProvider'
@@ -12,6 +17,7 @@ import { CommitDetails } from './CommitDetails'
 import { GitGraph } from './GitGraph'
 import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
 import { GitSidebar } from './GitSidebar'
+import { GitWriteError } from './GitWriteError'
 import { ResizableColumn } from './ResizableColumn'
 import { WorkingChanges } from './WorkingChanges'
 
@@ -50,6 +56,9 @@ export function GitPanel({
   const [workTrees, setWorkTrees] = useState<GitWorkTree[]>([])
   const projectTop = projectRepo !== null && 'root' in projectRepo ? projectRepo.root : null
   const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(null)
+  /** The toolbar's buttons reach the repository view as counters: a new value is a new press. */
+  const [asks, setAsks] = useState({ commit: 0, discard: 0 })
+  const [unstaged, setUnstaged] = useState(0)
 
   const loadOpened = useCallback((): void => {
     void window.api.gitPanel.opened().then(setOpened, () => setOpened([]))
@@ -114,9 +123,17 @@ export function GitPanel({
     <div className="git-panel">
       <div className="git-toolbar">
         <GitPicker current={root} workTrees={workTrees} opened={opened ?? []} onChoose={choose} onForget={forget} onOpenOther={openOther} />
+        <button type="button" className="git-tool" disabled={root === null} onClick={() => setAsks((a) => ({ ...a, commit: a.commit + 1 }))}>
+          <GitCommitHorizontal size={14} />
+          {t('git.toolbar.commit')}
+        </button>
+        <button type="button" className="git-tool" disabled={root === null || unstaged === 0} onClick={() => setAsks((a) => ({ ...a, discard: a.discard + 1 }))}>
+          <Undo2 size={14} />
+          {t('git.toolbar.discard')}
+        </button>
       </div>
       {root !== null ? (
-        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} />
+        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setUnstaged} agents={[]} />
       ) : target === null ? null : (
         <div className="git-empty">
           <p className="git-note">{t(target.kind === 'notRepo' ? 'git.empty.notRepo' : 'git.empty.noRepos')}</p>
@@ -133,9 +150,26 @@ export function GitPanel({
 }
 
 type Detail = { hash: string; value: GitCommitDetail | null | 'loading' }
+type Failed = Extract<GitWriteReply, { ok: false }>
 
 /** One repository's sidebar, graph and right column. Keyed by root, so a switch starts from nothing. */
-function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolean; onOpenDiff: (t: GitDiffTarget) => void }): React.JSX.Element {
+function RepoView({
+  root,
+  visible,
+  onOpenDiff,
+  asks,
+  onStatus,
+  agents
+}: {
+  root: string
+  visible: boolean
+  onOpenDiff: (t: GitDiffTarget) => void
+  asks: { commit: number; discard: number }
+  /** How many files have unstaged changes: the toolbar's 버리기 is off at none. */
+  onStatus: (unstaged: number) => void
+  /** The agent sessions working in this folder, named by a discard question. */
+  agents: GitAgent[]
+}): React.JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<GitStatusSummary | null>(null)
   const [refs, setRefs] = useState<GitSidebarRefs | null>(null)
@@ -246,7 +280,6 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
       if (g !== gen.current || s === null || r === null) return
       setStatus(s)
       setRefs(r)
-      setSel((cur) => (cur?.kind === 'working' && s.total === 0 ? firstSelection(s, histRef.current) : cur))
       const key = refsKey(s, r)
       if (key === lastKey.current) return
       lastKey.current = key
@@ -352,6 +385,65 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
     toast.info(t('git.details.copied'))
   }
 
+  // Writes (G2): every button is off while one runs; a refusal shows at the top of the right column with git's output
+  const [writing, setWriting] = useState(false)
+  const [writeFailure, setWriteFailure] = useState<{ reply: Failed; again: () => void } | null>(null)
+  const write = async (job: () => Promise<GitWriteReply>): Promise<void> => {
+    setWriting(true)
+    setWriteFailure(null)
+    try {
+      const answer = await job().catch((e: unknown): GitWriteReply => ({ ok: false, reason: 'failed', output: e instanceof Error ? e.message : String(e) }))
+      if (!answer.ok) setWriteFailure({ reply: answer, again: () => void write(job) })
+    } finally {
+      setWriting(false)
+      refresh()
+    }
+  }
+  const unstagedCount = status ? workingLists(status).unstaged.length : 0
+  useEffect(() => onStatus(unstagedCount), [unstagedCount, onStatus])
+  /** The unstaged list's picks, which the toolbar's 버리기 starts checked. */
+  const unstagedPicked = useRef<ReadonlySet<string>>(new Set())
+  const onPicked = useCallback((p: ReadonlySet<string>): void => {
+    unstagedPicked.current = p
+  }, [])
+  const trashNote = (entries: GitStatusEntry[], body: string): string => (entries.some((e) => e.worktree === 'untracked') ? `${body} ${t('git.discard.trash')}` : body)
+  /** A row's 버리기: asks, naming the files. */
+  const discardFiles = async (entries: GitStatusEntry[]): Promise<void> => {
+    const paths = entries.map((e) => e.path)
+    const footer = discardFooter(agents, t)
+    const ok = await confirmModal({
+      title: t('git.discard.title'),
+      body: trashNote(entries, t('git.discard.files')),
+      code: paths.join('\n'),
+      ...(footer !== undefined ? { footer } : {}),
+      confirmLabel: t('git.discard.confirm')
+    })
+    if (ok) await write(() => window.api.gitPanel.discard(root, paths))
+  }
+  /** The toolbar's 버리기: every file with unstaged changes to check, the picked ones checked. */
+  const discardPicked = async (): Promise<void> => {
+    if (!status) return
+    const { unstaged } = workingLists(status)
+    if (unstaged.length === 0) return
+    const footer = discardFooter(agents, t)
+    const answer = await confirmModalWithChoices({
+      title: t('git.discard.title'),
+      body: trashNote(unstaged, t('git.discard.pick')),
+      choices: unstaged.map((e) => ({ id: e.path, label: e.path, defaultChecked: unstagedPicked.current.has(e.path) })),
+      ...(footer !== undefined ? { footer } : {}),
+      confirmLabel: t('git.discard.confirm')
+    })
+    if (answer.ok && answer.checked.length > 0) await write(() => window.api.gitPanel.discard(root, answer.checked))
+  }
+  const seenAsks = useRef(asks)
+  useEffect(() => {
+    const was = seenAsks.current
+    seenAsks.current = asks
+    if (asks.commit !== was.commit) setSel({ kind: 'working' })
+    if (asks.discard !== was.discard) void discardPicked()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asks])
+
   if (failed)
     return (
       <div className="git-empty">
@@ -364,7 +456,18 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
 
   const total = status?.total ?? 0
   let right: React.ReactNode = null
-  if (sel?.kind === 'working' && status) right = <WorkingChanges status={status} onOpen={(e, side) => onOpenDiff({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) })} />
+  if (sel?.kind === 'working' && status)
+    right = (
+      <WorkingChanges
+        status={status}
+        writing={writing}
+        onOpen={(e, side) => onOpenDiff({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) })}
+        onStage={(paths) => void write(() => window.api.gitPanel.stage(root, paths))}
+        onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
+        onDiscard={(entries) => void discardFiles(entries)}
+        onPicked={onPicked}
+      />
+    )
   else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
   else if (detail && detail.value === null) right = <p className="git-note">{t('git.error.read')}</p>
   else if (detail && detail.value)
@@ -384,9 +487,7 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
           statusTotal={total}
           refs={refs}
           view={sel?.kind === 'working' ? 'working' : 'history'}
-          onFileStatus={() => {
-            if (total > 0) setSel({ kind: 'working' })
-          }}
+          onFileStatus={() => setSel({ kind: 'working' })}
           onHistory={() => undefined}
           onTip={selectTip}
         />
@@ -408,6 +509,7 @@ function RepoView({ root, visible, onOpenDiff }: { root: string; visible: boolea
       />
       <ResizableColumn edge="left" storageKey="astera.git.detailW" def={330} min={240} max={560} label={t('git.resizeDetail')} className="git-detail-col">
         <section className="git-right" aria-label={t('git.details.label')}>
+          {writeFailure && <GitWriteError reply={writeFailure.reply} onRetry={writeFailure.again} onDismiss={() => setWriteFailure(null)} />}
           {right}
         </section>
       </ResizableColumn>

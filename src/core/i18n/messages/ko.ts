@@ -4244,5 +4244,16 @@ export const ko = {
   'git.write.failed': 'git 이 거부했습니다.',
   'git.write.split': '이 줄들은 따로 나눌 수 없습니다. hunk 전체로 해 주세요.',
   'git.write.retry': '다시 시도',
-  'git.write.dismiss': '닫기'
+  'git.write.dismiss': '닫기',
+  'git.toolbar.commit': '커밋',
+  'git.toolbar.discard': '버리기',
+  'git.file.stage': '스테이징',
+  'git.file.unstage': '스테이징에서 빼기',
+  'git.file.discard': '버리기',
+  'git.working.stageAll': '모두 스테이징',
+  'git.working.unstageAll': '모두 빼기',
+  'git.working.none': '커밋할 변경이 없습니다.',
+  'git.discard.files': '다음 파일의 변경이 작업 트리에서 사라집니다. 되돌릴 수 없습니다.',
+  'git.discard.trash': '추적하지 않는 파일은 휴지통으로 옮깁니다.',
+  'git.discard.pick': '버릴 파일을 고르세요.'
 } as const

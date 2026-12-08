@@ -31,4 +31,14 @@ describe('GitPanel', () => {
   it('reads nothing while hidden and reads again when shown', () => {
     expect(src).toMatch(/const soon = \(\): void => \{\s*if \(!visibleRef\.current\) return/)
   })
+
+  it('keeps the uncommitted view when the last change is committed, and 파일 상태 opens it with no changes', () => {
+    expect(src).not.toMatch(/cur\?\.kind === 'working' && s\.total === 0/)
+    expect(src).toMatch(/onFileStatus=\{\(\) => setSel\(\{ kind: 'working' \}\)\}/)
+  })
+
+  it('reads status again after every write, whatever git answered', () => {
+    const w = src.slice(src.indexOf('const write = async'), src.indexOf('const write = async') + 900)
+    expect(w).toMatch(/finally \{[^}]*refresh\(\)/)
+  })
 })

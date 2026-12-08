@@ -4043,5 +4043,16 @@ export const es: Catalog = {
   'git.write.failed': 'git lo rechazó.',
   'git.write.split': 'Estas líneas no se pueden separar. Usa el hunk completo.',
   'git.write.retry': 'Reintentar',
-  'git.write.dismiss': 'Cerrar'
+  'git.write.dismiss': 'Cerrar',
+  'git.toolbar.commit': 'Commit',
+  'git.toolbar.discard': 'Descartar',
+  'git.file.stage': 'Preparar',
+  'git.file.unstage': 'Quitar de preparados',
+  'git.file.discard': 'Descartar',
+  'git.working.stageAll': 'Preparar todo',
+  'git.working.unstageAll': 'Quitar todo',
+  'git.working.none': 'No hay nada para hacer commit.',
+  'git.discard.files': 'Los cambios de estos archivos desaparecerán del árbol de trabajo. No se puede deshacer.',
+  'git.discard.trash': 'Los archivos sin seguimiento van a la papelera.',
+  'git.discard.pick': 'Elige los archivos que quieres descartar.'
 }

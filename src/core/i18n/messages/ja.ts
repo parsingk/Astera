@@ -4013,5 +4013,16 @@ export const ja: Catalog = {
   'git.write.failed': 'git が拒否しました。',
   'git.write.split': 'これらの行は分けられません。hunk 全体で行ってください。',
   'git.write.retry': '再試行',
-  'git.write.dismiss': '閉じる'
+  'git.write.dismiss': '閉じる',
+  'git.toolbar.commit': 'コミット',
+  'git.toolbar.discard': '破棄',
+  'git.file.stage': 'ステージ',
+  'git.file.unstage': 'ステージから外す',
+  'git.file.discard': '破棄',
+  'git.working.stageAll': 'すべてステージ',
+  'git.working.unstageAll': 'すべて外す',
+  'git.working.none': 'コミットする変更はありません。',
+  'git.discard.files': '次のファイルの変更が作業ツリーから消えます。元に戻せません。',
+  'git.discard.trash': '追跡していないファイルはごみ箱に移します。',
+  'git.discard.pick': '破棄するファイルを選んでください。'
 }

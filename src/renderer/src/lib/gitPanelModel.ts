@@ -1,7 +1,7 @@
 // The Git panel's state that is not drawing (git panel design §2 to §4): which rows of the graph are in view, history
 // pages laid out one after another, the selection kept across a reload, and which repository the panel opens on.
 import { layoutGraph, type GraphRow, type LaneState } from '../../../core/git/graph'
-import type { GitCommitRow, GitLogPage, OpenedRepo } from '../../../core/git/panelTypes'
+import type { GitCommitRow, GitLogPage, GitStatusEntry, GitStatusSummary, OpenedRepo } from '../../../core/git/panelTypes'
 import type { FileChangeBatch } from '../../../core/files/changeBatch'
 import { foldPathCase } from '../../../core/files/paths'
 import type { ProjectRepo } from '../hooks/useProjectRepo'
@@ -50,6 +50,18 @@ export function selectionAfterReload(rows: GitCommitRow[], prev: string | null):
 
 /** What the graph has selected: the uncommitted row or a commit. */
 export type GitSelection = { kind: 'working' } | { kind: 'commit'; hash: string }
+
+/** The uncommitted lists (design §7): a partly staged file is in both, a conflicted one only among the conflicts. */
+export function workingLists(s: GitStatusSummary): { staged: GitStatusEntry[]; unstaged: GitStatusEntry[]; conflicted: GitStatusEntry[] } {
+  const conflicted = s.entries.filter((e) => e.index === 'conflicted' || e.worktree === 'conflicted')
+  const rest = s.entries.filter((e) => !conflicted.includes(e))
+  return { staged: rest.filter((e) => e.index !== null), unstaged: rest.filter((e) => e.worktree !== null), conflicted }
+}
+
+/** What unstaging an entry names: a rename's or copy's old path too, so the old name comes back to the index. */
+export function unstagePaths(e: GitStatusEntry): string[] {
+  return e.oldPath !== undefined ? [e.oldPath, e.path] : [e.path]
+}
 
 const comparable = (p: string, platform?: string): string => foldPathCase(p.replace(/\\/g, '/').replace(/\/+$/, ''), platform)
 

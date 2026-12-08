@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
-import type { GitCommitRow } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, scrollToShow, selectionAfterReload, visibleRange, workingLane } from './gitPanelModel'
+import type { GitCommitRow, GitStatusEntry, GitStatusSummary } from '../../../core/git/panelTypes'
+import { GIT_ROW_H, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, scrollToShow, selectionAfterReload, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -123,5 +123,23 @@ describe('commitDate', () => {
     const now = new Date(2026, 11, 9, 12, 0).getTime()
     expect(commitDate(new Date(2026, 1, 3, 7, 5).getTime() / 1000, now)).toBe('02-03 07:05')
     expect(commitDate(new Date(2025, 11, 31, 23, 0).getTime() / 1000, now)).toBe('2025-12-31')
+  })
+})
+
+describe('workingLists', () => {
+  const summary = (entries: GitStatusEntry[]): GitStatusSummary => ({ branch: 'main', head: 'abc', upstream: null, ahead: null, behind: null, entries, total: entries.length })
+  it('puts a partly staged file in both lists and a conflicted one only among the conflicts', () => {
+    const both: GitStatusEntry = { path: 'a.ts', index: 'modified', worktree: 'modified' }
+    const staged: GitStatusEntry = { path: 'b.ts', index: 'added', worktree: null }
+    const loose: GitStatusEntry = { path: 'c.ts', index: null, worktree: 'untracked' }
+    const clash: GitStatusEntry = { path: 'd.ts', index: 'conflicted', worktree: 'conflicted' }
+    expect(workingLists(summary([both, staged, loose, clash]))).toEqual({ staged: [both, staged], unstaged: [both, loose], conflicted: [clash] })
+  })
+})
+
+describe('unstagePaths', () => {
+  it('gives both paths of a rename or copy, so the old name comes back to the index too', () => {
+    expect(unstagePaths({ path: 'new.ts', oldPath: 'old.ts', index: 'renamed', worktree: null })).toEqual(['old.ts', 'new.ts'])
+    expect(unstagePaths({ path: 'a.ts', index: 'modified', worktree: null })).toEqual(['a.ts'])
   })
 })

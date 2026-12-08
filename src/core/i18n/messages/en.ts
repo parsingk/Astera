@@ -3988,5 +3988,16 @@ export const en: Record<keyof typeof ko, string> = {
   'git.write.failed': 'git refused.',
   'git.write.split': 'These lines cannot be split apart. Use the whole hunk.',
   'git.write.retry': 'Try again',
-  'git.write.dismiss': 'Close'
+  'git.write.dismiss': 'Close',
+  'git.toolbar.commit': 'Commit',
+  'git.toolbar.discard': 'Discard',
+  'git.file.stage': 'Stage',
+  'git.file.unstage': 'Unstage',
+  'git.file.discard': 'Discard',
+  'git.working.stageAll': 'Stage all',
+  'git.working.unstageAll': 'Unstage all',
+  'git.working.none': 'Nothing to commit.',
+  'git.discard.files': 'The changes to these files will be gone from the working tree. This cannot be undone.',
+  'git.discard.trash': 'Untracked files go to the trash.',
+  'git.discard.pick': 'Pick the files to discard.'
 }
