@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+The panel draws from Astera's theme, in every theme (needs Astera 1.5.7's theme variables): the environment, history,
+collections and secrets as the app's sidebar rows, methods and status codes coloured by kind, the method, body kind,
+environment and collection as the app's own lists (no system list), name and value rows aligned, a status badge on the
+answer and a JSON body coloured (up to 200,000 characters; a longer one shows as plain text). **Copy** puts the answer's
+body on the clipboard as it came; a binary, cut or too large body is not copied, and the panel says why. A collection's
+add, import and export are buttons with words, rename and delete icons beside its list. The request tabs move with the
+arrow keys, Home and End.
 
 Agent tools (Astera 1.5.7): an agent working in the project can send GET and HEAD through HTTP API Client to an address
 you allow for agents (the panel's new AI agents section, a switch per address, kept with the address's grant and ended
@@ -13,16 +21,6 @@ Answers are masked as history is and cut at 40,000 characters; redirects stay wi
 activity section lists what agents asked in the project. The plugin now has Host code (`index.mjs`, `lib/`), which
 answers agents through Astera's broker: it is trusted code, as Database Explorer and Docker Explorer are, and an update
 from a version without it asks with Astera's trusted code warning.
-
-## 0.2.0
-
-The panel draws from Astera's theme, in every theme (needs Astera 1.5.7's theme variables): the environment, history,
-collections and secrets as the app's sidebar rows, methods and status codes coloured by kind, the method, body kind,
-environment and collection as the app's own lists (no system list), name and value rows aligned, a status badge on the
-answer and a JSON body coloured (up to 200,000 characters; a longer one shows as plain text). **Copy** puts the answer's
-body on the clipboard as it came; a binary, cut or too large body is not copied, and the panel says why. A collection's
-add, import and export are buttons with words, rename and delete icons beside its list. The request tabs move with the
-arrow keys, Home and End.
 
 ## 0.1.0
 
