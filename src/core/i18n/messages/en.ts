@@ -3907,6 +3907,7 @@ export const en: Record<keyof typeof ko, string> = {
   'git.diff.prev': 'Previous change',
   'git.diff.next': 'Next change',
   'git.diff.gone': 'This file no longer has changes.',
+  'git.diff.folder': 'This folder holds another repository. Open that repository to see its changes.',
   'git.diff.loading': 'Reading the diff…',
   'git.diff.failed': 'Could not read the diff.',
   'git.rail': 'Git',

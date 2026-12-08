@@ -101,6 +101,8 @@ export interface GitDiffReply {
   diff: string
   truncated: boolean
   binary: boolean
+  /** An untracked folder git lists whole: a repository inside the work tree, whose files are that repository's. */
+  folder?: true
 }
 
 export interface GitWorkTree {

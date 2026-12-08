@@ -3932,6 +3932,7 @@ export const ja: Catalog = {
   'git.diff.prev': '前の変更',
   'git.diff.next': '次の変更',
   'git.diff.gone': 'このファイルにはもう変更がありません。',
+  'git.diff.folder': 'このフォルダーには別のリポジトリがあります。変更はそのリポジトリを開いて確認してください。',
   'git.diff.loading': 'diff を読み込み中…',
   'git.diff.failed': 'diff を読み込めませんでした。',
   'git.rail': 'Git',

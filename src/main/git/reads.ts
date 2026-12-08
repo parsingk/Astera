@@ -109,6 +109,7 @@ async function untrackedDiff(file: string): Promise<GitDiffReply | null> {
   const st = await fs.lstat(file).catch(() => null)
   if (!st) return { diff: '', truncated: false, binary: false }
   if (st.isSymbolicLink()) return { diff: addedFileDiff(await fs.readlink(file)), truncated: false, binary: false }
+  if (st.isDirectory()) return { diff: '', truncated: false, binary: false, folder: true }
   if (!st.isFile()) return null
   const handle = await fs.open(file, 'r')
   let buf: Buffer

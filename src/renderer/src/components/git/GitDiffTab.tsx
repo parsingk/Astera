@@ -156,7 +156,7 @@ export function GitDiffTab({ target, visible }: { target: GitDiffTarget; visible
       <div className="git-diff-body" ref={bodyRef}>
         {read.kind === 'loading' && <p className="git-note">{t('git.diff.loading')}</p>}
         {read.kind === 'failed' && <p className="git-note">{t('git.diff.failed')}</p>}
-        {reply && reply.diff === '' && !reply.binary && <p className="git-note">{t('git.diff.gone')}</p>}
+        {reply && reply.diff === '' && !reply.binary && <p className="git-note">{reply.folder ? t('git.diff.folder') : t('git.diff.gone')}</p>}
         {reply && (reply.diff !== '' || reply.binary) && (view === 'unified' || reply.binary ? (
           <DiffView diff={reply.diff} truncated={reply.truncated} binary={reply.binary} />
         ) : (

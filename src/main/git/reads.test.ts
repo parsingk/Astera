@@ -91,6 +91,18 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect(out.binary).toBe(false)
   })
 
+  it('reads a repository inside the work tree as a folder, never as a failed read', async () => {
+    const repo = await makeRepo('astera-gp-')
+    const nested = path.join(repo, 'nested')
+    await fs.mkdir(nested)
+    gitSync(nested, ['init', '-q', '-b', 'main'])
+    await write(nested, 'x.txt', 'x' + LF)
+    commit(nested, 'inner')
+    const status = (await readStatus(repo))!
+    expect(status.entries.map((e) => e.path)).toEqual(['nested/'])
+    expect(await readDiff({ root: repo, side: 'working', path: 'nested/' })).toEqual({ diff: '', truncated: false, binary: false, folder: true })
+  })
+
   it('reads an untracked binary file as binary', async () => {
     const repo = await makeRepo('astera-gp-')
     await fs.writeFile(path.join(repo, 'b.bin'), Buffer.from([1, 0, 2, 3]))

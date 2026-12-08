@@ -8,8 +8,10 @@ export type FileLetter = 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '?'
 export const moreFiles = (n: number, t: (key: MessageKey, params?: MessageParams) => string): string =>
   n === 1 ? t('git.details.moreOne') : t('git.details.more', { count: n })
 
+/** A file's name and its folder. A folder git lists whole (`nested/`, a repository inside the work tree) keeps its
+ *  slash in the name. */
 export function splitPath(path: string): { name: string; dir: string } {
-  const slash = path.lastIndexOf('/')
+  const slash = path.lastIndexOf('/', path.length - 2)
   return slash < 0 ? { name: path, dir: '' } : { name: path.slice(slash + 1), dir: path.slice(0, slash + 1) }
 }
 

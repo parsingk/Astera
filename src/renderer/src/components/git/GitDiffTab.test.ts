@@ -55,4 +55,7 @@ describe('GitDiffTab reading', () => {
   it('only the latest read lands', () => {
     expect(src).toMatch(/n !== asked\.current/)
   })
+  it('says a folder holds another repository instead of saying it has no changes', () => {
+    expect(src).toMatch(/reply\.folder \? t\('git\.diff\.folder'\)/)
+  })
 })

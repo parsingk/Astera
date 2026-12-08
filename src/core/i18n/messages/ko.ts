@@ -4163,6 +4163,7 @@ export const ko = {
   'git.diff.prev': '이전 변경',
   'git.diff.next': '다음 변경',
   'git.diff.gone': '이 파일은 더 이상 바뀐 내용이 없습니다.',
+  'git.diff.folder': '다른 저장소가 든 폴더입니다. 안의 변경은 그 저장소를 열어서 보세요.',
   'git.diff.loading': 'diff 를 읽는 중…',
   'git.diff.failed': 'diff 를 읽지 못했습니다.',
   'git.rail': 'Git',

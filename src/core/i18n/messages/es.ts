@@ -3962,6 +3962,7 @@ export const es: Catalog = {
   'git.diff.prev': 'Cambio anterior',
   'git.diff.next': 'Cambio siguiente',
   'git.diff.gone': 'Este archivo ya no tiene cambios.',
+  'git.diff.folder': 'Esta carpeta contiene otro repositorio. Ábrelo para ver sus cambios.',
   'git.diff.loading': 'Leyendo el diff…',
   'git.diff.failed': 'No se pudo leer el diff.',
   'git.rail': 'Git',
