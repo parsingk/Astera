@@ -9,7 +9,8 @@ diagram drawn with Mermaid's base theme in the theme's colours and drawn again w
 a diagram kind uses given for the theme's ground (pie slices, ER rows, notes, Gantt tasks and bands, git branches,
 timeline and mindmap sections, event modelling, Cynefin, architecture, radar and Wardley), so none is left in colours
 made for a light page; a draft and an error as cards. The diagram list moves with the arrows, Home, End and the first
-letters of an entry, and takes Space as Enter.
+letters of an entry, and takes Space as Enter. A press while Astera's file window is still open is said in your language,
+not in Astera's English.
 
 ## 0.1.0
 

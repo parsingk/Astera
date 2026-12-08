@@ -1,6 +1,9 @@
 // The panel's models (batch C design §7): a watch row's words, what a token's scopes allow, the other projects with
 // proposals, how a pipeline status is drawn and how long a card has left.
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { loadUi } from './loadUi'
 
 const ui = loadUi(['lib/text.js', 'lib/view.js'])
@@ -43,6 +46,23 @@ describe('problemText', () => {
     expect(view.problemText('not-https', t)).toBe(t('pNotHttps'))
     expect(view.problemText('read-only', t)).toBe(t('pReadOnly'))
     expect(view.problemText('something else', t)).toBe('something else')
+  })
+})
+
+// Mac check 2026-12-08: Astera's refusal of the token window (one already open, closed unanswered, refused) showed as
+// its English sentence
+describe('bridgeProblem', () => {
+  it('words Astera’s refusals of the token window, and leaves any other error to the caller', () => {
+    expect(view.bridgeProblem(new Error('BUSY: GitLab Integration is already asking you something'), t)).toBe(t('pBusy'))
+    expect(view.bridgeProblem(new Error('NOT_ANSWERED: the window was closed'), t)).toBe(t('pNotAnswered'))
+    expect(view.bridgeProblem({ message: 'REFUSED: the person refused' }, t)).toBe(t('pRefused'))
+    expect(view.bridgeProblem(new Error('NETWORK: unreachable'), t)).toBeNull()
+    expect(view.bridgeProblem(new Error('boom'), t)).toBeNull()
+    expect(view.bridgeProblem('not-https', t)).toBeNull()
+  })
+  it('is what the panel says for an error that is no code of its own', () => {
+    const panel = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'panel.js'), 'utf8')
+    expect(panel).toContain('view.bridgeProblem(e, t)')
   })
 })
 

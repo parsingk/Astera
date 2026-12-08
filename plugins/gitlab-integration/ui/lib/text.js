@@ -134,6 +134,9 @@
       pNotGranted: 'Astera does not let this plugin reach that address yet. Check the address again.',
       pReadOnly: 'Astera lets this plugin only read from that address. Press Allow sending on the connection.',
       pGone: 'That request is no longer waiting.',
+      pBusy: 'Astera is already asking something for this plugin. Answer that first.',
+      pNotAnswered: 'The token window was closed without an answer. Press the button again to be asked again.',
+      pRefused: 'The token was not entered.',
       allowSend: 'Allow sending',
       readOnlyHint: 'Astera lets this plugin only read from this address, so it cannot open or comment on merge requests. Allow sending asks Astera again.',
       confirmRemove: 'Remove for good'
@@ -266,6 +269,9 @@
       pNotGranted: 'Astera 가 아직 이 플러그인의 그 주소 연결을 허락하지 않았습니다. 주소를 다시 확인해 주세요.',
       pReadOnly: 'Astera 가 이 주소는 읽기만 허락했습니다. 연결에서 보내기 허락을 눌러 주세요.',
       pGone: '그 요청은 이제 기다리고 있지 않습니다.',
+      pBusy: 'Astera 가 이 플러그인에 대해 이미 다른 것을 묻고 있습니다. 그 질문에 먼저 답해 주세요.',
+      pNotAnswered: '답하지 않고 토큰 입력 창이 닫혔습니다. 버튼을 다시 누르면 다시 묻습니다.',
+      pRefused: '토큰을 입력하지 않았습니다.',
       allowSend: '보내기 허락',
       readOnlyHint: 'Astera 가 이 주소는 읽기만 허락해서 MR 생성·코멘트를 할 수 없습니다. 보내기 허락을 누르면 Astera 가 다시 묻습니다.',
       confirmRemove: '정말 지우기'
@@ -398,6 +404,9 @@
       pNotGranted: 'Astera はまだこのプラグインのそのアドレスへの接続を許可していません。アドレスを確認し直してください。',
       pReadOnly: 'Astera はこのアドレスの読み取りだけを許可しています。接続で送信を許可を押してください。',
       pGone: 'そのリクエストはもう待っていません。',
+      pBusy: 'Astera はこのプラグインについて別のことをすでに尋ねています。先にそちらに答えてください。',
+      pNotAnswered: '答えないままトークンの入力画面が閉じられました。ボタンをもう一度押すと再び尋ねます。',
+      pRefused: 'トークンは入力されませんでした。',
       allowSend: '送信を許可',
       readOnlyHint: 'Astera がこのアドレスの読み取りだけを許可しているため、MR の作成とコメントはできません。送信を許可を押すと Astera がもう一度尋ねます。',
       confirmRemove: '本当に削除'
@@ -530,6 +539,9 @@
       pNotGranted: 'Astera aún no deja a este plugin llegar a esa dirección. Comprueba la dirección otra vez.',
       pReadOnly: 'Astera solo deja leer de esa dirección a este plugin. Pulsa Permitir enviar en la conexión.',
       pGone: 'Esa petición ya no está esperando.',
+      pBusy: 'Astera ya está preguntando otra cosa sobre este complemento. Responde eso primero.',
+      pNotAnswered: 'La ventana del token se cerró sin respuesta. Pulsa el botón otra vez para que se vuelva a preguntar.',
+      pRefused: 'No se introdujo el token.',
       allowSend: 'Permitir enviar',
       readOnlyHint: 'Astera solo deja leer de esta dirección a este plugin, así que no puede abrir ni comentar merge requests. Permitir enviar se lo vuelve a preguntar a Astera.',
       confirmRemove: 'Quitar del todo'

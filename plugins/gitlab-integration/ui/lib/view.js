@@ -63,8 +63,16 @@
   /** A refusal's code in the panel's words, or the code as it came when the panel has none for it. */
   const problemText = (code, t) => (PROBLEM_KEYS[code] ? t(PROBLEM_KEYS[code]) : String(code))
 
+  /** Astera's refusals of the token window (`BUSY: …` reads BUSY), in the panel's words; null for any other error. */
+  const BRIDGE_KEYS = { BUSY: 'pBusy', NOT_ANSWERED: 'pNotAnswered', REFUSED: 'pRefused' }
+  const bridgeProblem = (e, t) => {
+    const message = e !== null && typeof e === 'object' && typeof e.message === 'string' ? e.message : ''
+    const code = /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1]
+    return code !== undefined && BRIDGE_KEYS[code] ? t(BRIDGE_KEYS[code]) : null
+  }
+
   /** Whole minutes a card has left, at least 0. */
   const minutesLeft = (expiresAt, now) => Math.max(0, Math.ceil((expiresAt - now) / 60_000))
 
-  ;(globalThis.gitlab ??= {}).view = { watchStatus, scopeLine, elsewhereLine, pipelineTone, minutesLeft, problemText }
+  ;(globalThis.gitlab ??= {}).view = { watchStatus, scopeLine, elsewhereLine, pipelineTone, minutesLeft, problemText, bridgeProblem }
 })()

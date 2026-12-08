@@ -52,6 +52,7 @@
       storageFull: "The panel's storage is full, so the draft was not kept. Save to keep your changes.",
       failed: 'That did not work ({code}): {reason}',
       exists: 'A file of that name is already there. Export makes a new file, so choose another name.',
+      busy: 'Astera is already asking something for this plugin. Answer that first.',
       notKept: 'Your changes could not be kept as a draft. Put them back over the file as it is now?',
       outdented: 'A line of this diagram is indented less than its code block, which would end the list the block is in, so it was not saved. Indent that line first.'
     },
@@ -101,6 +102,7 @@
       storageFull: '패널 저장 공간이 가득 차서 초안을 남기지 못했습니다. 변경을 지키려면 저장하세요.',
       failed: '하지 못했습니다 ({code}): {reason}',
       exists: '같은 이름의 파일이 이미 있습니다. 내보내기는 새 파일을 만드니 다른 이름을 고르세요.',
+      busy: 'Astera가 이 플러그인에 대해 이미 다른 것을 묻고 있습니다. 그 질문에 먼저 답하세요.',
       notKept: '변경을 초안으로 남기지 못했습니다. 지금 파일 위에 다시 넣을까요?',
       outdented: '다이어그램의 한 줄이 코드 블록보다 덜 들여쓰여 있습니다. 그대로 저장하면 블록이 들어 있는 목록이 끝나므로 저장하지 않았습니다. 그 줄을 먼저 들여써 주세요.'
     },
@@ -150,6 +152,7 @@
       storageFull: 'パネルの保存領域がいっぱいのため、下書きを残せませんでした。変更を残すには保存してください。',
       failed: 'できませんでした ({code}): {reason}',
       exists: '同じ名前のファイルがすでにあります。書き出しは新しいファイルを作るので、別の名前を選んでください。',
+      busy: 'Astera はこのプラグインについて別のことをすでに尋ねています。先にそちらに答えてください。',
       notKept: '変更を下書きとして残せませんでした。今のファイルの上に戻しますか?',
       outdented: '図の 1 行がコードブロックより浅くインデントされています。このまま保存するとブロックを含むリストが終わってしまうため、保存しませんでした。先にその行をインデントしてください。'
     },
@@ -199,6 +202,7 @@
       storageFull: 'El almacenamiento del panel está lleno, así que no se conservó el borrador. Guarda para no perder tus cambios.',
       failed: 'No se pudo ({code}): {reason}',
       exists: 'Ya hay un archivo con ese nombre. Exportar crea un archivo nuevo, así que elige otro nombre.',
+      busy: 'Astera ya está preguntando otra cosa sobre este complemento. Responde eso primero.',
       notKept: 'No se pudieron conservar tus cambios como borrador. ¿Volver a ponerlos sobre el archivo tal como está ahora?',
       outdented: 'Una línea de este diagrama tiene menos sangría que su bloque de código, lo que cerraría la lista en la que está el bloque, así que no se guardó. Añade sangría a esa línea primero.'
     }

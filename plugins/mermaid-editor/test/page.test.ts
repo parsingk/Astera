@@ -79,6 +79,13 @@ describe('Mermaid Editor’s page in the app’s theme', () => {
     expect(js).toMatch(/window\.addEventListener\('astera:themechange', \(\) => \{\s*mermaid\.initialize\(preview\.themeConfig\(themeValue\)\)\s*void render\(\)/)
   })
 
+  // Mac check 2026-12-08: a second press while Astera's file window was open showed Astera's English sentence
+  it('says a refusal for a question Astera already has open in the person’s words', () => {
+    expect(read('panel.js')).toMatch(/BUSY: 'busy'/)
+    const { text } = loadUi(['lib/text.js'])
+    expect(text.translator('ko')('busy')).not.toBe(text.STRINGS.en.busy)
+  })
+
   it('marks Save while the diagram has changes to save', () => {
     expect(read('index.html')).toContain('id="save-dot"')
     expect(read('panel.js')).toContain("$('save-dot').hidden = $('save').disabled")

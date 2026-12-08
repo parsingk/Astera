@@ -106,7 +106,8 @@
       OUTSIDE_PROJECT: 'outsideProject',
       NOT_FOUND: 'notFound',
       STORAGE_FULL: 'storageFull',
-      EXISTS: 'exists'
+      EXISTS: 'exists',
+      BUSY: 'busy'
     }
     if (code === 'CONFLICT') showAlert(t('conflict'), { text: t('reload'), run: reload })
     else if (code === 'UNSAVED_IN_EDITOR') showAlert(t('unsavedInEditor'), { text: t('reload'), run: reload })

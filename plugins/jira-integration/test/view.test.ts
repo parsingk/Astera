@@ -1,6 +1,9 @@
 // The panel's models (batch D design §7): a watch row's last check and its filters, other projects with proposals, a
 // refusal in words, a card's minutes left, a report card's tone and the comment the panel prefills from its evidence.
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { loadUi } from './loadUi'
 
 const { view, text } = loadUi(['lib/text.js', 'lib/view.js'])
@@ -29,6 +32,19 @@ describe('the panel models', () => {
     expect(view.problemText('pNotHttps', t)).toBe(t('pNotHttps'))
     expect(view.problemText('gone', t)).toBe(t('pGone'))
     expect(view.problemText('something else', t)).toBe('something else')
+  })
+
+  // Mac check 2026-12-08: Astera's refusal of the token window (one already open, closed unanswered, refused) showed as
+  // its English sentence
+  it('words Astera’s refusals of the token window, and leaves any other error to the caller', () => {
+    expect(view.bridgeProblem(new Error('BUSY: Jira Integration is already asking you something'), t)).toBe(t('pBusy'))
+    expect(view.bridgeProblem(new Error('NOT_ANSWERED: the window was closed'), t)).toBe(t('pNotAnswered'))
+    expect(view.bridgeProblem({ message: 'REFUSED: the person refused' }, ko)).toBe(ko('pRefused'))
+    expect(view.bridgeProblem(new Error('NETWORK: unreachable'), t)).toBeNull()
+    expect(view.bridgeProblem(new Error('boom'), t)).toBeNull()
+    expect(view.bridgeProblem('pNotHttps', t)).toBeNull()
+    const panel = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'panel.js'), 'utf8')
+    expect(panel).toContain('view.bridgeProblem(e, t)')
   })
 
   it('says a card’s whole minutes left', () => {

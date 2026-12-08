@@ -26,6 +26,8 @@ connection's form, never for production) with seven tools, `connections`, `schem
 transaction you commit or roll back, or decline it, and the agent hears how it ended. Agent activity, under the
 connection list, shows what agents asked in the project.
 
+A press while Astera's file window is still open is said in your language, not in Astera's English.
+
 ## 0.1.0
 
 The first version. MySQL, PostgreSQL and Redis from your own connection profiles, kept per project, the password kept

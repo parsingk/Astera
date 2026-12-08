@@ -53,6 +53,14 @@
     return key ? t(key) : String(code)
   }
 
+  /** Astera's refusals of the token window (`BUSY: …` reads BUSY), in the panel's words; null for any other error. */
+  const BRIDGE_KEYS = { BUSY: 'pBusy', NOT_ANSWERED: 'pNotAnswered', REFUSED: 'pRefused' }
+  const bridgeProblem = (e, t) => {
+    const message = e !== null && typeof e === 'object' && typeof e.message === 'string' ? e.message : ''
+    const code = /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1]
+    return code !== undefined && BRIDGE_KEYS[code] ? t(BRIDGE_KEYS[code]) : null
+  }
+
   /** Whole minutes a card has left, at least 0. */
   const minutesLeft = (expiresAt, now) => Math.max(0, Math.ceil((expiresAt - now) / 60_000))
 
@@ -79,5 +87,5 @@
     return lines.join('\n')
   }
 
-  ;(globalThis.jira ??= {}).view = { watchStatus, filterLine, elsewhereLine, problemText, minutesLeft, outcomeTone, reportComment }
+  ;(globalThis.jira ??= {}).view = { watchStatus, filterLine, elsewhereLine, problemText, bridgeProblem, minutesLeft, outcomeTone, reportComment }
 })()

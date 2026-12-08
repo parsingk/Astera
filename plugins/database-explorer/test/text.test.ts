@@ -44,6 +44,12 @@ describe('the panel’s text', () => {
     expect(Object.keys(text.STRINGS.en)).not.toContain('tablesIn')
   })
 
+  // Mac check 2026-12-08: a press while Astera's file window was already open showed Astera's English sentence
+  it('says a refusal for a question Astera already has open', () => {
+    expect(Object.keys(text.STRINGS.en)).toContain('err.BUSY')
+    expect(text.translator('ko')('err.BUSY')).not.toBe(text.STRINGS.en['err.BUSY'])
+  })
+
   // Schema export and import design: the dialog, the approval card, each way an import ends, and the new problems
   it('has the words of export and import', () => {
     const keys = ['schemaExport', 'schemaImport', 'menuExport', 'exportScopeTables', 'exportCounts', 'exportSave', 'importRunOn', 'importDrops', 'dropRows', 'importSkipped', 'importDefiners', 'importRefused', 'importNoteMysql', 'importNotePostgres', 'importRunDrop', 'importProgress', 'importDone', 'importFailedMysql', 'importFailedPostgres', 'importStoppedMysql', 'importStoppedRunning', 'copyRest', 'saveRest', 'problem.import-busy', 'problem.no-upload', 'problem.no-rest', 'problem.too-large']

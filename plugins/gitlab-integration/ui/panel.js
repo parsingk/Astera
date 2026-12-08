@@ -45,7 +45,7 @@
    *  top, since the button pressed may be far down it (scrolling the line into view would leave it under the sticky
    *  header). */
   const say = (e) => {
-    const text = typeof e === 'string' ? view.problemText(e, t) : null
+    const text = typeof e === 'string' ? view.problemText(e, t) : view.bridgeProblem(e, t)
     problem = text !== null && text !== e ? text : t('problem', { detail: e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e) })
     render()
     document.scrollingElement?.scrollTo({ top: 0 })
