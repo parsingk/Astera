@@ -449,6 +449,19 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
 /* PE-D part 2a: a plugin notice not seen yet (an update, a revocation). The accent token reads in both themes, and the
    ring in the rail's own colour keeps it apart from the gear. */
 .rail-dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--rail); }
+/* The person, 2026-12-08: the plugins' rail buttons, as many as fit; App measures this box and leaves the rest to More
+   plugins. It spans the rail's width and keeps 2px above and below so a focused button's ring is not clipped; App's
+   count reads the same 30px button, 4px gap and 2px. */
+.rail-plugins { flex: 1; min-height: 0; align-self: stretch; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 2px 0; }
+/* A plugin button dragged to another place: the tab strip's vocabulary (.tab.dragging) turned on its side, a line in
+   the gap above or below the button it lands by, inside the box's 2px so the first and last are not clipped */
+.rail-btn.dragging { opacity: 0.4; }
+.rail-btn.drop-before::before,
+.rail-btn.drop-after::after {
+  content: ''; position: absolute; left: 3px; right: 3px; height: 2px; background: var(--accent); border-radius: 1px; pointer-events: none;
+}
+.rail-btn.drop-before::before { top: -2px; }
+.rail-btn.drop-after::after { bottom: -2px; }
 
 /* ---------- sidebar / main ---------- */
 .sidebar { width: 280px; max-width: calc(100vw - 360px); flex: none; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
@@ -1354,11 +1367,8 @@ input.settings-reviewer-line { color: var(--text); }
 /* Settings › Agent profiles, under a Codex account whose config.toml makes the elevated sandbox its default (Task P): the
    sentence wraps beside Remove, which keeps its width rather than breaking a letter a line. */
 .sandbox-default-row .settings-gen-refresh { flex: none; white-space: nowrap; }
-/* Settings › Plugins (plugin runtime design slice 2d): a card a plugin with its status in a pill, and its settings form
-   or its log below. Only the tokens the other settings use. */
-.plugin-card { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
-.plugin-card .remote-actions { flex-wrap: wrap; }
-.plugin-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* A plugin's name and its status in a pill (plugin runtime design slice 2d), which the other settings lists borrow for
+   their entries. Only the tokens the other settings use. */
 .plugin-name { font-size: 14px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .plugin-status { flex-shrink: 0; font-size: 11px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--elevated); color: var(--text-dim); }
 .plugin-status.is-running { color: var(--ok); background: var(--ok-bg); }
@@ -1370,8 +1380,81 @@ input.settings-reviewer-line { color: var(--text); }
 .plugin-trust.is-trusted { color: var(--warn); }
 /* PE-B part 3: an install astera plugins dev made, beside its trust level */
 .plugin-trust.plugin-dev { color: var(--accent); border-style: dashed; }
-.plugin-facts { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12.5px; }
-.plugin-facts > span:last-child { color: var(--text); overflow-wrap: anywhere; }
+/* Settings › Plugins in four tabs (the person, 2026-12-08, the B mockup they chose). The person found the page's small,
+   faint text hard to read, so its hints are a step larger and brighter than elsewhere in Settings; a warning keeps its
+   colour. Only the tokens the other settings use. */
+.plugins-settings { gap: 14px; }
+.plugins-settings p.settings-hint { margin: 0; }
+.plugins-settings .settings-hint:not(.is-warning) { font-size: 13px; color: var(--text-dim); }
+.plugins-settings .settings-hint.is-warning { font-size: 13px; }
+.plugins-intro { display: flex; flex-direction: column; gap: 4px; }
+.plugins-kinds > summary { width: fit-content; cursor: pointer; font-size: 13px; color: var(--accent); }
+.plugins-kinds[open] { display: flex; flex-direction: column; gap: 6px; }
+.plugins-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line-soft); }
+button.plugins-tab { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 8px 12px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-dim); font-size: 13.5px; }
+button.plugins-tab:hover { background: none; color: var(--text); }
+button.plugins-tab.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+button.plugins-tab:focus-visible:not(.active) { border-bottom-color: transparent; }
+.plugins-tab-count { padding: 0 6px; border-radius: 999px; background: var(--elevated); color: var(--text-dim); font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.plugins-tab-panel { display: flex; flex-direction: column; gap: 12px; }
+.plugins-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plugins-search { flex: 1; min-width: 180px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text-faint); }
+.plugins-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.plugins-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 13px; }
+button.plugins-add { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; font-size: 13px; }
+.plugins-npm { display: flex; flex-direction: column; gap: 6px; }
+/* The installed plugins as one table: icon, name and description, status, version, the switch, Configure and More */
+.plugins-table { border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.plugins-table-head, .plugin-row-main { display: grid; grid-template-columns: 36px minmax(0, 1fr) 96px 64px 40px 60px; gap: 12px; align-items: center; padding: 10px 14px; }
+.plugins-table-head { padding-block: 8px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-faint); }
+.plugin-entry + .plugin-entry { border-top: 1px solid var(--line-soft); }
+.plugins-no-match { padding: 12px 14px; }
+.plugin-tile { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 8px; background: var(--rail); color: var(--rail-icon); }
+.plugin-row-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.plugin-row-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.plugin-row-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-dim); }
+.plugin-row-status { display: flex; flex-wrap: wrap; gap: 4px; justify-self: start; }
+.plugin-row-version { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.plugin-row-actions { display: flex; justify-content: flex-end; gap: 4px; }
+button.plugin-icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; background: none; border-color: transparent; color: var(--text-dim); }
+button.plugin-icon-btn:hover { background: var(--elevated); color: var(--text); }
+/* Under a row, only what needs the person, lined up with its name; an opened form, log or inspector the same */
+.plugin-row-notes, .plugin-entry-open { display: flex; flex-direction: column; gap: 4px; padding: 0 14px 10px 62px; }
+.plugin-row-notes .remote-actions { margin-top: 2px; }
+/* The switch that enables a plugin, and the automatic catalog check: the app's checkbox drawn as a track and a knob */
+input[type="checkbox"].plugin-switch:not(.md-task input) { width: 30px; height: 18px; border-radius: 999px; background: var(--elevated); }
+input[type="checkbox"].plugin-switch:not(.md-task input)::after { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--text-dim); mask: none; transform: translateX(-6px); transition: transform var(--ease), background var(--ease); }
+input[type="checkbox"].plugin-switch:not(.md-task input):checked::after { width: 12px; height: 12px; background: var(--accent-ink); mask: none; transform: translateX(6px); }
+/* A setting of its own on the Advanced and Catalog tabs: a title and its line, its control beside them */
+.plugins-box { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.plugins-box-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.plugins-box-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.plugins-box .settings-subhead { margin: 0; font-size: 13.5px; }
+.plugins-box .settings-gen-refresh { align-self: center; flex: none; }
+/* Settings › Plugins › Left rail: the views in the rail's order, each with a grip to drag it, and the rail as it will look */
+.plugin-rail-split { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 18px; align-items: start; }
+.plugin-rail-list { display: flex; flex-direction: column; gap: 2px; padding: 6px; border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.plugin-rail-row { position: relative; display: flex; align-items: center; gap: 4px; padding: 3px 6px 3px 2px; border-radius: var(--radius); }
+.plugin-rail-row:hover { background: var(--elevated); }
+.plugin-rail-row.dragging { opacity: 0.4; }
+.plugin-rail-row.drop-before::before, .plugin-rail-row.drop-after::after { content: ''; position: absolute; left: 6px; right: 6px; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.plugin-rail-row.drop-before::before { top: -2px; }
+.plugin-rail-row.drop-after::after { bottom: -2px; }
+button.plugin-rail-grip { display: inline-grid; place-items: center; flex: none; width: 22px; height: 26px; padding: 0; background: none; border: 0; color: var(--text-faint); cursor: grab; }
+button.plugin-rail-grip:hover { background: none; color: var(--text); }
+.plugin-rail-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13.5px; }
+.plugin-rail-icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: var(--radius); background: var(--rail); color: var(--rail-icon); }
+.plugin-rail-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.plugin-rail-plugin { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-faint); }
+.plugin-rail-preview { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; }
+.plugin-rail-preview-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 44px; padding: 8px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--rail); }
+.plugin-rail-preview-btn { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius); color: var(--rail-icon); }
+.plugin-rail-preview figcaption { font-size: 11.5px; color: var(--text-faint); }
+/* A narrow window: status and version leave the table (why a plugin does not run still shows under its row) */
+@media (max-width: 900px) {
+  .plugins-table-head, .plugin-row-main { grid-template-columns: 36px minmax(0, 1fr) 40px 60px; }
+  .plugins-table-head > :nth-child(3), .plugins-table-head > :nth-child(4), .plugin-row-status, .plugin-row-version { display: none; }
+}
 /* Settings › Extensions: one scrolling list per kind, rows collapsed to their name until opened */
 .ext-note { display: flex; flex-direction: column; gap: 8px; line-height: 1.65; }
 .ext-note p { margin: 0; }
@@ -1497,7 +1580,6 @@ input.settings-reviewer-line { color: var(--text); }
   .security-rows tr > td:last-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
   .security-rows .security-decided-by { flex: 1 1 9em; min-width: 0; margin-top: 0; }
 }
-.plugin-card .settings-hint { overflow-wrap: anywhere; }
 /* A fieldset, so a save holds every field at once; its own frame is taken off. */
 .plugin-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 6px 0 0; padding: 10px 0 0; border: 0; border-top: 1px solid var(--line-soft); }
 .plugin-field { display: flex; flex-direction: column; gap: 4px; }
@@ -4081,32 +4163,99 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .settings-subhead { margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: var(--text); }
 .plugin-catalog { display: flex; flex-direction: column; gap: 8px; }
 .plugin-catalog-head, .plugin-catalog-filter, .plugin-catalog-source { gap: 8px; flex-wrap: wrap; }
-.plugin-catalog-from { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .plugin-catalog-filter .settings-gen-input, .plugin-catalog-source .settings-gen-input { flex: 1; min-width: 160px; }
-.plugin-catalog-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12px; }
-.plugin-catalog-card > button { align-self: flex-start; margin-top: 4px; }
+/* The person, 2026-12-08 (the B mockup): the catalog's plugins as cards two to a row (one where Settings is too narrow for
+   two of 260px), 10 to a page, on a tab of their own so the page scrolls them; while nothing is listed yet the area keeps
+   some height, so the pages do not jump, and while the catalog is read it says so with the app's spinner */
+.plugin-catalog-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; align-items: start; }
+.plugin-catalog-list.is-empty { display: flex; align-items: center; justify-content: center; min-height: 160px; border: 1px dashed var(--line-soft); border-radius: var(--radius); }
+.plugin-catalog-reading { display: flex; align-items: center; gap: 6px; }
+/* Refresh's icon while the catalog is read again: the app's one turn (cm-spin), as the file explorer's refresh */
+.plugin-catalog-refreshing { transform-origin: 50% 50%; animation: cm-spin .8s linear infinite; }
+.plugin-catalog-list > .settings-hint { grid-column: 1 / -1; }
+.plugin-catalog-pages { justify-content: flex-end; gap: 8px; }
+.plugin-catalog-range { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+/* The person, 2026-12-08: every card one size, whatever it says and however many there are. The title, the badges and
+   the foot are one line each; the body (an install's stage, then the notices a line each, then the description) takes
+   what is left and is cut there, a notice's whole text on hover. Pressed, a card opens its plugin's dialog, which says
+   all of it: under the pointer its border stands out, and the keyboard's place on its name rings the whole card */
+.plugin-catalog-card { display: flex; flex-direction: column; gap: 6px; height: 176px; padding: 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12.5px; cursor: pointer; }
+.plugin-catalog-card:hover { border-color: var(--text-faint); }
+.plugin-catalog-card:has(.plugin-catalog-open:focus-visible) { box-shadow: 0 0 0 2px var(--ring); }
+.plugin-catalog-open { display: flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.plugin-catalog-open:focus-visible { outline: none; box-shadow: none; }
+.plugin-catalog-title { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+.plugin-catalog-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.plugin-catalog-title > .plugin-tile { width: 32px; height: 32px; }
+.plugin-catalog-badges { display: flex; gap: 6px; flex: none; min-width: 0; overflow: hidden; white-space: nowrap; }
+.plugin-catalog-body { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.plugin-catalog-body > * { flex: none; }
+.plugin-catalog-notice { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-catalog-desc { color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* The two lines of the body, less the notices' and the replacement's: one, or none (the dialog shows it) */
+.plugin-catalog-desc.is-one-line { -webkit-line-clamp: 1; }
+.plugin-catalog-desc.is-folded { display: none; }
+.plugin-catalog-replacement { align-self: flex-start; max-width: 100%; background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* As tall with a button as without (an update's button is the tallest), so the versions line sits in one place */
+.plugin-catalog-foot { display: flex; align-items: center; gap: 8px; height: 30px; flex: none; min-width: 0; }
+.plugin-catalog-versions { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.plugin-catalog-foot > button { flex: none; white-space: nowrap; }
+.plugin-catalog-id { font-family: var(--mono); }
+.plugins-box.plugin-catalog-head { flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: space-between; }
+.plugins-box.plugin-catalog-head > .plugins-box-text { flex: 1; }
 /* PE-D part 2b: the older version to go back to and its button, side by side */
 .plugin-catalog-goback { justify-content: flex-start; gap: 8px; margin-top: 4px; }
-.plugin-catalog-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.plugin-catalog-facts { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-dim); }
-.plugin-catalog-desc, .plugin-catalog-perms, .plugin-catalog-notes, .plugin-catalog-link { margin: 0; overflow-wrap: anywhere; }
+.plugin-catalog-desc { margin: 0; overflow-wrap: anywhere; }
 .plugin-catalog-notes { color: var(--text-dim); white-space: pre-wrap; }
-.plugin-catalog-link { color: var(--text-faint); }
 /* PE-C: the official catalog, and the form for one's own behind a disclosure */
-.plugin-catalog-official { font-size: 12px; font-weight: 600; color: var(--text); }
+.plugin-catalog-official { font-size: 13.5px; font-weight: 600; color: var(--text); }
 .plugin-catalog-own > summary { cursor: pointer; font-size: 12px; color: var(--text-dim); }
 .plugin-catalog-own[open] > summary { margin-bottom: 6px; }
 .plugin-trust.is-official { color: var(--accent); border-color: var(--accent); }
 /* PE-J: a plugin its catalog says is no longer maintained */
 .plugin-trust.is-deprecated { color: var(--warn); border-color: var(--warn); }
-.plugin-catalog-replacement { align-self: flex-start; }
-/* PE-E part 1: a plugin's details, an install's stage with Cancel, what this Astera cannot use, and what a screen reader
-   alone hears */
-.plugin-catalog-details > summary { cursor: pointer; color: var(--text-dim); }
-.plugin-catalog-details[open] { display: flex; flex-direction: column; gap: 4px; }
-.plugin-catalog-details > p { margin: 0; overflow-wrap: anywhere; }
-.plugin-catalog-changelog { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; color: var(--text-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
-.plugin-catalog-changelog strong { color: var(--text); }
+/* The person, 2026-12-08: a catalog plugin's dialog, from its icon and name down; what a person judges it by (PE-E part
+   1) in tabs under it. It scrolls inside itself when it is taller than the window */
+.modal.plugin-catalog-dialog { width: 560px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); overflow-y: auto; gap: 10px; font-size: 12.5px; }
+/* Opened, the focus is on the dialog itself, so a press with the mouse rings nothing; Tab goes on to Close */
+.modal.plugin-catalog-dialog:focus { outline: none; }
+.plugin-catalog-dialog p { margin: 0; overflow-wrap: anywhere; }
+/* The labels' size, over the 13px the plugins page gives its hints (found on screen, 2026-12-08) */
+.modal.plugin-catalog-dialog .settings-hint { font-size: 12px; }
+.plugin-catalog-dialog-head { display: flex; align-items: center; gap: 10px; }
+.plugin-catalog-dialog-head > .plugin-tile { width: 40px; height: 40px; }
+.plugin-catalog-dialog-head > h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.plugin-catalog-dialog-desc { color: var(--text-dim); white-space: pre-wrap; }
+/* The person chose the C mockup, 2026-12-08: the details in tabs as Settings › Plugins draws its own, a size smaller. Every
+   panel sits in one grid cell, the others hidden but keeping their room, so the dialog is as tall as its tallest tab and
+   choosing one never moves the tabs under the pointer */
+.plugin-catalog-dialog button.plugins-tab { padding: 6px 10px; font-size: 12.5px; }
+.plugin-catalog-dialog-panels { display: grid; min-width: 0; padding-top: 2px; }
+.plugin-catalog-dialog-panels > [role="tabpanel"] { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.plugin-catalog-dialog-panels > [hidden] { display: flex; visibility: hidden; }
+/* A label and its value a row, the labels one column as wide as the widest */
+.plugin-catalog-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; row-gap: 2px; align-items: center; margin: 0; }
+.plugin-catalog-fields > dt { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.plugin-catalog-fields > dd { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 24px; margin: 0; overflow-wrap: anywhere; }
+.plugin-catalog-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.plugin-catalog-sha { font-family: var(--mono); font-size: 12px; color: var(--text); }
+.plugin-catalog-dim { color: var(--text-dim); }
+button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24px; }
+.plugin-catalog-signed { display: inline-flex; align-items: center; gap: 6px; }
+.plugin-catalog-signed > svg { flex: none; color: var(--ok); }
+/* The permissions a plugin asks for, one chip each; one an update newly asks for wears the accent, and the line above names it */
+.plugin-catalog-perms { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.plugin-catalog-perm { padding: 2px 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--elevated); font-size: 12px; }
+.plugin-catalog-perm.is-new { border-color: var(--accent); }
+/* PE-E part 1: a plugin's changelog, newest first, a dot a version and the latest's in the accent; an install's stage with
+   Cancel, what this Astera cannot use, and what a screen reader alone hears */
+.plugin-catalog-changelog { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.plugin-catalog-version-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.plugin-catalog-version-head::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+.plugin-catalog-version-head:has(.plugin-catalog-latest)::before { background: var(--accent); }
+.plugin-catalog-changelog > li > p { padding-left: 15px; }
+.plugin-catalog-version { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.plugin-catalog-latest { padding: 0 6px; border-radius: 999px; background: var(--elevated); color: var(--text-dim); font-size: 11px; }
 .plugin-progress { justify-content: flex-start; gap: 8px; font-size: 12px; color: var(--text-dim); }
 .plugin-new-installs { display: flex; flex-direction: column; gap: 4px; }
 .plugin-catalog-unavailable { margin: 0; overflow-wrap: anywhere; }

@@ -16,7 +16,7 @@ describe('Playwright Testing’s manifest', () => {
     const m = parsed.manifest
     expect(m).toMatchObject({
       name: '@astera-app/playwright-testing',
-      version: '0.1.0',
+      version: '0.1.1',
       apiVersion: '2',
       entry: 'index.mjs',
       ui: 'ui/index.html',
@@ -29,7 +29,7 @@ describe('Playwright Testing’s manifest', () => {
     expect(json('package.json').astera.contributes).toEqual({
       panels: [{ id: 'tests', title: 'Playwright' }],
       commands: [{ id: 'open', title: 'Open Playwright Testing', panel: 'tests' }],
-      sidebar: [{ id: 'side', title: 'Playwright', panel: 'tests' }]
+      sidebar: [{ id: 'side', title: 'Playwright', panel: 'tests', icon: 'flask' }]
     })
   })
 

@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/jira-integration",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "displayName": "Jira Integration",
   "description": "Jira Cloud issues as Job proposals and a job source, a report back to the issue when a Job made from it ends, sent only when you press, and agent tools to read issues and to comment on or move one on your card.",
@@ -116,7 +116,7 @@
     "contributes": {
       "panels": [{ "id": "jira", "title": "Jira" }],
       "commands": [{ "id": "open", "title": "Open Jira", "panel": "jira" }],
-      "sidebar": [{ "id": "side", "title": "Jira", "panel": "jira" }],
+      "sidebar": [{ "id": "side", "title": "Jira", "panel": "jira", "icon": "ticket" }],
       "statusBar": [{ "id": "waiting", "text": "Jira", "command": "open" }]
     }
   }

@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/docker-explorer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "displayName": "Docker Explorer",
   "description": "See this computer's Docker containers, images, Compose projects, logs and stats, and start, stop or restart them, or run Compose up and down, after you approve the exact command.",
@@ -160,7 +160,7 @@
     "contributes": {
       "panels": [{ "id": "explorer", "title": "Docker" }],
       "commands": [{ "id": "open", "title": "Open Docker Explorer", "panel": "explorer" }],
-      "sidebar": [{ "id": "side", "title": "Docker", "panel": "explorer" }]
+      "sidebar": [{ "id": "side", "title": "Docker", "panel": "explorer", "icon": "container" }]
     }
   }
 }

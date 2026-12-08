@@ -12,7 +12,7 @@ describe('Settings › Plugins keeps the keyboard’s place through a change', (
   it('notes the control a change starts from, and gives it the focus back once the tab is idle again', () => {
     // A removed plugin takes its row and the button pressed there: the focus goes to the install button instead
     expect(src).toMatch(/const markFocus = useFocusBack\(installing === 'idle' && busy\.size === 0, \(\) => installButton\.current\)/)
-    expect(src).toMatch(/<button ref=\{installButton\} className="primary"/)
+    expect(src).toMatch(/<button\s+ref=\{installButton\}\s+className="primary plugins-add"/)
     // An install, from the folder button or the package field, and a change to one plugin from its row
     expect(src).toMatch(/const install = async \(source: PluginSource\): Promise<boolean> => \{\s*markFocus\(\)\s*setInstalling\('reading'\)/)
     expect(src).toMatch(/const change = async \(id: string, [^\n]*\): Promise<void> => \{\s*if \(busy\.has\(id\)\) return\s*markFocus\(\)/)

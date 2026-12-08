@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/mermaid-editor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "displayName": "Mermaid Editor",
   "description": "Edit Mermaid diagrams in .mmd, .mermaid and Markdown files with a live preview, and export them as SVG.",
@@ -28,7 +28,7 @@
     "contributes": {
       "panels": [{ "id": "editor", "title": "Mermaid", "fileTypes": ["mmd", "mermaid", "md"] }],
       "commands": [{ "id": "open", "title": "Open Mermaid editor", "panel": "editor" }],
-      "sidebar": [{ "id": "side", "title": "Mermaid", "panel": "editor" }]
+      "sidebar": [{ "id": "side", "title": "Mermaid", "panel": "editor", "icon": "workflow" }]
     }
   }
 }

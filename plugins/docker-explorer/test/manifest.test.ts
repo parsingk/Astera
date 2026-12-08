@@ -17,7 +17,7 @@ describe('Docker Explorer’s manifest', () => {
     const m = parsed.manifest
     expect(m).toMatchObject({
       name: '@astera-app/docker-explorer',
-      version: '0.1.0',
+      version: '0.1.1',
       apiVersion: '2',
       entry: 'index.mjs',
       ui: 'ui/index.html',
@@ -30,7 +30,7 @@ describe('Docker Explorer’s manifest', () => {
     expect(json('package.json').astera.contributes).toEqual({
       panels: [{ id: 'explorer', title: 'Docker' }],
       commands: [{ id: 'open', title: 'Open Docker Explorer', panel: 'explorer' }],
-      sidebar: [{ id: 'side', title: 'Docker', panel: 'explorer' }]
+      sidebar: [{ id: 'side', title: 'Docker', panel: 'explorer', icon: 'container' }]
     })
   })
 
@@ -51,7 +51,7 @@ describe('Docker Explorer’s manifest', () => {
     const { createServer } = await import('../lib/server.mjs')
     const fail = async () => ({ code: null, stdout: '', stderr: '', failure: 'not-found' })
     const server = createServer({
-      version: '0.1.0',
+      version: '0.1.1',
       hostname: 'pc',
       platform: process.platform,
       post: async () => {},

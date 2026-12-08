@@ -144,6 +144,22 @@ describe('platforms, docs and screenshots', () => {
   })
 })
 
+// The person, 2026-12-08: the catalog's cards drew the puzzle for every plugin not installed. An entry may name the icon
+// of its sidebar view, from Astera's own set; read like docsUrl, so a name this Astera does not have is dropped for the
+// entry (the card draws the puzzle) and never refuses the index
+describe('an entry’s icon', () => {
+  it('reads an icon that names one of Astera’s own, and drops any other without refusing the index', () => {
+    expect(ok(index({ plugins: [plugin({ icon: 'database' })] })).plugins[0].icon).toBe('database')
+    expect('icon' in ok(index()).plugins[0]).toBe(false)
+    for (const icon of ['not-an-icon', 'Database', '', 3, { name: 'database' }, ['database']]) {
+      const c = ok(index({ plugins: [plugin({ icon })], revoked: [{ id: 'astera-hello-panel', version: '0.0.1', reason: 'r' }] }))
+      expect(c.plugins[0].icon, JSON.stringify(icon)).toBeUndefined()
+      expect(c.plugins[0].versions).toHaveLength(1)
+      expect(c.revoked).toHaveLength(1)
+    }
+  })
+})
+
 // PE-J (design §2): an entry may say it is no longer maintained, with why and what replaces it; read like docsUrl, so a
 // value this Astera cannot read is dropped for the entry and never refuses the index
 describe('deprecated entries (PE-J)', () => {

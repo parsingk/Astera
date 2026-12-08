@@ -36,6 +36,7 @@ import {
   writableWorkspaceFeatures,
   type WorkspaceFeatures
 } from '../core/settings/workspaceFeatures'
+import { readPluginRail, writablePluginRail, type PluginRail } from '../core/settings/pluginRail'
 
 /** The three settings that gate Astera's agent skills when the file does not say otherwise — a
  *  missing file, a corrupt one, or an absent key. */
@@ -179,6 +180,8 @@ export class AppSettingsStore {
    *  together and there is one place that knows what a missing file means. */
   private desktopNotify: DesktopNotifySettings = { ...DESKTOP_NOTIFY_DEFAULTS }
   private workspaceFeatures: WorkspaceFeatures = { ...WORKSPACE_FEATURES_DEFAULTS }
+  /** How the person arranged the rail's plugins: their order and those left to its More menu (core/settings/pluginRail.ts). */
+  private pluginRail: PluginRail = { order: [], hidden: [] }
   /** Whether the last load recovered from a damaged file and the person has not been told yet. */
   private recoveryNotice = false
 
@@ -223,6 +226,7 @@ export class AppSettingsStore {
       // user-editable, and the narrowing is per flag's own default (see readDesktopNotify).
       this.desktopNotify = readDesktopNotify((parsed as { desktopNotify?: unknown }).desktopNotify)
       this.workspaceFeatures = readWorkspaceFeatures((parsed as { workspaceFeatures?: unknown }).workspaceFeatures)
+      this.pluginRail = readPluginRail((parsed as { pluginRail?: unknown }).pluginRail)
       // Sanitised on read like terminalFont, and for the same reason: the file is user-editable and
       // these values become CLI arguments. Anything that does not survive reads as "not set", which
       // means the CLI default (or, for the account, no generation at all).
@@ -296,6 +300,7 @@ export class AppSettingsStore {
         this.kubeconfigFiles = []
         this.desktopNotify = { ...DESKTOP_NOTIFY_DEFAULTS }
         this.workspaceFeatures = { ...WORKSPACE_FEATURES_DEFAULTS }
+        this.pluginRail = { order: [], hidden: [] }
         this.generator = {}
         this.resumeStrategy = SKILL_SETTINGS_DEFAULTS.resumeStrategy
         this.agentPermissionMode = 'yolo'
@@ -334,6 +339,7 @@ export class AppSettingsStore {
       this.kubeconfigFiles = []
       this.desktopNotify = { ...DESKTOP_NOTIFY_DEFAULTS }
       this.workspaceFeatures = { ...WORKSPACE_FEATURES_DEFAULTS }
+      this.pluginRail = { order: [], hidden: [] }
       this.generator = {}
       this.resumeStrategy = SKILL_SETTINGS_DEFAULTS.resumeStrategy
       // **The narrower side, not the default** (I2). The file may have said 'manual', and the 'yolo'
@@ -612,6 +618,16 @@ export class AppSettingsStore {
     await this.persist()
   }
 
+  getPluginRail(): PluginRail {
+    return { order: [...this.pluginRail.order], hidden: [...this.pluginRail.hidden] }
+  }
+
+  /** The value arrives from the renderer, so it goes through the same narrowing as the file. */
+  async setPluginRail(next: unknown): Promise<void> {
+    this.pluginRail = readPluginRail(next)
+    await this.persist()
+  }
+
   getGenerator(): GeneratorSettings {
     return this.generator
   }
@@ -725,6 +741,7 @@ export class AppSettingsStore {
       kubeconfigFiles?: string[]
       desktopNotify?: DesktopNotifySettings
       workspaceFeatures?: WorkspaceFeatures
+      pluginRail?: PluginRail
       generator?: GeneratorSettings
       resumeStrategy?: ResumeStrategy
       agentPermissionMode?: AgentPermissionMode
@@ -789,6 +806,8 @@ export class AppSettingsStore {
     if (desktopNotify) data.desktopNotify = desktopNotify
     const workspaceFeatures = writableWorkspaceFeatures(this.workspaceFeatures)
     if (workspaceFeatures) data.workspaceFeatures = workspaceFeatures
+    const pluginRail = writablePluginRail(this.pluginRail)
+    if (pluginRail) data.pluginRail = pluginRail
     // 비어 있으면 키 자체를 남기지 않는다 — 위 falsy 규칙 그대로다
     const generator = writableGeneratorSettings(this.generator)
     if (generator) data.generator = generator

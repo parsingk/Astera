@@ -56,6 +56,7 @@ import type { TerminalFont } from './terminal/font'
 import type { GeneratorSettings } from './understanding/generatorSettings'
 import type { DesktopNotifySettings } from './notify/settings'
 import type { WorkspaceFeatures } from './settings/workspaceFeatures'
+import type { PluginRail } from './settings/pluginRail'
 import type { ModelDescriptor, ModelListResult } from './models/types'
 import type {
   ChatAnswer,
@@ -1673,6 +1674,10 @@ export interface CoreApi {
     /** Which Phase 1 workspace features are on (core/settings/workspaceFeatures.ts). */
     getWorkspaceFeatures(): Promise<WorkspaceFeatures>
     setWorkspaceFeatures(next: WorkspaceFeatures): Promise<void>
+    /** How the person arranged the left rail's plugin views, by key: their order and those left to its More menu
+     *  (core/settings/pluginRail.ts). */
+    getPluginRail(): Promise<PluginRail>
+    setPluginRail(rail: PluginRail): Promise<void>
     /** Settings > language servers (Phase 3 Part 3): each language on or off, path overrides, pyright's interpreter, the
      *  projects whose venv the person allowed. A path that cannot replace the install is refused. */
     getLanguageServers(): Promise<LanguageServerSettings>

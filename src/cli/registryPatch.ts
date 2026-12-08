@@ -19,6 +19,8 @@ export interface PublishEntry {
   description?: string
   license?: string
   sourceUrl?: string
+  /** The icon its sidebar view names, from Astera's own set (2026-12-08). */
+  icon?: string
   versions: { version: string; asteraRange: string; artifactUrl: string; sha256: string; sizeBytes: number; permissions: string[] }[]
 }
 
@@ -91,7 +93,7 @@ export function addToIndex(
     changes.push(`new version ${v.version} of ${entry.id}`)
     if (previous !== undefined && newPermissions.length > 0) changes.push(`${entry.id} ${v.version} asks for ${newPermissions.join(', ')} beyond ${String(previous.version)}`)
     if (known.category !== entry.category) changes.push(`note: ${entry.id} stays in the ${String(known.category)} category; --category ${entry.category} is not applied to a listed plugin`)
-    for (const field of ['name', 'description', 'license', 'sourceUrl'] as const) {
+    for (const field of ['name', 'description', 'license', 'sourceUrl', 'icon'] as const) {
       const was = known[field]
       const now = entry[field]
       if (was === now) continue

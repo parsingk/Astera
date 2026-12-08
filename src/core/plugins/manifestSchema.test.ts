@@ -17,6 +17,7 @@ import {
   parseManifest
 } from './manifest'
 import { BROKER_LIMITS } from './broker'
+import { SIDEBAR_ICONS } from './sidebarIcons'
 import { SETTING_KEYWORDS, SETTING_LIMITS, SETTING_TYPES, SETTINGS_MAX } from './settings'
 import { DEFAULT_THEME_ID, THEMES, themeById } from '../theme/themes'
 import { PLUGIN_TEMPLATES, pluginTemplate } from '../../cli/pluginTemplates'
@@ -214,6 +215,7 @@ describe('packages/plugin-sdk/manifest.schema.json', () => {
     expect(at(astera(s, 'permissions'), 'items').enum).toEqual([...PLUGIN_PERMISSIONS, ...PLUGIN_UI_PERMISSIONS])
     expect(at(s, '$defs', 'theme', 'properties', 'base').enum).toEqual(THEMES.map((t) => t.id))
     expect(Object.keys(at(s, '$defs', 'theme', 'properties', 'colors', 'properties'))).toEqual(Object.keys(themeById(DEFAULT_THEME_ID).colors))
+    expect(at(s, '$defs', 'sidebarView', 'properties', 'icon').enum).toEqual([...SIDEBAR_ICONS])
     expect(at(s, '$defs', 'setting', 'properties', 'type').enum).toEqual([...SETTING_TYPES])
     expect(Object.keys(at(s, '$defs', 'setting', 'properties'))).toEqual([...SETTING_KEYWORDS])
   })

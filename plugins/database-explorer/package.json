@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/database-explorer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "displayName": "Database Explorer",
   "description": "Browse MySQL, PostgreSQL and Redis from your own connection profiles, run statements in a read-only transaction, approve the writes you mean, and save a masked summary for an agent.",
@@ -234,7 +234,7 @@
     "contributes": {
       "panels": [{ "id": "explorer", "title": "Database" }],
       "commands": [{ "id": "open", "title": "Open Database Explorer", "panel": "explorer" }],
-      "sidebar": [{ "id": "side", "title": "Database", "panel": "explorer" }]
+      "sidebar": [{ "id": "side", "title": "Database", "panel": "explorer", "icon": "database" }]
     }
   }
 }

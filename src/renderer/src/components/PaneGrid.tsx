@@ -777,7 +777,7 @@ export function PaneGrid({
             if (ref?.kind === 'plugin') {
               const info = pluginTabOf.get(tabId)
               if (!info) return null
-              return { tabId, kind: 'plugin', title: info.title, pluginName: info.pluginName }
+              return { tabId, kind: 'plugin', title: info.title, pluginName: info.pluginName, ...(info.icon ? { icon: info.icon } : {}) }
             }
             if (ref?.kind === 'app') {
               const info = appTabInfo(ref.id)

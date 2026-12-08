@@ -174,7 +174,8 @@ import {
   type PaneNode
 } from '../../core/panes/tree'
 import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseTab, pluginTab, recordTab, sessionTab } from '../../core/panes/tabId'
-import { panelCommands, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
+import { movedOrder, orderedViews, panelCommands, panelIconOf, panelsForFile, pluginRowsOf, pluginThemesOf, railViews, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
+import { readPluginRail, type PluginRail } from '../../core/settings/pluginRail'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
@@ -235,7 +236,8 @@ import { ContextMenu, type MenuItem } from './components/ContextMenu'
 import { onFileChanges } from './lib/fileChanges'
 import type { FileChange } from '../../core/files/changeBatch'
 import { HostRuntimeNotice } from './components/HostRuntimeNotice'
-import { House, PanelLeft, Puzzle, Settings, X } from 'lucide-react'
+import { Ellipsis, House, PanelLeft, Settings, X } from 'lucide-react'
+import { SidebarIcon } from './components/SidebarIcon'
 import { deleteKey, isMac as isMacPlatform, modKey } from './lib/platformKeys'
 import { backdropProps } from './lib/backdrop'
 import { createTouched } from './lib/touched'
@@ -602,6 +604,33 @@ export default function App(): React.JSX.Element {
   const [dragTabId, setDragTabId] = useState<string | null>(null)
   // Position of the tab context menu
   const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number } | null>(null)
+  // The rail's More plugins menu, at its button
+  const [railMenu, setRailMenu] = useState<{ x: number; y: number } | null>(null)
+  /** The person, 2026-12-08: how the left rail's plugin views are arranged, their order and those left to its More menu
+   *  (core/settings/pluginRail.ts). */
+  const [pluginRail, setPluginRailState] = useState<PluginRail>({ order: [], hidden: [] })
+  const pluginRailRef = useRef(pluginRail)
+  const setPluginRail = useMemo(() => writeThrough(pluginRailRef, setPluginRailState), [])
+  useEffect(() => {
+    void window.api.settings
+      .getPluginRail()
+      .then((v: unknown) => setPluginRail(readPluginRail(v)))
+      .catch(() => {})
+  }, [setPluginRail])
+  /** Saves an arrangement; when main cannot save it, the one before comes back and a toast says why. */
+  const savePluginRail = (next: PluginRail): void => {
+    const before = pluginRailRef.current
+    setPluginRail(next)
+    void window.api.settings.setPluginRail(next).catch((err: unknown) => {
+      setPluginRail(before)
+      toast.error(t('settings.plugins.rail.saveFailed', { detail: err instanceof Error ? err.message : String(err) }))
+    })
+  }
+  /** Shows or hides a view on the rail. */
+  const togglePluginRailView = (key: string, shown: boolean): void => {
+    const { order, hidden } = pluginRailRef.current
+    savePluginRail({ order, hidden: shown ? hidden.filter((k) => k !== key) : hidden.includes(key) ? hidden : [...hidden, key] })
+  }
   // Phase 9b: sessions on paired Runtimes, each in the tab `session:<runtimeId>:<sessionId>` (D1.4). Never in
   // `sessions`: nothing local runs, reads or restarts for them (D1.6), and the explorer never takes their folder
   // (activeTabRoot finds no local session for the key).
@@ -875,6 +904,12 @@ export default function App(): React.JSX.Element {
   const [runtimeFocus, setRuntimeFocus] = useState<string | null>(null)
   useEffect(() => {
     if (!showSettings || settingsTab !== 'remote') setRuntimeFocus(null)
+  }, [showSettings, settingsTab])
+  /** Settings › Plugins opened at the left rail section, from the rail's More plugins menu, until the tab changes or it
+   *  closes. */
+  const [railFocus, setRailFocus] = useState(false)
+  useEffect(() => {
+    if (!showSettings || settingsTab !== 'plugins') setRailFocus(false)
   }, [showSettings, settingsTab])
   /** Settings › Security & Access opened at Findings, from the Agent profiles mark, until the tab changes or it closes. */
   const [findingsFocus, setFindingsFocus] = useState(false)
@@ -1700,7 +1735,10 @@ export default function App(): React.JSX.Element {
   // the section shown, Tab goes round inside it, Escape closes it, and closing gives the focus back (lib/dialogFocus.ts)
   const settingsRef = useRef<HTMLDivElement | null>(null)
   useDialogFocus(settingsRef, showSettings, {
-    first: (dialog) => dialog.querySelector<HTMLElement>('.settings-nav-item.active'),
+    // Opened from the rail's More plugins menu, on the Left rail tab's first checkbox (the person, 2026-12-08). Decided
+    // here: this effect runs after the tab's own, so a focus the tab gave itself was moved to the section list
+    first: (dialog) =>
+      (railFocus ? dialog.querySelector<HTMLElement>('.plugin-rail-list input') : null) ?? dialog.querySelector<HTMLElement>('.settings-nav-item.active'),
     onClose: () => setShowSettings(false)
   })
 
@@ -4258,6 +4296,53 @@ export default function App(): React.JSX.Element {
   // A plugin's view shows only while its plugin offers it (Phase 2 remaining): one turned off or removed falls back to the
   // session list, its choice kept for when it is back
   const sidebarViews = useMemo(() => (pluginRows === null ? [] : sidebarViewsOf(pluginRows)), [pluginRows])
+  // The person, 2026-12-08: the rail draws the views chosen for it, as many as its plugin area holds, and the More menu
+  // the rest. styles.css draws a 30px button, a 4px gap and 2px above and below for the focus ring, so n buttons need
+  // 34n - 4 + 4 pixels: n = floor(height / 34)
+  const railPluginsRef = useRef<HTMLDivElement>(null)
+  const [railCapacity, setRailCapacity] = useState(Infinity)
+  useEffect(() => {
+    const el = railPluginsRef.current
+    if (!el) return
+    const measure = (): void => setRailCapacity(Math.floor(el.clientHeight / 34))
+    measure()
+    const railObserver = new ResizeObserver(measure)
+    railObserver.observe(el)
+    return () => railObserver.disconnect()
+  }, [])
+  // The person, 2026-12-08: in the order they dragged the views to, here or in Settings
+  const railOrdered = useMemo(() => orderedViews(sidebarViews, pluginRail.order), [sidebarViews, pluginRail.order])
+  const railLayout = useMemo(() => railViews(railOrdered, pluginRail.hidden, railCapacity), [railOrdered, pluginRail.hidden, railCapacity])
+  /** Moves a view in front of a place, both counted in railOrdered; its own place changes nothing. */
+  const movePluginRailView = (from: number, insertBefore: number): void => {
+    if (insertBefore === from || insertBefore === from + 1) return
+    const { order, hidden } = pluginRailRef.current
+    savePluginRail({ order: movedOrder(sidebarViews, order, from, insertBefore), hidden })
+  }
+  // A rail button being dragged, and where it would land, counted in railOrdered: plain values, so a dragover that finds
+  // the same place renders nothing (the tab strip's vocabulary, WorkbenchTabs.tsx)
+  const [railDrag, setRailDrag] = useState<string | null>(null)
+  const [railDropAt, setRailDropAt] = useState<number | null>(null)
+  const endRailDrag = (): void => {
+    setRailDrag(null)
+    setRailDropAt(null)
+  }
+  const dropOnRail = (e: React.DragEvent): void => {
+    e.preventDefault()
+    const from = railOrdered.findIndex((v) => v.key === railDrag)
+    const at = railDropAt
+    endRailDrag()
+    if (from >= 0 && at !== null) movePluginRailView(from, at)
+  }
+  // Plugin rail icons: each panel tab wears its plugin's icon, found from the plugin list as it is drawn (never saved)
+  const pluginTabsShown = useMemo(
+    () =>
+      pluginTabs.map((p) => {
+        const icon = pluginRows === null ? undefined : panelIconOf(pluginRows, p.pluginId, p.panelId)
+        return icon ? { ...p, icon } : p
+      }),
+    [pluginTabs, pluginRows]
+  )
   // What plugins' Host code set in their status items since the list was read (batch C design §1a), by item key. A plugin
   // gone from the list, or no longer running, keeps none: its process ending sets each back anyway
   const [liveStatusText, setLiveStatusText] = useState<ReadonlyMap<string, string>>(new Map())
@@ -5886,20 +5971,77 @@ export default function App(): React.JSX.Element {
               </g>
             </svg>
           </button>
-          {/* A plugin's sidebar views (Phase 2 remaining): one generic icon each, never the plugin's own art, named by the
-              view and its plugin */}
-          {sidebarViews.map((v) => (
-            <button
-              key={v.key}
-              className={sidebarOpen && sidebarPane === 'plugin' && pluginSidebar === v.key ? 'rail-btn on' : 'rail-btn'}
-              aria-label={t('plugin.sidebar.rail', { title: v.title, plugin: v.pluginName })}
-              title={t('plugin.sidebar.rail', { title: v.title, plugin: v.pluginName })}
-              onClick={() => toggleSidebar(pluginSidebarView(v.key))}
-            >
-              <Puzzle size={16} />
-              {waitingPlugins.has(v.pluginId) && <span className="rail-dot" aria-hidden="true" />}
-            </button>
-          ))}
+          {/* A plugin's sidebar views (Phase 2 remaining): the icon the view names from Astera's own set (plugin rail
+              icons), the puzzle otherwise, never the plugin's own art, named by the view and its plugin. The person,
+              2026-12-08: only the views chosen for the rail, as many as fit; the rest, and the hidden ones, open from
+              More plugins, which carries the dot when a call waits on one of them and shows on while one is open. A
+              button is dragged to another place among them, the order Settings › Plugins › Left rail shows too */}
+          <div
+            className="rail-plugins"
+            ref={railPluginsRef}
+            onDragOver={(e) => {
+              if (railDrag === null) return
+              e.preventDefault()
+              // The buttons say where themselves; the empty space under the last one is after it
+              if (e.target === e.currentTarget && railLayout.rail.length > 0) setRailDropAt(railOrdered.indexOf(railLayout.rail[railLayout.rail.length - 1]) + 1)
+            }}
+            onDrop={dropOnRail}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setRailDropAt(null)
+            }}
+          >
+            {railLayout.rail.map((v) => {
+              const at = railOrdered.indexOf(v)
+              return (
+                <button
+                  key={v.key}
+                  className={
+                    'rail-btn' +
+                    (sidebarOpen && sidebarPane === 'plugin' && pluginSidebar === v.key ? ' on' : '') +
+                    (railDrag === v.key ? ' dragging' : '') +
+                    (railDropAt === at ? ' drop-before' : '') +
+                    (railDropAt === at + 1 ? ' drop-after' : '')
+                  }
+                  aria-label={t('plugin.sidebar.rail', { title: v.title, plugin: v.pluginName })}
+                  title={t('plugin.sidebar.rail', { title: v.title, plugin: v.pluginName })}
+                  onClick={() => toggleSidebar(pluginSidebarView(v.key))}
+                  draggable
+                  onDragStart={(e) => {
+                    setRailDrag(v.key)
+                    setRailDropAt(null)
+                    e.dataTransfer.effectAllowed = 'move'
+                    e.dataTransfer.setData('text/plain', v.key)
+                  }}
+                  onDragOver={(e) => {
+                    if (railDrag === null) return
+                    e.preventDefault()
+                    const r = e.currentTarget.getBoundingClientRect()
+                    setRailDropAt(e.clientY > r.top + r.height / 2 ? at + 1 : at)
+                  }}
+                  // No onDrop here: a drop on a button bubbles up to the area's, which moves the view once
+                  onDragEnd={endRailDrag}
+                >
+                  <SidebarIcon name={v.icon} size={16} />
+                  {waitingPlugins.has(v.pluginId) && <span className="rail-dot" aria-hidden="true" />}
+                </button>
+              )
+            })}
+            {railLayout.more.length > 0 && (
+              <button
+                className={sidebarOpen && sidebarPane === 'plugin' && railLayout.more.some((v) => v.key === pluginSidebar) ? 'rail-btn on' : 'rail-btn'}
+                aria-label={t('plugin.rail.more')}
+                title={t('plugin.rail.more')}
+                aria-haspopup="menu"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setRailMenu({ x: r.right + 4, y: r.top })
+                }}
+              >
+                <Ellipsis size={16} />
+                {railLayout.more.some((v) => waitingPlugins.has(v.pluginId)) && <span className="rail-dot" aria-hidden="true" />}
+              </button>
+            )}
+          </div>
           {/* 아래쪽 패널을 여는 입구. 페인을 가리지 않는다 — 프로젝트가 없으면 홈에서 열리므로 어느
               화면에서든 셸을 하나 띄울 수 있다. 예전에는 explorerOpen 이었고 주석도 "파일·에디터 모드
               전용"이라고 적혀 있었는데, 이 패널이 탐색기의 것이 아니게 된 뒤로는 둘 다 거짓이 됐다.
@@ -6239,7 +6381,7 @@ export default function App(): React.JSX.Element {
                 recordTabs={recordTabs}
                 recordStatuses={recordStatuses}
                 browserTabs={browserTabs}
-                pluginTabs={pluginTabs}
+                pluginTabs={pluginTabsShown}
                 pluginNonces={pluginNonces}
                 browserLoading={browserLoading}
                 agentBusy={agentBusy}
@@ -7205,7 +7347,7 @@ export default function App(): React.JSX.Element {
                 {settingsTab === 'remote' && (
                   <RemoteRuntimesSettings onChanged={() => setPairedChanged((n) => n + 1)} {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})} />
                 )}
-                {settingsTab === 'plugins' && <PluginsSettings />}
+                {settingsTab === 'plugins' && <PluginsSettings rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}
                 {settingsTab === 'extensions' && <ExtensionsSettings accounts={accounts} />}
                 {settingsTab === 'agentProfiles' && (
                   <AgentProfilesSettings
@@ -7271,6 +7413,32 @@ export default function App(): React.JSX.Element {
           still asks for confirmation, a session is still ended). What gets split is the group the
           right-clicked tab belongs to, not the active pane — so right-clicking a tab in another group
           does not split the wrong one (the same as IntelliJ). */}
+      {railMenu && (
+        <ContextMenu
+          x={railMenu.x}
+          y={railMenu.y}
+          onClose={() => setRailMenu(null)}
+          items={[
+            ...railLayout.more.map(
+              (v): MenuItem => ({
+                label: t('plugin.sidebar.rail', { title: v.title, plugin: v.pluginName }),
+                icon: <SidebarIcon name={v.icon} size={14} />,
+                onSelect: () => toggleSidebar(pluginSidebarView(v.key))
+              })
+            ),
+            'separator',
+            {
+              label: t('plugin.rail.choose'),
+              icon: <Settings size={14} />,
+              onSelect: () => {
+                setRailFocus(true)
+                setSettingsTab('plugins')
+                setShowSettings(true)
+              }
+            }
+          ]}
+        />
+      )}
       {tabMenu && (
         <ContextMenu
           x={tabMenu.x}

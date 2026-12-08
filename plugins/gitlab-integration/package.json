@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/gitlab-integration",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "displayName": "GitLab Integration",
   "description": "Issues from gitlab.com or your own GitLab as Job proposals and a job source, a completion check on the pipeline GitLab ran for the Task's commit, and agent tools for issues, merge requests, pipelines and job logs.",
@@ -184,7 +184,7 @@
     "contributes": {
       "panels": [{ "id": "gitlab", "title": "GitLab" }],
       "commands": [{ "id": "open", "title": "Open GitLab", "panel": "gitlab" }],
-      "sidebar": [{ "id": "side", "title": "GitLab", "panel": "gitlab" }],
+      "sidebar": [{ "id": "side", "title": "GitLab", "panel": "gitlab", "icon": "git-merge" }],
       "statusBar": [{ "id": "proposals", "text": "GitLab", "command": "open" }]
     }
   }

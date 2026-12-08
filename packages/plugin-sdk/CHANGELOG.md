@@ -3,6 +3,12 @@
 `@astera-app/plugin-sdk` is versioned apart from the Astera app. [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md)
 is the guide.
 
+## 0.4.1
+
+- `manifest.schema.json` lists `contributes.sidebar[].icon`: one of Astera's own icons for a sidebar view's rail button
+  (Astera 1.5.8), which its panel tabs and its catalog card wear too. A name Astera does not draw still installs and shows
+  the puzzle; `astera plugins validate` warns about it.
+
 ## 0.4.0
 
 - `{{basic:<name>:<user>}}` in a request's header value: Basic auth built from a panel secret and a plain user name

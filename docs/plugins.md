@@ -1136,10 +1136,18 @@ What the panels were allowed is shown, and can be taken back, in Settings › Pl
 
 ### Sidebar views
 
-`astera.contributes.sidebar` lists `{ "id", "title", "panel" }`: each shows one of the plugin's panels in the sidebar.
-At most 2 a plugin, and they need `panels.register`. Each gets a button on the left rail, after How It Works, with one
-puzzle icon for every plugin and its title and plugin as the tooltip; a plugin's own icon is never drawn. Pressing it
-shows the panel in the sidebar, and pressing it again folds the sidebar, as the rail's other views do.
+`astera.contributes.sidebar` lists `{ "id", "title", "panel", "icon" }`: each shows one of the plugin's panels in the
+sidebar. At most 2 a plugin, and they need `panels.register`. Each gets a button on the left rail, after How It Works,
+with its title and plugin as the tooltip. `icon`, optional, names one of Astera's own icons for the button: activity, bell, book, box, braces, bug, chart, cloud, code, container, cpu, database, file-code, file-text, flask, git-branch, git-merge, globe, image, kanban, key, layers, list-checks, lock, network, package, palette, radar, send, server, shield, shield-check, table, test-tube, ticket, webhook, workflow. Astera
+draws it like the rail's other icons; a plugin's own art is never drawn. No name, or one this Astera does not know,
+draws the puzzle and still installs, so a plugin may name an icon a newer Astera adds (`validate` warns,
+`SIDEBAR_ICON_UNKNOWN`). None of them reads as one of the rail's own buttons. Pressing the button shows the panel in the
+sidebar, and pressing it again folds the sidebar, as the rail's other views do.
+
+Settings, Plugins, Left rail chooses which sidebar views have a button on the rail and in what order: drag a row, or
+press the up and down arrow keys on its grip. The buttons on the rail can be dragged too. A plugin installed later shows
+at the end. The rail draws as many as fit the window; the rest, and the ones not chosen, open from its More plugins
+button, which carries a dot while one of them waits for an answer and also opens Settings, Plugins, Left rail.
 
 The view is the same sandboxed guest as the panel's tab, with the same page, rules and `window.astera.context()`. Its
 choice is remembered with the window's layout; while the plugin is off, removed or not ready the sidebar shows the
@@ -1180,9 +1188,10 @@ theme back. [Dusk theme](../examples/plugins/dusk-theme) is a themes-only plugin
 
 A catalog lists plugins at exact versions in a signed index, and Astera installs from it only the bytes the index
 names. Astera ships with the official catalog: its address and root keys are built in, so Settings, Plugins, Catalog
-lists it with no setup. To use a catalog you trust instead, set it with `astera plugins catalog-configure --url <index>
+lists it with no setup; the tab names the catalog and has Refresh, says when its index is past its date or could not be
+read, and says it is reading while it reads. To use a catalog you trust instead, set it with `astera plugins catalog-configure --url <index>
 --key <id=publicKey>` (an https address, or the path of an index.json on this computer), or with the form under "Use my
-own catalog instead" in Settings; `astera plugins catalog-configure --clear` goes back to the official catalog.
+own catalog instead" in Settings, Plugins, Advanced; `astera plugins catalog-configure --clear` goes back to the official catalog.
 [The registry guide](plugin-registry.md) says how a catalog is laid out, signed, reviewed and revoked.
 
 - The index is fetched with its signature and taken only if a key Astera trusts signed its exact bytes: for the
@@ -1210,7 +1219,7 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
   version to install instead; installing it turns the plugin on again when the catalog was what turned it off, while
   one you had turned off yourself stays off. Only a verified index turns a plugin off, and a catalog that cannot be read turns nothing off:
   the last good index stays, and the catalog's answer says why the check failed. `astera plugins catalog-configure --auto-check off` (or the switch in
-  Settings, Plugins, Catalog) stops the checks after the start's offline one, and the catalog then says that
+  Settings, Plugins, Advanced) stops the checks after the start's offline one, and the catalog then says that
   revocations are not checked automatically; `--auto-check on` checks at once.
 - An entry the catalog no longer maintains (`deprecated`) carries a "Not maintained" badge and its reason on its card,
   is listed after the others, and has a button that finds the plugin replacing it, even one that needs a newer
@@ -1227,11 +1236,21 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
 - Settings, Plugins, Catalog finds a plugin by its name, id, publisher, description or tags, and narrows the list by
   category, source (Official or Community), trust level, and what it shows: Runs on this Astera, the default, lists
   what this Astera can install or has installed, and All adds each entry that needs a newer Astera or another platform,
-  with why and no install. An official catalog with no plugins yet says so, once its index was read. Each plugin's
-  Details show the signed index it was verified in and when, the package's sha256, the Astera versions and platforms its
-  newest version runs on, the Plugin API it speaks, its documentation, and a changelog of every version: the platforms
-  it names, a revoked one marked with why, and why this Astera cannot use one (it needs a newer Astera, or it is for
-  another platform). A card with no version this Astera runs says why its newest cannot be used.
+  with why and no install. The official plugins come first, then the others, then those no longer maintained, 10 to a
+  page. Every card is one size: its name, its badges, the notices it has a line each and its description cut to what
+  fits, and hovering a cut line shows all of it. Pressing a card anywhere but its Install opens the plugin in a dialog
+  that says it all, from its icon and name down; on the keyboard, Tab reaches a card's name and Enter opens it, and
+  Escape closes it. A card draws the plugin's own rail
+  icon once installed, before that the `icon` its entry names, else the puzzle. When the Host holds no verified index yet, or one past its date, the tab reads the
+  catalog once as it opens, as Refresh does. An official catalog with no plugins yet says so, once its index was read. Each plugin's
+  dialog keeps its details in tabs under its description and Install, and leaves out a tab with nothing in it: Overview
+  (its publisher, license, id, and its source, report and documentation addresses, each with a button that copies it),
+  Permissions (what its newest version asks for, the ones an update newly asks for marked), Verification (the signed
+  index it was verified in and when, the package's sha256 with a copy button, the Astera versions and platforms its
+  newest version runs on, the Plugin API it speaks), and Changelog (every version, newest first, the latest marked: the
+  platforms it names, a revoked one marked with why, and why this Astera cannot use one, as it needs a newer Astera or is
+  for another platform). The arrow keys move between the tabs. A card with no version this Astera runs says why its
+  newest cannot be used.
 - While a plugin installs, its card and its row say what the install is doing: downloading (how much of how much,
   when the size is known), installing dependencies, copying, then placing it. A new install from a folder, npm or a
   package file, which has no row yet, shows under the install buttons, and so does one the CLI started. Cancel stops
@@ -1279,7 +1298,7 @@ Installing another version of an installed plugin, newer or older, from any sour
   installed, by naming the older version or its files. Known limit: the catalog gives a plugin one trust level, so a
   version from before the publisher changed its trust level cannot be installed from it.
 - A plugin installed from the catalog that is set can update by itself: `astera plugins auto-update --id <id> --on`, or
-  its switch in Settings, Plugins. After each of the Host's own checks of the catalog, it installs the newest
+  Turn on auto-update in its More menu in Settings, Plugins. After each of the Host's own checks of the catalog, it installs the newest
   compatible version that is not revoked, as an update you approved would: backed up first, checked once it starts,
   and rolled back if the check fails. It does so only when nothing about the plugin's access changes: the same
   publisher, the same trust level, no new permission and no new or wider network address, judged from the index and
@@ -1309,7 +1328,7 @@ secrets were deleted.
 - Installing the same id from another place deletes what was kept first, and its approval says so: another package
   under the same name never finds a removed plugin's data. The install's answer says whether it used or deleted kept
   data, and data with no note (a removal stopped half way) is deleted by any install of the id.
-- `astera plugins list` and Settings, Plugins list the kept data of removed plugins; `astera plugins remove --id <id>`
+- `astera plugins list` and Settings, Plugins, Advanced list the kept data of removed plugins; `astera plugins remove --id <id>`
   for an id that is not installed, or Delete in Settings, deletes it.
 - A plugin `astera plugins dev` installed keeps its settings and secrets for the next dev of the same folder when dev
   ends; an ordinary install from that folder takes the settings but not those secrets.
@@ -1323,7 +1342,7 @@ read by the Host when it starts. `astera plugins safe-mode --on` works the same 
 `astera plugins safe-mode --on` stops every plugin, and none starts or draws anything in the app (no panel, sidebar
 view, status item or theme) until `astera plugins safe-mode --off`, which starts the enabled ones again. It is kept in
 the profile, so a Host that starts with it on starts none, and it can be set with no Host running, for when the app
-does not open. Settings, Plugins has the same switch. `astera plugins disable --all` turns every plugin off instead.
+does not open. Settings, Plugins, Advanced has the same switch. `astera plugins disable --all` turns every plugin off instead.
 
 The Host turns Safe Mode on by itself when it stopped 3 times within 10 minutes while starting plugins. Only a start
 that runs a plugin process counts, until its plugins have run for a minute with the Host up or until the Host leaves on

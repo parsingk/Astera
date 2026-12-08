@@ -15,7 +15,7 @@ describe('the Mermaid editor’s manifest', () => {
     if (!parsed.ok) throw new Error(parsed.problems.join('; '))
     const m = parsed.manifest
     expect(m.name).toBe('@astera-app/mermaid-editor')
-    expect(m.version).toBe('0.2.0')
+    expect(m.version).toBe('0.2.1')
     expect(m.trust).toBe('restricted-ui')
     expect(m.entry).toBeUndefined()
     expect(m.ui).toBe('ui/index.html')
@@ -24,7 +24,7 @@ describe('the Mermaid editor’s manifest', () => {
     expect(m.contributes).toEqual({
       panels: [{ id: 'editor', title: 'Mermaid', fileTypes: ['mmd', 'mermaid', 'md'] }],
       commands: [{ id: 'open', title: 'Open Mermaid editor', panel: 'editor' }],
-      sidebar: [{ id: 'side', title: 'Mermaid', panel: 'editor' }]
+      sidebar: [{ id: 'side', title: 'Mermaid', panel: 'editor', icon: 'workflow' }]
     })
   })
 

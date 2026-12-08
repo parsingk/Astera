@@ -6,6 +6,7 @@ import { parseSettingsSchema, type SettingField } from './settings'
 import { pluginThemeProblem, type PluginThemeDecl } from './pluginThemes'
 import type { ThemeColors, ThemeId } from '../theme/themes'
 import { BROKER_LIMITS, originOf, type OriginAccess } from './broker'
+import { isSidebarIcon, type SidebarIconName } from './sidebarIcons'
 
 /** The Plugin API versions this Astera speaks (spec §28): versioned apart from the Host protocol. API 2 (Workspace &
  *  Plugin Platform V2, spec E2) adds a UI page, contributed commands and panels, and an engines range, and makes the host
@@ -143,7 +144,7 @@ export interface PluginContributions {
   /** `fileTypes` (PE-B part 1): the extensions, lower case and without a dot, whose files "Open in <panel>" offers. */
   panels: { id: string; title: string; fileTypes?: string[] }[]
   /** Phase 2 remaining, each present only when declared: a panel shown in the sidebar from a rail button. */
-  sidebar?: { id: string; title: string; panel: string }[]
+  sidebar?: { id: string; title: string; panel: string; icon?: SidebarIconName }[]
   /** A short text in the status bar that runs one of the plugin's commands. */
   statusBar?: { id: string; text: string; command: string }[]
   /** Colour themes over a built-in base (pluginThemes.ts). */
@@ -343,7 +344,8 @@ function contributionsOf(v: unknown, problems: string[]): PluginContributions {
       problems.push(`astera.contributes.sidebar: ${String(sv.id)} shows ${String(panel)}, which is not a contributed panel`)
       continue
     }
-    sidebar.push({ id: sv.id as string, title: sv.title as string, panel })
+    // Plugin rail icons: one of Astera's own icons by name; any other value is left out and the rail draws the puzzle
+    sidebar.push({ id: sv.id as string, title: sv.title as string, panel, ...(isSidebarIcon(sv.icon) ? { icon: sv.icon } : {}) })
   }
   if (sidebar.length > 0) out.sidebar = sidebar
   const commandIds = new Set(out.commands.map((c) => c.id))

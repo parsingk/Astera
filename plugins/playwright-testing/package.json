@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/playwright-testing",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "displayName": "Playwright Testing",
   "description": "List, run and read your project's own Playwright tests: results per test, screenshots and traces, the failed ones again, each run with its commit, and Chromium installed after you approve it.",
@@ -26,7 +26,7 @@
     "contributes": {
       "panels": [{ "id": "tests", "title": "Playwright" }],
       "commands": [{ "id": "open", "title": "Open Playwright Testing", "panel": "tests" }],
-      "sidebar": [{ "id": "side", "title": "Playwright", "panel": "tests" }]
+      "sidebar": [{ "id": "side", "title": "Playwright", "panel": "tests", "icon": "flask" }]
     }
   }
 }

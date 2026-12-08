@@ -677,8 +677,8 @@ describe('docs/plugins.md', () => {
     const catalog = prose(section(guide, '## Catalog'))
     // Finding: the filters Settings has, and what is listed by default
     for (const s of ['description', 'tags', 'Official', 'Community', 'trust level', 'Runs on this Astera']) expect(catalog).toContain(s)
-    // Judging: what Details shows
-    for (const s of ['Details', 'sha256', 'changelog']) expect(catalog).toContain(s)
+    // Judging: what a plugin's dialog shows in its tabs (the person chose them, 2026-12-08, over the card's Details)
+    for (const s of ['Verification', 'sha256', 'Changelog']) expect(catalog).toContain(s)
     // Cancelling: in Settings and from the CLI, never once the plugin is being placed, and never by an agent
     for (const s of ['Cancel', 'astera plugins progress', 'astera plugins cancel --id', 'can no longer be cancelled', 'agent']) expect(catalog).toContain(s)
   })

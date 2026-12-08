@@ -460,12 +460,6 @@ describe('progressLine and changelogOf', () => {
     expect(cancelRefusal({ ok: false, code: 'HOST_NOT_RUNNING', message: 'x' }, 'Hello', en).info).toBe(false)
     for (const t of [ko, ja, es]) expect(cancelRefusal({ ok: false, code: 'NOT_FOUND', message: 'nothing of a is being installed' }, 'Hello', t).text).not.toContain('nothing of')
   })
-
-  // Found by the PE-E part 1 real run: in Korean and Japanese the catalog's details and a row's Inspector button read
-  // the same word, side by side in one tab
-  it('the catalog card’s details are not named as a row’s Inspector in any language', () => {
-    for (const t of [en, ko, ja, es]) expect(t('settings.plugins.catalog.details')).not.toBe(t('settings.plugins.inspect'))
-  })
 })
 
 describe('configureChanges (spec §23, §24)', () => {

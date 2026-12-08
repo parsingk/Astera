@@ -4,16 +4,21 @@ import type { SettingField } from '../../../core/plugins/settings'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal, confirmModalWithChoices } from '../lib/confirm'
+import { ChevronDown, Ellipsis, FolderOpen, Info, KeyRound, Package, PackageSearch, Plus, RefreshCw, ScrollText, Search, Settings, Trash2 } from 'lucide-react'
 import { Select } from './Select'
+import { ContextMenu, type MenuItem } from './ContextMenu'
+import { SidebarIcon } from './SidebarIcon'
 import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
-import { InstallProgress, PluginCatalog } from './PluginCatalog'
-import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel, trustClass, trustLabel } from './pluginsText'
+import { CatalogSource, InstallProgress, PluginCatalog } from './PluginCatalog'
+import { PluginRailSettings } from './PluginRailSettings'
+import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, progressLine, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel } from './pluginsText'
 import { approveInstall, installFromCatalog } from './installFlow'
-import { createPluginsPoller, installBlocked, installHolds, keepOnly } from './pluginsList'
+import { createPluginsPoller, filterInstalled, installBlocked, installHolds, keepOnly } from './pluginsList'
 import { createProgressPoller } from './pluginsProgress'
 import { useFocusBack } from '../lib/focusBack'
 import { restoreTarget } from '../lib/dialogFocus'
+import { arrowStep } from '../lib/arrowStep'
 
 type Plugin = Record<string, unknown>
 type Shown = { fields: SettingField[]; values: Record<string, unknown>; secrets: Record<string, unknown> }
@@ -25,6 +30,9 @@ const LIST_EVERY_MS = 3_000
 const LOG_LINES = 200
 /** The removal dialog's one choice (PE-D part 3): delete its settings and data too, off by default. */
 const DELETE_DATA = 'delete-data'
+/** The tab's four tabs (the person, 2026-12-08), in order. */
+type Tab = 'installed' | 'catalog' | 'rail' | 'advanced'
+const PLUGIN_TABS: readonly Tab[] = ['installed', 'catalog', 'rail', 'advanced']
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -43,11 +51,25 @@ const without = <V,>(o: Record<string, V>, key: string): Record<string, V> => {
   return next
 }
 
-/** Settings › Plugins (plugin runtime design slice 2d, spec §30-31): the installed plugins, each with its status,
- *  version, capabilities and granted permissions, and Configure, Enable or Disable, Logs and Remove; installing a
- *  folder after the trust warning. Every check is the Host's: this shows what it answers. */
-export function PluginsSettings(): React.JSX.Element {
+/** Settings › Plugins (plugin runtime design slice 2d, spec §30-31), in four tabs since the person chose the B mockup
+ *  (2026-12-08): Installed, a row for each plugin with its status, version, switch, Configure and the rest under More
+ *  (its permissions and trust level in Inspect), and Add plugin (the catalog, a folder after the trust warning, an npm
+ *  package); Catalog; Left rail; Advanced (Safe Mode, kept data, the catalog's check and one's own catalog). Every check
+ *  is the Host's: this shows what it answers. `rail` is the left rail's plugin views in their order and which of them it
+ *  leaves to its More menu, kept by App; opened from the rail's More menu (`rail.focus`), the tab opens on Left rail. */
+export function PluginsSettings({ rail }: { rail: React.ComponentProps<typeof PluginRailSettings> & { focus?: boolean } }): React.JSX.Element {
   const { t } = useI18n()
+  const [tab, setTab] = useState<Tab>(rail.focus === true ? 'rail' : 'installed')
+  /** The Installed tab's search. */
+  const [query, setQuery] = useState('')
+  /** Add plugin's menu, at its button. */
+  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null)
+  /** The npm package field, shown once Add plugin asks for it, and focused then. */
+  const [npmOpen, setNpmOpen] = useState(false)
+  const npmInput = useRef<HTMLInputElement | null>(null)
+  useEffect(() => {
+    if (npmOpen) npmInput.current?.focus()
+  }, [npmOpen])
   const [plugins, setPlugins] = useState<Plugin[] | null>(null)
   /** Safe Mode, as the Host's list says (Phase 4). */
   const [safeMode, setSafeMode] = useState(false)
@@ -349,128 +371,239 @@ export function PluginsSettings(): React.JSX.Element {
     }
   }
 
+  const iconOf = (id: string): string | undefined => rail.views.find((v) => v.pluginId === id && v.icon !== undefined)?.icon
+  const shownPlugins = plugins === null ? [] : filterInstalled(plugins, query)
+  const npmShown = npmOpen || npmSpec !== '' || npmProblem !== null || (installing !== 'idle' && installingFrom === 'npm')
+  const safeModeWhyLine = safeMode ? safeModeLine(safeModeWhy, t) : null
+  const tabLabel = (id: Tab): string =>
+    id === 'installed' ? t('settings.plugins.tab.installed') : id === 'catalog' ? t('settings.plugins.catalog.title') : id === 'rail' ? t('settings.plugins.rail.title') : t('settings.plugins.tab.advanced')
+
   return (
-    <div className="settings-stack">
-      <p className="settings-hint">{t('settings.plugins.hint')}</p>
-      <p className="settings-hint">{t('settings.extensions.pluginsLink')}</p>
-      <div className="remote-actions">
-        {/* Nothing to install into with no Host, or one that runs no plugins (M5). */}
-        <button ref={installButton} className="primary" disabled={installing !== 'idle' || installBlocked(listFailure?.code ?? null)} onClick={() => void installFolder()}>
-          {installing === 'installing' && installingFrom === 'folder' ? t('settings.plugins.installing') : t('settings.plugins.installFolder')}
-        </button>
+    <div className="settings-stack plugins-settings">
+      <div className="plugins-intro">
+        <p className="settings-hint">{t('settings.plugins.intro')}</p>
+        {/* The three kinds, and where an extension for every account goes instead, folded under a link (the person,
+            2026-12-08: the long text at the top made the page hard to read) */}
+        <details className="plugins-kinds"><summary>{t('settings.plugins.kinds')}</summary>
+          <p className="settings-hint">{t('settings.plugins.hint')}</p>
+          <p className="settings-hint">{t('settings.extensions.pluginsLink')}</p>
+        </details>
       </div>
-      {/* A plugin published on npm (plugins 2e): the person's npm fetches it, or Astera's own where they have none
-          (2e-2), after the same warning. */}
-      <div className="remote-actions">
-        <input
-          className="settings-gen-input remote-actions-grow"
-          aria-label={t('settings.plugins.installNpm')}
-          placeholder={t('settings.plugins.npmPlaceholder')}
-          value={npmSpec}
-          spellCheck={false}
-          autoComplete="off"
-          disabled={installing !== 'idle'}
-          onChange={(e) => setNpmSpec(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void installNpm()
-          }}
-        />
-        <button
-          className="settings-gen-refresh"
-          disabled={installing !== 'idle' || npmSpec.trim() === '' || installBlocked(listFailure?.code ?? null)}
-          onClick={() => void installNpm()}
-        >
-          {installingFrom !== 'npm' || installing === 'idle'
-            ? t('settings.plugins.installNpm')
-            : installing === 'reading'
-              ? t('settings.plugins.fetching')
-              : t('settings.plugins.installing')}
-        </button>
+      {/* Phase 4: Safe Mode on says so above every tab, and why when the Host turned it on */}
+      {safeMode && <p className="settings-hint is-warning">{t('settings.plugins.safeMode.banner')}</p>}
+      {safeModeWhyLine !== null && <p className="settings-hint is-warning">{safeModeWhyLine}</p>}
+      {/* The person, 2026-12-08: one thing at a time, in four tabs (ARIA's tabs pattern, the arrows move between them) */}
+      <div className="plugins-tabs" role="tablist" aria-label={t('settings.plugins.tabs')}>
+        {PLUGIN_TABS.map((id) => (
+          <button
+            key={id}
+            id={`plugins-tab-${id}`}
+            type="button"
+            role="tab"
+            aria-selected={id === tab}
+            aria-controls="plugins-tab-panel"
+            tabIndex={id === tab ? 0 : -1}
+            className={'plugins-tab' + (id === tab ? ' active' : '')}
+            onClick={() => setTab(id)}
+            onKeyDown={(e) => {
+              const to = arrowStep(PLUGIN_TABS, tab, e.key)
+              if (to === null) return
+              e.preventDefault()
+              setTab(to)
+              document.getElementById(`plugins-tab-${to}`)?.focus()
+            }}
+          >
+            {tabLabel(id)}
+            {id === 'installed' && plugins !== null && <span className="plugins-tab-count">{plugins.length}</span>}
+          </button>
+        ))}
       </div>
-      <p className="settings-hint">{t('settings.plugins.npmHint')}</p>
-      {npmProblem !== null && <p className="settings-hint is-warning">{npmProblem}</p>}
-      {/* Final review I3: a new install's stage and Cancel, which has no row yet */}
-      <NewInstalls progress={progress} installed={plugins} onCancel={(id) => void cancel(id)} />
-      {listFailure !== null && <p className="settings-hint is-warning">{failureLine(listFailure, t, { read: true })}</p>}
-      {plugins !== null && plugins.length === 0 && <p className="settings-hint">{t('settings.plugins.none')}</p>}
-      {plugins?.map((p) => {
-        const id = str(p.id)
-        const view = shown[id]
-        return (
-          <div key={id} className="settings-group plugin-card">
-            <PluginCard
-              plugin={p}
-              // During an install, from the read on, every plugin call waits behind it in the Host, so every card waits too
-              // (2d I1, 2e I4).
-              busy={busy.has(id) || installHolds(installing)}
-              onConfigure={() => toggleOpen(id, 'settings')}
-              onToggle={(enabled) => void change(id, () => window.api.plugins.setEnabled(id, enabled))}
-              onStartAgain={() => void change(id, () => window.api.plugins.setEnabled(id, true))}
-              onRemove={() => void remove(p)}
-              onLogs={() => toggleOpen(id, 'logs')}
-              onInspect={() => toggleOpen(id, 'inspect')}
-              // PE-D part 2b: an update from the row, and auto-update for an install from the catalog that is set
-              onUpdate={() => void updateFromRow(p)}
-              onAutoUpdate={(on) => void setAutoUpdate(p, on)}
-              // PE-E part 1: an update or auto-update of it in flight, with Cancel
-              progress={progress.find((r) => str(r.id) === id)}
-              onCancel={() => void cancel(id)}
-              // A plugin with panels: what they were allowed (PE-B part 1)
-              {...(str(p.ui) !== '' ? { onAccess: () => toggleOpen(id, 'access') } : {})}
-            />
-            {open[id] === 'settings' && view && (
-              <PluginSettingsForm
-                fields={view.fields}
-                values={view.values}
-                secrets={view.secrets}
-                draft={drafts[id] ?? {}}
-                clear={clears[id] ?? new Set()}
-                onDraft={(key, v) => setDrafts((d) => ({ ...d, [id]: { ...(d[id] ?? {}), [key]: v } }))}
-                onClear={(key, on) =>
-                  setClears((c) => {
-                    const next = new Set(c[id] ?? [])
-                    if (on) next.add(key)
-                    else next.delete(key)
-                    return { ...c, [id]: next }
-                  })
-                }
-                onSave={() => void save(id)}
-                saving={saving === id}
-                changed={configureChanges(view.fields, view, drafts[id] ?? {}, clears[id] ?? new Set()) !== null}
+      <div id="plugins-tab-panel" role="tabpanel" aria-labelledby={`plugins-tab-${tab}`} className="plugins-tab-panel">
+        {tab === 'installed' && (
+          <>
+            <div className="plugins-toolbar">
+              <label className="plugins-search">
+                <Search size={14} aria-hidden="true" />
+                <input type="search" aria-label={t('settings.plugins.search')} placeholder={t('settings.plugins.search')} value={query} spellCheck={false} autoComplete="off" onChange={(e) => setQuery(e.target.value)} />
+              </label>
+              {/* Nothing to install into with no Host, or one that runs no plugins (M5). Its menu: the catalog, a folder
+                  after the trust warning, or a package published on npm (plugins 2e) */}
+              <button
+                ref={installButton}
+                className="primary plugins-add"
+                aria-haspopup="menu"
+                disabled={installing !== 'idle' || installBlocked(listFailure?.code ?? null)}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setAddMenu({ x: r.left, y: r.bottom + 4 })
+                }}
+              >
+                <Plus size={14} aria-hidden="true" />
+                {installing === 'installing' && installingFrom === 'folder' ? t('settings.plugins.installing') : t('settings.plugins.add')}
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
+            </div>
+            {/* A plugin published on npm (plugins 2e): the person's npm fetches it, or Astera's own where they have none
+                (2e-2), after the same warning. Shown once asked for, and while it holds anything or says why npm failed */}
+            {npmShown && (
+              <div className="plugins-npm">
+                <div className="remote-actions">
+                  <input
+                    ref={npmInput}
+                    className="settings-gen-input remote-actions-grow"
+                    aria-label={t('settings.plugins.installNpm')}
+                    placeholder={t('settings.plugins.npmPlaceholder')}
+                    value={npmSpec}
+                    spellCheck={false}
+                    autoComplete="off"
+                    disabled={installing !== 'idle'}
+                    onChange={(e) => setNpmSpec(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void installNpm()
+                    }}
+                  />
+                  <button
+                    className="settings-gen-refresh"
+                    disabled={installing !== 'idle' || npmSpec.trim() === '' || installBlocked(listFailure?.code ?? null)}
+                    onClick={() => void installNpm()}
+                  >
+                    {installingFrom !== 'npm' || installing === 'idle'
+                      ? t('settings.plugins.installNpm')
+                      : installing === 'reading'
+                        ? t('settings.plugins.fetching')
+                        : t('settings.plugins.installing')}
+                  </button>
+                </div>
+                <p className="settings-hint">{t('settings.plugins.npmHint')}</p>
+                {npmProblem !== null && <p className="settings-hint is-warning">{npmProblem}</p>}
+              </div>
+            )}
+            {/* Final review I3: a new install's stage and Cancel, which has no row yet */}
+            <NewInstalls progress={progress} installed={plugins} onCancel={(id) => void cancel(id)} />
+            {listFailure !== null && <p className="settings-hint is-warning">{failureLine(listFailure, t, { read: true })}</p>}
+            {plugins !== null && plugins.length === 0 && <p className="settings-hint">{t('settings.plugins.none')}</p>}
+            {plugins !== null && plugins.length > 0 && (
+              <div className="plugins-table">
+                <div className="plugins-table-head" aria-hidden="true">
+                  <span />
+                  <span>{t('settings.plugins.col.plugin')}</span>
+                  <span>{t('settings.plugins.col.status')}</span>
+                  <span>{t('settings.plugins.col.version')}</span>
+                  <span>{t('settings.plugins.col.on')}</span>
+                  <span />
+                </div>
+                {shownPlugins.length === 0 && <p className="settings-hint plugins-no-match">{t('settings.plugins.noMatch')}</p>}
+                {shownPlugins.map((p) => {
+                  const id = str(p.id)
+                  const view = shown[id]
+                  return (
+                    <div key={id} className="plugin-entry">
+                      <InstalledRow
+                        plugin={p}
+                        icon={iconOf(id)}
+                        // During an install, from the read on, every plugin call waits behind it in the Host, so every row waits
+                        // too (2d I1, 2e I4).
+                        busy={busy.has(id) || installHolds(installing)}
+                        onConfigure={() => toggleOpen(id, 'settings')}
+                        onToggle={(enabled) => void change(id, () => window.api.plugins.setEnabled(id, enabled))}
+                        onStartAgain={() => void change(id, () => window.api.plugins.setEnabled(id, true))}
+                        onRemove={() => void remove(p)}
+                        onLogs={() => toggleOpen(id, 'logs')}
+                        onInspect={() => toggleOpen(id, 'inspect')}
+                        // PE-D part 2b: an update from the row, and auto-update for an install from the catalog that is set
+                        onUpdate={() => void updateFromRow(p)}
+                        onAutoUpdate={(on) => void setAutoUpdate(p, on)}
+                        // PE-E part 1: an update or auto-update of it in flight, with Cancel
+                        progress={progress.find((r) => str(r.id) === id)}
+                        onCancel={() => void cancel(id)}
+                        // A plugin with panels: what they were allowed (PE-B part 1)
+                        {...(str(p.ui) !== '' ? { onAccess: () => toggleOpen(id, 'access') } : {})}
+                      />
+                      {open[id] !== undefined && (
+                        <div className="plugin-entry-open">
+                          {open[id] === 'settings' && view && (
+                            <PluginSettingsForm
+                              fields={view.fields}
+                              values={view.values}
+                              secrets={view.secrets}
+                              draft={drafts[id] ?? {}}
+                              clear={clears[id] ?? new Set()}
+                              onDraft={(key, v) => setDrafts((d) => ({ ...d, [id]: { ...(d[id] ?? {}), [key]: v } }))}
+                              onClear={(key, on) =>
+                                setClears((c) => {
+                                  const next = new Set(c[id] ?? [])
+                                  if (on) next.add(key)
+                                  else next.delete(key)
+                                  return { ...c, [id]: next }
+                                })
+                              }
+                              onSave={() => void save(id)}
+                              saving={saving === id}
+                              changed={configureChanges(view.fields, view, drafts[id] ?? {}, clears[id] ?? new Set()) !== null}
+                            />
+                          )}
+                          {open[id] === 'logs' && <PluginLogs lines={logs[id] ?? null} onRefresh={() => void readLogs(id)} />}
+                          {open[id] === 'inspect' && <PluginInspector id={id} nonce={inspectNonce} />}
+                          {open[id] === 'access' && <PluginAccess id={id} name={str(p.displayName) || id} nonce={inspectNonce} />}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {addMenu !== null && (
+              <ContextMenu
+                x={addMenu.x}
+                y={addMenu.y}
+                items={[
+                  { label: t('settings.plugins.add.catalog'), icon: <PackageSearch size={14} />, onSelect: () => setTab('catalog') },
+                  { label: t('settings.plugins.installFolder'), icon: <FolderOpen size={14} />, onSelect: () => void installFolder() },
+                  { label: t('settings.plugins.add.npm'), icon: <Package size={14} />, onSelect: () => setNpmOpen(true) }
+                ]}
+                onClose={() => setAddMenu(null)}
               />
             )}
-            {open[id] === 'logs' && <PluginLogs lines={logs[id] ?? null} onRefresh={() => void readLogs(id)} />}
-            {open[id] === 'inspect' && <PluginInspector id={id} nonce={inspectNonce} />}
-            {open[id] === 'access' && <PluginAccess id={id} name={str(p.displayName) || id} nonce={inspectNonce} />}
-          </div>
-        )
-      })}
-      {/* PE-D part 3: under the installed plugins, what removed ones left */}
-      <KeptDataList kept={kept} busy={installHolds(installing)} onDelete={(id) => void deleteKept(id)} />
-      {/* Phase 4: Safe Mode, and the catalog */}
-      <h3 className="settings-subhead">{t('settings.plugins.safeMode.title')}</h3>
-      {safeMode && <p className="settings-hint is-warning">{t('settings.plugins.safeMode.banner')}</p>}
-      {safeMode && safeModeLine(safeModeWhy, t) !== null && <p className="settings-hint is-warning">{safeModeLine(safeModeWhy, t)}</p>}
-      <p className="settings-hint">{t('settings.plugins.safeMode.hint')}</p>
-      <div className="remote-actions">
-        <button
-          className="settings-gen-refresh"
-          disabled={installBlocked(listFailure?.code ?? null)}
-          onClick={() =>
-            void window.api.plugins
-              .safeMode(!safeMode)
-              .catch(failed)
-              .then((r) => {
-                if (!r.ok) toast.error(failureLine(r, t))
-                reload()
-              })
-          }
-        >
-          {safeMode ? t('settings.plugins.safeMode.turnOff') : t('settings.plugins.safeMode.turnOn')}
-        </button>
+          </>
+        )}
+        {tab === 'catalog' && <PluginCatalog installed={plugins} onChanged={reload} progress={progress} onCancel={(id) => void cancel(id)} during={during} onFailed={setAlert} iconOf={iconOf} />}
+        {/* The person, 2026-12-08: which plugins show a button on the left rail, and in what order */}
+        {tab === 'rail' && <PluginRailSettings views={rail.views} hidden={rail.hidden} onToggle={rail.onToggle} onMove={rail.onMove} />}
+        {tab === 'advanced' && (
+          <>
+            {/* Phase 4: Safe Mode */}
+            <section className="plugins-box">
+              <div className="plugins-box-line">
+                <div className="plugins-box-text">
+                  <h3 className="settings-subhead">{t('settings.plugins.safeMode.title')}</h3>
+                  <p className="settings-hint">{t('settings.plugins.safeMode.hint')}</p>
+                </div>
+                <button
+                  className="settings-gen-refresh"
+                  disabled={installBlocked(listFailure?.code ?? null)}
+                  onClick={() =>
+                    void window.api.plugins
+                      .safeMode(!safeMode)
+                      .catch(failed)
+                      .then((r) => {
+                        if (!r.ok) toast.error(failureLine(r, t))
+                        reload()
+                      })
+                  }
+                >
+                  {safeMode ? t('settings.plugins.safeMode.turnOff') : t('settings.plugins.safeMode.turnOn')}
+                </button>
+              </div>
+            </section>
+            {/* PE-D part 3: what removed plugins left */}
+            <section className="plugins-box">
+              <KeptDataList kept={kept} busy={installHolds(installing)} onDelete={(id) => void deleteKept(id)} />
+            </section>
+            {/* PE-D part 2a and PE-C: the automatic catalog check, and one's own catalog */}
+            <CatalogSource />
+          </>
+        )}
       </div>
-      <h3 className="settings-subhead">{t('settings.plugins.catalog.title')}</h3>
-      <PluginCatalog installed={plugins} onChanged={reload} progress={progress} onCancel={(id) => void cancel(id)} during={during} onFailed={setAlert} />
       <ProgressAnnouncer progress={progress} alert={alert} />
     </div>
   )
@@ -508,9 +641,39 @@ export function ProgressAnnouncer({ progress, alert }: { progress: Record<string
   )
 }
 
-/** One installed plugin as spec §30 draws it. */
-export function PluginCard({
+/** What a row's More menu holds (the person, 2026-12-08): Logs, Inspect, Access for a plugin with panels, auto-update on
+ *  or off for an install from the catalog that is set (PE-D part 2b), and Remove apart. Configure has its own button. */
+export function installedMenu(
+  plugin: Record<string, unknown>,
+  h: { onLogs: () => void; onRemove: () => void; onInspect?: () => void; onAccess?: () => void; onAutoUpdate?: (on: boolean) => void },
+  t: ReturnType<typeof useI18n>['t']
+): MenuItem[] {
+  const auto = plugin.autoUpdate
+  return [
+    { label: t('settings.plugins.logs'), icon: <ScrollText size={14} />, onSelect: h.onLogs },
+    ...(h.onInspect ? [{ label: t('settings.plugins.inspect'), icon: <Info size={14} />, onSelect: h.onInspect }] : []),
+    ...(h.onAccess ? [{ label: t('settings.plugins.access'), icon: <KeyRound size={14} />, onSelect: h.onAccess }] : []),
+    ...(typeof auto === 'boolean' && h.onAutoUpdate
+      ? [
+          {
+            label: auto ? t('settings.plugins.autoUpdate.turnOff') : t('settings.plugins.autoUpdate.turnOn'),
+            title: t('settings.plugins.autoUpdate.hint'),
+            icon: <RefreshCw size={14} />,
+            onSelect: () => h.onAutoUpdate?.(!auto)
+          }
+        ]
+      : []),
+    'separator',
+    { label: t('settings.plugins.remove'), icon: <Trash2 size={14} />, danger: true, onSelect: h.onRemove }
+  ]
+}
+
+/** One installed plugin on the Installed tab (the person, 2026-12-08, the B mockup): its rail icon, name and description,
+ *  status, version, the switch that enables it, Configure, and More (installedMenu). Under it, only what needs the
+ *  person: an update, Start again, a revoked or rolled back version, why it does not run, an install in flight. */
+export function InstalledRow({
   plugin,
+  icon,
   busy,
   onConfigure,
   onToggle,
@@ -525,7 +688,9 @@ export function PluginCard({
   onCancel
 }: {
   plugin: Record<string, unknown>
-  /** A change to it, or an install, is in flight: its buttons wait, Logs too, since a read would wait behind it. */
+  /** The icon its sidebar view names (plugin rail icons); absent, the puzzle. */
+  icon?: string
+  /** A change to it, or an install, is in flight: its controls wait, Logs too, since a read would wait behind it. */
   busy: boolean
   onConfigure: () => void
   onToggle: (enabled: boolean) => void
@@ -533,124 +698,123 @@ export function PluginCard({
   onStartAgain: () => void
   onRemove: () => void
   onLogs: () => void
-  /** Opens the Plugin Inspector (Phase 2 remaining); absent: no button. */
+  /** Opens the Plugin Inspector (Phase 2 remaining); absent: not in the menu. */
   onInspect?: () => void
-  /** Opens what its panels were allowed (PE-B part 1); absent: no button. */
+  /** Opens what its panels were allowed (PE-B part 1); absent: not in the menu. */
   onAccess?: () => void
   /** PE-D part 2b: installs the update the row offers; absent, or with no update: no button. */
   onUpdate?: () => void
-  /** PE-D part 2b: turns auto-update on or off; shown only on a row that can have it. */
+  /** PE-D part 2b: turns auto-update on or off, from the menu of a row that can have it. */
   onAutoUpdate?: (on: boolean) => void
   /** PE-E part 1: the Host's record of an install of this plugin in flight (an update, an auto-update), and its Cancel. */
   progress?: Record<string, unknown>
   onCancel?: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const id = str(plugin.id)
+  const name = str(plugin.displayName) || id
   const status = str(plugin.status)
-  const enabled = plugin.enabled === true
-  const capabilities = list(plugin.capabilities)
-  const permissions = list(plugin.permissions)
+  const description = str(plugin.description)
   const reason = str(plugin.reason)
   const dev = plugin.dev === true
   const source = (typeof plugin.source === 'object' && plugin.source !== null ? plugin.source : {}) as { kind?: unknown; path?: unknown }
-  const devFolder = source.kind === 'folder' ? str(source.path) : ''
+  const devFolder = dev && source.kind === 'folder' ? str(source.path) : ''
   const checking = checkingLabel(plugin, t)
   const rolledBack = rolledBackLine(plugin, t)
-  const updateTo = typeof plugin.update === 'object' && plugin.update !== null ? str((plugin.update as { version?: unknown }).version) : ''
+  const revoked = typeof plugin.revoked === 'string' ? plugin.revoked : null
+  const updateTo = onUpdate && typeof plugin.update === 'object' && plugin.update !== null ? str((plugin.update as { version?: unknown }).version) : ''
+  // PE-J: its catalog says it is no longer maintained; the reason is among the notices
+  const deprecated = isObject(plugin.deprecated) && typeof plugin.deprecated.reason === 'string'
+  // PE-D part 2a: an update, what to install instead of a revoked version, a revocation of a copy from elsewhere
+  const notices = [...noticeLines(plugin, t), ...autoUpdateLines(plugin, t)]
+  const failed = status === 'failed'
+  const notes = devFolder !== '' || revoked !== null || rolledBack !== null || notices.length > 0 || reason !== '' || (progress !== undefined && onCancel !== undefined) || updateTo !== '' || failed
   return (
-    <>
-      <div className="plugin-head">
-        <span className="plugin-name">{str(plugin.displayName) || id}</span>
-        <span className={`plugin-trust is-${trustClass(plugin.trust)}`}>{trustLabel(plugin.trust, t)}</span>
-        {/* PE-B part 3: an install astera plugins dev made, beside its trust level */}
-        {dev && <span className="plugin-trust plugin-dev">{t('settings.plugins.dev')}</span>}
-        {/* PE-J: its catalog says it is no longer maintained; the reason is among the notices below */}
-        {typeof plugin.deprecated === 'object' && plugin.deprecated !== null && typeof (plugin.deprecated as { reason?: unknown }).reason === 'string' && (
-          <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>
-        )}
-        <span className={`plugin-status is-${status}`}>{statusLabel(status, t)}</span>
-        {/* PE-D part 1: a new copy under its check, beside its status */}
-        {checking !== null && <span className="plugin-status is-checking">{checking}</span>}
-      </div>
-      <span className="settings-hint">
-        {id} · {t('settings.plugins.version', { version: str(plugin.version) })}
-      </span>
-      {dev && devFolder !== '' && <span className="settings-hint">{t('settings.plugins.devFrom', { path: devFolder })}</span>}
-      {str(plugin.description) !== '' && <span className="settings-hint">{str(plugin.description)}</span>}
-      {/* Phase 4: where it came from, and a version the catalog revoked */}
-      {(plugin.source as { kind?: unknown } | undefined)?.kind === 'catalog' && <span className="settings-hint">{t('settings.plugins.fromCatalog')}</span>}
-      {typeof plugin.revoked === 'string' && <span className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: plugin.revoked })}</span>}
-      {rolledBack !== null && <span className="settings-hint is-warning">{rolledBack}</span>}
-      {/* PE-D part 2a: an update, what to install instead of a revoked version, a revocation of a copy from elsewhere */}
-      {[...noticeLines(plugin, t), ...autoUpdateLines(plugin, t)].map((l) => (
-        <span key={l.text} className={`settings-hint${l.warning ? ' is-warning' : ''}`}>
-          {l.text}
+    <div className="plugin-row">
+      <div className="plugin-row-main">
+        <span className="plugin-tile" aria-hidden="true">
+          <SidebarIcon name={icon} size={16} />
         </span>
-      ))}
-      {/* PE-D part 2b: auto-update, on a row that can have it */}
-      {typeof plugin.autoUpdate === 'boolean' && onAutoUpdate && (
-        <label className="settings-row plugin-auto-update" title={t('settings.plugins.autoUpdate.hint')}>
-          <span>{t('settings.plugins.autoUpdate')}</span>
-          <input type="checkbox" checked={plugin.autoUpdate} disabled={busy} onChange={(e) => onAutoUpdate(e.target.checked)} />
-        </label>
-      )}
-      {progress && onCancel && <InstallProgress record={progress} onCancel={onCancel} />}
-      {reason !== '' && <span className={`settings-hint${status === 'failed' || status === 'incompatible' ? ' is-warning' : ''}`}>{reasonLine(reason, t)}</span>}
-      {capabilities.length > 0 && (
-        <div className="plugin-facts">
-          <span className="settings-field-label">{t('settings.plugins.capabilities')}</span>
-          <span>{capabilities.join(', ')}</span>
+        <div className="plugin-row-text">
+          <div className="plugin-row-name">
+            <span className="plugin-name">{name}</span>
+            {/* PE-B part 3: an install astera plugins dev made */}
+            {dev && <span className="plugin-trust plugin-dev">{t('settings.plugins.dev')}</span>}
+            {deprecated && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
+          </div>
+          {description !== '' && (
+            <span className="plugin-row-desc" title={description}>
+              {description}
+            </span>
+          )}
+        </div>
+        <span className="plugin-row-status">
+          <span className={`plugin-status is-${status}`}>{statusLabel(status, t)}</span>
+          {/* PE-D part 1: a new copy under its check, beside its status */}
+          {checking !== null && <span className="plugin-status is-checking">{checking}</span>}
+        </span>
+        <span className="plugin-row-version">{str(plugin.version)}</span>
+        <input
+          type="checkbox"
+          role="switch"
+          className="plugin-switch"
+          aria-label={t('settings.plugins.switch', { name })}
+          checked={plugin.enabled === true}
+          disabled={busy}
+          onChange={(e) => onToggle(e.target.checked)}
+        />
+        <span className="plugin-row-actions">
+          <button className="plugin-icon-btn" aria-label={t('settings.plugins.configureOf', { name })} title={t('settings.plugins.configure')} disabled={busy} onClick={onConfigure}>
+            <Settings size={15} aria-hidden="true" />
+          </button>
+          <button
+            className="plugin-icon-btn"
+            aria-label={t('settings.plugins.moreOf', { name })}
+            title={t('settings.plugins.moreOf', { name })}
+            aria-haspopup="menu"
+            disabled={busy}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              setMenu({ x: r.right, y: r.bottom + 4 })
+            }}
+          >
+            <Ellipsis size={15} aria-hidden="true" />
+          </button>
+        </span>
+      </div>
+      {notes && (
+        <div className="plugin-row-notes">
+          {devFolder !== '' && <span className="settings-hint">{t('settings.plugins.devFrom', { path: devFolder })}</span>}
+          {/* Phase 4: a version the catalog revoked */}
+          {revoked !== null && <span className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: revoked })}</span>}
+          {rolledBack !== null && <span className="settings-hint is-warning">{rolledBack}</span>}
+          {notices.map((l) => (
+            <span key={l.text} className={`settings-hint${l.warning ? ' is-warning' : ''}`}>
+              {l.text}
+            </span>
+          ))}
+          {progress && onCancel && <InstallProgress record={progress} onCancel={onCancel} />}
+          {reason !== '' && <span className={`settings-hint${failed || status === 'incompatible' ? ' is-warning' : ''}`}>{reasonLine(reason, t)}</span>}
+          {(updateTo !== '' || failed) && (
+            <div className="remote-actions">
+              {updateTo !== '' && (
+                <button className="settings-gen-refresh" disabled={busy} onClick={onUpdate}>
+                  {t('settings.plugins.updateTo', { version: updateTo })}
+                </button>
+              )}
+              {failed && (
+                <button className="settings-gen-refresh" disabled={busy} onClick={onStartAgain}>
+                  {t('settings.plugins.startAgain')}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
-      <div className="plugin-facts">
-        <span className="settings-field-label">{t('settings.plugins.permissions')}</span>
-        <span>
-          {permissions.length === 0
-            ? t('settings.plugins.noPermissions')
-            : permissions.map((p, i) => (
-                <span key={p} title={p}>
-                  {i > 0 ? ', ' : ''}
-                  {permissionLabel(p, t)}
-                </span>
-              ))}
-        </span>
-      </div>
-      <div className="remote-actions">
-        {onUpdate && updateTo !== '' && (
-          <button className="settings-gen-refresh" disabled={busy} onClick={onUpdate}>
-            {t('settings.plugins.updateTo', { version: updateTo })}
-          </button>
-        )}
-        <button className="settings-gen-refresh" disabled={busy} onClick={onConfigure}>
-          {t('settings.plugins.configure')}
-        </button>
-        {status === 'failed' && (
-          <button className="settings-gen-refresh" disabled={busy} onClick={onStartAgain}>
-            {t('settings.plugins.startAgain')}
-          </button>
-        )}
-        <button className="settings-gen-refresh" disabled={busy} onClick={() => onToggle(!enabled)}>
-          {enabled ? t('settings.plugins.disable') : t('settings.plugins.enable')}
-        </button>
-        <button className="settings-gen-refresh" disabled={busy} onClick={onLogs}>
-          {t('settings.plugins.logs')}
-        </button>
-        {onInspect && (
-          <button className="settings-gen-refresh" disabled={busy} onClick={onInspect}>
-            {t('settings.plugins.inspect')}
-          </button>
-        )}
-        {onAccess && (
-          <button className="settings-gen-refresh" disabled={busy} onClick={onAccess}>
-            {t('settings.plugins.access')}
-          </button>
-        )}
-        <button className="ghost danger" disabled={busy} onClick={onRemove}>
-          {t('settings.plugins.remove')}
-        </button>
-      </div>
-    </>
+      {/* Right aligned under its button: the menu flips back inside the window when it would leave it */}
+      {menu !== null && <ContextMenu x={menu.x - 200} y={menu.y} items={installedMenu(plugin, { onLogs, onRemove, onInspect, onAccess, onAutoUpdate }, t)} onClose={() => setMenu(null)} />}
+    </div>
   )
 }
 
@@ -768,14 +932,13 @@ export function PluginSettingsForm({
   )
 }
 
-/** The tail of a plugin's log, its secrets already redacted by the Host (design P13). */
-/** The kept data of removed plugins (PE-D part 3), each with Delete; nothing when there is none. */
-export function KeptDataList({ kept, busy, onDelete }: { kept: Record<string, unknown>[]; busy: boolean; onDelete: (id: string) => void }): React.JSX.Element | null {
+/** The kept data of removed plugins (PE-D part 3), each with Delete, on the Advanced tab: says so when there is none. */
+export function KeptDataList({ kept, busy, onDelete }: { kept: Record<string, unknown>[]; busy: boolean; onDelete: (id: string) => void }): React.JSX.Element {
   const { t } = useI18n()
-  if (kept.length === 0) return null
   return (
     <>
       <h3 className="settings-subhead">{t('settings.plugins.kept.title')}</h3>
+      {kept.length === 0 && <p className="settings-hint">{t('settings.plugins.kept.none')}</p>}
       {kept.map((k) => (
         <div key={str(k.id)} className="remote-actions">
           <span className="settings-hint remote-actions-grow">{keptLine(k, t)}</span>
@@ -788,6 +951,7 @@ export function KeptDataList({ kept, busy, onDelete }: { kept: Record<string, un
   )
 }
 
+/** The tail of a plugin's log, its secrets already redacted by the Host (design P13). */
 export function PluginLogs({ lines, onRefresh }: { lines: string[] | null; onRefresh: () => void }): React.JSX.Element {
   const { t } = useI18n()
   const box = useRef<HTMLPreElement>(null)

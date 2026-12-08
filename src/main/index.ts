@@ -28,6 +28,7 @@ import { createCore, type Core } from './core'
 import { clearAppRunning, markAppRunning } from '../core/host/pidFile'
 import { flushAllLogsSync, lineLog } from '../core/log/logWriter'
 import { createHeldNotifications } from './heldNotifications'
+import { watchLeaving } from './leaving'
 import { applyLoginPath } from './loginPath'
 import { startUp, startingPageUrl, loadInto, storedTheme } from './startup'
 import type { Theme } from '../core/theme/themes'
@@ -200,7 +201,8 @@ const resumeTextDep = (
       ? (tabResumeTextRef?.(sessionId, form) ?? Promise.resolve(null))
       : Promise.resolve(null)
 let tray: Tray | null = null
-let quitting = false
+// On its way out: a quit, or an update's install, which on macOS closes the windows before before-quit (leaving.ts)
+const isLeaving = watchLeaving(app, squirrel)
 let mainWindow: BrowserWindow | null = null // focus target for the single-instance second-instance event
 // Notifications currently on screen, held so a collected one does not lose its click (heldNotifications.ts).
 const liveNotifications = createHeldNotifications()
@@ -402,8 +404,8 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   registerPreviewCapture(app.getPath('userData'))
 
   // Closing the window (X) minimizes to the tray on Windows and macOS — whether or not sessions
-  // exist. There the only real quit path is the tray 'Quit' menu (app.quit): app.quit sets
-  // quitting=true in before-quit, which is what lets a close through this guard.
+  // exist. There the only real quit paths are the tray 'Quit' menu (app.quit) and the update's install
+  // (autoUpdater.quitAndInstall); isLeaving says either has begun, which is what lets a close through this guard.
   //
   // **Linux closes for real.** A tray icon cannot be relied on there — GNOME shows none without an
   // AppIndicator extension — so hiding the window would leave the app running with nothing to click
@@ -414,7 +416,7 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   // closes on Linux, so minimizing is what keeps them alive.
   win.on('close', (e) => {
     if (process.platform === 'linux') return
-    if (!quitting) {
+    if (!isLeaving()) {
       e.preventDefault()
       win.hide()
     }
@@ -688,7 +690,7 @@ app.whenReady().then(async () => {
     createClient: (appToken) => createSocketClient(appToken),
     // Guards the race where the config load promise resolves after before-quit — while quitting,
     // do not open a new socket.
-    isQuitting: () => quitting
+    isQuitting: isLeaving
   })
   slackInboxControllerRef = slackInboxController
   // Who owns Slack (Slack in the Host, P4, P5): this app, or a Host that announced `slack-owner`. Nothing
@@ -1668,7 +1670,6 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
-  quitting = true
   slackOwnershipRef?.dispose() // no hand-back may open a socket while quitting
   slackOwnershipRef = null
   void slackInboxControllerRef?.stop() // Slack inbound socket cleanup — a failure must not block quit

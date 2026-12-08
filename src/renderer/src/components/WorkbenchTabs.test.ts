@@ -130,4 +130,10 @@ describe('a plugin panel tab', () => {
     expect(html).toContain('title="Hello\nHello panel"')
     expect(html).toMatch(/lucide-puzzle/)
   })
+
+  // Plugin rail icons (2026-12-08): the tab wears the icon its plugin's sidebar view names, as the rail button does
+  it('draws the icon its plugin names, and the puzzle for none or one Astera does not draw', () => {
+    expect(render([{ tabId: 'plugin:db:explorer', kind: 'plugin', title: 'Database', pluginName: 'Database Explorer', icon: 'database' }])).toMatch(/lucide-database/)
+    expect(render([{ tabId: 'plugin:db:explorer', kind: 'plugin', title: 'Database', pluginName: 'Database Explorer', icon: 'rocket' }])).toMatch(/lucide-puzzle/)
+  })
 })

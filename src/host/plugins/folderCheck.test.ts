@@ -234,6 +234,20 @@ describe('checkPluginFolder', () => {
       }
     })
 
+    // Plugin rail icons (2026-12-08): a name Astera does not draw installs with the puzzle, and validate says so
+    it('warns SIDEBAR_ICON_UNKNOWN for a sidebar view naming an icon Astera does not draw, and not for one it does', async () => {
+      const withIcon = (icon: unknown) => ({
+        astera: { ...uiPlugin().astera, contributes: { ...uiPlugin().astera.contributes, sidebar: [{ id: 'side', title: 'Side', panel: 'main', icon }] } }
+      })
+      expect(await warned(withIcon('rocket-ship'))).toEqual([
+        { code: 'SIDEBAR_ICON_UNKNOWN', field: 'astera.contributes.sidebar', message: expect.stringMatching(/side.*rocket-ship.*puzzle/s) }
+      ])
+      await fresh()
+      expect(await warned(withIcon(3))).toEqual([{ code: 'SIDEBAR_ICON_UNKNOWN', field: 'astera.contributes.sidebar', message: expect.stringContaining('side') }])
+      await fresh()
+      expect(await warned(withIcon('database'))).toEqual([])
+    })
+
     it('puts its warnings after INCOMPATIBLE', async () => {
       const w = await warned({ license: undefined, engines: { astera: '>=9.0.0' } })
       expect(w.map((x) => x.code)).toEqual(['INCOMPATIBLE', 'LICENSE_MISSING'])

@@ -16,7 +16,7 @@ describe('the HTTP API client’s manifest', () => {
     if (!parsed.ok) throw new Error(parsed.problems.join('; '))
     const m = parsed.manifest
     expect(m.name).toBe('@astera-app/http-client')
-    expect(m.version).toBe('0.2.0')
+    expect(m.version).toBe('0.2.1')
     expect(m.trust).toBe('trusted')
     expect(m.entry).toBe('index.mjs')
     expect(m.ui).toBe('ui/index.html')
@@ -25,7 +25,7 @@ describe('the HTTP API client’s manifest', () => {
     expect(m.contributes).toEqual({
       panels: [{ id: 'client', title: 'HTTP' }],
       commands: [{ id: 'open', title: 'Open HTTP client', panel: 'client' }],
-      sidebar: [{ id: 'side', title: 'HTTP', panel: 'client' }]
+      sidebar: [{ id: 'side', title: 'HTTP', panel: 'client', icon: 'globe' }]
     })
     expect(m.network).toBeUndefined()
   })

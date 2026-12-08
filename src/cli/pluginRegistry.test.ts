@@ -45,6 +45,19 @@ describe('plugins publish', () => {
     expect(v.sha256).toBe(b.sha256)
     expect(v.sizeBytes).toBe((await fs.stat(b.file as string)).size)
     expect(b.uploaded).toBe(false)
+    // hello-panel's sidebar view names no icon: the entry names none
+    expect(b.entry).not.toHaveProperty('icon')
+  })
+
+  // The person, 2026-12-08: the catalog card draws the icon the plugin's sidebar view names, before it is installed
+  it('names in the entry the icon of the plugin’s sidebar view', async () => {
+    await copyPluginFolder(path.join(examples, 'hello-panel'), path.join(dir, 'hello'))
+    const file = path.join(dir, 'hello', 'package.json')
+    const pkg = JSON.parse(await fs.readFile(file, 'utf8')) as { astera: { contributes: { sidebar: Record<string, unknown>[] } } }
+    pkg.astera.contributes.sidebar[0].icon = 'database'
+    await fs.writeFile(file, JSON.stringify(pkg))
+    const b = await okBody('plugins-publish', { path: 'hello', artifactUrl: 'artifacts/astera-hello-panel-0.1.0.tgz', publisher: 'example', category: 'development' })
+    expect(b.entry).toMatchObject({ id: 'astera-hello-panel', icon: 'database' })
   })
 
   it('needs an artifact address and a publisher, and refuses a category the catalog does not have', async () => {
@@ -150,6 +163,8 @@ describe('plugins registry-validate, docs and screenshots', () => {
     expect(await problemsOf()).toBe('')
     const cases: [Record<string, unknown>, string][] = [
       [{ docsUrl: 'http://example.invalid/docs' }, 'astera-hello-panel: docsUrl must be an https address'],
+      [{ icon: 'not-an-icon' }, 'astera-hello-panel: icon not-an-icon is not one of Astera’s sidebar icons'],
+      [{ icon: 3 }, 'astera-hello-panel: icon 3 is not one of Astera’s sidebar icons'],
       [{ screenshots: Array.from({ length: 7 }, () => ({ path: 'shots/a.png', sha256: sha(PNG), alt: 'x' })) }, 'astera-hello-panel: at most 6 screenshots'],
       [{ screenshots: [{ path: '../a.png', sha256: sha(PNG), alt: 'x' }] }, 'astera-hello-panel: screenshot ../a.png must be a .png or .webp file beside the index'],
       [{ screenshots: [{ path: 'shots/c.png', sha256: sha(PNG), alt: 'x' }] }, 'astera-hello-panel: screenshot shots/c.png is missing'],
@@ -308,9 +323,10 @@ describe('PE-C registry tools', () => {
   it('registry-stamp sets sequence, generatedAt and expires from the deployed index and now', async () => {
     await write('deployed.json', idx({ sequence: 4 }))
     await write('index.json', idx({ sequence: 4, generatedAt: '2026-01-01T00:00:00Z', expires: '2026-02-01T00:00:00Z' }))
-    expect(await okAt('plugins-registry-stamp', { path: 'index.json', previous: 'deployed.json' })).toEqual({ sequence: 5, generatedAt: '2027-01-01T00:00:00Z', expires: '2027-04-01T00:00:00Z' })
+    // 180 days ahead by default, the most the official catalog may say (the person, 2026-12-08: fewer re-signings)
+    expect(await okAt('plugins-registry-stamp', { path: 'index.json', previous: 'deployed.json' })).toEqual({ sequence: 5, generatedAt: '2027-01-01T00:00:00Z', expires: '2027-06-30T00:00:00Z' })
     const text = await fs.readFile(path.join(dir, 'index.json'), 'utf8')
-    expect(JSON.parse(text)).toMatchObject({ sequence: 5, generatedAt: '2027-01-01T00:00:00Z', expires: '2027-04-01T00:00:00Z' })
+    expect(JSON.parse(text)).toMatchObject({ sequence: 5, generatedAt: '2027-01-01T00:00:00Z', expires: '2027-06-30T00:00:00Z' })
     expect(text.endsWith('}\n')).toBe(true)
     const r = await runAt('plugins-registry-stamp', { path: 'index.json', previous: 'deployed.json', days: '181' })
     expect(r.ok === false && r.error.code).toBe('INVALID_ARGUMENTS')

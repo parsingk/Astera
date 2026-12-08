@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { inSafeMode, panelCommands, panelInfo, panelsForFile, pluginRowsOf, pluginThemesOf, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
+import { inSafeMode, movedOrder, orderedViews, panelCommands, panelIconOf, panelInfo, panelsForFile, pluginRowsOf, pluginThemesOf, railViews, sidebarViewsOf, statusItemsOf, unusablePlugin, type PluginRow } from './pluginRows'
+import type { ContributionKey } from './manifest'
 
 const row = (over: Partial<PluginRow> = {}): PluginRow => ({
   id: 'hello-panel',
@@ -159,6 +160,100 @@ describe('sidebarViewsOf', () => {
     expect(sidebarViewsOf([withSide({ status: 'failed' })])).toEqual([])
     expect(sidebarViewsOf([withSide({ ui: undefined })])).toEqual([])
     expect(sidebarViewsOf([withSide({ contributes: { commands: [], panels: [], sidebar: [{ id: 'side', title: 'S', panel: 'hello' }] } })])).toEqual([])
+  })
+
+  // Plugin rail icons (2026-12-08): the icon a view names reaches the rail when it is one Astera draws
+  it('carries a view’s icon from the Host’s list when Astera draws it, and none otherwise', () => {
+    const listed = (icon: unknown) =>
+      pluginRowsOf({
+        plugins: [{ id: 'hello-panel', dir: '/p/hello', displayName: 'Hello', enabled: true, status: 'ready', ui: 'ui/index.html', permissions: ['panels.register'], contributes: { commands: [], panels: [{ id: 'hello', title: 'Hello' }], sidebar: [{ id: 'side', title: 'Hello side', panel: 'hello', icon }] } }]
+      })
+    expect(sidebarViewsOf(listed('database'))[0]).toMatchObject({ key: 'hello-panel:side', icon: 'database' })
+    expect(sidebarViewsOf(listed('rocket-ship'))[0]).not.toHaveProperty('icon')
+    expect(sidebarViewsOf(listed(undefined))[0]).not.toHaveProperty('icon')
+  })
+
+  // The person, 2026-12-08: the rail shows the plugins chosen for it, as many as fit, and the More menu the rest
+  describe('railViews', () => {
+    const v = (n: number) => ({ key: `p${n}:side` as ContributionKey, pluginId: `p${n}`, viewId: 'side', panelId: 'main', title: `P${n}`, pluginName: `Plugin ${n}` })
+    const five = [1, 2, 3, 4, 5].map(v)
+    const keys = (xs: { key: string }[]) => xs.map((x) => x.key)
+
+    it('puts every view on the rail while it fits and none is hidden', () => {
+      expect(railViews(five, [], 5)).toEqual({ rail: five, more: [] })
+      expect(railViews(five, [], Infinity)).toEqual({ rail: five, more: [] })
+    })
+
+    it('leaves a hidden view to the More menu, which then takes a place of its own', () => {
+      const r = railViews(five, ['p2:side'], 5)
+      expect(keys(r.rail)).toEqual(['p1:side', 'p3:side', 'p4:side', 'p5:side'])
+      expect(keys(r.more)).toEqual(['p2:side'])
+      // Four shown and the More button need five places
+      expect(keys(railViews(five, ['p2:side'], 4).rail)).toEqual(['p1:side', 'p3:side', 'p4:side'])
+    })
+
+    it('moves what does not fit to the More menu, before the hidden ones, keeping one place for its button', () => {
+      const r = railViews(five, ['p1:side'], 3)
+      expect(keys(r.rail)).toEqual(['p2:side', 'p3:side'])
+      expect(keys(r.more)).toEqual(['p4:side', 'p5:side', 'p1:side'])
+      expect(railViews(five, [], 1)).toEqual({ rail: [], more: five })
+      expect(railViews(five, [], 0)).toEqual({ rail: [], more: five })
+    })
+  })
+
+  // The person, 2026-12-08: the rail's plugin buttons in the order they dragged them to
+  describe('orderedViews', () => {
+    const v = (n: number) => ({ key: `p${n}:side` as ContributionKey, pluginId: `p${n}`, viewId: 'side', panelId: 'main', title: `P${n}`, pluginName: `Plugin ${n}` })
+    const four = [1, 2, 3, 4].map(v)
+    const keys = (xs: { key: string }[]) => xs.map((x) => x.key)
+
+    it('puts the ordered views first in their order, and the others after them as given', () => {
+      expect(keys(orderedViews(four, ['p3:side', 'p1:side']))).toEqual(['p3:side', 'p1:side', 'p2:side', 'p4:side'])
+      expect(orderedViews(four, [])).toEqual(four)
+    })
+
+    it('passes over an ordered key whose view is gone', () => {
+      expect(keys(orderedViews(four, ['gone:side', 'p4:side']))).toEqual(['p4:side', 'p1:side', 'p2:side', 'p3:side'])
+    })
+  })
+
+  describe('movedOrder', () => {
+    const v = (n: number) => ({ key: `p${n}:side` as ContributionKey, pluginId: `p${n}`, viewId: 'side', panelId: 'main', title: `P${n}`, pluginName: `Plugin ${n}` })
+    const four = [1, 2, 3, 4].map(v)
+
+    it('moves a view in front of a place in the shown order, and names every view from then on', () => {
+      // p4 in front of p1, from no order yet
+      expect(movedOrder(four, [], 3, 0)).toEqual(['p4:side', 'p1:side', 'p2:side', 'p3:side'])
+      // p1 to the very end
+      expect(movedOrder(four, [], 0, 4)).toEqual(['p2:side', 'p3:side', 'p4:side', 'p1:side'])
+      // In the shown order p3, p1, p2, p4: p2 (2) in front of p3 (0)
+      expect(movedOrder(four, ['p3:side', 'p1:side'], 2, 0)).toEqual(['p2:side', 'p3:side', 'p1:side', 'p4:side'])
+    })
+
+    it('keeps a stored key whose view is gone, after the shown ones, so a plugin installed again keeps a place', () => {
+      expect(movedOrder(four, ['gone:side', 'p2:side'], 0, 2)).toEqual(['p1:side', 'p2:side', 'p3:side', 'p4:side', 'gone:side'])
+    })
+
+    it('changes nothing for a drop on its own place or out of range', () => {
+      expect(movedOrder(four, [], 1, 1)).toEqual(['p1:side', 'p2:side', 'p3:side', 'p4:side'])
+      expect(movedOrder(four, [], 1, 2)).toEqual(['p1:side', 'p2:side', 'p3:side', 'p4:side'])
+      expect(movedOrder(four, [], 9, 0)).toEqual(['p1:side', 'p2:side', 'p3:side', 'p4:side'])
+    })
+  })
+
+  // Plugin rail icons: a panel tab wears the icon of the sidebar view that shows it, else its plugin's first one
+  it('names the icon a panel tab wears', () => {
+    const p = withSide({
+      contributes: {
+        commands: [],
+        panels: [{ id: 'hello', title: 'Hello' }, { id: 'other', title: 'Other' }],
+        sidebar: [{ id: 'side', title: 'Hello side', panel: 'hello', icon: 'database' }]
+      }
+    })
+    expect(panelIconOf([p], 'hello-panel', 'hello')).toBe('database')
+    expect(panelIconOf([p], 'hello-panel', 'other')).toBe('database')
+    expect(panelIconOf([withSide()], 'hello-panel', 'hello')).toBeUndefined()
+    expect(panelIconOf([p], 'gone', 'hello')).toBeUndefined()
   })
 
   it('leaves out a plugin not granted panels.register', () => {

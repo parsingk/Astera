@@ -21,7 +21,7 @@ describe('GitLab Integration’s manifest', () => {
   it('is a trusted plugin under the official scope that needs Astera 1.5.7', () => {
     const m = parsed()
     expect(m.name).toBe('@astera-app/gitlab-integration')
-    expect(m.version).toBe('0.1.0')
+    expect(m.version).toBe('0.1.1')
     expect(m.apiVersion).toBe('2')
     expect(m.trust).toBe('trusted')
     expect(m.entry).toBe('index.mjs')
@@ -45,7 +45,7 @@ describe('GitLab Integration’s manifest', () => {
     expect(parsed().contributes).toEqual({
       panels: [{ id: 'gitlab', title: 'GitLab' }],
       commands: [{ id: 'open', title: 'Open GitLab', panel: 'gitlab' }],
-      sidebar: [{ id: 'side', title: 'GitLab', panel: 'gitlab' }],
+      sidebar: [{ id: 'side', title: 'GitLab', panel: 'gitlab', icon: 'git-merge' }],
       statusBar: [{ id: 'proposals', text: 'GitLab', command: 'open' }]
     })
   })
@@ -68,6 +68,6 @@ describe('GitLab Integration’s manifest', () => {
   it('has no dependency, so its folder installs as it is, and a lock file for npm ci', () => {
     const pkg = json('package.json')
     expect(pkg.dependencies).toBeUndefined()
-    expect(json('package-lock.json').packages[''].version).toBe('0.1.0')
+    expect(json('package-lock.json').packages[''].version).toBe('0.1.1')
   })
 })
