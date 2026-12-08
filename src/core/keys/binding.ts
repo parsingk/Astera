@@ -37,6 +37,7 @@ export type ActionId =
   | 'session.new'
   | 'job.new'
   | 'kube.open'
+  | 'git.open'
   | 'context.attachSelection'
   | 'problems.open'
   | 'palette.open'
@@ -269,6 +270,14 @@ export function makeActions(platform: string): readonly ActionSpec[] {
       id: 'kube.open',
       defaults: [],
       descKey: 'shortcut.kube.open',
+      yieldsToTerminal: false,
+      swallowsWhenBlocked: false
+    },
+    {
+      // The rail's Git button (git panel design §2). No default key; the palette reaches it.
+      id: 'git.open',
+      defaults: [],
+      descKey: 'shortcut.git.open',
       yieldsToTerminal: false,
       swallowsWhenBlocked: false
     },

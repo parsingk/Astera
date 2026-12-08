@@ -4164,5 +4164,12 @@ export const ko = {
   'git.diff.next': '다음 변경',
   'git.diff.gone': '이 파일은 더 이상 바뀐 내용이 없습니다.',
   'git.diff.loading': 'diff 를 읽는 중…',
-  'git.diff.failed': 'diff 를 읽지 못했습니다.'
+  'git.diff.failed': 'diff 를 읽지 못했습니다.',
+  'git.rail': 'Git',
+  'git.tab': 'Git',
+  'shortcut.git.open': 'Git 패널 열기/닫기',
+  'action.blocked.noGit': 'git 이 설치되어 있지 않습니다',
+  'git.status.branch': '{branch} ↑{ahead} ↓{behind}',
+  'git.status.detached': '분리된 HEAD {sha}',
+  'git.status.changes': '커밋되지 않은 변경 {count}'
 } as const

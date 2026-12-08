@@ -3908,5 +3908,12 @@ export const en: Record<keyof typeof ko, string> = {
   'git.diff.next': 'Next change',
   'git.diff.gone': 'This file no longer has changes.',
   'git.diff.loading': 'Reading the diff…',
-  'git.diff.failed': 'Could not read the diff.'
+  'git.diff.failed': 'Could not read the diff.',
+  'git.rail': 'Git',
+  'git.tab': 'Git',
+  'shortcut.git.open': 'Toggle the Git panel',
+  'action.blocked.noGit': 'git is not installed',
+  'git.status.branch': '{branch} ↑{ahead} ↓{behind}',
+  'git.status.detached': 'Detached HEAD {sha}',
+  'git.status.changes': '{count} uncommitted changes'
 }

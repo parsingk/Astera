@@ -173,8 +173,9 @@ describe('plugin commands and tabs, final review', () => {
   })
 
   // M1: Ctrl+W closes a plugin's panel tab, a page as a browser tab is
+  // Git panel design §6: a Git diff tab closes the same way
   it('lets Ctrl+W close a plugin tab', () => {
-    expect(src).toMatch(/activeTab\?\.kind === 'kube' \|\| activeTab\?\.kind === 'plugin'\s*\? activeTabId/)
+    expect(src).toMatch(/activeTab\?\.kind === 'kube' \|\| activeTab\?\.kind === 'plugin' \|\| activeTab\?\.kind === 'git'\s*\? activeTabId/)
   })
 
   // M3: a list that cannot be read (the Host stopped, or did not answer) takes the plugins' commands down with it

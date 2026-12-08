@@ -69,6 +69,8 @@ export function BottomPanel({
   kubeCluster,
   kubeForwardCount,
   kubeForward,
+  gitAvailable,
+  gitPanel,
   logTabs,
   onCloseLogTab,
   logHost,
@@ -145,6 +147,10 @@ export function BottomPanel({
   /** The Port forwarding segment's count and body, built by App, which owns the forwards. */
   kubeForwardCount: number
   kubeForward: (switcher: React.ReactNode) => React.ReactNode
+  /** Whether to draw the Git tab: git is installed (git panel design §2). */
+  gitAvailable: boolean
+  /** The Git tab's body, built by App, which owns the panel's repository. Drawn only while the tab shows. */
+  gitPanel: () => React.ReactNode
   /** Pods' logs tabs, after the Kubernetes tab (spec 4.8). App keeps each one's view mounted in an element of its own
    *  (`logHost`) for the tab's life, so collapsing this panel does not stop its kubectl; the tab's body holds that
    *  element while the panel is open. */
@@ -277,6 +283,19 @@ export function BottomPanel({
                   {kubeFailures}
                 </span>
               )}
+            </span>
+          )}
+          {gitAvailable && (
+            <span
+              role="tab"
+              data-tab-id="git"
+              aria-selected={activeTab === 'git'}
+              tabIndex={0}
+              className={activeTab === 'git' ? 'bottom-tab on' : 'bottom-tab'}
+              onClick={() => onSelectTab('git')}
+              onKeyDown={tabKeyDown('git')}
+            >
+              {t('git.tab')}
             </span>
           )}
           {logTabs.map((tab) => (
@@ -483,6 +502,7 @@ export function BottomPanel({
             />
           </div>
         )}
+        {gitAvailable && activeTab === 'git' && <div className="bottom-body git-body">{gitPanel()}</div>}
         {logTabs.map((tab) => (
           <HostedBody key={tab.id} host={logHost(tab.id)} shown={activeTab === tab.id} />
         ))}

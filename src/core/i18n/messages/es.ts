@@ -3963,5 +3963,12 @@ export const es: Catalog = {
   'git.diff.next': 'Cambio siguiente',
   'git.diff.gone': 'Este archivo ya no tiene cambios.',
   'git.diff.loading': 'Leyendo el diff…',
-  'git.diff.failed': 'No se pudo leer el diff.'
+  'git.diff.failed': 'No se pudo leer el diff.',
+  'git.rail': 'Git',
+  'git.tab': 'Git',
+  'shortcut.git.open': 'Mostrar u ocultar el panel de Git',
+  'action.blocked.noGit': 'git no está instalado',
+  'git.status.branch': '{branch} ↑{ahead} ↓{behind}',
+  'git.status.detached': 'HEAD separado {sha}',
+  'git.status.changes': '{count} cambios sin confirmar'
 }

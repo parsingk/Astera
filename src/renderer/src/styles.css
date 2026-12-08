@@ -2620,6 +2620,15 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 }
 .statusbar .status-plugin:hover { background: rgba(255, 255, 255, 0.08); }
 .statusbar .status-plugin:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+/* The project's branch (git panel design §2): first in the bar, plain text in its ink like a plugin's item, a button only
+   by its hover; a click opens the Git tab */
+.statusbar .status-git {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 40ch; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; padding: 2px 6px; font: inherit; line-height: 1.4; color: inherit;
+  background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+}
+.statusbar .status-git:hover { background: rgba(255, 255, 255, 0.08); }
+.statusbar .status-git:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 /* The Host runtime being put in place (stage 3 task 2). Plain text and the shared spinner while it
    works — nothing is wrong, it is only slow — and the same amber outline as the notices above if it
    failed, because that is the same kind of fact: worth a look, not broken. */

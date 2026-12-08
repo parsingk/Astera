@@ -60,7 +60,7 @@ describe('the Problems tab off (Phase 1 gate)', () => {
   it('draws the tab only on an explicit on, and asks main for problems only then', () => {
     expect(app).toMatch(/problemsEnabled=\{problemsOn\}/)
     // Final review I1: the shown tab falls back to Run while the Problems tab is off, whoever asked for it
-    expect(app).toMatch(/shownBottomTab\(\{\s*wanted: bottomTab,\s*runAvailable,\s*kubeAvailable,\s*problemsAvailable: workspaceFeatures\?\.problemsTab === true,\s*testsAvailable: workspaceFeatures\?\.testsTab === true,\s*terminalIds: terminals\.map\(\(x\) => x\.id\)\s*\}\)/)
+    expect(app).toMatch(/shownBottomTab\(\{\s*wanted: bottomTab,\s*runAvailable,\s*kubeAvailable,\s*gitAvailable: gitInstalled,\s*problemsAvailable: workspaceFeatures\?\.problemsTab === true,\s*testsAvailable: workspaceFeatures\?\.testsTab === true,\s*terminalIds: terminals\.map\(\(x\) => x\.id\)\s*\}\)/)
     expect(app).toMatch(/const problemsOn = workspaceFeatures\?\.problemsTab === true/)
     expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!problemsOn\) return\s*if \(!currentProject\) \{\s*setProblems\(\[\]\)/)
   })

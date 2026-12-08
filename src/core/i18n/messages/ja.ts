@@ -3933,5 +3933,12 @@ export const ja: Catalog = {
   'git.diff.next': '次の変更',
   'git.diff.gone': 'このファイルにはもう変更がありません。',
   'git.diff.loading': 'diff を読み込み中…',
-  'git.diff.failed': 'diff を読み込めませんでした。'
+  'git.diff.failed': 'diff を読み込めませんでした。',
+  'git.rail': 'Git',
+  'git.tab': 'Git',
+  'shortcut.git.open': 'Git パネルの開閉',
+  'action.blocked.noGit': 'git がインストールされていません',
+  'git.status.branch': '{branch} ↑{ahead} ↓{behind}',
+  'git.status.detached': '切り離された HEAD {sha}',
+  'git.status.changes': '未コミットの変更 {count}'
 }
