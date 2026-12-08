@@ -1136,10 +1136,13 @@ What the panels were allowed is shown, and can be taken back, in Settings › Pl
 
 ### Sidebar views
 
-`astera.contributes.sidebar` lists `{ "id", "title", "panel" }`: each shows one of the plugin's panels in the sidebar.
-At most 2 a plugin, and they need `panels.register`. Each gets a button on the left rail, after How It Works, with one
-puzzle icon for every plugin and its title and plugin as the tooltip; a plugin's own icon is never drawn. Pressing it
-shows the panel in the sidebar, and pressing it again folds the sidebar, as the rail's other views do.
+`astera.contributes.sidebar` lists `{ "id", "title", "panel", "icon" }`: each shows one of the plugin's panels in the
+sidebar. At most 2 a plugin, and they need `panels.register`. Each gets a button on the left rail, after How It Works,
+with its title and plugin as the tooltip. `icon`, optional, names one of Astera's own icons for the button: activity, bell, book, box, braces, bug, chart, cloud, code, container, cpu, database, file-code, file-text, flask, git-branch, git-merge, globe, image, kanban, key, layers, list-checks, lock, network, package, palette, radar, send, server, shield, shield-check, table, test-tube, ticket, webhook, workflow. Astera
+draws it like the rail's other icons; a plugin's own art is never drawn. No name, or one this Astera does not know,
+draws the puzzle and still installs, so a plugin may name an icon a newer Astera adds (`validate` warns,
+`SIDEBAR_ICON_UNKNOWN`). None of them reads as one of the rail's own buttons. Pressing the button shows the panel in the
+sidebar, and pressing it again folds the sidebar, as the rail's other views do.
 
 The view is the same sandboxed guest as the panel's tab, with the same page, rules and `window.astera.context()`. Its
 choice is remembered with the window's layout; while the plugin is off, removed or not ready the sidebar shows the
@@ -1227,7 +1230,9 @@ own catalog instead" in Settings; `astera plugins catalog-configure --clear` goe
 - Settings, Plugins, Catalog finds a plugin by its name, id, publisher, description or tags, and narrows the list by
   category, source (Official or Community), trust level, and what it shows: Runs on this Astera, the default, lists
   what this Astera can install or has installed, and All adds each entry that needs a newer Astera or another platform,
-  with why and no install. An official catalog with no plugins yet says so, once its index was read. Each plugin's
+  with why and no install. The official plugins come first, then the others, then those no longer maintained, 10 to a
+  page in a list area of their own. When the Host holds no verified index yet, or one past its date, the tab reads the
+  catalog once as it opens, as Refresh does. An official catalog with no plugins yet says so, once its index was read. Each plugin's
   Details show the signed index it was verified in and when, the package's sha256, the Astera versions and platforms its
   newest version runs on, the Plugin API it speaks, its documentation, and a changelog of every version: the platforms
   it names, a revoked one marked with why, and why this Astera cannot use one (it needs a newer Astera, or it is for

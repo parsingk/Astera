@@ -6,7 +6,7 @@ import { t as translate, type MessageKey, type MessageParams } from '../../../co
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
-const { PluginCatalogView, filterCatalog, installedKey, replacementFilter } = await import('./PluginCatalog')
+const { PluginCatalogView, filterCatalog, installedKey, replacementFilter, catalogPage, CATALOG_PAGE_SIZE, needsFirstRead } = await import('./PluginCatalog')
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 
 const HELLO = {
@@ -298,5 +298,63 @@ describe('PluginCatalogView, final review fixes', () => {
   it('shows when the index stops being good to install from', () => {
     const html = render({ configured: true, url: 'u', sequence: 1, fetchedAt: Date.UTC(2026, 10, 27), expires: Date.UTC(2027, 0, 1), plugins: [] })
     expect(html).toContain(en('settings.plugins.catalog.expires', { when: new Date(Date.UTC(2027, 0, 1)).toLocaleDateString() }))
+  })
+})
+
+// The person, after installing 1.5.7 (2026-12-08): the official catalog shows its plugins without pressing Refresh, the
+// official ones first, in a list area of its own, 10 to a page
+describe('the catalog as it first opens', () => {
+  const many = Array.from({ length: 23 }, (_, i) => ({ ...HELLO, id: `astera-p${String(i).padStart(2, '0')}`, name: `Plugin ${i}`, installed: null, newPermissions: undefined }))
+  const page = { official: true, url: 'u', sequence: 4, fetchedAt: 1, plugins: many }
+
+  it('lists the official plugins first, then the others, then the deprecated ones, each group in its order', () => {
+    const community = { ...HELLO, id: 'astera-community', official: undefined }
+    const first = { ...HELLO, id: 'astera-first', official: true }
+    const old = { ...HELLO, id: 'astera-old', official: true, deprecated: { reason: 'Moved' } }
+    const second = { ...HELLO, id: 'astera-second', official: true }
+    expect(filterCatalog([community, first, old, second], ALL).map((p) => p.id)).toEqual(['astera-first', 'astera-second', 'astera-community', 'astera-old'])
+  })
+
+  it('is how the tab decides to read the catalog as it opens, once', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('./PluginCatalog.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/if \(readOnOpen\.current \|\| busy !== null \|\| !needsFirstRead\(catalog\)\) return\s+readOnOpen\.current = true\s+setBusy\('refresh'\)\s+void read\(true\)/)
+  })
+
+  it('reads the catalog on its own when the Host holds no verified index, or one past its date, and not otherwise', () => {
+    expect(needsFirstRead({ official: true, url: 'u', plugins: [] })).toBe(true)
+    expect(needsFirstRead({ official: true, url: 'u', sequence: 4, plugins: [], expired: true })).toBe(true)
+    expect(needsFirstRead({ official: true, url: 'u', sequence: 4, plugins: [] })).toBe(false)
+    expect(needsFirstRead(null)).toBe(false)
+  })
+
+  it('cuts the list into pages of 10 and says which rows a page shows', () => {
+    expect(CATALOG_PAGE_SIZE).toBe(10)
+    expect(catalogPage(many, 0)).toMatchObject({ page: 0, pages: 3, from: 1, to: 10, total: 23 })
+    expect(catalogPage(many, 0).rows.map((r) => r.id)).toEqual(many.slice(0, 10).map((r) => r.id))
+    expect(catalogPage(many, 2)).toMatchObject({ page: 2, from: 21, to: 23 })
+    expect(catalogPage(many, 2).rows).toHaveLength(3)
+  })
+
+  it('keeps the page in range when the list shrinks, and has one empty page for no rows', () => {
+    expect(catalogPage(many.slice(0, 5), 2)).toMatchObject({ page: 0, pages: 1, from: 1, to: 5, total: 5 })
+    expect(catalogPage([], 0)).toMatchObject({ page: 0, pages: 1, from: 0, to: 0, total: 0, rows: [] })
+  })
+
+  it('shows the first 10 in the list area, with which they are and the way to the next page', () => {
+    const html = render(page)
+    expect(html).toContain('class="plugin-catalog-list"')
+    expect(html.match(/class="plugin-catalog-card"/g)).toHaveLength(10)
+    expect(html).toContain(en('settings.plugins.catalog.pageRange', { from: 1, to: 10, total: 23 }))
+    expect(html).toContain(en('settings.plugins.catalog.nextPage'))
+    expect(html).toContain(en('settings.plugins.catalog.previousPage'))
+  })
+
+  it('shows no page row for 10 or fewer, and keeps the list area while the catalog is read', () => {
+    expect(render({ ...page, plugins: many.slice(0, 10) })).not.toContain(en('settings.plugins.catalog.nextPage'))
+    expect(render(null)).toContain('class="plugin-catalog-list is-empty"')
+    const reading = render({ official: true, url: 'u', plugins: [] }, { busy: 'refresh' })
+    expect(reading).toContain('class="plugin-catalog-list is-empty"')
+    expect(reading).toContain(en('settings.plugins.catalog.refreshing'))
   })
 })

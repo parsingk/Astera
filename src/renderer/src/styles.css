@@ -4083,6 +4083,13 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-catalog-head, .plugin-catalog-filter, .plugin-catalog-source { gap: 8px; flex-wrap: wrap; }
 .plugin-catalog-from { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .plugin-catalog-filter .settings-gen-input, .plugin-catalog-source .settings-gen-input { flex: 1; min-width: 160px; }
+/* The person, 2026-12-08: the catalog's plugins in a list area of their own, 10 to a page; it keeps its place and size
+   while the catalog is read, and scrolls inside */
+.plugin-catalog-list { display: flex; flex-direction: column; gap: 8px; height: clamp(320px, 56vh, 620px); overflow-y: auto; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); }
+.plugin-catalog-list.is-empty { align-items: center; justify-content: center; }
+.plugin-catalog-list > .plugin-catalog-card { flex-shrink: 0; }
+.plugin-catalog-pages { justify-content: flex-end; gap: 8px; }
+.plugin-catalog-range { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .plugin-catalog-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--elevated); font-size: 12px; }
 .plugin-catalog-card > button { align-self: flex-start; margin-top: 4px; }
 /* PE-D part 2b: the older version to go back to and its button, side by side */

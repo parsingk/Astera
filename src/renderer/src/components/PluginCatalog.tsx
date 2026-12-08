@@ -2,7 +2,7 @@
 // plugin with the newest version this Astera runs and the one installed, its trust level, publisher, license, source and
 // report address, and install or update through the same approval as any install. No download count or rating is
 // shown: none is measured. The Host fetches, verifies and installs; this only shows and asks.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '../../../core/i18n'
 import { CATALOG_CATEGORIES, compareVersions } from '../../../core/plugins/catalog'
 import { useI18n } from '../i18n/I18nProvider'
@@ -35,8 +35,25 @@ const isDeprecated = (p: Row): boolean => isRow(p.deprecated) && str(p.deprecate
  *  this Astera runs or not, so the replacement shows even when it needs a newer Astera. */
 export const replacementFilter = (id: string): CatalogFilter => ({ query: id, category: '', source: 'all', trust: '', shows: 'all' })
 
+/** How many plugins a page of the catalog shows (the person, 2026-12-08). */
+export const CATALOG_PAGE_SIZE = 10
+
+/** A page of `rows`: the rows it shows, the page kept in range, the number of pages (one, empty, for no rows), and which
+ *  rows it shows counted from 1. */
+export function catalogPage<T>(rows: readonly T[], page: number): { rows: T[]; page: number; pages: number; from: number; to: number; total: number } {
+  const pages = Math.max(1, Math.ceil(rows.length / CATALOG_PAGE_SIZE))
+  const at = Math.min(Math.max(0, Math.floor(page)), pages - 1)
+  const shown = rows.slice(at * CATALOG_PAGE_SIZE, (at + 1) * CATALOG_PAGE_SIZE)
+  return { rows: shown, page: at, pages, from: shown.length === 0 ? 0 : at * CATALOG_PAGE_SIZE + 1, to: at * CATALOG_PAGE_SIZE + shown.length, total: rows.length }
+}
+
+/** Whether the tab reads the catalog on its own as it opens (the person, 2026-12-08): the Host holds no verified index
+ *  yet, or one past its date. Opening the tab is the person's asking; setting a catalog alone still reaches nothing. */
+export const needsFirstRead = (catalog: Row | null): boolean => catalog !== null && (typeof catalog.sequence !== 'number' || catalog.expired === true)
+
 /** The plugins `f` finds: the query over id, name, publisher, description and tags, case folded, then the category,
- *  source, trust level and what runs here; a deprecated one after the others (PE-J), each group in its given order. */
+ *  source, trust level and what runs here; the official ones first (the person, 2026-12-08), then the others, and a
+ *  deprecated one after both (PE-J), each group in its given order. */
 export function filterCatalog<T extends Row>(plugins: readonly T[], f: CatalogFilter): T[] {
   const q = f.query.trim().toLowerCase()
   const found = plugins.filter(
@@ -47,7 +64,8 @@ export function filterCatalog<T extends Row>(plugins: readonly T[], f: CatalogFi
       (f.shows === 'all' || isRow(p.latest) || isRow(p.installed)) &&
       (q === '' || [p.id, p.name, p.publisher, p.publisherName, p.description, ...strings(p.tags)].some((v) => str(v).toLowerCase().includes(q)))
   )
-  return [...found.filter((p) => !isDeprecated(p)), ...found.filter(isDeprecated)]
+  const live = found.filter((p) => !isDeprecated(p))
+  return [...live.filter((p) => p.official === true), ...live.filter((p) => p.official !== true), ...found.filter(isDeprecated)]
 }
 
 export function PluginCatalogView({
@@ -88,6 +106,12 @@ export function PluginCatalogView({
   const { t } = useI18n()
   const [url, setUrl] = useState('')
   const [keys, setKeys] = useState('')
+  const [page, setPage] = useState(0)
+  const list = useRef<HTMLDivElement>(null)
+  // A page from its top
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = 0
+  }, [page])
   // Not read: why, and a way to read it again, never a reading line that never ends (final review I5)
   if (catalog === null && failure !== undefined)
     return (
@@ -100,7 +124,15 @@ export function PluginCatalogView({
         </div>
       </div>
     )
-  if (catalog === null) return <p className="settings-hint">{t('settings.plugins.catalog.reading')}</p>
+  // The list area keeps its place while the catalog is read (the person, 2026-12-08)
+  if (catalog === null)
+    return (
+      <div className="plugin-catalog">
+        <div className="plugin-catalog-list is-empty">
+          <p className="settings-hint">{t('settings.plugins.catalog.reading')}</p>
+        </div>
+      </div>
+    )
   // PE-C: the official catalog is the source when none is set; one's own replaces it until the person goes back
   const official = catalog.official === true
   const unavailableRows = (Array.isArray(catalog.unavailable) ? catalog.unavailable : []).filter(isRow)
@@ -109,7 +141,14 @@ export function PluginCatalogView({
   const shown = filterCatalog(plugins, filter)
   const expired = catalog.expired === true
   const read = typeof catalog.fetchedAt === 'number' ? new Date(catalog.fetchedAt).toLocaleString() : null
-  const set = (change: Partial<CatalogFilter>): void => onFilter({ ...filter, ...change })
+  // A new filter starts from its first page
+  const filterTo = (f: CatalogFilter): void => {
+    setPage(0)
+    onFilter(f)
+  }
+  const set = (change: Partial<CatalogFilter>): void => filterTo({ ...filter, ...change })
+  const current = catalogPage(shown, page)
+  const notRead = typeof catalog.sequence !== 'number' && plugins.length === 0
   return (
     <div className="plugin-catalog">
       <div className="settings-row plugin-catalog-head">
@@ -190,94 +229,111 @@ export function PluginCatalogView({
           ]}
         />
       </div>
-      {/* PE-E part 1: an official catalog with nothing in it yet says so, not that nothing matched; an index never read
-          is not known to be empty, and the head says it was not read */}
-      {shown.length === 0 && (typeof catalog.sequence === 'number' || plugins.length > 0) && (
-        <p className="settings-hint">{official && plugins.length === 0 && unavailable === 0 ? t('settings.plugins.catalog.officialEmpty') : t('settings.plugins.catalog.empty')}</p>
+      {/* The person, 2026-12-08: the plugins in a list area of its own, a page of 10 at a time */}
+      <div ref={list} className={current.rows.length === 0 ? 'plugin-catalog-list is-empty' : 'plugin-catalog-list'}>
+        {/* An index not read yet is being read as the tab opens (needsFirstRead); one that is still not read says so */}
+        {notRead && <p className="settings-hint">{busy === 'refresh' ? t('settings.plugins.catalog.refreshing') : t('settings.plugins.catalog.notRead')}</p>}
+        {/* PE-E part 1: an official catalog with nothing in it yet says so, not that nothing matched; an index never read
+            is not known to be empty, and the head says it was not read */}
+        {shown.length === 0 && (typeof catalog.sequence === 'number' || plugins.length > 0) && (
+          <p className="settings-hint">{official && plugins.length === 0 && unavailable === 0 ? t('settings.plugins.catalog.officialEmpty') : t('settings.plugins.catalog.empty')}</p>
+        )}
+        {current.rows.map((p) => {
+          const id = str(p.id)
+          const latest = isRow(p.latest) ? p.latest : null
+          const installed = isRow(p.installed) ? p.installed : null
+          // An update only to a newer version: a newer one installed by hand is not offered an older one (final review m14)
+          const newer = latest !== null && installed !== null && compareVersions(str(installed.version), str(latest.version)) > 0
+          const canInstall = latest !== null && !expired && (installed === null || compareVersions(str(latest.version), str(installed.version)) > 0)
+          const fresh = strings(p.newPermissions)
+          const doing = progress.find((r) => str(r.id) === id)
+          const publisherName = str(p.publisherName)
+          const newestUsable = changelogOf(p).find((v) => v.revoked === undefined)
+          const whyNot = newestUsable ? unusableLine(newestUsable, t) : null
+          // PE-J: no longer maintained, why, and the plugin that replaces it by its name in this catalog (else its id)
+          const deprecated = isRow(p.deprecated) && str(p.deprecated.reason) !== '' ? p.deprecated : null
+          const replacement = deprecated ? str(deprecated.replacement) : ''
+          const replacementName = replacement !== '' ? str(plugins.find((x) => str(x.id) === replacement)?.name) || replacement : ''
+          return (
+            <div key={id} className="plugin-catalog-card">
+              <div className="plugin-catalog-title">
+                <strong>{str(p.name) || id}</strong>
+                <span className="plugin-inspector-dim">{id}</span>
+                {p.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
+                {deprecated && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
+                <span className={`plugin-trust is-${str(p.trustLevel) === 'restricted-ui' || str(p.trustLevel) === 'declarative' ? str(p.trustLevel) : 'trusted'}`}>{trustLabel(p.trustLevel, t)}</span>
+              </div>
+              {str(p.description) !== '' && <p className="plugin-catalog-desc">{str(p.description)}</p>}
+              {deprecated && <p className="settings-hint is-warning">{t('settings.plugins.deprecated', { reason: str(deprecated.reason) })}</p>}
+              {replacement !== '' && (
+                <button className="settings-gen-refresh plugin-catalog-replacement" onClick={() => filterTo(replacementFilter(replacement))}>
+                  {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
+                </button>
+              )}
+              <div className="plugin-catalog-facts">
+                <span>{latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')}</span>
+                {/* Final review I2: and why, from its newest version not revoked */}
+                {!latest && whyNot !== null && <span className="is-warning">{whyNot}</span>}
+                {installed && <span>{t('settings.plugins.catalog.installedVersion', { version: str(installed.version) })}</span>}
+                <span>{t('settings.plugins.catalog.publisher', { publisher: publisherName !== '' ? `${publisherName} (${str(p.publisher)})` : str(p.publisher) })}</span>
+                {str(p.license) !== '' && <span>{t('settings.plugins.catalog.license', { license: str(p.license) })}</span>}
+              </div>
+              {latest && strings(latest.permissions).length > 0 && (
+                <p className="plugin-catalog-perms">{t('settings.plugins.catalog.permissions', { list: strings(latest.permissions).map((x) => permissionLabel(x, t)).join(', ') })}</p>
+              )}
+              {latest && str(latest.releaseNotes) !== '' && <p className="plugin-catalog-notes">{str(latest.releaseNotes)}</p>}
+              {str(p.sourceUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.source', { url: str(p.sourceUrl) })}</p>}
+              {str(p.issuesUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.report', { url: str(p.issuesUrl) })}</p>}
+              {typeof p.installedRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: p.installedRevoked })}</p>}
+              {/* PE-D part 2a: an install from elsewhere gets the softer warning the plugin's row gives */}
+              {typeof p.installedCatalogRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked })}</p>}
+              {/* PE-D part 2a: the newer version to install instead, beside the revoked line */}
+              {typeof p.installedRevoked === 'string' && canInstall && latest && installed && <p className="settings-hint">{t('settings.plugins.replacement', { version: str(latest.version) })}</p>}
+              {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}
+              {fresh.length > 0 && <p className="settings-hint">{t('settings.plugins.catalog.newPermissions', { list: fresh.map((x) => permissionLabel(x, t)).join(', ') })}</p>}
+              {canInstall && latest && (
+                <button className="settings-gen-refresh" disabled={busy !== null} onClick={() => onInstall(id, str(latest.version))}>
+                  {busy === id
+                    ? t('settings.plugins.installing')
+                    : installed
+                      ? t('settings.plugins.catalog.update', { version: str(latest.version) })
+                      : t('settings.plugins.catalog.install')}
+                </button>
+              )}
+              {/* PE-E part 1: what the install is doing, and Cancel until it is being placed */}
+              {doing && <InstallProgress record={doing} onCancel={() => onCancel(id)} />}
+              {/* PE-D part 2b: going back to an older version of an install from this catalog, through the same approval */}
+              {installed && !expired && strings(p.older).length > 0 && <GoBack versions={strings(p.older)} disabled={busy !== null} onGoBack={(v) => onInstall(id, v)} />}
+              <CatalogDetails entry={p} sequence={typeof catalog.sequence === 'number' ? catalog.sequence : null} verifiedAt={read} />
+            </div>
+          )
+        })}
+        {/* PE-E part 1: under "all", what this Astera cannot use, with why and no install. Such a row names no category,
+            source or trust level, so it shows only while none is chosen, and when the search matches its id */}
+        {filter.shows === 'all' &&
+          current.page === current.pages - 1 &&
+          filter.category === '' &&
+          filter.source === 'all' &&
+          filter.trust === '' &&
+          unavailableRows
+            .filter((u) => str(u.id).toLowerCase().includes(filter.query.trim().toLowerCase()))
+            .map((u) => (
+            <p key={`${str(u.id)}@${str(u.version)}`} className="settings-hint plugin-catalog-unavailable">
+              {t('settings.plugins.catalog.unavailableRow', { id: str(u.version) !== '' ? `${str(u.id)} ${str(u.version)}` : str(u.id), reason: str(u.reason) })}
+            </p>
+          ))}
+      </div>
+      {current.pages > 1 && (
+        <div className="settings-row plugin-catalog-pages">
+          <button className="ghost" disabled={current.page === 0} onClick={() => setPage(current.page - 1)}>
+            {t('settings.plugins.catalog.previousPage')}
+          </button>
+          <span className="plugin-catalog-range">{t('settings.plugins.catalog.pageRange', { from: current.from, to: current.to, total: current.total })}</span>
+          <button className="ghost" disabled={current.page === current.pages - 1} onClick={() => setPage(current.page + 1)}>
+            {t('settings.plugins.catalog.nextPage')}
+          </button>
+        </div>
       )}
-      {shown.map((p) => {
-        const id = str(p.id)
-        const latest = isRow(p.latest) ? p.latest : null
-        const installed = isRow(p.installed) ? p.installed : null
-        // An update only to a newer version: a newer one installed by hand is not offered an older one (final review m14)
-        const newer = latest !== null && installed !== null && compareVersions(str(installed.version), str(latest.version)) > 0
-        const canInstall = latest !== null && !expired && (installed === null || compareVersions(str(latest.version), str(installed.version)) > 0)
-        const fresh = strings(p.newPermissions)
-        const doing = progress.find((r) => str(r.id) === id)
-        const publisherName = str(p.publisherName)
-        const newestUsable = changelogOf(p).find((v) => v.revoked === undefined)
-        const whyNot = newestUsable ? unusableLine(newestUsable, t) : null
-        // PE-J: no longer maintained, why, and the plugin that replaces it by its name in this catalog (else its id)
-        const deprecated = isRow(p.deprecated) && str(p.deprecated.reason) !== '' ? p.deprecated : null
-        const replacement = deprecated ? str(deprecated.replacement) : ''
-        const replacementName = replacement !== '' ? str(plugins.find((x) => str(x.id) === replacement)?.name) || replacement : ''
-        return (
-          <div key={id} className="plugin-catalog-card">
-            <div className="plugin-catalog-title">
-              <strong>{str(p.name) || id}</strong>
-              <span className="plugin-inspector-dim">{id}</span>
-              {p.official === true && <span className="plugin-trust is-official">{t('settings.plugins.catalog.officialBadge')}</span>}
-              {deprecated && <span className="plugin-trust is-deprecated">{t('settings.plugins.catalog.deprecatedBadge')}</span>}
-              <span className={`plugin-trust is-${str(p.trustLevel) === 'restricted-ui' || str(p.trustLevel) === 'declarative' ? str(p.trustLevel) : 'trusted'}`}>{trustLabel(p.trustLevel, t)}</span>
-            </div>
-            {str(p.description) !== '' && <p className="plugin-catalog-desc">{str(p.description)}</p>}
-            {deprecated && <p className="settings-hint is-warning">{t('settings.plugins.deprecated', { reason: str(deprecated.reason) })}</p>}
-            {replacement !== '' && (
-              <button className="settings-gen-refresh plugin-catalog-replacement" onClick={() => onFilter(replacementFilter(replacement))}>
-                {t('settings.plugins.catalog.showReplacement', { name: replacementName })}
-              </button>
-            )}
-            <div className="plugin-catalog-facts">
-              <span>{latest ? t('settings.plugins.catalog.latest', { version: str(latest.version) }) : t('settings.plugins.catalog.noVersion')}</span>
-              {/* Final review I2: and why, from its newest version not revoked */}
-              {!latest && whyNot !== null && <span className="is-warning">{whyNot}</span>}
-              {installed && <span>{t('settings.plugins.catalog.installedVersion', { version: str(installed.version) })}</span>}
-              <span>{t('settings.plugins.catalog.publisher', { publisher: publisherName !== '' ? `${publisherName} (${str(p.publisher)})` : str(p.publisher) })}</span>
-              {str(p.license) !== '' && <span>{t('settings.plugins.catalog.license', { license: str(p.license) })}</span>}
-            </div>
-            {latest && strings(latest.permissions).length > 0 && (
-              <p className="plugin-catalog-perms">{t('settings.plugins.catalog.permissions', { list: strings(latest.permissions).map((x) => permissionLabel(x, t)).join(', ') })}</p>
-            )}
-            {latest && str(latest.releaseNotes) !== '' && <p className="plugin-catalog-notes">{str(latest.releaseNotes)}</p>}
-            {str(p.sourceUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.source', { url: str(p.sourceUrl) })}</p>}
-            {str(p.issuesUrl) !== '' && <p className="plugin-catalog-link">{t('settings.plugins.catalog.report', { url: str(p.issuesUrl) })}</p>}
-            {typeof p.installedRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalog.revoked', { reason: p.installedRevoked })}</p>}
-            {/* PE-D part 2a: an install from elsewhere gets the softer warning the plugin's row gives */}
-            {typeof p.installedCatalogRevoked === 'string' && <p className="settings-hint is-warning">{t('settings.plugins.catalogRevoked', { reason: p.installedCatalogRevoked })}</p>}
-            {/* PE-D part 2a: the newer version to install instead, beside the revoked line */}
-            {typeof p.installedRevoked === 'string' && canInstall && latest && installed && <p className="settings-hint">{t('settings.plugins.replacement', { version: str(latest.version) })}</p>}
-            {newer && <p className="settings-hint">{t('settings.plugins.catalog.newerInstalled')}</p>}
-            {fresh.length > 0 && <p className="settings-hint">{t('settings.plugins.catalog.newPermissions', { list: fresh.map((x) => permissionLabel(x, t)).join(', ') })}</p>}
-            {canInstall && latest && (
-              <button className="settings-gen-refresh" disabled={busy !== null} onClick={() => onInstall(id, str(latest.version))}>
-                {busy === id
-                  ? t('settings.plugins.installing')
-                  : installed
-                    ? t('settings.plugins.catalog.update', { version: str(latest.version) })
-                    : t('settings.plugins.catalog.install')}
-              </button>
-            )}
-            {/* PE-E part 1: what the install is doing, and Cancel until it is being placed */}
-            {doing && <InstallProgress record={doing} onCancel={() => onCancel(id)} />}
-            {/* PE-D part 2b: going back to an older version of an install from this catalog, through the same approval */}
-            {installed && !expired && strings(p.older).length > 0 && <GoBack versions={strings(p.older)} disabled={busy !== null} onGoBack={(v) => onInstall(id, v)} />}
-            <CatalogDetails entry={p} sequence={typeof catalog.sequence === 'number' ? catalog.sequence : null} verifiedAt={read} />
-          </div>
-        )
-      })}
-      {/* PE-E part 1: under "all", what this Astera cannot use, with why and no install. Such a row names no category,
-          source or trust level, so it shows only while none is chosen, and when the search matches its id */}
-      {filter.shows === 'all' &&
-        filter.category === '' &&
-        filter.source === 'all' &&
-        filter.trust === '' &&
-        unavailableRows
-          .filter((u) => str(u.id).toLowerCase().includes(filter.query.trim().toLowerCase()))
-          .map((u) => (
-          <p key={`${str(u.id)}@${str(u.version)}`} className="settings-hint plugin-catalog-unavailable">
-            {t('settings.plugins.catalog.unavailableRow', { id: str(u.version) !== '' ? `${str(u.id)} ${str(u.version)}` : str(u.id), reason: str(u.reason) })}
-          </p>
-        ))}
     </div>
   )
 }
@@ -406,6 +462,16 @@ export function PluginCatalog({
     // the index the Host kept (no network)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [installedNow])
+  // The person, 2026-12-08: when the Host holds no verified index yet, or one past its date, the tab reads the catalog
+  // once as it opens, as Refresh does, so the plugins show without pressing it. Once a tab is opened, never again in it
+  const readOnOpen = useRef(false)
+  useEffect(() => {
+    if (readOnOpen.current || busy !== null || !needsFirstRead(catalog)) return
+    readOnOpen.current = true
+    setBusy('refresh')
+    void read(true).finally(() => setBusy(null))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalog])
   // PE-D part 2b: the approval every install has (installFlow.ts), going back included
   const install = async (id: string, version: string): Promise<void> => {
     setBusy(id)
