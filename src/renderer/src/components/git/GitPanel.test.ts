@@ -89,7 +89,7 @@ describe('GitPanel', () => {
   })
 
   it('asks past the agent sessions before a checkout', () => {
-    expect(src).toMatch(/if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return\s*await write\(\(\) => window\.api\.gitPanel\.checkout\(root, req\)\)/)
+    expect(src).toMatch(/if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return\s*await write\(\(\) => window\.api\.gitPanel\.checkout\(root, req\), \{ switchTo: req \}\)/)
   })
 
   it('deletes an unmerged branch with force only after a question whose Enter keeps it', () => {
@@ -128,7 +128,7 @@ describe('GitPanel', () => {
   })
 
   it('opens the conflict list when a write stops on conflicts', () => {
-    expect(between('const write = async', 'const unstagedCount')).toMatch(/!answer\.ok && answer\.reason === 'conflicts'\) setSel\(\{ kind: 'working' \}\)/)
+    expect(between('const write = async', 'const unstagedCount')).toMatch(/!answer\.ok && \(answer\.reason === 'conflicts' \|\| answer\.reason === 'stashConflicts'\)\) setSel\(\{ kind: 'working' \}\)/)
   })
 
   it('asks before marking a file with markers resolved, then sends force', () => {
@@ -197,4 +197,82 @@ describe('GitPanel', () => {
     expect(src).toMatch(/sideMenu\(item, remoteNames, \{ busy: operation !== null \|\| noCommit \}\)/)
     expect(src).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit \}\)/)
   })
+
+  describe('stash', () => {
+    const cut = (from: string, to: string): string => {
+      const at = src.indexOf(from)
+      return src.slice(at, src.indexOf(to, at + from.length))
+    }
+
+    it('puts Stash between 병합 and 버리기, off without changes, with conflicts, in an operation or while writing', () => {
+      const merge = src.indexOf("t('git.toolbar.merge')")
+      const stash = src.indexOf("t('git.toolbar.stash')")
+      expect(merge).toBeGreaterThan(0)
+      expect(stash).toBeGreaterThan(merge)
+      expect(src.indexOf("t('git.toolbar.discard')")).toBeGreaterThan(stash)
+      const button = src.slice(src.lastIndexOf('<button', stash), stash)
+      expect(button).toContain('running !== null')
+      expect(button).toContain('info.operation')
+      expect(button).toContain('!info.stashable')
+      expect(button).toContain("ask('stash')")
+      expect(src).toMatch(/const stashable = status !== null && status\.total > 0 && workingLists\(status\)\.conflicted\.length === 0/)
+      expect(src).toMatch(/operation: inOperation, stashable \}/)
+    })
+
+    it('reads the selected stash and shows it in the right column', () => {
+      expect(src).toMatch(/window\.api\.gitPanel\.stashDetail\(root, selectedStash\)/)
+      expect(src).toContain('<StashDetails')
+      expect(src).toMatch(/onSelectBase=\{selectTip\}/)
+      expect(src).toMatch(/busy=\{writing \|\| running !== null \|\| operation !== null\}/)
+    })
+
+    it('keeps a stash selection across reads by hash', () => {
+      expect(cut('const keepStash = ', 'const load = ')).toContain('stashAfterReload(stashes, cur)')
+      expect(cut('const keepStash = ', 'const load = ')).toMatch(/next === 'gone' \? firstSelection\(s, histRef\.current\) : next/)
+      expect(cut('const load = ', 'const loadMore')).toContain('if (r !== null) setSel((cur) => keepStash(r.stashes, cur, s))')
+      expect(cut('const refresh = ', 'useEffect(() => {')).toMatch(/setSel\(\(cur\) => keepStash\(r\.stashes, cur, s\)\)\s*const key = refsKey/)
+      // The selection set after the history is read keeps a stash
+      expect(cut('const load = ', 'const loadMore')).toMatch(/cur\?\.kind === 'stash' \? cur :/)
+    })
+
+    it('asks before applying, with a box to drop after and the files footer', () => {
+      const apply = cut('const applyStashQ = ', 'const dropStashQ')
+      expect(apply).toMatch(/title: t\('git\.stash\.applyTitle'\)/)
+      expect(apply).toMatch(/choices: \[\{ id: 'drop', label: t\('git\.stash\.dropAfter'\) \}\]/)
+      expect(apply).toContain('...filesFooter()')
+      expect(apply).toMatch(/applyStash\(root, \{ ref: s\.ref, hash: s\.hash, drop: answer\.checked\.includes\('drop'\) \}\)/)
+    })
+
+    it('asks before dropping, naming the sessions whose work may be in it, Enter cancelling', () => {
+      const drop = cut('const dropStashQ = ', 'const stashSwitchTo')
+      expect(drop).toMatch(/title: t\('git\.stash\.dropTitle'\)/)
+      expect(drop).toMatch(/t\('git\.agent\.inStash', \{ name: a\.name \}\)/)
+      expect(drop).toContain('cancelFocus: true')
+      expect(drop).toMatch(/dropStash\(root, \{ ref: s\.ref, hash: s\.hash \}\)/)
+    })
+
+    it('opens the conflict list on stashConflicts as on conflicts', () => {
+      expect(cut('const write = ', 'const unstagedCount')).toMatch(/answer\.reason === 'conflicts' \|\| answer\.reason === 'stashConflicts'/)
+    })
+
+    it('offers Stash 하고 전환 after a refused checkout while there are changes, asking past the sessions', () => {
+      expect(cut('const checkoutRef = ', 'const createBranchAt')).toMatch(/\{ switchTo: req \}/)
+      expect(src).toMatch(/onStashSwitch=\{writeFailure\.switchTo !== undefined && total > 0 \?/)
+      const go = cut('const stashSwitchTo = ', '\n  }\n')
+      expect(go).toMatch(/askPastAgents\(agents, t, 'git\.agent\.askStash'\)/)
+      expect(go).toMatch(/stashSwitch\(root, \{ checkout: to, message: t\('git\.stash\.switchMessage', \{ branch: to\.branch \}\) \}\)/)
+      expect(go).toMatch(/toast\.info\(t\('git\.stash\.switched', \{ branch: to\.branch \}\)\)/)
+    })
+
+    it('opens the stash dialog with only untracked changes told apart, and saves through the queue', () => {
+      expect(src).toMatch(/<GitStashDialog\s+onlyUntracked=\{status \? stashOnlyUntracked\(status\) : false\}/)
+      expect(src).toMatch(/window\.api\.gitPanel\.stashSave\(root, req\)/)
+    })
+
+    it('applies a stash on a double click and draws its delete in the danger colour', () => {
+      expect(cut('const activate = ', 'const MENU_LABEL')).toMatch(/item\.kind === 'stash'[\s\S]*applyStashQ\(item\.stash\)/)
+      expect(src).toMatch(/danger: e\.action === 'delete' \|\| e\.action === 'deleteRemote' \|\| e\.action === 'dropStash'/)
+    })
+  })
 })
+

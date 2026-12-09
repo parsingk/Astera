@@ -8,13 +8,13 @@
 // The panel reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status
 // bar).
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Download, GitBranch, GitCommitHorizontal, GitMerge, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitDiffTarget, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { Archive, Download, GitBranch, GitCommitHorizontal, GitMerge, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
+import { GIT_LOG_MAX_COUNT, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitDiffTarget, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import { stopOf } from '../../../../core/git/operation'
 import { badRefName } from '../../../../core/git/refName'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
-import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
+import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, stashAfterReload, stashOnlyUntracked, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
 import { thrownWrite } from '../../lib/gitWriteFailure'
 import { askPastAgents, discardFooter, inFolder, type GitAgent } from '../../lib/gitAgents'
 import { absPath, mergeTargetOf, targetLabel } from '../../lib/gitOperations'
@@ -34,10 +34,12 @@ import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
 import { GitPullDialog } from './GitPullDialog'
 import { GitPushDialog } from './GitPushDialog'
 import { GitResetDialog, hardResetQuestion } from './GitResetDialog'
+import { GitStashDialog } from './GitStashDialog'
 import { GitTagDialog } from './GitTagDialog'
 import { GitSidebar } from './GitSidebar'
 import { GitWriteError } from './GitWriteError'
 import { ResizableColumn } from './ResizableColumn'
+import { StashDetails } from './StashDetails'
 import { WorkingChanges } from './WorkingChanges'
 
 const SCOPE_KEY = 'astera.git.scope'
@@ -58,9 +60,9 @@ const savedPrune = (): boolean => {
 }
 /** What the toolbar knows of the shown repository: the counts beside Pull and Push, and when its buttons are off.
  *  operation: a merge, rebase, cherry-pick or revert is stopped part way (병합 is off). */
-type RepoInfo = { unstaged: number; ahead: number; behind: number; remotes: number; detached: boolean; noCommit: boolean; operation: boolean }
-const NO_INFO: RepoInfo = { unstaged: 0, ahead: 0, behind: 0, remotes: 0, detached: true, noCommit: true, operation: false }
-type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number; branch: number; merge: number; tag: number }
+type RepoInfo = { unstaged: number; ahead: number; behind: number; remotes: number; detached: boolean; noCommit: boolean; operation: boolean; stashable: boolean }
+const NO_INFO: RepoInfo = { unstaged: 0, ahead: 0, behind: 0, remotes: 0, detached: true, noCommit: true, operation: false, stashable: false }
+type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number; branch: number; merge: number; stash: number; tag: number }
 /** A burst of work tree events reads once. */
 const REFRESH_DELAY = 200
 const RUNNING: Record<GitWriteKind, MessageKey> = {
@@ -128,7 +130,7 @@ export function GitPanel({
   const projectTop = projectRepo !== null && 'root' in projectRepo ? projectRepo.root : null
   const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(null)
   /** The toolbar's buttons reach the repository view as counters: a new value is a new press. */
-  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0, branch: 0, merge: 0, tag: 0 })
+  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0, branch: 0, merge: 0, stash: 0, tag: 0 })
   const ask = (k: keyof Asks): void => setAsks((a) => ({ ...a, [k]: a[k] + 1 }))
   const [info, setInfo] = useState<RepoInfo>(NO_INFO)
   /** The write main is running, by repository (`gitPanel:write`): from this panel or a diff tab. */
@@ -227,6 +229,10 @@ export function GitPanel({
           <GitMerge size={14} />
           {t('git.toolbar.merge')}
         </button>
+        <button type="button" className="git-tool" disabled={root === null || running !== null || info.operation || !info.stashable} onClick={() => ask('stash')}>
+          <Archive size={14} />
+          {t('git.toolbar.stash')}
+        </button>
         <button type="button" className="git-tool" disabled={root === null || info.unstaged === 0} onClick={() => ask('discard')}>
           <Undo2 size={14} />
           {t('git.toolbar.discard')}
@@ -277,6 +283,7 @@ export function GitPanel({
 }
 
 type Detail = { hash: string; value: GitCommitDetail | null | 'loading' }
+type StashDetail = { hash: string; value: GitStashDetail | null | 'loading' }
 type Failed = Extract<GitWriteReply, { ok: false }>
 
 /** One repository's sidebar, graph and right column. Keyed by root, so a switch starts from nothing. */
@@ -300,8 +307,8 @@ function RepoView({
   onOpenFile: (absPath: string) => void
   asks: Asks
   /** Unstaged files (버리기 is off at none), ahead and behind (beside Push and Pull), remotes (Pull, Push and Fetch are
-   *  off at none), a detached HEAD (Pull is off), no commit yet (브랜치, 병합 and 태그 are off) and an operation stopped part
-   *  way (병합 is off). */
+   *  off at none), a detached HEAD (Pull is off), no commit yet (브랜치, 병합 and 태그 are off), an operation stopped part
+   *  way (병합 and Stash are off) and whether there is anything to stash (changes, none conflicted). */
   onStatus: (info: RepoInfo) => void
   /** The agent sessions working in this folder, named by a discard, pull or forced push question. */
   agents: GitAgent[]
@@ -317,6 +324,7 @@ function RepoView({
   const [scope, setScope] = useState<'all' | 'current'>(savedScope)
   const [sel, setSel] = useState<GitSelection | null>(null)
   const [detail, setDetail] = useState<Detail | null>(null)
+  const [stashDetail, setStashDetail] = useState<StashDetail | null>(null)
   const [failed, setFailed] = useState(false)
   const [reveal, setReveal] = useState<{ index: number; n: number } | null>(null)
   /** A merge, rebase, cherry-pick or revert stopped part way, read with the status (G4, design §9). */
@@ -369,6 +377,12 @@ function RepoView({
 
   const firstSelection = (s: GitStatusSummary | null, h: HistoryState): GitSelection | null =>
     s !== null && s.total > 0 ? { kind: 'working' } : h.rows.length > 0 ? { kind: 'commit', hash: h.rows[0].hash } : null
+  /** A stash selection by its hash after the stashes were read again, with the ref it has now; a dropped one gives way to
+   *  the first selection (stashAfterReload). Any other selection is kept. */
+  const keepStash = (stashes: readonly GitStash[], cur: GitSelection | null, s: GitStatusSummary | null): GitSelection | null => {
+    const next = stashAfterReload(stashes, cur)
+    return next === 'gone' ? firstSelection(s, histRef.current) : next
+  }
 
   const load = (): void => {
     gen.current++
@@ -387,11 +401,12 @@ function RepoView({
       // next refresh asks again (a null key never matches)
       setStatus(s)
       setRefs(r)
+      if (r !== null) setSel((cur) => keepStash(r.stashes, cur, s))
       lastKey.current = s !== null && r !== null ? refsKey(s, r) : null
       const h = await readFromTop(g, 1)
       if (h === null) return
       put(h)
-      setSel((cur) => (cur?.kind === 'commit' && selectionAfterReload(h.rows, cur.hash) !== null ? cur : firstSelection(s, h)))
+      setSel((cur) => (cur?.kind === 'stash' ? cur : cur?.kind === 'commit' && selectionAfterReload(h.rows, cur.hash) !== null ? cur : firstSelection(s, h)))
       const tip = pendingTip.current
       pendingTip.current = null
       if (tip !== null) await seek(g, tip)
@@ -432,6 +447,8 @@ function RepoView({
       setOperation(o)
       setStatus(s)
       setRefs(r)
+      // Stashes are not in the history, so a list that moved changes no key: the selection follows it here
+      setSel((cur) => keepStash(r.stashes, cur, s))
       const key = refsKey(s, r)
       if (key === lastKey.current) return
       lastKey.current = key
@@ -492,6 +509,28 @@ function RepoView({
     }
   }, [root, selectedHash])
 
+  // The selected stash's changes, read by its hash: the ref shifts as stashes are saved and dropped
+  const selectedStash = sel?.kind === 'stash' ? sel.hash : null
+  useEffect(() => {
+    if (selectedStash === null) {
+      setStashDetail(null)
+      return
+    }
+    let live = true
+    setStashDetail({ hash: selectedStash, value: 'loading' })
+    void window.api.gitPanel.stashDetail(root, selectedStash).then(
+      (d) => {
+        if (live) setStashDetail({ hash: selectedStash, value: d })
+      },
+      () => {
+        if (live) setStashDetail({ hash: selectedStash, value: null })
+      }
+    )
+    return () => {
+      live = false
+    }
+  }, [root, selectedStash])
+
   /** Select a commit, reading further pages until it shows or the history ends. */
   async function seek(g: number, hash: string): Promise<void> {
     let h = histRef.current
@@ -539,16 +578,17 @@ function RepoView({
 
   // Writes (G2): every button is off while one runs; a refusal shows at the top of the right column with git's output
   const [writing, setWriting] = useState(false)
-  const [writeFailure, setWriteFailure] = useState<{ reply: Failed; again: () => void } | null>(null)
-  const write = async (job: () => Promise<GitWriteReply>): Promise<void> => {
+  /** switchTo: the checkout that was refused, which Stash 하고 전환 tries again behind a stash. */
+  const [writeFailure, setWriteFailure] = useState<{ reply: Failed; again: () => void; switchTo?: GitCheckoutRequest } | null>(null)
+  const write = async (job: () => Promise<GitWriteReply>, o: { switchTo?: GitCheckoutRequest } = {}): Promise<void> => {
     setWriting(true)
     setWriteFailure(null)
     try {
       const answer = await job().catch(thrownWrite)
       // A fetch the person stopped is what they asked for, not a failure
-      if (!answer.ok && answer.reason !== 'cancelled') setWriteFailure({ reply: answer, again: () => void write(job) })
-      // A merge, rebase, cherry-pick, revert or pull stopped on conflicts: the list where they are resolved
-      if (!answer.ok && answer.reason === 'conflicts') setSel({ kind: 'working' })
+      if (!answer.ok && answer.reason !== 'cancelled') setWriteFailure({ reply: answer, again: () => void write(job, o), ...(o.switchTo ? { switchTo: o.switchTo } : {}) })
+      // A merge, rebase, cherry-pick, revert, pull or stash stopped on conflicts: the list where they are resolved
+      if (!answer.ok && (answer.reason === 'conflicts' || answer.reason === 'stashConflicts')) setSel({ kind: 'working' })
     } finally {
       setWriting(false)
       refresh()
@@ -561,9 +601,10 @@ function RepoView({
   const detached = status === null || status.branch === null
   const noCommit = status === null || status.head === null
   const inOperation = operation !== null
+  const stashable = status !== null && status.total > 0 && workingLists(status).conflicted.length === 0
   useEffect(
-    () => onStatus({ unstaged: unstagedCount, ahead, behind, remotes: remoteCount, detached, noCommit, operation: inOperation }),
-    [unstagedCount, ahead, behind, remoteCount, detached, noCommit, inOperation, onStatus]
+    () => onStatus({ unstaged: unstagedCount, ahead, behind, remotes: remoteCount, detached, noCommit, operation: inOperation, stashable }),
+    [unstagedCount, ahead, behind, remoteCount, detached, noCommit, inOperation, stashable, onStatus]
   )
   /** The unstaged list's picks, which the toolbar's 버리기 starts checked. */
   const unstagedPicked = useRef<ReadonlySet<string>>(new Set())
@@ -606,6 +647,7 @@ function RepoView({
     | { kind: 'push'; initial: { remote: string; branches: string[] } }
     | { kind: 'tag'; at: { hash: string; label: string } }
     | { kind: 'reset'; hash: string }
+    | { kind: 'stash' }
     | null
   >(null)
   const openPull = async (): Promise<void> => {
@@ -649,7 +691,7 @@ function RepoView({
   const nameCheck = (bad: MessageKey) => (s: string): string | null => (s === '' || !badRefName(s) ? null : t(bad))
   const checkoutRef = async (req: GitCheckoutRequest): Promise<void> => {
     if (!(await askPastAgents(agents, t, 'git.agent.askCheckout'))) return
-    await write(() => window.api.gitPanel.checkout(root, req))
+    await write(() => window.api.gitPanel.checkout(root, req), { switchTo: req })
   }
   const createBranchAt = async (start: string): Promise<void> => {
     const lines = discardFooter(agents, t)
@@ -710,6 +752,46 @@ function RepoView({
   const filesFooter = (): { footer?: string; cancelFocus?: boolean } => {
     const lines = discardFooter(agents, t)
     return lines !== undefined ? { footer: `${lines}\n${t('git.agent.askFiles')}`, cancelFocus: true } : {}
+  }
+  // Stash (G5a, design §10): apply and drop name the stash by its ref and hash, so a list that moved meanwhile changes
+  // nothing (main answers moved)
+  /** From the menu, the right column or a double click: one question, with a box that drops it after (a pop). */
+  const applyStashQ = async (s: GitStash): Promise<void> => {
+    if (writing || running !== null || operation !== null) return
+    const answer = await confirmModalWithChoices({
+      title: t('git.stash.applyTitle'),
+      body: t('git.stash.applyBody'),
+      code: `${s.ref}: ${s.message}`,
+      choices: [{ id: 'drop', label: t('git.stash.dropAfter') }],
+      ...filesFooter(),
+      confirmLabel: t('git.confirm.apply')
+    })
+    if (answer.ok) await write(() => window.api.gitPanel.applyStash(root, { ref: s.ref, hash: s.hash, drop: answer.checked.includes('drop') }))
+  }
+  /** Always asks, Enter keeping it: a dropped stash is hard to get back, and a session's work may be in it. */
+  const dropStashQ = async (s: GitStash): Promise<void> => {
+    const lines = agents.map((a) => t('git.agent.inStash', { name: a.name })).join('\n')
+    const ok = await confirmModal({
+      title: t('git.stash.dropTitle'),
+      body: t('git.stash.dropBody'),
+      code: `${s.ref}: ${s.message}`,
+      ...(lines !== '' ? { footer: lines } : {}),
+      confirmLabel: t('git.confirm.delete'),
+      cancelFocus: true
+    })
+    if (ok) await write(() => window.api.gitPanel.dropStash(root, { ref: s.ref, hash: s.hash }))
+  }
+  /** Stash 하고 전환, after a checkout git refused: every change into a stash, then the checkout again. Nothing is applied
+   *  back after: the stash waits in the sidebar. */
+  const stashSwitchTo = async (to: GitCheckoutRequest): Promise<void> => {
+    if (!(await askPastAgents(agents, t, 'git.agent.askStash'))) return
+    let switched = false
+    await write(async () => {
+      const answer = await window.api.gitPanel.stashSwitch(root, { checkout: to, message: t('git.stash.switchMessage', { branch: to.branch }) })
+      switched = answer.ok
+      return answer
+    })
+    if (switched) toast.info(t('git.stash.switched', { branch: to.branch }))
   }
   const subjectOf = (hash: string): string => hist.rows.find((r) => r.hash === hash)?.subject ?? ''
   const commitLine = (hash: string): string => `${hash.slice(0, 8)} ${subjectOf(hash)}`.trim()
@@ -807,6 +889,7 @@ function RepoView({
   const activate = (item: GitSideItem): void => {
     if (item.kind === 'branch' && !item.row.current) void checkoutRef({ branch: item.row.name })
     if (item.kind === 'remoteBranch' && remoteNames.includes(item.remote)) void checkoutRef({ remote: item.remote, branch: item.name })
+    if (item.kind === 'stash') void applyStashQ(item.stash)
   }
   const MENU_LABEL: Record<GitMenuEntry['action'], MessageKey> = {
     checkout: 'git.menu.checkout',
@@ -838,12 +921,15 @@ function RepoView({
       if (e.action === 'pushTag') void write(() => window.api.gitPanel.push(root, { remote, branches: [], tags: [item.name], force: false }))
       if (e.action === 'delete') void deleteTagNamed(item.name)
       if (e.action === 'deleteRemote') void deleteOnRemote(remote, 'tag', item.name)
+    } else {
+      if (e.action === 'applyStash') void applyStashQ(item.stash)
+      if (e.action === 'dropStash') void dropStashQ(item.stash)
     }
   }
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const openSideMenu = (item: GitSideItem, x: number, y: number): void => {
     const items = sideMenu(item, remoteNames, { busy: operation !== null || noCommit }).map(
-      (e): MenuItem => ({ label: t(MENU_LABEL[e.action], e.remote !== undefined ? { remote: e.remote } : undefined), onSelect: () => runEntry(item, e), danger: e.action === 'delete' || e.action === 'deleteRemote' })
+      (e): MenuItem => ({ label: t(MENU_LABEL[e.action], e.remote !== undefined ? { remote: e.remote } : undefined), onSelect: () => runEntry(item, e), danger: e.action === 'delete' || e.action === 'deleteRemote' || e.action === 'dropStash' })
     )
     if (items.length > 0) setMenu({ x, y, items })
   }
@@ -886,6 +972,7 @@ function RepoView({
     if (asks.fetch !== was.fetch) void askFetch()
     if (asks.branch !== was.branch) void createBranchAt(startPoint())
     if (asks.merge !== was.merge) mergeSelected()
+    if (asks.stash !== was.stash && stashable) setDialog({ kind: 'stash' })
     if (asks.tag !== was.tag) openTag(startPoint())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asks])
@@ -918,7 +1005,25 @@ function RepoView({
         footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onPush={(req) => write(() => window.api.gitPanel.push(root, req))} onWritten={refresh} />}
       />
     )
-  else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
+  else if (sel?.kind === 'stash') {
+    const shown = stashDetail?.hash === sel.hash ? stashDetail.value : 'loading'
+    if (shown === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
+    else if (shown === null) right = <p className="git-note">{t('git.error.read')}</p>
+    else {
+      const stash: GitStash = refs?.stashes.find((x) => x.hash === sel.hash) ?? { ref: sel.ref, hash: sel.hash, message: shown.message }
+      right = (
+        <StashDetails
+          stash={stash}
+          detail={shown}
+          busy={writing || running !== null || operation !== null}
+          onApply={() => void applyStashQ(stash)}
+          onDrop={() => void dropStashQ(stash)}
+          onSelectBase={selectTip}
+          onOpenFile={(f, commit) => onOpenDiff({ root, side: { commit }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) })}
+        />
+      )
+    }
+  } else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
   else if (detail && detail.value === null) right = <p className="git-note">{t('git.error.read')}</p>
   else if (detail && detail.value)
     right = (
@@ -975,7 +1080,14 @@ function RepoView({
         />
         <ResizableColumn edge="left" storageKey="astera.git.detailW" def={330} min={240} max={560} label={t('git.resizeDetail')} className="git-detail-col">
           <section className="git-right" aria-label={t('git.details.label')}>
-            {writeFailure && <GitWriteError reply={writeFailure.reply} onRetry={writeFailure.again} onDismiss={() => setWriteFailure(null)} />}
+            {writeFailure && (
+              <GitWriteError
+                reply={writeFailure.reply}
+                onRetry={writeFailure.again}
+                onStashSwitch={writeFailure.switchTo !== undefined && total > 0 ? () => void stashSwitchTo(writeFailure.switchTo!) : undefined}
+                onDismiss={() => setWriteFailure(null)}
+              />
+            )}
             {right}
           </section>
         </ResizableColumn>
@@ -1021,6 +1133,17 @@ function RepoView({
             onSubmit={(mode) => {
               setDialog(null)
               void resetTo(dialog.hash, mode)
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'stash' && (
+          <GitStashDialog
+            onlyUntracked={status ? stashOnlyUntracked(status) : false}
+            agents={agents}
+            onSubmit={(req) => {
+              setDialog(null)
+              void write(() => window.api.gitPanel.stashSave(root, req))
             }}
             onCancel={() => setDialog(null)}
           />
