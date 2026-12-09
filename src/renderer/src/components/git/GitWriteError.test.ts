@@ -34,6 +34,14 @@ describe('GitWriteError', () => {
     expect(render('exists')).toContain('git.write.exists')
     expect(render('exists')).not.toContain('git.write.retry')
   })
+  it('offers no 다시 시도 for conflicts, moved or markers', () => {
+    expect(render('conflicts', 'CONFLICT (content): Merge conflict in a.txt')).toContain('git.write.conflicts')
+    expect(render('conflicts')).not.toContain('git.write.retry')
+    expect(render('moved')).toContain('git.write.moved')
+    expect(render('moved')).not.toContain('git.write.retry')
+    expect(render('markers')).toContain('git.write.markers')
+    expect(render('markers')).not.toContain('git.write.retry')
+  })
   it('offers a retry for a lock or a refusal only, and always a close', () => {
     expect(render('locked')).toContain('git.write.retry')
     expect(render('failed')).toContain('git.write.retry')

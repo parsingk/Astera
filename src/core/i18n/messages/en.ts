@@ -4084,5 +4084,17 @@ export const en: Record<keyof typeof ko, string> = {
   'git.confirm.rename': 'Rename',
   'git.confirm.delete': 'Delete',
   'git.commit.pushAfter': 'Push right after the commit',
-  'git.commit.pushSkipped': 'The amended commit may already be on the remote, so it was not pushed. To replace it there, choose force push in the Push dialog.'
+  'git.commit.pushSkipped': 'The amended commit may already be on the remote, so it was not pushed. To replace it there, choose force push in the Push dialog.',
+  'git.write.running.merge': 'Merging…',
+  'git.write.running.rebase': 'Rebasing…',
+  'git.write.running.cherryPick': 'Cherry-picking…',
+  'git.write.running.revert': 'Reverting…',
+  'git.write.running.reset': 'Resetting…',
+  'git.write.running.resolve': 'Resolving the conflict…',
+  'git.write.running.continue': 'Continuing…',
+  'git.write.running.abort': 'Aborting…',
+  'git.write.running.skip': 'Skipping…',
+  'git.write.conflicts': 'Stopped on conflicts. Pick a side for each file in the conflict list, then press Continue above.',
+  'git.write.moved': 'The repository changed in the meantime, so nothing was done. Look at the refreshed view and try again.',
+  'git.write.markers': 'This file still has conflict markers.'
 }

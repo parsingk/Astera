@@ -38,6 +38,8 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     readAmendInfo: vi.fn(async () => ({ message: 'm', upstream: null, pushed: false })),
     readRemoteNames: vi.fn(async () => ['origin', 'mirror']),
     readPullRebase: vi.fn(async () => true),
+    readOperation: vi.fn(async () => ({ kind: 'merge' as const })),
+    readLeaving: vi.fn(async () => 2),
   }
   const ok = { ok: true } as const
   const writes = {
@@ -418,6 +420,15 @@ describe('Git panel write IPC', () => {
     const { call, reads } = setup({ allowed: ['/repo'] })
     expect(await call('gitPanel.pullRebase', root)).toBe(true)
     expect(reads.readPullRebase).toHaveBeenCalledWith(root)
+  })
+
+  it('refuses a leaving count for anything but a hash', async () => {
+    const { call, reads } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.leaving', root, 'HEAD~1')).rejects.toThrow()
+    await expect(call('gitPanel.leaving', root, '--all')).rejects.toThrow()
+    expect(reads.readLeaving).not.toHaveBeenCalled()
+    expect(await call('gitPanel.leaving', root, 'a'.repeat(40))).toBe(2)
+    expect(await call('gitPanel.operation', root)).toEqual({ kind: 'merge' })
   })
 
   it('each new write runs in the queue under its kind', async () => {

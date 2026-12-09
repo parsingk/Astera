@@ -8,7 +8,7 @@ const ipc = readFileSync(path.resolve(__dirname, 'ipc.ts'), 'utf8')
 const preload = readFileSync(path.resolve(__dirname, '../preload/index.ts'), 'utf8')
 const types = readFileSync(path.resolve(__dirname, '../core/types.ts'), 'utf8')
 
-const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget', 'use', 'status', 'log', 'refs', 'detail', 'diff', 'watch', 'unwatch', 'stage', 'unstage', 'discard', 'applyLines', 'commit', 'amendInfo', 'fetch', 'cancelFetch', 'pullRebase', 'pull', 'push', 'deleteRemoteRef', 'checkout', 'createBranch', 'renameBranch', 'deleteBranch', 'createTag', 'deleteTag']
+const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget', 'use', 'status', 'log', 'refs', 'detail', 'diff', 'watch', 'unwatch', 'stage', 'unstage', 'discard', 'applyLines', 'commit', 'amendInfo', 'fetch', 'cancelFetch', 'pullRebase', 'pull', 'push', 'deleteRemoteRef', 'checkout', 'createBranch', 'renameBranch', 'deleteBranch', 'createTag', 'deleteTag', 'operation', 'leaving']
 
 describe('Git panel wiring', () => {
   it('registers the handlers with their own watcher, which dies with the document', () => {

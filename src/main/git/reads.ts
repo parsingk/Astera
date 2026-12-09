@@ -8,12 +8,14 @@ import { QUOTEPATH_OFF, NO_INDEX_WRITE, PLAIN, DIFF_MAX_BYTES, boundedDiff, boun
 import { parseStatusV2 } from '../../core/git/statusV2'
 import { DETAIL_FORMAT, EMPTY_TREE, UTF8_LOG, logArgs, logPageSize, parseCommitDetail, parseLog } from '../../core/git/log'
 import { REFS_FORMAT, parseRefs, parseStashList } from '../../core/git/refs'
+import { operationFrom, type GitOperationFiles } from '../../core/git/operation'
 import type {
   GitAmendInfo,
   GitCommitDetail,
   GitDiffReply,
   GitDiffTarget,
   GitLogPage,
+  GitOperation,
   GitSidebarRefs,
   GitStatusSummary,
   GitWorkTree,
@@ -91,6 +93,34 @@ export async function readPullRebase(root: string, run: Run = git): Promise<bool
   if (r === null || !r.ok || r.stdout.trim() === '') r = await run(['config', '--get', 'pull.rebase'], opts(root))
   const v = r.ok ? r.stdout.trim().toLowerCase() : ''
   return v !== '' && !FALSE.has(v)
+}
+
+const OPERATION_PATHS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
+
+/** Which merge, rebase, cherry-pick or revert is stopped part way (design §9): the files git keeps in this work tree's
+ *  git dir, found through `rev-parse --git-path` (a linked worktree has its own). Reads files only, never the index. */
+export async function readOperation(root: string, run: Run = git): Promise<GitOperation | null> {
+  const r = await run(['rev-parse', ...OPERATION_PATHS.flatMap((p) => ['--git-path', p])], opts(root))
+  if (!r.ok) return null
+  const found = r.stdout.split(/\r?\n/).filter((l) => l !== '')
+  if (found.length !== OPERATION_PATHS.length) return null
+  const [mergeHead, cherryPickHead, revertHead, rebaseMerge, rebaseApply] = found.map((p) => path.resolve(root, p))
+  const exists = (p: string): Promise<boolean> => fs.stat(p).then(() => true, () => false)
+  const text = (p: string): Promise<string | null> => fs.readFile(p, 'utf8').catch(() => null)
+  let rebase: GitOperationFiles['rebase'] = null
+  if (await exists(rebaseMerge)) {
+    rebase = { headName: await text(path.join(rebaseMerge, 'head-name')), step: await text(path.join(rebaseMerge, 'msgnum')), total: await text(path.join(rebaseMerge, 'end')) }
+  } else if (await exists(path.join(rebaseApply, 'rebasing'))) {
+    rebase = { headName: await text(path.join(rebaseApply, 'head-name')), step: await text(path.join(rebaseApply, 'next')), total: await text(path.join(rebaseApply, 'last')) }
+  }
+  return operationFrom({ mergeHead: await exists(mergeHead), cherryPickHead: await exists(cherryPickHead), revertHead: await exists(revertHead), rebase })
+}
+
+/** How many commits HEAD has that `hash` lacks: what a reset to `hash` takes off the branch. */
+export async function readLeaving(root: string, hash: string, run: Run = git): Promise<number | null> {
+  const r = await run(['rev-list', '--count', `${hash}..HEAD`], opts(root))
+  const n = r.ok ? Number(r.stdout.trim()) : NaN
+  return Number.isInteger(n) ? n : null
 }
 
 /** A commit's detail and its files against its first parent (a root commit against the empty tree). */

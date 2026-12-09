@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import type { GitResult } from '../../core/worktrees/git'
 import { logArgs } from '../../core/git/log'
-import { readStatus, readLogPage, readRefs, readCommitDetail, readDiff, readAmendInfo } from './reads'
+import { readStatus, readLogPage, readRefs, readCommitDetail, readDiff, readAmendInfo, readOperation, readLeaving } from './reads'
 
 function recorder(stdout = ''): { run: (args: string[]) => Promise<GitResult>; calls: string[][] } {
   const calls: string[][] = []
@@ -89,5 +89,17 @@ describe('the git the Git panel reads with', () => {
     expect(diff).toContain('diff.autoRefreshIndex=false')
     expect(diff).toContain('--no-ext-diff')
     expect(diff).toEqual(expect.arrayContaining(['--end-of-options', 'b'.repeat(40), HASH]))
+  })
+
+  it('reads the operation through git-path without touching the index', async () => {
+    const r = recorder(['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', ''].join(String.fromCharCode(10)))
+    await readOperation('C:/repo', r.run)
+    expect(r.calls[0]).toEqual(['rev-parse', '--git-path', 'MERGE_HEAD', '--git-path', 'CHERRY_PICK_HEAD', '--git-path', 'REVERT_HEAD', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply'])
+  })
+
+  it('counts the commits leaving the branch with rev-list', async () => {
+    const r = recorder('3' + String.fromCharCode(10))
+    expect(await readLeaving('C:/repo', HASH, r.run)).toBe(3)
+    expect(r.calls[0]).toEqual(['rev-list', '--count', `${HASH}..HEAD`])
   })
 })

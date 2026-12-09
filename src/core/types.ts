@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitPullRequest, GitPushRequest, GitRemoteRef, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitPullRequest, GitPushRequest, GitRemoteRef, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1923,6 +1923,11 @@ export interface CoreApi {
     createTag(root: string, req: GitTagCreate): Promise<GitWriteReply>
     /** The local tag only. Ask the person first. */
     deleteTag(root: string, name: string): Promise<GitWriteReply>
+    // Merge, rebase, cherry-pick, revert, reset and conflicts (design §9).
+    /** The merge, rebase, cherry-pick or revert stopped part way; null when none is. */
+    operation(root: string): Promise<GitOperation | null>
+    /** How many commits a reset to `hash` takes off the current branch. */
+    leaving(root: string, hash: string): Promise<number | null>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only

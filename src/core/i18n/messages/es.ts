@@ -4139,5 +4139,17 @@ export const es: Catalog = {
   'git.confirm.rename': 'Cambiar nombre',
   'git.confirm.delete': 'Borrar',
   'git.commit.pushAfter': 'Hacer push justo después del commit',
-  'git.commit.pushSkipped': 'La confirmación corregida puede estar ya en el remoto, así que no se envió. Para reemplazarla allí, elige el envío forzado en el diálogo Push.'
+  'git.commit.pushSkipped': 'La confirmación corregida puede estar ya en el remoto, así que no se envió. Para reemplazarla allí, elige el envío forzado en el diálogo Push.',
+  'git.write.running.merge': 'Fusionando…',
+  'git.write.running.rebase': 'Haciendo rebase…',
+  'git.write.running.cherryPick': 'Haciendo cherry-pick…',
+  'git.write.running.revert': 'Revirtiendo…',
+  'git.write.running.reset': 'Restableciendo…',
+  'git.write.running.resolve': 'Resolviendo el conflicto…',
+  'git.write.running.continue': 'Continuando…',
+  'git.write.running.abort': 'Abortando…',
+  'git.write.running.skip': 'Omitiendo…',
+  'git.write.conflicts': 'Se detuvo por conflictos. Elija un lado para cada archivo en la lista de conflictos y pulse Continuar arriba.',
+  'git.write.moved': 'El repositorio cambió mientras tanto, así que no se hizo nada. Revise la vista actualizada e inténtelo de nuevo.',
+  'git.write.markers': 'Este archivo todavía tiene marcas de conflicto.'
 }

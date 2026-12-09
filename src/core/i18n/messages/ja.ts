@@ -4109,5 +4109,17 @@ export const ja: Catalog = {
   'git.confirm.rename': '名前を変更',
   'git.confirm.delete': '削除',
   'git.commit.pushAfter': 'コミット後すぐに push',
-  'git.commit.pushSkipped': '修正したコミットはすでにリモートにある可能性があるため、push しませんでした。リモートのものを置き換えるには、Push ダイアログで強制 push を選んでください。'
+  'git.commit.pushSkipped': '修正したコミットはすでにリモートにある可能性があるため、push しませんでした。リモートのものを置き換えるには、Push ダイアログで強制 push を選んでください。',
+  'git.write.running.merge': 'マージしています…',
+  'git.write.running.rebase': 'リベースしています…',
+  'git.write.running.cherryPick': 'チェリーピックしています…',
+  'git.write.running.revert': '取り消しています…',
+  'git.write.running.reset': 'リセットしています…',
+  'git.write.running.resolve': '競合を解決しています…',
+  'git.write.running.continue': '続行しています…',
+  'git.write.running.abort': '中止しています…',
+  'git.write.running.skip': 'スキップしています…',
+  'git.write.conflicts': '競合で止まりました。競合の一覧でファイルごとに選んでから、上の続行を押してください。',
+  'git.write.moved': 'その間にリポジトリの状態が変わったため、何もしませんでした。読み直した画面を見てから、もう一度行ってください。',
+  'git.write.markers': 'このファイルにはまだ競合の印が残っています。'
 }

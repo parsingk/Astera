@@ -389,7 +389,9 @@ const api = {
     renameBranch: invoke('gitPanel.renameBranch'),
     deleteBranch: invoke('gitPanel.deleteBranch'),
     createTag: invoke('gitPanel.createTag'),
-    deleteTag: invoke('gitPanel.deleteTag')
+    deleteTag: invoke('gitPanel.deleteTag'),
+    operation: invoke('gitPanel.operation'),
+    leaving: invoke('gitPanel.leaving')
   },
   run: {
     list: invoke('run.list'),

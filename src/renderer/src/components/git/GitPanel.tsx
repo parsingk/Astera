@@ -66,7 +66,16 @@ const RUNNING: Record<GitWriteKind, MessageKey> = {
   push: 'git.write.running.push',
   checkout: 'git.write.running.checkout',
   branch: 'git.write.running.branch',
-  tag: 'git.write.running.tag'
+  tag: 'git.write.running.tag',
+  merge: 'git.write.running.merge',
+  rebase: 'git.write.running.rebase',
+  cherryPick: 'git.write.running.cherryPick',
+  revert: 'git.write.running.revert',
+  reset: 'git.write.running.reset',
+  resolve: 'git.write.running.resolve',
+  continue: 'git.write.running.continue',
+  abort: 'git.write.running.abort',
+  skip: 'git.write.running.skip'
 }
 
 /** What says HEAD or a ref moved, so the history must be read again. */

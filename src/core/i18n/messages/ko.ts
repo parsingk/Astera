@@ -4340,5 +4340,17 @@ export const ko = {
   'git.confirm.rename': '이름 바꾸기',
   'git.confirm.delete': '삭제',
   'git.commit.pushAfter': '커밋 후 바로 push',
-  'git.commit.pushSkipped': '고친 커밋이 원격에 올라가 있을 수 있어 push 하지 않았습니다. 원격의 것을 바꾸려면 Push 창에서 강제 push 를 고르세요.'
+  'git.commit.pushSkipped': '고친 커밋이 원격에 올라가 있을 수 있어 push 하지 않았습니다. 원격의 것을 바꾸려면 Push 창에서 강제 push 를 고르세요.',
+  'git.write.running.merge': '병합하는 중…',
+  'git.write.running.rebase': '리베이스하는 중…',
+  'git.write.running.cherryPick': '체리픽하는 중…',
+  'git.write.running.revert': '되돌리는 중…',
+  'git.write.running.reset': '리셋하는 중…',
+  'git.write.running.resolve': '충돌을 푸는 중…',
+  'git.write.running.continue': '계속하는 중…',
+  'git.write.running.abort': '중단하는 중…',
+  'git.write.running.skip': '건너뛰는 중…',
+  'git.write.conflicts': '충돌이 나서 멈췄습니다. 충돌 목록에서 파일마다 고른 뒤 위의 계속을 누르세요.',
+  'git.write.moved': '그사이 저장소 상태가 바뀌어서 아무것도 하지 않았습니다. 다시 읽은 화면을 보고 다시 해 주세요.',
+  'git.write.markers': '이 파일에 아직 충돌 표시가 남아 있습니다.'
 } as const

@@ -32,7 +32,7 @@ export interface GitPanelIpcDeps {
   /** main's folder dialog; null when the person cancels. */
   pickFolder(): Promise<string | null>
   watcher: { watch(root: string): Promise<void>; unwatch(): Promise<void> }
-  reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readDiff' | 'readWorkTrees' | 'readAmendInfo' | 'readRemoteNames' | 'readPullRebase'>
+  reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readDiff' | 'readWorkTrees' | 'readAmendInfo' | 'readRemoteNames' | 'readPullRebase' | 'readOperation' | 'readLeaving'>
   writes: Pick<typeof Writes, 'stage' | 'unstage' | 'discard' | 'applyLines' | 'commit'>
   remotes: Pick<typeof Remotes, 'fetch' | 'pull' | 'push' | 'deleteRemoteRef'>
   refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
@@ -265,6 +265,14 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
   })
 
   ipcMain.handle('gitPanel.amendInfo', async (_e, root) => reads.readAmendInfo(await checkRoot(root)))
+
+  // Merge, rebase and conflicts (design §9): what is in progress, and what a reset takes off the branch
+  ipcMain.handle('gitPanel.operation', async (_e, root) => reads.readOperation(await checkRoot(root)))
+  ipcMain.handle('gitPanel.leaving', async (_e, root, h) => {
+    const r = await checkRoot(root)
+    if (typeof h !== 'string' || !HASH.test(h)) throw new Error('gitPanel: leaving needs a commit hash')
+    return reads.readLeaving(r, h)
+  })
 
   // Writes (design §7): one at a time per repository (§11.4), every argument checked before anything is queued.
   const queue = createWriteQueue(deps.onWrite)

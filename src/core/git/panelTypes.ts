@@ -129,14 +129,35 @@ export const GIT_LOG_PAGE = 500
  *  not a page at a time (about 1 MB of output; git's buffer is 64 MB). */
 export const GIT_LOG_MAX_COUNT = 5000
 
-/** What the panel writes (design §7, §8). One write at a time per repository, queued in main (§11.4). */
-export type GitWriteKind = 'stage' | 'unstage' | 'discard' | 'commit' | 'fetch' | 'pull' | 'push' | 'checkout' | 'branch' | 'tag'
+/** What the panel writes (design §7, §8, §9). One write at a time per repository, queued in main (§11.4). */
+export type GitWriteKind =
+  | 'stage'
+  | 'unstage'
+  | 'discard'
+  | 'commit'
+  | 'fetch'
+  | 'pull'
+  | 'push'
+  | 'checkout'
+  | 'branch'
+  | 'tag'
+  | 'merge'
+  | 'rebase'
+  | 'cherryPick'
+  | 'revert'
+  | 'reset'
+  | 'resolve'
+  | 'continue'
+  | 'abort'
+  | 'skip'
 /** locked: another git holds index.lock (the panel never deletes it); identity: git does not know who commits; stale:
  *  the file changed after the person picked lines; split: the picked lines cannot be cut apart; unreachable: the
  *  repository's folder does not answer; rejected: the remote refused a push (it has commits this one lacks, or a lease
  *  went stale); exists: a local branch of that name tracks something else; cancelled: the person stopped a fetch (the
- *  panel shows nothing); failed: anything else, with git's output. */
-export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'unreachable' | 'rejected' | 'exists' | 'cancelled' | 'failed'
+ *  panel shows nothing); conflicts: the write stopped with conflicted files and the operation is in progress; moved: the
+ *  repository is not in the state the panel showed, so nothing was done; markers: the file still holds conflict
+ *  markers (send again with force to mark it anyway); failed: anything else, with git's output. */
+export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'unreachable' | 'rejected' | 'exists' | 'cancelled' | 'conflicts' | 'moved' | 'markers' | 'failed'
 export type GitWriteReply = { ok: true } | { ok: false; reason: GitWriteFailure; output: string }
 
 /** Picked rows of the diff the person saw (`shown`, as the diff tab got it), by the diff's line index. main reads the
@@ -200,3 +221,13 @@ export interface GitRemoteRef {
   kind: 'branch' | 'tag'
   name: string
 }
+
+/** A merge, rebase, cherry-pick or revert stopped part way (design §9): from MERGE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD
+ *  and the rebase folders. A rebase names the branch it rewrites (null for a detached HEAD) and its step of total. */
+export type GitOperationKind = 'merge' | 'rebase' | 'cherryPick' | 'revert'
+export type GitOperation = { kind: 'merge' | 'cherryPick' | 'revert' } | { kind: 'rebase'; branch: string | null; step: number | null; total: number | null }
+
+/** A branch, a remote branch on a configured remote, or a commit: what a merge or rebase takes. */
+export type GitRefTarget = { branch: string } | { remote: string; branch: string } | { commit: string }
+
+export type GitResetMode = 'soft' | 'mixed' | 'hard'

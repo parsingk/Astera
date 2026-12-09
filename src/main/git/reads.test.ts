@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, tempDir, addOrigin } from '../../core/worktrees/testRepo'
-import { repoTop, readStatus, readLogPage, readRefs, readCommitDetail, readDiff, addedFileDiff, readWorkTrees, readAmendInfo, readPullRebase } from './reads'
+import { repoTop, readStatus, readLogPage, readRefs, readCommitDetail, readDiff, addedFileDiff, readWorkTrees, readAmendInfo, readPullRebase, readOperation, readLeaving } from './reads'
 
 const CR = String.fromCharCode(13)
 const LF = String.fromCharCode(10)
@@ -334,6 +334,68 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
       { path: repo, branch: 'main', main: true },
       { path: other, branch: 'side', main: false },
     ])
+  })
+})
+
+/** a.txt is "base" on both, then "feature" on branch feature and "main" on main, which is checked out. No editor. */
+async function conflictRepo(): Promise<string> {
+  const repo = await makeRepo('astera-gp-op-')
+  gitSync(repo, ['config', 'core.editor', 'false'])
+  gitSync(repo, ['config', 'sequence.editor', 'false'])
+  await write(repo, 'a.txt', 'base\n')
+  commit(repo, 'base')
+  gitSync(repo, ['switch', '-q', '-c', 'feature'])
+  await write(repo, 'a.txt', 'feature\n')
+  commit(repo, 'feature change')
+  gitSync(repo, ['switch', '-q', 'main'])
+  await write(repo, 'a.txt', 'main\n')
+  commit(repo, 'main change')
+  return repo
+}
+/** A git command expected to stop (a conflict exits 1). */
+const stops = (repo: string, args: string[]): void => {
+  expect(() => gitSync(repo, args)).toThrow()
+}
+
+describe('Git panel operation reads', { timeout: 30_000 }, () => {
+  it('reads a merge stopped on a conflict', async () => {
+    const repo = await conflictRepo()
+    expect(await readOperation(repo)).toBeNull()
+    stops(repo, ['merge', 'feature'])
+    expect(await readOperation(repo)).toEqual({ kind: 'merge' })
+  })
+
+  it('reads a rebase stopped on a conflict with its branch and step', async () => {
+    const repo = await conflictRepo()
+    gitSync(repo, ['switch', '-q', 'feature'])
+    stops(repo, ['rebase', 'main'])
+    expect(await readOperation(repo)).toEqual({ kind: 'rebase', branch: 'feature', step: 1, total: 1 })
+  })
+
+  it('reads a cherry-pick stopped on a conflict', async () => {
+    const repo = await conflictRepo()
+    stops(repo, ['cherry-pick', 'feature'])
+    expect(await readOperation(repo)).toEqual({ kind: 'cherryPick' })
+  })
+
+  it('reads the operation of a linked worktree there and not in the main one', async () => {
+    const repo = await conflictRepo()
+    const second = path.join(await tempDir('astera-gp-op-wt-'), 'linked')
+    gitSync(repo, ['worktree', 'add', '-q', '-b', 'other', second, 'main'])
+    stops(second, ['merge', 'feature'])
+    expect(await readOperation(second)).toEqual({ kind: 'merge' })
+    expect(await readOperation(repo)).toBeNull()
+  })
+
+  it('counts the commits a reset takes off the branch', async () => {
+    const repo = await makeRepo('astera-gp-op-')
+    const base = head(repo)
+    await write(repo, 'a.txt', '1\n')
+    commit(repo, 'one')
+    await write(repo, 'a.txt', '2\n')
+    commit(repo, 'two')
+    expect(await readLeaving(repo, base)).toBe(2)
+    expect(await readLeaving(repo, head(repo))).toBe(0)
   })
 })
 
