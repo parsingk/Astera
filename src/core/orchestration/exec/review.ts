@@ -15,12 +15,16 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { Account } from '../../types'
 import type { ProcFactory } from '../../sessions/proc'
-import { chosenReviewer, type ReviewerSettings } from '../../settings/externalReviewers'
+import { chosenReviewer, type ExternalReviewer, type ReviewerSettings } from '../../settings/externalReviewers'
 import type { resolveAgentCommand } from '../../acp/spawn'
 import type { checkAgentVersion } from '../../acp/version'
 import type { OrchServerDeps } from '../command'
 import { checkConfigIdsOf, policyOf } from '../convergence'
-import { pickReviewer } from '../reviewer'
+import { chosenAccountReviewer, independenceOf, pickReviewer } from '../reviewer'
+import { workerOf } from '../collabResult'
+import type { AgentInstance } from '../../agents/resolve'
+import type { Provider } from '../../providers/meta'
+import type { ReviewIndependence } from '../types'
 import { openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { isLifecycleTask, latestOrdinaryWork, lifecycleBriefOf } from '../lifecycleTask'
 import { reviewRevisionOf } from '../revise'
@@ -28,7 +32,7 @@ import { buildReviewSpecFile, knowledgeIn, specFileName } from './coordinator'
 import { promptText, weakeningFindings } from '../../github/weakening'
 import type { RunGitHubState } from '../../github/lifecycle'
 import { createReviewGate } from './reviewGate'
-import { createExternalReviews, EXTERNAL_DIFF_MAX_BYTES } from './externalReview'
+import { createExternalReviews, EXTERNAL_DIFF_MAX_BYTES, type ExternalReviews } from './externalReview'
 import { startedSandboxKind, workRanSandboxed } from './checkSandbox'
 import type { StartedWorker } from '../command'
 
@@ -84,6 +88,16 @@ export type ReviewStarter = ((a: { taskId: string }) => Promise<void>) & {
   /** Resolves when no external review is in flight (tests, and the Host's bounded waits). */
   externalIdle(): Promise<void>
 }
+
+/** A registered external agent as the agent instance it is (agents/resolve.ts). */
+const externalInstanceOf = (r: ExternalReviewer): AgentInstance => ({
+  kind: 'external',
+  id: r.id,
+  name: r.name,
+  command: r.command,
+  args: [...r.args],
+  ...(r.preset !== undefined ? { preset: r.preset } : {})
+})
 
 /** The Run's CI failures of the verification configuration (G5a, design §4.6), each check and head once, from the Run's
  *  GitHub log: the snapshot is overwritten by later reads. */
@@ -157,17 +171,48 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
       if (cwd === undefined) return void (await gate(`the Run of task ${taskId} has no folder of its own to review in`))
       const base = lifecycle ? run?.git?.base : undefined
       const diff = base !== undefined ? { base, head: run?.githubState?.lastPushedSha ?? 'HEAD' } : undefined
-      // A reviewer registered in Settings (an external agent) needs no account, so this comes before the account lookup.
-      // None chosen: the automatic review below runs as it always has.
-      if (externalReviews && c.external) {
-        let settings: ReviewerSettings
+      /** Settings' reviewers, or null when they could not be read (a Gate is open then) or this driver is disposed. */
+      const readSettings = async (ext: ExternalReviewDeps, runs: ExternalReviews): Promise<ReviewerSettings | null> => {
         try {
-          settings = await c.external.settings()
+          return await ext.settings()
         } catch (e) {
           // A disposed driver opens no Gate either
-          if (externalReviews.disposed()) return void c.log(`external review of task=${taskId} not started: this driver has been disposed`)
-          return void (await gate(`could not read the reviewer setting: ${e instanceof Error ? e.message : String(e)}`))
+          if (runs.disposed()) c.log(`external review of task=${taskId} not started: this driver has been disposed`)
+          else await gate(`could not read the reviewer setting: ${e instanceof Error ? e.message : String(e)}`)
+          return null
         }
+      }
+      // **The Task's own reviewer decides every review of it** (Task.reviewer, from `tasks review` or `tasks delegate
+      // --reviewer`; universal agents Task 13), over the automatic choice and over Settings' reviewBy, which may be null. One
+      // that cannot run is a question for a person naming it: no other reviewer stands in. Its review records how it stands
+      // to the implementer, and the head it judges (the last attempt's, once the Host recorded it). Unset: everything below
+      // is as it always was.
+      const chosen = task.reviewer
+      const reviewHead = chosen !== undefined && !lifecycle ? impl.git?.head : undefined
+      if (chosen !== undefined && 'agentId' in chosen) {
+        if (!externalReviews || !c.external)
+          return void (await gate(`the chosen reviewer ${chosen.agentId} is an external agent, and this process runs no external reviews`))
+        const settings = await readSettings(c.external, externalReviews)
+        if (settings === null) return
+        const reviewer = settings.reviewers.find((r) => r.id === chosen.agentId)
+        if (!reviewer) return void (await gate(`the chosen reviewer ${chosen.agentId} is not registered any more (Settings, Agents)`))
+        const independence = independenceOf(workerOf(impl, settings.reviewers).instance, externalInstanceOf(reviewer)).label
+        return void (await externalReviews.start({
+          taskId,
+          reviewer,
+          cwd,
+          implProvider: impl.provider,
+          buildPrompt: (p) => externalPromptOf(c, { taskId, cwd, ...p }),
+          gate,
+          chosenForTask: true,
+          record: { independence, ...(reviewHead !== undefined ? { reviewHead } : {}) }
+        }))
+      }
+      // A reviewer registered in Settings (an external agent) needs no account, so this comes before the account lookup.
+      // None chosen: the automatic review below runs as it always has.
+      if (chosen === undefined && externalReviews && c.external) {
+        const settings = await readSettings(c.external, externalReviews)
+        if (settings === null) return
         const reviewer = chosenReviewer(settings)
         if (reviewer)
           return void (await externalReviews.start({
@@ -189,9 +234,21 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
       const loggedIn = new Set(loggedInIds.filter((id): id is string => id !== null))
       // An external agent's provider is a placeholder (Phase 5 A1 final review I5): there is no provider of ours to avoid
       const avoid = impl.externalAgent ? null : impl.provider
-      const picked = pickReviewer({ implProvider: avoid, accounts, loggedInIds: loggedIn })
-      if (!picked)
-        return void (await gate(avoid === null ? 'no logged-in account to review with' : `no logged-in account on a provider other than ${avoid}`))
+      let picked: { provider: Provider; accountId: string }
+      let independence: ReviewIndependence | undefined
+      if (chosen !== undefined) {
+        // The chosen accounts, in their order, whatever provider the implementer had (reviewer.ts chosenAccountReviewer)
+        const mine = chosenAccountReviewer({ accountIds: chosen.accountIds, accounts, loggedInIds: loggedIn })
+        if ('error' in mine) return void (await gate(mine.error))
+        picked = mine
+        // The implementer's registration is not needed here: an account is never the same agent as an external one
+        independence = independenceOf(workerOf(impl, []).instance, { kind: 'account', provider: mine.provider, accountIds: [mine.accountId] }).label
+      } else {
+        const auto = pickReviewer({ implProvider: avoid, accounts, loggedInIds: loggedIn })
+        if (!auto)
+          return void (await gate(avoid === null ? 'no logged-in account to review with' : `no logged-in account on a provider other than ${avoid}`))
+        picked = auto
+      }
       // PTY 를 띄울 경로는 가드를 통과해야 한다 — validator.start 와 같은 이유(Dispatch.cwd 는
       // 오케스트레이션 소켓에서 온 값이고 정규화는 검증이 아니다, ADR-003).
       await c.assertAllowedPath(cwd)
@@ -227,7 +284,9 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
           // 가리키지 않으며 jobTaskOf 의 isKnownSession 이 걸러 낸다.
           sessionId: `pending:${randomBytes(4).toString('hex')}`,
           cwd,
-          specPath: ''
+          specPath: '',
+          ...(reviewHead !== undefined ? { reviewHead } : {}),
+          ...(independence !== undefined ? { independence } : {})
         },
         c.now()
       )

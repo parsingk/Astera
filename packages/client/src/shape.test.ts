@@ -188,6 +188,16 @@ describe('publicFor', () => {
     expect(publicFor('tasks-revise', { task, revision: 2, deduplicated: true })).toEqual({ task: shown, revision: 2, deduplicated: true })
   })
 
+  // Universal agents Task 13: the Task shaped as tasks list shapes one, and the review's own fields only
+  it('tasks review shows the Task as tasks list does, and the review it asked for', () => {
+    const independence = { sameAgent: false, sameProvider: true, label: 'cross-agent' }
+    const task = { id: 't1', hostPlaced: true, delegation: { by: 'person', key: 'k', at: 'T' }, reviewer: { agentId: 'ext_0000000b' } }
+    expect(publicFor('tasks-review', { task, review: { reviewer: 'ext_0000000b', independence, queued: true, extra: 1 }, other: 1 })).toEqual({
+      task: { id: 't1', delegation: { by: 'person', at: 'T' }, reviewer: { agentId: 'ext_0000000b' } },
+      review: { reviewer: 'ext_0000000b', independence, queued: true }
+    })
+  })
+
   it('a task event publishes its delegation without the key', () => {
     const e = { id: 'ev_0123456789ab_3', type: 'task.started', sequence: 3, occurredAt: 'T', payload: { id: 't1', delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true } }
     const out = publicFor('events-poll', { events: [e], cursor: 'c', gap: false }) as { events: { payload: unknown }[] }

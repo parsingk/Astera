@@ -66,7 +66,7 @@ describe('mcpStatus', () => {
         tools: TOOLS.length
       }
     })
-    expect(TOOLS.length).toBe(49)
+    expect(TOOLS.length).toBe(50)
   })
 
   it('no settings file reads as the default, control', async () => {

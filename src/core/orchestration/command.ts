@@ -174,6 +174,7 @@ import type { AgentCommands, AgentRow } from '../agents/view'
 import { eligibleAgents } from '../agents/eligible'
 import { delegateTask } from './delegate'
 import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
+import { requestReview } from './reviewRequest'
 import { collaborationResultOf } from './collabResult'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
@@ -1156,7 +1157,9 @@ const COORDINATOR_ONLY = new Set([
   // A worker handing work on is nested orchestration too, as its task-create is (universal agents Task 10).
   'tasks-delegate',
   // A worker sending a Task back to be done again is too (universal agents Task 12).
-  'tasks-revise'
+  'tasks-revise',
+  // So is a worker putting a Task before a reviewer of its choosing (universal agents Task 13).
+  'tasks-review'
 ])
 
 /** Session-task commands answer to the work-unit tracking toggle, not the orchestration one. They
@@ -1528,6 +1531,7 @@ const HANDS_WORK: ReadonlySet<string> = new Set([
   'tasks-dispatch',
   'task-update',
   'tasks-revise',
+  'tasks-review',
   'gate-resolve',
   'worker-start',
   'reply',
@@ -1601,8 +1605,9 @@ function outsideSandboxTarget(
     }
     case 'tasks-dispatch':
       return ofTask(s.tasks.find((t) => t.id === str(args.id)))
-    // Back to ready, where it is placed again
+    // Back to ready, where it is placed again; or before a reviewer, whose verdict may open a repair
     case 'tasks-revise':
+    case 'tasks-review':
       return ofTask(s.tasks.find((t) => t.id === str(args.task ?? args.taskId ?? args.id)))
     case 'task-update': {
       // `--convergence off` stops the Task's repairs, and the two stopping statuses stop the Task
@@ -1934,8 +1939,24 @@ function carriedRefusal(latest: OrchState, caller: { sessionId: string }, runId:
   return null
 }
 
+/** Whether a session runs, by the Host's session registry, for whether a Run's driver would place what `tasks revise` and
+ *  `tasks review` set going (revise.ts placementOf; fix round 1, Important 1). Read before the state the command plans
+ *  on, so nothing awaits between that read and its commit. A process without the Host's session registry, or one whose
+ *  registry did not answer, guesses nobody gone: a stop is never taken as confirmed on a guess either
+ *  (dispatchLoop.ts sessionGone). */
+async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessionId: string) => boolean> {
+  const sessions = deps.listSessions
+    ? await deps.listSessions().catch((e: unknown) => {
+        deps.log?.(`${cmd}: the session list could not be read, so no driver is taken to be gone: ${e instanceof Error ? e.message : String(e)}`)
+        return null
+      })
+    : null
+  const running = sessions === null ? null : new Set(sessions.filter((x) => x.alive).map((x) => x.id))
+  return (id) => running === null || running.has(id)
+}
+
 /** The agents' rows as `agents list` answers them (universal agents Task 6), or the refusal when this caller has no
- *  agents: only the Host injects them. Read by `agents eligible` and `tasks delegate`. */
+ *  agents: only the Host injects them. Read by `agents eligible`, `tasks delegate` and `tasks review`. */
 async function agentRows(deps: OrchServerDeps): Promise<AgentRow[] | Reply> {
   if (!deps.agents) return conflict('the agents are answered by the Astera Host')
   const listed = await deps.agents.command({ cmd: 'agents-list', args: {}, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
@@ -2021,8 +2042,10 @@ function startingProfileIds(s: OrchState, caller: { sessionId: string }, cmd: st
     // fresh round (lifecycleToStart)
     case 'task-update':
       return args.status === 'ready' || args.status === 'pending' ? ofTask(str(args.id)) : []
-    // A revision goes back to ready, its failures cleared, as task-update's re-arm does
+    // A revision goes back to ready, its failures cleared, as task-update's re-arm does; a review's blocking finding opens
+    // a repair, which runs as the Task's worker does
     case 'tasks-revise':
+    case 'tasks-review':
       return ofTask(str(args.task ?? args.taskId ?? args.id))
     // An answer that opens a new attempt restarts the Task (the person's decisions, sixth to eighth follow-ups), asked
     // about the profile its worker or repair runs as (workerProfileOf): on the exhausted Gate any answer but mark-failed
@@ -5705,30 +5728,40 @@ export async function handleCommand(
       if (!deps.agents) return conflict('the agents are answered by the Astera Host')
       return deps.agents.command({ cmd: routed, args, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
     }
-    case 'tasks-revise': {
+    case 'tasks-revise':
       // A finished Task back to its agent with an instruction, as a bounded new revision (universal agents Task 12, the
       // plan's task-revise). revise.ts has the command; the state machine, the dispatch loop and the placement are the
       // ones every Task has.
-      //
-      // Which sessions run, for whether the Run's driver would place the next attempt (fix round 1, Important 1): read
-      // before the state the revision is planned on, so nothing awaits between that read and its commit. A process
-      // without the Host's session registry, or one whose registry did not answer, guesses nobody gone: a stop is never
-      // taken as confirmed on a guess either (dispatchLoop.ts sessionGone).
-      const sessions = deps.listSessions
-        ? await deps.listSessions().catch((e: unknown) => {
-            deps.log?.(`tasks-revise: the session list could not be read, so no driver is taken to be gone: ${e instanceof Error ? e.message : String(e)}`)
-            return null
-          })
-        : null
-      const running = sessions === null ? null : new Set(sessions.filter((x) => x.alive).map((x) => x.id))
       return reviseTask(
         {
           state: () => deps.getState(),
           now,
           caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
           folderExists: isFolder,
-          sessionAlive: (id) => running === null || running.has(id),
+          sessionAlive: await sessionAliveOf(deps, routed),
           commit: (n) => deps.setState(n)
+        },
+        args
+      )
+    case 'tasks-review': {
+      // A Task's current revision before a reviewer the caller chose (universal agents Task 13, the plan's task-review).
+      // reviewRequest.ts has the command; the review start, the verdict and the state machine are the ones every review
+      // has. The agents are listed for the reviewer's eligibility, as tasks-delegate lists them for its --reviewer.
+      const sessionAlive = await sessionAliveOf(deps, routed)
+      return requestReview(
+        {
+          state: () => deps.getState(),
+          now,
+          caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
+          folderExists: isFolder,
+          sessionAlive,
+          eligible: async (runId) => {
+            const rows = await agentRows(deps)
+            return Array.isArray(rows) ? eligibleAgents(deps.getState(), { runId, role: 'reviewer', rows, callerSandboxed: callerBoxed }) : rows
+          },
+          canReview: deps.startReview !== undefined,
+          commit: (n) => deps.setState(n),
+          startReview: (taskId) => deps.startReview?.({ taskId })
         },
         args
       )

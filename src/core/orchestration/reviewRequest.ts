@@ -1,0 +1,171 @@
+// `tasks review` (universal agents Task 13, the plan's task-review): a Task's current revision put before a reviewer the
+// caller chose, any one `agents eligible --role reviewer` lists as eligible for the Task's Run, an account or an external
+// agent, for any implementer. Nothing here names a pair of agents.
+//
+// **No new review engine.** The chosen reviewer is kept as the Task's own (Task.reviewer), which the review start every
+// review takes reads first (exec/review.ts): so this review, and every later one of the Task, is that reviewer's. A
+// completed Task goes back to `reviewing` and the Host's review start opens the review Dispatch, at the head the
+// revision's last attempt recorded; its verdict goes the way every verdict goes (state.ts applyReviewResult), so a
+// blocking finding sends the Task to a repair or a question within the current revision's budget. A Task whose review is
+// still to come (`validating`, or `reviewing` before its review Dispatch opened) keeps the reviewer for that review, and
+// nothing is started here.
+//
+// **Only the exact current revision is reviewed**, and only while nothing has moved on from it: the guards are
+// `tasks revise`'s own (revise.ts nothingMovedOn), so a merged or carried Run, a started dependent, a gone folder or a
+// review nobody would follow up on is refused in revise's words. The Run reopens through the Host's end stamping
+// (runRecord.ts stampRunEnds), as a revision's does. Who may ask is who may revise.
+import type { EligibleAgent } from '../agents/eligible'
+import type { AgentInstance } from '../agents/resolve'
+import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
+import { attemptsOf, workerOf } from './collabResult'
+import { delegatorRefusal, eligibilityRefusal } from './delegate'
+import { workRanSandboxed } from './exec/checkSandbox'
+import { isLifecycleTask } from './lifecycleTask'
+import { independenceOf, type Independence } from './reviewer'
+import { nothingMovedOn } from './revise'
+import { runGatedForTask, workSandboxed, type OrchState } from './state'
+import { builtOn } from './taskRepair'
+import { revisionOf, type Task } from './types'
+
+type Reply = { status: number; body: unknown }
+const bad = (error: string): Reply => ({ status: 400, body: { error } })
+const conflict = (error: string): Reply => ({ status: 409, body: { error } })
+
+/** What `tasks review` answers beside the Task. `dispatchId` is absent: the Host's review start opens the review Dispatch
+ *  after this answer (`tasks result` shows it). `queued` when the review was still to come and takes this reviewer. */
+export interface ReviewAnswer {
+  dispatchId?: string
+  reviewer: string
+  independence: Independence
+  queued?: true
+}
+
+/** What the command layer lends `tasks review`: the state, the time, who calls, whether a folder is there, which sessions
+ *  run, who may review in a Run, whether this process runs reviews, its commit and the review start. */
+export interface ReviewRequestPorts {
+  /** The state now: read again after the eligibility read, so nothing awaits between the read the plan is made on and its
+   *  commit. */
+  state(): OrchState
+  now: string
+  caller: { sessionId: string; agent: boolean }
+  folderExists(path: string): boolean
+  /** Whether a session is running, by the Host's session registry, read before `state()`. */
+  sessionAlive(sessionId: string): boolean
+  /** `agents eligible --run --role reviewer` for this caller; a Reply when the agents cannot answer. */
+  eligible(runId: string): Promise<EligibleAgent[] | Reply>
+  /** This process starts reviews (OrchServerDeps.startReview); without it nothing would ever take the review. */
+  canReview: boolean
+  commit(next: OrchState): Promise<void>
+  /** The review start every review takes (OrchServerDeps.startReview), called after the commit. */
+  startReview(taskId: string): void
+}
+
+const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
+
+/** The reviewer `--reviewer` names: one account id, or one external agent id. Null when it is neither. */
+function reviewerRef(raw: string): { ref: string; stored: NonNullable<Task['reviewer']> } | null {
+  if (raw.includes(',')) return null
+  if (raw.startsWith('ext_')) return EXTERNAL_AGENT_ID.test(raw) ? { ref: raw, stored: { agentId: raw } } : null
+  return { ref: raw, stored: { accountIds: [raw] } }
+}
+
+/** The Task's status that takes a review now: `completed` is reviewed now; `validating`, and `reviewing` before its
+ *  review Dispatch opened, take the reviewer for the review still to come. */
+function whenReviewed(s: OrchState, task: Task): { now: true } | { queued: true } | { refused: string } {
+  if (task.status === 'completed') return { now: true }
+  if (task.status === 'validating') return { queued: true }
+  if (task.status === 'reviewing') {
+    const open = s.dispatches.find((d) => d.taskId === task.id && d.review === true && !d.outcome && !d.endedAt)
+    return open ? { refused: `a review of task ${task.id} is running now (dispatch ${open.id}); ask again once it has given its verdict` } : { queued: true }
+  }
+  return { refused: `task ${task.id} is ${task.status}; only a completed Task, or one whose review is still to come, takes a review` }
+}
+
+/** `tasks review`, all of it: 200 `{ task, review }`, `review.queued` when the review was still to come. Who may ask is who
+ *  may revise (delegate.ts delegatorRefusal): a person, the app or the SDK on any Task; an agent on a Task of a Run it
+ *  coordinates. A worker never reaches here (COORDINATOR_ONLY). */
+export async function requestReview(io: ReviewRequestPorts, args: Record<string, unknown>): Promise<Reply> {
+  const taskId = text(args.task) ?? text(args.taskId) ?? text(args.id)
+  if (taskId === null) return bad('--task is required: the Task to review (from `tasks list`)')
+  const raw = text(args.reviewer)
+  if (raw === null) return bad('--reviewer is required: an account id or an external agent id, from `agents eligible --role reviewer`')
+  const named = reviewerRef(raw)
+  if (named === null) return bad('--reviewer must be one account id or one external agent id (ext_ and 8 hex, from Settings, Agents)')
+  let asked: number | undefined
+  if (args.revision !== undefined && args.revision !== null && args.revision !== '') {
+    const n = typeof args.revision === 'number' ? args.revision : /^\d+$/.test(String(args.revision)) ? Number(args.revision) : NaN
+    if (!Number.isInteger(n) || n < 1) return bad('--revision must be a whole number from 1')
+    asked = n
+  }
+  const requireIndependent = args.requireIndependent === true
+
+  const s = io.state()
+  const task = s.tasks.find((t) => t.id === taskId)
+  if (!task) return { status: 404, body: { error: `unknown task: ${taskId}` } }
+  if (task.runId !== undefined) {
+    const who = delegatorRefusal(s, io.caller, task.runId)
+    if (who) return who
+  } else if (io.caller.agent) return { status: 403, body: { error: `task ${taskId} is in no Run this session coordinates` } }
+  if (isLifecycleTask(task)) return conflict(`task ${taskId} carries its Run to GitHub; it is reviewed with its pull request, not on request`)
+  if (task.runId === undefined || !s.runs.some((r) => r.id === task.runId))
+    return conflict(`task ${taskId} belongs to no Run: a Job's plan is not reviewed, a Task of its Run is`)
+  const current = revisionOf(task)
+  if (asked !== undefined && asked > current) return bad(`task ${taskId} is on revision ${current}; there is no revision ${asked}`)
+  // An old revision's result never stands for the work now
+  if (asked !== undefined && asked < current) return conflict(`revision ${asked} is superseded`)
+  if (!io.canReview) return conflict('reviews are run by the Astera Host, and this caller is not one')
+
+  const entries = await io.eligible(task.runId)
+  if (!Array.isArray(entries)) return entries
+  const unfit = eligibilityRefusal(entries, [named.ref], 'reviewer')
+  if (unfit) return unfit
+  const entry = entries.find((e) => e.ref === named.ref && e.role === 'reviewer')!
+
+  // The state again: the eligibility read awaited. Nothing awaits from here to the commit.
+  const fresh = io.state()
+  const now = fresh.tasks.find((t) => t.id === taskId)
+  const run = now?.runId !== undefined ? fresh.runs.find((r) => r.id === now.runId) : undefined
+  if (!now || !run) return { status: 404, body: { error: `unknown task: ${taskId}` } }
+  if (revisionOf(now) !== current) return conflict(`revision ${current} is superseded`)
+  if (now.cancelled !== undefined) return conflict(`task ${taskId} was cancelled`)
+  const when = whenReviewed(fresh, now)
+  if ('refused' in when) return conflict(when.refused)
+  // An external agent has no sandbox: work that ran in one is not handed to it (exec/externalReview.ts refuses the same)
+  if (entry.instance.kind === 'external' && (workSandboxed(fresh, now) || workRanSandboxed(fresh, now)))
+    return bad(`${named.ref} cannot be the reviewer here: this task's work ran in a sandbox, and an external agent cannot be sandboxed`)
+  const attempt = attemptsOf(fresh, taskId)
+    .filter((d) => (d.revision ?? 1) === current)
+    .at(-1)
+  if (!attempt) return conflict(`task ${taskId} has no attempt of revision ${current} to review`)
+  // The implementer as the review start reads it: an external agent through its registration, which the rows carry
+  const registrations = entries.flatMap((e) => (e.instance.kind === 'external' ? [e.instance] : []))
+  const implementer: AgentInstance = workerOf(attempt, registrations).instance
+  const independence = independenceOf(implementer, entry.instance)
+  if (requireIndependent && independence.sameAgent) return conflict('the reviewer is the same agent that did the work')
+
+  const kept: Task = { ...now, reviewer: named.stored, reviewRequested: true, updatedAt: io.now }
+  if ('queued' in when) {
+    await io.commit({ ...fresh, tasks: fresh.tasks.map((t) => (t.id === taskId ? kept : t)) })
+    return { status: 200, body: { task: kept, review: { reviewer: named.ref, independence, queued: true } satisfies ReviewAnswer } }
+  }
+  // A reviewer is a session the Host starts for this Run: not while a person has it stopped (exec/reviewGate.ts asks the same)
+  if (runGatedForTask(fresh, now))
+    return conflict(`task ${taskId}'s run is not one Astera starts work on now: the run or its job is paused, or the job has not been started. Resume or start it, then ask for the review`)
+  const still = nothingMovedOn(fresh, now, run, io.now, {
+    act: { done: 'reviewed again', ask: 'ask for the review' },
+    folder: { path: attempt.cwd, gone: 'the folder its work was done in is gone' },
+    folderExists: io.folderExists,
+    sessionAlive: io.sessionAlive
+  })
+  if (!still.ok) return { status: still.status, body: { error: still.error } }
+  // Back to `reviewing`, past the transition table as a person's repair reopens a completed Task (taskRepair.ts); every
+  // Task built on it that was ready goes back to pending, so none is placed on a result under review
+  const reviewing: Task = { ...kept, status: 'reviewing' }
+  const demote = new Set(builtOn(fresh, taskId).filter((t) => t.status === 'ready').map((t) => t.id))
+  await io.commit({
+    ...fresh,
+    tasks: fresh.tasks.map((t) => (t.id === taskId ? reviewing : demote.has(t.id) ? { ...t, status: 'pending' as const, updatedAt: io.now } : t))
+  })
+  io.startReview(taskId)
+  return { status: 200, body: { task: reviewing, review: { reviewer: named.ref, independence } satisfies ReviewAnswer } }
+}

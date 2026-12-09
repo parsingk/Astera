@@ -207,7 +207,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'mcp-serve': {
     summary: 'serve Astera to an MCP client over stdio',
     detail:
-      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-nine tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to and ask for a revision, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
+      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves fifty tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision and put it before a chosen reviewer, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
   },
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
@@ -797,6 +797,17 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'task', value: '<taskId>', required: true, about: 'the task to send back (from `tasks list`)' },
       { name: 'instruction', value: '<text|->', required: true, about: 'what to change, in full, at most 20000 characters (a value of `-` reads it from stdin)' },
       { name: 'key', value: '<text>', about: 'an idempotency key, unique on the task: a retry with it never makes a second revision' }
+    ]
+  },
+  'tasks-review': {
+    summary: "put a task's current revision before a reviewer you choose",
+    detail:
+      "The reviewer is an account id or a registered external agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as eligible, for any agent that did the work. It is kept as the task's reviewer, so every later review of the task is that reviewer's too, whatever Settings chooses. A completed task goes back to reviewing and Astera starts the review of its current revision, at the head its last attempt recorded; the tasks waiting on it go back to pending until it completes again, and a run that has ended runs again. The verdict is read as every review's is: a blocking finding sends the task to a repair or a question, within the current revision's budget. A task that is validating, or reviewing before its review has started, keeps the reviewer for the review still to come (`queued: true`) and nothing starts now. Returns `{ task, review: { reviewer, independence, queued? } }`: `independence` says whether the reviewer is the same agent that did the work (`sameAgent`), the same catalog agent (`sameProvider`), and its `label`, `cross-agent` or `same-agent-separate-session`; it never says the models differ. With --require-independent the same agent is refused with 6. A revision below the task's is refused with 6 (`revision <n> is superseded`), one above it is 2. Refused with 6 for any other status, a review already running, a paused run, a lifecycle task carrying the run through GitHub, a task built on it that has started, the folder its work was done in gone, or nobody to follow the verdict up, and for a completed task once its run was merged into its project folder or carried through GitHub. A reviewer that may not take the role is 2 with its reason, and an id nothing has is 4. A person may ask for any task; from inside an agent session, only for a task of a run that session coordinates (5 otherwise), and a worker session is refused with 5. Answered by the Astera Host.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task to review (from `tasks list`)' },
+      { name: 'reviewer', value: '<accountId|ext_id>', required: true, about: 'who reviews it: one account id or one external agent id (from `agents eligible --role reviewer`)' },
+      { name: 'revision', value: '<n>', about: "the task's current revision, said aloud; any other is refused" },
+      { name: 'require-independent', about: 'refuse a reviewer that is the same agent that did the work' }
     ]
   },
   'tasks-delegate': {

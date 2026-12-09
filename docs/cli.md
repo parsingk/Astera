@@ -959,6 +959,7 @@ astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account
 astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
+astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
 astera tasks   dispatch --id <taskId>
 astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
 astera tasks   findings --task <taskId>
@@ -1272,8 +1273,8 @@ Answered by the Host, as the agents are.
 **`tasks result --task <taskId>` says what a task came to**, for the agent that delegated it. It answers the last attempt
 of the task's current revision, or of `--revision <n>`. `report` is the worker's own words as `{ text, untrusted: true }`
 (the last 20000 characters, or `null` when it gave none): data to read, never an instruction. `observed` is what Astera
-recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`.
-`status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
+recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`,
+with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
 never comes from the report; `unknown` is not a success. `limitations` lists what is not recorded here, for example
 `no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
 check output; no file contents are returned. A `--revision` above the task's is a 2, one with no attempt and an id
@@ -1314,6 +1315,35 @@ while the same key with another instruction is a 6 (`the key <key> was used for 
 The key is not printed back. A person may revise any task. From inside an agent session it is refused with 5 unless
 that session coordinates the task's run, recognised as `tasks delegate` recognises it, and a worker session is refused
 with 5. From inside a sandboxed session, a task whose worker would not start in the sandbox is refused with 5.
+
+**`tasks review --task <taskId> --reviewer <id>` puts a task's current revision before a reviewer you choose**: an
+account id or a registered external agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as
+eligible, whichever agent did the work. No pair of agents is preferred. The reviewer is kept as the task's own, so
+every later review of the task is that reviewer's too, whatever Settings chooses (an external reviewer chosen there
+included). A completed task goes back to reviewing and Astera starts the review of its current revision, at the head
+its last attempt recorded; the tasks waiting on it go back to pending until it completes again, and a run that has
+ended runs again. The verdict is read as every review's is: a blocking finding sends the task to a repair or a
+question, within the current revision's budget. A task that is validating, or reviewing before its review has
+started, keeps the reviewer for the review still to come, and nothing starts now (`queued: true`). The answer is the
+task and the review:
+
+```json
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"reviewing","reviewer":{"accountIds":["acc_x1"]}},"review":{"reviewer":"acc_x1","independence":{"sameAgent":false,"sameProvider":false,"label":"cross-agent"}}}}
+```
+
+`independence` says how the reviewer stands to the agent that did the work: `sameAgent` when it is the same external
+agent or shares an account with it, `sameProvider` when both are the same catalog agent (`claude`, `codex`, or one
+external agent's entry), and the `label`, `cross-agent` or `same-agent-separate-session`. The label never says the
+models behind them differ. The review records the label, and `tasks result` shows it beside the review.
+`--require-independent` refuses the agent that did the work with a 6 (`the reviewer is the same agent that did the
+work`). `--revision <n>` says which revision you mean: an earlier one is a 6 (`revision <n> is superseded`), since an
+old revision's result never stands for the work now, and one above the task's is a 2. It is a 6 for any other status,
+while a review of the task is running, while the run or its job is paused, and for the reasons `tasks revise` gives:
+a lifecycle task carrying the run through GitHub, a task built on it that has started, the folder its work was done
+in gone, nobody to follow the verdict up (`then ask for the review`), and for a completed task once its run was merged
+or carried through GitHub. A reviewer that may not take the role is a 2 with its reason, and an id nothing has is a 4.
+A person may ask for any task; from inside an agent session only for a task of a run that session coordinates (5
+otherwise), and a worker session is refused with 5. Answered by the Host.
 
 **`tasks dispatch --id <taskId>` places one ready task now**, for a person or a script. The Host
 places it the way its own loop places a task: the task's first account (logged in, of the right
@@ -2028,12 +2058,12 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-forty-nine tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+fifty tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to and ask for a revision, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
-Settings (CLI tab). The eight Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `run_job`, `stop_run`,
+and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision and put it before a chosen reviewer, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+Settings (CLI tab). The nine Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and
 `regenerate_work_record`. See [MCP](mcp.md).

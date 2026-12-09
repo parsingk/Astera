@@ -15,6 +15,7 @@ import type {
   AgentDetail,
   DelegatedTask,
   RevisedTask,
+  ReviewRequested,
   EligibleAgent,
   CollaborationResult,
   AgentProfile,
@@ -181,6 +182,18 @@ export interface TasksApi {
    *  checked afresh with a budget of its own. With `key` a retry answers the revision it made. Inside an agent session
    *  only the Run's coordinator may; a worker is refused. */
   revise(taskId: string, input: { readonly instruction: string; readonly key?: string }, options?: WriteOptions): Promise<RevisedTask>
+  /** Puts a Task's current revision before `reviewer` (universal agents Task 13): an account id or an external agent's
+   *  `ext_` id that `agents.eligible` lists as an eligible reviewer for its Run, for any agent that did the work. It is kept
+   *  as the Task's reviewer, so its later reviews are that reviewer's too. A completed Task goes back to reviewing and
+   *  Astera starts the review; a Task still validating, or reviewing before its review started, keeps the reviewer for the
+   *  review to come (`queued: true`). The verdict is read as every review's is. `revision` must be the current one (an
+   *  earlier one is superseded); `requireIndependent` refuses the agent that did the work. Refused as `tasks.revise` is
+   *  once the work has moved on. Inside an agent session only the Run's coordinator may; a worker is refused. */
+  review(
+    taskId: string,
+    input: { readonly reviewer: string; readonly revision?: number; readonly requireIndependent?: boolean },
+    options?: WriteOptions
+  ): Promise<ReviewRequested>
 }
 
 export interface QuestionsApi {
@@ -478,6 +491,17 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
       const made = await body<unknown>('tasks-revise', args, callOptions(o))
       if (!isRecord(made) || !isRecord(made.task) || typeof made.revision !== 'number') throw unexpected('tasks-revise', 'something that is not a revised Task')
       return made as unknown as RevisedTask
+    },
+    review: async (taskId, input, o) => {
+      const task = need('taskId', taskId)
+      const asked: Record<string, unknown> = isRecord(input) ? input : {}
+      const reviewer = need('reviewer', asked.reviewer)
+      const revision = asked.revision
+      if (revision !== undefined && (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1)) throw invalid('revision is a whole number from 1')
+      const args = { task, reviewer, ...(revision !== undefined ? { revision } : {}), ...(asked.requireIndependent === true ? { requireIndependent: true } : {}) }
+      const made = await body<unknown>('tasks-review', args, callOptions(o))
+      if (!isRecord(made) || !isRecord(made.task) || !isRecord(made.review)) throw unexpected('tasks-review', 'something that is not a requested review')
+      return made as unknown as ReviewRequested
     }
   }
 

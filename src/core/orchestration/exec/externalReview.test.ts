@@ -17,6 +17,7 @@ import { resolveAgentCommand } from '../../acp/spawn'
 import { VERDICT_RETRY_PROMPT } from './externalVerdict'
 import type { ExternalReviewer, ReviewerSettings } from '../../settings/externalReviewers'
 import type { Account } from '../../types'
+import type { Task } from '../types'
 import type { ProcLike } from '../../sessions/proc'
 import { readRangeDiff, trackedTreeState } from '../../git/changes'
 import { gitSync } from '../../worktrees/testRepo'
@@ -107,6 +108,12 @@ interface RigOpts {
   /** The drivers' own file writes (externalReviewIo) instead of the rig's capture */
   realIo?: boolean
   versionCheck?: ExternalReviewDeps['versionCheck']
+  /** The Task's own reviewer (universal agents Task 13: `tasks review`, `tasks delegate --reviewer`) */
+  taskReviewer?: Task['reviewer']
+  /** The implementer's recorded git range */
+  implGit?: { base: string; head: string }
+  /** More registrations in Settings beside the rig's reviewer */
+  extraReviewers?: ExternalReviewer[]
 }
 
 function rig(o: RigOpts = {}) {
@@ -130,6 +137,14 @@ function rig(o: RigOpts = {}) {
   if (o.implSandboxKind) {
     const sandboxKind = o.implSandboxKind
     state = { ...state, dispatches: state.dispatches.map((x) => (x.id === d.value.id ? { ...x, sandboxKind } : x)) }
+  }
+  if (o.taskReviewer) {
+    const chosen = o.taskReviewer
+    state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, reviewer: chosen } : x)) }
+  }
+  if (o.implGit) {
+    const git = o.implGit
+    state = { ...state, dispatches: state.dispatches.map((x) => (x.id === d.value.id ? { ...x, git } : x)) }
   }
   if (o.other)
     state = {
@@ -170,7 +185,7 @@ function rig(o: RigOpts = {}) {
   let treeCalls = 0
   const reviewer: ExternalReviewer = { ...REVIEWER, ...o.reviewer }
   const reviewBy = o.reviewBy === undefined ? reviewer.id : o.reviewBy
-  const settings: ReviewerSettings = { reviewers: [reviewer], reviewBy }
+  const settings: ReviewerSettings = { reviewers: [reviewer, ...(o.extraReviewers ?? [])], reviewBy }
   let release: () => void = () => {}
   const held = new Promise<void>((r) => (release = r))
   const holdAt = (at: NonNullable<RigOpts['hold']>): Promise<void> => (o.hold === at ? held : Promise.resolve())
@@ -951,5 +966,52 @@ describe('createReviewStarter with an external reviewer', () => {
     const logged = long.acpLines.map((l) => l.line)
     expect(logged.some((l) => l.includes('x'.repeat(20_000)) && !l.includes('x'.repeat(20_001)))).toBe(true)
     expect(logged.join('\n')).toMatch(/cut at 20000 characters/)
+  })
+
+  // Universal agents Task 13: a Task's own reviewer decides who reviews it, whatever Settings' reviewBy says
+  describe("a Task's own reviewer", () => {
+    it('an ext_ reviewer opens an external review Dispatch with that registration even when reviewBy is null', async () => {
+      const h = rig({ reviewBy: null, taskReviewer: { agentId: REVIEWER.id }, implGit: { base: 'b0', head: 'h1' } })
+      await h.start({ taskId: h.taskId })
+      expect(h.startWorker).not.toHaveBeenCalled()
+      // The Dispatch it opened: that registration, the implementer (an account) is another agent, and the head it judges
+      expect(h.history.flatMap((s) => s.dispatches).find((x) => x.review)).toMatchObject({
+        review: true,
+        externalReviewer: { id: REVIEWER.id, name: REVIEWER.name },
+        independence: 'cross-agent',
+        reviewHead: 'h1'
+      })
+      await h.start.externalIdle()
+      expect(h.task().status).toBe('completed')
+    })
+
+    it('wins over reviewBy naming another registration', async () => {
+      const other: ExternalReviewer = { id: 'ext_99999999', name: 'Other', command: 'other-agent', args: [] }
+      // Settings choose `other`; the Task chose REVIEWER
+      const h = rig({ taskReviewer: { agentId: REVIEWER.id }, extraReviewers: [other], reviewBy: other.id })
+      await h.run()
+      expect(h.review()).toMatchObject({ externalReviewer: { id: REVIEWER.id } })
+      expect(h.task().status).toBe('completed')
+    })
+
+    it('chosen accounts take the account path though Settings chose an external reviewer, and nothing is spawned', async () => {
+      const h = rig({ taskReviewer: { accountIds: ['x1'] } })
+      await h.start({ taskId: h.taskId })
+      expect(h.spawned).toEqual([])
+      expect(h.startWorker).toHaveBeenCalledTimes(1)
+      expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x1' })
+      expect(h.review()).toMatchObject({ accountId: 'x1', provider: 'codex', independence: 'cross-agent' })
+      expect(h.review()).not.toHaveProperty('externalReviewer')
+    })
+
+    it('a chosen registration that is gone opens a question naming it, and no other reviewer stands in', async () => {
+      const h = rig({ taskReviewer: { agentId: 'ext_deadbeef' } })
+      await h.run()
+      expect(h.spawned).toEqual([])
+      expect(h.startWorker).not.toHaveBeenCalled()
+      expect(h.task().status).toBe('blocked')
+      expect(h.gateText()).toContain('ext_deadbeef')
+      expect(h.review()).toBeUndefined()
+    })
   })
 })

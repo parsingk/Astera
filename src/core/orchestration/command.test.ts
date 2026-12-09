@@ -49,6 +49,7 @@ import type { ExternalReviewer } from '../settings/externalReviewers'
 import type { ProcFactory } from '../sessions/proc'
 import type { checkAgentVersion } from '../acp/version'
 import type { probeReviewer } from '../acp/probe'
+import { createReviewStarter } from './exec/review'
 
 const NOW = '2026-08-04T00:00:00.000Z'
 
@@ -12368,3 +12369,214 @@ describe('tasks-revise (task-revise)', () => {
     expect(parseArgs(['tasks', 'revise', '--task', 'tA', '--instruction', '-'])).toMatchObject({ cmd: 'tasks-revise', wantsStdin: ['instruction'] })
   })
 })
+
+// Universal agents Task 13: `tasks review` (the plan's task-review) puts a Task's current revision before a reviewer the
+// caller chose, one `agents eligible --role reviewer` lists as eligible, and keeps it as the Task's reviewer.
+describe('tasks-review (task-review)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const EXT_A: ExternalReviewer = { id: 'ext_0000000a', name: 'Agent A', command: '/opt/a', args: ['--acp'] }
+  const EXT_B: ExternalReviewer = { id: 'ext_0000000b', name: 'Agent B', command: '/opt/b', args: ['--acp'] }
+  const agentsFor = () =>
+    createHostAgents({
+      registrations: async () => [EXT_A, EXT_B],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test'
+    })
+  /** A Run Astera drives (or `drive` says who does), with Task A completed after one attempt by external agent A, its
+   *  recorded head h1, and Task B built on it, ready. Its folder is the test's own. */
+  const seeded = (drive: { coordinator?: string } = {}, a: Partial<Task> = {}, job: Partial<Job> = {}): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jR', objective: 'o', cwd: dir, createdAt: NOW, ...(drive.coordinator ? { coordinatorAccountId: 'c1' } : { autoDispatch: true }), ...job }],
+    runs: [{ id: 'rR', jobId: 'jR', ordinal: 1, createdAt: NOW, ...(drive.coordinator ? { coordinatorSessionId: drive.coordinator } : {}) }],
+    tasks: [
+      { id: 'tA', runId: 'rR', title: 'A', spec: 'do A', deps: [], externalAgentId: EXT_A.id, status: 'completed', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW, ...a },
+      { id: 'tB', runId: 'rR', title: 'B', spec: 'do B', deps: ['tA'], accountIds: ['x1'], status: 'ready', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+    ],
+    dispatches: [
+      {
+        id: 'dA1', taskId: 'tA', provider: 'claude', accountId: '', sessionId: 'acp:0a0a0a0a', externalAgent: { id: EXT_A.id, name: EXT_A.name }, cwd: dir, specPath: 'x',
+        startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW, report: 'I did A.', git: { base: 'b0', head: 'h1' }
+      }
+    ]
+  })
+  const setup = (initial: OrchState) => {
+    const started: string[] = []
+    const deps = Object.assign(makeDeps(initial), {
+      agents: agentsFor(),
+      listAccounts: () => [{ id: 'c1', label: 'c1', provider: 'claude' }, { id: 'x1', label: 'x1', provider: 'codex' }],
+      startReview: (a: { taskId: string }) => void started.push(a.taskId)
+    })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'tasks-review') => handleCommand(deps, caller, cmd, args)
+    return { deps, as, started, task: (id = 'tA') => deps.getState().tasks.find((t) => t.id === id)! }
+  }
+  type Answer = { task: Task; review: { dispatchId?: string; reviewer: string; independence: { sameAgent: boolean; sameProvider: boolean; label: string }; queued?: true } }
+  const body = (r: { body: unknown }) => r.body as Answer
+
+  it('a Task done by ext_a reviewed by a Codex account: the Task goes to reviewing and its review Dispatch opens on that account', async () => {
+    const x = setup(seeded())
+    // The Host's review start, the one every automatic review takes
+    let reviewing: Promise<void> = Promise.resolve()
+    const startWorker = vi.fn(async (a: { runCwd: string }) => ({ sessionId: 's-review', cwd: a.runCwd, specPath: path.join(specsDir, 'r.md') }))
+    const starter = createReviewStarter({
+      getState: () => x.deps.getState(),
+      setState: (n) => x.deps.setState(n),
+      now: () => NOW,
+      log: () => {},
+      accounts: () => [
+        { id: 'c1', label: 'c1', configDir: '/cfg/c1', color: '#000', createdAt: NOW, provider: 'claude' },
+        { id: 'x1', label: 'x1', configDir: '/cfg/x1', color: '#000', createdAt: NOW, provider: 'codex' }
+      ],
+      loginStatus: async () => true,
+      assertAllowedPath: async (p) => p,
+      startWorker: startWorker as unknown as OrchServerDeps['startWorker'],
+      specsDir
+    })
+    Object.assign(x.deps, { startReview: (a: { taskId: string }) => void (reviewing = starter(a)) })
+    const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } })
+    expect(body(r).task).toMatchObject({ id: 'tA', status: 'reviewing', reviewer: { accountIds: ['x1'] }, reviewRequested: true })
+    // Nothing is placed on a result under review
+    expect(x.task('tB').status).toBe('pending')
+    await reviewing
+    const review = x.deps.getState().dispatches.find((d) => d.review)!
+    expect(review).toMatchObject({ taskId: 'tA', provider: 'codex', accountId: 'x1', reviewHead: 'h1', independence: 'cross-agent' })
+    expect(startWorker).toHaveBeenCalledTimes(1)
+    // tasks-result shows the label beside the review
+    const result = await x.as(person, { task: 'tA' }, 'tasks-result')
+    expect((result.body as { observed: { review?: unknown } }).observed.review).toMatchObject({ reviewer: 'x1', independence: 'cross-agent', sameAgent: false })
+  })
+
+  it('a Task reviewed by ext_b keeps it as its reviewer and its review is started', async () => {
+    const x = setup(seeded())
+    const r = await x.as(person, { task: 'tA', reviewer: EXT_B.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).review).toEqual({ reviewer: EXT_B.id, independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } })
+    expect(x.task().reviewer).toEqual({ agentId: EXT_B.id })
+    expect(x.started).toEqual(['tA'])
+  })
+
+  it('--require-independent refuses the implementer’s own agent with 409 and changes nothing; without it the label says so', async () => {
+    const x = setup(seeded())
+    const before = JSON.stringify(x.deps.getState())
+    expect(await x.as(person, { task: 'tA', reviewer: EXT_A.id, requireIndependent: true })).toEqual({
+      status: 409,
+      body: { error: 'the reviewer is the same agent that did the work' }
+    })
+    expect(JSON.stringify(x.deps.getState())).toBe(before)
+    expect(x.started).toEqual([])
+    const same = await x.as(person, { task: 'tA', reviewer: EXT_A.id })
+    expect(same.status).toBe(200)
+    expect(body(same).review.independence).toEqual({ sameAgent: true, sameProvider: true, label: 'same-agent-separate-session' })
+  })
+
+  it('a review of revision 1 after revision 2 exists is 409 superseded; a revision above the Task’s is 400', async () => {
+    const s = seeded({}, { revision: 2, revisionRequests: [{ revision: 2, instruction: 'smaller', by: 'person', at: NOW }] })
+    const second = { ...s.dispatches[0], id: 'dA2', revision: 2, git: { base: 'b0', head: 'h2' } }
+    const x = setup({ ...s, dispatches: [...s.dispatches, second] })
+    expect(await x.as(person, { task: 'tA', reviewer: 'x1', revision: '1' })).toEqual({ status: 409, body: { error: 'revision 1 is superseded' } })
+    expect((await x.as(person, { task: 'tA', reviewer: 'x1', revision: 3 })).status).toBe(400)
+    expect((await x.as(person, { task: 'tA', reviewer: 'x1', revision: 'x' })).status).toBe(400)
+    expect(x.task().status).toBe('completed')
+    expect((await x.as(person, { task: 'tA', reviewer: 'x1', revision: 2 })).status).toBe(200)
+  })
+
+  it('a Task whose review is still to come keeps the reviewer for it: 200 queued, and nothing is started', async () => {
+    const x = setup(seeded({}, { status: 'validating' }))
+    const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' }, queued: true })
+    expect(x.task()).toMatchObject({ status: 'validating', reviewer: { accountIds: ['x1'] }, reviewRequested: true })
+    expect(x.started).toEqual([])
+    // Reviewing, with no review Dispatch yet: queued too
+    const waiting = setup(seeded({}, { status: 'reviewing', reviewRequested: true }))
+    expect(body(await waiting.as(person, { task: 'tA', reviewer: EXT_B.id })).review.queued).toBe(true)
+    expect(waiting.task().reviewer).toEqual({ agentId: EXT_B.id })
+  })
+
+  it('refuses a review already running, and every other status', async () => {
+    const s = seeded({}, { status: 'reviewing', reviewRequested: true })
+    const open = { ...s.dispatches[0], id: 'dR', review: true, provider: 'codex' as const, accountId: 'x1', sessionId: 's-r', outcome: undefined, endedAt: undefined, workerState: 'ready' as const }
+    const running = setup({ ...s, dispatches: [...s.dispatches, open] })
+    expect(await running.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({
+      status: 409,
+      body: { error: 'a review of task tA is running now (dispatch dR); ask again once it has given its verdict' }
+    })
+    for (const status of ['ready', 'pending', 'dispatched', 'failed', 'blocked'] as const) {
+      const x = setup(seeded({}, { status }))
+      const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+      expect(r, status).toEqual({ status: 409, body: { error: `task tA is ${status}; only a completed Task, or one whose review is still to come, takes a review` } })
+    }
+  })
+
+  it('only while nothing has moved on from it: refuses a started dependent, a merged Run, a paused Run and a gone folder', async () => {
+    const started = setup({ ...seeded(), tasks: seeded().tasks.map((t) => (t.id === 'tB' ? { ...t, status: 'dispatched' as const } : t)) })
+    expect(await started.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({ status: 409, body: { error: 'task tB (B) already started on its result' } })
+    const merged = setup({ ...seeded(), runs: seeded().runs.map((r) => ({ ...r, mergedAt: NOW })) })
+    expect(await merged.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({
+      status: 409,
+      body: { error: `run rR was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not reviewed again` }
+    })
+    const paused = setup({ ...seeded(), runs: seeded().runs.map((r) => ({ ...r, paused: true })) })
+    expect((await paused.as(person, { task: 'tA', reviewer: 'x1' })).status).toBe(409)
+    const gone = path.join(dir, 'gone')
+    const moved = setup({ ...seeded(), dispatches: seeded().dispatches.map((d) => ({ ...d, cwd: gone })) })
+    expect(await moved.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({ status: 409, body: { error: `the folder its work was done in is gone: ${gone}` } })
+    for (const x of [started, merged, paused, moved]) {
+      expect(x.task().status).toBe('completed')
+      expect(x.started).toEqual([])
+    }
+  })
+
+  it('a worker is refused, and an agent that does not coordinate the Run; its coordinator, a person and the app may', async () => {
+    const s = seeded({ coordinator: 'coordR' })
+    const args = { task: 'tA', reviewer: 'x1' }
+    const x = setup({ ...s, dispatches: [...s.dispatches, { ...s.dispatches[0], id: 'dB1', taskId: 'tB', sessionId: 'wB', outcome: undefined, endedAt: undefined, workerState: 'ready' as const }] })
+    expect(await x.as({ sessionId: 'wB', role: 'cli' }, args)).toEqual({ status: 403, body: { error: 'worker sessions cannot call tasks-review' } })
+    expect(await x.as({ sessionId: 'stranger', role: 'cli' }, args)).toEqual({ status: 403, body: { error: 'run rR is not a Run this session coordinates' } })
+    expect((await x.as({ sessionId: '', role: 'mcp' }, args)).status).toBe(403)
+    const own = setup(seeded({ coordinator: 'coordR' }))
+    expect((await own.as({ sessionId: 'coordR', role: 'mcp' }, args)).status).toBe(200)
+    for (const caller of [person, { sessionId: APP_CALLER }, { sessionId: '', role: 'app' as const }]) expect((await setup(seeded()).as(caller, args)).status, JSON.stringify(caller)).toBe(200)
+  })
+
+  it('the reviewer must be eligible: an unknown one is 404, an external one in a sandboxed Job 400 with its reason', async () => {
+    const x = setup(seeded())
+    expect(await x.as(person, { task: 'tA', reviewer: 'ext_0000000f' })).toEqual({ status: 404, body: { error: 'unknown agent: ext_0000000f' } })
+    const boxed = setup(seeded({}, {}, { sandboxed: true }))
+    expect(await boxed.as(person, { task: 'tA', reviewer: EXT_B.id })).toEqual({
+      status: 400,
+      body: { error: `${EXT_B.id} cannot be the reviewer here: this Job runs in a sandbox, and an external agent cannot be sandboxed` }
+    })
+    for (const args of [{ task: 'tA' }, { reviewer: 'x1' }, { task: 'tA', reviewer: 'ext_zz' }, { task: 'tA', reviewer: 'x1,c1' }])
+      expect((await x.as(person, args)).status, JSON.stringify(args)).toBe(400)
+    expect(await x.as(person, { task: 'nope', reviewer: 'x1' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
+    expect(x.task().status).toBe('completed')
+  })
+
+  it('a process that runs no reviews refuses', async () => {
+    const x = setup(seeded())
+    delete (x.deps as Partial<OrchServerDeps>).startReview
+    expect(await x.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({ status: 409, body: { error: 'reviews are run by the Astera Host, and this caller is not one' } })
+  })
+
+  it('the CLI reads `tasks review` and its flags, and the public shape is tasks list’s Task with the review', async () => {
+    expect(parseArgs(['tasks', 'review', '--task', 'tA', '--reviewer', 'x1', '--revision', '2', '--require-independent'])).toMatchObject({
+      cmd: 'tasks-review',
+      args: { task: 'tA', reviewer: 'x1', revision: '2', requireIndependent: true }
+    })
+    const r = await setup(seeded({}, { hostPlaced: true, delegation: { by: 'person', key: 'k-secret', at: NOW } })).as(person, { task: 'tA', reviewer: 'x1' })
+    const shaped = publicFor('tasks-review', r.body) as { task: Record<string, unknown>; review: Record<string, unknown> }
+    expect(shaped.task.id).toBe('tA')
+    expect(shaped.review).toEqual(body(r).review)
+    // The Task is shaped as tasks list shapes one: what stays on the Host does not leave it
+    expect(shaped.task).not.toHaveProperty('hostPlaced')
+    expect(JSON.stringify(shaped)).not.toContain('k-secret')
+  })
+})
+

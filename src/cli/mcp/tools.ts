@@ -1,4 +1,4 @@
-// The forty-nine MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11 and 12). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
+// The fifty MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12 and 13). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
@@ -572,6 +572,29 @@ const LISTED_TOOLS: ToolDef[] = [
       requestId
     },
     args: (i) => ({ task: i.taskId, instruction: i.instruction, ...(i.key !== undefined ? { key: i.key } : {}) })
+  },
+  // Universal agents Task 13: a Task's current revision before a reviewer the caller chose. Sent with the session the
+  // server serves (hostLink.ts), as request_revision is, so the Host knows whether that session coordinates the Task's Run.
+  {
+    name: 'request_review',
+    title: 'Ask a chosen reviewer to review a Task',
+    readOnly: false,
+    cmd: 'tasks-review',
+    description:
+      "Put a Task's current revision before a reviewer you choose: an account id or an external agent's ext_ id that list_eligible_agents lists as an eligible reviewer for the Task's Run, for any agent that did the work. The reviewer is kept as the Task's own, so every later review of the Task is that reviewer's too, whatever Settings chooses. A completed Task goes back to reviewing and Astera starts the review of its current revision, at the head its last attempt recorded; the Tasks waiting on it go back to pending until it completes again, and a Run that has ended runs again. The verdict is read as every review's is: a blocking finding sends the Task to a repair or a question, within the current revision's budget. A Task still validating, or reviewing before its review has started, keeps the reviewer for the review still to come (queued: true) and nothing starts now. Answers { task, review: { reviewer, independence, queued? } }: independence.sameAgent says the reviewer is the agent that did the work, sameProvider the same catalog agent, and label is cross-agent or same-agent-separate-session; it never says the models differ. requireIndependent refuses the agent that did the work. revision must be the current one: an earlier one is refused as superseded. Refused for any other status, a review already running, a paused Run, a lifecycle Task carrying the Run through GitHub, a Task built on it that has started, a folder that is gone, or nobody to follow the verdict up, and for a completed Task once its Run was merged or carried through GitHub. Only the Run's coordinator may call this tool: the server sends the Astera session it serves (ASTERA_SESSION), and the Host checks that this session coordinates the Task's Run. A worker is refused, and so is a client that passes no session; a person asks with `astera tasks review` from their own shell, or the SDK, instead. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      taskId: id.describe('The Task to review, from list_tasks.'),
+      reviewer: z.string().min(1).describe('Who reviews it: one account id or one external agent id, a ref from list_eligible_agents with role reviewer.'),
+      revision: z.number().int().min(1).optional().describe("The Task's current revision, said aloud; any other is refused."),
+      requireIndependent: z.boolean().optional().describe('Refuse a reviewer that is the same agent that did the work.'),
+      requestId
+    },
+    args: (i) => ({
+      task: i.taskId,
+      reviewer: i.reviewer,
+      ...(i.revision !== undefined ? { revision: i.revision } : {}),
+      ...(i.requireIndependent === true ? { requireIndependent: true } : {})
+    })
   },
   {
     name: 'list_run_configs',

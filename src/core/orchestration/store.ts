@@ -23,7 +23,7 @@ import {
 } from './state'
 import { latestImplDispatch } from './convergence'
 import { isLifecycleTask } from './lifecycleTask'
-import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, capReport } from './types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVIEW_INDEPENDENCE, capReport } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
 /** Cutoff for discarding a finished Run. The same 30 days as SchedulerConfigStore's ENTRY_TTL_MS */
@@ -205,9 +205,10 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
   }
 }
 
-/** Narrows a Dispatch record's `revision` and `report` in place. */
+/** Narrows a Dispatch record's `revision`, `report` and `independence` in place. */
 function narrowDispatchExtras(d: Record<string, unknown>): void {
   if (d.revision !== undefined && !isRev(d.revision, 1)) delete d.revision
+  if (d.independence !== undefined && !(REVIEW_INDEPENDENCE as readonly unknown[]).includes(d.independence)) delete d.independence
   if (d.report !== undefined) {
     if (typeof d.report === 'string') d.report = capReport(d.report)
     else delete d.report

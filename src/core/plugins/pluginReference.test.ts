@@ -67,7 +67,8 @@ const ALLOW: ReadonlySet<string> = new Set<string>([
   'ctx.astera.agents',
   'ctx.astera.tasks.delegate',
   'ctx.astera.tasks.result',
-  'ctx.astera.tasks.revise'
+  'ctx.astera.tasks.revise',
+  'ctx.astera.tasks.review'
 ])
 /** What an agent session refuses: the Host's plugin changes that are CLI verbs, and `dev`, which the CLI refuses itself.
  *  The guide shows none of them as a command to type. */

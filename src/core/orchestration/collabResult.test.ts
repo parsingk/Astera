@@ -94,6 +94,22 @@ describe('collaborationResultOf', () => {
     expect(collaborationResultOf(state([task()], [dsp()]), 'tsk_1')!.observed.review).toBeUndefined()
   })
 
+  // Universal agents Task 13: the label the review Dispatch recorded, when it recorded one; it never claims model independence
+  it('a review shows the independence label its Dispatch recorded, and nothing when it recorded none', () => {
+    const rv = dsp({ id: 'dsp_r', review: true, accountId: 'acc_x1', provider: 'codex', independence: 'cross-agent' })
+    expect(collaborationResultOf(state([task()], [dsp(), rv]), 'tsk_1')!.observed.review).toEqual({
+      reviewer: 'acc_x1',
+      verdict: 'approved',
+      blocking: 0,
+      revision: 1,
+      sameAgent: false,
+      independence: 'cross-agent'
+    })
+    const old = { ...rv }
+    delete old.independence
+    expect(collaborationResultOf(state([task()], [dsp(), old]), 'tsk_1')!.observed.review).not.toHaveProperty('independence')
+  })
+
   it('an external worker maps to its catalog id through the registrations, else custom.<id>', () => {
     const ext = dsp({ provider: 'claude', accountId: '', sessionId: 'acp:0a1b2c3d', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } })
     const reg: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }

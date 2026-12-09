@@ -99,6 +99,47 @@ function placementOf(s: OrchState, task: Task, run: JobRun, now: string, alive?:
   return drivers.some((id) => id !== undefined && alive(id)) ? 'driver' : 'nobody'
 }
 
+/** **Only while nothing has moved on from it** (C3): the guards `tasks revise` and `tasks review` (universal agents Task
+ *  13) share before they set Task `task` of Run `run` going again, in this order. No change while a lifecycle Task carries
+ *  the Run through GitHub; for a completed Task, none once its Run was merged into the project folder or carried through
+ *  GitHub, which running it again does not undo; none once a Task built on it, down the whole chain, has started
+ *  (tasks-repair's rule and its words); none when `folder`, where the next work happens, is gone; and none that nobody
+ *  would place (placementOf). `act` words the refusals for the command: what is not `done` to the Task, and what to `ask`
+ *  again once its driver runs. `folderExists` and `sessionAlive` as planRevision takes them. Pure. */
+export function nothingMovedOn(
+  s: OrchState,
+  task: Task,
+  run: JobRun,
+  now: string,
+  o: {
+    act: { done: string; ask: string }
+    folder: { path: string; gone: string }
+    folderExists?: (path: string) => boolean
+    sessionAlive?: (sessionId: string) => boolean
+  }
+): { ok: true; placement: 'astera' | 'driver' | 'hand' } | Refusal {
+  // Whatever the Task's status: a Run carried through GitHub now takes no change under it until that ends
+  const carrying = openLifecycleTaskOf(s, run.id)
+  if (carrying)
+    return refuse(409, `run ${run.id} is carried through GitHub now (its lifecycle Task ${carrying.id} is open): no Task of it can be ${o.act.done} until that ends`)
+  // A completed Task's work may have moved on past its Run: into the project folder, or to GitHub. Neither is undone by
+  // running the Task again. A failed or blocked Task's never did (tasks-repair takes one after its Run's end too)
+  if (task.status === 'completed') {
+    if (run.mergedAt !== undefined)
+      return refuse(409, `run ${run.id} was merged into its project folder at ${run.mergedAt}: its work has moved on, so a completed Task of it is not ${o.act.done}`)
+    if (carriedToGitHub(s, run))
+      return refuse(409, `run ${run.id} was carried through GitHub: its work has moved on, so a completed Task of it is not ${o.act.done}`)
+  }
+  // tasks-repair's rule for a completed Task, and its words; a Task tried on the result counts though it is back at ready
+  const started = builtOn(s, task.id).find((t) => (t.status !== 'pending' && t.status !== 'ready') || s.dispatches.some((d) => d.taskId === t.id))
+  if (started) return refuse(409, `task ${started.id} (${started.title}) already started on its result`)
+  if (o.folderExists !== undefined && !o.folderExists(o.folder.path)) return refuse(409, `${o.folder.gone}: ${o.folder.path}`)
+  const placement = placementOf(s, task, run, now, o.sessionAlive)
+  if (placement === 'nobody')
+    return refuse(409, `task ${task.id} would wait for a driver: run ${run.id}'s coordinator is not running; restart it from the Jobs list, then ${o.act.ask}`)
+  return { ok: true, placement }
+}
+
 /** The state with Task `taskId` on its next revision, or the refusal. `by` is the caller's session id or `'person'`;
  *  who may ask is the caller's check (reviseTask), as delegate.ts's is. `key` rides on the request. `folderExists`
  *  answers for the folder the next attempt works in, as tasks-repair's does for its last attempt's (the command passes
@@ -130,28 +171,17 @@ export function planRevision(
   const open = s.dispatches.find((d) => d.taskId === taskId && !d.outcome && !d.endedAt)
   if (open) return refuse(409, `attempt ${open.id} is still open`)
   if (attemptsOf(s, taskId).length === 0) return refuse(409, `task ${taskId} has no attempt to revise`)
-  // Whatever the Task's status: a Run carried through GitHub now takes no change under it until that ends
-  const carrying = openLifecycleTaskOf(s, run.id)
-  if (carrying)
-    return refuse(409, `run ${run.id} is carried through GitHub now (its lifecycle Task ${carrying.id} is open): no Task of it can be revised until that ends`)
-  // A completed Task's work may have moved on past its Run: into the project folder, or to GitHub. Neither is undone by
-  // running the Task again. A failed or blocked Task's never did (tasks-repair takes one after its Run's end too)
-  if (task.status === 'completed') {
-    if (run.mergedAt !== undefined)
-      return refuse(409, `run ${run.id} was merged into its project folder at ${run.mergedAt}: its work has moved on, so a completed Task of it is not revised`)
-    if (carriedToGitHub(s, run))
-      return refuse(409, `run ${run.id} was carried through GitHub: its work has moved on, so a completed Task of it is not revised`)
-  }
-  // tasks-repair's rule for a completed Task, and its words; a Task tried on the result counts though it is back at ready
-  const started = builtOn(s, taskId).find((t) => (t.status !== 'pending' && t.status !== 'ready') || s.dispatches.some((d) => d.taskId === t.id))
-  if (started) return refuse(409, `task ${started.id} (${started.title}) already started on its result`)
   // tasks-repair's folder-gone check, for the folder the loop places the next attempt in: the Run's root (its worktree,
   // or the project folder a run-create Run works in), and every worktree a placement forks is forked from it
   const root = runRootOf(run, jobOf(s, run))
-  if (o.folderExists !== undefined && !o.folderExists(root)) return refuse(409, `the folder its next attempt works in is gone: ${root}`)
-  const placement = placementOf(s, task, run, now, o.sessionAlive)
-  if (placement === 'nobody')
-    return refuse(409, `task ${taskId} would wait for a driver: run ${run.id}'s coordinator is not running; restart it from the Jobs list, then revise`)
+  const still = nothingMovedOn(s, task, run, now, {
+    act: { done: 'revised', ask: 'revise' },
+    folder: { path: root, gone: 'the folder its next attempt works in is gone' },
+    ...(o.folderExists !== undefined ? { folderExists: o.folderExists } : {}),
+    ...(o.sessionAlive !== undefined ? { sessionAlive: o.sessionAlive } : {})
+  })
+  if (!still.ok) return still
+  const placement = still.placement
 
   const revision = revisionOf(task) + 1
   // tasks-repair's move: the Task to ready and every Task built on it that was ready back to pending, so none is placed on

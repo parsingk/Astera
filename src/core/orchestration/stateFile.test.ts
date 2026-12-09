@@ -257,6 +257,19 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     expect(bad.runs[0].id).toBe(s.runs[0].id)
   })
 
+  // Universal agents Task 13: a review Dispatch's independence label, which tasks-result shows, is one of the two or nothing
+  it("a review Dispatch keeps an independence label it knows, and loses any other", async () => {
+    for (const label of ['cross-agent', 'same-agent-separate-session']) {
+      const s = await load((x) => { x.dispatches[0].independence = label })
+      expect(s.dispatches[0].independence).toBe(label)
+    }
+    for (const bad of ['independent', 7, null]) {
+      const s = await load((x) => { x.dispatches[0].independence = bad })
+      expect(s.dispatches[0]).not.toHaveProperty('independence')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+  })
+
   it('a report over 20 000 characters is cut to its last 20 000', async () => {
     const long = 'x'.repeat(5) + 'y'.repeat(20_000)
     const s = await load((x) => { x.dispatches[0].report = long })

@@ -8,7 +8,7 @@ import { catalogIdOf } from '../agents/catalog'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { presetOf } from '../settings/externalReviewers'
 import type { OrchState } from './state'
-import { revisionOf, type Dispatch, type Task, type TaskStatus } from './types'
+import { revisionOf, type Dispatch, type ReviewIndependence, type Task, type TaskStatus } from './types'
 
 export interface CollaborationResult {
   jobId: string
@@ -31,7 +31,8 @@ export interface CollaborationResult {
     resultCommit?: string
     changedPaths: string[]
     checks: { evidenceId: string; configId: string; exitCode?: number; status: string }[]
-    review?: { reviewer: string; verdict: string; blocking: number; revision: number; sameAgent: boolean }
+    /** `independence` is the label the review Dispatch recorded (Dispatch.independence), when it recorded one. */
+    review?: { reviewer: string; verdict: string; blocking: number; revision: number; sameAgent: boolean; independence?: ReviewIndependence }
   }
   acceptanceCriteria: string[]
   limitations: string[]
@@ -44,8 +45,9 @@ const dispatchRevision = (d: Dispatch): number => d.revision ?? 1
 export const attemptsOf = (s: OrchState, taskId: string): Dispatch[] => s.dispatches.filter((d) => d.taskId === taskId && !d.review)
 
 /** The agent instance and catalog id of the Dispatch's worker. An external agent maps through its registration when the
- *  caller has it, else `custom.<ext id>` with what the Dispatch itself recorded. */
-function workerOf(d: Dispatch, registrations: readonly ExternalReviewer[]): { agentId: string; instance: AgentInstance } {
+ *  caller has it, else `custom.<ext id>` with what the Dispatch itself recorded. `tasks review` and the review start ask
+ *  it of the implementer too (reviewer.ts independenceOf). */
+export function workerOf(d: Dispatch, registrations: readonly ExternalReviewer[]): { agentId: string; instance: AgentInstance } {
   if (d.externalAgent === undefined) return { agentId: d.provider, instance: { kind: 'account', provider: d.provider, accountIds: d.accountId !== '' ? [d.accountId] : [] } }
   const reg = registrations.find((r) => r.id === d.externalAgent!.id)
   if (reg === undefined) return { agentId: `custom.${d.externalAgent.id}`, instance: { kind: 'external', id: d.externalAgent.id, name: d.externalAgent.name, command: '', args: [] } }
@@ -69,7 +71,7 @@ function reviewOf(s: OrchState, task: Task, revision: number, current: boolean, 
   // The Task keeps the issues of its last review only, so a past revision's verdict is not known
   const blocking = current ? (task.reviewIssues ?? []).filter((i) => i.blocking).length : 0
   const verdict = !current || last.outcome !== 'succeeded' ? 'unknown' : blocking > 0 ? 'changes-requested' : 'approved'
-  return { reviewer, verdict, blocking, revision, sameAgent }
+  return { reviewer, verdict, blocking, revision, sameAgent, ...(last.independence !== undefined ? { independence: last.independence } : {}) }
 }
 
 export function collaborationResultOf(s: OrchState, taskId: string, revision?: number, registrations: readonly ExternalReviewer[] = []): CollaborationResult | null {

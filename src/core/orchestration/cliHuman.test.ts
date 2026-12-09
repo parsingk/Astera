@@ -517,6 +517,18 @@ describe('humanFor', () => {
     expect(quietFor({ task: { id: 't1' }, revision: 2 }, 'tasks-revise')).toBe('t1')
   })
 
+  // Universal agents Task 13: the Task, then who reviews it, how it stands to the worker, and whether it starts now
+  it('tasks review prints its Task, then the reviewer with its independence label and whether the review starts now', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent' }
+    expect(humanFor('tasks-review', { task: { id: 't1', status: 'reviewing' }, review: { reviewer: 'acc_x1', independence } })).toBe(
+      ['id      t1', 'status  reviewing', 'reviewer acc_x1 (cross-agent): the review starts now'].join('\n')
+    )
+    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'ext_0000000b', independence, queued: true } })).toBe(
+      ['id  t1', 'reviewer ext_0000000b (cross-agent): it takes the review still to come'].join('\n')
+    )
+    expect(quietFor({ task: { id: 't1' }, review: { reviewer: 'acc_x1', independence } }, 'tasks-review')).toBe('t1')
+  })
+
   // One row per Task, and the failure under it: the summary is what a person reads the command for.
   it('runs checks 는 Task 마다 한 줄, 실패의 요약은 그 아래 줄이다', () => {
     expect(

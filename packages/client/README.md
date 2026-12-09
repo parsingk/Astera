@@ -70,7 +70,7 @@ for await (const item of astera.runs.follow(run.id)) {
 | `projects` | `list`, `get` |
 | `jobs` | `list({ status, projectId })`, `get`, `create`, `run`, `wait` |
 | `runs` | `list({ jobId })`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `list({ runId, status, ready, brief })`, `get`, `create`, `delegate` (to any eligible agent, placed by Astera; `key` makes a retry safe), `result` (what a Task came to: the worker's untrusted report apart from what Astera observed), `revise` (a finished Task back to its agent as a bounded new revision; `key` makes a retry safe) |
+| `tasks` | `list({ runId, status, ready, brief })`, `get`, `create`, `delegate` (to any eligible agent, placed by Astera; `key` makes a retry safe), `result` (what a Task came to: the worker's untrusted report apart from what Astera observed), `revise` (a finished Task back to its agent as a bounded new revision; `key` makes a retry safe), `review` (a Task's current revision before a chosen eligible reviewer, kept as its reviewer) |
 | `questions` | `list({ runId, taskId, status })`, `get`, `answer` |
 | `completion` | `get` (read only: whether work is done stays Astera's call) |
 | `agentProfiles` | `list`, `get` (by id or name; profiles change only in Astera and with `astera agent-profiles`) |

@@ -22,7 +22,7 @@ import type { ProcLike } from '../../sessions/proc'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
 import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
-import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch } from '../types'
+import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence } from '../types'
 import type { Provider } from '../../providers/meta'
 import { specFileName } from './coordinator'
 import { workRanSandboxed } from './checkSandbox'
@@ -53,6 +53,11 @@ export interface ExternalReviewStart {
   buildPrompt(a: { dispatchId: string; resultPath?: string }): Promise<string>
   /** A failure before any review Dispatch exists (reviewGate.gate). */
   gate(reason: string): Promise<void>
+  /** The Task chose this reviewer itself (Task.reviewer, universal agents Task 13), not Settings' reviewBy: a refusal then
+   *  says how to choose another for the Task rather than in Settings. */
+  chosenForTask?: true
+  /** What the review Dispatch records beside its reviewer when the Task chose it (state.ts openReviewDispatch). */
+  record?: { independence?: ReviewIndependence; reviewHead?: string }
 }
 
 export interface ExternalReviews {
@@ -396,7 +401,9 @@ export function createExternalReviews(c: {
       if (task?.status !== 'reviewing') return
       if (workRanSandboxed(st, task) || workSandboxed(st, task))
         return void (await a.gate(
-          `this task's work ran in a sandbox, and the external reviewer ${a.reviewer.name} cannot be sandboxed. Set the reviewer to Automatic in Settings, or complete the task by hand.`
+          `this task's work ran in a sandbox, and the external reviewer ${a.reviewer.name} cannot be sandboxed. ${
+            a.chosenForTask ? 'Choose another reviewer for it with `tasks review`' : 'Set the reviewer to Automatic in Settings'
+          }, or complete the task by hand.`
         ))
       await c.assertAllowedPath(a.cwd)
       if (disposed) return void c.log(`external review of task=${a.taskId} not started: this driver was disposed while it began`)
@@ -411,7 +418,9 @@ export function createExternalReviews(c: {
           sessionId: `${EXTERNAL_REVIEW_SESSION_PREFIX}${randomBytes(4).toString('hex')}`,
           cwd: a.cwd,
           specPath: '',
-          externalReviewer: { id: a.reviewer.id, name: a.reviewer.name }
+          externalReviewer: { id: a.reviewer.id, name: a.reviewer.name },
+          ...(a.record?.reviewHead !== undefined ? { reviewHead: a.record.reviewHead } : {}),
+          ...(a.record?.independence !== undefined ? { independence: a.record.independence } : {})
         },
         c.now()
       )

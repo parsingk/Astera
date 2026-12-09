@@ -364,7 +364,16 @@ export interface CollaborationResult {
     readonly resultCommit?: string
     readonly changedPaths: readonly string[]
     readonly checks: readonly { readonly evidenceId: string; readonly configId: string; readonly exitCode?: number; readonly status: string }[]
-    readonly review?: { readonly reviewer: string; readonly verdict: string; readonly blocking: number; readonly revision: number; readonly sameAgent: boolean }
+    /** `independence` is the label recorded when the Task's own reviewer took the review (`tasks.review`, a delegation's
+     *  `reviewer`), absent for the automatic choice. */
+    readonly review?: {
+      readonly reviewer: string
+      readonly verdict: string
+      readonly blocking: number
+      readonly revision: number
+      readonly sameAgent: boolean
+      readonly independence?: ReviewIndependenceLabel
+    }
   }
   readonly acceptanceCriteria: readonly string[]
   readonly limitations: readonly string[]
@@ -390,6 +399,25 @@ export interface RevisedTask {
   readonly placedBy?: 'hand'
   /** With `placedBy`: what to do, in words. */
   readonly note?: string
+}
+
+/** How a reviewer stands to the agent that did the work: another agent, or the same agent in a separate session. Neither
+ *  says the models behind them differ. */
+export type ReviewIndependenceLabel = 'cross-agent' | 'same-agent-separate-session'
+
+/** What `tasks.review` answers (universal agents Task 13): the Task, now reviewing or still waiting for the review it
+ *  keeps the reviewer for, and the review asked for. `independence.sameAgent` is the reviewer being the agent that did the
+ *  work, `sameProvider` the same catalog agent (`claude`, `codex`, or one external agent's entry); the label never claims
+ *  model independence. `queued` when the review was still to come and takes this reviewer; then nothing started now. The
+ *  review's Dispatch opens after the answer, so `dispatchId` is absent; `tasks.result` shows the review. */
+export interface ReviewRequested {
+  readonly task: Task
+  readonly review: {
+    readonly dispatchId?: string
+    readonly reviewer: string
+    readonly independence: { readonly sameAgent: boolean; readonly sameProvider: boolean; readonly label: ReviewIndependenceLabel }
+    readonly queued?: true
+  }
 }
 
 /** What an agent profile asks of a session's permission prompts: `inherit` follows Astera's own setting, `bypass` runs

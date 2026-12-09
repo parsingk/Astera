@@ -1162,6 +1162,15 @@ ${data.deduplicated === true ? 'delegated before with this key: nothing was star
       return `${fields(task)}
 ${data.deduplicated === true ? `revised before with this key: still revision ${String(data.revision)}, nothing changed` : `sent back as revision ${String(data.revision)}`}${typeof data.note === 'string' ? `\n${data.note}` : ''}`
     }
+    // Universal agents Task 13: the Task, then who reviews it, how that reviewer stands to the agent that did the work, and
+    // whether the review starts now or waits for the one still to come
+    case 'tasks-review': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      const review = data.review !== null && typeof data.review === 'object' ? (data.review as Record<string, unknown>) : {}
+      const independence = review.independence !== null && typeof review.independence === 'object' ? (review.independence as Record<string, unknown>) : {}
+      return `${fields(task)}
+reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}`
+    }
     case 'projects-find':
     case 'runs-get':
     case 'questions-get':
@@ -1292,8 +1301,8 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
     const id = (v as { id?: unknown }).id
     if (typeof id === 'string') ids.push(id)
   }
-  // The Task it made or found again (universal agents Task 10), or sent back (Task 12)
-  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise') {
+  // The Task it made or found again (universal agents Task 10), sent back (Task 12) or put before a reviewer (Task 13)
+  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-review') {
     take(data.task)
     return ids.join('\n')
   }

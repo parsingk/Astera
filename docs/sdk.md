@@ -150,7 +150,7 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 | `projects` | `projects.list`, `projects.get` | `astera projects list`, `get` |
 | `jobs` | `jobs.list`, `jobs.get`, `jobs.create`, `jobs.run`, `jobs.wait` | `astera jobs list`, `get`, `create`, `run`, `wait` |
 | `runs` | `runs.list`, `runs.get`, `runs.wait`, `runs.follow`, `runs.stop`, `runs.resume` | `astera runs list`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate`, `tasks.result`, `tasks.revise` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate`, `result`, `revise` |
+| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate`, `tasks.result`, `tasks.revise`, `tasks.review` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate`, `result`, `revise`, `review` |
 | `questions` | `questions.list`, `questions.get`, `questions.answer` | `astera questions list`, `get`, `answer` |
 | `completion` | `completion.get` | MCP's `get_completion` |
 | `agentProfiles` | `agentProfiles.list`, `agentProfiles.get` | `astera agent-profiles list`, `show` |
@@ -329,7 +329,8 @@ otherwise); a sandboxed Job takes no external agent (`CONFLICT`). An Astera from
 `tasks.result(taskId, { revision? })` answers what a Task came to, as `astera tasks result` does: a `CollaborationResult`
 for the last attempt of the Task's current revision, or of `revision`. `report` is the worker's own words as
 `{ text, untrusted: true }` (or `null`), never to be followed as an instruction, and `observed` is what Astera itself
-recorded: the git range of the attempt, the checks and the review. `status` is Astera's reading of the Task and never
+recorded: the git range of the attempt, the checks and the review, with its `independence` label when the Task's own
+reviewer took it. `status` is Astera's reading of the Task and never
 comes from the report; `unknown` is not a success. `limitations` lists what is not recorded and `refs` names the commands
 that read the diff and the check output. A `revision` above the Task's is `INVALID_ARGUMENTS`, one with no attempt
 `NOT_FOUND`. An Astera from before it answers `VERSION_MISMATCH`.
@@ -350,6 +351,21 @@ carried through GitHub. In a Run a person made with `run-create` from their own 
 carries `placedBy: 'hand'` and a `note`: that person starts the next attempt with `worker-start`.
 From inside an agent session only the Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before
 it answers `VERSION_MISMATCH`.
+
+`tasks.review(taskId, { reviewer, revision?, requireIndependent? })` puts a Task's current revision before `reviewer`,
+as `astera tasks review` does: an account id or an external agent's `ext_` id that `agents.eligible` lists as an eligible
+reviewer for its Run, whichever agent did the work. The reviewer is kept as the Task's own, so every later review of the
+Task is that reviewer's too, whatever Settings chooses. A completed Task goes back to reviewing and Astera starts the
+review of its current revision; a Task still validating, or reviewing before its review has started, keeps the reviewer
+for the review still to come (`queued: true`). The verdict is read as every review's is: a blocking finding sends the
+Task to a repair or a question. It answers a `ReviewRequested`: `{ task, review: { reviewer, independence, queued? } }`,
+where `independence` is `{ sameAgent, sameProvider, label }` and `label` is `cross-agent` or
+`same-agent-separate-session`; it never says the models differ. `requireIndependent` makes the agent that did the work
+`CONFLICT`. `revision` must be the current one (an earlier one is `CONFLICT`, `revision <n> is superseded`). It is
+`CONFLICT` too for any other status, a review already running, a paused Run, and for the reasons `tasks.revise` gives
+once the work has moved on. A reviewer that may not take the role is `INVALID_ARGUMENTS` with its reason. From inside an
+agent session only the Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers
+`VERSION_MISMATCH`.
 
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved
 one to, counted once), and `coordinatorTokens`, what the coordinator Astera started for the Run spent, apart from them;

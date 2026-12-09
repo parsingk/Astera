@@ -715,3 +715,37 @@ describe('astera.tasks.revise', () => {
     expect((await rejection(old.astera.tasks.revise('tsk_1', { instruction: 'x' }))).code).toBe('VERSION_MISMATCH')
   })
 })
+
+// Universal agents Task 13: a Task's current revision before a chosen reviewer, as `astera tasks review` sends it
+describe('astera.tasks.review', () => {
+  const TASK = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'reviewing', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T', reviewer: { accountIds: ['acc_x1'] } }
+  const INDEPENDENCE = { sameAgent: false, sameProvider: false, label: 'cross-agent' }
+  const answers = {
+    'tasks-review': (a: Record<string, unknown>) => ok({ task: { ...TASK, hostPlaced: true }, review: { reviewer: a.reviewer, independence: INDEPENDENCE, hidden: 1 } })
+  }
+
+  it('sends the Task, the reviewer, the revision and the independence ask as the Host names them, and answers the public shape', async () => {
+    const { host, astera } = await setup(answers)
+    const r = await astera.tasks.review('tsk_1', { reviewer: 'acc_x1', revision: 2, requireIndependent: true }, { requestId: 'req-1' })
+    expect(r).toEqual({ task: TASK, review: { reviewer: 'acc_x1', independence: INDEPENDENCE } })
+    await astera.tasks.review('tsk_1', { reviewer: 'ext_0000000b' })
+    expect(sent(host)).toEqual([
+      ['tasks-review', { task: 'tsk_1', reviewer: 'acc_x1', revision: 2, requireIndependent: true }, 'req-1'],
+      ['tasks-review', { task: 'tsk_1', reviewer: 'ext_0000000b' }, undefined]
+    ])
+  })
+
+  it('refuses an empty Task id or reviewer, a revision that is no whole number from 1, before sending, and an answer of another shape', async () => {
+    const { host, astera } = await setup(answers)
+    expect((await rejection(astera.tasks.review('', { reviewer: 'acc_x1' }))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.review('tsk_1', { reviewer: '' }))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.review('tsk_1', { reviewer: 'acc_x1', revision: 0 }))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.review('tsk_1', { reviewer: 'acc_x1', revision: 1.5 }))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.review('tsk_1', undefined as never))).code).toBe('INVALID_ARGUMENTS')
+    expect(sent(host)).toEqual([])
+    const bad = await setup({ 'tasks-review': () => ok({ nope: 1 }) })
+    expect((await rejection(bad.astera.tasks.review('tsk_1', { reviewer: 'acc_x1' }))).code).toBe('FAILED')
+    const old = await setup({})
+    expect((await rejection(old.astera.tasks.review('tsk_1', { reviewer: 'acc_x1' }))).code).toBe('VERSION_MISMATCH')
+  })
+})

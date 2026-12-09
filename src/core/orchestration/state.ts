@@ -26,6 +26,7 @@ import {
   type RepairReason,
   type AskedFinding,
   type Project,
+  type ReviewIndependence,
   type Job,
   type JobRun,
   type Task
@@ -1609,6 +1610,12 @@ export function openReviewDispatch(
     specPath: string
     /** Set when an external reviewer, not a Claude/Codex session, does this review */
     externalReviewer?: { id: string; name: string }
+    /** The head this review judges, for a Task that is not a lifecycle Task (universal agents Task 13: its own reviewer
+     *  reviews its current revision's last attempt, at the head that attempt recorded). A lifecycle Task's is its Run's
+     *  pushed head, whatever this says. */
+    reviewHead?: string
+    /** How the reviewer stands to the implementer, when the Task's own reviewer takes the review (Dispatch.independence) */
+    independence?: ReviewIndependence
   },
   now: string
 ): Res<Dispatch> {
@@ -1638,9 +1645,10 @@ export function openReviewDispatch(
     ...revisionStamp(task)
   }
   // A lifecycle review reads the head Astera pushed (G5b): the verdict's merge-ready needs to know which
-  const reviewHead = isLifecycleTask(task) ? s.runs.find((r) => r.id === task.runId)?.githubState?.lastPushedSha : undefined
+  const reviewHead = isLifecycleTask(task) ? s.runs.find((r) => r.id === task.runId)?.githubState?.lastPushedSha : a.reviewHead
   if (reviewHead !== undefined) dispatch.reviewHead = reviewHead
   if (a.externalReviewer) dispatch.externalReviewer = { id: a.externalReviewer.id, name: a.externalReviewer.name }
+  if (a.independence !== undefined) dispatch.independence = a.independence
   return ok({ ...s, dispatches: [...s.dispatches, dispatch] }, dispatch)
 }
 

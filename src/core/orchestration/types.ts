@@ -728,7 +728,9 @@ export interface Dispatch {
   review?: boolean
   /** The head a lifecycle Task's review reads: the Run's pushed head when the review opened, the one its spec's diff
    *  names (GitHub lifecycle G5b). Merge-ready needs it to be the PR's head; the Host records `git.head` only after the
-   *  Dispatch ended, too late for the verdict. */
+   *  Dispatch ended, too late for the verdict. For another Task whose own reviewer (Task.reviewer) took the review
+   *  (universal agents Task 13), the head its current revision's last attempt recorded, when the Host had recorded one:
+   *  a record of what was judged, which nothing gates on. */
   reviewHead?: string
   /** Who really reviewed, when this review Dispatch was an external reviewer's (a third-party agent over ACP) and
    *  not the built-in Claude/Codex cross-review: a snapshot of the registered reviewer's id and name when it opened,
@@ -739,6 +741,10 @@ export interface Dispatch {
   /** Phase 5 A1: the external agent working this Dispatch's Task over ACP (its session id starts `acp:`, its account is
    *  empty, its provider a placeholder). Its name is filled when the run reads the registry. */
   externalAgent?: { id: string; name: string }
+  /** How far the reviewer of this review Dispatch stands from the agent that did the work (universal agents Task 13,
+   *  reviewer.ts independenceOf): recorded when the Task's own reviewer (Task.reviewer) took the review, absent for the
+   *  automatic choice. It says nothing of the models behind either. */
+  independence?: ReviewIndependence
   /** The revision of the Task this attempt worked on; absent means 1. */
   revision?: number
   /** The worker_done body of this attempt, at most REPORT_MAX characters, the tail kept (`capReport`). */
@@ -824,6 +830,10 @@ export const DELEGATION_KEY_MAX = 200
 export const MAX_REVISIONS = 5
 export const REVISION_INSTRUCTION_MAX = 20_000
 export const REVISION_REPORT_MAX = 4_000
+/** How a reviewer stands to the agent that did the work (universal agents Task 13): another agent, or the same agent in
+ *  a separate session. Neither claims the models behind them differ. */
+export const REVIEW_INDEPENDENCE = ['cross-agent', 'same-agent-separate-session'] as const
+export type ReviewIndependence = (typeof REVIEW_INDEPENDENCE)[number]
 /** Consecutive failure ceiling. On reaching it, the Task is left in the failed terminal state */
 export const FAILURE_LIMIT = 3
 

@@ -12,6 +12,8 @@ import path from 'node:path'
 import { createReviewStarter, type ReviewContext } from './review'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, reconvergeRun, startJobRun, type OrchState } from '../state'
 import type { Account } from '../../types'
+import type { Task } from '../types'
+import type { ReviewerSettings } from '../../settings/externalReviewers'
 import type { GitHubLogEntry } from '../../github/lifecycle'
 
 const NOW = '2026-09-24T00:00:00.000Z'
@@ -53,6 +55,14 @@ interface RigOpts {
   madeBySandboxed?: 'task' | 'job'
   /** The Task is on revision 2, with acceptance criteria (universal agents Task 12) */
   revised?: boolean
+  /** The Task's own reviewer (universal agents Task 13) */
+  taskReviewer?: Task['reviewer']
+  /** The work was an external agent's (Phase 5 A1): its registration's id */
+  implExternal?: string
+  /** The implementer's recorded git range */
+  implGit?: { base: string; head: string }
+  /** The rig gives no external reviewer deps; with this it gives a Settings read that answers these */
+  external?: ReviewerSettings
 }
 
 type StartArgs = Parameters<ReviewContext['startWorker']>[0]
@@ -102,6 +112,20 @@ function rig(o: RigOpts) {
   }
   if (o.madeBySandboxed === 'task') state = { ...state, tasks: state.tasks.map((x) => (x.id === t.value.id ? { ...x, sandboxed: true as const } : x)) }
   if (o.madeBySandboxed === 'job') state = { ...state, jobs: state.jobs.map((j) => ({ ...j, sandboxed: true as const })) }
+  if (o.taskReviewer) {
+    const chosen = o.taskReviewer
+    state = { ...state, tasks: state.tasks.map((x) => (x.id === t.value.id ? { ...x, reviewer: chosen } : x)) }
+  }
+  if (o.implExternal || o.implGit) {
+    const ext = o.implExternal
+    const git = o.implGit
+    state = {
+      ...state,
+      dispatches: state.dispatches.map((x) =>
+        x.id === d.value.id ? { ...x, ...(ext ? { externalAgent: { id: ext, name: 'Agent A' }, accountId: '', sessionId: 'acp:0a0a0a0a' } : {}), ...(git ? { git } : {}) } : x
+      )
+    }
+  }
   if (o.revised)
     state = {
       ...state,
@@ -391,5 +415,57 @@ describe('createReviewStarter', () => {
     await h.start({ taskId: h.taskId })
     expect(h.task().status).toBe('blocked')
     expect(h.state().dispatches.filter((d) => d.review && !d.endedAt)).toHaveLength(0)
+  })
+})
+
+// Universal agents Task 13: a Task's own reviewer (Task.reviewer) decides every review of it; unset, nothing changes
+describe("createReviewStarter — a Task's own reviewer", () => {
+  it('a Task done by ext_a and reviewed by a Codex account opens a review Dispatch on that account, at the head of the work', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1'), codex('x2')],
+      loggedIn: ['c1', 'x1', 'x2'],
+      implExternal: 'ext_0000000a',
+      implGit: { base: 'b0', head: 'h1' },
+      taskReviewer: { accountIds: ['x2'] }
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x2' })
+    const review = h.state().dispatches.find((d) => d.review)!
+    expect(review).toMatchObject({ provider: 'codex', accountId: 'x2', independence: 'cross-agent', reviewHead: 'h1' })
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('a chosen account on the implementer’s own provider reviews, and is marked the same agent when it is the same account', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], taskReviewer: { accountIds: ['c1'] } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'claude', accountId: 'c1' })
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ independence: 'same-agent-separate-session' })
+  })
+
+  it('a chosen account that is not signed in opens a question naming it, and no other account stands in', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1'), codex('x2')], loggedIn: ['c1', 'x1'], taskReviewer: { accountIds: ['x2'] } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(h.task().status).toBe('blocked')
+    expect(h.state().gates.map((g) => g.question).join('\n')).toContain('x2')
+    expect(h.history().some((s) => s.dispatches.some((d) => d.review))).toBe(false)
+  })
+
+  it('a chosen external agent with no external reviews in this process opens a question naming it', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], taskReviewer: { agentId: 'ext_0000000b' } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(h.task().status).toBe('blocked')
+    expect(h.state().gates.map((g) => g.question).join('\n')).toContain('ext_0000000b')
+  })
+
+  it('unset, the automatic choice is as before and the review Dispatch records nothing new', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: 'b0', head: 'h1' }, external: { reviewers: [], reviewBy: null } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x1' })
+    const review = h.state().dispatches.find((d) => d.review)!
+    expect(review).not.toHaveProperty('independence')
+    expect(review).not.toHaveProperty('reviewHead')
   })
 })
