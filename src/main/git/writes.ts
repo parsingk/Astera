@@ -44,6 +44,14 @@ async function failure(root: string, r: { stdout: string; stderr: string }, run:
   return reply
 }
 
+/** A failed write that left conflicted files (a merge, rebase, cherry-pick, revert or pull that stopped part way) is
+ *  `conflicts`, asked of `ls-files -u`, which no language changes; any other reply stays as it is. */
+export async function withConflicts(root: string, reply: GitWriteReply, run: Run): Promise<GitWriteReply> {
+  if (reply.ok || reply.reason !== 'failed') return reply
+  const r = await run(['ls-files', '-u', '-z'], writeOpts(root))
+  return r.ok && r.stdout !== '' ? { ...reply, reason: 'conflicts' } : reply
+}
+
 async function lockHeld(root: string, run: Run): Promise<boolean> {
   const r = await run(['rev-parse', '--git-path', 'index.lock'], writeOpts(root))
   if (!r.ok || r.stdout.trim() === '') return false

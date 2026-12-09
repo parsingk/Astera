@@ -85,7 +85,7 @@ describe('Git panel remote writes', { timeout: 90_000 }, () => {
     expect(tip(repo, 'HEAD')).toBe(tip(other, 'refs/heads/rel'))
   })
 
-  it('pull that conflicts answers failed and leaves the file conflicted in status', async () => {
+  it('answers conflicts when a pull stops on one, leaving the file conflicted in status', async () => {
     const { repo, other } = await pair()
     await write(other, 'f.txt', 'theirs\n')
     commitAll(other, 'other f')
@@ -93,7 +93,7 @@ describe('Git panel remote writes', { timeout: 90_000 }, () => {
     await write(repo, 'f.txt', 'mine\n')
     commitAll(repo, 'mine f')
     const r = await pull(repo, { remote: 'origin', branch: 'main', rebase: false })
-    expect(r).toMatchObject({ ok: false, reason: 'failed' })
+    expect(r).toMatchObject({ ok: false, reason: 'conflicts' })
     expect(gitSync(repo, ['status', '--porcelain'])).toContain('UU f.txt')
   })
 

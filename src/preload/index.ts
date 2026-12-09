@@ -391,7 +391,12 @@ const api = {
     createTag: invoke('gitPanel.createTag'),
     deleteTag: invoke('gitPanel.deleteTag'),
     operation: invoke('gitPanel.operation'),
-    leaving: invoke('gitPanel.leaving')
+    leaving: invoke('gitPanel.leaving'),
+    merge: invoke('gitPanel.merge'),
+    rebase: invoke('gitPanel.rebase'),
+    cherryPick: invoke('gitPanel.cherryPick'),
+    revert: invoke('gitPanel.revert'),
+    reset: invoke('gitPanel.reset')
   },
   run: {
     list: invoke('run.list'),

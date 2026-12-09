@@ -13,7 +13,9 @@ import {
   type GitLinesRequest,
   type GitPullRequest,
   type GitPushRequest,
+  type GitRefTarget,
   type GitRemoteRef,
+  type GitResetMode,
   type GitTagCreate,
   type GitWriteEvent,
   type OpenedRepo,
@@ -24,6 +26,7 @@ import type * as Reads from './reads'
 import type * as Writes from './writes'
 import type * as Remotes from './remotes'
 import type * as RefWrites from './refWrites'
+import type * as Operations from './operations'
 import { createWriteQueue } from './writeQueue'
 
 export interface GitPanelIpcDeps {
@@ -36,6 +39,7 @@ export interface GitPanelIpcDeps {
   writes: Pick<typeof Writes, 'stage' | 'unstage' | 'discard' | 'applyLines' | 'commit'>
   remotes: Pick<typeof Remotes, 'fetch' | 'pull' | 'push' | 'deleteRemoteRef'>
   refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
+  operations: Pick<typeof Operations, 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -133,6 +137,13 @@ function refName(v: unknown, what: string): string {
   if (typeof v !== 'string' || badRefName(v)) throw new Error(`gitPanel: ${what} is not a ref name git takes`)
   return v
 }
+
+function commitHash(v: unknown): string {
+  if (typeof v === 'string' && HASH.test(v)) return v
+  throw new Error('gitPanel: a commit must be a hash')
+}
+
+const RESET_MODES: readonly GitResetMode[] = ['soft', 'mixed', 'hard']
 
 /** Where a new branch or tag starts: HEAD or a commit hash, never a name git could read another way. */
 function startPoint(v: unknown): string {
@@ -270,8 +281,7 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
   ipcMain.handle('gitPanel.operation', async (_e, root) => reads.readOperation(await checkRoot(root)))
   ipcMain.handle('gitPanel.leaving', async (_e, root, h) => {
     const r = await checkRoot(root)
-    if (typeof h !== 'string' || !HASH.test(h)) throw new Error('gitPanel: leaving needs a commit hash')
-    return reads.readLeaving(r, h)
+    return reads.readLeaving(r, commitHash(h))
   })
 
   // Writes (design §7): one at a time per repository (§11.4), every argument checked before anything is queued.
@@ -418,6 +428,51 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const r = await writeRoot(root)
     const n = refName(name, 'tag')
     return queue.run(r, 'tag', () => refWrites.deleteTag(r, n))
+  })
+
+  // Merge, rebase, cherry-pick, revert and reset (design §9)
+  const { operations } = deps
+  /** A branch git takes, a branch on a configured remote, or a commit hash: nothing git could read another way. */
+  const refTarget = async (root: string, v: unknown): Promise<GitRefTarget> => {
+    const o = obj(v, 'target')
+    if ('commit' in o) return { commit: commitHash(o.commit) }
+    const branch = refName(o.branch, 'branch')
+    return 'remote' in o ? { remote: await remoteOf(root, o.remote), branch } : { branch }
+  }
+
+  ipcMain.handle('gitPanel.merge', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'merge request')
+    const noFf = bool(o.noFf, 'noFf')
+    const target = await refTarget(r, o.target)
+    return queue.run(r, 'merge', () => operations.merge(r, { target, noFf }))
+  })
+
+  ipcMain.handle('gitPanel.rebase', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const target = await refTarget(r, req)
+    return queue.run(r, 'rebase', () => operations.rebase(r, target))
+  })
+
+  ipcMain.handle('gitPanel.cherryPick', async (_e, root, h) => {
+    const r = await writeRoot(root)
+    const hash = commitHash(h)
+    return queue.run(r, 'cherryPick', () => operations.cherryPick(r, hash))
+  })
+
+  ipcMain.handle('gitPanel.revert', async (_e, root, h) => {
+    const r = await writeRoot(root)
+    const hash = commitHash(h)
+    return queue.run(r, 'revert', () => operations.revert(r, hash))
+  })
+
+  ipcMain.handle('gitPanel.reset', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'reset request')
+    const hash = commitHash(o.hash)
+    if (!RESET_MODES.includes(o.mode as GitResetMode)) throw new Error('gitPanel: reset mode must be soft, mixed or hard')
+    const mode = o.mode as GitResetMode
+    return queue.run(r, 'reset', () => operations.reset(r, { hash, mode }))
   })
 
   ipcMain.handle('gitPanel.watch', async (_e, root) => watcher.watch(await checkRoot(root)))

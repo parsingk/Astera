@@ -71,6 +71,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     createTag: vi.fn(async () => ok),
     deleteTag: vi.fn(async () => ok),
   }
+  const operations = {
+    merge: vi.fn(async () => ok),
+    rebase: vi.fn(async () => ok),
+    cherryPick: vi.fn(async () => ok),
+    revert: vi.fn(async () => ok),
+    reset: vi.fn(async () => ok),
+  }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
   const deps: GitPanelIpcDeps = {
@@ -87,12 +94,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     writes,
     remotes,
     refWrites,
+    operations,
     trash: vi.fn(async () => {}),
     onWrite: (e) => void events.push(e),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, events, fetchSignals, releaseFetch }
+  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, events, fetchSignals, releaseFetch }
 }
 
 describe('Git panel IPC', () => {
@@ -429,6 +437,45 @@ describe('Git panel write IPC', () => {
     expect(reads.readLeaving).not.toHaveBeenCalled()
     expect(await call('gitPanel.leaving', root, 'a'.repeat(40))).toBe(2)
     expect(await call('gitPanel.operation', root)).toEqual({ kind: 'merge' })
+  })
+
+  it('refuses a merge or rebase target that is not a branch git takes, a configured remote or a hash', async () => {
+    const { call, operations, events } = setup({ allowed: ['/repo'] })
+    for (const target of [{ branch: '-x' }, { remote: 'nope', branch: 'a' }, { commit: 'HEAD' }, { commit: '--all' }, {}, 'main']) {
+      await expect(call('gitPanel.merge', root, { target, noFf: false })).rejects.toThrow()
+      await expect(call('gitPanel.rebase', root, target)).rejects.toThrow()
+    }
+    await expect(call('gitPanel.merge', root, { target: { branch: 'a' }, noFf: 'yes' })).rejects.toThrow()
+    for (const h of ['HEAD', '--all', 'main']) {
+      await expect(call('gitPanel.cherryPick', root, h)).rejects.toThrow()
+      await expect(call('gitPanel.revert', root, h)).rejects.toThrow()
+    }
+    noCall(operations)
+    expect(events).toEqual([])
+    await call('gitPanel.merge', root, { target: { remote: 'mirror', branch: 'x' }, noFf: true })
+    expect(operations.merge).toHaveBeenCalledWith(root, { target: { remote: 'mirror', branch: 'x' }, noFf: true })
+    await call('gitPanel.rebase', root, { commit: 'abc1234' })
+    expect(operations.rebase).toHaveBeenCalledWith(root, { commit: 'abc1234' })
+  })
+
+  it('refuses a reset mode other than soft, mixed or hard', async () => {
+    const { call, operations } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.reset', root, { hash: 'a'.repeat(40), mode: 'keep' })).rejects.toThrow()
+    await expect(call('gitPanel.reset', root, { hash: 'HEAD', mode: 'hard' })).rejects.toThrow()
+    noCall(operations)
+    await call('gitPanel.reset', root, { hash: 'a'.repeat(40), mode: 'hard' })
+    expect(operations.reset).toHaveBeenCalledWith(root, { hash: 'a'.repeat(40), mode: 'hard' })
+  })
+
+  it('the history writes run in the queue under their kinds', async () => {
+    const { call, events } = setup({ allowed: ['/repo'] })
+    await call('gitPanel.merge', root, { target: { branch: 'a' }, noFf: false })
+    await call('gitPanel.rebase', root, { branch: 'a' })
+    await call('gitPanel.cherryPick', root, 'abc1234')
+    await call('gitPanel.revert', root, 'abc1234')
+    await call('gitPanel.reset', root, { hash: 'abc1234', mode: 'soft' })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['merge', 'rebase', 'cherryPick', 'revert', 'reset'])
   })
 
   it('each new write runs in the queue under its kind', async () => {

@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitPullRequest, GitPushRequest, GitRemoteRef, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetMode, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1928,6 +1928,14 @@ export interface CoreApi {
     operation(root: string): Promise<GitOperation | null>
     /** How many commits a reset to `hash` takes off the current branch. */
     leaving(root: string, hash: string): Promise<number | null>
+    /** The target into the current branch; `conflicts` when it stops on them. noFf: a merge commit even when it could fast-forward. */
+    merge(root: string, req: { target: GitRefTarget; noFf: boolean }): Promise<GitWriteReply>
+    /** The current branch replayed onto the target; `conflicts` when it stops on them. */
+    rebase(root: string, target: GitRefTarget): Promise<GitWriteReply>
+    cherryPick(root: string, hash: string): Promise<GitWriteReply>
+    revert(root: string, hash: string): Promise<GitWriteReply>
+    /** Hard throws away uncommitted changes: ask the person first. */
+    reset(root: string, req: { hash: string; mode: GitResetMode }): Promise<GitWriteReply>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only
