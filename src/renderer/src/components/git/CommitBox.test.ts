@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { setDraft } from '../../lib/commitDraft'
 
 vi.mock('../../i18n/I18nProvider', () => ({
@@ -10,7 +12,10 @@ vi.mock('../../i18n/I18nProvider', () => ({
     tm: (m: unknown) => String(m)
   })
 }))
-const { CommitBox, canCommit } = await import('./CommitBox')
+// The shortcut hint names the platform's key from window.api
+vi.stubGlobal('window', { api: { platform: 'win32' } })
+const { CommitBox, amendQuestion, canCommit, messageAfterCommit } = await import('./CommitBox')
+const SOURCE = readFileSync(fileURLToPath(new URL('./CommitBox.tsx', import.meta.url)), 'utf8')
 
 describe('canCommit', () => {
   const base = { message: 'feat: a', amend: false, staged: 1, running: false }
@@ -30,7 +35,7 @@ describe('canCommit', () => {
 
 describe('CommitBox', () => {
   const render = (p: { root: string; staged: number; headless: boolean; running?: boolean }): string =>
-    renderToStaticMarkup(React.createElement(CommitBox, { running: false, focusAsk: 0, onCommitted: () => {}, ...p }))
+    renderToStaticMarkup(React.createElement(CommitBox, { running: false, focusAsk: 0, onWritten: () => {}, ...p }))
   const button = (html: string): string => html.match(/<button[^>]*class="primary git-commit-btn"[^>]*>/)?.[0] ?? ''
   const checkbox = (html: string): string => html.match(/<input[^>]*type="checkbox"[^>]*>/)?.[0] ?? ''
 
@@ -50,5 +55,51 @@ describe('CommitBox', () => {
   it('starts from the work tree draft', () => {
     setDraft('/drafted2', 'fix: from before')
     expect(render({ root: '/drafted2', staged: 1, headless: false })).toContain('fix: from before')
+  })
+})
+
+describe('amendQuestion', () => {
+  it('asks, naming the upstream, when the last commit is already on it', () => {
+    expect(amendQuestion({ message: 'm', upstream: 'origin/main', pushed: true })).toEqual({ upstream: 'origin/main' })
+  })
+  it('asks without an upstream when git could not say', () => {
+    expect(amendQuestion(null)).toBe('unknown')
+  })
+  it('does not ask for a commit that is only here', () => {
+    expect(amendQuestion({ message: 'm', upstream: 'origin/main', pushed: false })).toBe(null)
+    expect(amendQuestion({ message: 'm', upstream: null, pushed: false })).toBe(null)
+  })
+})
+
+describe('messageAfterCommit', () => {
+  it('empties a box that still holds what was committed', () => {
+    expect(messageAfterCommit('feat: a', 'feat: a')).toBe('')
+  })
+  it('keeps what was typed while the commit ran', () => {
+    expect(messageAfterCommit('feat: a', 'feat: a\n\nmore')).toBe('feat: a\n\nmore')
+  })
+})
+
+describe('CommitBox wiring', () => {
+  it('reads whether the last commit is pushed again when 커밋 is pressed, not only when amend was ticked', () => {
+    const commit = SOURCE.slice(SOURCE.indexOf('const commit = async'))
+    expect(commit.slice(0, commit.indexOf('await run('))).toContain('await window.api.gitPanel.amendInfo(root)')
+  })
+  it('tries again with what the box holds now', () => {
+    expect(SOURCE).toContain('again: () => void run(messageRef.current, withAmend)')
+  })
+  it('reads the panel again after a refused commit too', () => {
+    const run = SOURCE.slice(SOURCE.indexOf('const run = async'))
+    expect(run.indexOf('onWritten()')).toBeGreaterThan(-1)
+    expect(run.indexOf('onWritten()')).toBeLessThan(run.indexOf('if (!answer.ok)'))
+  })
+  it('names the platform key in the shortcut hint', () => {
+    vi.stubGlobal('window', { api: { platform: 'darwin' } })
+    try {
+      const html = renderToStaticMarkup(React.createElement(CommitBox, { root: '/k', staged: 1, headless: false, running: false, focusAsk: 0, onWritten: () => {} }))
+      expect(html).toContain('git.commit.shortcut{&quot;mod&quot;:&quot;Cmd&quot;}')
+    } finally {
+      vi.stubGlobal('window', { api: { platform: 'win32' } })
+    }
   })
 })

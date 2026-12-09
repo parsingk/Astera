@@ -32,6 +32,9 @@ export type ConfirmRequest = {
   /** No button holds the focus, so a stray Enter answers nothing: a plugin panel's prompt, which a key press in the panel
    *  can open (PE-B part 1). The modal itself has it, so Escape still closes it. */
   focusNone?: boolean
+  /** Cancel holds the focus, as in a confirm that shows a command: one whose confirm loses work (a hunk discard), so a
+   *  stray Enter keeps it. */
+  cancelFocus?: boolean
 }
 /** 확인 결과. checked 는 켜진 choice 의 id 들 — 취소면 언제나 빈 배열이다. text 는 input 에 친 글, 확인했을 때만 */
 /** `dismissed`: closed with Escape or a click outside it rather than its Cancel button, which a plugin panel's prompt

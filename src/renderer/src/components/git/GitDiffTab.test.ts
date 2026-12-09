@@ -95,3 +95,19 @@ describe('discardFooter', () => {
     expect(discardFooter([], tr)).toBeUndefined()
   })
 })
+
+// Review Focus 1, the tab's half: main answers stale when the file changed under the person; the tab says to pick
+// again, clears the picks and reads the diff again, and shows no error box
+describe('GitDiffTab after a lines write', () => {
+  const src = readFileSync(path.join(__dirname, 'GitDiffTab.tsx'), 'utf8')
+  const run = src.slice(src.indexOf('const run = async'), src.indexOf('const write = async'))
+  it('clears the picks and reads again before it looks at the answer', () => {
+    expect(run.indexOf('setPick(emptyPick())')).toBeGreaterThan(-1)
+    expect(run.indexOf('void load()')).toBeGreaterThan(-1)
+    expect(run.indexOf('setPick(emptyPick())')).toBeLessThan(run.indexOf('if (answer.ok) return'))
+    expect(run.indexOf('void load()')).toBeLessThan(run.indexOf('if (answer.ok) return'))
+  })
+  it('says stale in a toast, not in the error box', () => {
+    expect(run).toMatch(/if \(answer\.reason === 'stale'\) toast\.info\(t\('git\.lines\.stale'\)\)\s*else setFailure/)
+  })
+})

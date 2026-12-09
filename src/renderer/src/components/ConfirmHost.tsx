@@ -7,7 +7,7 @@ import { restoreTarget } from '../lib/dialogFocus'
 /** Where confirmation modals are displayed — mounted exactly once, at App's root. It only subscribes to
  *  the store (lib/confirm), so the asking side does nothing but await confirmModal(...). The cancel paths
  *  match window.confirm: ESC and a backdrop click = cancel, and since the confirm button has focus,
- *  Enter = confirm, except in one that shows a command, where Cancel has focus. */
+ *  Enter = confirm, except in one that shows a command or asks for it (cancelFocus), where Cancel has focus. */
 export function ConfirmHost(): React.JSX.Element | null {
   const [pending, setPending] = useState<PendingConfirm | null>(null)
   /** 켜진 choice 의 id 들. 창이 바뀌면 초기화한다 — 남겨 두면 다음 확인 창이 앞의 선택을 물려받는다 */
@@ -143,12 +143,12 @@ export function ConfirmView({
         {/* Read last, after the choices: the plugin install warning's trust sentence (spec §31). */}
         {pending.footer !== undefined && pending.footer !== '' && <p className="confirm-text confirm-body">{pending.footer}</p>}
         {/* A confirmation that shows a command can open without a click (a plugin job asking, Claude plugin sharing §5.4),
-            so Cancel has focus there and a stray Enter does not run the command */}
+            so Cancel has focus there and a stray Enter does not run the command; so does a confirm that loses work */}
         <div className="row right">
-          <button type="button" autoFocus={pending.code !== undefined && pending.input === undefined && pending.focusNone !== true} onClick={() => settle(false)}>
+          <button type="button" autoFocus={(pending.code !== undefined || pending.cancelFocus === true) && pending.input === undefined && pending.focusNone !== true} onClick={() => settle(false)}>
             {pending.cancelLabel ?? t('common.cancel')}
           </button>
-          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.input === undefined && pending.focusNone !== true} onClick={confirm}>
+          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.cancelFocus !== true && pending.input === undefined && pending.focusNone !== true} onClick={confirm}>
             {pending.confirmLabel ?? t('common.confirm')}
           </button>
         </div>

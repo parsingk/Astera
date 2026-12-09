@@ -132,7 +132,7 @@ export type GitWriteKind = 'stage' | 'unstage' | 'discard' | 'commit'
 /** locked: another git holds index.lock (the panel never deletes it); identity: git does not know who commits; stale:
  *  the file changed after the person picked lines; split: the picked lines cannot be cut apart; failed: anything else,
  *  with git's output. */
-export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'failed'
+export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'unreachable' | 'failed'
 export type GitWriteReply = { ok: true } | { ok: false; reason: GitWriteFailure; output: string }
 
 /** Picked rows of the diff the person saw (`shown`, as the diff tab got it), by the diff's line index. main reads the

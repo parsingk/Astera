@@ -41,4 +41,12 @@ describe('GitPanel', () => {
     const w = src.slice(src.indexOf('const write = async'), src.indexOf('const write = async') + 900)
     expect(w).toMatch(/finally \{[^}]*refresh\(\)/)
   })
+  it('gives Cancel the focus in a discard question that lists no path in a code box', () => {
+    const picked = src.slice(src.indexOf('confirmModalWithChoices({'))
+    const NL = String.fromCharCode(10)
+    expect(picked.slice(0, picked.indexOf(NL + '    })'))).toContain('cancelFocus: true')
+    const tab = readFileSync(path.join(__dirname, 'GitDiffTab.tsx'), 'utf8')
+    const at = tab.indexOf("title: t('git.discard.title')")
+    expect(tab.slice(at, tab.indexOf(NL, at))).toContain('cancelFocus: true')
+  })
 })

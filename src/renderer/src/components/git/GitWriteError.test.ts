@@ -24,6 +24,10 @@ describe('GitWriteError', () => {
     expect(html).toContain('git config --global user.name &quot;git.write.identityName&quot;')
     expect(html).toContain('git config --global user.email &quot;git.write.identityEmail&quot;')
   })
+  it('says a repository cannot be reached, and offers a retry', () => {
+    expect(render('unreachable')).toContain('git.write.unreachable')
+    expect(render('unreachable')).toContain('git.write.retry')
+  })
   it('offers a retry for a lock or a refusal only, and always a close', () => {
     expect(render('locked')).toContain('git.write.retry')
     expect(render('failed')).toContain('git.write.retry')

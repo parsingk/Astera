@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { GitAmendInfo, GitWriteReply } from '../../../../core/git/panelTypes'
 import { getDraft, setDraft } from '../../lib/commitDraft'
 import { confirmModal } from '../../lib/confirm'
+import { modKey } from '../../lib/platformKeys'
+import { thrownWrite } from '../../lib/gitWriteFailure'
 import { useI18n } from '../../i18n/I18nProvider'
 import { GitWriteError } from './GitWriteError'
 
@@ -15,13 +17,24 @@ export function canCommit(a: { message: string; amend: boolean; staged: number; 
   return a.message.trim() !== '' && !a.running && (a.staged > 0 || a.amend)
 }
 
+/** Whether amending asks first (design §11.3): when the last commit is on its upstream, and when git could not say. */
+export function amendQuestion(info: GitAmendInfo | null): { upstream: string } | 'unknown' | null {
+  if (info === null) return 'unknown'
+  return info.pushed ? { upstream: info.upstream ?? '' } : null
+}
+
+/** The box after a commit: emptied, unless the person typed on while it ran (a slow hook). */
+export function messageAfterCommit(committed: string, now: string): string {
+  return now === committed ? '' : now
+}
+
 export function CommitBox({
   root,
   staged,
   headless,
   running,
   focusAsk,
-  onCommitted
+  onWritten
 }: {
   root: string
   /** How many files are staged. */
@@ -32,7 +45,8 @@ export function CommitBox({
   running: boolean
   /** A new value focuses the message box (the toolbar's 커밋). */
   focusAsk: number
-  onCommitted: () => void
+  /** After every commit, whatever git answered: the panel reads again (design §12). */
+  onWritten: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [message, setMessage] = useState(() => getDraft(root))
@@ -68,34 +82,48 @@ export function CommitBox({
     )
   }
   const run = async (text: string, withAmend: boolean): Promise<void> => {
+    if (text.trim() === '') return
     setCommitting(true)
     setFailure(null)
-    const answer = await window.api.gitPanel
-      .commit(root, { message: text, amend: withAmend })
-      .catch((e: unknown): GitWriteReply => ({ ok: false, reason: 'failed', output: e instanceof Error ? e.message : String(e) }))
+    const answer = await window.api.gitPanel.commit(root, { message: text, amend: withAmend }).catch(thrownWrite)
     setCommitting(false)
+    onWritten()
     if (!answer.ok) {
-      setFailure({ reply: answer, again: () => void run(text, withAmend) })
+      // 다시 시도 commits what the box holds then: the person may have fixed the message the hook refused
+      setFailure({ reply: answer, again: () => void run(messageRef.current, withAmend) })
       return
     }
-    write('')
+    write(messageAfterCommit(text, messageRef.current))
     setAmend(false)
     setInfo(null)
-    onCommitted()
   }
   const busy = running || committing
   const ready = canCommit({ message, amend, staged, running: busy })
+  /** A press while the amend question is being read or asked is the same press. */
+  const asking = useRef(false)
   const commit = async (): Promise<void> => {
-    if (!ready) return
-    if (amend && info?.pushed) {
-      const ok = await confirmModal({
-        title: t('git.commit.amendTitle'),
-        body: t('git.commit.amendBody', { upstream: info.upstream ?? '' }),
-        confirmLabel: t('git.commit.amendConfirm')
-      })
-      if (!ok) return
+    if (!ready || asking.current) return
+    asking.current = true
+    try {
+      if (amend) {
+        // Read again rather than trust what ticking the box read: that answer may not have come yet, may have failed,
+        // or a push from a terminal may have come since
+        const fresh = await window.api.gitPanel.amendInfo(root).catch(() => null)
+        setInfo(fresh)
+        const ask = amendQuestion(fresh)
+        if (ask !== null) {
+          const ok = await confirmModal({
+            title: t('git.commit.amendTitle'),
+            body: ask === 'unknown' ? t('git.commit.amendUnknownBody') : t('git.commit.amendBody', { upstream: ask.upstream }),
+            confirmLabel: t('git.commit.amendConfirm')
+          })
+          if (!ok) return
+        }
+      }
+      await run(messageRef.current, amend)
+    } finally {
+      asking.current = false
     }
-    await run(message, amend)
   }
 
   return (
@@ -122,7 +150,7 @@ export function CommitBox({
           {t('git.commit.amend')}
         </label>
         <span className="git-spacer" />
-        <span className="git-commit-hint">{t('git.commit.shortcut')}</span>
+        <span className="git-commit-hint">{t('git.commit.shortcut', { mod: modKey() })}</span>
         <button type="button" className="primary git-commit-btn" disabled={!ready} onClick={() => void commit()}>
           {committing ? t('git.write.running.commit') : t('git.commit.button')}
         </button>

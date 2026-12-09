@@ -1,7 +1,7 @@
 // The Git panel's state that is not drawing (git panel design §2 to §4): which rows of the graph are in view, history
 // pages laid out one after another, the selection kept across a reload, and which repository the panel opens on.
 import { layoutGraph, type GraphRow, type LaneState } from '../../../core/git/graph'
-import type { GitCommitRow, GitLogPage, GitStatusEntry, GitStatusSummary, OpenedRepo } from '../../../core/git/panelTypes'
+import type { GitCommitRow, GitLogPage, GitStatusEntry, GitStatusSummary, GitWriteEvent, GitWriteKind, OpenedRepo } from '../../../core/git/panelTypes'
 import type { FileChangeBatch } from '../../../core/files/changeBatch'
 import { foldPathCase } from '../../../core/files/paths'
 import type { ProjectRepo } from '../hooks/useProjectRepo'
@@ -73,6 +73,20 @@ export function batchTouches(root: string, batch: FileChangeBatch, platform?: st
     const p = comparable(c.path, platform)
     return p === r || p.startsWith(r + '/')
   })
+}
+
+/** The writes main runs, one per repository (`gitPanel:write`): a write that ends in one repository leaves another's. */
+export type RunningWrites = { root: string; kind: GitWriteKind }[]
+
+export function nextRunning(running: RunningWrites, e: GitWriteEvent, platform?: string): RunningWrites {
+  const key = comparable(e.root, platform)
+  const rest = running.filter((w) => comparable(w.root, platform) !== key)
+  return e.kind === null ? rest : [...rest, { root: e.root, kind: e.kind }]
+}
+
+export function runningIn(running: RunningWrites, root: string, platform?: string): GitWriteKind | null {
+  const key = comparable(root, platform)
+  return running.find((w) => comparable(w.root, platform) === key)?.kind ?? null
 }
 
 /** The scope to look for a sidebar tip in. The current branch's history holds only what that branch reaches, so a tip

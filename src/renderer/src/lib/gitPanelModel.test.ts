@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow, GitStatusEntry, GitStatusSummary } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, scrollToShow, selectionAfterReload, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
+import { GIT_ROW_H, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -141,5 +141,17 @@ describe('unstagePaths', () => {
   it('gives both paths of a rename or copy, so the old name comes back to the index too', () => {
     expect(unstagePaths({ path: 'new.ts', oldPath: 'old.ts', index: 'renamed', worktree: null })).toEqual(['old.ts', 'new.ts'])
     expect(unstagePaths({ path: 'a.ts', index: 'modified', worktree: null })).toEqual(['a.ts'])
+  })
+})
+
+describe('nextRunning and runningIn', () => {
+  it("keeps each repository's write until that repository's own write ends", () => {
+    let s = nextRunning([], { root: 'C:/a', kind: 'commit' }, 'win32')
+    s = nextRunning(s, { root: 'C:/b', kind: 'stage' }, 'win32')
+    s = nextRunning(s, { root: 'C:/b', kind: null }, 'win32')
+    expect(runningIn(s, 'c:\\A\\', 'win32')).toBe('commit')
+    expect(runningIn(s, 'C:/b', 'win32')).toBe(null)
+    s = nextRunning(s, { root: 'c:/A', kind: null }, 'win32')
+    expect(runningIn(s, 'C:/a', 'win32')).toBe(null)
   })
 })

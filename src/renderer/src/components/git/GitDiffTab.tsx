@@ -13,6 +13,7 @@ import { gitSideBySideRows } from '../../lib/gitSideBySide'
 import { emptyPick, pickIn, type PickState } from '../../lib/gitPick'
 import { discardFooter, type GitAgent } from '../../lib/gitAgents'
 import { confirmModal } from '../../lib/confirm'
+import { thrownWrite } from '../../lib/gitWriteFailure'
 import { toast } from '../../lib/toast'
 import { DiffView } from '../DiffView'
 import { onFileChanges } from '../../lib/fileChanges'
@@ -159,7 +160,7 @@ export function GitDiffTab({ target, visible, agents }: { target: GitDiffTarget;
     setFailure(null)
     const answer: GitWriteReply = await window.api.gitPanel
       .applyLines(target.root, { path: target.path, side, shown: shownDiff, rows: picked, action })
-      .catch((e: unknown) => ({ ok: false, reason: 'failed', output: e instanceof Error ? e.message : String(e) }) as const)
+      .catch(thrownWrite)
     setBusy(false)
     setPick(emptyPick())
     void load()
@@ -178,7 +179,7 @@ export function GitDiffTab({ target, visible, agents }: { target: GitDiffTarget;
             ? t('git.discard.linesOne', { file: target.path })
             : t('git.discard.lines', { file: target.path, count: picked.length })
       const footer = discardFooter(agents, t)
-      const ok = await confirmModal({ title: t('git.discard.title'), body, ...(footer !== undefined ? { footer } : {}), confirmLabel: t('git.discard.confirm') })
+      const ok = await confirmModal({ title: t('git.discard.title'), body, ...(footer !== undefined ? { footer } : {}), confirmLabel: t('git.discard.confirm'), cancelFocus: true })
       if (!ok) return
     }
     await run(action, picked, shownDiff)

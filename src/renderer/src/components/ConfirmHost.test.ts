@@ -26,6 +26,14 @@ describe('ConfirmView', () => {
     expect(at('FOOTER-TEXT')).toBeLessThan(at('<button'))
   })
 
+  // A question whose confirm loses work (a hunk discard): Cancel holds the focus, so a stray Enter keeps the work
+  it('gives Cancel the focus when asked to', () => {
+    const html = renderToStaticMarkup(React.createElement(ConfirmView, { pending: { title: 'T', body: 'B', cancelFocus: true, resolve: () => {} }, checked: [], onChecked: () => {} }))
+    const buttons = html.match(/<button[^>]*>/g) ?? []
+    expect(buttons.filter((b) => b.includes('autofocus'))).toHaveLength(1)
+    expect(buttons.find((b) => b.includes('autofocus'))).not.toContain('primary')
+  })
+
   // The register dialog: an account's servers, skills and plugins are areas, each named once, with a rule between them,
   // rather than a kind word on every row
   it('draws each group of choices under its name once, with a rule between groups', () => {

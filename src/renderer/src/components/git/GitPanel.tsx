@@ -8,7 +8,8 @@ import { GitCommitHorizontal, Undo2 } from 'lucide-react'
 import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
-import { appendPage, batchTouches, emptyHistory, initialTarget, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget } from '../../lib/gitPanelModel'
+import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
+import { thrownWrite } from '../../lib/gitWriteFailure'
 import { discardFooter, type GitAgent } from '../../lib/gitAgents'
 import { confirmModal, confirmModalWithChoices } from '../../lib/confirm'
 import { onFileChanges } from '../../lib/fileChanges'
@@ -74,8 +75,8 @@ export function GitPanel({
   const [asks, setAsks] = useState({ commit: 0, discard: 0 })
   const [unstaged, setUnstaged] = useState(0)
   /** The write main is running, by repository (`gitPanel:write`): from this panel or a diff tab. */
-  const [writeNow, setWriteNow] = useState<{ root: string; kind: GitWriteKind | null } | null>(null)
-  useEffect(() => window.api.on('gitPanel:write', (e) => setWriteNow({ root: e.root, kind: e.kind })), [])
+  const [writesNow, setWritesNow] = useState<RunningWrites>([])
+  useEffect(() => window.api.on('gitPanel:write', (e) => setWritesNow((w) => nextRunning(w, e))), [])
 
   const loadOpened = useCallback((): void => {
     void window.api.gitPanel.opened().then(setOpened, () => setOpened([]))
@@ -112,7 +113,7 @@ export function GitPanel({
   const target: PanelTarget | null = waiting ? null : chosen ? { kind: 'repo', ...chosen } : initialTarget({ projectRepo: projectRoot === null ? null : projectRepo, opened: opened ?? [] })
   const root = target?.kind === 'repo' ? target.root : null
   useEffect(() => onRoot(root), [root, onRoot])
-  const running = writeNow !== null && root !== null && sameRoot(writeNow.root, root) ? writeNow.kind : null
+  const running = root !== null ? runningIn(writesNow, root) : null
 
   const choose = (r: string, source: 'project' | 'opened'): void => {
     if (source === 'opened') void window.api.gitPanel.use(r).then(loadOpened, () => undefined)
@@ -415,7 +416,7 @@ function RepoView({
     setWriting(true)
     setWriteFailure(null)
     try {
-      const answer = await job().catch((e: unknown): GitWriteReply => ({ ok: false, reason: 'failed', output: e instanceof Error ? e.message : String(e) }))
+      const answer = await job().catch(thrownWrite)
       if (!answer.ok) setWriteFailure({ reply: answer, again: () => void write(job) })
     } finally {
       setWriting(false)
@@ -454,7 +455,8 @@ function RepoView({
       body: trashNote(unstaged, t('git.discard.pick')),
       choices: unstaged.map((e) => ({ id: e.path, label: e.path, defaultChecked: unstagedPicked.current.has(e.path) })),
       ...(footer !== undefined ? { footer } : {}),
-      confirmLabel: t('git.discard.confirm')
+      confirmLabel: t('git.discard.confirm'),
+      cancelFocus: true
     })
     if (answer.ok && answer.checked.length > 0) await write(() => window.api.gitPanel.discard(root, answer.checked))
   }
@@ -494,7 +496,7 @@ function RepoView({
         onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
         onDiscard={(entries) => void discardFiles(entries)}
         onPicked={onPicked}
-        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} onCommitted={refresh} />}
+        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} onWritten={refresh} />}
       />
     )
   else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
