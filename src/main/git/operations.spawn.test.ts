@@ -2,7 +2,10 @@
 // starts an editor, and a reset's hash is never read as a path. A recording `run` answers.
 import { describe, it, expect } from 'vitest'
 import type { GitResult } from '../../core/worktrees/git'
-import { cherryPick, merge, rebase, reset, revert } from './operations'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { tempDir } from '../../core/worktrees/testRepo'
+import { cherryPick, continueOperation, merge, rebase, reset, revert, skipOperation } from './operations'
 
 type Opts = { cwd?: string; timeoutMs?: number; env?: Record<string, string> }
 type Call = { args: string[]; opts?: Opts }
@@ -46,5 +49,35 @@ describe('the git the Git panel merges, rebases and resets with', () => {
     const r = recorder()
     await reset('C:/repo', { hash: HASH, mode: 'hard' }, r.run)
     expect(writeOf(r.calls, 'reset').args.slice(-4)).toEqual(['reset', '--hard', HASH, '--'])
+  })
+
+  /** A git dir with the files of one stopped operation, which rev-parse --git-path points at. */
+  async function stopped(kind: 'merge' | 'rebase'): Promise<{ run: (args: string[], opts?: Opts) => Promise<GitResult>; calls: Call[] }> {
+    const dir = await tempDir('astera-gp-op-spawn-')
+    if (kind === 'merge') await fs.writeFile(path.join(dir, 'MERGE_HEAD'), HASH)
+    else await fs.mkdir(path.join(dir, 'rebase-merge'))
+    const calls: Call[] = []
+    return {
+      calls,
+      run: async (args, opts) => {
+        calls.push({ args, opts })
+        if (args.includes('--git-path')) return { ok: true, stdout: ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'].map((f) => path.join(dir, f)).join(String.fromCharCode(10)), stderr: '' }
+        return { ok: true, stdout: '', stderr: '' }
+      },
+    }
+  }
+
+  it('continues and skips with no editor, and finishes a merge with commit --no-edit --cleanup=strip', async () => {
+    const m = await stopped('merge')
+    expect(await continueOperation('C:/repo', 'merge', m.run)).toEqual({ ok: true })
+    expect(writeOf(m.calls, 'commit').args.slice(-3)).toEqual(['commit', '--no-edit', '--cleanup=strip'])
+    const r = await stopped('rebase')
+    expect(await continueOperation('C:/repo', 'rebase', r.run)).toEqual({ ok: true })
+    const cont = writeOf(r.calls, '--continue')
+    expect(cont.args.slice(-2)).toEqual(['rebase', '--continue'])
+    expect(cont.opts?.env).toMatchObject({ GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: ':' })
+    const s = await stopped('rebase')
+    expect(await skipOperation('C:/repo', 'rebase', s.run)).toEqual({ ok: true })
+    expect(writeOf(s.calls, '--skip').opts?.env).toMatchObject({ GIT_EDITOR: ':' })
   })
 })

@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetMode, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetMode, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1936,6 +1936,16 @@ export interface CoreApi {
     revert(root: string, hash: string): Promise<GitWriteReply>
     /** Hard throws away uncommitted changes: ask the person first. */
     reset(root: string, req: { hash: string; mode: GitResetMode }): Promise<GitWriteReply>
+    /** `moved` when `kind` is not what is in progress. A merge commits with git's message. */
+    continueOperation(root: string, kind: GitOperationKind): Promise<GitWriteReply>
+    /** Ask the person first. */
+    abortOperation(root: string, kind: GitOperationKind): Promise<GitWriteReply>
+    /** Not for a merge. Ask the person first. */
+    skipOperation(root: string, kind: Exclude<GitOperationKind, 'merge'>): Promise<GitWriteReply>
+    /** git's side (`theirs` is the replayed commit during a rebase); `moved` when the file is no longer conflicted. */
+    resolveSide(root: string, req: { path: string; side: 'ours' | 'theirs' }): Promise<GitWriteReply>
+    /** `markers` when the file still holds conflict markers, unless force. */
+    markResolved(root: string, req: { path: string; force: boolean }): Promise<GitWriteReply>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only

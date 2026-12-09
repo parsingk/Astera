@@ -11,6 +11,7 @@ import {
   type GitDiffSide,
   type GitDiffTarget,
   type GitLinesRequest,
+  type GitOperationKind,
   type GitPullRequest,
   type GitPushRequest,
   type GitRefTarget,
@@ -39,7 +40,7 @@ export interface GitPanelIpcDeps {
   writes: Pick<typeof Writes, 'stage' | 'unstage' | 'discard' | 'applyLines' | 'commit'>
   remotes: Pick<typeof Remotes, 'fetch' | 'pull' | 'push' | 'deleteRemoteRef'>
   refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
-  operations: Pick<typeof Operations, 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset'>
+  operations: Pick<typeof Operations, 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'continueOperation' | 'abortOperation' | 'skipOperation' | 'resolveSide' | 'markResolved'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -144,6 +145,13 @@ function commitHash(v: unknown): string {
 }
 
 const RESET_MODES: readonly GitResetMode[] = ['soft', 'mixed', 'hard']
+
+const OPERATION_KINDS: readonly GitOperationKind[] = ['merge', 'rebase', 'cherryPick', 'revert']
+
+function operationKind(v: unknown): GitOperationKind {
+  if (OPERATION_KINDS.includes(v as GitOperationKind)) return v as GitOperationKind
+  throw new Error('gitPanel: kind must be merge, rebase, cherryPick or revert')
+}
 
 /** Where a new branch or tag starts: HEAD or a commit hash, never a name git could read another way. */
 function startPoint(v: unknown): string {
@@ -473,6 +481,44 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     if (!RESET_MODES.includes(o.mode as GitResetMode)) throw new Error('gitPanel: reset mode must be soft, mixed or hard')
     const mode = o.mode as GitResetMode
     return queue.run(r, 'reset', () => operations.reset(r, { hash, mode }))
+  })
+
+  // An operation stopped part way, and its conflicted files (design §9). main checks each against the repository again
+  // inside the job (operations.ts answers moved), so a stale view changes nothing.
+  ipcMain.handle('gitPanel.continueOperation', async (_e, root, kind) => {
+    const r = await writeRoot(root)
+    const k = operationKind(kind)
+    return queue.run(r, 'continue', () => operations.continueOperation(r, k))
+  })
+
+  ipcMain.handle('gitPanel.abortOperation', async (_e, root, kind) => {
+    const r = await writeRoot(root)
+    const k = operationKind(kind)
+    return queue.run(r, 'abort', () => operations.abortOperation(r, k))
+  })
+
+  ipcMain.handle('gitPanel.skipOperation', async (_e, root, kind) => {
+    const r = await writeRoot(root)
+    const k = operationKind(kind)
+    if (k === 'merge') throw new Error('gitPanel: a merge has no step to skip')
+    return queue.run(r, 'skip', () => operations.skipOperation(r, k))
+  })
+
+  ipcMain.handle('gitPanel.resolveSide', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'resolve request')
+    const file = inside(r, o.path)
+    if (o.side !== 'ours' && o.side !== 'theirs') throw new Error('gitPanel: side must be ours or theirs')
+    const side = o.side
+    return queue.run(r, 'resolve', () => operations.resolveSide(r, { path: file, side }))
+  })
+
+  ipcMain.handle('gitPanel.markResolved', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'resolve request')
+    const file = inside(r, o.path)
+    const force = bool(o.force, 'force')
+    return queue.run(r, 'resolve', () => operations.markResolved(r, { path: file, force }))
   })
 
   ipcMain.handle('gitPanel.watch', async (_e, root) => watcher.watch(await checkRoot(root)))

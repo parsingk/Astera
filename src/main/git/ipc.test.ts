@@ -77,6 +77,11 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     cherryPick: vi.fn(async () => ok),
     revert: vi.fn(async () => ok),
     reset: vi.fn(async () => ok),
+    continueOperation: vi.fn(async () => ok),
+    abortOperation: vi.fn(async () => ok),
+    skipOperation: vi.fn(async () => ok),
+    resolveSide: vi.fn(async () => ok),
+    markResolved: vi.fn(async () => ok),
   }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
@@ -465,6 +470,31 @@ describe('Git panel write IPC', () => {
     noCall(operations)
     await call('gitPanel.reset', root, { hash: 'a'.repeat(40), mode: 'hard' })
     expect(operations.reset).toHaveBeenCalledWith(root, { hash: 'a'.repeat(40), mode: 'hard' })
+  })
+
+  it('refuses a skip of a merge, an unknown kind and a path outside the work tree', async () => {
+    const { call, operations, events } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.skipOperation', root, 'merge')).rejects.toThrow()
+    for (const kind of ['bisect', '', null]) {
+      await expect(call('gitPanel.continueOperation', root, kind)).rejects.toThrow()
+      await expect(call('gitPanel.abortOperation', root, kind)).rejects.toThrow()
+    }
+    for (const p of ['../x.txt', P('/elsewhere/x.txt'), '']) {
+      await expect(call('gitPanel.resolveSide', root, { path: p, side: 'ours' })).rejects.toThrow()
+      await expect(call('gitPanel.markResolved', root, { path: p, force: false })).rejects.toThrow()
+    }
+    await expect(call('gitPanel.resolveSide', root, { path: 'a.txt', side: 'mine' })).rejects.toThrow()
+    await expect(call('gitPanel.markResolved', root, { path: 'a.txt', force: 'yes' })).rejects.toThrow()
+    noCall(operations)
+    expect(events).toEqual([])
+    await call('gitPanel.continueOperation', root, 'rebase')
+    await call('gitPanel.abortOperation', root, 'merge')
+    await call('gitPanel.skipOperation', root, 'cherryPick')
+    await call('gitPanel.resolveSide', root, { path: 'a.txt', side: 'theirs' })
+    await call('gitPanel.markResolved', root, { path: 'a.txt', force: true })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(operations.resolveSide).toHaveBeenCalledWith(root, { path: 'a.txt', side: 'theirs' })
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['continue', 'abort', 'skip', 'resolve', 'resolve'])
   })
 
   it('the history writes run in the queue under their kinds', async () => {

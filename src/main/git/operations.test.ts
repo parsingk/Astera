@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, addOrigin } from '../../core/worktrees/testRepo'
 import { readOperation } from './reads'
-import { cherryPick, merge, rebase, reset, revert } from './operations'
+import { abortOperation, cherryPick, continueOperation, markResolved, merge, rebase, reset, resolveSide, revert, skipOperation } from './operations'
 
 const write = (repo: string, rel: string, text: string): Promise<void> => fs.writeFile(path.join(repo, rel), text)
 const read = (repo: string, rel: string): Promise<string> => fs.readFile(path.join(repo, rel), 'utf8')
@@ -162,5 +162,165 @@ describe('Git panel operations', { timeout: 90_000 }, () => {
     expect(await exists(repo, 'c.txt')).toBe(false)
     expect(await read(repo, 'u.txt')).toBe('untracked\n')
     expect(tip(repo, 'HEAD')).toBe(back)
+  })
+})
+
+/** A merge of feature into main stopped on a.txt. */
+async function mergeStopped(): Promise<string> {
+  const repo = await conflict()
+  expect(() => gitSync(repo, ['merge', 'feature'])).toThrow()
+  return repo
+}
+const unmerged = (repo: string): string => gitSync(repo, ['ls-files', '-u'])
+
+describe('Git panel operations: continue, abort, skip and resolve', { timeout: 90_000 }, () => {
+  it('finishes a merge with git message and no conflict comments', async () => {
+    const repo = await mergeStopped()
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'ours' })).toEqual({ ok: true })
+    expect(await continueOperation(repo, 'merge')).toEqual({ ok: true })
+    expect(parents(repo, 'HEAD')).toHaveLength(2)
+    expect(gitSync(repo, ['log', '-1', '--format=%B']).trim()).toBe("Merge branch 'feature'")
+    expect(await readOperation(repo)).toBeNull()
+  })
+
+  it('continues a rebase to its end without an editor', async () => {
+    const repo = await conflict()
+    gitSync(repo, ['switch', '-q', 'feature'])
+    expect(() => gitSync(repo, ['rebase', 'main'])).toThrow()
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'theirs' })).toEqual({ ok: true })
+    expect(await continueOperation(repo, 'rebase')).toEqual({ ok: true })
+    expect(await readOperation(repo)).toBeNull()
+    expect(subject(repo)).toBe('feature change')
+    expect(tip(repo, 'HEAD~1')).toBe(tip(repo, 'main'))
+  })
+
+  it('continues a cherry-pick keeping the picked commit message', async () => {
+    const repo = await conflict()
+    expect(() => gitSync(repo, ['cherry-pick', 'feature'])).toThrow()
+    await write(repo, 'a.txt', 'both\n')
+    expect(await markResolved(repo, { path: 'a.txt', force: false })).toEqual({ ok: true })
+    expect(await continueOperation(repo, 'cherryPick')).toEqual({ ok: true })
+    expect(gitSync(repo, ['log', '-1', '--format=%B']).trim()).toBe('feature change')
+    expect(await readOperation(repo)).toBeNull()
+  })
+
+  it('refuses to continue while a file is conflicted, changing nothing', async () => {
+    const repo = await mergeStopped()
+    const before = tip(repo, 'HEAD')
+    const r = await continueOperation(repo, 'merge')
+    expect(r.ok).toBe(false)
+    expect(r.ok ? '' : r.output).not.toBe('')
+    expect(tip(repo, 'HEAD')).toBe(before)
+    expect(await readOperation(repo)).toEqual({ kind: 'merge' })
+  })
+
+  it('aborts a merge, a rebase and a cherry-pick back to where it started', async () => {
+    const repo = await mergeStopped()
+    const before = tip(repo, 'HEAD')
+    expect(await abortOperation(repo, 'merge')).toEqual({ ok: true })
+    expect(tip(repo, 'HEAD')).toBe(before)
+    expect(await readOperation(repo)).toBeNull()
+    expect(() => gitSync(repo, ['cherry-pick', 'feature'])).toThrow()
+    expect(await abortOperation(repo, 'cherryPick')).toEqual({ ok: true })
+    expect(tip(repo, 'HEAD')).toBe(before)
+    gitSync(repo, ['switch', '-q', 'feature'])
+    const feature = tip(repo, 'HEAD')
+    expect(() => gitSync(repo, ['rebase', 'main'])).toThrow()
+    expect(await abortOperation(repo, 'rebase')).toEqual({ ok: true })
+    expect(tip(repo, 'HEAD')).toBe(feature)
+    expect(await readOperation(repo)).toBeNull()
+  })
+
+  it('skips the rebase step that came out empty', async () => {
+    const repo = await conflict()
+    gitSync(repo, ['switch', '-q', 'feature'])
+    expect(() => gitSync(repo, ['rebase', 'main'])).toThrow()
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'ours' })).toEqual({ ok: true })
+    expect(await skipOperation(repo, 'rebase')).toEqual({ ok: true })
+    expect(await readOperation(repo)).toBeNull()
+    expect(tip(repo, 'HEAD')).toBe(tip(repo, 'main'))
+  })
+
+  it('answers moved and does nothing when another operation is in progress', async () => {
+    const repo = await mergeStopped()
+    const before = tip(repo, 'HEAD')
+    expect(await continueOperation(repo, 'rebase')).toEqual({ ok: false, reason: 'moved', output: '' })
+    expect(await abortOperation(repo, 'cherryPick')).toEqual({ ok: false, reason: 'moved', output: '' })
+    expect(await skipOperation(repo, 'revert')).toEqual({ ok: false, reason: 'moved', output: '' })
+    expect(tip(repo, 'HEAD')).toBe(before)
+    expect(await readOperation(repo)).toEqual({ kind: 'merge' })
+  })
+
+  it('answers moved when nothing is in progress', async () => {
+    const repo = await conflict()
+    expect(await continueOperation(repo, 'merge')).toEqual({ ok: false, reason: 'moved', output: '' })
+    expect(await abortOperation(repo, 'merge')).toEqual({ ok: false, reason: 'moved', output: '' })
+  })
+
+  it('takes one side of a conflicted file and marks it resolved', async () => {
+    const repo = await mergeStopped()
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'ours' })).toEqual({ ok: true })
+    expect(await read(repo, 'a.txt')).toBe('main\n')
+    expect(unmerged(repo)).toBe('')
+    gitSync(repo, ['merge', '--abort'])
+    expect(() => gitSync(repo, ['merge', 'feature'])).toThrow()
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'theirs' })).toEqual({ ok: true })
+    expect(await read(repo, 'a.txt')).toBe('feature\n')
+    expect(unmerged(repo)).toBe('')
+  })
+
+  it('gives the replayed commit for theirs during a rebase', async () => {
+    const repo = await conflict()
+    gitSync(repo, ['switch', '-q', 'feature'])
+    expect(() => gitSync(repo, ['rebase', 'main'])).toThrow()
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'theirs' })).toEqual({ ok: true })
+    expect(await read(repo, 'a.txt')).toBe('feature\n')
+  })
+
+  it('removes the file when the chosen side deleted it, and keeps it otherwise', async () => {
+    const repo = await noEditor()
+    await write(repo, 'a.txt', 'base\n')
+    commitAll(repo, 'base')
+    gitSync(repo, ['switch', '-q', '-c', 'feature'])
+    gitSync(repo, ['rm', '-q', 'a.txt'])
+    gitSync(repo, ['commit', '-q', '-m', 'delete a'])
+    gitSync(repo, ['switch', '-q', 'main'])
+    await write(repo, 'a.txt', 'main\n')
+    commitAll(repo, 'main change')
+    expect(() => gitSync(repo, ['merge', 'feature'])).toThrow()
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'theirs' })).toEqual({ ok: true })
+    expect(await exists(repo, 'a.txt')).toBe(false)
+    expect(gitSync(repo, ['ls-files', 'a.txt'])).toBe('')
+    expect(unmerged(repo)).toBe('')
+    gitSync(repo, ['merge', '--abort'])
+    expect(() => gitSync(repo, ['merge', 'feature'])).toThrow()
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'ours' })).toEqual({ ok: true })
+    expect(await read(repo, 'a.txt')).toBe('main\n')
+    expect(unmerged(repo)).toBe('')
+  })
+
+  it('answers moved and leaves the working edits of a file no longer conflicted', async () => {
+    const repo = await mergeStopped()
+    gitSync(repo, ['add', 'a.txt'])
+    await write(repo, 'a.txt', 'mine\n')
+    expect(await resolveSide(repo, { path: 'a.txt', side: 'ours' })).toEqual({ ok: false, reason: 'moved', output: '' })
+    expect(await markResolved(repo, { path: 'a.txt', force: true })).toEqual({ ok: false, reason: 'moved', output: '' })
+    expect(await read(repo, 'a.txt')).toBe('mine\n')
+  })
+
+  it('answers markers for a file that still has them, and marks it when forced', async () => {
+    const repo = await mergeStopped()
+    expect(await markResolved(repo, { path: 'a.txt', force: false })).toEqual({ ok: false, reason: 'markers', output: '' })
+    expect(unmerged(repo)).not.toBe('')
+    expect(await markResolved(repo, { path: 'a.txt', force: true })).toEqual({ ok: true })
+    expect(unmerged(repo)).toBe('')
+  })
+
+  it('marks a file without markers resolved at once', async () => {
+    const repo = await mergeStopped()
+    await write(repo, 'a.txt', 'main and feature\n')
+    expect(await markResolved(repo, { path: 'a.txt', force: false })).toEqual({ ok: true })
+    expect(unmerged(repo)).toBe('')
+    expect(gitSync(repo, ['show', ':a.txt'])).toBe('main and feature')
   })
 })

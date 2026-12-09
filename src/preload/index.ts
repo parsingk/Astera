@@ -396,7 +396,12 @@ const api = {
     rebase: invoke('gitPanel.rebase'),
     cherryPick: invoke('gitPanel.cherryPick'),
     revert: invoke('gitPanel.revert'),
-    reset: invoke('gitPanel.reset')
+    reset: invoke('gitPanel.reset'),
+    continueOperation: invoke('gitPanel.continueOperation'),
+    abortOperation: invoke('gitPanel.abortOperation'),
+    skipOperation: invoke('gitPanel.skipOperation'),
+    resolveSide: invoke('gitPanel.resolveSide'),
+    markResolved: invoke('gitPanel.markResolved')
   },
   run: {
     list: invoke('run.list'),
