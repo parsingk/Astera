@@ -4281,5 +4281,9 @@ export const ko = {
   'git.write.running.tag': '태그 작업 중…',
   'git.write.rejected': '원격이 받지 않았습니다. 원격에 여기 없는 커밋이 생겼을 수 있으니 먼저 Pull 하세요.',
   'git.write.exists': '같은 이름의 로컬 브랜치가 이미 있고, 이 원격 브랜치를 따라가지 않습니다.',
-  'git.write.cancelled': '취소했습니다.'
+  'git.write.cancelled': '취소했습니다.',
+  'git.agent.askTitle': '에이전트 세션이 이 폴더에 있습니다',
+  'git.agent.askCheckout': '브랜치를 바꾸면 작업 트리의 파일이 바뀝니다. 그래도 진행할까요?',
+  'git.agent.askPull': 'Pull 은 작업 트리의 파일을 바꿉니다. 그래도 진행할까요?',
+  'git.agent.askConfirm': '진행'
 } as const

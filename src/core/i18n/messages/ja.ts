@@ -4050,5 +4050,9 @@ export const ja: Catalog = {
   'git.write.running.tag': 'タグを処理しています…',
   'git.write.rejected': 'リモートが受け付けませんでした。ここにないコミットがリモートにあるかもしれないので、先に Pull してください。',
   'git.write.exists': '同じ名前のローカルブランチがすでにあり、このリモートブランチを追跡していません。',
-  'git.write.cancelled': 'キャンセルしました。'
+  'git.write.cancelled': 'キャンセルしました。',
+  'git.agent.askTitle': 'このフォルダにエージェントセッションがあります',
+  'git.agent.askCheckout': 'ブランチを切り替えると作業ツリーのファイルが変わります。それでも進めますか？',
+  'git.agent.askPull': 'Pull は作業ツリーのファイルを変えます。それでも進めますか？',
+  'git.agent.askConfirm': '進める'
 }

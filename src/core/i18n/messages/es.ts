@@ -4080,5 +4080,9 @@ export const es: Catalog = {
   'git.write.running.tag': 'Trabajando en la etiqueta…',
   'git.write.rejected': 'El remoto no lo aceptó. Puede tener commits que aquí no están, así que haz pull primero.',
   'git.write.exists': 'Ya existe una rama local con ese nombre y no sigue esta rama remota.',
-  'git.write.cancelled': 'Cancelado.'
+  'git.write.cancelled': 'Cancelado.',
+  'git.agent.askTitle': 'Hay sesiones de agente en esta carpeta',
+  'git.agent.askCheckout': 'Cambiar de rama cambia los archivos del árbol de trabajo. ¿Continuar de todos modos?',
+  'git.agent.askPull': 'Pull cambia los archivos del árbol de trabajo. ¿Continuar de todos modos?',
+  'git.agent.askConfirm': 'Continuar'
 }

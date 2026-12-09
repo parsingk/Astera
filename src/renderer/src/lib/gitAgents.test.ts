@@ -1,7 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { Account, SessionInfo } from '../../../core/types'
 import { PROVIDER_META } from '../../../core/providers/meta'
-import { agentsInFolder } from './gitAgents'
+
+const confirmModal = vi.fn(async (_req: unknown) => true)
+vi.mock('./confirm', () => ({ confirmModal: (req: unknown) => confirmModal(req) }))
+const { agentsInFolder, askPastAgents } = await import('./gitAgents')
+const t = (key: string, p?: Record<string, unknown>): string => (p ? key + JSON.stringify(p) : key)
 
 const account = (id: string, provider: 'claude' | 'codex'): Account => ({ id, label: id, configDir: `/cfg/${id}`, color: '#888', createdAt: '2026-12-01T00:00:00Z', provider })
 const ACCOUNTS = [account('a-claude', 'claude'), account('a-codex', 'codex')]
@@ -32,5 +36,29 @@ describe('agentsInFolder', () => {
 
   it('names a session with a blank title by its provider', () => {
     expect(agentsInFolder(ROOT, [session({ title: '  ', accountId: 'a-codex' })], ACCOUNTS, {}, 'win32')[0].name).toBe(PROVIDER_META.codex.displayName)
+  })
+})
+
+describe('askPastAgents', () => {
+  beforeEach(() => confirmModal.mockClear())
+
+  it('answers true without asking when there is no agent', async () => {
+    expect(await askPastAgents([], t, 'git.agent.askCheckout')).toBe(true)
+    expect(confirmModal).not.toHaveBeenCalled()
+  })
+
+  it('asks once, naming each session, when there are agents, and answers what the person chose', async () => {
+    const agents = [{ id: 's1', name: 'wide', working: true }, { id: 's2', name: 'narrow', working: false }]
+    expect(await askPastAgents(agents, t, 'git.agent.askPull')).toBe(true)
+    expect(confirmModal).toHaveBeenCalledTimes(1)
+    expect(confirmModal.mock.calls[0][0]).toEqual({
+      title: 'git.agent.askTitle',
+      body: 'git.agent.askPull',
+      footer: 'git.agent.inQuestion{"name":"wide"}\ngit.agent.inQuestion{"name":"narrow"}',
+      confirmLabel: 'git.agent.askConfirm',
+      cancelFocus: true,
+    })
+    confirmModal.mockResolvedValueOnce(false)
+    expect(await askPastAgents(agents, t, 'git.agent.askCheckout')).toBe(false)
   })
 })

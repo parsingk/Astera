@@ -1,9 +1,11 @@
 // Agent sessions in the Git panel's folder (git panel design §11.2): a bar under the toolbar names them, and the
-// questions that rewrite working files (discard) name them again. Staging, unstaging and committing do not ask.
+// questions that rewrite working files (discard, checkout, pull) name them again. Staging, unstaging and committing do
+// not ask.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { Account, SessionInfo } from '../../../core/types'
 import { foldPathCase } from '../../../core/files/paths'
 import { metaOf } from '../../../core/providers/meta'
+import { confirmModal } from './confirm'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
@@ -34,4 +36,12 @@ export function agentsInFolder(root: string, sessions: readonly SessionInfo[], a
 export function discardFooter(agents: GitAgent[], t: T): string | undefined {
   if (agents.length === 0) return undefined
   return agents.map((a) => t('git.agent.inQuestion', { name: a.name })).join('\n')
+}
+
+/** Asks once before a write that rewrites working files while agent sessions are in the folder (§11.2): true at once
+ *  when there is none. `body`: git.agent.askCheckout or git.agent.askPull. Enter keeps the files as they are. */
+export function askPastAgents(agents: GitAgent[], t: T, body: MessageKey): Promise<boolean> {
+  const footer = discardFooter(agents, t)
+  if (footer === undefined) return Promise.resolve(true)
+  return confirmModal({ title: t('git.agent.askTitle'), body: t(body), footer, confirmLabel: t('git.agent.askConfirm'), cancelFocus: true })
 }

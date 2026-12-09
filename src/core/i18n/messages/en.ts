@@ -4025,5 +4025,9 @@ export const en: Record<keyof typeof ko, string> = {
   'git.write.running.tag': 'Working on the tag…',
   'git.write.rejected': 'The remote did not accept it. It may have commits that are not here, so pull first.',
   'git.write.exists': 'A local branch with that name already exists and does not track this remote branch.',
-  'git.write.cancelled': 'Cancelled.'
+  'git.write.cancelled': 'Cancelled.',
+  'git.agent.askTitle': 'Agent sessions are in this folder',
+  'git.agent.askCheckout': 'Switching branches changes the files in the work tree. Go ahead anyway?',
+  'git.agent.askPull': 'Pull changes the files in the work tree. Go ahead anyway?',
+  'git.agent.askConfirm': 'Go ahead'
 }
