@@ -320,7 +320,7 @@ describe('GitPanel', () => {
     it('draws a search or a file history as plain rows with its bar, matches marked and renames noted', () => {
       expect(src).toMatch(/plain=\{listed !== null\}/)
       expect(src).toMatch(/t\('git\.history\.renamed', \{ from: renamedFrom\(p\) \}\)/)
-            expect(src).toContain("t('git.search.clear')")
+      expect(src).toContain("t('git.search.clear')")
       expect(src).toContain("t('git.history.close')")
       expect(src).toMatch(/mark=\{historyOf !== null \? fileHist\?\.reply\?\.paths\[detail\.hash\]\?\.path : undefined\}/)
     })
@@ -409,11 +409,43 @@ describe('GitPanel', () => {
       expect(h).toContain('onAskDone(ask.n)')
     })
 
-    it('reveals a commit by reading pages, and widens to all branches when the current branch ends without it', () => {
+    it('reveals a commit by reading pages, and widens to all branches for this once when the current branch ends without it', () => {
       const rv = cut('const revealCommit = ', '\n  }\n')
+      expect(rv).toMatch(/const n = \+\+revealToken\.current/)
       expect(rv).toContain('leaveList(true)')
-      expect(rv).toMatch(/await seek\(g, hash\)/)
-      expect(rv).toMatch(/if \(g === gen\.current && !histRef\.current\.rows\.some\(\(r\) => r\.hash === hash\) && scopeRef\.current === 'current'\) \{\s*pendingTip\.current = hash\s*chooseScope\('all'\)/)
+      // A newer click stops an older search, and an older one never widens after it
+      expect(rv).toMatch(/const mine = \(\): boolean => n === revealToken\.current/)
+      expect(rv).toMatch(/await seek\(g, hash, mine\)/)
+      expect(rv).toMatch(/if \(g !== gen\.current \|\| !mine\(\) \|\| histRef\.current\.rows\.some\(\(r\) => r\.hash === hash\)\) return/)
+      // Widened without remembering it: the person never chose all branches
+      expect(rv).toMatch(/if \(scopeRef\.current === 'current'\) \{\s*pendingReveal\.current = \{ hash, n \}\s*setScope\('all'\)\s*\} else notInHistory\(\)/)
+      expect(rv).not.toContain('chooseScope')
+    })
+
+    it('a stash blame line selects the stash, and a commit no history holds says so and puts the scope back', () => {
+      const rv = cut('const revealCommit = ', '\n  }\n')
+      expect(rv).toMatch(/const stash = refsRef\.current\?\.stashes\.find\(\(s\) => s\.hash === hash\)/)
+      expect(rv).toMatch(/if \(stash\) \{\s*leaveList\(\)\s*setSel\(\{ kind: 'stash', ref: stash\.ref, hash \}\)\s*return\s*\}/)
+      const ni = cut('const notInHistory = ', '\n  }\n')
+      expect(ni).toContain("toast.info(t('git.blame.notInHistory'))")
+      expect(ni).toMatch(/if \(widened\) setScope\('current'\)/)
+      // After the widened history is read, the reveal looks again, and only if no newer one came
+      const ld = cut('const load = (): void => {', '\n  // eslint-disable-next-line react-hooks/exhaustive-deps\n  useEffect(load')
+      expect(ld).toMatch(/const rv = pendingReveal\.current\s*pendingReveal\.current = null\s*if \(rv !== null && rv\.n === revealToken\.current\) \{\s*await seek\(g, rv\.hash, \(\) => rv\.n === revealToken\.current\)/)
+      expect(ld).toMatch(/if \(g === gen\.current && rv\.n === revealToken\.current && !histRef\.current\.rows\.some\(\(r\) => r\.hash === rv\.hash\)\) notInHistory\(true\)/)
+    })
+
+    it('seeks with pages as large as a read takes, and stops when told', () => {
+      const sk = cut('async function seek(', '\n  }\n')
+      expect(sk).toMatch(/async function seek\(g: number, hash: string, live: \(\) => boolean = \(\) => true\): Promise<void>/)
+      expect(sk).toMatch(/while \(!h\.rows\.some\(\(r\) => r\.hash === hash\) && h\.more && live\(\)\)/)
+      expect(sk).toMatch(/window\.api\.gitPanel\.log\(root, \{ skip: h\.rows\.length, scope: scopeRef\.current, count: GIT_LOG_MAX_COUNT \}\)/)
+    })
+
+    it('reads the repository before it answers an ask: the load effect is declared above the ask effect', () => {
+      // A job queued by the ask under an older generation would be dropped without a word if load ran after it
+      expect(src.indexOf('useEffect(load, [root, scope])')).toBeGreaterThan(-1)
+      expect(src.indexOf('useEffect(load, [root, scope])')).toBeLessThan(src.indexOf('// An ask from a blame tab'))
     })
 
     it('offers Blame in the file menu, off for a file the side does not have or before the first commit', () => {
@@ -423,7 +455,10 @@ describe('GitPanel', () => {
       expect(src).toMatch(/blameAt\(detail\.hash, f\.path, f\.status === 'deleted'\)/)
       expect(src).toMatch(/blameAt\(commit, f\.path, f\.status === 'deleted'\)/)
       expect(src).toMatch(/blameAt\(shown\.to, f\.path, f\.status === 'deleted'\)/)
-      expect(src).toMatch(/blameAt\('working', e\.path, side === 'staged' \? e\.index === 'deleted' : e\.worktree === 'deleted' \|\| e\.worktree === 'untracked'\)/)
+      // A work tree blame reads the work tree file: a staged row whose file is gone from it has nothing to blame
+      expect(src).toMatch(/blameAt\('working', e\.path, e\.worktree === 'deleted' \|\| \(side === 'staged' \? e\.index === 'deleted' : e\.worktree === 'untracked'\)\)/)
+      // Each doc comment sits on its own function
+      expect(src).toMatch(/\/\*\* A file row's right-click menu \(design §10\): its diff, its history or its blame\. \*\/\n  const openFileMenu = /)
     })
   })
 })

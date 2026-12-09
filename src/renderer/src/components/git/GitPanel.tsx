@@ -380,6 +380,8 @@ function RepoView({
   const { t } = useI18n()
   const [status, setStatus] = useState<GitStatusSummary | null>(null)
   const [refs, setRefs] = useState<GitSidebarRefs | null>(null)
+  const refsRef = useRef(refs)
+  refsRef.current = refs
   const [hist, setHist] = useState<HistoryState>(emptyHistory)
   const [scope, setScope] = useState<'all' | 'current'>(savedScope)
   const [sel, setSel] = useState<GitSelection | null>(null)
@@ -408,6 +410,10 @@ function RepoView({
   scopeRef.current = scope
   /** A sidebar tip clicked while the scope switched to all branches: looked for once the new history is read. */
   const pendingTip = useRef<string | null>(null)
+  /** The latest blame line click: an older one stops looking and never widens the scope after it. */
+  const revealToken = useRef(0)
+  /** A blame line's commit the current branch lacks, looked for once the widened history is read (n: its click). */
+  const pendingReveal = useRef<{ hash: string; n: number } | null>(null)
   /** A refresh is queued and has not started: another changes nothing, so a burst of edits never piles reads up. */
   const refreshWaiting = useRef(false)
   // Queued reads end with the view (a switch of repository or tab), not after it
@@ -486,6 +492,12 @@ function RepoView({
       const tip = pendingTip.current
       pendingTip.current = null
       if (tip !== null) await seek(g, tip)
+      const rv = pendingReveal.current
+      pendingReveal.current = null
+      if (rv !== null && rv.n === revealToken.current) {
+        await seek(g, rv.hash, () => rv.n === revealToken.current)
+        if (g === gen.current && rv.n === revealToken.current && !histRef.current.rows.some((r) => r.hash === rv.hash)) notInHistory(true)
+      }
     })
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -718,12 +730,13 @@ function RepoView({
     return out
   }, [fileHist, t])
 
-  /** Select a commit, reading further pages until it shows or the history ends. */
-  async function seek(g: number, hash: string): Promise<void> {
+  /** Select a commit, reading further pages until it shows, the history ends or `live` says a newer ask took over.
+   *  Pages as large as a read takes: with --topo-order every page walks the history again. */
+  async function seek(g: number, hash: string, live: () => boolean = () => true): Promise<void> {
     let h = histRef.current
-    while (!h.rows.some((r) => r.hash === hash) && h.more) {
+    while (!h.rows.some((r) => r.hash === hash) && h.more && live()) {
       put({ ...h, loading: true })
-      const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current }).catch(() => null)
+      const page = await window.api.gitPanel.log(root, { skip: h.rows.length, scope: scopeRef.current, count: GIT_LOG_MAX_COUNT }).catch(() => null)
       if (g !== gen.current) return
       if (page === null) {
         put({ ...histRef.current, loading: false })
@@ -771,17 +784,33 @@ function RepoView({
     pendingTip.current = hash
     chooseScope('all')
   }
-  /** A commit a blame line names: read into view, the history widened to all branches when the current branch's ends
-   *  without it (a blame at a commit on another branch). */
+  /** A commit a blame line names: a stash's selects the stash; any other is read into view, the history widened to all
+   *  branches for this once (not remembered: the person never chose it) when the current branch's ends without it. A
+   *  newer click stops an older one looking. */
   const revealCommit = (hash: string): void => {
+    const n = ++revealToken.current
+    const stash = refsRef.current?.stashes.find((s) => s.hash === hash)
+    if (stash) {
+      leaveList()
+      setSel({ kind: 'stash', ref: stash.ref, hash })
+      return
+    }
     leaveList(true)
+    const mine = (): boolean => n === revealToken.current
     enqueue(async (g) => {
-      await seek(g, hash)
-      if (g === gen.current && !histRef.current.rows.some((r) => r.hash === hash) && scopeRef.current === 'current') {
-        pendingTip.current = hash
-        chooseScope('all')
-      }
+      await seek(g, hash, mine)
+      if (g !== gen.current || !mine() || histRef.current.rows.some((r) => r.hash === hash)) return
+      if (scopeRef.current === 'current') {
+        pendingReveal.current = { hash, n }
+        setScope('all')
+      } else notInHistory()
     })
+  }
+  /** No history holds a blame line's commit (a stash's index or untracked part, a deleted branch's): says so, and puts
+   *  back the current branch's scope when the reveal widened it. */
+  const notInHistory = (widened = false): void => {
+    toast.info(t('git.blame.notInHistory'))
+    if (widened) setScope('current')
   }
   // An ask from a blame tab (design §10), answered once
   useEffect(() => {
@@ -1218,9 +1247,9 @@ function RepoView({
     })
     setMenu({ x, y, items })
   }
-  /** A file row's right-click menu (design §10): its diff, or its history. */
   /** What Blame opens for a file row: null when the side has no such file (deleted, untracked) or nothing is committed. */
   const blameAt = (rev: string | 'working', path: string, gone: boolean): GitBlameTarget | null => (gone || noCommit ? null : { root, rev, path })
+  /** A file row's right-click menu (design §10): its diff, its history or its blame. */
   const openFileMenu = (target: GitDiffTarget, x: number, y: number, blame: GitBlameTarget | null): void => {
     setMenu({
       x,
@@ -1272,7 +1301,7 @@ function RepoView({
         writing={writing || running !== null}
         onOpen={(e, side) => onOpenDiff({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) })}
         onFileMenu={(e, side, x, y) =>
-          openFileMenu({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) }, x, y, blameAt('working', e.path, side === 'staged' ? e.index === 'deleted' : e.worktree === 'deleted' || e.worktree === 'untracked'))
+          openFileMenu({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) }, x, y, blameAt('working', e.path, e.worktree === 'deleted' || (side === 'staged' ? e.index === 'deleted' : e.worktree === 'untracked')))
         }
         onStage={(paths) => void write(() => window.api.gitPanel.stage(root, paths))}
         onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
