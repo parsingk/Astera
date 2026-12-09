@@ -409,7 +409,8 @@ const api = {
     stashSwitch: invoke('gitPanel.stashSwitch'),
     search: invoke('gitPanel.search'),
     fileHistory: invoke('gitPanel.fileHistory'),
-    compare: invoke('gitPanel.compare')
+    compare: invoke('gitPanel.compare'),
+    blame: invoke('gitPanel.blame')
   },
   run: {
     list: invoke('run.list'),

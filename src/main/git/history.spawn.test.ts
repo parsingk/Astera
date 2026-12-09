@@ -1,7 +1,7 @@
 // The flags the Git panel's search and file history pass to git (design §10), with a recording `run`.
 import { describe, it, expect } from 'vitest'
 import type { GitResult } from '../../core/worktrees/git'
-import { readFileHistory, searchCommits } from './history'
+import { readBlame, readFileHistory, searchCommits } from './history'
 
 type Opts = { cwd?: string; timeoutMs?: number }
 type Call = { args: string[]; opts?: Opts }
@@ -44,5 +44,13 @@ describe('the git the Git panel searches with', () => {
     const call = r.calls[0]
     expect(call.args).toContain('--literal-pathspecs')
     expect(call.args.slice(-2)).toEqual(['--', '-x.ts'])
+  })
+
+  it('blames with a long deadline, the revision checked and the path after --', async () => {
+    const r = recorder()
+    await readBlame('C:/repo', { rev: 'abcd1234', path: '-n1' }, r.run)
+    const blame = r.calls.find((c) => c.args.includes('blame'))!
+    expect(blame.args.slice(-3)).toEqual(['abcd1234', '--', '-n1'])
+    expect(blame.opts?.timeoutMs).toBeGreaterThanOrEqual(120_000)
   })
 })

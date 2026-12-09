@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo } from '../../core/worktrees/testRepo'
 import { readDiff } from './reads'
-import { readCompare, readFileHistory, searchCommits } from './history'
+import { readBlame, readCompare, readFileHistory, searchCommits } from './history'
 
 const write = (repo: string, rel: string, text: string): Promise<void> => fs.writeFile(path.join(repo, rel), text)
 const subjects = (rows: { subject: string }[]): string[] => rows.map((r) => r.subject).sort()
@@ -121,5 +121,60 @@ describe('readCompare', { timeout: 60_000 }, () => {
     const diff = (await readDiff({ root: r, side: { commit: c3, base: c1 }, path: 'a.txt' }))!
     expect(diff.diff).toContain('-one')
     expect(diff.diff).toContain('+three')
+  })
+})
+
+describe('readBlame', { timeout: 60_000 }, () => {
+  const linesOf = (b: Awaited<ReturnType<typeof readBlame>>): { hash: string | null; text: string }[] => (b && b.kind === 'lines' ? b.lines : [])
+
+  it('names each line commit in the work tree, what is not committed as null, and none of that at a commit', async () => {
+    const r = await repo()
+    const first = await commitFile(r, 'a.txt', 'one\ntwo\n', 'first', 'Kim')
+    const second = await commitFile(r, 'a.txt', 'one\nTWO\nthree\n', 'second', 'Lee')
+    await write(r, 'a.txt', 'one\nTWO\nthree\nfour\n')
+    const work = (await readBlame(r, { rev: 'working', path: 'a.txt' }))!
+    expect(linesOf(work)).toEqual([
+      { hash: first, text: 'one' },
+      { hash: second, text: 'TWO' },
+      { hash: second, text: 'three' },
+      { hash: null, text: 'four' }
+    ])
+    expect(work.kind === 'lines' && work.commits[first]).toEqual({ author: 'Kim', time: expect.any(Number), summary: 'first' })
+    const at = (await readBlame(r, { rev: second, path: 'a.txt' }))!
+    expect(linesOf(at).map((l) => l.hash)).toEqual([first, second, second])
+  })
+
+  it('follows a rename: the early lines name the commit before it', async () => {
+    const r = await repo()
+    const first = await commitFile(r, 'old.txt', 'kept line\n', 'first')
+    gitSync(r, ['mv', 'old.txt', 'new.txt'])
+    await write(r, 'new.txt', 'kept line\nadded\n')
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '-m', 'renamed'])
+    const renamed = gitSync(r, ['rev-parse', 'HEAD'])
+    expect(linesOf(await readBlame(r, { rev: renamed, path: 'new.txt' })).map((l) => l.hash)).toEqual([first, renamed])
+  })
+
+  it('reads nothing for a path the revision does not have', async () => {
+    const r = await repo()
+    const c = await commitFile(r, 'a.txt', '1\n', 'one')
+    expect(await readBlame(r, { rev: c, path: 'missing.txt' })).toBeNull()
+    expect(await readBlame(r, { rev: 'working', path: 'missing.txt' })).toBeNull()
+  })
+
+  it('says a file is too big before blaming it, at a commit and in the work tree', async () => {
+    const r = await repo()
+    const c = await commitFile(r, 'a.txt', 'x'.repeat(40) + '\n', 'one')
+    expect(await readBlame(r, { rev: c, path: 'a.txt' }, undefined, { maxBytes: 16 })).toEqual({ kind: 'tooBig' })
+    expect(await readBlame(r, { rev: 'working', path: 'a.txt' }, undefined, { maxBytes: 16 })).toEqual({ kind: 'tooBig' })
+    expect((await readBlame(r, { rev: c, path: 'a.txt' }, undefined, { maxBytes: 64 }))?.kind).toBe('lines')
+  })
+
+  it('says a binary file is binary', async () => {
+    const r = await repo()
+    await fs.writeFile(path.join(r, 'b.bin'), Buffer.from([0x61, 0x00, 0x62, 0x0a]))
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '-m', 'bin'])
+    expect(await readBlame(r, { rev: 'working', path: 'b.bin' })).toEqual({ kind: 'binary' })
   })
 })

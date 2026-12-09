@@ -94,6 +94,7 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     searchCommits: vi.fn(async () => ({ rows: [], capped: false })),
     readFileHistory: vi.fn(async () => ({ rows: [], paths: {}, capped: false })),
     readCompare: vi.fn(async () => null),
+    readBlame: vi.fn(async () => null),
   }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
@@ -654,5 +655,19 @@ describe('Git panel search, file history and compare channels', () => {
     expect(history.readCompare).not.toHaveBeenCalled()
     await call('gitPanel.compare', root, { from: A, to: B })
     expect(history.readCompare).toHaveBeenCalledWith(root, { from: A, to: B })
+  })
+
+  it('blames a path inside the work tree, in the work tree or at a hash', async () => {
+    const { call, history } = setup({ allowed: ['/repo'] })
+    for (const rev of ['HEAD', 'main', '-n1', '', 1]) {
+      await expect(call('gitPanel.blame', root, { rev, path: 'a.txt' }), String(rev)).rejects.toThrow('gitPanel: hash')
+    }
+    await expect(call('gitPanel.blame', root, { rev: 'working', path: '../x' })).rejects.toThrow('gitPanel: path')
+    await expect(call('gitPanel.blame', P('/elsewhere'), { rev: 'working', path: 'a.txt' })).rejects.toThrow()
+    expect(history.readBlame).not.toHaveBeenCalled()
+    await call('gitPanel.blame', root, { rev: 'working', path: 'src/a.ts' })
+    expect(history.readBlame).toHaveBeenCalledWith(root, { rev: 'working', path: 'src/a.ts' })
+    await call('gitPanel.blame', root, { rev: A, path: 'src/a.ts' })
+    expect(history.readBlame).toHaveBeenCalledWith(root, { rev: A, path: 'src/a.ts' })
   })
 })

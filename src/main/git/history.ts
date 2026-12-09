@@ -1,14 +1,20 @@
-// The Git panel's search, file history and two-commit compare (git panel design §10): reads only, never a write.
+// The Git panel's search, file history, two-commit compare and blame (git panel design §10): reads only, never a write.
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import { git } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF, readChanges, totalOf } from '../../core/git/changes'
+import { blameArgs, parseBlame } from '../../core/git/blame'
 import { fileHistoryArgs, parseFileHistory, parseLog, searchArgs } from '../../core/git/log'
-import { GIT_SEARCH_MAX, type GitCommitRow, type GitCompare, type GitFileHistory, type GitSearchReply, type GitSearchRequest } from '../../core/git/panelTypes'
+import { GIT_BLAME_MAX_BYTES, GIT_SEARCH_MAX, type GitBlame, type GitCommitRow, type GitCompare, type GitFileHistory, type GitSearchReply, type GitSearchRequest } from '../../core/git/panelTypes'
 
 type Run = typeof git
 
 const READ_TIMEOUT_MS = 30_000
 /** A content search reads every commit's diff: it may take a while on a big history. */
 const CONTENT_TIMEOUT_MS = 120_000
+/** A blame walks the file's whole history: slow on a long one. */
+const BLAME_TIMEOUT_MS = 120_000
+const NUL = String.fromCharCode(0)
 const opts = (cwd: string, timeoutMs = READ_TIMEOUT_MS): { cwd: string; timeoutMs: number; trim: false } => ({ cwd, timeoutMs, trim: false })
 
 /** A text that may be the start of a commit's hash (sha1 or sha256). */
@@ -68,4 +74,39 @@ export async function readCompare(root: string, req: { from: string; to: string 
   const files = await readChanges(root, req.from, req.to, run)
   if (!files) return null
   return { from: req.from, to: req.to, files, total: totalOf(files) }
+}
+
+/** The file's size at the revision, or on disk for the work tree; null when it is not there. */
+async function sizeOf(root: string, rev: string | 'working', file: string, run: Run): Promise<number | null> {
+  if (rev === 'working') {
+    try {
+      const st = await fs.stat(path.join(root, file))
+      return st.isFile() ? st.size : null
+    } catch {
+      return null
+    }
+  }
+  const r = await run(['cat-file', '-s', `${rev}:${file}`], opts(root))
+  if (!r.ok) return null
+  const n = Number(r.stdout.trim())
+  return Number.isFinite(n) ? n : null
+}
+
+/** Every line of the file and the commit that last changed it, at a commit or in the work tree (lines not committed
+ *  yet as null). A file over maxBytes is not blamed, and one with a NUL byte is binary. Null when the revision has no
+ *  such file or git gave no answer. */
+export async function readBlame(
+  root: string,
+  t: { rev: string | 'working'; path: string },
+  run: Run = git,
+  o: { maxBytes?: number } = {}
+): Promise<GitBlame | null> {
+  const size = await sizeOf(root, t.rev, t.path, run)
+  if (size === null) return null
+  if (size > (o.maxBytes ?? GIT_BLAME_MAX_BYTES)) return { kind: 'tooBig' }
+  const r = await run(blameArgs(t.rev, t.path), opts(root, BLAME_TIMEOUT_MS))
+  if (!r.ok) return null
+  const { lines, commits } = parseBlame(r.stdout)
+  if (lines.some((l) => l.text.includes(NUL))) return { kind: 'binary' }
+  return { kind: 'lines', lines, commits }
 }

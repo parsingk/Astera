@@ -48,7 +48,7 @@ export interface GitPanelIpcDeps {
   refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
   operations: Pick<typeof Operations, 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'continueOperation' | 'abortOperation' | 'skipOperation' | 'resolveSide' | 'markResolved'>
   stash: Pick<typeof Stash, 'stashSave' | 'applyStash' | 'dropStash' | 'stashSwitch'>
-  history: Pick<typeof History, 'searchCommits' | 'readFileHistory' | 'readCompare'>
+  history: Pick<typeof History, 'searchCommits' | 'readFileHistory' | 'readCompare' | 'readBlame'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -346,6 +346,11 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const r = await checkRoot(root)
     const o = obj(req, 'compare')
     return deps.history.readCompare(r, { from: hash(o.from), to: hash(o.to) })
+  })
+  ipcMain.handle('gitPanel.blame', async (_e, root, req) => {
+    const r = await checkRoot(root)
+    const o = obj(req, 'blame')
+    return deps.history.readBlame(r, { rev: o.rev === 'working' ? 'working' : hash(o.rev), path: inside(r, o.path) })
   })
 
   ipcMain.handle('gitPanel.amendInfo', async (_e, root) => reads.readAmendInfo(await checkRoot(root)))
