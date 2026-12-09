@@ -512,6 +512,8 @@ describe('humanFor', () => {
   it('tasks revise prints its Task, then the revision it was sent back as or that its key made it before', () => {
     expect(humanFor('tasks-revise', { task: { id: 't1', status: 'ready' }, revision: 2 })).toBe(['id      t1', 'status  ready', 'sent back as revision 2'].join('\n'))
     expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, deduplicated: true })).toBe(['id  t1', 'revised before with this key: still revision 2, nothing changed'].join('\n'))
+    // A Run a person drives by hand: the note says the next attempt is theirs to start
+    expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, placedBy: 'hand', note: 'start it by hand' })).toBe(['id  t1', 'sent back as revision 2', 'start it by hand'].join('\n'))
     expect(quietFor({ task: { id: 't1' }, revision: 2 }, 'tasks-revise')).toBe('t1')
   })
 

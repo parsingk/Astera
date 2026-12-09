@@ -1160,7 +1160,7 @@ ${data.deduplicated === true ? 'delegated before with this key: nothing was star
     case 'tasks-revise': {
       const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
       return `${fields(task)}
-${data.deduplicated === true ? `revised before with this key: still revision ${String(data.revision)}, nothing changed` : `sent back as revision ${String(data.revision)}`}`
+${data.deduplicated === true ? `revised before with this key: still revision ${String(data.revision)}, nothing changed` : `sent back as revision ${String(data.revision)}`}${typeof data.note === 'string' ? `\n${data.note}` : ''}`
     }
     case 'projects-find':
     case 'runs-get':

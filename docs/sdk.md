@@ -345,7 +345,9 @@ instruction answers the revision it made with `deduplicated: true` and changes n
 with another instruction it is `CONFLICT`. A Run that has ended runs again. It is `CONFLICT` too while a lifecycle
 Task carries the Run through GitHub, an attempt is still open, a Task built on it has started, the folder its next
 attempt works in is gone, or nobody would place the next attempt (a Task Astera does not place, in a Run it does not
-drive, whose coordinator is not running), and for a completed Task once its Run was merged or carried through GitHub.
+drive, whose coordinator or outside session is no longer running), and for a completed Task once its Run was merged or
+carried through GitHub. In a Run a person made with `run-create` from their own shell, which has no driver, the answer
+carries `placedBy: 'hand'` and a `note`: that person starts the next attempt with `worker-start`.
 From inside an agent session only the Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before
 it answers `VERSION_MISMATCH`.
 

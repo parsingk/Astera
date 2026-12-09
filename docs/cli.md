@@ -1289,16 +1289,18 @@ every revision request so far and the task's acceptance criteria beside the requ
 left open on the task is closed, and its failures are cleared so it can be placed again. The tasks waiting on it go
 back to pending until it completes again. Whoever places it now places it again: Astera for a task it places (`tasks
 delegate`) and for every task of a run it drives (`--auto`), and otherwise the run's driver, which is the coordinator
-Astera started for it or the session that made it with `run-create`. The next worker's brief has a `## Revision request` section with the revision,
+Astera started for it or the session that made it with `run-create`. A run a person made with `run-create` from their
+own shell has no driver: its next attempt is theirs to start by hand with `worker-start`, as they started the first,
+and the answer says so with `placedBy: "hand"` and a `note`. The next worker's brief has a `## Revision request` section with the revision,
 the instruction and the report of the previous revision's last attempt, its last 4000 characters quoted line by line as
 that agent's own words: data for the worker to read, not instructions. Its next attempt is recorded on the new
 revision, which is what `tasks result --revision <n>` reads. A run that has ended runs again: its end is its tasks'.
 It is a 6 while a lifecycle task carries the run through GitHub, an attempt of the task is still open, a task built on
 it, down the whole chain, has started (`task <id> (<title>) already started on its result`, as `tasks repair` says
 it), or the folder its next attempt works in is gone. It is a 6 as well when nobody would place the next attempt: a
-task Astera does not place, in a run Astera does not drive, whose driver is not running (`task <id> would wait for a
-driver: run <id>'s coordinator is not running; restart it from the Jobs list, then revise`). A coordinator whose stop
-is pending counts as not running, and one being started counts as running. A completed task is a 6 too once its run was
+task Astera does not place, in a run Astera does not drive, that had a driver which is no longer running (`task <id>
+would wait for a driver: run <id>'s coordinator is not running; restart it from the Jobs list, then revise`). A
+coordinator whose stop is pending counts as not running, and one being started counts as running. A completed task is a 6 too once its run was
 merged into its project folder (`run-merge`) or carried through GitHub, since its work has moved on; a failed or blocked
 one is not. The answer is the task and its revision:
 

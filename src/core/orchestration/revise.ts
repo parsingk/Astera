@@ -81,16 +81,22 @@ function carriedToGitHub(s: OrchState, run: JobRun): boolean {
   return gs.binding !== undefined || gs.pr !== undefined || (gs.prCandidates?.length ?? 0) > 0 || gs.headSha !== undefined || gs.lastPushedSha !== undefined
 }
 
-/** Whether the next attempt of Task `task` in Run `run` would wait for a driver that is not there (fix round 1,
- *  Important 1). Astera places a Task it was handed (`hostPlaced`) and every Task of a Run it drives (`autoDispatch`,
- *  schedule.ts slotsToFill); any other Task waits for the Run's driver: the coordinator Astera started (its slot, or a
- *  start of it in flight), or the session that drives the Run from outside (run-create's, `check --run`'s). A
- *  coordinator whose stop is pending is on its way out, so it counts as gone. `alive` is the Host's session registry. */
-function waitsForDriver(s: OrchState, task: Task, run: JobRun, now: string, alive: (sessionId: string) => boolean): boolean {
-  if (task.hostPlaced === true || placedByApp(jobOf(s, run), run)) return false
-  if (coordinatorStarting(run, Date.parse(now))) return false
+/** Who places the next attempt of Task `task` in Run `run` (fix round 1, Important 1, and the controller's ruling on
+ *  its concern). Astera places a Task it was handed (`hostPlaced`) and every Task of a Run it drives (`autoDispatch`,
+ *  schedule.ts slotsToFill): `'astera'`. Any other Task is the Run's driver's: the coordinator Astera starts for a Job
+ *  with a coordinator account (its slot, or a start of it in flight), or the session that drives the Run from outside
+ *  (run-create's, `check --run`'s). `'driver'` while one of them runs, `'nobody'` once the Run had one and none runs
+ *  (a coordinator whose stop is pending is on its way out, so it counts as gone). A Run that never had a driver (a
+ *  person's run-create from their own shell) is the person's: `'hand'`, placed by hand with `worker-start` as its first
+ *  attempt was. `alive` is the Host's session registry; without it every recorded driver is taken to run. */
+function placementOf(s: OrchState, task: Task, run: JobRun, now: string, alive?: (sessionId: string) => boolean): 'astera' | 'driver' | 'hand' | 'nobody' {
+  const job = jobOf(s, run)
+  if (task.hostPlaced === true || placedByApp(job, run)) return 'astera'
+  if (job?.coordinatorAccountId === undefined && run.coordinatorSessionId === undefined && run.externalCoordinatorSessionId === undefined)
+    return coordinatorStarting(run, Date.parse(now)) ? 'driver' : 'hand'
+  if (alive === undefined || coordinatorStarting(run, Date.parse(now))) return 'driver'
   const drivers = [run.coordinatorStopPending === undefined ? run.coordinatorSessionId : undefined, run.externalCoordinatorSessionId]
-  return !drivers.some((id) => id !== undefined && alive(id))
+  return drivers.some((id) => id !== undefined && alive(id)) ? 'driver' : 'nobody'
 }
 
 /** The state with Task `taskId` on its next revision, or the refusal. `by` is the caller's session id or `'person'`;
@@ -98,7 +104,7 @@ function waitsForDriver(s: OrchState, task: Task, run: JobRun, now: string, aliv
  *  answers for the folder the next attempt works in, as tasks-repair's does for its last attempt's (the command passes
  *  the disk's answer); without it the folder is taken to be there. `sessionAlive` answers whether a session is running,
  *  from the Host's session registry (the command passes it); without it nobody's liveness is asked, and the Run's driver is
- *  taken to be there. Pure. */
+ *  taken to be there. `byHand` on the plan: nobody but the person places the next attempt (placementOf). Pure. */
 export function planRevision(
   s: OrchState,
   taskId: string,
@@ -106,7 +112,7 @@ export function planRevision(
   by: string,
   now: string,
   o: { key?: string; folderExists?: (path: string) => boolean; sessionAlive?: (sessionId: string) => boolean } = {}
-): { ok: true; next: OrchState } | Refusal {
+): { ok: true; next: OrchState; byHand?: true } | Refusal {
   const key = o.key
   const asked = instruction.trim()
   if (asked === '') return refuse(400, '--instruction is required: what to change, in full')
@@ -143,7 +149,8 @@ export function planRevision(
   // or the project folder a run-create Run works in), and every worktree a placement forks is forked from it
   const root = runRootOf(run, jobOf(s, run))
   if (o.folderExists !== undefined && !o.folderExists(root)) return refuse(409, `the folder its next attempt works in is gone: ${root}`)
-  if (o.sessionAlive !== undefined && waitsForDriver(s, task, run, now, o.sessionAlive))
+  const placement = placementOf(s, task, run, now, o.sessionAlive)
+  if (placement === 'nobody')
     return refuse(409, `task ${taskId} would wait for a driver: run ${run.id}'s coordinator is not running; restart it from the Jobs list, then revise`)
 
   const revision = revisionOf(task) + 1
@@ -153,6 +160,7 @@ export function planRevision(
   const depsDone = task.deps.every((d) => s.tasks.find((t) => t.id === d)?.status === 'completed')
   return {
     ok: true,
+    ...(placement === 'hand' ? { byHand: true as const } : {}),
     next: {
       ...moved,
       tasks: moved.tasks.map((t) => {
@@ -220,8 +228,9 @@ export interface RevisePorts {
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
 
-/** `tasks revise`, all of it: 200 `{ task, revision }` for a new revision, 200 `{ task, revision, deduplicated: true }`
- *  for a key already used for the same instruction on this Task. Who may ask is who may delegate in the Task's Run
+/** `tasks revise`, all of it: 200 `{ task, revision }` for a new revision, with `placedBy: 'hand'` and a `note` saying so
+ *  when nobody but the person places its next attempt (a Run a person made from their own shell, placementOf); 200
+ *  `{ task, revision, deduplicated: true }` for a key already used for the same instruction on this Task. Who may ask is who may delegate in the Task's Run
  *  (delegate.ts delegatorRefusal): a person, the app or the SDK on any Task; an agent on a Task of a Run it coordinates.
  *  A worker never reaches here (COORDINATOR_ONLY). */
 export async function reviseTask(io: RevisePorts, args: Record<string, unknown>): Promise<Reply> {
@@ -256,5 +265,12 @@ export async function reviseTask(io: RevisePorts, args: Record<string, unknown>)
   if (!plan.ok) return { status: plan.status, body: { error: plan.error } }
   await io.commit(plan.next)
   const revised = plan.next.tasks.find((t) => t.id === taskId)!
-  return { status: 200, body: { task: revised, revision: revisionOf(revised) } }
+  return {
+    status: 200,
+    body: {
+      task: revised,
+      revision: revisionOf(revised),
+      ...(plan.byHand ? { placedBy: 'hand', note: `nothing places this task's next attempt: start it by hand with worker-start --task ${taskId}, as its first was` } : {})
+    }
+  }
 }

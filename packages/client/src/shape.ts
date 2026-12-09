@@ -276,11 +276,12 @@ function shapeDelegated(body: unknown): unknown {
   return out
 }
 
-/** `tasks revise`: the Task on its new revision, shaped as `tasks list` shapes one, the revision, and that the key was
- *  used before (universal agents Task 12). */
+/** `tasks revise`: the Task on its new revision, shaped as `tasks list` shapes one, the revision, that the key was used
+ *  before, and `placedBy: 'hand'` with its `note` when nothing but the person places the next attempt (universal agents
+ *  Task 12). */
 function shapeRevised(body: unknown): unknown {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
-  const out = pick(['task', 'revision', 'deduplicated'], body)
+  const out = pick(['task', 'revision', 'deduplicated', 'placedBy', 'note'], body)
   if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
   return out
 }

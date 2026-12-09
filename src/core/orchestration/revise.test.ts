@@ -218,14 +218,33 @@ describe('planRevision', () => {
       expect(planRevision(stopping.s, stopping.a, 'x', 'person', LATER, { sessionAlive: up })).toEqual({ ok: false, status: 409, error: waits(stopping.a, stopping.runId) })
     })
 
-    it('refuses in a run-create Run whose outside session is gone, and in one nobody drives', () => {
+    it('refuses in a run-create Run whose outside session is gone', () => {
       const outside = driven({ externalCoordinatorSessionId: 'drv' })
       const asked: string[] = []
       const r = planRevision(outside.s, outside.a, 'x', 'person', LATER, { sessionAlive: (id) => (asked.push(id), false) })
       expect(r).toEqual({ ok: false, status: 409, error: waits(outside.a, outside.runId) })
       expect(asked).toEqual(['drv'])
-      const nobody = seeded()
-      expect(planRevision(nobody.s, nobody.a, 'x', 'person', LATER, { sessionAlive: up })).toEqual({ ok: false, status: 409, error: waits(nobody.a, nobody.runId) })
+    })
+
+    // The controller's ruling on the fix round's concern: a Run that never had a driver is the person's
+    it('takes a Task of a Run a person made from their own shell, whatever its status, its next attempt theirs to place by hand', () => {
+      const person = seeded()
+      for (const status of ['completed', 'failed', 'blocked'] as const) {
+        const r = planRevision(withTask(person.s, person.a, { status }), person.a, 'x', 'person', LATER, { sessionAlive: gone })
+        expect(r, status).toMatchObject({ ok: true, byHand: true })
+      }
+      // Any other placement is someone else's, so the plan says nothing of a hand
+      const alive = driven({ coordinatorSessionId: 'coord' }, { coordinatorAccountId: 'accC' })
+      const auto = driven({}, { autoDispatch: true })
+      for (const [s, a, sessionAlive] of [
+        [alive.s, alive.a, up],
+        [withTask(person.s, person.a, { hostPlaced: true }), person.a, gone],
+        [auto.s, auto.a, gone]
+      ] as const) {
+        const r = planRevision(s, a, 'x', 'person', LATER, { sessionAlive })
+        expect(r).toMatchObject({ ok: true })
+        expect(r).not.toHaveProperty('byHand')
+      }
     })
 
     it('takes it while the driver runs or is being started, for a Task Astera places, and in a Run Astera drives', () => {

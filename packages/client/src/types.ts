@@ -385,6 +385,11 @@ export interface RevisedTask {
   readonly task: Task
   readonly revision: number
   readonly deduplicated?: true
+  /** `'hand'` when nothing places the next attempt: a Run a person made from their own shell, whose attempts that person
+   *  starts (`worker-start`). Absent when Astera or the Run's coordinator places it. */
+  readonly placedBy?: 'hand'
+  /** With `placedBy`: what to do, in words. */
+  readonly note?: string
 }
 
 /** What an agent profile asks of a session's permission prompts: `inherit` follows Astera's own setting, `bypass` runs

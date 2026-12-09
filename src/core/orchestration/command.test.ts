@@ -12280,6 +12280,27 @@ describe('tasks-revise (task-revise)', () => {
       expect((await withSessions(seeded(), []).as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
     })
 
+    // The controller's ruling on the fix round's concern: a Run that never had a driver is the person's
+    it('takes a Task of a Run a person made from their own shell, and says its next attempt waits for a hand placement', async () => {
+      const own = seeded()
+      const handRun: OrchState = { ...own, jobs: own.jobs.map(({ autoDispatch: _no, ...j }) => j) }
+      const { as, task } = withSessions(handRun, [])
+      const r = await as(person, { task: 'tA', instruction: 'x' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(r.body).toMatchObject({
+        revision: 2,
+        placedBy: 'hand',
+        note: "nothing places this task's next attempt: start it by hand with worker-start --task tA, as its first was"
+      })
+      expect(task()).toMatchObject({ status: 'ready', revision: 2 })
+      // The SDK's and MCP's shape carries it, and the human answer says it
+      expect(publicFor('tasks-revise', r.body)).toMatchObject({ placedBy: 'hand', note: expect.stringContaining('worker-start --task tA') })
+      // Where someone else places it, the answer says nothing of a hand
+      const auto = await withSessions(seeded(), []).as(person, { task: 'tA', instruction: 'x' })
+      expect(auto.body).not.toHaveProperty('placedBy')
+      expect(auto.body).not.toHaveProperty('note')
+    })
+
     it('a session list that cannot be read takes nobody to be gone, and says so in the log', async () => {
       const blind = withSessions(coordinated('coordV'), async () => {
         throw new Error('registry down')
