@@ -4705,3 +4705,66 @@ describe('closeOrphanedExternalReviews and external work', () => {
     expect(resolveGate(r.state, { gateId: gate.id, resolution: 'retry' }, NOW).ok).toBe(true)
   })
 })
+
+// Universal agents Task 11: a Dispatch carries the revision its Task is on when it opens, and the worker's report
+describe('Dispatch revision and report (task-result)', () => {
+  const ARGS = { provider: 'codex' as const, accountId: 'acc1', sessionId: 'sessR', cwd: 'D:/p', specPath: 'D:/p/orch/specs/x.md' }
+  /** A ready Task of a Run, on `revision` when given, with `extra` set. */
+  const fresh = (revision?: number, extra: Partial<Task> = {}): { s: OrchState; taskId: string } => {
+    const { state, value: run } = seedRun({ objective: 'o', cwd: 'D:/p' }, NOW)
+    const made = unwrap<{ id: string }>(createTask(state, { runId: run.id, title: 't', spec: 's', deps: [] }, NOW) as never)
+    const s = { ...made.state, tasks: made.state.tasks.map((t) => (t.id === made.value.id ? { ...t, ...(revision !== undefined ? { revision } : {}), ...extra } : t)) }
+    return { s, taskId: made.value.id }
+  }
+  const opened = (s: OrchState, taskId: string, sessionId = 'sessR') => unwrap<Dispatch>(openDispatch(s, { ...ARGS, sessionId, taskId }, NOW) as never)
+
+  it('openDispatch stamps the revision the Task is on, and leaves it unset on a first-revision Task', () => {
+    const { s, taskId } = fresh(2)
+    expect(opened(s, taskId).value.revision).toBe(2)
+    const plain = fresh()
+    expect(opened(plain.s, plain.taskId).value).not.toHaveProperty('revision')
+  })
+
+  it('a repair Dispatch and a review Dispatch carry the revision of their Task too', () => {
+    const { s, taskId } = fresh(2, { validateConfigIds: ['cfg1'] })
+    const first = opened(s, taskId)
+    const done = unwrap(applyWorkerDone(first.state, { taskId, dispatchId: first.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    const repair = unwrap<Dispatch>(openRepairDispatch(done.state, { taskId, reason: 'check-failure', target: SAME }, NOW) as never)
+    expect(repair.value.revision).toBe(2)
+
+    const r = fresh(2, { reviewRequested: true })
+    const w = opened(r.s, r.taskId)
+    const reviewing = unwrap(applyWorkerDone(w.state, { taskId: r.taskId, dispatchId: w.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    const rev = unwrap<Dispatch>(openReviewDispatch(reviewing.state, { taskId: r.taskId, provider: 'claude', accountId: 'acc2', sessionId: 'rev', cwd: 'D:/p', specPath: '' }, NOW) as never)
+    expect(rev.value.revision).toBe(2)
+
+    const p = fresh(undefined, { reviewRequested: true })
+    const pw = opened(p.s, p.taskId)
+    const pr = unwrap(applyWorkerDone(pw.state, { taskId: p.taskId, dispatchId: pw.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    expect(unwrap<Dispatch>(openReviewDispatch(pr.state, { taskId: p.taskId, provider: 'claude', accountId: 'acc2', sessionId: 'rev', cwd: 'D:/p', specPath: '' }, NOW) as never).value).not.toHaveProperty('revision')
+  })
+
+  it('worker_done records the body as the Dispatch report, a failed outcome included, and changes nothing else', () => {
+    for (const outcome of ['succeeded', 'failed'] as const) {
+      const { s, taskId } = fresh()
+      const o = opened(s, taskId)
+      const done = unwrap(applyWorkerDone(o.state, { taskId, dispatchId: o.value.id, outcome, subject: 's', body: 'the words' }, NOW) as never)
+      const d = done.state.dispatches.find((x) => x.id === o.value.id)!
+      expect(d.report).toBe('the words')
+      // Everything but the report is what it was before this change
+      const { report, ...rest } = d
+      expect(report).toBe('the words')
+      expect(rest).toEqual({ ...o.value, outcome, endedAt: NOW, workerState: outcome === 'succeeded' ? 'stopped' : 'failed' })
+      expect(done.state.tasks.find((t) => t.id === taskId)!.result).toBe('the words')
+    }
+  })
+
+  it('a review Dispatch records no report', () => {
+    const { s, taskId } = fresh(undefined, { reviewRequested: true })
+    const w = opened(s, taskId)
+    const reviewing = unwrap(applyWorkerDone(w.state, { taskId, dispatchId: w.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    const rev = unwrap<Dispatch>(openReviewDispatch(reviewing.state, { taskId, provider: 'claude', accountId: 'acc2', sessionId: 'rev', cwd: 'D:/p', specPath: '' }, NOW) as never)
+    const done = unwrap(applyWorkerDone(rev.state, { taskId, dispatchId: rev.value.id, outcome: 'succeeded', subject: 's', body: 'review verdict text' }, NOW) as never)
+    expect(done.state.dispatches.find((x) => x.id === rev.value.id)).not.toHaveProperty('report')
+  })
+})

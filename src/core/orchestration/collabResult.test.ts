@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { collaborationResultOf } from './collabResult'
-import { emptyState, type OrchState } from './state'
+import { applyWorkerDone, emptyState, type OrchState } from './state'
 import { REPORT_MAX, type Dispatch, type Task } from './types'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 
@@ -104,8 +104,7 @@ describe('collaborationResultOf', () => {
     expect(collaborationResultOf(s, 'tsk_1')!.agentId).toBe('custom.ext_0a1b2c3d')
   })
 
-  it('a report of 25000 characters is cut to the last 20000', async () => {
-    const { applyWorkerDone } = await import('./state')
+  it('a report of 25000 characters is cut to the last 20000', () => {
     const body = 'a'.repeat(5000) + 'b'.repeat(REPORT_MAX)
     const open = dsp({ outcome: undefined, endedAt: undefined, workerState: 'ready' })
     const done = applyWorkerDone(state([task({ status: 'dispatched' })], [open]), { taskId: 'tsk_1', dispatchId: 'dsp_1', outcome: 'succeeded', subject: 's', body }, 'now')
