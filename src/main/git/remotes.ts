@@ -7,10 +7,9 @@ import { git, GIT_WRITE_TIMEOUT_MS } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF } from '../../core/git/changes'
 import { pushFailure } from '../../core/git/writeReply'
 import type { GitPullRequest, GitPushRequest, GitRemoteRef, GitWriteReply } from '../../core/git/panelTypes'
-import { write, type Run } from './writes'
+import { thrown, write, type Run } from './writes'
 
 const OK: GitWriteReply = { ok: true }
-const thrown = (e: unknown): GitWriteReply => ({ ok: false, reason: 'failed', output: e instanceof Error ? e.message : String(e) })
 const NUL = String.fromCharCode(0)
 const HEADS = 'refs/heads/'
 

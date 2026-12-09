@@ -17,7 +17,7 @@ export type Run = typeof git
 const OK: GitWriteReply = { ok: true }
 /** A refusal with no git output to show: the panel's own message says what happened. */
 const failed = (output = ''): GitWriteReply => ({ ok: false, reason: 'failed', output })
-const thrown = (e: unknown): GitWriteReply => failed(e instanceof Error ? e.message : String(e))
+export const thrown = (e: unknown): GitWriteReply => failed(e instanceof Error ? e.message : String(e))
 const writeOpts = (root: string): { cwd: string; timeoutMs: number } => ({ cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
 
 /** Characters of paths one git run takes: Windows holds a command line to 32767, and git's own arguments need room. A
