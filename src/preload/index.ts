@@ -410,7 +410,9 @@ const api = {
     search: invoke('gitPanel.search'),
     fileHistory: invoke('gitPanel.fileHistory'),
     compare: invoke('gitPanel.compare'),
-    blame: invoke('gitPanel.blame')
+    blame: invoke('gitPanel.blame'),
+    rebasePlan: invoke('gitPanel.rebasePlan'),
+    interactiveRebase: invoke('gitPanel.interactiveRebase')
   },
   run: {
     list: invoke('run.list'),

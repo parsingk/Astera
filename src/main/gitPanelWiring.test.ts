@@ -8,7 +8,7 @@ const ipc = readFileSync(path.resolve(__dirname, 'ipc.ts'), 'utf8')
 const preload = readFileSync(path.resolve(__dirname, '../preload/index.ts'), 'utf8')
 const types = readFileSync(path.resolve(__dirname, '../core/types.ts'), 'utf8')
 
-const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget', 'use', 'status', 'log', 'refs', 'detail', 'diff', 'watch', 'unwatch', 'stage', 'unstage', 'discard', 'applyLines', 'commit', 'amendInfo', 'fetch', 'cancelFetch', 'pullRebase', 'pull', 'push', 'deleteRemoteRef', 'checkout', 'createBranch', 'renameBranch', 'deleteBranch', 'createTag', 'deleteTag', 'operation', 'leaving', 'merge', 'rebase', 'cherryPick', 'revert', 'reset', 'continueOperation', 'abortOperation', 'skipOperation', 'resolveSide', 'markResolved', 'stashDetail', 'stashSave', 'applyStash', 'dropStash', 'stashSwitch', 'search', 'fileHistory', 'compare', 'blame']
+const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget', 'use', 'status', 'log', 'refs', 'detail', 'diff', 'watch', 'unwatch', 'stage', 'unstage', 'discard', 'applyLines', 'commit', 'amendInfo', 'fetch', 'cancelFetch', 'pullRebase', 'pull', 'push', 'deleteRemoteRef', 'checkout', 'createBranch', 'renameBranch', 'deleteBranch', 'createTag', 'deleteTag', 'operation', 'leaving', 'merge', 'rebase', 'cherryPick', 'revert', 'reset', 'continueOperation', 'abortOperation', 'skipOperation', 'resolveSide', 'markResolved', 'stashDetail', 'stashSave', 'applyStash', 'dropStash', 'stashSwitch', 'search', 'fileHistory', 'compare', 'blame', 'rebasePlan', 'interactiveRebase']
 
 describe('Git panel wiring', () => {
   it('registers the handlers with their own watcher, which dies with the document', () => {
@@ -33,6 +33,8 @@ describe('Git panel wiring', () => {
     expect(ipc).toContain('stash: gitPanelStash,')
     expect(ipc).toContain("import * as gitPanelHistory from './git/history'")
     expect(ipc).toContain('history: gitPanelHistory,')
+    expect(ipc).toContain("import * as gitPanelRebase from './git/interactiveRebase'")
+    expect(ipc).toContain('rebase: gitPanelRebase,')
     expect(ipc).toContain('trash: (p) => shell.trashItem(p),')
     expect(ipc).toContain("onWrite: (e) => send('gitPanel:write', e)")
     expect(preload).toContain("'gitPanel:write',")

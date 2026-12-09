@@ -96,6 +96,10 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     readCompare: vi.fn(async () => null),
     readBlame: vi.fn(async () => null),
   }
+  const rebase = {
+    readRebasePlan: vi.fn(async () => null),
+    interactiveRebase: vi.fn(async () => ok),
+  }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
   const deps: GitPanelIpcDeps = {
@@ -115,12 +119,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     operations,
     stash,
     history,
+    rebase,
     trash: vi.fn(async () => {}),
     onWrite: (e) => void events.push(e),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, history, events, fetchSignals, releaseFetch }
+  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, history, rebase, events, fetchSignals, releaseFetch }
 }
 
 describe('Git panel IPC', () => {
@@ -495,6 +500,44 @@ describe('Git panel write IPC', () => {
     expect(operations.merge).toHaveBeenCalledWith(root, { target: { remote: 'mirror', branch: 'x' }, noFf: true })
     await call('gitPanel.rebase', root, { commit: 'abc1234' })
     expect(operations.rebase).toHaveBeenCalledWith(root, { commit: 'abc1234' })
+  })
+
+  it('reads a rebase plan above a hex base only', async () => {
+    const { call, rebase } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.rebasePlan', root, { base: 'HEAD~2' })).rejects.toThrow()
+    expect(rebase.readRebasePlan).not.toHaveBeenCalled()
+    await call('gitPanel.rebasePlan', root, { base: 'abc1234' })
+    expect(rebase.readRebasePlan).toHaveBeenCalledWith(root, 'abc1234')
+  })
+
+  it('checks every step of an interactive rebase before anything is queued, and queues it as a rebase', async () => {
+    const { call, rebase, events } = setup({ allowed: ['/repo'] })
+    const H = (c: string): string => c.repeat(40)
+    const good = { base: H('0'), head: H('c'), branch: 'main', steps: [{ hash: H('a'), action: 'pick' }, { hash: H('b'), action: 'reword', message: 'new' }] }
+    const bad = [
+      { ...good, base: 'HEAD' },
+      { ...good, head: 'main' },
+      { ...good, branch: '-x' },
+      { ...good, steps: [] },
+      { ...good, steps: 'pick' },
+      { ...good, steps: [{ hash: 'main', action: 'pick' }] },
+      { ...good, steps: [{ hash: H('a'), action: 'edit' }] },
+      { ...good, steps: [{ hash: H('a'), action: 'reword', message: '  ' }] },
+      { ...good, steps: [{ hash: H('a'), action: 'reword' }] },
+      { ...good, steps: [{ hash: H('a'), action: 'reword', message: 'x'.repeat(64 * 1024 + 1) }] },
+      { ...good, steps: [{ hash: H('a'), action: 'pick' }, { hash: H('a'), action: 'drop' }] },
+      { ...good, steps: [{ hash: H('a'), action: 'drop' }, { hash: H('b'), action: 'drop' }] },
+      { ...good, steps: [{ hash: H('a'), action: 'drop' }, { hash: H('b'), action: 'squash' }] },
+      { ...good, steps: [{ hash: H('a'), action: 'fixup' }, { hash: H('b'), action: 'pick' }] },
+      { ...good, steps: Array.from({ length: 201 }, (_, i) => ({ hash: i.toString(16).padStart(40, '0'), action: 'pick' })) },
+    ]
+    for (const req of bad) await expect(call('gitPanel.interactiveRebase', root, req), JSON.stringify(req).slice(0, 120)).rejects.toThrow()
+    expect(rebase.interactiveRebase).not.toHaveBeenCalled()
+    // A message on a step that is not a reword is not passed on
+    await call('gitPanel.interactiveRebase', root, { ...good, steps: [{ hash: H('a'), action: 'pick', message: 'x' }, good.steps[1]] })
+    expect(rebase.interactiveRebase).toHaveBeenCalledWith(root, good)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['rebase'])
   })
 
   it('refuses a reset mode other than soft, mixed or hard', async () => {

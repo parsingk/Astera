@@ -361,3 +361,41 @@ export interface GitBlameLine {
 /** Larger files are not blamed: the tab says so. */
 export const GIT_BLAME_MAX_BYTES = 1024 * 1024
 export type GitBlame = { kind: 'lines'; lines: GitBlameLine[]; commits: Record<string, GitBlameCommit> } | { kind: 'tooBig' } | { kind: 'binary' }
+
+// Interactive rebase (design §10, board G5d): the commits above a base on the current branch, oldest first, and what
+// the person makes of each
+/** More commits than this are not offered for an interactive rebase: the dialog says so. */
+export const GIT_REBASE_MAX = 200
+/** The longest reworded message main takes. */
+export const GIT_REWORD_MAX_BYTES = 64 * 1024
+export type GitRebaseAction = 'pick' | 'reword' | 'squash' | 'fixup' | 'drop'
+/** One commit of the todo; message only for reword, the whole new message. */
+export interface GitRebaseStep {
+  hash: string
+  action: GitRebaseAction
+  message?: string
+}
+/** A commit above the base: pushed when a remote already has it (the upstream, or any remote branch with none). */
+export interface GitRebaseCommit {
+  hash: string
+  author: string
+  time: number
+  message: string
+  pushed: boolean
+}
+/** What the dialog shows: the commits, or why there is nothing it can rebase. */
+export type GitRebasePlan =
+  | { kind: 'ready'; branch: string; head: string; base: string; upstream: string | null; commits: GitRebaseCommit[] }
+  | { kind: 'merges' }
+  | { kind: 'tooMany'; count: number }
+  | { kind: 'notAncestor' }
+  | { kind: 'detached' }
+  | { kind: 'empty' }
+/** The steps in the order the person left them, with the branch, HEAD and base the dialog read: main refuses when
+ *  any of them moved. */
+export interface GitRebaseRequest {
+  base: string
+  head: string
+  branch: string
+  steps: GitRebaseStep[]
+}

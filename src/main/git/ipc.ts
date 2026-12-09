@@ -6,6 +6,8 @@ import path from 'node:path'
 import { comparablePath, isPathWithin, isSamePath } from '../../core/files/tree'
 import {
   GIT_LOG_MAX_COUNT,
+  GIT_REBASE_MAX,
+  GIT_REWORD_MAX_BYTES,
   type GitBranchCreate,
   type GitCheckoutRequest,
   type GitDiffSide,
@@ -15,6 +17,9 @@ import {
   type GitOperationStop,
   type GitPullRequest,
   type GitPushRequest,
+  type GitRebaseAction,
+  type GitRebaseRequest,
+  type GitRebaseStep,
   type GitRefTarget,
   type GitRemoteRef,
   type GitResetMode,
@@ -34,6 +39,7 @@ import type * as RefWrites from './refWrites'
 import type * as Operations from './operations'
 import type * as Stash from './stash'
 import type * as History from './history'
+import type * as Rebase from './interactiveRebase'
 import { createWriteQueue } from './writeQueue'
 
 export interface GitPanelIpcDeps {
@@ -49,6 +55,7 @@ export interface GitPanelIpcDeps {
   operations: Pick<typeof Operations, 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'continueOperation' | 'abortOperation' | 'skipOperation' | 'resolveSide' | 'markResolved'>
   stash: Pick<typeof Stash, 'stashSave' | 'applyStash' | 'dropStash' | 'stashSwitch'>
   history: Pick<typeof History, 'searchCommits' | 'readFileHistory' | 'readCompare' | 'readBlame'>
+  rebase: Pick<typeof Rebase, 'readRebasePlan' | 'interactiveRebase'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -177,6 +184,35 @@ function commitHash(v: unknown): string {
 }
 
 const RESET_MODES: readonly GitResetMode[] = ['soft', 'mixed', 'hard']
+
+const REBASE_ACTIONS: readonly GitRebaseAction[] = ['pick', 'reword', 'squash', 'fixup', 'drop']
+
+/** An interactive rebase as git will take it: hex hashes, each commit once, a known action, a reword with a message
+ *  that is not blank, at least one commit kept, and no squash or fixup before a kept commit (git refuses both). A
+ *  message on another action is not passed on. */
+function rebaseRequest(v: unknown): GitRebaseRequest {
+  const o = obj(v, 'rebase request')
+  if (!Array.isArray(o.steps) || o.steps.length === 0 || o.steps.length > GIT_REBASE_MAX) throw new Error(`gitPanel: steps must be 1 to ${GIT_REBASE_MAX} commits`)
+  const seen = new Set<string>()
+  let kept = false
+  const steps = o.steps.map((x): GitRebaseStep => {
+    const st = obj(x, 'step')
+    const h = commitHash(st.hash)
+    if (seen.has(h)) throw new Error('gitPanel: a commit is listed twice')
+    seen.add(h)
+    if (!REBASE_ACTIONS.includes(st.action as GitRebaseAction)) throw new Error('gitPanel: action must be pick, reword, squash, fixup or drop')
+    const action = st.action as GitRebaseAction
+    if ((action === 'squash' || action === 'fixup') && !kept) throw new Error('gitPanel: a squash or fixup needs a kept commit before it')
+    if (action !== 'drop') kept = true
+    if (action !== 'reword') return { hash: h, action }
+    if (typeof st.message !== 'string' || st.message.trim() === '' || Buffer.byteLength(st.message, 'utf8') > GIT_REWORD_MAX_BYTES) {
+      throw new Error(`gitPanel: a reword message must be text, not blank, at most ${GIT_REWORD_MAX_BYTES} bytes`)
+    }
+    return { hash: h, action, message: st.message }
+  })
+  if (!kept) throw new Error('gitPanel: an interactive rebase keeps at least one commit')
+  return { base: commitHash(o.base), head: commitHash(o.head), branch: refName(o.branch, 'branch'), steps }
+}
 
 const OPERATION_KINDS: readonly GitOperationKind[] = ['merge', 'rebase', 'cherryPick', 'revert']
 
@@ -351,6 +387,12 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const r = await checkRoot(root)
     const o = obj(req, 'blame')
     return deps.history.readBlame(r, { rev: o.rev === 'working' ? 'working' : hash(o.rev), path: inside(r, o.path) })
+  })
+
+  // Interactive rebase (design §10): the commits above a base, then the rebase the dialog made
+  ipcMain.handle('gitPanel.rebasePlan', async (_e, root, req) => {
+    const r = await checkRoot(root)
+    return deps.rebase.readRebasePlan(r, commitHash(obj(req, 'rebase plan').base))
   })
 
   ipcMain.handle('gitPanel.amendInfo', async (_e, root) => reads.readAmendInfo(await checkRoot(root)))
@@ -546,6 +588,12 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const r = await writeRoot(root)
     const hash = commitHash(h)
     return queue.run(r, 'revert', () => operations.revert(r, hash))
+  })
+
+  ipcMain.handle('gitPanel.interactiveRebase', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const request = rebaseRequest(req)
+    return queue.run(r, 'rebase', () => deps.rebase.interactiveRebase(r, request))
   })
 
   ipcMain.handle('gitPanel.reset', async (_e, root, req) => {
