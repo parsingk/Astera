@@ -5,13 +5,12 @@
 import { isSamePath } from '../../files/tree'
 import { t, type Lang } from '../../i18n'
 import { latestImplDispatch, policyOf, repairCountOf } from '../convergence'
-import { createGate, jobOf, openDispatch, type OrchState, type RepairTarget } from '../state'
+import { createGate, jobOf, openDispatch, repairSeatOf, type OrchState, type RepairTarget } from '../state'
 import { isLifecycleTask, latestOrdinaryWork, lifecycleBriefOf, lifecycleRepairFacts } from '../lifecycleTask'
 import {
   canTransition,
   FAILURE_LIMIT,
   isPlaceholderSessionId,
-  placeholderSessionId,
   type AskedFinding,
   type Dispatch,
   type Task
@@ -19,7 +18,7 @@ import {
 import { capAsked } from '../taskRepair'
 import { revisionSectionOf } from '../revise'
 import type { KnowledgeFiles } from '../../knowledge/detect'
-import { buildSpecFile, lifecycleRepairPrompt, repairWorkerPrompt } from './coordinator'
+import { buildSpecFile, lifecycleRepairPrompt, repairWorkerPrompt, type RepairSection } from './coordinator'
 import type { OrchServerDeps } from '../command'
 import { startedSandboxKind } from './checkSandbox'
 
@@ -29,6 +28,10 @@ export interface RepairDeps {
   /** ipc.ts 의 래퍼 — 롤링 체인과 출력 tail 을 붙인다. coordinator.startWorker 를 직접 부르지 않는다
    *  (startReview 의 주석과 같은 이유) */
   startWorker: OrchServerDeps['startWorker']
+  /** The external work driver's start (externalWork.ts), which runs an external agent's repair as it runs that agent's
+   *  every attempt (universal agents Task 17). Absent where no external agent can be run: such a repair is put to a
+   *  person, and never handed to an account worker. */
+  startExternalWork?(a: { dispatchId: string }): void
   isAlive(sessionId: string): boolean
   knowledge(cwd: string): Promise<KnowledgeFiles | undefined>
   lang(): Lang
@@ -64,22 +67,48 @@ export function repairTargetFor(s: OrchState, taskId: string, isAlive: (id: stri
   const task = s.tasks.find((t) => t.id === taskId)
   if (task && isLifecycleTask(task)) return lifecycleRepairTarget(s, task, isAlive)
   const prior = latestImplDispatch(s, taskId)
-  // An automatic repair needs an account worker, and an external agent's provider and account are placeholders (Phase 5
-  // A1 final review I5): no target, and the Gate says why (state.ts openRepairOrGate)
-  if (!prior || prior.externalAgent) return null
+  if (!prior) return null
+  // An external agent's Task is repaired by that same agent, in the folder it worked in (universal agents Task 17): never
+  // by an account worker, since its provider and account are placeholders (Phase 5 A1 final review I5)
+  if (prior.externalAgent) return { kind: 'external', cwd: prior.cwd, provider: prior.provider, agent: { id: prior.externalAgent.id, name: prior.externalAgent.name } }
   const base = { cwd: prior.cwd, provider: prior.provider, accountId: prior.accountId }
   return !isPlaceholderSessionId(prior.sessionId) && isAlive(prior.sessionId)
     ? { kind: 'same-session', sessionId: prior.sessionId, ...base }
     : { kind: 'fresh', ...base }
 }
 
-/** spec 의 "## Repair request" 절 재료. **인자 넷 모두 같은 state 조각에서 읽어야 한다** — repairCountOf 와
- *  policyOf 가 그 state 기준으로 세고, task.checks·task.reviewIssues 가 다른 스냅샷의 것이면 숫자와 본문이
- *  서로 다른 시점을 말하게 된다(리뷰 fix 1차, Important 3 인접). */
-function repairSpec(s: OrchState, task: Task, d: Dispatch, run: { cwd: string }, knowledge: KnowledgeFiles | undefined): string {
+/** spec 의 "## Repair request" 절 재료 — an account worker's spec (repairSpec) and an external agent's repair brief
+ *  (externalWork.ts, universal agents Task 17) read it alike. **인자 셋 모두 같은 state 조각에서 읽어야 한다** —
+ *  repairCountOf 와 policyOf 가 그 state 기준으로 세고, task.checks·task.reviewIssues 가 다른 스냅샷의 것이면 숫자와
+ *  본문이 서로 다른 시점을 말하게 된다(리뷰 fix 1차, Important 3 인접). `d` is the repair Dispatch (`d.repair` set). */
+export function repairSectionOf(s: OrchState, task: Task, d: Dispatch): RepairSection {
   const policy = policyOf(s, task)
   const maxFixAttempts = policy?.maxFixAttempts ?? FAILURE_LIMIT
   const repairs = repairCountOf(s, task.id)
+  return {
+    reason: d.repair!,
+    repair: repairs,
+    maxFixAttempts,
+    checks: task.checks,
+    issues: task.reviewIssues,
+    ...(d.askedFindings ? { asked: d.askedFindings } : {}),
+    // **repairs > maxFixAttempts 로 판정하지 않는다(전체 브랜치 리뷰, Finding 3 — 두 번째 자리).**
+    // repairCountOf 는 크래시로 잃은 repair Dispatch 와 그것을 잇는 recovery 의 replacement 를
+    // 둘 다 센다(둘 다 `.repair` 가 있다) — 그 유령들은 이전 라운드에서 와서 영영 남으므로, 세
+    // 번 중 두 번만 실제로 열렸어도 네 번째 Dispatch 를 열 때는 count 가 4 로, 진짜 예산
+    // 소진(§5.1의 exhausted Gate) 없이도 우연히 maxFixAttempts 를 넘을 수 있다 — 아무도 허락하지
+    // 않았는데 "사람이 허락했다" 고 말하게 된다(execute.ts 에서 고친 것과 같은 거짓말). 대신 이
+    // Dispatch 자신이 열릴 때 이미 적어 둔 사실(Dispatch.grantedExtra — repairOnce 가 ignoreCircuit
+    // 으로 열 때만 참이다)을 읽는다.
+    ...(d.grantedExtra ? { extra: true } : {}),
+    // What GitHub said, for a lifecycle Task's repair (GitHub lifecycle G3c1, design §4.8)
+    ...(isLifecycleTask(task) ? { github: lifecycleRepairFacts(s, task) } : {})
+  }
+}
+
+/** An account worker's repair spec: the Task, a revision's request, the knowledge, the commit obligation and the repair
+ *  section (repairSectionOf), all from the one state slice `s`. */
+function repairSpec(s: OrchState, task: Task, d: Dispatch, run: { cwd: string }, knowledge: KnowledgeFiles | undefined): string {
   // A lifecycle Task's own words describe Astera's carrying: its repair is asked to satisfy the Run's (G3c1 final review I1)
   const brief = isLifecycleTask(task) ? lifecycleBriefOf(s, task) : { title: task.title, spec: task.spec }
   // A repair of a revision past the first is still asked to make that revision's change (universal agents Task 12)
@@ -93,25 +122,7 @@ function repairSpec(s: OrchState, task: Task, d: Dispatch, run: { cwd: string },
     committing: !isSamePath(d.cwd, run.cwd),
     knowledge,
     ...(revision ? { revision } : {}),
-    repair: {
-      reason: d.repair!,
-      repair: repairs,
-      maxFixAttempts,
-      checks: task.checks,
-      issues: task.reviewIssues,
-      ...(d.askedFindings ? { asked: d.askedFindings } : {}),
-      // **repairs > maxFixAttempts 로 판정하지 않는다(전체 브랜치 리뷰, Finding 3 — 두 번째 자리).**
-      // repairCountOf 는 크래시로 잃은 repair Dispatch 와 그것을 잇는 recovery 의 replacement 를
-      // 둘 다 센다(둘 다 `.repair` 가 있다) — 그 유령들은 이전 라운드에서 와서 영영 남으므로, 세
-      // 번 중 두 번만 실제로 열렸어도 네 번째 Dispatch 를 열 때는 count 가 4 로, 진짜 예산
-      // 소진(§5.1의 exhausted Gate) 없이도 우연히 maxFixAttempts 를 넘을 수 있다 — 아무도 허락하지
-      // 않았는데 "사람이 허락했다" 고 말하게 된다(execute.ts 에서 고친 것과 같은 거짓말). 대신 이
-      // Dispatch 자신이 열릴 때 이미 적어 둔 사실(Dispatch.grantedExtra — repairOnce 가 ignoreCircuit
-      // 으로 열 때만 참이다)을 읽는다.
-      ...(d.grantedExtra ? { extra: true } : {}),
-      // What GitHub said, for a lifecycle Task's repair (GitHub lifecycle G3c1, design §4.8)
-      ...(isLifecycleTask(task) ? { github: lifecycleRepairFacts(s, task) } : {})
-    }
+    repair: repairSectionOf(s, task, d)
   })
 }
 
@@ -141,8 +152,11 @@ function liveRepairDispatch(s: OrchState, dispatchId: string): { task: Task; d: 
  *  **결과를 돌려준다.** void 였을 때는 startWorker 도 createGate 도 실패한 자리를 아무도 알 방법이
  *  없었다 — 부르는 쪽(repairOnce, 그리고 앞으로의 배선)이 실패를 보고 에스컬레이션할 수 있어야 한다. */
 export async function performRepair(deps: RepairDeps, a: { dispatchId: string }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const live0 = liveRepairDispatch(deps.getState(), a.dispatchId)
+  const s0 = deps.getState()
+  const live0 = liveRepairDispatch(s0, a.dispatchId)
   if (!live0) return { ok: true } // 이미 수행됐거나, repair 가 아니거나, 이미 끝났다 — 할 일이 없다
+  // An external agent's repair (universal agents Task 17) is its driver's
+  if (live0.d.externalAgent) return startExternalRepair(deps, s0, live0)
   const knowledge = await deps.knowledge(live0.d.cwd).catch(() => undefined)
 
   // knowledge 스캔은 fs 를 훑는 await 하나다 — 그 사이 다른 흐름이 이 Dispatch 를 건드렸을 수
@@ -202,39 +216,67 @@ export async function performRepair(deps: RepairDeps, a: { dispatchId: string })
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e)
     deps.log(`repair: could not start worker for task=${task.id} dispatch=${d.id}: ${reason}`)
-    const latest = deps.getState()
-    const without: OrchState = { ...latest, dispatches: latest.dispatches.filter((x) => x.id !== d.id) }
-    const g = createGate(
-      without,
-      { taskId: task.id, question: t(deps.lang(), 'jobs.convergence.gate.repairFailed', { reason }), kind: 'convergence-blocked' },
-      deps.now()
-    )
-    if (g.ok) {
-      await deps.setState(g.state)
-      return { ok: false, error: reason }
-    }
-    // createGate 마저 거절했다(다른 Dispatch 가 이미 열려 있는 등) — Dispatch 는 지웠지만 Task 는
-    // 아직 openRepairDispatch 가 남긴 dispatched 다. task-list --ready 는 dispatched 를 보여주지
-    // 않으므로, 여기서 멈추면 아무도 이 Task 를 다시 보러 오지 않는다 — worker-start(server.ts)가
-    // previousStatus 로 되돌려 피하는 것과 같은 모양의 함정이다. dispatched -> failed 는 허용된
-    // 전이이고(types.ts 의 ALLOWED) 사람이 보고 재시도할 수 있는 상태다 — 안 보이는 것보다는 낫다.
-    // 제거와 이 전이를 한 번의 setState 로 묶는다 — Gate 가 성공했을 때와 같은 단일 쓰기 규율이다.
-    deps.log(`repair: could not gate task=${task.id} (${g.error}) — marking it failed instead of leaving it stuck`)
-    const failedTask = without.tasks.find((x) => x.id === task.id)
-    const forced: OrchState =
-      failedTask && canTransition(failedTask.status, 'failed')
-        ? {
-            ...without,
-            tasks: without.tasks.map((x) =>
-              x.id === task.id
-                ? { ...x, status: 'failed', result: `repair could not be started: ${reason}`, updatedAt: deps.now() }
-                : x
-            )
-          }
-        : without
-    await deps.setState(forced)
+    return repairNotStarted(deps, task, d, reason)
+  }
+}
+
+/** An external agent's repair (universal agents Task 17): the external work driver writes its brief, the repair section
+ *  included (externalWork.ts), runs that same agent in the folder its last attempt worked in, and reports it as it reports
+ *  every attempt of it; the agent failing to run there is that driver's own Gate naming it. No knowledge scan: that brief
+ *  carries none. Two things keep it from starting at all, each put to a person as an account worker that cannot start is:
+ *  another Task's attempt working in that folder, which an external agent works in itself (a second agent never starts
+ *  beside another, taskRepair.ts's rule), and no driver here. Never an account worker. */
+async function startExternalRepair(deps: RepairDeps, s: OrchState, live: { task: Task; d: Dispatch }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { task, d } = live
+  const agent = d.externalAgent!
+  const neighbour = s.dispatches.find((x) => x.taskId !== task.id && !x.outcome && !x.endedAt && isSamePath(x.cwd, d.cwd))
+  if (!neighbour && deps.startExternalWork) {
+    deps.startExternalWork({ dispatchId: d.id })
+    return { ok: true }
+  }
+  const name = agent.name || agent.id
+  const reason = neighbour
+    ? `task ${neighbour.taskId} is working in ${d.cwd}, and the external agent ${name} works in that folder itself: it does not start beside another agent`
+    : `the external agent ${name} cannot be run here: nothing runs external agents in this process`
+  deps.log(`repair: could not start the external agent ${agent.id} for task=${task.id} dispatch=${d.id}: ${reason}`)
+  return repairNotStarted(deps, task, d, reason)
+}
+
+/** A repair Dispatch whose work could not start: it is removed and the Task put to a person (convergence-blocked) with
+ *  `reason`; the judgement stands and only the start failed, so there is nothing to undo. Reads the state afresh. */
+async function repairNotStarted(deps: RepairDeps, task: Task, d: Dispatch, reason: string): Promise<{ ok: false; error: string }> {
+  const latest = deps.getState()
+  const without: OrchState = { ...latest, dispatches: latest.dispatches.filter((x) => x.id !== d.id) }
+  const g = createGate(
+    without,
+    { taskId: task.id, question: t(deps.lang(), 'jobs.convergence.gate.repairFailed', { reason }), kind: 'convergence-blocked' },
+    deps.now()
+  )
+  if (g.ok) {
+    await deps.setState(g.state)
     return { ok: false, error: reason }
   }
+  // createGate 마저 거절했다(다른 Dispatch 가 이미 열려 있는 등) — Dispatch 는 지웠지만 Task 는
+  // 아직 openRepairDispatch 가 남긴 dispatched 다. task-list --ready 는 dispatched 를 보여주지
+  // 않으므로, 여기서 멈추면 아무도 이 Task 를 다시 보러 오지 않는다 — worker-start(server.ts)가
+  // previousStatus 로 되돌려 피하는 것과 같은 모양의 함정이다. dispatched -> failed 는 허용된
+  // 전이이고(types.ts 의 ALLOWED) 사람이 보고 재시도할 수 있는 상태다 — 안 보이는 것보다는 낫다.
+  // 제거와 이 전이를 한 번의 setState 로 묶는다 — Gate 가 성공했을 때와 같은 단일 쓰기 규율이다.
+  deps.log(`repair: could not gate task=${task.id} (${g.error}) — marking it failed instead of leaving it stuck`)
+  const failedTask = without.tasks.find((x) => x.id === task.id)
+  const forced: OrchState =
+    failedTask && canTransition(failedTask.status, 'failed')
+      ? {
+          ...without,
+          tasks: without.tasks.map((x) =>
+            x.id === task.id
+              ? { ...x, status: 'failed', result: `repair could not be started: ${reason}`, updatedAt: deps.now() }
+              : x
+          )
+        }
+      : without
+  await deps.setState(forced)
+  return { ok: false, error: reason }
 }
 
 /** 소진 Gate 의 retry-once(설계 §5.2): ready 로 풀린 Task 에 예산 밖의 repair 를 **정확히 하나** 연다.
@@ -269,13 +311,16 @@ export async function repairOnce(
     return { ok: false, error }
   }
   const reason = prior?.repair ?? (task.reviewIssues?.some((i) => i.blocking) ? 'review-failure' : 'check-failure')
+  // Who works it, as openRepairDispatch decides: an external agent's Task's is that same agent (universal agents Task 17)
+  const seat = repairSeatOf(target)
   const opened = openDispatch(
     s,
     {
       taskId: a.taskId,
-      provider: target.provider,
-      accountId: target.accountId,
-      sessionId: target.kind === 'same-session' ? target.sessionId : placeholderSessionId(),
+      provider: seat.provider,
+      accountId: seat.accountId,
+      sessionId: seat.sessionId,
+      ...(seat.externalAgent ? { externalAgent: seat.externalAgent } : {}),
       cwd: target.cwd,
       specPath: '',
       // A lifecycle Task's first repair has no attempt before it (GitHub lifecycle G3c1)

@@ -5,6 +5,7 @@ import {
   FAILURE_LIMIT,
   canTransition,
   capReport,
+  externalWorkSessionId,
   isGitHubGateKind,
   newId,
   placeholderSessionId,
@@ -768,6 +769,9 @@ export function openDispatch(
     reusesSession?: boolean
     /** A repair a person asked for, with the findings they chose (Phase 3 Part 1, taskRepair.ts). */
     askedFindings?: AskedFinding[]
+    /** The external agent that works this attempt: a repair a person grants an external agent's Task (universal agents
+     *  Task 17, exec/repair.ts repairOnce). It runs as no agent profile. */
+    externalAgent?: { id: string; name: string }
   },
   now: string
 ): Res<Dispatch> {
@@ -811,7 +815,7 @@ export function openDispatch(
   if (sessionOpen) return err(`sessionId already in use by an open dispatch: ${sessionOpen.id}`)
   const moved = moveTask(task, 'dispatched', now)
   if (!moved) return err(`cannot dispatch from status: ${task.status}`)
-  const profile = a.reusesSession ? undefined : workerProfileOf(s, task)
+  const profile = a.reusesSession || a.externalAgent ? undefined : workerProfileOf(s, task)
   const dispatch: Dispatch = {
     id: newId('dsp'),
     taskId: a.taskId,
@@ -830,6 +834,7 @@ export function openDispatch(
     ...(a.ignoreCircuit ? { grantedExtra: true } : {}),
     ...(a.askedFindings && a.askedFindings.length > 0 ? { askedFindings: a.askedFindings } : {}),
     ...revisionStamp(task),
+    ...(a.externalAgent ? { externalAgent: a.externalAgent } : {}),
     // The worker's spawn reads it from here (worker-start, recovery): what the Task runs as when it is opened
     ...(profile !== undefined ? { agentProfileId: profile } : {})
   }
@@ -1217,6 +1222,18 @@ export function answerCheckUnavailable(
 export type RepairTarget =
   | { kind: 'same-session'; sessionId: string; cwd: string; provider: Provider; accountId: string }
   | { kind: 'fresh'; cwd: string; provider: Provider; accountId: string }
+  /** An external agent's Task (universal agents Task 17): that same registration works the repair, through the external
+   *  work driver, in the folder its last attempt worked in. It has no account; `provider` is the placeholder that attempt
+   *  carried. Never an account worker (Phase 5 A1 final review I5). */
+  | { kind: 'external'; cwd: string; provider: Provider; agent: { id: string; name: string } }
+
+/** Who works a repair Dispatch opened on `target`: its session, account and external agent. An external agent's has a
+ *  made-up `acp:` session and no account, as `external-work-start` opens one (universal agents Task 17); the others are
+ *  the live session typed into, or a placeholder until a fresh worker starts. */
+export function repairSeatOf(target: RepairTarget): { provider: Provider; accountId: string; sessionId: string; externalAgent?: { id: string; name: string } } {
+  if (target.kind === 'external') return { provider: target.provider, accountId: '', sessionId: externalWorkSessionId(), externalAgent: { id: target.agent.id, name: target.agent.name } }
+  return { provider: target.provider, accountId: target.accountId, sessionId: target.kind === 'same-session' ? target.sessionId : placeholderSessionId() }
+}
 
 /** validating·reviewing 에서 repair Dispatch 를 여는 **유일한** 자리(설계 §5.1). openDispatch 와 다른 점:
  *  - Task 가 validating 또는 reviewing 이어야 한다 — 판정이 도착한 뒤다.
@@ -1238,18 +1255,20 @@ export function openRepairDispatch(
   const prior = latestImplDispatch(s, a.taskId)
   // A lifecycle Task has no attempt of its own before its first repair (GitHub lifecycle G3c1, design §3.4)
   if (!prior && !isLifecycleTask(task)) return err(`no implementation dispatch for task ${a.taskId}`)
-  const sessionId = a.target.kind === 'same-session' ? a.target.sessionId : placeholderSessionId()
+  const seat = repairSeatOf(a.target)
+  const sessionId = seat.sessionId
   const sessionOpen = s.dispatches.find((d) => d.sessionId === sessionId && !d.outcome && !d.endedAt)
   if (sessionOpen) return err(`sessionId already in use by an open dispatch: ${sessionOpen.id}`)
   const moved = moveTask(task, 'dispatched', now)
   if (!moved) return err(`cannot dispatch from status: ${task.status}`)
-  // A same-session repair types into a session already running as whatever it was started as
-  const profile = a.target.kind === 'same-session' ? undefined : workerProfileOf(s, task)
+  // A same-session repair types into a session already running as whatever it was started as, and an external agent runs
+  // as no agent profile
+  const profile = a.target.kind === 'fresh' ? workerProfileOf(s, task) : undefined
   const dispatch: Dispatch = {
     id: newId('dsp'),
     taskId: a.taskId,
-    provider: a.target.provider,
-    accountId: a.target.accountId,
+    provider: seat.provider,
+    accountId: seat.accountId,
     sessionId,
     cwd: a.target.cwd,
     specPath: '',
@@ -1259,6 +1278,8 @@ export function openRepairDispatch(
     retained: false,
     repair: a.reason,
     ...revisionStamp(task),
+    // The external work driver runs it (exec/repair.ts performRepair), as it runs that agent's every attempt
+    ...(seat.externalAgent ? { externalAgent: seat.externalAgent } : {}),
     // performRepair's spawn reads it from here, borrowed with the accounts for a lifecycle Task (workerProfileOf)
     ...(profile !== undefined ? { agentProfileId: profile } : {})
   }
@@ -1360,10 +1381,9 @@ function routeFailure(
         task: a.task,
         kind: 'convergence-blocked',
         key: 'jobs.convergence.gate.repairFailed',
-        // An external agent's work has no account worker to repair it (Phase 5 A1 final review I5)
-        reason: latestImplDispatch(s, a.task.id)?.externalAgent
-          ? 'an external agent worked this Task, and an automatic repair needs an account worker: fix it by hand, or make a Task that runs on an account'
-          : 'no repair target was supplied',
+        // An external agent's Task too: its target is that same agent (universal agents Task 17), and with none supplied no
+        // account worker is assumed
+        reason: 'no repair target was supplied',
         lang: a.lang
       },
       now

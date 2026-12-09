@@ -7,6 +7,8 @@
 // - A Dispatch closed under the run (a Run stopped, a worker-stop, a reset) and a dispose end it silently: the process is
 //   killed and nothing is recorded.
 // - A failure is a Gate: the Dispatch ends unproven and the Task is put to a person, who answers to have it worked again.
+// - A repair (universal agents Task 17) is one more attempt: exec/repair.ts performRepair hands over the repair Dispatch
+//   an automatic repair or a person's retry opened, and its brief says what failed (buildExternalWorkSpec).
 // - The turn's end is the report: `worker_done` through the same command a worker uses, so validation, review and the
 //   completion checks run as they do for any Task.
 // - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
@@ -23,10 +25,11 @@ import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
-import { endedUnproven, gateOrFail, type OrchState } from '../state'
+import { endedUnproven, gateOrFail, workSandboxed, type OrchState } from '../state'
 import type { Dispatch } from '../types'
-import { revisionSection, specFileName } from './coordinator'
+import { externalRepairSection, revisionSection, specFileName, type RepairSection } from './coordinator'
 import { revisionSectionOf, type RevisionSection } from '../revise'
+import { repairSectionOf } from './repair'
 import { observeStopEnd } from '../cancelTask'
 import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX } from './externalReview'
 import type { ExternalReviewDeps } from './review'
@@ -86,10 +89,11 @@ const errorText = (body: unknown): string => {
 }
 
 /** What the external agent reads: the Task, a revision's request on a revision past the first (universal agents Task 12,
- *  the worker brief's own section), the commit obligation when it works in a worktree, and how its work ends. In
- *  English, as the worker brief is (buildSpecFile): an agent reads it. It has no `astera` command to report with, so its
- *  turn's end is the report. */
-export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean; revision?: RevisionSection }): string {
+ *  the worker brief's own section), the commit obligation when it works in a worktree, on a repair what failed (universal
+ *  agents Task 17, the worker brief's own section in this agent's voice: coordinator.ts externalRepairSection), and how
+ *  its work ends. In English, as the worker brief is (buildSpecFile): an agent reads it. It has no `astera` command to
+ *  report with, so its turn's end is the report. */
+export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean; revision?: RevisionSection; repair?: RepairSection }): string {
   const commit = a.committing
     ? `
 ---
@@ -107,7 +111,7 @@ Commit before you end your turn.
   return `# ${a.title}
 
 ${a.spec}
-${a.revision ? revisionSection(a.revision, 'assembled by Astera, do not delete') : ''}${commit}
+${a.revision ? revisionSection(a.revision, 'assembled by Astera, do not delete') : ''}${commit}${a.repair ? externalRepairSection(a.repair) : ''}
 ---
 ## How this task ends (assembled by Astera, do not delete)
 
@@ -371,12 +375,20 @@ export function createExternalWorks(c: {
       const run0 = task ? s0.runs.find((r) => r.id === task.runId) : undefined
       const job = run0 ? s0.jobs.find((j) => j.id === run0.jobId) : undefined
       if (!task) return
+      // Work that must run in a sandbox never reaches an agent that runs outside it (final review C2): external-work-start
+      // refuses a first attempt, and a repair opened on a verdict (universal agents Task 17) is refused here
+      if (workSandboxed(s0, task))
+        return await fail(`the external agent ${name} cannot work this Task: its work must run in a sandbox, and an external agent cannot be sandboxed.`)
       const revision = revisionSectionOf(s0, task)
+      // A repair is told what failed, read from the same state as an account worker's repair spec is (repairSectionOf)
+      const attempt = s0.dispatches.find((x) => x.id === d.id)
+      const repair = attempt?.repair !== undefined ? repairSectionOf(s0, task, attempt) : undefined
       const prompt = buildExternalWorkSpec({
         title: task.title,
         spec: task.spec,
         committing: !isSamePath(d.cwd, job?.cwd ?? ''),
-        ...(revision ? { revision } : {})
+        ...(revision ? { revision } : {}),
+        ...(repair ? { repair } : {})
       })
       await ext.writeFile(specPath, prompt)
       if (dropped()) return

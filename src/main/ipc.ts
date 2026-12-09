@@ -3986,6 +3986,8 @@ export function registerIpc(
       getState: () => store.get(),
       setState: (n) => deps.setState(n),
       startWorker: (a) => deps.startWorker(a),
+      // An external agent's repair runs on the driver that runs its every attempt (universal agents Task 17)
+      startExternalWork: (a) => externalWorks.start(a),
       isAlive: (id) => core.sessions.list().some((s) => s.id === id && s.status === 'running'),
       knowledge: (cwd) => knowledgeIn(cwd, orchLog),
       lang: () => core.lang,

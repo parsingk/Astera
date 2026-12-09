@@ -224,6 +224,9 @@ export const isPlaceholderSessionId = (id: string): boolean => id.startsWith('pe
  *  `isPlaceholderSessionId` keeps meaning only that. */
 export const EXTERNAL_REVIEW_SESSION_PREFIX = 'acp:'
 export const isExternalReviewSessionId = (id: string): boolean => id.startsWith(EXTERNAL_REVIEW_SESSION_PREFIX)
+/** An external agent's work Dispatch's made-up session id, `acp:work-<8 hex>`, as `external-work-start` makes one. A repair
+ *  opened in the pure layer (universal agents Task 17) borrows newId's hex, as placeholderSessionId does. */
+export const externalWorkSessionId = (): string => `${EXTERNAL_REVIEW_SESSION_PREFIX}work-${newId('w').slice(2, 10)}`
 
 /** A repository this app has been used in. **The project is a registered thing now, not a path the
  *  app infers every time** (docs/2026-09-21-job-run-split-and-projects-design.md §6): the public CLI

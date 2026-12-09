@@ -3455,13 +3455,31 @@ describe('applyReviewResult — convergence', () => {
     expect(r.state.messages.at(-1)?.subject).toBe('Review approved (1 non-blocking note)')
   })
 
-  // Phase 5 A1 final review I5: the Gate says why no repair opened for an external agent's work
-  it('puts an external agent’s failed review to a person, saying an automatic repair needs an account worker', () => {
+  // Universal agents Task 17 (it was a Gate saying an automatic repair needs an account worker, Phase 5 A1 final review
+  // I5): an external agent's failed review is repaired by that same agent, with no account
+  it('repairs an external agent’s failed review on that same agent, with no account and no question', () => {
+    const { s, taskId, implId, reviewId } = reviewing()
+    const agent = { id: 'ext_0a1b2c3d', name: 'O' }
+    const ext: OrchState = { ...s, dispatches: s.dispatches.map((d) => (d.id === implId ? { ...d, accountId: '', externalAgent: agent } : d)) }
+    const target: RepairTarget = { kind: 'external', cwd: 'D:/p', provider: 'claude', agent }
+    const r = unwrap(applyReviewResult(ext, { taskId, dispatchId: reviewId, outcome: 'failed', subject: 'race', body: 'b', issues: [high], repair: target }, LATER) as never)
+    expect(r.state.tasks.find((x) => x.id === taskId)?.status).toBe('dispatched')
+    expect(r.state.gates).toHaveLength(0)
+    const repair = r.state.dispatches.find((d) => d.repair)!
+    expect(repair).toMatchObject({ repair: 'review-failure', retryOf: implId, externalAgent: agent, accountId: '', cwd: 'D:/p' })
+    expect(repair.sessionId).toMatch(/^acp:work-[0-9a-f]{8}$/)
+  })
+
+  // Without a target (a caller that cannot say, like a Host whose app answers for it), no account worker is assumed: a person
+  // is asked, with no word about accounts
+  it('puts an external agent’s failed review to a person when no repair target was supplied', () => {
     const { s, taskId, implId, reviewId } = reviewing()
     const ext: OrchState = { ...s, dispatches: s.dispatches.map((d) => (d.id === implId ? { ...d, accountId: '', externalAgent: { id: 'ext_1', name: 'O' } } : d)) }
     const r = unwrap(applyReviewResult(ext, { taskId, dispatchId: reviewId, outcome: 'failed', subject: 'race', body: 'b', issues: [high] }, LATER) as never)
     expect(r.state.tasks.find((x) => x.id === taskId)?.status).toBe('blocked')
-    expect(r.state.gates.find((g) => g.taskId === taskId)?.question).toContain('an automatic repair needs an account worker')
+    expect(r.state.dispatches.some((d) => d.repair)).toBe(false)
+    expect(r.state.gates.find((g) => g.taskId === taskId)?.question).toContain('no repair target was supplied')
+    expect(r.state.gates.find((g) => g.taskId === taskId)?.question).not.toContain('account')
   })
 
   it('names the external reviewer in the blocking-issues message, not the provider', () => {
