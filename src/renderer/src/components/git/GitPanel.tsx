@@ -7,14 +7,14 @@
 // buttons in the uncommitted view (G4, design §9).
 // The panel reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status
 // bar).
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Archive, Download, GitBranch, GitCommitHorizontal, GitMerge, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitDiffTarget, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Archive, Download, GitBranch, GitCommitHorizontal, GitMerge, History, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
+import { GIT_LOG_MAX_COUNT, GIT_SEARCH_MAX, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitCommitRow, type GitCompare, type GitDiffTarget, type GitFileHistory, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import { stopOf } from '../../../../core/git/operation'
 import { badRefName } from '../../../../core/git/refName'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
-import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, stashAfterReload, stashOnlyUntracked, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
+import { appendPage, batchTouches, compareOf, dotsGraph, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, stashAfterReload, stashOnlyUntracked, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
 import { thrownWrite } from '../../lib/gitWriteFailure'
 import { askPastAgents, discardFooter, inFolder, type GitAgent } from '../../lib/gitAgents'
 import { absPath, mergeTargetOf, targetLabel } from '../../lib/gitOperations'
@@ -28,6 +28,9 @@ import { ContextMenu, type MenuItem } from '../ContextMenu'
 import { CommitBox } from './CommitBox'
 import { GitAgentBar } from './GitAgentBar'
 import { CommitDetails } from './CommitDetails'
+import { CompareDetails } from './CompareDetails'
+import { GitSearchBox } from './GitSearchBox'
+import { splitPath } from './fileRow'
 import { GitGraph } from './GitGraph'
 import { GitOperationBar } from './GitOperationBar'
 import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
@@ -101,6 +104,18 @@ const CANCELLED: GitWriteReply = { ok: false, reason: 'cancelled', output: '' }
 const refsKey = (s: GitStatusSummary, r: GitSidebarRefs): string =>
   [s.head ?? '', ...r.branches.map((b) => `${b.name}=${b.tip}`), ...r.remotes.flatMap((x) => x.branches.map((b) => `${x.name}/${b.name}=${b.tip}`)), ...r.tags.map((x) => `t:${x.name}=${x.tip}`)].join('\n')
 
+/** A search runs this long after the last key, so typing does not start one search per letter. */
+const SEARCH_DELAY = 300
+
+/** What a file history's rename note names: the old file name, or the old path when only the folder changed. */
+const renamedFrom = (p: { path: string; oldPath?: string }): string => {
+  const old = p.oldPath ?? ''
+  const name = splitPath(old).name
+  return name === splitPath(p.path).name ? old : name
+}
+
+type SearchWanted = { text: string; content: boolean }
+
 export function GitPanel({
   projectRoot,
   projectRepo,
@@ -133,6 +148,8 @@ export function GitPanel({
   const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0, branch: 0, merge: 0, stash: 0, tag: 0 })
   const ask = (k: keyof Asks): void => setAsks((a) => ({ ...a, [k]: a[k] + 1 }))
   const [info, setInfo] = useState<RepoInfo>(NO_INFO)
+  /** The toolbar's commit search (G5b): the text as typed and 내용 포함. */
+  const [search, setSearch] = useState<SearchWanted>({ text: '', content: false })
   /** The write main is running, by repository (`gitPanel:write`): from this panel or a diff tab. */
   const [writesNow, setWritesNow] = useState<RunningWrites>([])
   /** A fetch this panel asked for, queued behind another write or running: 취소 stops it either way. */
@@ -174,6 +191,8 @@ export function GitPanel({
   const target: PanelTarget | null = waiting ? null : chosen ? { kind: 'repo', ...chosen } : initialTarget({ projectRepo: projectRoot === null ? null : projectRepo, opened: opened ?? [] })
   const root = target?.kind === 'repo' ? target.root : null
   useEffect(() => onRoot(root), [root, onRoot])
+  // Each repository starts with no search
+  useEffect(() => setSearch({ text: '', content: false }), [root])
   const running = root !== null ? runningIn(writesNow, root) : null
 
   const choose = (r: string, source: 'project' | 'opened'): void => {
@@ -251,6 +270,13 @@ export function GitPanel({
             )}
           </span>
         )}
+        <GitSearchBox
+          text={search.text}
+          content={search.content}
+          disabled={root === null || info.noCommit}
+          onText={(text) => setSearch((s) => ({ ...s, text }))}
+          onContent={(content) => setSearch((s) => ({ ...s, content }))}
+        />
       </div>
       {root !== null && <GitAgentBar agents={agents} onOpen={onOpenSession} />}
       {root !== null ? (
@@ -266,6 +292,8 @@ export function GitPanel({
           agents={agents}
           running={running}
           onFetching={setFetchPending}
+          search={search}
+          onClearSearch={() => setSearch((s) => ({ ...s, text: '' }))}
         />
       ) : target === null ? null : (
         <div className="git-empty">
@@ -297,7 +325,9 @@ function RepoView({
   onStatus,
   agents,
   running,
-  onFetching
+  onFetching,
+  search,
+  onClearSearch
 }: {
   root: string
   /** The open project: a conflicted file inside it opens in the editor. */
@@ -316,6 +346,10 @@ function RepoView({
   running: GitWriteKind | null
   /** Whether a fetch this view asked for is queued or running. */
   onFetching: (on: boolean) => void
+  /** The toolbar's commit search (G5b). */
+  search: SearchWanted
+  /** Empties the toolbar's search text: a file history opened. */
+  onClearSearch: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<GitStatusSummary | null>(null)
@@ -329,6 +363,12 @@ function RepoView({
   const [reveal, setReveal] = useState<{ index: number; n: number } | null>(null)
   /** A merge, rebase, cherry-pick or revert stopped part way, read with the status (G4, design §9). */
   const [operation, setOperation] = useState<GitOperation | null>(null)
+  /** The file whose history the graph shows instead of the history (G5b); null for none. */
+  const [historyOf, setHistoryOf] = useState<string | null>(null)
+  /** Counts history reads after a ref moved, so a search or a file history reads again with them. */
+  const [refsTick, setRefsTick] = useState(0)
+  /** The rows a search or a file history shows, for a selection kept across reads. */
+  const shownRef = useRef<GitCommitRow[]>([])
   const visibleRef = useRef(visible)
   visibleRef.current = visible
 
@@ -377,6 +417,8 @@ function RepoView({
 
   const firstSelection = (s: GitStatusSummary | null, h: HistoryState): GitSelection | null =>
     s !== null && s.total > 0 ? { kind: 'working' } : h.rows.length > 0 ? { kind: 'commit', hash: h.rows[0].hash } : null
+  /** A commit the graph holds, or the search or file history shows: a selection of it stays across reads. */
+  const known = (h: HistoryState, hash: string): boolean => h.rows.some((r) => r.hash === hash) || shownRef.current.some((r) => r.hash === hash)
   /** A stash selection by its hash after the stashes were read again, with the ref it has now; a dropped one gives way to
    *  the first selection (stashAfterReload). Any other selection is kept. */
   const keepStash = (stashes: readonly GitStash[], cur: GitSelection | null, s: GitStatusSummary | null): GitSelection | null => {
@@ -406,7 +448,15 @@ function RepoView({
       const h = await readFromTop(g, 1)
       if (h === null) return
       put(h)
-      setSel((cur) => (cur?.kind === 'stash' ? cur : cur?.kind === 'commit' && selectionAfterReload(h.rows, cur.hash) !== null ? cur : firstSelection(s, h)))
+      setSel((cur) =>
+        cur?.kind === 'stash'
+          ? cur
+          : cur?.kind === 'commit' && known(h, cur.hash)
+            ? cur
+            : cur?.kind === 'compare' && known(h, cur.from) && known(h, cur.to)
+              ? cur
+              : firstSelection(s, h)
+      )
       const tip = pendingTip.current
       pendingTip.current = null
       if (tip !== null) await seek(g, tip)
@@ -455,7 +505,18 @@ function RepoView({
       const h = await readFromTop(g, Math.max(1, histRef.current.rows.length))
       if (h === null) return
       put(h)
-      setSel((cur) => (cur?.kind === 'commit' ? (selectionAfterReload(h.rows, cur.hash) !== null ? cur : firstSelection(s, h)) : cur))
+      setRefsTick((n) => n + 1)
+      setSel((cur) =>
+        cur?.kind === 'commit'
+          ? known(h, cur.hash)
+            ? cur
+            : firstSelection(s, h)
+          : cur?.kind === 'compare'
+            ? known(h, cur.from) && known(h, cur.to)
+              ? cur
+              : firstSelection(s, h)
+            : cur
+      )
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root])
@@ -531,6 +592,98 @@ function RepoView({
     }
   }, [root, selectedStash])
 
+  // Search (G5b, design §10): a moment after the last key, in the scope shown; an older answer never lands over a newer
+  const q = search.text.trim()
+  const [found, setFound] = useState<{ rows: GitCommitRow[]; capped: boolean; reading: boolean; failed: boolean } | null>(null)
+  const searchGen = useRef(0)
+  // Typing a search closes a file history: the graph shows one list at a time
+  useEffect(() => {
+    if (q !== '') setHistoryOf(null)
+  }, [q])
+  useEffect(() => {
+    const my = ++searchGen.current
+    if (q === '') {
+      setFound(null)
+      return
+    }
+    setFound((cur) => ({ rows: cur?.rows ?? [], capped: cur?.capped ?? false, reading: true, failed: false }))
+    const timer = setTimeout(() => {
+      void window.api.gitPanel.search(root, { text: q, content: search.content, scope }).then(
+        (r) => {
+          if (my === searchGen.current) setFound(r ? { rows: r.rows, capped: r.capped, reading: false, failed: false } : { rows: [], capped: false, reading: false, failed: true })
+        },
+        () => {
+          if (my === searchGen.current) setFound({ rows: [], capped: false, reading: false, failed: true })
+        }
+      )
+    }, SEARCH_DELAY)
+    return () => clearTimeout(timer)
+  }, [root, q, search.content, scope, refsTick])
+
+  // File history (G5b, design §10): the commits that changed one file, across renames, in the scope shown
+  const [fileHist, setFileHist] = useState<{ path: string; reply: GitFileHistory | null; reading: boolean } | null>(null)
+  const historyGen = useRef(0)
+  useEffect(() => {
+    const my = ++historyGen.current
+    if (historyOf === null) {
+      setFileHist(null)
+      return
+    }
+    setFileHist((cur) => ({ path: historyOf, reply: cur?.path === historyOf ? cur.reply : null, reading: true }))
+    void window.api.gitPanel.fileHistory(root, { path: historyOf, scope }).then(
+      (r) => {
+        if (my === historyGen.current) setFileHist({ path: historyOf, reply: r, reading: false })
+      },
+      () => {
+        if (my === historyGen.current) setFileHist({ path: historyOf, reply: null, reading: false })
+      }
+    )
+  }, [root, historyOf, scope, refsTick])
+  /** From a file row's menu: the graph shows that file's commits, and the search is emptied. */
+  const openHistory = (path: string): void => {
+    setHistoryOf(path)
+    onClearSearch()
+  }
+
+  // Compare (G5b, design §10): what changed from the older commit to the newer
+  const compareSel = sel?.kind === 'compare' ? sel : null
+  const compareKey = compareSel ? `${compareSel.from}..${compareSel.to}` : null
+  const [cmp, setCmp] = useState<{ key: string; value: GitCompare | null | 'loading' } | null>(null)
+  useEffect(() => {
+    if (compareSel === null || compareKey === null) {
+      setCmp(null)
+      return
+    }
+    let live = true
+    setCmp({ key: compareKey, value: 'loading' })
+    void window.api.gitPanel.compare(root, { from: compareSel.from, to: compareSel.to }).then(
+      (c) => {
+        if (live) setCmp({ key: compareKey, value: c })
+      },
+      () => {
+        if (live) setCmp({ key: compareKey, value: null })
+      }
+    )
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, compareKey])
+
+  // What the graph lists: a search's matches, a file's commits, or the history
+  const listed: { kind: 'search' | 'history'; rows: GitCommitRow[] } | null =
+    q !== '' && found !== null ? { kind: 'search', rows: found.rows } : fileHist !== null ? { kind: 'history', rows: fileHist.reply?.rows ?? [] } : null
+  const shownRows = listed?.rows ?? hist.rows
+  shownRef.current = listed?.rows ?? []
+  const listedCount = listed?.rows.length ?? 0
+  const plainGraph = useMemo(() => dotsGraph(listedCount), [listedCount])
+  const notes = useMemo(() => {
+    if (!fileHist?.reply) return undefined
+    const out: Record<string, string> = {}
+    for (const [h, p] of Object.entries(fileHist.reply.paths)) if (p.oldPath !== undefined) out[h] = t('git.history.renamed', { from: renamedFrom(p) })
+    return out
+  }, [fileHist, t])
+
   /** Select a commit, reading further pages until it shows or the history ends. */
   async function seek(g: number, hash: string): Promise<void> {
     let h = histRef.current
@@ -550,11 +703,25 @@ function RepoView({
     setSel({ kind: 'commit', hash })
     setReveal((cur) => ({ index, n: (cur?.n ?? 0) + 1 }))
   }
-  /** A parent: always in the history already read or below it. */
-  const selectCommit = (hash: string): void => enqueue((g) => seek(g, hash))
+  /** Back to the history from a search or a file history, so a commit they do not list can show. */
+  const leaveList = (): void => {
+    onClearSearch()
+    setHistoryOf(null)
+  }
+  /** A parent: always in the history already read or below it. A search or a file history that lists it keeps
+   *  showing; one that does not gives way to the history. */
+  const selectCommit = (hash: string): void => {
+    if (listed !== null && listed.rows.some((r) => r.hash === hash)) {
+      setSel({ kind: 'commit', hash })
+      return
+    }
+    leaveList()
+    enqueue((g) => seek(g, hash))
+  }
   /** A branch, tag or remote branch from the sidebar: in the current branch's scope a tip it has not shown switches the
    *  history to all branches first. */
   const selectTip = (hash: string): void => {
+    leaveList()
     if (scopeForTip(scopeRef.current, histRef.current.rows, hash) === scopeRef.current) {
       selectCommit(hash)
       return
@@ -964,9 +1131,26 @@ function RepoView({
     if (action === 'revert') void revertAt(hash)
     if (action === 'reset') setDialog({ kind: 'reset', hash })
   }
-  const openRowMenu = (hash: string, x: number, y: number): void => {
-    const items = rowMenu(hash, { head: status?.head ?? null, busy: operation !== null || noCommit }).map((e): MenuItem => ({ label: t(ROW_LABEL[e.action]), onSelect: () => runRow(hash, e.action) }))
+  const openRowMenu = (hash: string, x: number, y: number, compareWith: string | null): void => {
+    const items = rowMenu(hash, { head: status?.head ?? null, busy: operation !== null || noCommit, compareWith }).flatMap((e): MenuItem[] => {
+      const item: MenuItem = {
+        label: t(ROW_LABEL[e.action]),
+        onSelect: () => (e.action === 'compare' && compareWith !== null ? setSel(compareOf(shownRows, compareWith, hash)) : runRow(hash, e.action))
+      }
+      return e.action === 'compare' ? ['separator', item] : [item]
+    })
     setMenu({ x, y, items })
+  }
+  /** A file row's right-click menu (design §10): its diff, or its history. */
+  const openFileMenu = (target: GitDiffTarget, x: number, y: number): void => {
+    setMenu({
+      x,
+      y,
+      items: [
+        { label: t('git.fileMenu.diff'), onSelect: () => onOpenDiff(target) },
+        { label: t('git.fileMenu.history'), onSelect: () => openHistory(target.path) }
+      ]
+    })
   }
   const [focusAsk, setFocusAsk] = useState(0)
   const seenAsks = useRef(asks)
@@ -1007,6 +1191,7 @@ function RepoView({
         status={status}
         writing={writing || running !== null}
         onOpen={(e, side) => onOpenDiff({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) })}
+        onFileMenu={(e, side, x, y) => openFileMenu({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) }, x, y)}
         onStage={(paths) => void write(() => window.api.gitPanel.stage(root, paths))}
         onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
         onDiscard={(entries) => void discardFiles(entries)}
@@ -1032,9 +1217,23 @@ function RepoView({
           onDrop={() => void dropStashQ(stash)}
           onSelectBase={selectTip}
           onOpenFile={(f, commit) => onOpenDiff({ root, side: { commit }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) })}
+          onFileMenu={(f, commit, x, y) => openFileMenu({ root, side: { commit }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y)}
         />
       )
     }
+  } else if (sel?.kind === 'compare') {
+    const shown = cmp?.key === `${sel.from}..${sel.to}` ? cmp.value : 'loading'
+    if (shown === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
+    else if (shown === null) right = <p className="git-note">{t('git.error.read')}</p>
+    else
+      right = (
+        <CompareDetails
+          compare={shown}
+          onSelect={(hash) => setSel({ kind: 'commit', hash })}
+          onOpenFile={(f) => onOpenDiff({ root, side: { commit: shown.to, base: shown.from }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) })}
+          onFileMenu={(f, x, y) => openFileMenu({ root, side: { commit: shown.to, base: shown.from }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y)}
+        />
+      )
   } else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
   else if (detail && detail.value === null) right = <p className="git-note">{t('git.error.read')}</p>
   else if (detail && detail.value)
@@ -1044,7 +1243,50 @@ function RepoView({
         onSelectParent={selectCommit}
         onCopy={() => copy(detail.hash)}
         onOpenFile={(f) => onOpenDiff({ root, side: { commit: detail.hash }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) })}
+        onFileMenu={(f, x, y) => openFileMenu({ root, side: { commit: detail.hash }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y)}
+        mark={historyOf !== null ? fileHist?.reply?.paths[detail.hash]?.path : undefined}
       />
+    )
+
+  // The bar over a search's matches or a file's commits
+  let bar: React.ReactNode = null
+  if (listed?.kind === 'search' && found)
+    bar = (
+      <div className="git-result-bar" role="status">
+        <span>{found.reading && found.rows.length === 0 ? t('git.search.readingFor', { text: q }) : t('git.search.found', { text: q, count: listed.rows.length })}</span>
+        <span className="git-faint">
+          {t(search.content ? 'git.search.whereContent' : 'git.search.where')} · {t(scope === 'all' ? 'git.graph.scope.all' : 'git.graph.scope.current')}
+        </span>
+        {found.capped && <span className="git-faint">{t('git.search.capped', { count: GIT_SEARCH_MAX })}</span>}
+        {found.reading && found.rows.length > 0 && <span className="git-faint">{t('git.search.reading')}</span>}
+        {found.failed && <span className="git-result-failed">{t('git.search.failed')}</span>}
+        <span className="git-spacer" />
+        <button type="button" className="git-result-close" onClick={onClearSearch}>
+          {t('git.search.clear')}
+        </button>
+      </div>
+    )
+  else if (listed?.kind === 'history' && fileHist)
+    bar = (
+      <div className="git-result-bar" role="status">
+        <History size={13} className="git-result-icon" aria-hidden="true" />
+        <span>{t('git.history.title')}</span>
+        <span className="git-result-path" title={fileHist.path}>
+          {fileHist.path}
+        </span>
+        {fileHist.reply ? (
+          <span className="git-faint">{t('git.history.count', { count: fileHist.reply.rows.length })}</span>
+        ) : fileHist.reading ? (
+          <span className="git-faint">{t('git.search.reading')}</span>
+        ) : (
+          <span className="git-result-failed">{t('git.history.failed')}</span>
+        )}
+        {fileHist.reply?.capped && <span className="git-faint">{t('git.search.capped', { count: GIT_SEARCH_MAX })}</span>}
+        <span className="git-spacer" />
+        <button type="button" className="git-result-close" onClick={() => setHistoryOf(null)}>
+          {t('git.history.close')}
+        </button>
+      </div>
     )
 
   return (
@@ -1075,20 +1317,24 @@ function RepoView({
           />
         </ResizableColumn>
         <GitGraph
-          rows={hist.rows}
-          graph={hist.graph}
+          rows={shownRows}
+          graph={listed !== null ? plainGraph : hist.graph}
           head={status?.head ?? null}
           statusTotal={total}
           selected={sel}
           onSelect={setSel}
-          loading={hist.loading}
-          more={hist.more}
+          loading={listed !== null ? false : hist.loading}
+          more={listed !== null ? false : hist.more}
           onNearEnd={loadMore}
-          reveal={reveal}
+          reveal={listed !== null ? null : reveal}
           shown={visible}
           scope={scope}
           onScope={chooseScope}
           onRowMenu={openRowMenu}
+          plain={listed !== null}
+          highlight={listed?.kind === 'search' ? q : undefined}
+          notes={listed?.kind === 'history' ? notes : undefined}
+          bar={bar}
         />
         <ResizableColumn edge="left" storageKey="astera.git.detailW" def={330} min={240} max={560} label={t('git.resizeDetail')} className="git-detail-col">
           <section className="git-right" aria-label={t('git.details.label')}>

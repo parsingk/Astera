@@ -195,7 +195,7 @@ describe('GitPanel', () => {
 
   it('offers merge and rebase in the menus only when nothing is in progress', () => {
     expect(src).toMatch(/sideMenu\(item, remoteNames, \{ busy: operation !== null \|\| noCommit \}\)/)
-    expect(src).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit \}\)/)
+    expect(src).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit[,} ]/)
   })
 
   describe('stash', () => {
@@ -233,7 +233,7 @@ describe('GitPanel', () => {
       expect(cut('const load = ', 'const loadMore')).toContain('if (r !== null) setSel((cur) => keepStash(r.stashes, cur, s))')
       expect(cut('const refresh = ', 'useEffect(() => {')).toMatch(/setSel\(\(cur\) => keepStash\(r\.stashes, cur, s\)\)\s*const key = refsKey/)
       // The selection set after the history is read keeps a stash
-      expect(cut('const load = ', 'const loadMore')).toMatch(/cur\?\.kind === 'stash' \? cur :/)
+      expect(cut('const load = ', 'const loadMore')).toMatch(/cur\?\.kind === 'stash'\s*\?\s*cur\s*:/)
     })
 
     it('asks before applying, with a box to drop after and the files footer', () => {
@@ -285,6 +285,83 @@ describe('GitPanel', () => {
     it('applies a stash on a double click and draws its delete in the danger colour', () => {
       expect(cut('const activate = ', 'const MENU_LABEL')).toMatch(/item\.kind === 'stash'[\s\S]*applyStashQ\(item\.stash\)/)
       expect(src).toMatch(/danger: e\.action === 'delete' \|\| e\.action === 'deleteRemote' \|\| e\.action === 'dropStash'/)
+    })
+  })
+
+  describe('search, file history and compare (G5b)', () => {
+    const cut = (from: string, to: string): string => {
+      const at = src.indexOf(from)
+      expect(at, from).toBeGreaterThan(-1)
+      return src.slice(at, src.indexOf(to, at + from.length))
+    }
+
+    it('puts the search box in the toolbar, off with no repository or no commit, and starts it empty for each repository', () => {
+      expect(src).toMatch(/<GitSearchBox\s+text=\{search\.text\}\s+content=\{search\.content\}\s+disabled=\{root === null \|\| info\.noCommit\}/)
+      expect(src).toMatch(/useEffect\(\(\) => setSearch\(\{ text: '', content: false \}\), \[root\]\)/)
+      expect(src).toMatch(/search=\{search\}\s+onClearSearch=\{\(\) => setSearch\(\(s\) => \(\{ \.\.\.s, text: '' \}\)\)\}/)
+    })
+
+    it('searches a moment after the last key, in the scope shown, and lets only the newest answer land', () => {
+      const go = cut('// Search (G5b', '// File history (G5b')
+      expect(go).toMatch(/setTimeout\(\(\) => \{/)
+      expect(go).toContain('SEARCH_DELAY')
+      expect(go).toMatch(/window\.api\.gitPanel\.search\(root, \{ text: q, content: search\.content, scope \}\)/)
+      expect(go).toMatch(/if \(my === searchGen\.current\)/)
+      expect(go).toMatch(/if \(q !== ''\) setHistoryOf\(null\)/)
+    })
+
+    it('reads the file history of the path asked for, in the scope shown, and opening one clears the search', () => {
+      const fh = cut('// File history (G5b', '// Compare (G5b')
+      expect(fh).toMatch(/window\.api\.gitPanel\.fileHistory\(root, \{ path: historyOf, scope \}\)/)
+      expect(fh).toMatch(/if \(my === historyGen\.current\)/)
+      expect(cut('const openHistory = ', '\n  }\n')).toContain('onClearSearch()')
+    })
+
+    it('draws a search or a file history as plain rows with its bar, matches marked and renames noted', () => {
+      expect(src).toMatch(/plain=\{listed !== null\}/)
+      expect(src).toMatch(/highlight=\{listed\?\.kind === 'search' \? q : undefined\}/)
+      expect(src).toMatch(/t\('git\.history\.renamed', \{ from: renamedFrom\(p\) \}\)/)
+      expect(src).toMatch(/t\('git\.search\.found', \{ text: q, count: listed\.rows\.length \}\)/)
+      expect(src).toContain("t('git.search.clear')")
+      expect(src).toContain("t('git.history.close')")
+      expect(src).toMatch(/mark=\{historyOf !== null \? fileHist\?\.reply\?\.paths\[detail\.hash\]\?\.path : undefined\}/)
+    })
+
+    it('gives every file row in the right column the file menu', () => {
+      const menu = cut('const openFileMenu = ', '\n  }\n')
+      expect(menu).toContain("t('git.fileMenu.diff')")
+      expect(menu).toContain("t('git.fileMenu.history')")
+      for (const c of ['<WorkingChanges', '<StashDetails', '<CommitDetails', '<CompareDetails']) {
+        const at = src.indexOf(c)
+        expect(at, c).toBeGreaterThan(-1)
+        expect(src.slice(at, src.indexOf('/>', at)), c).toContain('onFileMenu=')
+      }
+    })
+
+    it('reads the two commits compared and opens a file diff between them', () => {
+      const cmp = cut('// Compare (G5b', '/** Select a commit')
+      expect(cmp).toMatch(/window\.api\.gitPanel\.compare\(root, \{ from: compareSel\.from, to: compareSel\.to \}\)/)
+      expect(src).toMatch(/side: \{ commit: shown\.to, base: shown\.from \}/)
+    })
+
+    it('offers 두 커밋 비교에 추가 after a separator, comparing the rows shown', () => {
+      const m = cut('const openRowMenu = ', '\n  }\n')
+      expect(m).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit, compareWith \}\)/)
+      expect(m).toMatch(/e\.action === 'compare' \? \['separator', item\] : \[item\]/)
+      expect(m).toMatch(/setSel\(compareOf\(shownRows, compareWith, hash\)\)/)
+    })
+
+    it('closes a search or a file history to show a parent or a sidebar tip it does not list', () => {
+      const sc = cut('const selectCommit = ', '\n  }\n')
+      expect(sc).toMatch(/listed\.rows\.some\(\(r\) => r\.hash === hash\)\) \{\s*setSel\(\{ kind: 'commit', hash \}\)\s*return\s*\}/)
+      expect(sc).toContain('leaveList()')
+      expect(cut('const selectTip = ', '\n  }\n')).toContain('leaveList()')
+      expect(cut('const leaveList = ', '\n  }\n')).toMatch(/onClearSearch\(\)[\s\S]*setHistoryOf\(null\)/)
+    })
+
+    it('keeps a compare across reads while both commits are there', () => {
+      expect(cut('const load = ', 'const loadMore')).toMatch(/cur\?\.kind === 'compare' && known\(h, cur\.from\) && known\(h, cur\.to\)/)
+      expect(cut('const refresh = ', 'useEffect(() => {')).toMatch(/cur\?\.kind === 'compare'/)
     })
   })
 })

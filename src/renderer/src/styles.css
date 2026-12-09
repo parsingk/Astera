@@ -4433,6 +4433,21 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-file-row.picked { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .git-file-row.marked { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .git-compare-title { font-weight: 600; color: var(--text); }
+/* G5b (design §10): the toolbar's commit search, and the bar over a search's matches or a file's commits */
+.git-search { flex: 0 1 290px; min-width: 150px; margin-left: auto; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text-faint); }
+.git-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.git-search-icon { flex: none; }
+.git-search-input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 12px; }
+.git-search-input:disabled { cursor: default; }
+.git-search-clear { flex: none; display: inline-flex; align-items: center; padding: 2px; border: 0; background: none; color: var(--text-faint); }
+.git-search-clear:hover { color: var(--text); }
+.git-search-content { flex: none; height: 18px; padding: 0 7px; border: 1px solid var(--line); border-radius: 9px; background: none; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
+.git-search-content.on { border-color: var(--btn-bg); background: var(--btn-bg); color: var(--btn-ink); }
+.git-result-bar { flex: none; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 12px; background: color-mix(in srgb, var(--accent) 8%, transparent); border-bottom: 1px solid var(--line-soft); color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.git-result-icon { flex: none; color: var(--accent); }
+.git-result-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 11.5px; }
+.git-result-failed { color: var(--danger); }
+.git-result-close { flex: none; padding: 2px 10px; font-size: 11.5px; }
 .git-file {
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 22px; padding: 0 12px; text-align: left;
   background: none; border: 0; border-radius: 0; color: var(--text); font-size: 12px;
