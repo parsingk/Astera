@@ -10,7 +10,9 @@
 // session exit reaching handleExit, an external agent's or reviewer's process exit seen by its run. Each Dispatch the
 // cancel closed carries `exitObserved` for that (false, then true). So does the Task's latest attempt when it was closed
 // without its end being seen (abandoned, or `outcome_unknown`; fix round 1, the controller's ruling): its process may
-// still run, so the cancel waits on it too and stays unconfirmed until that end is observed. The answer waits up to the
+// still run, so the cancel waits on it too and stays unconfirmed until that end is observed. An external agent's or
+// reviewer's run that closes its own Dispatch records the mark itself (fix round 2): true when it saw the process end or
+// started none, so a cancel of a Task blocked on that failure is confirmed at once, and false otherwise. The answer waits up to the
 // stop and kill graces the code already has; an end seen after the answer still confirms the cancel through the normal
 // commit (`observeStopEnd`), and `tasks result` reads `cancelled` from then on, `unknown` before.
 import { delegatorRefusal } from './delegate'
@@ -66,11 +68,12 @@ export function observeStopEnd(s: OrchState, pick: (d: Dispatch) => boolean): Or
 
 /** The Task's latest attempt when nothing of the Task is open and that attempt was closed without its end being seen:
  *  abandoned (`worker-abandon` gives up tracking it, and its resources may still be live) or `outcome_unknown` (lost).
- *  Undefined otherwise, and for one whose end a cancel already saw. */
+ *  Undefined otherwise, and for one that carries `exitObserved: true`: its end was seen, by a cancel's wait or by the run
+ *  that closed it (externalWork.ts, externalReview.ts). */
 function unseenEnd(mine: readonly Dispatch[]): Dispatch | undefined {
   if (mine.some(isOpen)) return undefined
   const latest = [...mine].sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1)
-  if (latest === undefined || latest.exitObserved !== undefined) return undefined
+  if (latest === undefined || latest.exitObserved === true) return undefined
   return latest.closedBy === 'abandon' || latest.workerState === 'outcome_unknown' ? latest : undefined
 }
 

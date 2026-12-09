@@ -708,6 +708,8 @@ describe('createReviewStarter with an external reviewer', () => {
     h.setState({ ...h.state(), tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, status: 'pending' as const } : t)) })
     await Promise.race([h.start.externalIdle(), sleep(20_000).then(() => Promise.reject(new Error('not idle')))])
     await gone(pid)
+    // Fix round 2: closed before its exit was seen, and marked seen once it is
+    await until(() => h.review()?.exitObserved === true, 'the exit to be recorded')
     const d = h.review()!
     expect(d.endedAt).toBeDefined()
     expect(d.workerState).toBe('outcome_unknown')
@@ -737,9 +739,13 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.state().gates).toEqual([])
     expect(h.task().status).toBe('pending')
     const d = h.review()!
-    expect(d).toMatchObject({ workerState: 'outcome_unknown' })
+    // Fix round 2: the exit was seen before the close, which records it, so a cancel of the moved Task is confirmed
+    expect(d).toMatchObject({ workerState: 'outcome_unknown', exitObserved: true })
     expect(d.endedAt).toBeDefined()
     expect(d.outcome).toBeUndefined()
+    const plan = planCancel(h.state(), h.taskId, 'person', undefined, NOW)
+    if (!plan.ok) throw new Error(plan.error)
+    expect(plan.record.confirmed).toBe(true)
   })
 
   it('a settle refused after the Task left reviewing is dropped and logged, not gated', async () => {

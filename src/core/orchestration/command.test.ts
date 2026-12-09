@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
+import { observeStopEnd } from './cancelTask'
 import { SPAWN_DEADLINE_MS } from '../host/unresponsive'
 import { APP_CALLER, HOST_CALLER } from '../host/driver'
 import { ensureProject } from './projects'
@@ -12859,6 +12860,25 @@ describe('tasks-cancel (task-cancel)', () => {
     const y = setup(seeded({ status: 'ready' }, [old, ended]))
     expect(body(await y.as(person, { task: 'tA' })).cancelled.confirmed).toBe(true)
     expect(y.dispatch('dA0')).not.toHaveProperty('exitObserved')
+  })
+
+  // Fix round 2, I-1: a run that closed its own attempt records whether it saw the end, and the cancel reads that mark
+  it('a lost latest attempt whose end its run saw is no unseen end; one it did not see is waited on until that end is seen', async () => {
+    const seen = attempt({ endedAt: '2026-01-01T00:00:00.000Z', workerState: 'outcome_unknown', exitObserved: true })
+    const x = setup(seeded({ status: 'blocked' }, [seen]))
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).cancelled.confirmed).toBe(true)
+    expect(x.dispatch()).toEqual(seen)
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'cancelled' })
+    const unseen = attempt({ endedAt: '2026-01-01T00:00:00.000Z', workerState: 'outcome_unknown', exitObserved: false })
+    const y = setup(seeded({ status: 'blocked' }, [unseen]), { wait: 50 })
+    expect(body(await y.as(person, { task: 'tA' })).cancelled.confirmed).toBe(false)
+    expect(y.dispatch()).toEqual(unseen)
+    expect((await y.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'unknown' })
+    // The run sees the end after the cancel (externalWork.ts endSeen)
+    await y.deps.setState(observeStopEnd(y.deps.getState(), (d) => d.id === 'dA1')!)
+    expect(y.task().cancelled?.confirmed).toBe(true)
   })
 
   // Fix round 1, minor 3: an attempt that opens while the last ones are being released is released too, or refused

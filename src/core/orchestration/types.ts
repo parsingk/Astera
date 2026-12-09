@@ -682,10 +682,12 @@ export interface Dispatch {
    *  reason: a paused schedule fire is documented not to continue (docs/jobs.md), so resuming the
    *  schedule must not resurrect its Tasks. */
   closedBy?: 'stop' | 'abandon' | 'pause'
-  /** Set only by `tasks cancel` (universal agents Task 14, cancelTask.ts) on each Dispatch it closes: false until the end
-   *  of the process behind it is seen (an account worker's session exit reaching handleExit, an external agent's or
-   *  reviewer's process exit seen by its run), then true. Its Task's cancel is confirmed once every Dispatch it closed
-   *  reads true. Absent on every Dispatch no cancel closed. */
+  /** Whether the end of the process behind this Dispatch was seen (universal agents Task 14, cancelTask.ts): false until
+   *  it is (an account worker's session exit reaching handleExit, an external agent's or reviewer's process exit seen by
+   *  its run), then true. Set by `tasks cancel` on each attempt it stops and on a latest attempt closed with its end
+   *  unseen (abandoned or lost); and by an external agent's or reviewer's run on the Dispatch it closes itself as
+   *  unproven: true when it saw the process end or started none, false otherwise. Never from a kill sent or a timeout. A
+   *  Task's cancel is confirmed when every one of its Dispatches that carries it reads true. Absent otherwise. */
   exitObserved?: boolean
   /** The agent profile this worker was started as (Agent Profiles design §6): its Task's, or for a lifecycle Task the
    *  one borrowed with the accounts (`workerProfileOf`). A reviewer's Dispatch has none. */

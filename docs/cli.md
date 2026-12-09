@@ -1367,14 +1367,18 @@ pending:
 task was running (a pending, ready or blocked task, or a validating one, whose agent's work had ended: a check
 already running is not stopped, but its result does not count). The answer waits a few seconds for that; when it says `false`,
 the work may still be running, and an end seen later still confirms it. A task whose latest attempt was abandoned
-(`worker-abandon`) or lost is not confirmed until that attempt's end is seen. Until then `tasks result` says `unknown`, and
+(`worker-abandon`) or lost is not confirmed until that attempt's end is seen; an external agent's failure that put the
+task to a person counts as seen when its run saw the agent end or started none. Until then `tasks result` says `unknown`, and
 `cancelled` once it is confirmed. A question left open on the task is closed, and a report that arrives after the
 cancel changes nothing. With Job Continuity on, the run's journal records the cancel as one row, with `confirmed` as
 it was when the cancel was made; a confirmation that comes later writes no row of its own. The run's outcome reads the
 cancelled task as any failed one. A second cancel answers the
 first record as it is, with `repeated: true`, and changes nothing. It is a 6 for a completed task, one that already
 failed otherwise, a lifecycle task (stop the run instead), a task of a job's plan, a session held by `worker-retain`
-(release it first) and a worker still starting (try again in a moment); an id nothing has is a 4. A person may cancel
+(release it first), a worker still starting (try again in a moment) and an attempt that kept opening while the cancel
+stopped the others (cancel it again); an id nothing has is a 4. Such a refusal may come after the cancel already
+stopped some attempts, when another opened meanwhile: the task is not cancelled, and those attempts end as ordinary
+worker exits. A person may cancel
 any task; from inside an agent session only a task of a run that session coordinates (5 otherwise), and a worker
 session is refused with 5. Answered by the Host.
 

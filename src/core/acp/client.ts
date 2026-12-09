@@ -86,18 +86,24 @@ export function killOnce(p: ProcLike): ProcLike {
 /** `p` with its exit seen here before the one listener its caller registers (universal agents Task 14): `exited` settles
  *  when the process is reported ended, and never when it is not, so nothing reads an end that was not seen. An end
  *  marked `endNotSeen` (a kill that could not be delivered, nodeProcFactory) is handed on to the listener but does not
- *  settle `exited`: the process may still be running. The listener is registered on `p` at once, before anything else
- *  can take the only place a ProcLike has for it. */
-export function watchExit(p: ProcLike): { proc: ProcLike; exited: Promise<void> } {
+ *  settle `exited`: the process may still be running. `hasExited` says the same at once, for a record made with no await
+ *  before it (a driver closing its own Dispatch, fix round 2). The listener is registered on `p` at once, before anything
+ *  else can take the only place a ProcLike has for it. */
+export function watchExit(p: ProcLike): { proc: ProcLike; exited: Promise<void>; hasExited: () => boolean } {
   let seen: () => void = () => {}
   const exited = new Promise<void>((r) => (seen = r))
+  let ended = false
   let listener: ((e: { exitCode: number; stderrTail?: string; endNotSeen?: true }) => void) | undefined
   p.onExit((e) => {
-    if (e.endNotSeen !== true) seen()
+    if (e.endNotSeen !== true) {
+      ended = true
+      seen()
+    }
     listener?.(e)
   })
   return {
     exited,
+    hasExited: () => ended,
     proc: {
       get pid() {
         return p.pid

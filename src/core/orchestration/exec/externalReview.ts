@@ -14,6 +14,9 @@
 // - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
 //   reviewer's exit, when it is seen, or at once when no process was started, confirms the cancel (cancelTask.ts
 //   observeStopEnd). An exit never reported confirms nothing.
+// - `closeMoved` records whether the reviewer's end was seen (`exitObserved`, fix round 2), as the external agent's
+//   failure does (externalWork.ts): true when its exit was seen or no process was started, false otherwise, and the exit
+//   seen later marks it true the same way.
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { codeSuffix } from '../../agents/errors'
@@ -170,6 +173,8 @@ export function createExternalReviews(c: {
     let proc: ProcLike | undefined
     /** Settles when the reviewer's process is seen to end; absent while none was started. */
     let exited: Promise<void> | undefined
+    /** Whether that end was seen yet, read with no await before a record; absent while no process was started. */
+    let hasExited: (() => boolean) | undefined
     let session: AcpSession | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let poll: ReturnType<typeof setInterval> | undefined
@@ -215,7 +220,8 @@ export function createExternalReviews(c: {
       const s = c.getState()
       const x = s.dispatches.find((y) => y.id === d.id)
       if (!x || x.outcome || x.endedAt || s.tasks.find((t) => t.id === taskId)?.status === 'reviewing') return
-      await c.setState({ ...s, dispatches: s.dispatches.map((y) => (y.id === d.id ? endedUnproven(y, c.now()) : y)) })
+      const ended = hasExited === undefined || hasExited()
+      await c.setState({ ...s, dispatches: s.dispatches.map((y) => (y.id === d.id ? { ...endedUnproven(y, c.now()), exitObserved: ended } : y)) })
       log(`the Task left reviewing (${why}); this review's Dispatch is closed as unproven`)
       c.log(`external review of task=${taskId} dispatch=${d.id}: the Task left reviewing (${why}); its Dispatch is closed as unproven`)
     }
@@ -308,6 +314,7 @@ export function createExternalReviews(c: {
         // Killed once, however many ends call `stop` and whatever the session's close did before (final fix wave D2)
         const watched = watchExit(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
         exited = watched.exited
+        hasExited = watched.hasExited
         proc = killOnce(watched.proc)
       } catch (e) {
         return await fail(`the external reviewer ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
@@ -407,9 +414,10 @@ export function createExternalReviews(c: {
     }
   }
 
-  /** Reports the end of a run back to a cancel that closed its Dispatch (universal agents Task 14), as the external
-   *  agent's run does (externalWork.ts): once the process is seen to end, or at once when none was started. An exit never
-   *  reported records nothing; a Dispatch no cancel closed is left as it is, and a disposed driver records nothing. */
+  /** Reports the end of a run back to a cancel that closed its Dispatch (universal agents Task 14), or to `closeMoved`
+   *  when it did not see it yet (fix round 2), as the external agent's run does (externalWork.ts): once the process is
+   *  seen to end, or at once when none was started. An exit never reported records nothing; a Dispatch neither marked is
+   *  left as it is, and a disposed driver records nothing. */
   async function endSeen(dispatchId: string, exit: Promise<void> | undefined): Promise<void> {
     try {
       if (exit !== undefined) await exit

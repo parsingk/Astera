@@ -12,6 +12,9 @@
 // - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
 //   agent's exit, when it is seen, or at once when no process was started, confirms the cancel (cancelTask.ts
 //   observeStopEnd). An exit never reported confirms nothing.
+// - A failure that closes the Dispatch records whether the agent's end was seen (`exitObserved`, fix round 2): true when
+//   its exit was seen or no process was started, false otherwise, and the exit seen later marks it true the same way. A
+//   kill sent or a timeout is never a seen end.
 import path from 'node:path'
 import { codeSuffix } from '../../agents/errors'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
@@ -180,6 +183,8 @@ export function createExternalWorks(c: {
     let proc: ProcLike | undefined
     /** Settles when the agent's process is seen to end; absent while none was started. */
     let exited: Promise<void> | undefined
+    /** Whether that end was seen yet, read with no await before a record; absent while no process was started. */
+    let hasExited: (() => boolean) | undefined
     let session: AcpSession | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let poll: ReturnType<typeof setInterval> | undefined
@@ -247,7 +252,12 @@ export function createExternalWorks(c: {
       const s = c.getState()
       const x = s.dispatches.find((y) => y.id === d.id)
       if (!x || x.outcome || x.endedAt) return void c.log(`external work of task=${taskId} dispatch=${d.id} failed after its Dispatch was closed: ${reason}`)
-      const closed: OrchState = { ...s, dispatches: s.dispatches.map((y) => (y.id === d.id ? endedUnproven(y, c.now()) : y)) }
+      // Whether the end was seen: a cancel of the blocked Task reads it (cancelTask.ts), and endSeen marks a false one
+      const ended = hasExited === undefined || hasExited()
+      const closed: OrchState = {
+        ...s,
+        dispatches: s.dispatches.map((y) => (y.id === d.id ? { ...endedUnproven(y, c.now()), exitObserved: ended } : y))
+      }
       // A Gate that cannot be opened marks the Task failed instead (final review M7)
       await c.setState(
         gateOrFail(
@@ -388,6 +398,7 @@ export function createExternalWorks(c: {
       try {
         const watched = watchExit(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
         exited = watched.exited
+        hasExited = watched.hasExited
         proc = killOnce(watched.proc)
       } catch (e) {
         return await fail(`the external agent ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
@@ -448,10 +459,11 @@ export function createExternalWorks(c: {
     }
   }
 
-  /** Reports the end of a run back to a cancel that closed its Dispatch (universal agents Task 14): once the process is
-   *  seen to end, or at once when none was started, the Dispatch's stop is seen, which confirms the cancel when it was the
-   *  last one. Waits as long as that takes and no longer than the process lives: an exit never reported records nothing.
-   *  A Dispatch no cancel closed is left as it is (observeStopEnd), and a disposed driver records nothing. */
+  /** Reports the end of a run back to a cancel that closed its Dispatch (universal agents Task 14), or to a failure's
+   *  close that did not see it yet (fix round 2): once the process is seen to end, or at once when none was started, the
+   *  Dispatch's stop is seen, which confirms the cancel when it was the last one. Waits as long as that takes and no longer
+   *  than the process lives: an exit never reported records nothing. A Dispatch neither marked is left as it is
+   *  (observeStopEnd), and a disposed driver records nothing. */
   async function endSeen(dispatchId: string, exit: Promise<void> | undefined): Promise<void> {
     try {
       if (exit !== undefined) await exit

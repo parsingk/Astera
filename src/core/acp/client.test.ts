@@ -460,7 +460,10 @@ describe('watchExit', () => {
     const heard: unknown[] = []
     w.proc.onExit((e) => heard.push(e))
     expect(await settled(w.exited)).toBe(false)
+    expect(w.hasExited()).toBe(false)
     f.report({ exitCode: 0 })
+    // At once, for a record made with no await before it (fix round 2)
+    expect(w.hasExited()).toBe(true)
     expect(await settled(w.exited)).toBe(true)
     expect(heard).toEqual([{ exitCode: 0 }])
   })
@@ -472,6 +475,7 @@ describe('watchExit', () => {
     w.proc.onExit((e) => heard.push(e))
     f.report({ exitCode: 1, endNotSeen: true })
     expect(heard).toEqual([{ exitCode: 1, endNotSeen: true }])
+    expect(w.hasExited()).toBe(false)
     expect(await settled(w.exited)).toBe(false)
   })
 })

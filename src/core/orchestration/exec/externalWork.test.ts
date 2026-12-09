@@ -60,6 +60,8 @@ interface RigOpts {
   timeoutMs?: number
   agentArgs?: string[]
   versionCheck?: ExternalWorkDeps['versionCheck']
+  /** How the agent's command is found; by default the fake agent in `mode` */
+  resolve?: ExternalWorkDeps['resolve']
   /** How the agent's exit reaches the driver: never (a kill whose exit is never reported), this many ms late, or as a
    *  kill that could not be delivered (the process runs on; nodeProcFactory reports it with endNotSeen) */
   exitReport?: 'never' | 'kill-error' | number
@@ -144,7 +146,7 @@ function rig(o: RigOpts = {}) {
     askMs: 150,
     cancelMs: 300,
     permissionMode: async () => o.permission ?? 'yolo',
-    resolve: async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, o.mode ?? 'works', ...(o.agentArgs ?? [])] }),
+    resolve: o.resolve ?? (async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, o.mode ?? 'works', ...(o.agentArgs ?? [])] })),
     ...(o.versionCheck ? { versionCheck: o.versionCheck } : {})
   }
   works = createExternalWorks({ getState: () => state, setState: async (n) => void (state = n), now: () => NOW, log: (m) => logs.push(m), specsDir, external })
@@ -496,6 +498,72 @@ describe('external agent work — a cancel', () => {
     expect(alive(pid)).toBe(true)
     expect(r.task().cancelled?.confirmed).toBe(false)
     expect(r.dispatch(id).exitObserved).toBe(false)
+  })
+
+  // Fix round 2, I-1: a failure's close records whether the run saw the agent end, so a cancel of the blocked Task reads it
+  it('a Task blocked on a failure where nothing was started is cancelled confirmed, and tasks result reads cancelled', async () => {
+    const opts: RigOpts[] = [
+      { resolve: async () => ({ ok: false as const, error: 'opencode was not found on PATH' }) },
+      { versionCheck: async () => ({ version: '0.0.1', min: '1.0.0', refusal: 'Fake Agent 0.0.1 is older than 1.0.0.' }) }
+    ]
+    for (const o of opts) {
+      const r = rig(o)
+      const id = await r.start()
+      await until(() => r.task().status === 'blocked', 'the Gate')
+      await r.works.idle()
+      expect(r.spawned).toHaveLength(0)
+      expect(r.dispatch(id)).toMatchObject({ workerState: 'outcome_unknown', exitObserved: true })
+      const answered = await cancel(r)
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200)
+      expect((answered.body as Answer).cancelled.confirmed).toBe(true)
+      expect((await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })).body).toMatchObject({ status: 'cancelled' })
+    }
+  })
+
+  it('a Task blocked on a crash whose exit the run saw is cancelled confirmed', async () => {
+    const r = rig({ mode: 'exit-mid-turn' })
+    const id = await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    await r.works.idle()
+    expect(r.dispatch(id)).toMatchObject({ workerState: 'outcome_unknown', exitObserved: true })
+    const answered = await cancel(r)
+    expect((answered.body as Answer).cancelled.confirmed).toBe(true)
+    expect((await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })).body).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('a failure whose end the run did not see is no seen end: a kill sent or a timeout confirms nothing', async () => {
+    const opts: RigOpts[] = [
+      // A turn that ended wrong, and a kill that could not be delivered
+      { mode: 'stop-reason', agentArgs: ['--stop-reason', 'refusal'], exitReport: 'kill-error', cancelWaitMs: 200 },
+      // The budget run out, and the kill's exit never reported
+      { mode: 'hang-prompt', timeoutMs: 300, exitReport: 'never', cancelWaitMs: 200 }
+    ]
+    for (const o of opts) {
+      const r = rig(o)
+      const id = await r.start()
+      await until(() => r.task().status === 'blocked', 'the Gate')
+      await r.works.idle()
+      await sleep(300)
+      expect(r.dispatch(id)).toMatchObject({ workerState: 'outcome_unknown', exitObserved: false })
+      const answered = await cancel(r)
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200)
+      expect((answered.body as Answer).cancelled.confirmed).toBe(false)
+      await sleep(300)
+      expect(r.task().cancelled?.confirmed).toBe(false)
+      expect((await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })).body).toMatchObject({ status: 'unknown' })
+    }
+  })
+
+  it('a failure closed before the agent’s exit was seen: the exit seen after the cancel confirms it', async () => {
+    const r = rig({ mode: 'stop-reason', agentArgs: ['--stop-reason', 'refusal'], exitReport: 1_500, cancelWaitMs: 200 })
+    const id = await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.dispatch(id)).toMatchObject({ workerState: 'outcome_unknown', exitObserved: false })
+    const answered = await cancel(r)
+    expect((answered.body as Answer).cancelled.confirmed).toBe(false)
+    await until(() => r.task().cancelled?.confirmed === true, 'the late exit to confirm the cancel')
+    expect(r.dispatch(id).exitObserved).toBe(true)
+    expect((await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })).body).toMatchObject({ status: 'cancelled' })
   })
 
   it('an exit seen after the answer confirms the cancel then, and tasks result reads cancelled', async () => {
