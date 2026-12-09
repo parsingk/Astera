@@ -77,6 +77,14 @@ export const TASK_FIELDS = Object.freeze([
   'agentProfileId',
   // The external agent that works it instead of accounts, by its id (Phase 5 A1)
   'externalAgentId',
+  // What the Task must satisfy, who delegated it (without the caller's key), its revision and the asks for one
+  'acceptanceCriteria',
+  'delegation',
+  'revision',
+  'revisionRequests',
+  // Who reviews it, and that it was cancelled (by whom, why, whether a person confirmed)
+  'reviewer',
+  'cancelled',
   // Its last review ran with Claude Code's file-tool protection only (no sandbox on Windows)
   'reviewFileToolsOnly',
   'createdAt',

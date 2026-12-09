@@ -512,6 +512,21 @@ export interface Task {
   /** Phase 5 A1: the external agent (an ACP agent registered in Settings, Agents, `ext_<8 hex>`) that works this Task
    *  instead of accounts. A Task names one or the other; it is placed by the dispatch loop like any Task. */
   externalAgentId?: string
+  /** What a person or agent asked this Task to satisfy: at most 20 criteria of at most 500 characters. */
+  acceptanceCriteria?: string[]
+  /** Who handed this Task to its agent: `by` is the caller's session id or `'person'`; `key` is the caller's
+   *  idempotency key, kept back from the public DTO. */
+  delegation?: { by: string; key?: string; at: string }
+  /** The revision the Task is on; absent means 1 (`revisionOf`). */
+  revision?: number
+  /** Each ask for a revision (revision 2 and up), with who asked and when. */
+  revisionRequests?: { revision: number; instruction: string; by: string; at: string }[]
+  /** The Host placed this Task itself (not the app); kept back from the public DTO (TASK_HIDDEN). */
+  hostPlaced?: true
+  /** Who reviews this Task: one agent, or the accounts to pick from. */
+  reviewer?: { agentId: string } | { accountIds: string[] }
+  /** The Task was cancelled: by whom, when, why, and whether a person confirmed it. */
+  cancelled?: { by: string; at: string; reason?: string; confirmed: boolean }
   /** The agent profile this Task's workers run as (Agent Profiles design §6), its real id. When the Task was made from
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each
    *  spawn, and one deleted since falls back to implicit there. */
@@ -719,6 +734,10 @@ export interface Dispatch {
   /** Phase 5 A1: the external agent working this Dispatch's Task over ACP (its session id starts `acp:`, its account is
    *  empty, its provider a placeholder). Its name is filled when the run reads the registry. */
   externalAgent?: { id: string; name: string }
+  /** The revision of the Task this attempt worked on; absent means 1. */
+  revision?: number
+  /** The worker_done body of this attempt, at most REPORT_MAX characters, the tail kept (`capReport`). */
+  report?: string
   /** 이 Dispatch 가 구현이 아니라 수리인가, 그리고 왜. review 와 배타적이다. 직전 시도는 retryOf 가
    *  가리킨다 — attempt = Dispatch 라는 기존 모델 그대로다(설계 D4) */
   repair?: RepairReason
@@ -869,3 +888,10 @@ export function newId(prefix: string): string {
       .padStart(4, '0')
   return `${prefix}_${quarter()}${quarter()}${quarter()}${quarter()}`
 }
+
+/** The revision a Task is on: absent means 1. */
+export const revisionOf = (t: Pick<Task, 'revision'>): number => t.revision ?? 1
+
+export const REPORT_MAX = 20_000
+/** A Dispatch's `report` is held to its last REPORT_MAX characters: the end of a report is where its verdict is. */
+export const capReport = (text: string): string => (text.length > REPORT_MAX ? text.slice(-REPORT_MAX) : text)

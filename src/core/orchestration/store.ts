@@ -23,6 +23,7 @@ import {
 } from './state'
 import { latestImplDispatch } from './convergence'
 import { isLifecycleTask } from './lifecycleTask'
+import { capReport } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
 /** Cutoff for discarding a finished Run. The same 30 days as SchedulerConfigStore's ENTRY_TTL_MS */
@@ -164,6 +165,51 @@ export function interruptedResumes(
   return { revalidate, rereview, stuck }
 }
 
+const isStr = (v: unknown): v is string => typeof v === 'string' && v !== ''
+const isRev = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min
+
+/** Narrows the delegation, revision, reviewer and cancel fields of one Task record in place. **Only the bad field is
+ *  dropped, never the Task**: an old or damaged file must still load. */
+function narrowTaskExtras(t: Record<string, unknown>): void {
+  const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+  const c = t.acceptanceCriteria
+  if (c !== undefined && !(Array.isArray(c) && c.length >= 1 && c.length <= 20 && c.every((x) => isStr(x) && x.length <= 500))) delete t.acceptanceCriteria
+  if (t.delegation !== undefined) {
+    const d = obj(t.delegation)
+    if (!d || !isStr(d.by) || !isStr(d.at) || (d.key !== undefined && !isStr(d.key))) delete t.delegation
+  }
+  if (t.revision !== undefined && !isRev(t.revision, 1)) delete t.revision
+  if (t.revisionRequests !== undefined) {
+    const kept = Array.isArray(t.revisionRequests)
+      ? t.revisionRequests.filter((r) => {
+          const o = obj(r)
+          return !!o && isRev(o.revision, 2) && isStr(o.instruction) && isStr(o.by) && isStr(o.at)
+        })
+      : []
+    if (kept.length > 0) t.revisionRequests = kept
+    else delete t.revisionRequests
+  }
+  if (t.hostPlaced !== undefined && t.hostPlaced !== true) delete t.hostPlaced
+  if (t.reviewer !== undefined) {
+    const r = obj(t.reviewer)
+    const ok = !!r && (isStr(r.agentId) || (Array.isArray(r.accountIds) && r.accountIds.length > 0 && r.accountIds.every(isStr)))
+    if (!ok) delete t.reviewer
+  }
+  if (t.cancelled !== undefined) {
+    const x = obj(t.cancelled)
+    if (!x || typeof x.by !== 'string' || typeof x.at !== 'string' || typeof x.confirmed !== 'boolean' || (x.reason !== undefined && typeof x.reason !== 'string')) delete t.cancelled
+  }
+}
+
+/** Narrows a Dispatch record's `revision` and `report` in place. */
+function narrowDispatchExtras(d: Record<string, unknown>): void {
+  if (d.revision !== undefined && !isRev(d.revision, 1)) delete d.revision
+  if (d.report !== undefined) {
+    if (typeof d.report === 'string') d.report = capReport(d.report)
+    else delete d.report
+  }
+}
+
 /**
  * 파일에서 읽은 상태에 필드 이행을 적용한다 — `load()` 가 재시작 정리에 들어가기 전에 하던 일
  * 그대로다. 제자리에서 고쳐 같은 객체를 돌려준다(`load` 는 그 객체를 그대로 `before` 로 잡는다).
@@ -200,7 +246,9 @@ export function migrateLoadedState(st: OrchState): OrchState {
       }
     }
     delete t.accountId
+    narrowTaskExtras(t)
   }
+  for (const d of (Array.isArray(st.dispatches) ? st.dispatches : []) as unknown as Record<string, unknown>[]) narrowDispatchExtras(d)
 
   // **provider 가 Run 에서 Task 로 내려간 뒤 남는 칸을 지운다.** 이제 provider 는 Task 의 계정이
   // 정하고(orchestration/types.ts 의 Task.accountIds), 한 Run 에 두 provider 의 Task 가 섞일 수

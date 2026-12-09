@@ -159,6 +159,13 @@ describe('publicFor', () => {
     expect(out[0]).toEqual({ id: 't1', kind: 'lifecycle' })
   })
 
+  it('a Task publishes its delegation without the key, and never its hostPlaced', () => {
+    const out = publicFor('tasks-list', [
+      { id: 't1', delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true, revision: 2, cancelled: { by: 'p', at: 'T', confirmed: true } }
+    ]) as Record<string, unknown>[]
+    expect(out[0]).toEqual({ id: 't1', delegation: { by: 'person', at: 'T' }, revision: 2, cancelled: { by: 'p', at: 'T', confirmed: true } })
+  })
+
   // phase C 의 셋. 새 목록을 만들지 않는다 — 개체마다 한 목록이다(설계 §11).
   it('jobs create 는 계획으로, tasks add 는 Task 로 가린다', () => {
     expect(

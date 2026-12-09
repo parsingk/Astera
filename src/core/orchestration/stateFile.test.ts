@@ -168,3 +168,82 @@ describe('answerFromFile', () => {
     expect(r.body).toMatchObject({ projects: 1, jobs: 0, questionsOpen: 0 })
   })
 })
+
+describe('Task and Dispatch fields for delegation, revisions, reviewers and cancels (state file load)', () => {
+  const fixtureDir = path.join(__dirname, '__fixtures__')
+  let dir: string
+  beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-sf7-')) })
+  afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }) })
+
+  const load = async (mutate: (s: any) => void): Promise<any> => {
+    const s = JSON.parse(await fs.readFile(path.join(fixtureDir, 'state-c102087c.json'), 'utf8'))
+    mutate(s)
+    const f = path.join(dir, 'state.json')
+    await fs.writeFile(f, JSON.stringify(s))
+    return readStateFile(f)
+  }
+
+  it('a state file saved by c102087c loads deep-equal to itself', async () => {
+    const raw = JSON.parse(await fs.readFile(path.join(fixtureDir, 'state-c102087c.json'), 'utf8'))
+    const got = readStateFile(path.join(fixtureDir, 'state-c102087c.json'))
+    expect(got).toEqual(raw)
+  })
+
+  it('each new field round-trips', async () => {
+    const task = {
+      acceptanceCriteria: ['a', 'b'], delegation: { by: 'sess_1', key: 'k', at: 'T' }, revision: 3,
+      revisionRequests: [{ revision: 2, instruction: 'fix', by: 'person', at: 'T' }], hostPlaced: true,
+      reviewer: { accountIds: ['a1'] }, cancelled: { by: 'person', at: 'T', reason: 'r', confirmed: true }
+    }
+    const s = await load((x) => { Object.assign(x.tasks[0], task); x.dispatches[0].revision = 2; x.dispatches[0].report = 'body' })
+    expect(s.tasks[0]).toMatchObject(task)
+    expect(s.dispatches[0]).toMatchObject({ revision: 2, report: 'body' })
+    const s2 = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d' } })
+    expect(s2.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d' })
+  })
+
+  it('malformed values are dropped on load, the Task is kept', async () => {
+    const s = await load((x) => {
+      Object.assign(x.tasks[0], {
+        revision: 0, acceptanceCriteria: 'x', delegation: { by: '', at: 'T' }, revisionRequests: [{ revision: 1, instruction: 'x', by: 'b', at: 'T' }],
+        hostPlaced: 'yes', reviewer: { agentId: '' }, cancelled: { by: 'p', at: 'T', confirmed: 'true' }
+      })
+      x.dispatches[0].revision = 0
+      x.dispatches[0].report = 5
+    })
+    const t = s.tasks[0]
+    for (const k of ['revision', 'acceptanceCriteria', 'delegation', 'revisionRequests', 'hostPlaced', 'reviewer', 'cancelled'])
+      expect(t).not.toHaveProperty(k)
+    expect(t.id).toBe('tsk_a')
+    expect(t.externalAgentId).toBe('ext_0a1b2c3d')
+    expect(s.dispatches[0]).not.toHaveProperty('revision')
+    expect(s.dispatches[0]).not.toHaveProperty('report')
+  })
+
+  it('21 criteria, an over-long criterion and an empty one drop the whole list', async () => {
+    for (const bad of [Array.from({ length: 21 }, () => 'c'), ['a'.repeat(501)], ['ok', ''], []]) {
+      const s = await load((x) => { x.tasks[0].acceptanceCriteria = bad })
+      expect(s.tasks[0]).not.toHaveProperty('acceptanceCriteria')
+    }
+    const ok = await load((x) => { x.tasks[0].acceptanceCriteria = Array.from({ length: 20 }, () => 'a'.repeat(500)) })
+    expect(ok.tasks[0].acceptanceCriteria).toHaveLength(20)
+  })
+
+  it('revisionRequests keeps only the well-formed items', async () => {
+    const good = { revision: 2, instruction: 'i', by: 'b', at: 'T' }
+    const s = await load((x) => { x.tasks[0].revisionRequests = [good, { ...good, revision: 1 }, { ...good, instruction: '' }, 7] })
+    expect(s.tasks[0].revisionRequests).toEqual([good])
+  })
+
+  it('a report over 20 000 characters is cut to its last 20 000', async () => {
+    const long = 'x'.repeat(5) + 'y'.repeat(20_000)
+    const s = await load((x) => { x.dispatches[0].report = long })
+    expect(s.dispatches[0].report).toBe('y'.repeat(20_000))
+  })
+
+  it('delegation without key and a cancelled without reason are kept', async () => {
+    const s = await load((x) => { x.tasks[0].delegation = { by: 'person', at: 'T' }; x.tasks[0].cancelled = { by: 'p', at: 'T', confirmed: false } })
+    expect(s.tasks[0].delegation).toEqual({ by: 'person', at: 'T' })
+    expect(s.tasks[0].cancelled).toEqual({ by: 'p', at: 'T', confirmed: false })
+  })
+})

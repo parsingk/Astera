@@ -104,6 +104,11 @@ function shapeOne(cmd: string, fields: readonly string[], x: unknown): unknown {
   // a leak.
   const run = (x as { run?: unknown }).run
   if (cmd === 'jobs-get' && run !== null && typeof run === 'object') picked.run = pick(RUN, run)
+  // A Task's delegation is public without the caller's idempotency key.
+  if ((cmd === 'tasks-list' || cmd === 'tasks-add') && picked.delegation !== null && typeof picked.delegation === 'object') {
+    const { key: _key, ...rest } = picked.delegation as Record<string, unknown>
+    picked.delegation = rest
+  }
   if (cmd === 'sessions-read') {
     if (Array.isArray(picked.turns))
       picked.turns = picked.turns.map((t: unknown) => (t !== null && typeof t === 'object' ? pick(CHAT_TURN_FIELDS, t) : t))

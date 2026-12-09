@@ -310,6 +310,16 @@ export interface Task {
   readonly accountIds?: readonly string[]
   /** The external agent that works this Task instead of accounts (an `ext_` id from Settings, Agents). */
   readonly externalAgentId?: string
+  /** What the Task must satisfy: at most 20 criteria of at most 500 characters. */
+  readonly acceptanceCriteria?: readonly string[]
+  /** Who handed the Task over: a session id or `'person'`, and when. The caller's idempotency key is not published. */
+  readonly delegation?: { readonly by: string; readonly at: string }
+  /** The revision the Task is on; absent means 1. */
+  readonly revision?: number
+  readonly revisionRequests?: readonly { readonly revision: number; readonly instruction: string; readonly by: string; readonly at: string }[]
+  /** Who reviews the Task: one agent, or the accounts to choose from. */
+  readonly reviewer?: { readonly agentId: string } | { readonly accountIds: readonly string[] }
+  readonly cancelled?: { readonly by: string; readonly at: string; readonly reason?: string; readonly confirmed: boolean }
   readonly validateConfigId?: string
   readonly validateConfigIds?: readonly string[]
   readonly checks?: readonly CheckResult[]
