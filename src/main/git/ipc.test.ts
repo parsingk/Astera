@@ -110,6 +110,14 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     ]),
     updateSubmodule: vi.fn(async () => ok),
   }
+  const FLOW_CFG = { production: 'main', develop: 'develop', feature: 'feature/', release: 'release/', hotfix: 'hotfix/', versionTag: 'v' }
+  const flow = {
+    readFlow: vi.fn(async () => ({ config: FLOW_CFG, pending: null })),
+    setupFlow: vi.fn(async () => ok),
+    startFlow: vi.fn(async () => ok),
+    finishFlow: vi.fn(async () => ok),
+    forgetFlow: vi.fn(async () => ok),
+  }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
   const deps: GitPanelIpcDeps = {
@@ -131,12 +139,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     history,
     rebase,
     submodules,
+    flow,
     trash: vi.fn(async () => {}),
     onWrite: (e) => void events.push(e),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, history, rebase, submodules, events, fetchSignals, releaseFetch }
+  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, history, rebase, submodules, flow, events, fetchSignals, releaseFetch }
 }
 
 describe('Git panel IPC', () => {
@@ -786,5 +795,60 @@ describe('Git panel search, file history and compare channels', () => {
     const { call, store } = setup({ allowed: ['/repo'], top: { [path.join(P('/repo'), 'sub dir')]: P('/repo') } })
     expect(await call('gitPanel.openSubmodule', root, 'sub dir')).toBeNull()
     expect(store.add).not.toHaveBeenCalled()
+  })
+
+  it('checks a git-flow setup: branch names git takes, prefixes that make one, the version tag prefix may be empty', async () => {
+    const { call, flow, events } = setup({ allowed: ['/repo'] })
+    const good = { production: 'main', develop: 'develop', feature: 'feature/', release: 'release/', hotfix: 'hotfix/', versionTag: '' }
+    const bad = [
+      { ...good, production: '-x' },
+      { ...good, develop: 'a..b' },
+      { ...good, develop: 'main' },
+      { ...good, feature: '' },
+      { ...good, release: 'rel..' },
+      { ...good, hotfix: '/hot' },
+      { ...good, feature: 7 },
+      { ...good, versionTag: 'v..' },
+      'main',
+    ]
+    for (const cfg of bad) await expect(call('gitPanel.setupFlow', root, cfg), JSON.stringify(cfg)).rejects.toThrow()
+    expect(flow.setupFlow).not.toHaveBeenCalled()
+    await call('gitPanel.setupFlow', root, good)
+    expect(flow.setupFlow).toHaveBeenCalledWith(root, good)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['flow'])
+  })
+
+  it('checks a flow start and finish name as the prefix and the name together, and a finish tag as a tag name', async () => {
+    const { call, flow } = setup({ allowed: ['/repo'] })
+    for (const req of [{ kind: 'bugfix', name: 'x' }, { kind: 'feature', name: 'a..b' }, { kind: 'feature', name: '' }, { kind: 'feature', name: 'x.lock' }]) {
+      await expect(call('gitPanel.startFlow', root, req), JSON.stringify(req)).rejects.toThrow()
+    }
+    expect(flow.startFlow).not.toHaveBeenCalled()
+    await call('gitPanel.startFlow', root, { kind: 'release', name: '1.6.0' })
+    expect(flow.startFlow).toHaveBeenCalledWith(root, { kind: 'release', name: '1.6.0' })
+    const good = { kind: 'release', name: '1.6.0', tag: 'v1.6.0', deleteBranch: true }
+    for (const req of [{ ...good, tag: '-v' }, { ...good, tag: 'v 1' }, { ...good, deleteBranch: 'yes' }, { ...good, kind: 'feature' }, { ...good, name: '..' }]) {
+      await expect(call('gitPanel.finishFlow', root, req), JSON.stringify(req)).rejects.toThrow()
+    }
+    expect(flow.finishFlow).not.toHaveBeenCalled()
+    await call('gitPanel.finishFlow', root, good)
+    expect(flow.finishFlow).toHaveBeenCalledWith(root, good)
+    await call('gitPanel.finishFlow', root, { kind: 'feature', name: 'x', tag: '', deleteBranch: false })
+    expect(flow.finishFlow).toHaveBeenLastCalledWith(root, { kind: 'feature', name: 'x', tag: '', deleteBranch: false })
+  })
+
+  it('refuses a flow start or finish while git-flow is not set up', async () => {
+    const { call, flow } = setup({ allowed: ['/repo'] })
+    flow.readFlow.mockResolvedValueOnce({ config: null, pending: null } as never)
+    await expect(call('gitPanel.startFlow', root, { kind: 'feature', name: 'x' })).rejects.toThrow()
+    expect(flow.startFlow).not.toHaveBeenCalled()
+  })
+
+  it('reads the flow state and forgets a stopped finish as a flow write', async () => {
+    const { call, flow } = setup({ allowed: ['/repo'] })
+    expect(await call('gitPanel.flow', root)).toMatchObject({ pending: null })
+    expect(await call('gitPanel.forgetFlow', root)).toEqual({ ok: true })
+    expect(flow.forgetFlow).toHaveBeenCalledWith(root)
   })
 })

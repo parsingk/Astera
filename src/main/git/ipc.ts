@@ -23,6 +23,10 @@ import {
   type GitRefTarget,
   type GitRemoteAdd,
   type GitSubmodule,
+  type GitFlowConfig,
+  type GitFlowFinish,
+  type GitFlowKind,
+  type GitFlowStart,
   type GitRemoteRef,
   type GitResetMode,
   type GitSearchRequest,
@@ -43,6 +47,7 @@ import type * as Stash from './stash'
 import type * as History from './history'
 import type * as Rebase from './interactiveRebase'
 import type * as Submodules from './submodules'
+import type * as Flow from './gitflow'
 import { createWriteQueue } from './writeQueue'
 
 export interface GitPanelIpcDeps {
@@ -60,6 +65,7 @@ export interface GitPanelIpcDeps {
   history: Pick<typeof History, 'searchCommits' | 'readFileHistory' | 'readCompare' | 'readBlame'>
   rebase: Pick<typeof Rebase, 'readRebasePlan' | 'interactiveRebase'>
   submodules: Pick<typeof Submodules, 'readSubmodules' | 'updateSubmodule'>
+  flow: Pick<typeof Flow, 'readFlow' | 'setupFlow' | 'startFlow' | 'finishFlow' | 'forgetFlow'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -174,6 +180,34 @@ function bool(v: unknown, what: string): boolean {
 function refName(v: unknown, what: string): string {
   if (typeof v !== 'string' || badRefName(v)) throw new Error(`gitPanel: ${what} is not a ref name git takes`)
   return v
+}
+
+const FLOW_KINDS: readonly GitFlowKind[] = ['feature', 'release', 'hotfix']
+
+function flowKind(v: unknown): GitFlowKind {
+  if (FLOW_KINDS.includes(v as GitFlowKind)) return v as GitFlowKind
+  throw new Error('gitPanel: flow kind must be feature, release or hotfix')
+}
+
+/** A prefix that makes a branch or tag name git takes once a name follows it (checked with 'x' after it); the
+ *  version tag prefix alone may be empty. */
+function flowPrefix(v: unknown, what: string, mayBeEmpty = false): string {
+  if (typeof v !== 'string' || (v === '' && !mayBeEmpty) || (v !== '' && badRefName(`${v}x`))) throw new Error(`gitPanel: ${what} prefix makes no ref name git takes`)
+  return v
+}
+
+function flowConfig(v: unknown): GitFlowConfig {
+  const o = obj(v, 'flow setup')
+  const cfg: GitFlowConfig = {
+    production: refName(o.production, 'production branch'),
+    develop: refName(o.develop, 'develop branch'),
+    feature: flowPrefix(o.feature, 'feature'),
+    release: flowPrefix(o.release, 'release'),
+    hotfix: flowPrefix(o.hotfix, 'hotfix'),
+    versionTag: flowPrefix(o.versionTag, 'version tag', true)
+  }
+  if (cfg.production === cfg.develop) throw new Error('gitPanel: the production and develop branches must differ')
+  return cfg
 }
 
 /** A remote URL git takes as one argument and never as an option: one line, no control character, not starting with
@@ -540,6 +574,50 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const r = await writeRoot(root)
     const n = await remoteOf(r, name)
     return queue.run(r, 'remote', () => remotes.removeRemote(r, n))
+  })
+
+  // Git-flow (design §10): a start or finish name is checked with its prefix, from the settings git holds now
+  const flowSettings = async (root: string): Promise<GitFlowConfig> => {
+    const cfg = (await deps.flow.readFlow(root))?.config ?? null
+    if (cfg === null) throw new Error('gitPanel: git-flow is not set up')
+    return cfg
+  }
+  const flowName = (cfg: GitFlowConfig, kind: GitFlowKind, v: unknown): string => {
+    if (typeof v !== 'string' || v === '') throw new Error('gitPanel: flow name must be a non-empty string')
+    refName(`${cfg[kind]}${v}`, 'flow branch')
+    return v
+  }
+
+  ipcMain.handle('gitPanel.flow', async (_e, root) => deps.flow.readFlow(await checkRoot(root)))
+
+  ipcMain.handle('gitPanel.setupFlow', async (_e, root, cfg) => {
+    const r = await writeRoot(root)
+    const c = flowConfig(cfg)
+    return queue.run(r, 'flow', () => deps.flow.setupFlow(r, c))
+  })
+
+  ipcMain.handle('gitPanel.startFlow', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'flow start')
+    const kind = flowKind(o.kind)
+    const start: GitFlowStart = { kind, name: flowName(await flowSettings(r), kind, o.name) }
+    return queue.run(r, 'flow', () => deps.flow.startFlow(r, start))
+  })
+
+  ipcMain.handle('gitPanel.finishFlow', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'flow finish')
+    const kind = flowKind(o.kind)
+    const name = flowName(await flowSettings(r), kind, o.name)
+    // A feature carries no tag; a release or hotfix one git takes, or none
+    if (typeof o.tag !== 'string' || (o.tag !== '' && (kind === 'feature' || badRefName(o.tag)))) throw new Error('gitPanel: flow tag must be a tag name git takes, and none for a feature')
+    const finish: GitFlowFinish = { kind, name, tag: o.tag, deleteBranch: bool(o.deleteBranch, 'deleteBranch') }
+    return queue.run(r, 'flow', () => deps.flow.finishFlow(r, finish))
+  })
+
+  ipcMain.handle('gitPanel.forgetFlow', async (_e, root) => {
+    const r = await writeRoot(root)
+    return queue.run(r, 'flow', () => deps.flow.forgetFlow(r))
   })
 
   // Submodules (design §10): only a path the index records now, as git lists it, reaches git

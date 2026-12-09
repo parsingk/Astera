@@ -301,6 +301,40 @@ export interface GitSubmodule {
   state: 'ok' | 'uninitialized' | 'changed' | 'conflict'
 }
 
+/** Git-flow (design §10, board G5e 3): the three kinds of branch the panel starts and finishes. */
+export type GitFlowKind = 'feature' | 'release' | 'hotfix'
+
+/** The git-flow settings as git config holds them: the production and development branches, each kind's prefix, and
+ *  the version tag prefix ('' for none). */
+export interface GitFlowConfig {
+  production: string
+  develop: string
+  feature: string
+  release: string
+  hotfix: string
+  versionTag: string
+}
+
+/** A flow branch to start: `name` goes after the kind's prefix. */
+export interface GitFlowStart {
+  kind: GitFlowKind
+  name: string
+}
+
+/** A flow branch to finish. tag: '' for none (a feature has none). deleteBranch: 마친 뒤 브랜치 지우기. */
+export interface GitFlowFinish {
+  kind: GitFlowKind
+  name: string
+  tag: string
+  deleteBranch: boolean
+}
+
+/** config: null when git-flow is not set up. pending: a finish that stopped part way (on conflicts), to resume. */
+export interface GitFlowState {
+  config: GitFlowConfig | null
+  pending: GitFlowFinish | null
+}
+
 /** A branch or tag on a remote, to delete there. */
 export interface GitRemoteRef {
   remote: string

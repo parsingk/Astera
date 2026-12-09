@@ -8,7 +8,7 @@ const ipc = readFileSync(path.resolve(__dirname, 'ipc.ts'), 'utf8')
 const preload = readFileSync(path.resolve(__dirname, '../preload/index.ts'), 'utf8')
 const types = readFileSync(path.resolve(__dirname, '../core/types.ts'), 'utf8')
 
-const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget', 'use', 'status', 'log', 'refs', 'detail', 'diff', 'watch', 'unwatch', 'stage', 'unstage', 'discard', 'applyLines', 'commit', 'amendInfo', 'fetch', 'cancelFetch', 'pullRebase', 'pull', 'push', 'deleteRemoteRef', 'addRemote', 'renameRemote', 'removeRemote', 'checkout', 'createBranch', 'renameBranch', 'deleteBranch', 'createTag', 'deleteTag', 'operation', 'leaving', 'merge', 'rebase', 'cherryPick', 'revert', 'reset', 'continueOperation', 'abortOperation', 'skipOperation', 'resolveSide', 'markResolved', 'stashDetail', 'stashSave', 'applyStash', 'dropStash', 'stashSwitch', 'search', 'fileHistory', 'compare', 'blame', 'rebasePlan', 'interactiveRebase', 'submodules', 'updateSubmodule', 'openSubmodule']
+const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget', 'use', 'status', 'log', 'refs', 'detail', 'diff', 'watch', 'unwatch', 'stage', 'unstage', 'discard', 'applyLines', 'commit', 'amendInfo', 'fetch', 'cancelFetch', 'pullRebase', 'pull', 'push', 'deleteRemoteRef', 'addRemote', 'renameRemote', 'removeRemote', 'checkout', 'createBranch', 'renameBranch', 'deleteBranch', 'createTag', 'deleteTag', 'operation', 'leaving', 'merge', 'rebase', 'cherryPick', 'revert', 'reset', 'continueOperation', 'abortOperation', 'skipOperation', 'resolveSide', 'markResolved', 'stashDetail', 'stashSave', 'applyStash', 'dropStash', 'stashSwitch', 'search', 'fileHistory', 'compare', 'blame', 'rebasePlan', 'interactiveRebase', 'submodules', 'updateSubmodule', 'openSubmodule', 'flow', 'setupFlow', 'startFlow', 'finishFlow', 'forgetFlow']
 
 describe('Git panel wiring', () => {
   it('registers the handlers with their own watcher, which dies with the document', () => {
@@ -37,6 +37,8 @@ describe('Git panel wiring', () => {
     expect(ipc).toContain('rebase: gitPanelRebase,')
     expect(ipc).toContain("import * as gitPanelSubmodules from './git/submodules'")
     expect(ipc).toContain('submodules: gitPanelSubmodules,')
+    expect(ipc).toContain("import * as gitPanelFlow from './git/gitflow'")
+    expect(ipc).toContain('flow: gitPanelFlow,')
     expect(ipc).toContain('trash: (p) => shell.trashItem(p),')
     expect(ipc).toContain("onWrite: (e) => send('gitPanel:write', e)")
     expect(preload).toContain("'gitPanel:write',")

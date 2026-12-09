@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteAdd, GitRemoteRef, GitResetLoss, GitResetMode, GitSearchReply, GitSearchRequest, GitFileHistory, GitCompare, GitBlame, GitRebasePlan, GitRebaseRequest, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitSubmodule, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteAdd, GitRemoteRef, GitResetLoss, GitResetMode, GitSearchReply, GitSearchRequest, GitFileHistory, GitCompare, GitBlame, GitRebasePlan, GitRebaseRequest, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitSubmodule, GitFlowConfig, GitFlowFinish, GitFlowStart, GitFlowState, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1986,6 +1986,14 @@ export interface CoreApi {
     updateSubmodule(root: string, path: string): Promise<GitWriteReply>
     /** Adds a checked out submodule to the opened repositories; null when it has none. */
     openSubmodule(root: string, path: string): Promise<{ root: string } | null>
+    /** The git-flow settings and a finish that stopped part way (design §10); null when git gave no answer. */
+    flow(root: string): Promise<GitFlowState | null>
+    setupFlow(root: string, cfg: GitFlowConfig): Promise<GitWriteReply>
+    startFlow(root: string, req: GitFlowStart): Promise<GitWriteReply>
+    /** Merges, tags and deletes; `moved` unless HEAD is on the branch or a stopped finish is the same one. */
+    finishFlow(root: string, req: GitFlowFinish): Promise<GitWriteReply>
+    /** Forgets a stopped finish. */
+    forgetFlow(root: string): Promise<GitWriteReply>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only

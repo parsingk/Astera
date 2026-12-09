@@ -418,7 +418,12 @@ const api = {
     interactiveRebase: invoke('gitPanel.interactiveRebase'),
     submodules: invoke('gitPanel.submodules'),
     updateSubmodule: invoke('gitPanel.updateSubmodule'),
-    openSubmodule: invoke('gitPanel.openSubmodule')
+    openSubmodule: invoke('gitPanel.openSubmodule'),
+    flow: invoke('gitPanel.flow'),
+    setupFlow: invoke('gitPanel.setupFlow'),
+    startFlow: invoke('gitPanel.startFlow'),
+    finishFlow: invoke('gitPanel.finishFlow'),
+    forgetFlow: invoke('gitPanel.forgetFlow')
   },
   run: {
     list: invoke('run.list'),
