@@ -16,6 +16,7 @@ import type {
   DelegatedTask,
   RevisedTask,
   ReviewRequested,
+  CancelledTask,
   EligibleAgent,
   CollaborationResult,
   AgentProfile,
@@ -195,6 +196,14 @@ export interface TasksApi {
     input: { readonly reviewer: string; readonly revision?: number; readonly requireIndependent?: boolean },
     options?: WriteOptions
   ): Promise<ReviewRequested>
+  /** Stops a Task's work (universal agents Task 14): each open attempt, its work or its review, is closed and its
+   *  process stopped, and the Task fails with its `cancelled` record. `confirmed` is true only once the end of every
+   *  process it stopped was seen, or at once when nothing was running; the answer waits a few seconds for it, and an end
+   *  seen later still confirms it (`tasks.result` says `unknown` until then). The Tasks built on it stay pending, listed
+   *  in `dependents`. A second cancel answers the first record with `repeated: true`. Refused for a completed Task, one
+   *  that already failed otherwise, a lifecycle Task, a session held by worker-retain, and a worker still starting.
+   *  Inside an agent session only the Run's coordinator may; a worker is refused. */
+  cancel(taskId: string, input?: { readonly reason?: string }, options?: WriteOptions): Promise<CancelledTask>
 }
 
 export interface QuestionsApi {
@@ -503,6 +512,16 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
       const made = await body<unknown>('tasks-review', args, callOptions(o))
       if (!isRecord(made) || !isRecord(made.task) || !isRecord(made.review)) throw unexpected('tasks-review', 'something that is not a requested review')
       return made as unknown as ReviewRequested
+    },
+    cancel: async (taskId, input, o) => {
+      const task = need('taskId', taskId)
+      const asked: Record<string, unknown> = isRecord(input) ? input : {}
+      if (asked.reason !== undefined) need('reason', asked.reason)
+      const args = { task, ...(asked.reason !== undefined ? { reason: asked.reason } : {}) }
+      const made = await body<unknown>('tasks-cancel', args, callOptions(o))
+      if (!isRecord(made) || !isRecord(made.task) || !isRecord(made.cancelled) || !Array.isArray(made.dependents))
+        throw unexpected('tasks-cancel', 'something that is not a cancelled Task')
+      return made as unknown as CancelledTask
     }
   }
 

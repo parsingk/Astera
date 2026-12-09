@@ -100,7 +100,7 @@ What `activate` and every handler are given.
 
 `ctx.astera` is the client of [the Astera SDK](sdk.md), whose guide covers its arguments, answers, errors and paging.
 A plugin may call the methods below, each with the permission it needs; a call without it is refused with
-`PERMISSION_DENIED` ([permissions](plugins.md#permissions)). `ctx.astera.agentProfiles` and `ctx.astera.agents` are closed to plugins, and so are `ctx.astera.tasks.delegate`, `ctx.astera.tasks.result`, `ctx.astera.tasks.revise` and `ctx.astera.tasks.review`.
+`PERMISSION_DENIED` ([permissions](plugins.md#permissions)). `ctx.astera.agentProfiles` and `ctx.astera.agents` are closed to plugins, and so are `ctx.astera.tasks.delegate`, `ctx.astera.tasks.result`, `ctx.astera.tasks.revise`, `ctx.astera.tasks.review` and `ctx.astera.tasks.cancel`.
 
 | Method | Permission |
 |---|---|

@@ -60,6 +60,10 @@ interface RigOpts {
   timeoutMs?: number
   agentArgs?: string[]
   versionCheck?: ExternalWorkDeps['versionCheck']
+  /** How the agent's exit reaches the driver: never (a kill whose exit is never reported), or this many ms late */
+  exitReport?: 'never' | number
+  /** How long `tasks cancel` waits for its stop to be seen (OrchServerDeps.cancelWaitMs) */
+  cancelWaitMs?: number
 }
 
 function rig(o: RigOpts = {}) {
@@ -89,7 +93,8 @@ function rig(o: RigOpts = {}) {
     lang: () => 'en' as const,
     startReview: () => {},
     startValidation: () => {},
-    startExternalWork: (a: { dispatchId: string }) => works.start(a)
+    startExternalWork: (a: { dispatchId: string }) => works.start(a),
+    ...(o.cancelWaitMs !== undefined ? { cancelWaitMs: o.cancelWaitMs } : {})
   } as unknown as OrchServerDeps
 
   const external: ExternalWorkDeps = {
@@ -99,7 +104,20 @@ function rig(o: RigOpts = {}) {
       const proc: ProcLike = nodeProcFactory(file, args, opts)
       spawned.push({ args, cwd: opts.cwd, group: opts.group })
       if (proc.pid > 0) pids.add(proc.pid)
-      return proc
+      const late = o.exitReport
+      if (late === undefined) return proc
+      // The process still dies on a kill; only its exit reaches the driver late, or never
+      return {
+        get pid() {
+          return proc.pid
+        },
+        onLine: (cb) => proc.onLine(cb),
+        write: (line, by) => proc.write(line, by),
+        kill: () => proc.kill(),
+        onExit: (cb) => {
+          if (late !== 'never') proc.onExit((e) => void setTimeout(() => cb(e), late))
+        }
+      }
     },
     env: () => ({ PATH: process.env.PATH }),
     platform: process.platform,
@@ -403,5 +421,65 @@ describe('external agent work — a revision', () => {
     expect(brief).toContain('## Revision request')
     expect(brief).toContain('Write it again, in capitals.')
     expect(brief).toContain(`> ${r.dispatch(first).report!.split('\n')[0]}`)
+  })
+})
+
+// Universal agents Task 14: `tasks cancel` during an external agent's turn. The cancel closes the Dispatch; the driver
+// sees it at its next poll, sends session/cancel, kills the agent, and records the exit it sees, which confirms the cancel.
+describe('external agent work — a cancel', () => {
+  const person = { sessionId: '', role: 'cli' as const }
+  const cancel = (r: ReturnType<typeof rig>, reason?: string) =>
+    handleCommand(r.deps, person, 'tasks-cancel', { task: r.taskId, ...(reason !== undefined ? { reason } : {}) })
+  type Answer = { task: { status: string }; cancelled: { by: string; at: string; reason?: string; confirmed: boolean }; dependents: string[] }
+
+  it('cancelled mid-turn: the agent is asked to cancel, then killed, and the cancel is confirmed by its exit', async () => {
+    const record = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extwork-tcancel-')), 'record.jsonl')
+    dirs.push(path.dirname(record))
+    const r = rig({ mode: 'cancellable', agentArgs: ['--record', record], cancelWaitMs: 10_000 })
+    const id = await r.start()
+    await until(() => fs.existsSync(record), 'the prompt to arrive')
+    const pid = [...pids].at(-1)!
+    const answered = await cancel(r, 'changed my mind')
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200)
+    expect(answered.body as Answer).toMatchObject({ task: { status: 'failed' }, cancelled: { by: 'person', at: NOW, reason: 'changed my mind', confirmed: true }, dependents: [] })
+    expect(r.task()).toMatchObject({ status: 'failed', cancelled: { confirmed: true } })
+    expect(r.dispatch(id)).toMatchObject({ closedBy: 'stop', exitObserved: true, endedAt: NOW })
+    expect(alive(pid)).toBe(false)
+    // The agent was alive to read it: the cancel came before the kill
+    expect(fs.readFileSync(record, 'utf8')).toContain(JSON.stringify('cancel s1'))
+    await r.works.idle()
+    expect(r.state().gates).toHaveLength(0)
+    expect(r.state().messages.some((m) => m.type === 'worker_done' && m.dispatchId === id)).toBe(false)
+    const result = await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })
+    expect(result.body).toMatchObject({ status: 'cancelled', taskStatus: 'failed' })
+  })
+
+  it('an agent that ignores the cancel, and a kill whose exit is never reported: not confirmed, and tasks result says unknown', async () => {
+    const r = rig({ mode: 'hang-prompt', exitReport: 'never', cancelWaitMs: 1_500 })
+    const id = await r.start()
+    await until(() => r.transcript.some((l) => l.includes('agent:')), 'the session to open')
+    const answered = await cancel(r)
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200)
+    expect((answered.body as Answer).cancelled).toEqual({ by: 'person', at: NOW, confirmed: false })
+    await r.works.idle()
+    await sleep(300)
+    expect(r.task().cancelled?.confirmed).toBe(false)
+    expect(r.dispatch(id)).toMatchObject({ closedBy: 'stop', exitObserved: false })
+    const result = await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })
+    expect(result.body).toMatchObject({ status: 'unknown', limitations: expect.arrayContaining(['the cancel is not confirmed']) })
+    expect(r.state().gates).toHaveLength(0)
+  })
+
+  it('an exit seen after the answer confirms the cancel then, and tasks result reads cancelled', async () => {
+    const r = rig({ mode: 'hang-prompt', exitReport: 1_500, cancelWaitMs: 200 })
+    const id = await r.start()
+    await until(() => r.transcript.some((l) => l.includes('agent:')), 'the session to open')
+    const answered = await cancel(r)
+    expect((answered.body as Answer).cancelled.confirmed).toBe(false)
+    await until(() => r.task().cancelled?.confirmed === true, 'the late exit to confirm the cancel')
+    expect(r.dispatch(id).exitObserved).toBe(true)
+    expect(r.task().status).toBe('failed')
+    const result = await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })
+    expect(result.body).toMatchObject({ status: 'cancelled' })
   })
 })

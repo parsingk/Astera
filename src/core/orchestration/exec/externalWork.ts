@@ -9,9 +9,12 @@
 // - A failure is a Gate: the Dispatch ends unproven and the Task is put to a person, who answers to have it worked again.
 // - The turn's end is the report: `worker_done` through the same command a worker uses, so validation, review and the
 //   completion checks run as they do for any Task.
+// - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
+//   agent's exit, when it is seen, or at once when no process was started, confirms the cancel (cancelTask.ts
+//   observeStopEnd). An exit never reported confirms nothing.
 import path from 'node:path'
 import { codeSuffix } from '../../agents/errors'
-import { AcpFailure, killOnce, openAcpSession, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
+import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
@@ -21,6 +24,7 @@ import { endedUnproven, gateOrFail, type OrchState } from '../state'
 import type { Dispatch } from '../types'
 import { revisionSection, specFileName } from './coordinator'
 import { revisionSectionOf, type RevisionSection } from '../revise'
+import { observeStopEnd } from '../cancelTask'
 import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX } from './externalReview'
 import type { ExternalReviewDeps } from './review'
 
@@ -174,6 +178,8 @@ export function createExternalWorks(c: {
     let left = budgetMs
     let clockFrom = 0
     let proc: ProcLike | undefined
+    /** Settles when the agent's process is seen to end; absent while none was started. */
+    let exited: Promise<void> | undefined
     let session: AcpSession | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let poll: ReturnType<typeof setInterval> | undefined
@@ -380,7 +386,9 @@ export function createExternalWorks(c: {
       if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
       try {
-        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
+        const watched = watchExit(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
+        exited = watched.exited
+        proc = killOnce(watched.proc)
       } catch (e) {
         return await fail(`the external agent ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -436,6 +444,22 @@ export function createExternalWorks(c: {
       await fail(reasonOf(e))
     } finally {
       stop()
+      void endSeen(d.id, exited)
+    }
+  }
+
+  /** Reports the end of a run back to a cancel that closed its Dispatch (universal agents Task 14): once the process is
+   *  seen to end, or at once when none was started, the Dispatch's stop is seen, which confirms the cancel when it was the
+   *  last one. Waits as long as that takes and no longer than the process lives: an exit never reported records nothing.
+   *  A Dispatch no cancel closed is left as it is (observeStopEnd), and a disposed driver records nothing. */
+  async function endSeen(dispatchId: string, exit: Promise<void> | undefined): Promise<void> {
+    try {
+      if (exit !== undefined) await exit
+      if (disposed) return
+      const next = observeStopEnd(c.getState(), (x) => x.id === dispatchId)
+      if (next !== null) await c.setState(next)
+    } catch (e) {
+      c.log(`external work dispatch=${dispatchId}: the end of its stop could not be recorded: ${String(e)}`)
     }
   }
 

@@ -82,7 +82,7 @@ export const TASK_FIELDS = Object.freeze([
   'delegation',
   'revision',
   'revisionRequests',
-  // Who reviews it, and that it was cancelled (by whom, why, whether a person confirmed)
+  // Who reviews it, and that it was cancelled (by whom, why, whether its stop was seen)
   'reviewer',
   'cancelled',
   // Its last review ran with Claude Code's file-tool protection only (no sandbox on Windows)

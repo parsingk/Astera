@@ -782,6 +782,29 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.handled).toEqual([])
   })
 
+  // Universal agents Task 14: a review Dispatch `tasks cancel` closed is reported back once its process is seen to end
+  it('a review Dispatch a cancel closed is marked seen once its process ends, which confirms the cancel', async () => {
+    const h = rig({ mode: 'hang-prompt' })
+    await h.start({ taskId: h.taskId })
+    await until(() => h.prompts().length === 1, 'the agent to be mid-turn')
+    const pid = h.pid()
+    // what tasks cancel commits (cancelTask.ts planCancel): the review closed unseen, the Task failed with its record
+    h.setState({
+      ...h.state(),
+      tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, status: 'failed' as const, cancelled: { by: 'person', at: NOW, confirmed: false } } : t)),
+      dispatches: h.state().dispatches.map((d) =>
+        d.review ? { ...d, endedAt: NOW, workerState: 'stopped' as const, closedBy: 'stop' as const, exitObserved: false } : d
+      )
+    })
+    await gone(pid)
+    await until(() => h.state().tasks.find((t) => t.id === h.taskId)?.cancelled?.confirmed === true, 'the cancel to be confirmed')
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ exitObserved: true, closedBy: 'stop', endedAt: NOW })
+    // The implementation attempt, closed before the cancel, is not one of its stops
+    expect(h.state().dispatches.find((d) => !d.review)?.exitObserved).toBeUndefined()
+    expect(h.state().gates).toEqual([])
+    expect(h.handled).toEqual([])
+  })
+
   // Review Focus 1: dispose
   it('disposeExternal during a turn kills the process and leaves the state untouched', async () => {
     const h = rig({ mode: 'hang-prompt' })

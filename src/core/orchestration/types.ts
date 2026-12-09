@@ -530,7 +530,9 @@ export interface Task {
   hostPlaced?: true
   /** Who reviews this Task: one agent, or the accounts to pick from. */
   reviewer?: { agentId: string } | { accountIds: string[] }
-  /** The Task was cancelled: by whom, when, why, and whether a person confirmed it. */
+  /** The Task was cancelled (`tasks cancel`, universal agents Task 14): by whom (a session id or `'person'`), when, why,
+   *  and whether its stop was confirmed: true only once the end of every process the cancel stopped was seen
+   *  (Dispatch.exitObserved), or at once when nothing of it was running. */
   cancelled?: { by: string; at: string; reason?: string; confirmed: boolean }
   /** The agent profile this Task's workers run as (Agent Profiles design §6), its real id. When the Task was made from
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each
@@ -679,6 +681,11 @@ export interface Dispatch {
    *  reason: a paused schedule fire is documented not to continue (docs/jobs.md), so resuming the
    *  schedule must not resurrect its Tasks. */
   closedBy?: 'stop' | 'abandon' | 'pause'
+  /** Set only by `tasks cancel` (universal agents Task 14, cancelTask.ts) on each Dispatch it closes: false until the end
+   *  of the process behind it is seen (an account worker's session exit reaching handleExit, an external agent's or
+   *  reviewer's process exit seen by its run), then true. Its Task's cancel is confirmed once every Dispatch it closed
+   *  reads true. Absent on every Dispatch no cancel closed. */
+  exitObserved?: boolean
   /** The agent profile this worker was started as (Agent Profiles design §6): its Task's, or for a lifecycle Task the
    *  one borrowed with the accounts (`workerProfileOf`). A reviewer's Dispatch has none. */
   agentProfileId?: string
@@ -835,6 +842,8 @@ export const DELEGATION_KEY_MAX = 200
 export const MAX_REVISIONS = 5
 export const REVISION_INSTRUCTION_MAX = 20_000
 export const REVISION_REPORT_MAX = 4_000
+/** `tasks cancel --reason` (universal agents Task 14) is at most this long. Here for MCP's tool bounds, as the above. */
+export const CANCEL_REASON_MAX = 2_000
 /** How a reviewer stands to the agent that did the work (universal agents Task 13): another agent, or the same agent in
  *  a separate session. Neither claims the models behind them differ. */
 export const REVIEW_INDEPENDENCE = ['cross-agent', 'same-agent-separate-session'] as const

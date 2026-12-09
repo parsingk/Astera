@@ -108,6 +108,15 @@ describe('openHostLink', () => {
     expect(f.sent[0]).toMatchObject({ cmd: 'tasks-review', session: 'ses-a', token: 'tok-1', request: 'req-1' })
   })
 
+  // Universal agents Task 14: cancel_task says whose call it is, as request_review does
+  it('sends the session and the workload token with tasks-cancel', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    void link.call('tasks-cancel', { task: 'tsk_1' }, 'req-1')
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-cancel', session: 'ses-a', token: 'tok-1', request: 'req-1' })
+  })
+
   it('refuses a Host without the mcp feature', async () => {
     const f = fakeConn(['orch'])
     const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {} })

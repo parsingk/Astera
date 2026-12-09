@@ -532,6 +532,21 @@ describe('humanFor', () => {
     expect(quietFor({ task: { id: 't1' }, review: { reviewer: 'acc_x1', independence } }, 'tasks-review')).toBe('t1')
   })
 
+  // Universal agents Task 14: the Task, whether its stop was seen, and the Tasks it leaves waiting
+  it('tasks cancel prints the Task, whether the stop was seen, and the Tasks left pending; quiet prints its id', () => {
+    const at = '2026-12-10T00:00:00.000Z'
+    expect(humanFor('tasks-cancel', { task: { id: 't1', status: 'failed' }, cancelled: { by: 'person', at, confirmed: true }, dependents: ['t2', 't3'] })).toBe(
+      ['id      t1', 'status  failed', 'cancelled: the stop was seen', 'left pending: t2, t3'].join('\n')
+    )
+    expect(humanFor('tasks-cancel', { task: { id: 't1' }, cancelled: { by: 'person', at, confirmed: false }, dependents: [] })).toBe(
+      ['id  t1', 'cancelled: the stop is not confirmed yet, so its work may still be running (tasks result says unknown until it is)'].join('\n')
+    )
+    expect(humanFor('tasks-cancel', { task: { id: 't1' }, cancelled: { by: 'sess_c', at, confirmed: true }, dependents: [], repeated: true })).toBe(
+      ['id  t1', `cancelled before, by sess_c at ${at}; cancelled: the stop was seen`].join('\n')
+    )
+    expect(quietFor({ task: { id: 't1' }, cancelled: { by: 'person', at, confirmed: true }, dependents: ['t2'] }, 'tasks-cancel')).toBe('t1')
+  })
+
   // One row per Task, and the failure under it: the summary is what a person reads the command for.
   it('runs checks 는 Task 마다 한 줄, 실패의 요약은 그 아래 줄이다', () => {
     expect(

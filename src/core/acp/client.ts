@@ -83,6 +83,33 @@ export function killOnce(p: ProcLike): ProcLike {
   }
 }
 
+/** `p` with its exit seen here before the one listener its caller registers (universal agents Task 14): `exited` settles
+ *  when the process is reported ended, and never when it is not, so nothing reads an end that was not seen. The listener
+ *  is registered on `p` at once, before anything else can take the only place a ProcLike has for it. */
+export function watchExit(p: ProcLike): { proc: ProcLike; exited: Promise<void> } {
+  let seen: () => void = () => {}
+  const exited = new Promise<void>((r) => (seen = r))
+  let listener: ((e: { exitCode: number; stderrTail?: string }) => void) | undefined
+  p.onExit((e) => {
+    seen()
+    listener?.(e)
+  })
+  return {
+    exited,
+    proc: {
+      get pid() {
+        return p.pid
+      },
+      onLine: (cb) => p.onLine(cb),
+      onExit: (cb) => {
+        listener = cb
+      },
+      write: (line, by) => p.write(line, by),
+      kill: () => p.kill()
+    }
+  }
+}
+
 export async function openAcpSession(a: {
   proc: ProcLike
   cwd: string

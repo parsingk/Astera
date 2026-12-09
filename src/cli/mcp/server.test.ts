@@ -21,7 +21,7 @@ const TOOLS = [
   'get_pr_status', 'get_ci', 'get_issue', 'create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run',
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
-  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task', 'get_task_result', 'request_revision', 'request_review'
+  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task', 'get_task_result', 'request_revision', 'request_review', 'cancel_task'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
@@ -887,6 +887,29 @@ describe('the MCP server', () => {
     expect(tool?.description).toContain('a client that passes no session')
   })
 
+  // Universal agents Task 14: a Task's work stopped; a control tool with a request id, sent with the session
+  it('cancel_task sends tasks-cancel with the Task and the reason, and is not read only', async () => {
+    const record = { by: 'ses-a', at: 'T', reason: 'not needed', confirmed: true }
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'failed', hostPlaced: true, cancelled: record }
+    const { link, calls } = answering({ 'tasks-cancel': { status: 200, body: { task, cancelled: record, dependents: ['tsk_2'] } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'cancel_task', arguments: { taskId: 'tsk_1', reason: 'not needed', requestId: 'req-1' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    // The public shape: what stays on the Host does not leave it
+    const { hostPlaced: _hidden, ...shown } = task
+    expect(r.structuredContent).toEqual({ task: shown, cancelled: record, dependents: ['tsk_2'] })
+    expect(calls).toEqual([{ cmd: 'tasks-cancel', args: { task: 'tsk_1', reason: 'not needed' }, request: 'req-1' }])
+    await client.callTool({ name: 'cancel_task', arguments: { taskId: 'tsk_1' } })
+    expect(calls[1]).toEqual({ cmd: 'tasks-cancel', args: { task: 'tsk_1' } })
+    for (const args of [{ taskId: '' }, { taskId: 'tsk_1', reason: '' }, { taskId: 'tsk_1', reason: 'r'.repeat(2001) }, {}])
+      expect((await client.callTool({ name: 'cancel_task', arguments: args })).isError, JSON.stringify(args)).toBe(true)
+    expect(calls).toHaveLength(2)
+    const { tools } = await client.listTools()
+    const tool = tools.find((x) => x.name === 'cancel_task')
+    expect(tool?.annotations?.readOnlyHint).toBe(false)
+    expect(tool?.description).toContain('a client that passes no session')
+  })
+
   it('request_revision sends tasks-revise with the Task, the instruction and the key, and is not read only', async () => {
     const task = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'ready', revision: 2, revisionRequests: [{ revision: 2, instruction: 'smaller', by: 'ses-a', at: 'T', key: 'k-1' }] }
     const { link, calls } = answering({ 'tasks-revise': { status: 200, body: { task, revision: 2 } } })
@@ -1602,9 +1625,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists forty-eight tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists forty-nine tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(48)
+    expect(tools).toHaveLength(49)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

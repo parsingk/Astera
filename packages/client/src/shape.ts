@@ -296,6 +296,16 @@ function shapeReviewRequested(body: unknown): unknown {
   return out
 }
 
+/** `tasks cancel`: the Task shaped as `tasks list` shapes one, its cancel record, the Tasks built on it that stay pending,
+ *  and that the cancel was made before (universal agents Task 14). */
+function shapeCancelled(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
+  const out = pick(['task', 'cancelled', 'dependents', 'repeated'], body)
+  if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
+  if (out.cancelled !== null && typeof out.cancelled === 'object' && !Array.isArray(out.cancelled)) out.cancelled = pick(['by', 'at', 'reason', 'confirmed'], out.cancelled)
+  return out
+}
+
 /** `events-poll`: the page of events, the cursor to read on from, and whether events before it were lost. */
 function shapeEventPage(body: unknown): unknown {
   if (body === null || typeof body !== 'object') return body
@@ -313,6 +323,7 @@ export function publicFor(cmd: string, body: unknown): unknown {
   if (cmd === 'tasks-delegate') return shapeDelegated(body)
   if (cmd === 'tasks-revise') return shapeRevised(body)
   if (cmd === 'tasks-review') return shapeReviewRequested(body)
+  if (cmd === 'tasks-cancel') return shapeCancelled(body)
   if (AGENT_PROFILE_COMMANDS.has(cmd)) return shapeAgentProfiles(body)
   // Own keys only: a command named like an Object.prototype key ('constructor') is not in the table
   const fields = Object.hasOwn(SHAPE, cmd) ? SHAPE[cmd] : undefined

@@ -1173,6 +1173,21 @@ ${data.deduplicated === true ? `revised before with this key: still revision ${S
       return `${fields(task)}
 reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${note}`
     }
+    // Universal agents Task 14: the Task, then whether its stop was seen, and the Tasks left waiting on it
+    case 'tasks-cancel': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      const record = data.cancelled !== null && typeof data.cancelled === 'object' ? (data.cancelled as Record<string, unknown>) : {}
+      const dependents = Array.isArray(data.dependents) ? (data.dependents as unknown[]).map(String) : []
+      const stop =
+        record.confirmed === true
+          ? 'cancelled: the stop was seen'
+          : 'cancelled: the stop is not confirmed yet, so its work may still be running (tasks result says unknown until it is)'
+      return `${fields(task)}
+${data.repeated === true ? `cancelled before, by ${String(record.by)} at ${String(record.at)}; ` : ''}${stop}${
+        dependents.length > 0 ? `
+left pending: ${dependents.join(', ')}` : ''
+      }`
+    }
     case 'projects-find':
     case 'runs-get':
     case 'questions-get':
@@ -1303,8 +1318,9 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
     const id = (v as { id?: unknown }).id
     if (typeof id === 'string') ids.push(id)
   }
-  // The Task it made or found again (universal agents Task 10), sent back (Task 12) or put before a reviewer (Task 13)
-  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-review') {
+  // The Task it made or found again (universal agents Task 10), sent back (Task 12), put before a reviewer (Task 13) or
+  // cancelled (Task 14)
+  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-review' || cmd === 'tasks-cancel') {
     take(data.task)
     return ids.join('\n')
   }

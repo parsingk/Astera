@@ -11,10 +11,13 @@
 // - A Dispatch closed under the run, and a dispose, end it silently: the process is killed and nothing is recorded.
 // - A Task moved out of `reviewing` ends it too, and the run closes its own Dispatch as unproven (`closeMoved`) and nothing
 //   else: no Gate, no settle, the Task untouched. Left open, that Dispatch would refuse the Task's next start.
+// - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
+//   reviewer's exit, when it is seen, or at once when no process was started, confirms the cancel (cancelTask.ts
+//   observeStopEnd). An exit never reported confirms nothing.
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { codeSuffix } from '../../agents/errors'
-import { AcpFailure, killOnce, openAcpSession, type AcpSession } from '../../acp/client'
+import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
@@ -24,6 +27,7 @@ import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
 import { sameTaskReviewer } from '../reviewer'
+import { observeStopEnd } from '../cancelTask'
 import type { Provider } from '../../providers/meta'
 import { specFileName } from './coordinator'
 import { workRanSandboxed } from './checkSandbox'
@@ -164,6 +168,8 @@ export function createExternalReviews(c: {
     }
     const timeoutMs = ext.timeoutMs ?? EXTERNAL_REVIEW_TIMEOUT_MS
     let proc: ProcLike | undefined
+    /** Settles when the reviewer's process is seen to end; absent while none was started. */
+    let exited: Promise<void> | undefined
     let session: AcpSession | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let poll: ReturnType<typeof setInterval> | undefined
@@ -300,7 +306,9 @@ export function createExternalReviews(c: {
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls
       try {
         // Killed once, however many ends call `stop` and whatever the session's close did before (final fix wave D2)
-        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
+        const watched = watchExit(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
+        exited = watched.exited
+        proc = killOnce(watched.proc)
       } catch (e) {
         return await fail(`the external reviewer ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -395,6 +403,21 @@ export function createExternalReviews(c: {
       await fail(reasonOf(e))
     } finally {
       stop()
+      void endSeen(d.id, exited)
+    }
+  }
+
+  /** Reports the end of a run back to a cancel that closed its Dispatch (universal agents Task 14), as the external
+   *  agent's run does (externalWork.ts): once the process is seen to end, or at once when none was started. An exit never
+   *  reported records nothing; a Dispatch no cancel closed is left as it is, and a disposed driver records nothing. */
+  async function endSeen(dispatchId: string, exit: Promise<void> | undefined): Promise<void> {
+    try {
+      if (exit !== undefined) await exit
+      if (disposed) return
+      const next = observeStopEnd(c.getState(), (x) => x.id === dispatchId)
+      if (next !== null) await c.setState(next)
+    } catch (e) {
+      c.log(`external review dispatch=${dispatchId}: the end of its stop could not be recorded: ${String(e)}`)
     }
   }
 

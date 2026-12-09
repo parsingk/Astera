@@ -217,6 +217,8 @@ const LISTING: Record<string, readonly string[]> = {
   'tasks-revise': ['astera tasks list'],
   // The Task `--task` names, and the reviewer `--reviewer` names, an `agents eligible` ref (universal agents Task 13)
   'tasks-review': ['astera tasks list', 'astera agents eligible'],
+  // The Task `--task` names (universal agents Task 14)
+  'tasks-cancel': ['astera tasks list'],
   // 못 찾는 것은 `--job` 의 계획이다. 명사 규칙은 첫 대시에서 잘라 `run` 을 명사로 읽는다.
   'run-configs-list': ['astera jobs list'],
   'task-update': ['astera tasks list'],

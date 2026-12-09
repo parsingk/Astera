@@ -41,8 +41,8 @@ export const PLUGIN_SENSITIVE_COMMANDS: ReadonlySet<string> = new Set(['jobs-cre
  *  what keeps them from a plugin. So is `tasks delegate` (universal agents Task 10): handing work to any agent, an
  *  external one that runs outside any sandbox included, is no `tasks.write`, and only a Run's coordinator may do it from
  *  inside an agent session. `tasks result` (Task 11) is the same: no permission names it, and so is `tasks revise`
- *  (Task 12), which sets a Task's agent going again, and `tasks review` (Task 13), which starts a reviewer of the caller's
- *  choosing. */
+ *  (Task 12), which sets a Task's agent going again, `tasks review` (Task 13), which starts a reviewer of the caller's
+ *  choosing, and `tasks cancel` (Task 14), which stops a Task's work. */
 export const SDK_COMMANDS_CLOSED_TO_PLUGINS: ReadonlySet<string> = new Set([
   'agent-profiles-list',
   'agent-profiles-get',
@@ -52,7 +52,8 @@ export const SDK_COMMANDS_CLOSED_TO_PLUGINS: ReadonlySet<string> = new Set([
   'tasks-delegate',
   'tasks-result',
   'tasks-revise',
-  'tasks-review'
+  'tasks-review',
+  'tasks-cancel'
 ])
 
 /** Needs no permission: it reads only the receipts of the plugin that asks (receipts are kept per plugin). */

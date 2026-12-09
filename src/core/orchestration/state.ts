@@ -1855,7 +1855,7 @@ export function blockForReview(
  *  Delivery is replayed the now-nonexistent id is silently filtered out and an empty batch comes
  *  back under the same delivery id — and if the coordinator mistakes that for "nothing new" and
  *  skips the ack, that Delivery stays open forever and no message after it is ever delivered. */
-const settlePendingQuestions = (ms: Message[], dispatchId: string): Message[] =>
+export const settlePendingQuestions = (ms: Message[], dispatchId: string): Message[] =>
   ms.map((m) =>
     m.type === 'question' && m.dispatchId === dispatchId && !m.answered
       ? { ...m, answered: true, answerBody: '' }

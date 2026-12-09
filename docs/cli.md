@@ -960,6 +960,7 @@ astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,â€
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
 astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
+astera tasks   cancel --task <taskId> [--reason <text>]
 astera tasks   dispatch --id <taskId>
 astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
 astera tasks   findings --task <taskId>
@@ -1350,6 +1351,28 @@ in gone, nobody to follow the verdict up (`then ask for the review`), and for a 
 or carried through GitHub. A reviewer that may not take the role is a 2 with its reason, and an id nothing has is a 4.
 A person may ask for any task; from inside an agent session only for a task of a run that session coordinates (5
 otherwise), and a worker session is refused with 5. Answered by the Host.
+
+**`tasks cancel --task <taskId>` stops a task's work, and says whether the stop was seen.** Every open attempt of the
+task, its work or its review, is closed as `worker-stop` closes one, and the process behind it is stopped: an account
+worker's session is ended as `worker-stop` ends it, and an external agent is asked to cancel its turn, then ended. The
+task fails with its `cancelled` record: who cancelled it (`person`, or the session that asked), when, the `--reason`
+(at most 2000 characters) and `confirmed`. The answer is the task, the record, and the tasks built on it, which stay
+pending:
+
+```json
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"failed","cancelled":{"by":"person","at":"2026-12-10T09:00:00.000Z","reason":"not needed","confirmed":true}},"cancelled":{"by":"person","at":"2026-12-10T09:00:00.000Z","reason":"not needed","confirmed":true},"dependents":["tsk_8"]}}
+```
+
+`confirmed` is true only once the end of every process the cancel stopped was seen, or at once when nothing of the
+task was running (a pending, ready or blocked task). The answer waits a few seconds for that; when it says `false`,
+the work may still be running, and an end seen later still confirms it. Until then `tasks result` says `unknown`, and
+`cancelled` once it is confirmed. A question left open on the task is closed, and a report that arrives after the
+cancel changes nothing. The run's outcome reads the cancelled task as any failed one. A second cancel answers the
+first record as it is, with `repeated: true`, and changes nothing. It is a 6 for a completed task, one that already
+failed otherwise, a lifecycle task (stop the run instead), a task of a job's plan, a session held by `worker-retain`
+(release it first) and a worker still starting (try again in a moment); an id nothing has is a 4. A person may cancel
+any task; from inside an agent session only a task of a run that session coordinates (5 otherwise), and a worker
+session is refused with 5. Answered by the Host.
 
 **`tasks dispatch --id <taskId>` places one ready task now**, for a person or a script. The Host
 places it the way its own loop places a task: the task's first account (logged in, of the right
@@ -2064,12 +2087,12 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-fifty tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+fifty-one tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision and put it before a chosen reviewer, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
-Settings (CLI tab). The nine Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `run_job`, `stop_run`,
+and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision, put it before a chosen reviewer and cancel it, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+Settings (CLI tab). The ten Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `cancel_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and
 `regenerate_work_record`. See [MCP](mcp.md).

@@ -175,6 +175,10 @@ import { eligibleAgents } from '../agents/eligible'
 import { delegateTask } from './delegate'
 import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
 import { requestReview } from './reviewRequest'
+import { cancelTask, observeStopEnd } from './cancelTask'
+import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
+import { CANCEL_WAIT_MS } from '../acp/client'
+import { GROUP_KILL_GRACE_MS } from '../sessions/nodeProcFactory'
 import { collaborationResultOf } from './collabResult'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
@@ -460,6 +464,9 @@ export interface OrchServerDeps {
   /** How long `runs resume` waits for a stopped coordinator's slot to empty before it refuses (review
    *  fix round 1, I2). Absent means RESUME_STOP_WAIT_MS; tests shorten it. */
   resumeStopWaitMs?: number
+  /** How long `tasks cancel` waits for the end of what it stopped to be seen before it answers (universal agents Task
+   *  14). Absent means CANCEL_SEEN_WAIT_MS; tests shorten it. */
+  cancelWaitMs?: number
   /** Records a `check --wait` long-poll entering, for this Run and caller session; the returned
    *  function records its exit (final round 2, I-A; checkWaits.ts). Optional: the Host's command server,
    *  where every CLI call is served, wires it; the app serves no session's `check` and does not. */
@@ -1159,7 +1166,9 @@ const COORDINATOR_ONLY = new Set([
   // A worker sending a Task back to be done again is too (universal agents Task 12).
   'tasks-revise',
   // So is a worker putting a Task before a reviewer of its choosing (universal agents Task 13).
-  'tasks-review'
+  'tasks-review',
+  // And a worker stopping a Task's work, as its worker-stop is (universal agents Task 14).
+  'tasks-cancel'
 ])
 
 /** Session-task commands answer to the work-unit tracking toggle, not the orchestration one. They
@@ -1319,6 +1328,12 @@ export { FOLLOW_WINDOW_MS }
  *  waits EXIT_DEFER_MS (3 s) after the process exits, so a stop that landed has emptied the slot well
  *  within this. */
 export const RESUME_STOP_WAIT_MS = 10_000
+/** How long `tasks cancel` waits for the end of what it stopped to be seen (universal agents Task 14): the stop and kill
+ *  graces the code already has, added up along the slowest path, an external agent's. Its run sees the closed Dispatch at
+ *  its next poll (EXTERNAL_OPEN_POLL_MS), lets the agent end its turn (CANCEL_WAIT_MS), then kills its process group,
+ *  which has GROUP_KILL_GRACE_MS before SIGKILL. An account worker's session end reaches handleExit EXIT_DEFER_MS (3 s)
+ *  after the exit, within it. Past it the answer says unconfirmed, and an end seen later still confirms the cancel. */
+export const CANCEL_SEEN_WAIT_MS = EXTERNAL_OPEN_POLL_MS + CANCEL_WAIT_MS + GROUP_KILL_GRACE_MS
 export const FOLLOW_WINDOW_MAX_MS = 60_000
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -5766,6 +5781,25 @@ export async function handleCommand(
         args
       )
     }
+    case 'tasks-cancel':
+      // A Task's work stopped, and whether the stop was seen (universal agents Task 14, the plan's task-cancel).
+      // cancelTask.ts has the command; the close is worker-stop's, and so is the kill of an account worker's session
+      // (an external agent's or reviewer's run ends on its own once it sees its Dispatch closed). Both refusals of
+      // worker-stop hold: a retained session, and a start still in flight.
+      return cancelTask(
+        {
+          state: () => deps.getState(),
+          now,
+          caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
+          stillStarting: (open) => stillStarting(open, now),
+          release: async (d) => {
+            if (releases(d)) await deps.releaseWorker({ dispatchId: d.id })
+          },
+          commit: (n) => deps.setState(n),
+          waitMs: deps.cancelWaitMs ?? CANCEL_SEEN_WAIT_MS
+        },
+        args
+      )
     case 'tasks-result': {
       // What a Task came to, the worker's words apart from the Host's own evidence (universal agents Task 11). A read.
       const id = str(args.task) ?? str(args.taskId) ?? str(args.id)
@@ -6544,6 +6578,10 @@ export async function handleExit(
     return
   }
   const now = deps.now?.() ?? new Date().toISOString()
+  // A session a cancel stopped (`tasks cancel`, universal agents Task 14): its end is seen now, which confirms the
+  // cancel once it was the last of its stops. The Dispatch is closed already, so nothing below acts on it.
+  const seen = observeStopEnd(deps.getState(), (d) => d.sessionId === e.sessionId)
+  if (seen !== null) await deps.setState(seen)
   // The probe needs the provider and sessionId, and those are only on the Dispatch before it closes.
   const open = deps.getState().dispatches.find((d) => d.sessionId === e.sessionId && !d.endedAt)
   let limitResetsAt: number | null = null

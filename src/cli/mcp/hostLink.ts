@@ -19,9 +19,9 @@ export interface HostLink {
 const isFailure = (c: HostConnection | ConnectFailure): c is ConnectFailure => 'error' in c
 
 /** The commands sent with the session the server serves (plugin agent tools design §2): a plugin tool call, which asks
- *  whose call it is, and `tasks-delegate`, `tasks-revise` and `tasks-review` (universal agents Tasks 10, 12 and 13), which
- *  an agent may send only for a Run its session coordinates. */
-const SESSION_COMMANDS: ReadonlySet<string> = new Set(['plugins-call', 'tasks-delegate', 'tasks-revise', 'tasks-review'])
+ *  whose call it is, and `tasks-delegate`, `tasks-revise`, `tasks-review` and `tasks-cancel` (universal agents Tasks 10,
+ *  12, 13 and 14), which an agent may send only for a Run its session coordinates. */
+const SESSION_COMMANDS: ReadonlySet<string> = new Set(['plugins-call', 'tasks-delegate', 'tasks-revise', 'tasks-review', 'tasks-cancel'])
 
 export function openHostLink(a: {
   connect(): Promise<HostConnection | ConnectFailure>

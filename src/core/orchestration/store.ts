@@ -209,6 +209,8 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
 function narrowDispatchExtras(d: Record<string, unknown>): void {
   if (d.revision !== undefined && !isRev(d.revision, 1)) delete d.revision
   if (d.independence !== undefined && !(REVIEW_INDEPENDENCE as readonly unknown[]).includes(d.independence)) delete d.independence
+  // Whether a cancel's stop was seen (universal agents Task 14): a boolean or nothing
+  if (d.exitObserved !== undefined && typeof d.exitObserved !== 'boolean') delete d.exitObserved
   if (d.report !== undefined) {
     if (typeof d.report === 'string') d.report = capReport(d.report)
     else delete d.report

@@ -749,3 +749,41 @@ describe('astera.tasks.review', () => {
     expect((await rejection(old.astera.tasks.review('tsk_1', { reviewer: 'acc_x1' }))).code).toBe('VERSION_MISMATCH')
   })
 })
+
+// Universal agents Task 14: a Task's work stopped, as `astera tasks cancel` sends it
+describe('astera.tasks.cancel', () => {
+  const TASK = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'failed', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T' }
+  const answers = {
+    'tasks-cancel': (a: Record<string, unknown>) =>
+      ok({
+        task: { ...TASK, hostPlaced: true, cancelled: { by: 'person', at: 'T', ...(a.reason !== undefined ? { reason: a.reason } : {}), confirmed: false } },
+        cancelled: { by: 'person', at: 'T', ...(a.reason !== undefined ? { reason: a.reason } : {}), confirmed: false, hidden: 1 },
+        dependents: ['tsk_2'],
+        other: 1
+      })
+  }
+
+  it('sends the Task and the reason as the Host names them, and answers the public shape', async () => {
+    const { host, astera } = await setup(answers)
+    const r = await astera.tasks.cancel('tsk_1', { reason: 'not needed' }, { requestId: 'req-1' })
+    const record = { by: 'person', at: 'T', reason: 'not needed', confirmed: false }
+    expect(r).toEqual({ task: { ...TASK, cancelled: record }, cancelled: record, dependents: ['tsk_2'] })
+    await astera.tasks.cancel('tsk_1')
+    expect(sent(host)).toEqual([
+      ['tasks-cancel', { task: 'tsk_1', reason: 'not needed' }, 'req-1'],
+      ['tasks-cancel', { task: 'tsk_1' }, undefined]
+    ])
+  })
+
+  it('refuses an empty Task id or reason before sending, and an answer of another shape', async () => {
+    const { host, astera } = await setup(answers)
+    expect((await rejection(astera.tasks.cancel(''))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.cancel('tsk_1', { reason: '' }))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.cancel('tsk_1', { reason: 7 as never }))).code).toBe('INVALID_ARGUMENTS')
+    expect(sent(host)).toEqual([])
+    const bad = await setup({ 'tasks-cancel': () => ok({ task: TASK }) })
+    expect((await rejection(bad.astera.tasks.cancel('tsk_1'))).code).toBe('FAILED')
+    const old = await setup({})
+    expect((await rejection(old.astera.tasks.cancel('tsk_1'))).code).toBe('VERSION_MISMATCH')
+  })
+})

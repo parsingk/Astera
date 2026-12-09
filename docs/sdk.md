@@ -150,7 +150,7 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 | `projects` | `projects.list`, `projects.get` | `astera projects list`, `get` |
 | `jobs` | `jobs.list`, `jobs.get`, `jobs.create`, `jobs.run`, `jobs.wait` | `astera jobs list`, `get`, `create`, `run`, `wait` |
 | `runs` | `runs.list`, `runs.get`, `runs.wait`, `runs.follow`, `runs.stop`, `runs.resume` | `astera runs list`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate`, `tasks.result`, `tasks.revise`, `tasks.review` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate`, `result`, `revise`, `review` |
+| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate`, `tasks.result`, `tasks.revise`, `tasks.review`, `tasks.cancel` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate`, `result`, `revise`, `review`, `cancel` |
 | `questions` | `questions.list`, `questions.get`, `questions.answer` | `astera questions list`, `get`, `answer` |
 | `completion` | `completion.get` | MCP's `get_completion` |
 | `agentProfiles` | `agentProfiles.list`, `agentProfiles.get` | `astera agent-profiles list`, `show` |
@@ -369,6 +369,16 @@ makes the agent that did the work `CONFLICT`. `revision` must be the current one
 once the work has moved on. A reviewer that may not take the role is `INVALID_ARGUMENTS` with its reason. From inside an
 agent session only the Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers
 `VERSION_MISMATCH`.
+
+`tasks.cancel(taskId, { reason? })` stops a Task's work, as `astera tasks cancel` does: every open attempt of it, its
+work or its review, is closed and the process behind it stopped, and the Task fails with its `cancelled` record. It
+answers a `CancelledTask`: `{ task, cancelled: { by, at, reason?, confirmed }, dependents }`, where `dependents` are the
+Tasks built on it, which stay pending. `confirmed` is true only once the end of every process the cancel stopped was
+seen, or at once when nothing of the Task was running; the answer waits a few seconds for that, and an end seen later
+still confirms it (`tasks.result` says `unknown` until then, `cancelled` after). A second cancel answers the first
+record as it is, with `repeated: true`. It is `CONFLICT` for a completed Task, one that already failed otherwise, a
+lifecycle Task, a session held by worker-retain and a worker still starting. From inside an agent session only the
+Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers `VERSION_MISMATCH`.
 
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved
 one to, counted once), and `coordinatorTokens`, what the coordinator Astera started for the Run spent, apart from them;

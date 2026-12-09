@@ -200,6 +200,18 @@ describe('publicFor', () => {
     expect(publicFor('tasks-review', { task, review: { reviewer: 'x1', independence }, placedBy: 'hand', note: 'start it by hand' })).toMatchObject({ placedBy: 'hand', note: 'start it by hand' })
   })
 
+  // Universal agents Task 14: the Task shaped as tasks list shapes one, the record's own fields, and the dependents
+  it('tasks cancel shows the Task as tasks list does, its cancel record and the Tasks left pending', () => {
+    const record = { by: 'person', at: 'T', reason: 'r', confirmed: true }
+    const task = { id: 't1', hostPlaced: true, delegation: { by: 'person', key: 'k', at: 'T' }, cancelled: record }
+    expect(publicFor('tasks-cancel', { task, cancelled: { ...record, extra: 1 }, dependents: ['t2'], other: 1 })).toEqual({
+      task: { id: 't1', delegation: { by: 'person', at: 'T' }, cancelled: record },
+      cancelled: record,
+      dependents: ['t2']
+    })
+    expect(publicFor('tasks-cancel', { task, cancelled: record, dependents: [], repeated: true })).toMatchObject({ repeated: true })
+  })
+
   it('a task event publishes its delegation without the key', () => {
     const e = { id: 'ev_0123456789ab_3', type: 'task.started', sequence: 3, occurredAt: 'T', payload: { id: 't1', delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true } }
     const out = publicFor('events-poll', { events: [e], cursor: 'c', gap: false }) as { events: { payload: unknown }[] }

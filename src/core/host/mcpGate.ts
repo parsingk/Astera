@@ -63,6 +63,8 @@ export const MCP_CONTROL_COMMANDS = [
   'tasks-revise',
   // request_review (universal agents Task 13): a Task's current revision before a chosen reviewer
   'tasks-review',
+  // cancel_task (universal agents Task 14): a Task's work stopped
+  'tasks-cancel',
   // regenerate_work_record (E1 §5): a new write-up of one How It Works record, by the Host.
   'understanding-regenerate'
 ] as const

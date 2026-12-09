@@ -319,7 +319,8 @@ export interface Task {
   readonly revisionRequests?: readonly { readonly revision: number; readonly instruction: string; readonly by: string; readonly at: string }[]
   /** Who reviews the Task: one agent, or the accounts to choose from. */
   readonly reviewer?: { readonly agentId: string } | { readonly accountIds: readonly string[] }
-  readonly cancelled?: { readonly by: string; readonly at: string; readonly reason?: string; readonly confirmed: boolean }
+  /** Cancelled with `tasks.cancel`: see TaskCancel. */
+  readonly cancelled?: TaskCancel
   readonly validateConfigId?: string
   readonly validateConfigIds?: readonly string[]
   readonly checks?: readonly CheckResult[]
@@ -424,6 +425,25 @@ export interface ReviewRequested {
   readonly placedBy?: 'hand'
   /** With `placedBy`: what to do, in words. */
   readonly note?: string
+}
+
+/** A Task's cancel (universal agents Task 14): who cancelled it (a session id, or `person`), when, why, and whether its
+ *  stop was confirmed. `confirmed` is true only once the end of every process the cancel stopped was seen, or at once
+ *  when nothing of the Task was running; until then `tasks.result` says `unknown`. */
+export interface TaskCancel {
+  readonly by: string
+  readonly at: string
+  readonly reason?: string
+  readonly confirmed: boolean
+}
+
+/** What `tasks.cancel` answers (universal agents Task 14): the Task, failed, its cancel record, and the Tasks built on it,
+ *  which stay pending. `repeated` when the Task had been cancelled before: the record is that first one, as it is. */
+export interface CancelledTask {
+  readonly task: Task
+  readonly cancelled: TaskCancel
+  readonly dependents: readonly string[]
+  readonly repeated?: true
 }
 
 /** What an agent profile asks of a session's permission prompts: `inherit` follows Astera's own setting, `bypass` runs

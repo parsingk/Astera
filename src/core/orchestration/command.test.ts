@@ -12616,3 +12616,230 @@ describe('tasks-review (task-review)', () => {
   })
 })
 
+
+// Universal agents Task 14: `tasks cancel` (the plan's task-cancel) stops a Task's work and says whether the stop was seen.
+// `confirmed` is true only once the end of every process it stopped was observed (spec §3.5 OUTCOME_UNKNOWN): an account
+// worker's session exit reaching handleExit, here. An end seen after the answer still confirms it.
+describe('tasks-cancel (task-cancel)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  /** A Run its coordinator `coordC` drives: Task A as `a` says (dispatched by default), B built on A and C on B, pending. */
+  const seeded = (a: Partial<Task> = {}, dispatches: Dispatch[] = []): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jC', objective: 'o', cwd: dir, createdAt: NOW, coordinatorAccountId: 'acc1' }],
+    runs: [{ id: 'rC', jobId: 'jC', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'coordC' }],
+    tasks: [
+      { id: 'tA', runId: 'rC', title: 'A', spec: 'do A', deps: [], accountIds: ['acc1'], status: 'dispatched', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW, ...a },
+      { id: 'tB', runId: 'rC', title: 'B', spec: 'do B', deps: ['tA'], accountIds: ['acc1'], status: 'pending', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW },
+      { id: 'tC', runId: 'rC', title: 'C', spec: 'do C', deps: ['tB'], accountIds: ['acc1'], status: 'pending', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+    ],
+    dispatches
+  })
+  /** Task A's attempt on account session `wA`, open unless `x` closes it. */
+  const attempt = (x: Partial<Dispatch> = {}): Dispatch => ({
+    id: 'dA1', taskId: 'tA', provider: 'codex', accountId: 'acc1', sessionId: 'wA', cwd: dir, specPath: 'x', startedAt: NOW, workerState: 'ready', retained: false, ...x
+  })
+  const working = (): OrchState => seeded({}, [attempt()])
+  /** `wait` is how long the answer waits for the stop to be seen; `onRelease` runs as each session is killed. */
+  const setup = (initial: OrchState, o: { wait?: number; onRelease?: (dispatchId: string, deps: OrchServerDeps) => void } = {}) => {
+    const released: string[] = []
+    const deps: OrchServerDeps & { state: OrchState } = Object.assign(makeDeps(initial), {
+      cancelWaitMs: o.wait ?? 150,
+      releaseWorker: async (a: { dispatchId: string }) => {
+        released.push(a.dispatchId)
+        o.onRelease?.(a.dispatchId, deps)
+      }
+    })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'tasks-cancel') => handleCommand(deps, caller, cmd, args)
+    return {
+      deps,
+      as,
+      released,
+      task: (id = 'tA') => deps.getState().tasks.find((t) => t.id === id)!,
+      dispatch: (id = 'dA1') => deps.getState().dispatches.find((d) => d.id === id)!
+    }
+  }
+  type Answer = { task: Task; cancelled: NonNullable<Task['cancelled']>; dependents: string[]; repeated?: true }
+  const body = (r: { body: unknown }) => r.body as Answer
+
+  it('a completed Task is 409, and so is one that already failed; nothing changes', async () => {
+    for (const [status, error] of [
+      ['completed', 'task tA is completed: its work is done, and a completed Task is not cancelled'],
+      ['failed', 'task tA has already failed: there is no work of it to stop']
+    ] as const) {
+      const x = setup(seeded({ status }))
+      const before = JSON.stringify(x.deps.getState())
+      expect(await x.as(person, { task: 'tA' })).toEqual({ status: 409, body: { error } })
+      expect(JSON.stringify(x.deps.getState())).toBe(before)
+      expect(x.released).toEqual([])
+    }
+  })
+
+  it('a pending or ready Task fails at once, confirmed since nothing ran; the Tasks built on it stay pending and are listed', async () => {
+    for (const status of ['pending', 'ready'] as const) {
+      const x = setup(seeded({ status }))
+      const r = await x.as(person, { task: 'tA', reason: '  not needed any more  ' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(body(r)).toEqual({
+        task: expect.objectContaining({ id: 'tA', status: 'failed' }),
+        cancelled: { by: 'person', at: NOW, reason: 'not needed any more', confirmed: true },
+        dependents: ['tB', 'tC']
+      })
+      expect(x.task()).toMatchObject({ status: 'failed', cancelled: { by: 'person', at: NOW, reason: 'not needed any more', confirmed: true } })
+      expect([x.task('tB').status, x.task('tC').status]).toEqual(['pending', 'pending'])
+      // The Run's outcome follows the rules every failed Task's does: its pending Tasks keep it running
+      expect(outcomeOf(x.deps.getState(), 'rC')).toBe('running')
+    }
+  })
+
+  it('a working account worker is stopped as worker-stop stops it, and the cancel is confirmed once its session end is seen', async () => {
+    // The session's exit reaches handleExit within the wait: the answer is confirmed
+    const seen = setup(working(), { wait: 2_000, onRelease: (_id, deps) => void setTimeout(() => void handleExit(deps, { sessionId: 'wA', exitCode: 0 }), 30) })
+    const r = await seen.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(seen.released).toEqual(['dA1'])
+    expect(body(r).cancelled).toEqual({ by: 'person', at: NOW, confirmed: true })
+    expect(seen.dispatch()).toMatchObject({ endedAt: NOW, workerState: 'stopped', closedBy: 'stop', exitObserved: true })
+    expect(seen.dispatch().outcome).toBeUndefined()
+    expect(seen.task()).toMatchObject({ status: 'failed', cancelled: { confirmed: true } })
+    const result = await seen.as(person, { task: 'tA' }, 'tasks-result')
+    expect(result.body).toMatchObject({ status: 'cancelled', taskStatus: 'failed' })
+  })
+
+  it('a session end not seen within the wait leaves the cancel unconfirmed, and tasks result says unknown; seen later, it confirms it', async () => {
+    const x = setup(working(), { wait: 100 })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).cancelled).toEqual({ by: 'person', at: NOW, confirmed: false })
+    expect(x.dispatch()).toMatchObject({ closedBy: 'stop', exitObserved: false })
+    const unknown = await x.as(person, { task: 'tA' }, 'tasks-result')
+    expect(unknown.body).toMatchObject({ status: 'unknown', limitations: expect.arrayContaining(['the cancel is not confirmed']) })
+    // An exit of another session confirms nothing
+    await handleExit(x.deps, { sessionId: 'elsewhere', exitCode: 0 })
+    expect(x.task().cancelled?.confirmed).toBe(false)
+    // A session lost sight of is not an end
+    await handleExit(x.deps, { sessionId: 'wA', exitCode: PTY_LOST_SIGHT_EXIT_CODE })
+    expect(x.task().cancelled?.confirmed).toBe(false)
+    // The Host sees the session end after the answer: the record says so through the normal commit
+    await handleExit(x.deps, { sessionId: 'wA', exitCode: 1 })
+    expect(x.task().cancelled).toEqual({ by: 'person', at: NOW, confirmed: true })
+    expect(x.dispatch().exitObserved).toBe(true)
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('a reviewing Task’s open review is stopped too, and confirmed by its session’s end', async () => {
+    const review = attempt({ id: 'dR1', sessionId: 'rev1', review: true })
+    const done = attempt({ outcome: 'succeeded', endedAt: NOW, workerState: 'stopped' })
+    const x = setup(seeded({ status: 'reviewing', reviewRequested: true }, [done, review]), { wait: 2_000, onRelease: (_id, deps) => void setTimeout(() => void handleExit(deps, { sessionId: 'rev1', exitCode: 0 }), 30) })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(x.released).toEqual(['dR1'])
+    expect(body(r).cancelled.confirmed).toBe(true)
+    expect(x.dispatch('dR1')).toMatchObject({ closedBy: 'stop', exitObserved: true })
+    // The attempt that had already ended is not the cancel's
+    expect(x.dispatch('dA1')).not.toHaveProperty('exitObserved')
+    expect(x.dispatch('dA1')).not.toHaveProperty('closedBy')
+  })
+
+  it('a report after the cancel is refused by the closed Dispatch: answered alreadyReported, and nothing changes', async () => {
+    const x = setup(working(), { wait: 50 })
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    const before = JSON.stringify(x.deps.getState())
+    const late = await x.as({ sessionId: 'wA', role: 'cli' }, { type: 'worker_done', taskId: 'tA', dispatchId: 'dA1', outcome: 'succeeded', subject: 'done', body: 'I finished.' }, 'send')
+    expect(late).toEqual({ status: 200, body: 'alreadyReported' })
+    expect(JSON.stringify(x.deps.getState())).toBe(before)
+    expect(x.task()).toMatchObject({ status: 'failed', cancelled: { by: 'person' } })
+    expect(x.task().result).toBeUndefined()
+  })
+
+  it('a blocked Task is cancelled and its open question closed as superseded; one already answered stays as it was', async () => {
+    const s = seeded({ status: 'blocked' })
+    const gates = [
+      { id: 'g1', runId: 'rC', taskId: 'tA', question: 'retry?', status: 'open' as const, createdAt: NOW },
+      { id: 'g0', runId: 'rC', taskId: 'tA', question: 'old?', status: 'resolved' as const, resolution: 'retry', resolvedAt: NOW, createdAt: NOW }
+    ]
+    const x = setup({ ...s, gates })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).cancelled.confirmed).toBe(true)
+    expect(x.deps.getState().gates).toEqual([
+      { ...gates[0], status: 'resolved', resolution: 'superseded by the cancel', resolvedAt: NOW },
+      gates[1]
+    ])
+    // Answering the closed question does not bring the Task back: it was answered already
+    await x.as(person, { id: 'g1', resolution: 'retry' }, 'gate-resolve')
+    expect(x.task().status).toBe('failed')
+    expect(x.deps.getState().gates[0].resolution).toBe('superseded by the cancel')
+  })
+
+  it('a second cancel answers the first record as it is, repeated, and changes nothing', async () => {
+    const x = setup(seeded({ status: 'ready' }))
+    expect((await x.as(person, { task: 'tA', reason: 'first' })).status).toBe(200)
+    const before = JSON.stringify(x.deps.getState())
+    const again = await x.as({ sessionId: 'coordC', role: 'mcp' }, { task: 'tA', reason: 'second' })
+    expect(again.status).toBe(200)
+    expect(body(again)).toEqual({
+      task: expect.objectContaining({ id: 'tA', status: 'failed' }),
+      cancelled: { by: 'person', at: NOW, reason: 'first', confirmed: true },
+      dependents: ['tB', 'tC'],
+      repeated: true
+    })
+    expect(JSON.stringify(x.deps.getState())).toBe(before)
+  })
+
+  it('a worker is refused, and an agent that does not coordinate the Run; its coordinator, a person and the app may', async () => {
+    const x = setup(working())
+    expect(await x.as({ sessionId: 'wA', role: 'cli' }, { task: 'tA' })).toEqual({ status: 403, body: { error: 'worker sessions cannot call tasks-cancel' } })
+    expect(await x.as({ sessionId: 'stranger', role: 'cli' }, { task: 'tA' })).toEqual({ status: 403, body: { error: 'run rC is not a Run this session coordinates' } })
+    expect((await x.as({ sessionId: '', role: 'mcp' }, { task: 'tA' })).status).toBe(403)
+    expect(x.task().status).toBe('dispatched')
+    expect(x.released).toEqual([])
+    const byCoordinator = await setup(working(), { wait: 0 }).as({ sessionId: 'coordC', role: 'mcp' }, { task: 'tA' })
+    expect(byCoordinator.status, JSON.stringify(byCoordinator.body)).toBe(200)
+    expect(body(byCoordinator).cancelled.by).toBe('coordC')
+    for (const caller of [person, { sessionId: APP_CALLER }, { sessionId: '', role: 'app' as const }]) {
+      const y = setup(working(), { wait: 0 })
+      const r = await y.as(caller, { task: 'tA' })
+      expect(r.status, JSON.stringify(caller)).toBe(200)
+      expect(body(r).cancelled.by).toBe('person')
+    }
+  })
+
+  it('refuses what it cannot stop or name: a retained session, a start still in flight, a lifecycle Task, a plan’s Task, bad input', async () => {
+    const retained = setup(seeded({}, [attempt({ retained: true })]))
+    expect(await retained.as(person, { task: 'tA' })).toEqual({
+      status: 409,
+      body: { error: 'dispatch is retained: dA1 (a session held by worker-retain is not stopped); release it with worker-release first' }
+    })
+    const starting = setup(seeded({}, [attempt({ sessionId: 'pending:abc', startedAt: NOW })]))
+    const refused = await starting.as(person, { task: 'tA' })
+    expect(refused).toMatchObject({ status: 409, body: { reason: 'still-starting' } })
+    for (const x of [retained, starting]) {
+      expect(x.task().status).toBe('dispatched')
+      expect(x.released).toEqual([])
+    }
+    const lifecycle = setup(seeded({ kind: 'lifecycle' }))
+    expect(await lifecycle.as(person, { task: 'tA' })).toEqual({ status: 409, body: { error: 'task tA carries its Run to GitHub; stop the Run instead' } })
+    const plan: OrchState = { ...seeded(), tasks: [{ id: 'tP', jobId: 'jC', title: 'P', spec: 's', deps: [], status: 'pending', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }] }
+    expect(await setup(plan).as(person, { task: 'tP' })).toEqual({ status: 409, body: { error: 'task tP belongs to no Run: a Job’s plan is not cancelled, a Task of its Run is' } })
+    const x = setup(working())
+    expect(await x.as(person, { task: 'nope' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
+    expect((await x.as(person, {})).status).toBe(400)
+    expect(await x.as(person, { task: 'tA', reason: 'x'.repeat(2_001) })).toEqual({ status: 400, body: { error: '--reason is at most 2000 characters' } })
+    expect((await x.as(person, { task: 'tA', reason: 7 })).status).toBe(400)
+    expect(x.task().status).toBe('dispatched')
+  })
+
+  it('the CLI reads `tasks cancel` and its flags, and the public shape is tasks list’s Task with the record and the dependents', async () => {
+    expect(parseArgs(['tasks', 'cancel', '--task', 'tA', '--reason', 'not needed'])).toMatchObject({ cmd: 'tasks-cancel', args: { task: 'tA', reason: 'not needed' } })
+    const r = await setup(seeded({ status: 'ready', hostPlaced: true, delegation: { by: 'person', key: 'k-secret', at: NOW } })).as(person, { task: 'tA' })
+    const shaped = publicFor('tasks-cancel', r.body) as Answer
+    expect(shaped.task.id).toBe('tA')
+    expect(shaped.cancelled).toEqual(body(r).cancelled)
+    expect(shaped.dependents).toEqual(['tB', 'tC'])
+    expect(shaped.task).not.toHaveProperty('hostPlaced')
+    expect(JSON.stringify(shaped)).not.toContain('k-secret')
+    const again = await setup(seeded({ status: 'failed', cancelled: body(r).cancelled })).as(person, { task: 'tA' })
+    expect(publicFor('tasks-cancel', again.body)).toMatchObject({ repeated: true })
+  })
+})

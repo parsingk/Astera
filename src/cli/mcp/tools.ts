@@ -1,11 +1,11 @@
-// The fifty MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12 and 13). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
+// The fifty-one MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12, 13 and 14). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
 import { LIST_LIMIT } from './lists'
 import { SESSION_TEXT_CAP } from './sessionText'
 import { LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_MAX } from '../../core/github/lifecycle'
-import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVISION_INSTRUCTION_MAX } from '../../core/orchestration/types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, CANCEL_REASON_MAX, DELEGATION_KEY_MAX, REVISION_INSTRUCTION_MAX } from '../../core/orchestration/types'
 
 export const MCP_LIMITS = {
   objective: 20_000,
@@ -595,6 +595,22 @@ const LISTED_TOOLS: ToolDef[] = [
       ...(i.revision !== undefined ? { revision: i.revision } : {}),
       ...(i.requireIndependent === true ? { requireIndependent: true } : {})
     })
+  },
+  // Universal agents Task 14: a Task's work stopped. Sent with the session the server serves (hostLink.ts), as
+  // request_revision is, so the Host knows whether that session coordinates the Task's Run.
+  {
+    name: 'cancel_task',
+    title: "Cancel a Task's work",
+    readOnly: false,
+    cmd: 'tasks-cancel',
+    description:
+      "Stop a Task's work: every open attempt of it, its work or its review, is closed and the process behind it stopped (an account worker's session is ended as `astera worker-stop` ends it, an external agent is asked to cancel its turn and then ended). The Task fails with its cancelled record: by, at, reason and confirmed. confirmed is true only once the end of every process the cancel stopped was seen, or at once when nothing of the Task was running; the answer waits a few seconds for that, and an end seen later still confirms it. Until then get_task_result says unknown, and cancelled once it is confirmed. A question left open on the Task is closed, and a report that arrives after the cancel changes nothing. The Tasks built on it stay pending, listed in dependents, and the Run's outcome reads the cancelled Task as any failed one. Answers { task, cancelled, dependents }; a second cancel answers the first record with repeated: true. Refused for a completed Task or one that already failed otherwise, a lifecycle Task, a session held by worker-retain, and a worker still starting. Only the Run's coordinator may call this tool: the server sends the Astera session it serves (ASTERA_SESSION), and the Host checks that this session coordinates the Task's Run. A worker is refused, and so is a client that passes no session; a person cancels with `astera tasks cancel` from their own shell, or the SDK, instead. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      taskId: id.describe('The Task to cancel, from list_tasks.'),
+      reason: z.string().min(1).max(CANCEL_REASON_MAX).optional().describe('Why, kept on the record.'),
+      requestId
+    },
+    args: (i) => ({ task: i.taskId, ...(i.reason !== undefined ? { reason: i.reason } : {}) })
   },
   {
     name: 'list_run_configs',

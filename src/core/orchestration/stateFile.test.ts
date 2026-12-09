@@ -270,6 +270,20 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     }
   })
 
+  // Universal agents Task 14: whether the end of a Dispatch a cancel stopped was seen, which confirms the cancel, is a
+  // boolean or nothing
+  it('a Dispatch keeps whether the end of the process a cancel stopped was seen, and loses any other value', async () => {
+    for (const seen of [true, false]) {
+      const s = await load((x) => { x.dispatches[0].exitObserved = seen })
+      expect(s.dispatches[0].exitObserved).toBe(seen)
+    }
+    for (const bad of ['true', 1, null]) {
+      const s = await load((x) => { x.dispatches[0].exitObserved = bad })
+      expect(s.dispatches[0]).not.toHaveProperty('exitObserved')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+  })
+
   it('a report over 20 000 characters is cut to its last 20 000', async () => {
     const long = 'x'.repeat(5) + 'y'.repeat(20_000)
     const s = await load((x) => { x.dispatches[0].report = long })
