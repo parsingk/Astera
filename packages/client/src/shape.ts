@@ -97,18 +97,25 @@ function pick(fields: readonly string[], obj: object): Record<string, unknown> {
   return out
 }
 
+/** Every Task publish path picks through here: a Task's delegation is public without the caller's idempotency key. */
+function pickTask(obj: object): Record<string, unknown> {
+  const task = pick(TASK, obj)
+  const d = task.delegation
+  if (d !== null && typeof d === 'object') {
+    const rest = { ...(d as Record<string, unknown>) }
+    delete rest.key
+    task.delegation = rest
+  }
+  return task
+}
+
 function shapeOne(cmd: string, fields: readonly string[], x: unknown): unknown {
   if (x === null || typeof x !== 'object') return x
-  const picked = pick(fields, x)
+  const picked = fields === TASK ? pickTask(x) : pick(fields, x)
   // `jobs get` folds the Run into `run`. What is folded is shaped by the same rules: a leak one layer down is still
   // a leak.
   const run = (x as { run?: unknown }).run
   if (cmd === 'jobs-get' && run !== null && typeof run === 'object') picked.run = pick(RUN, run)
-  // A Task's delegation is public without the caller's idempotency key.
-  if ((cmd === 'tasks-list' || cmd === 'tasks-add') && picked.delegation !== null && typeof picked.delegation === 'object') {
-    const { key: _key, ...rest } = picked.delegation as Record<string, unknown>
-    picked.delegation = rest
-  }
   if (cmd === 'sessions-read') {
     if (Array.isArray(picked.turns))
       picked.turns = picked.turns.map((t: unknown) => (t !== null && typeof t === 'object' ? pick(CHAT_TURN_FIELDS, t) : t))
@@ -230,7 +237,7 @@ function shapePayload(type: unknown, payload: unknown): unknown {
   if (kind === 'run' || kind === 'github') return pick(EVENT_RUN, payload)
   if (kind === 'question') return pick(QUESTION_FIELDS, payload)
   if (kind === 'task') {
-    const task = pick(TASK, payload)
+    const task = pickTask(payload)
     if ('checks' in task) task.checks = list(task.checks, CHECK_FIELDS)
     if ('reviewIssues' in task) task.reviewIssues = list(task.reviewIssues, REVIEW_ISSUE_FIELDS)
     return task

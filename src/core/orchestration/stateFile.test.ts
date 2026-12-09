@@ -196,10 +196,13 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
       reviewer: { accountIds: ['a1'] }, cancelled: { by: 'person', at: 'T', reason: 'r', confirmed: true }
     }
     const s = await load((x) => { Object.assign(x.tasks[0], task); x.dispatches[0].revision = 2; x.dispatches[0].report = 'body' })
-    expect(s.tasks[0]).toMatchObject(task)
-    expect(s.dispatches[0]).toMatchObject({ revision: 2, report: 'body' })
+    const { id, runId, title, spec, deps, status, result, filesModified, externalAgentId, validateConfigIds, checks, reviewIssues, reviewRequested, consecutiveFailures, createdAt, updatedAt, ...extra } = s.tasks[0]
+    expect(extra).toEqual(task)
+    expect({ revision: s.dispatches[0].revision, report: s.dispatches[0].report }).toEqual({ revision: 2, report: 'body' })
     const s2 = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d' } })
     expect(s2.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d' })
+    const s3 = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', accountIds: 5 } })
+    expect(s3.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d' })
   })
 
   it('malformed values are dropped on load, the Task is kept', async () => {

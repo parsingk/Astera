@@ -166,6 +166,12 @@ describe('publicFor', () => {
     expect(out[0]).toEqual({ id: 't1', delegation: { by: 'person', at: 'T' }, revision: 2, cancelled: { by: 'p', at: 'T', confirmed: true } })
   })
 
+  it('a task event publishes its delegation without the key', () => {
+    const e = { id: 'ev_0123456789ab_3', type: 'task.started', sequence: 3, occurredAt: 'T', payload: { id: 't1', delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true } }
+    const out = publicFor('events-poll', { events: [e], cursor: 'c', gap: false }) as { events: { payload: unknown }[] }
+    expect(out.events[0].payload).toEqual({ id: 't1', delegation: { by: 'person', at: 'T' } })
+  })
+
   // phase C 의 셋. 새 목록을 만들지 않는다 — 개체마다 한 목록이다(설계 §11).
   it('jobs create 는 계획으로, tasks add 는 Task 로 가린다', () => {
     expect(

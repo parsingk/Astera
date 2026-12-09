@@ -192,8 +192,9 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
   if (t.hostPlaced !== undefined && t.hostPlaced !== true) delete t.hostPlaced
   if (t.reviewer !== undefined) {
     const r = obj(t.reviewer)
-    const ok = !!r && (isStr(r.agentId) || (Array.isArray(r.accountIds) && r.accountIds.length > 0 && r.accountIds.every(isStr)))
-    if (!ok) delete t.reviewer
+    if (r && isStr(r.agentId)) t.reviewer = { agentId: r.agentId }
+    else if (r && Array.isArray(r.accountIds) && r.accountIds.length > 0 && r.accountIds.every(isStr)) t.reviewer = { accountIds: r.accountIds }
+    else delete t.reviewer
   }
   if (t.cancelled !== undefined) {
     const x = obj(t.cancelled)
