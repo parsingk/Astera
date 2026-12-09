@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow, GitStatusEntry, GitStatusSummary } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, blameRows, clickSelection, compareOf, dotsGraph, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, stashAfterReload, stashOnlyUntracked, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
+import { GIT_ROW_H, blameRows, clickSelection, compareOf, dotsGraph, graphColumnWidth, appendPage, commitDate, emptyHistory, batchHasFile, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, stashAfterReload, stashOnlyUntracked, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -60,6 +60,17 @@ describe('batchTouches', () => {
     expect(batchTouches('C:\\repo', batch('C:\\repo-other\\a.ts'), 'win32')).toBe(false)
     expect(batchTouches('/home/u/repo', batch('/home/u/Repo/a.ts'), 'linux')).toBe(false)
     expect(batchTouches('/home/u/repo', batch('/home/u/repo/a.ts'), 'linux')).toBe(true)
+  })
+})
+
+describe('batchHasFile', () => {
+  const batch = (...paths: string[]) => ({ parents: [], changes: paths.map((p) => ({ path: p, kind: 'change' as const })) })
+  it('says whether a change is the file itself, by its path in the work tree', () => {
+    expect(batchHasFile('C:\\repo', 'src/a.ts', batch('C:\\repo\\src\\a.ts'), 'win32')).toBe(true)
+    expect(batchHasFile('c:/Repo/', 'src/A.ts', batch('C:\\REPO\\src\\a.ts'), 'win32')).toBe(true)
+    expect(batchHasFile('C:\\repo', 'src/a.ts', batch('C:\\repo\\src\\b.ts', 'C:\\repo\\dist\\a.ts'), 'win32')).toBe(false)
+    expect(batchHasFile('/home/u/repo', 'a.ts', batch('/home/u/repo/a.ts'), 'linux')).toBe(true)
+    expect(batchHasFile('/home/u/repo', 'a.ts', batch('/home/u/repo/A.ts'), 'linux')).toBe(false)
   })
 })
 

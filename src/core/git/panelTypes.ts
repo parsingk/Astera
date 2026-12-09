@@ -360,7 +360,12 @@ export interface GitBlameLine {
 }
 /** Larger files are not blamed: the tab says so. */
 export const GIT_BLAME_MAX_BYTES = 1024 * 1024
-export type GitBlame = { kind: 'lines'; lines: GitBlameLine[]; commits: Record<string, GitBlameCommit> } | { kind: 'tooBig' } | { kind: 'binary' }
+/** ignoreRevs: git refused because a blame.ignoreRevsFile setting names a file that is missing (file: as set). */
+export type GitBlame =
+  | { kind: 'lines'; lines: GitBlameLine[]; commits: Record<string, GitBlameCommit> }
+  | { kind: 'tooBig' }
+  | { kind: 'binary' }
+  | { kind: 'ignoreRevs'; file: string }
 
 // Interactive rebase (design §10, board G5d): the commits above a base on the current branch, oldest first, and what
 // the person makes of each

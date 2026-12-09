@@ -4249,5 +4249,8 @@ export const ja: Catalog = {
   'git.blame.failed': 'blame を読めませんでした',
   'git.blame.tooBig': 'ファイルが 1 MiB より大きいため blame を表示しません',
   'git.blame.binary': 'バイナリファイルのため blame を表示しません',
-  'git.fileMenu.blame': 'Blame'
+  'git.fileMenu.blame': 'Blame',
+  'git.blame.sideWorking': '作業ツリー',
+  'git.blame.ignoreRevs': 'git 設定 blame.ignoreRevsFile が指すファイル {file} がないため blame を読めませんでした',
+  'git.blame.notInHistory': 'このコミットは Git パネルの履歴にありません'
 }

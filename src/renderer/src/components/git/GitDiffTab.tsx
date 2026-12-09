@@ -87,9 +87,10 @@ export function GitDiffTab({ target, visible, agents }: { target: GitDiffTarget;
   visibleRef.current = visible
   const load = useCallback(async (): Promise<void> => {
     const n = ++asked.current
-    const top = bodyRef.current?.scrollTop ?? 0
     const reply = await window.api.gitPanel.diff(target).catch(() => null)
     if (n !== asked.current) return
+    // The scroll as it is when the new diff lands: the person may have scrolled while it was read
+    const top = bodyRef.current?.scrollTop ?? 0
     setRead(reply ? { kind: 'ready', reply } : { kind: 'failed' })
     requestAnimationFrame(() => {
       if (bodyRef.current) bodyRef.current.scrollTop = top

@@ -4279,5 +4279,8 @@ export const es: Catalog = {
   'git.blame.failed': 'No se pudo leer el blame',
   'git.blame.tooBig': 'El archivo supera 1 MiB, así que no se muestra su blame',
   'git.blame.binary': 'Un archivo binario no tiene blame que mostrar',
-  'git.fileMenu.blame': 'Blame'
+  'git.fileMenu.blame': 'Blame',
+  'git.blame.sideWorking': 'Árbol de trabajo',
+  'git.blame.ignoreRevs': 'No se pudo leer el blame: el ajuste de git blame.ignoreRevsFile apunta a {file}, que no existe',
+  'git.blame.notInHistory': 'Este commit no está en el historial del panel Git'
 }

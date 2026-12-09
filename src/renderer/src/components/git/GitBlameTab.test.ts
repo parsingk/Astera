@@ -23,8 +23,9 @@ const noop = (): void => {}
 const src = readFileSync(path.join(__dirname, 'GitBlameTab.tsx'), 'utf8')
 
 describe('gitBlameTitle', () => {
-  it('names the file, with Blame beside it', () => {
-    expect(gitBlameTitle({ root: '/r', rev: 'working', path: 'src/a/b.tsx' }, (k) => k)).toEqual({ name: 'b.tsx', side: 'git.blame.tab' })
+  it('names the file, with Blame and what it blames beside it, so two blames of one file tell apart', () => {
+    expect(gitBlameTitle({ root: '/r', rev: 'working', path: 'src/a/b.tsx' }, (k) => k)).toEqual({ name: 'b.tsx', side: 'git.blame.tab · git.blame.sideWorking' })
+    expect(gitBlameTitle({ root: '/r', rev: 'abcdef0123456789', path: 'b.tsx' }, (k) => k)).toEqual({ name: 'b.tsx', side: 'git.blame.tab · abcdef0' })
   })
 })
 
@@ -73,7 +74,7 @@ describe('BlameHead', () => {
 
 describe('GitBlameTab', () => {
   it('says what it is doing, and why it shows no lines', () => {
-    for (const k of ['git.blame.reading', 'git.blame.failed', 'git.blame.tooBig', 'git.blame.binary']) expect(src).toContain(`'${k}'`)
+    for (const k of ['git.blame.reading', 'git.blame.failed', 'git.blame.tooBig', 'git.blame.binary', 'git.blame.ignoreRevs']) expect(src).toContain(`'${k}'`)
   })
 
   it('a line click picks its commit, or the uncommitted changes for a line not committed', () => {
@@ -82,10 +83,18 @@ describe('GitBlameTab', () => {
 
   it('reads a work tree blame again while shown, keeping the scroll, and only the newest read lands', () => {
     expect(src).toContain("window.api.on('gitPanel:changed', soon)")
-    expect(src).toMatch(/onFileChanges\(\(b\) => \{\s*if \(batchTouches\(target\.root, b\)\) soon\(\)/)
+    // Only the blamed file's own changes: a build writing elsewhere in the repository starts no blame
+    expect(src).toMatch(/onFileChanges\(\(b\) => \{\s*if \(batchHasFile\(target\.root, target\.path, b\)\) soon\(\)/)
     expect(src).toMatch(/if \(visible && !wasVisible\.current && live\) void load\(\)/)
     expect(src).toMatch(/if \(n !== asked\.current\) return/)
-    expect(src).toMatch(/const top = bodyRef\.current\?\.scrollTop \?\? 0/)
+    // The scroll as it is when the new blame lands, not as it was when the read started
+    expect(src).toMatch(/if \(n !== asked\.current\) return\s*const top = bodyRef\.current\?\.scrollTop \?\? 0/)
+  })
+
+  it('never runs two blames at once: a change during a read reads once more after it', () => {
+    expect(src).toMatch(/if \(running\.current\) \{\s*stale\.current = true\s*return\s*\}/)
+    expect(src).toMatch(/\} while \(stale\.current\)/)
+    expect(src).toMatch(/finally \{\s*running\.current = false/)
   })
 
   it('draws only the rows in view', () => {
@@ -94,7 +103,7 @@ describe('GitBlameTab', () => {
 
   it('has its styles', () => {
     const css = readFileSync(path.join(__dirname, '../../styles.css'), 'utf8')
-    for (const c of ['.git-blame-tab {', '.git-blame-body {', '.git-blame-row {', '.git-blame-row.on {', '.git-blame-row.first {', '.git-blame-gutter {', '.git-blame-num {', '.git-blame-text {'])
+    for (const c of ['.git-blame-body {', '.git-blame-row {', '.git-blame-row.on {', '.git-blame-row.first {', '.git-blame-gutter {', '.git-blame-num {', '.git-blame-text {'])
       expect(css, c).toContain(c)
   })
 })

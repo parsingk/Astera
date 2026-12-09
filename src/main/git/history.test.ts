@@ -216,4 +216,13 @@ describe('readBlame', { timeout: 60_000 }, () => {
     gitSync(r, ['commit', '-q', '-m', 'bin'])
     expect(await readBlame(r, { rev: 'working', path: 'b.bin' })).toEqual({ kind: 'binary' })
   })
+
+  it('names the blame.ignoreRevsFile setting when the file it names is missing, as git then blames nothing', async () => {
+    const r = await repo()
+    await commitFile(r, 'a.txt', 'one\n', 'first', 'Kim')
+    gitSync(r, ['config', 'blame.ignoreRevsFile', '.git-blame-ignore-revs'])
+    expect(await readBlame(r, { rev: 'working', path: 'a.txt' })).toEqual({ kind: 'ignoreRevs', file: '.git-blame-ignore-revs' })
+    await write(r, '.git-blame-ignore-revs', '')
+    expect((await readBlame(r, { rev: 'working', path: 'a.txt' }))?.kind).toBe('lines')
+  })
 })

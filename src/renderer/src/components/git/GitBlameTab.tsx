@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { GitBlame, GitBlameCommit, GitBlameTarget } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import { onFileChanges } from '../../lib/fileChanges'
-import { batchTouches, blameRows, commitDate, visibleRange } from '../../lib/gitPanelModel'
+import { batchHasFile, blameRows, commitDate, visibleRange } from '../../lib/gitPanelModel'
 import { useI18n } from '../../i18n/I18nProvider'
 import { splitPath } from './fileRow'
 
@@ -17,9 +17,10 @@ const BLAME_ROW_H = 20
 type Row = ReturnType<typeof blameRows>[number]
 type Read = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; blame: GitBlame }
 
-/** The tab's name: the file's, with Blame beside it where a diff tab shows its side. */
+/** The tab's name: the file's, with Blame and what it blames (작업 트리, or the commit's short hash) beside it where a
+ *  diff tab shows its side, so two blames of one file tell apart. */
 export function gitBlameTitle(t: GitBlameTarget, tr: (key: MessageKey) => string): { name: string; side: string } {
-  return { name: splitPath(t.path).name, side: tr('git.blame.tab') }
+  return { name: splitPath(t.path).name, side: `${tr('git.blame.tab')} · ${t.rev === 'working' ? tr('git.blame.sideWorking') : t.rev.slice(0, 7)}` }
 }
 
 /** The folder and name, what is blamed (the work tree or a commit) and how many commits, and 파일 기록. */
@@ -116,17 +117,33 @@ export function GitBlameTab({
 
   // Only the latest read lands: an older reply arriving last must not put back an older blame
   const asked = useRef(0)
+  // One blame at a time (a long history takes seconds, and git keeps running after its reply is ignored): a change
+  // during a read marks it stale, and it reads once more after
+  const running = useRef(false)
+  const stale = useRef(false)
   const visibleRef = useRef(visible)
   visibleRef.current = visible
   const load = useCallback(async (): Promise<void> => {
-    const n = ++asked.current
-    const top = bodyRef.current?.scrollTop ?? 0
-    const blame = await window.api.gitPanel.blame(target.root, { rev: target.rev, path: target.path }).catch(() => null)
-    if (n !== asked.current) return
-    setRead(blame ? { kind: 'ready', blame } : { kind: 'failed' })
-    requestAnimationFrame(() => {
-      if (bodyRef.current) bodyRef.current.scrollTop = top
-    })
+    if (running.current) {
+      stale.current = true
+      return
+    }
+    running.current = true
+    try {
+      do {
+        stale.current = false
+        const n = ++asked.current
+        const blame = await window.api.gitPanel.blame(target.root, { rev: target.rev, path: target.path }).catch(() => null)
+        if (n !== asked.current) return
+        const top = bodyRef.current?.scrollTop ?? 0
+        setRead(blame ? { kind: 'ready', blame } : { kind: 'failed' })
+        requestAnimationFrame(() => {
+          if (bodyRef.current) bodyRef.current.scrollTop = top
+        })
+      } while (stale.current)
+    } finally {
+      running.current = false
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
@@ -143,9 +160,9 @@ export function GitBlameTab({
       timer = setTimeout(() => void load(), REREAD_DELAY)
     }
     const offPanel = window.api.on('gitPanel:changed', soon)
-    // The work tree's own edits (an agent's) come through the file watcher, not the git watcher
+    // The file's own edits (an agent's) come through the file watcher, not the git watcher
     const offFiles = onFileChanges((b) => {
-      if (batchTouches(target.root, b)) soon()
+      if (batchHasFile(target.root, target.path, b)) soon()
     })
     return () => {
       clearTimeout(timer)
@@ -180,17 +197,18 @@ export function GitBlameTab({
     return () => ro.disconnect()
   }, [drawn])
 
-  let note: MessageKey | null = null
-  if (read.kind === 'loading') note = 'git.blame.reading'
-  else if (read.kind === 'failed') note = 'git.blame.failed'
-  else if (read.blame.kind === 'tooBig') note = 'git.blame.tooBig'
-  else if (read.blame.kind === 'binary') note = 'git.blame.binary'
+  let note: string | null = null
+  if (read.kind === 'loading') note = t('git.blame.reading')
+  else if (read.kind === 'failed') note = t('git.blame.failed')
+  else if (read.blame.kind === 'tooBig') note = t('git.blame.tooBig')
+  else if (read.blame.kind === 'binary') note = t('git.blame.binary')
+  else if (read.blame.kind === 'ignoreRevs') note = t('git.blame.ignoreRevs', { file: read.blame.file })
 
   return (
     <div className="git-diff-tab git-blame-tab">
       <BlameHead target={target} commits={commits} onHistory={onHistory} />
       {note !== null || lines === null ? (
-        <p className="git-note">{t(note ?? 'git.blame.failed')}</p>
+        <p className="git-note">{note ?? t('git.blame.failed')}</p>
       ) : (
         <div
           className="git-blame-body"

@@ -60,6 +60,9 @@ describe('GitDiffTab reading', () => {
   it('only the latest read lands', () => {
     expect(src).toMatch(/n !== asked\.current/)
   })
+  it('keeps the scroll as it is when the new diff lands, not as it was when the read started', () => {
+    expect(src).toMatch(/if \(n !== asked\.current\) return\s*(\/\/[^\n]*\n\s*)?const top = bodyRef\.current\?\.scrollTop \?\? 0/)
+  })
   it('splits the path in its heading as the file rows do', () => {
     expect(src).toMatch(/const \{ name, dir \} = splitPath\(target\.path\)/)
   })

@@ -4224,5 +4224,8 @@ export const en: Record<keyof typeof ko, string> = {
   'git.blame.failed': 'Could not read the blame',
   'git.blame.tooBig': 'The file is larger than 1 MiB, so its blame is not shown',
   'git.blame.binary': 'A binary file has no blame to show',
-  'git.fileMenu.blame': 'Blame'
+  'git.fileMenu.blame': 'Blame',
+  'git.blame.sideWorking': 'Work tree',
+  'git.blame.ignoreRevs': 'Could not read the blame: the git setting blame.ignoreRevsFile names {file}, which is missing',
+  'git.blame.notInHistory': 'This commit is not in the Git panel history'
 }

@@ -4480,5 +4480,8 @@ export const ko = {
   'git.blame.failed': 'blame 을 읽지 못했습니다',
   'git.blame.tooBig': '파일이 1 MiB 보다 커서 blame 을 보이지 않습니다',
   'git.blame.binary': '이진 파일이라 blame 을 보이지 않습니다',
-  'git.fileMenu.blame': 'Blame'
+  'git.fileMenu.blame': 'Blame',
+  'git.blame.sideWorking': '작업 트리',
+  'git.blame.ignoreRevs': 'git 설정 blame.ignoreRevsFile 이 가리키는 파일 {file} 이 없어 blame 을 읽지 못했습니다',
+  'git.blame.notInHistory': '이 커밋은 Git 패널의 기록에 없습니다'
 } as const

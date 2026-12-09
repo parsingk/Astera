@@ -119,6 +119,13 @@ export function batchTouches(root: string, batch: FileChangeBatch, platform?: st
   })
 }
 
+/** Whether a file watcher batch changed the file `rel` (its path in the work tree `root`) itself: a blame reads one file,
+ *  so a build writing elsewhere in the repository is no reason to read it again. */
+export function batchHasFile(root: string, rel: string, batch: FileChangeBatch, platform?: string): boolean {
+  const want = comparable(`${root.replace(/[\\/]+$/, '')}/${rel}`, platform)
+  return batch.changes.some((c) => comparable(c.path, platform) === want)
+}
+
 /** The writes main runs, one per repository (`gitPanel:write`): a write that ends in one repository leaves another's. */
 export type RunningWrites = { root: string; kind: GitWriteKind }[]
 

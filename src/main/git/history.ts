@@ -1,5 +1,6 @@
 // The Git panel's search, file history, two-commit compare and blame (git panel design §10): reads only, never a write.
 import { promises as fs } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { git } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF, readChanges, totalOf } from '../../core/git/changes'
@@ -130,6 +131,19 @@ async function sizeOf(root: string, rev: string | 'working', file: string, run: 
 /** Every line of the file and the commit that last changed it, at a commit or in the work tree (lines not committed
  *  yet as null). A file over maxBytes is not blamed, and one with a NUL byte is binary. Null when the revision has no
  *  such file or git gave no answer. */
+/** A blame.ignoreRevsFile setting naming a file that is missing, as set: git then refuses every blame, and no setting
+ *  on the command line clears it (measured on git 2.45). Asked of the setting and the file, not of git's words, which a
+ *  git in another language says otherwise. A relative path is the work tree's, `~/` the home folder's. */
+async function missingIgnoreRevs(root: string, run: Run): Promise<string | null> {
+  const r = await run(['config', '--get-all', 'blame.ignoreRevsFile'], opts(root))
+  if (!r.ok) return null
+  for (const file of r.stdout.split(/\r?\n/).filter((l) => l !== '')) {
+    const abs = file.startsWith('~/') ? path.join(os.homedir(), file.slice(2)) : path.resolve(root, file)
+    if (!(await fs.stat(abs).then(() => true, () => false))) return file
+  }
+  return null
+}
+
 export async function readBlame(
   root: string,
   t: { rev: string | 'working'; path: string },
@@ -140,7 +154,10 @@ export async function readBlame(
   if (size === null) return null
   if (size > (o.maxBytes ?? GIT_BLAME_MAX_BYTES)) return { kind: 'tooBig' }
   const r = await run(blameArgs(t.rev, t.path), opts(root, BLAME_TIMEOUT_MS))
-  if (!r.ok) return null
+  if (!r.ok) {
+    const missing = await missingIgnoreRevs(root, run)
+    return missing !== null ? { kind: 'ignoreRevs', file: missing } : null
+  }
   const { lines, commits } = parseBlame(r.stdout)
   if (lines.some((l) => l.text.includes(NUL))) return { kind: 'binary' }
   return { kind: 'lines', lines, commits }
