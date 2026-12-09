@@ -4407,7 +4407,7 @@ export const ko = {
   'git.op.skipBody': '지금 적용하는 커밋을 빼고 다음으로 넘어갑니다. 이 커밋에서 푼 충돌과 변경은 사라집니다.',
   'git.op.skipConfirm': '건너뛰기',
   'git.conflict.markersTitle': '충돌 표시가 남아 있습니다',
-  'git.conflict.markersBody': '이 파일에 아직 <<<<<<< 와 >>>>>>> 줄이 있습니다. 그래도 해결됨으로 표시할까요?',
+  'git.conflict.markersBody': '그래도 해결됨으로 표시할까요?',
   'git.agent.askFiles': '이 작업은 작업 트리의 파일을 바꿉니다. 그래도 진행할까요?',
   'git.op.empty': '커밋할 변경이 남지 않았습니다. 건너뛰기나 중단을 누르세요.',
   'git.op.rebaseStepDetached': '리베이스하는 중입니다 ({step}/{total})',

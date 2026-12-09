@@ -35,3 +35,14 @@ describe('the hard reset question', () => {
     }
   })
 })
+
+// Git panel G4 screen check: the markers question asks only, its title already says the markers are left
+describe('the conflict markers question', () => {
+  it('quotes no marker lines, in any language', () => {
+    for (const lang of LANGS) {
+      const text = (CATALOGS[lang].messages as Record<string, string | undefined>)['git.conflict.markersBody']
+      if (text === undefined) continue
+      expect(text, lang).not.toMatch(/<{7}|>{7}/)
+    }
+  })
+})

@@ -4151,7 +4151,7 @@ export const en: Record<keyof typeof ko, string> = {
   'git.op.skipBody': 'Leaves out the commit being applied and goes on with the next. The conflicts resolved and the changes in this commit are lost.',
   'git.op.skipConfirm': 'Skip',
   'git.conflict.markersTitle': 'Conflict markers are left',
-  'git.conflict.markersBody': 'This file still has <<<<<<< and >>>>>>> lines. Mark it resolved anyway?',
+  'git.conflict.markersBody': 'Mark it resolved anyway?',
   'git.agent.askFiles': 'This changes files in the work tree. Go ahead anyway?',
   'git.op.empty': 'Nothing is left to commit. Press Skip or Abort.',
   'git.op.rebaseStepDetached': 'Rebasing ({step}/{total})',

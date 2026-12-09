@@ -4206,7 +4206,7 @@ export const es: Catalog = {
   'git.op.skipBody': 'Deja fuera el commit que se está aplicando y sigue con el siguiente. Se pierden los conflictos resueltos y los cambios de este commit.',
   'git.op.skipConfirm': 'Omitir',
   'git.conflict.markersTitle': 'Quedan marcas de conflicto',
-  'git.conflict.markersBody': 'Este archivo todavía tiene líneas <<<<<<< y >>>>>>>. ¿Marcarlo como resuelto de todos modos?',
+  'git.conflict.markersBody': '¿Marcarlo como resuelto de todos modos?',
   'git.agent.askFiles': 'Esto cambia archivos del árbol de trabajo. ¿Seguir de todos modos?',
   'git.op.empty': 'No queda nada que confirmar. Pulsa Omitir o Abortar.',
   'git.op.rebaseStepDetached': 'Rebasando ({step}/{total})',

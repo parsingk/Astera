@@ -4176,7 +4176,7 @@ export const ja: Catalog = {
   'git.op.skipBody': 'いま当てているコミットを外して次に進みます。このコミットで解決した競合と変更は失われます。',
   'git.op.skipConfirm': 'スキップ',
   'git.conflict.markersTitle': '競合マーカーが残っています',
-  'git.conflict.markersBody': 'このファイルにはまだ <<<<<<< と >>>>>>> の行があります。それでも解決済みにしますか？',
+  'git.conflict.markersBody': 'それでも解決済みにしますか？',
   'git.agent.askFiles': 'この操作は作業ツリーのファイルを変えます。それでも進めますか？',
   'git.op.empty': 'コミットする変更が残っていません。スキップか中止を押してください。',
   'git.op.rebaseStepDetached': 'リベース中です ({step}/{total})',
