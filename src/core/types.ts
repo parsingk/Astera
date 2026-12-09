@@ -1886,7 +1886,7 @@ export interface CoreApi {
     log(root: string, page: { skip: number; scope: 'all' | 'current'; count?: number }): Promise<GitLogPage | null>
     refs(root: string): Promise<GitSidebarRefs | null>
     detail(root: string, hash: string): Promise<GitCommitDetail | null>
-    /** A stash by its commit hash; null when that commit is not a stash. */
+    /** A stash by its commit hash (any commit with two or three parents reads as one); null for any other commit. */
     stashDetail(root: string, hash: string): Promise<GitStashDetail | null>
     diff(target: GitDiffTarget): Promise<GitDiffReply | null>
     /** Start or replace watching a work tree: emits 'gitPanel:changed'. */
@@ -1951,14 +1951,16 @@ export interface CoreApi {
     resolveSide(root: string, req: { path: string; pick: 'mine' | 'other'; kind: GitOperationKind | null; force: boolean }): Promise<GitWriteReply>
     /** `markers` when the file still holds conflict markers, unless force. */
     markResolved(root: string, req: { path: string; force: boolean }): Promise<GitWriteReply>
-    /** `nothing` when git saved no stash (only untracked files changed and they were left out). */
+    /** `nothing` when git saved no stash (only untracked files changed and they were left out); `moved` when a merge,
+     *  cherry-pick, revert or rebase is in progress. */
     stashSave(root: string, req: GitStashSave): Promise<GitWriteReply>
-    /** Apply, or pop when `drop`. `moved` when the ref now names another stash; `stashConflicts` when it stopped on
-     *  conflicts (git keeps the stash then, even for a pop). */
+    /** Apply, or pop when `drop`, by the stash's hash. `moved` when the ref now names another stash; `stashConflicts`
+     *  when it stopped on conflicts (the stash is kept then, even for a pop). */
     applyStash(root: string, req: GitStashTarget & { drop: boolean }): Promise<GitWriteReply>
     /** Ask the person first. `moved` when the ref now names another stash. */
     dropStash(root: string, req: GitStashTarget): Promise<GitWriteReply>
-    /** Stash every change, untracked files too, then the checkout; a checkout that still fails puts everything back. */
+    /** Stash every change, untracked files too, then the checkout; a checkout that still fails puts everything back, or
+     *  answers `stashKept` when it could not. `moved` when a merge, cherry-pick, revert or rebase is in progress. */
     stashSwitch(root: string, req: { checkout: GitCheckoutRequest; message: string }): Promise<GitWriteReply>
   }
   run: {

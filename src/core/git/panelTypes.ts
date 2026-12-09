@@ -199,7 +199,8 @@ export type GitWriteKind =
  *  would throw that away (send again with force to take it anyway); empty: a cherry-pick or revert stopped with nothing
  *  left to commit (the change is already there), which only a skip or an abort ends; nothing: git saved no stash, as
  *  nothing it would take had changed; stashConflicts: a stash apply stopped with conflicted files and no operation in
- *  progress, the stash kept; failed: anything else, with git's output. */
+ *  progress, the stash kept; stashKept: Stash 하고 전환 saved the changes in a stash, the switch failed, and they could
+ *  not be put back (they wait in the stash list); failed: anything else, with git's output. */
 export type GitWriteFailure =
   | 'locked'
   | 'identity'
@@ -216,6 +217,7 @@ export type GitWriteFailure =
   | 'empty'
   | 'nothing'
   | 'stashConflicts'
+  | 'stashKept'
   | 'failed'
 export type GitWriteReply = { ok: true } | { ok: false; reason: GitWriteFailure; output: string }
 

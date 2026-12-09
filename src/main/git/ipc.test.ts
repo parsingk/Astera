@@ -565,7 +565,7 @@ describe('Git panel stash channels', () => {
 
   it('refuses a stash ref that is not stash@{n}', async () => {
     const { call, stash } = setup({ allowed: ['/repo'] })
-    for (const ref of ['refs/heads/main', 'stash@{-1}', 'stash@{0}~1', 'stash@{01}', 'stash', '-x']) {
+    for (const ref of ['refs/heads/main', 'stash@{-1}', 'stash@{0}~1', 'stash@{01}', 'stash', '-x', 'stash@{1234567}']) {
       await expect(call('gitPanel.applyStash', root, { ref, hash: H, drop: false }), ref).rejects.toThrow('gitPanel: stash')
       await expect(call('gitPanel.dropStash', root, { ref, hash: H }), ref).rejects.toThrow('gitPanel: stash')
     }

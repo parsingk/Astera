@@ -4242,5 +4242,6 @@ export const es: Catalog = {
   'git.stash.dropTitle': '¿Borrar este stash?',
   'git.stash.dropBody': 'Un stash borrado sale de la lista y es difícil recuperarlo.',
   'git.stash.switchMessage': 'Cambios guardados antes de cambiar a {branch}',
-  'git.stash.switched': 'Se guardaron los cambios en un stash y se cambió a {branch}. Puedes volver a aplicarlos desde Stash en la barra lateral.'
+  'git.stash.switched': 'Se guardaron los cambios en un stash y se cambió a {branch}. Puedes volver a aplicarlos desde Stash en la barra lateral.',
+  'git.write.stashKept': 'No se pudo cambiar, y los cambios guardados en un stash no se pudieron devolver. Están en la lista Stash de la barra lateral; aplícalos desde allí.'
 }

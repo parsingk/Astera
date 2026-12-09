@@ -60,7 +60,7 @@ type Handle = (channel: string, fn: (e: unknown, ...a: unknown[]) => unknown) =>
 
 const HASH = /^[0-9a-f]{4,64}$/
 /** stash@{n} as git stash list names it: nothing git could read as an option, a range or another ref. */
-const STASH_REF = /^stash@\{(0|[1-9][0-9]*)\}$/
+const STASH_REF = /^stash@\{(0|[1-9][0-9]{0,5})\}$/
 /** Paths in one write: a big change set staged by hand, well past any picked list the panel shows. */
 const PATHS_MAX = 5000
 /** The diff the person saw: a cut diff is at most DIFF_MAX_BYTES (1 MiB) of UTF-8, which is at most that many characters. */

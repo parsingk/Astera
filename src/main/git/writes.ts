@@ -25,9 +25,9 @@ const writeOpts = (root: string): { cwd: string; timeoutMs: number } => ({ cwd: 
 const PATHS_CHARS_MAX = 24_000
 
 /** One git write; exported for the remote, branch and tag writes. `env`: laid over git's environment (a network call's
- *  prompts off). `signal`: only a fetch is given one; a cancelled run answers `cancelled`. */
-/** `literalPathspecs: false` for git stash, which runs its own commands with pathspec magic (`:/`) that
- *  --literal-pathspecs breaks: with it, a stash of untracked files leaves them in the work tree. Stash takes no path. */
+ *  prompts off). `signal`: only a fetch is given one; a cancelled run answers `cancelled`. `literalPathspecs: false`
+ *  for git stash, which runs its own commands with pathspec magic (`:/`) that --literal-pathspecs breaks: with it, a
+ *  stash of untracked files leaves them in the work tree. Stash takes no path. */
 export async function write(
   root: string,
   args: string[],

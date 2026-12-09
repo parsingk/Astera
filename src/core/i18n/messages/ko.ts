@@ -4443,5 +4443,6 @@ export const ko = {
   'git.stash.dropTitle': 'Stash 를 지울까요?',
   'git.stash.dropBody': '지운 Stash 는 목록에서 사라지고 되찾기 어렵습니다.',
   'git.stash.switchMessage': '{branch} 로 전환하기 전에 넣어 둔 변경',
-  'git.stash.switched': '변경을 Stash 에 넣고 {branch} 로 전환했습니다. 사이드바의 Stash 에서 다시 적용할 수 있습니다.'
+  'git.stash.switched': '변경을 Stash 에 넣고 {branch} 로 전환했습니다. 사이드바의 Stash 에서 다시 적용할 수 있습니다.',
+  'git.write.stashKept': '전환하지 못했고, stash 에 넣은 변경 사항을 되돌려 놓지 못했습니다. 변경 사항은 사이드바의 Stash 목록에 있으니 거기서 적용하세요.'
 } as const

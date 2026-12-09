@@ -4212,5 +4212,6 @@ export const ja: Catalog = {
   'git.stash.dropTitle': 'Stash を削除しますか？',
   'git.stash.dropBody': '削除した Stash は一覧から消え、取り戻すのは難しくなります。',
   'git.stash.switchMessage': '{branch} に切り替える前に入れておいた変更',
-  'git.stash.switched': '変更を Stash に入れて {branch} に切り替えました。サイドバーの Stash から再び適用できます。'
+  'git.stash.switched': '変更を Stash に入れて {branch} に切り替えました。サイドバーの Stash から再び適用できます。',
+  'git.write.stashKept': '切り替えられず、Stash に入れた変更も元に戻せませんでした。変更はサイドバーの Stash 一覧にあるので、そこから適用してください。'
 }

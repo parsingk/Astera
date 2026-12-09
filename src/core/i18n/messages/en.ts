@@ -4187,5 +4187,6 @@ export const en: Record<keyof typeof ko, string> = {
   'git.stash.dropTitle': 'Delete this stash?',
   'git.stash.dropBody': 'A deleted stash leaves the list and is hard to get back.',
   'git.stash.switchMessage': 'Changes put aside before switching to {branch}',
-  'git.stash.switched': 'Stashed the changes and switched to {branch}. You can apply them again from Stashes in the sidebar.'
+  'git.stash.switched': 'Stashed the changes and switched to {branch}. You can apply them again from Stashes in the sidebar.',
+  'git.write.stashKept': 'The switch failed, and the changes put in a stash could not be put back. They are in the Stash list in the sidebar; apply them from there.'
 }

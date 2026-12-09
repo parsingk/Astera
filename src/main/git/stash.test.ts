@@ -212,3 +212,42 @@ describe('stashSwitch', { timeout: 30_000 }, () => {
     expect(subjects(r)).toEqual([])
   })
 })
+
+describe('stash while a merge is in progress', { timeout: 30_000 }, () => {
+  it('answers moved and leaves a resolved merge in place, as a stash would reset it away', async () => {
+    const r = await repo()
+    gitSync(r, ['switch', '-q', '-c', 'side'])
+    await write(r, 'a.txt', 'side\n')
+    gitSync(r, ['commit', '-q', '-am', 'side'])
+    gitSync(r, ['switch', '-q', 'main'])
+    await write(r, 'a.txt', 'main\n')
+    gitSync(r, ['commit', '-q', '-am', 'main'])
+    gitSync(r, ['branch', 'other'])
+    await git(['merge', 'side'], { cwd: r })
+    await write(r, 'a.txt', 'resolved\n')
+    gitSync(r, ['add', 'a.txt'])
+    const moved = { ok: false, reason: 'moved', output: '' }
+    expect(await stashSwitch(r, { checkout: { branch: 'other' }, message: 'before other' })).toEqual(moved)
+    expect(await stashSave(r, { message: '', keepIndex: false, untracked: false })).toEqual(moved)
+    expect(await exists(r, '.git/MERGE_HEAD')).toBe(true)
+    expect(gitSync(r, ['branch', '--show-current'])).toBe('main')
+    expect(subjects(r)).toEqual([])
+  })
+})
+
+describe('a save git refuses', { timeout: 30_000 }, () => {
+  it('answers failed and changes nothing', async () => {
+    const r = await repo()
+    await write(r, 'a.txt', 'two\n')
+    await write(r, 'n.txt', 'n\n')
+    gitSync(r, ['add', '-N', 'n.txt'])
+    const reply = await stashSave(r, { message: '', keepIndex: false, untracked: false })
+    expect(reply.ok).toBe(false)
+    expect(subjects(r)).toEqual([])
+    expect(await read(r, 'a.txt')).toBe('two\n')
+    const switched = await stashSwitch(r, { checkout: { branch: 'main' }, message: 'x' })
+    expect(switched.ok).toBe(false)
+    expect(subjects(r)).toEqual([])
+    expect(await read(r, 'a.txt')).toBe('two\n')
+  })
+})
