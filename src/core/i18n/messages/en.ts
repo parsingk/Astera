@@ -4159,5 +4159,10 @@ export const en: Record<keyof typeof ko, string> = {
   'git.write.empty': 'Stopped with nothing left to commit. Press Skip above to leave this commit out, or Abort.',
   'git.conflict.editedTitle': 'Throw away your edits?',
   'git.conflict.editedBody': 'This file has no conflict markers and matches neither side. It looks edited by hand. Taking a side throws your edits away, and they cannot be got back.',
-  'git.reset.hardUntracked': 'An untracked file is written over too when this commit has a file of the same name.'
+  'git.reset.hardUntracked': 'An untracked file is written over too when this commit has a file of the same name.',
+  'git.write.nothing': 'There was nothing to stash. If only untracked files changed, turn on Include untracked files.',
+  'git.write.stashConflicts': 'Part of the stash was applied, with conflicts. Pick a side for each file in the conflict list. The stash is still in the list.',
+  'git.write.running.stash': 'Stashing…',
+  'git.write.running.stashApply': 'Applying the stash…',
+  'git.write.running.stashDrop': 'Deleting the stash…'
 }

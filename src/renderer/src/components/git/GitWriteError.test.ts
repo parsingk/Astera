@@ -48,6 +48,14 @@ describe('GitWriteError', () => {
     expect(render('empty', 'The previous cherry-pick is now empty')).toContain('git.write.empty')
     expect(render('empty')).not.toContain('git.write.retry')
   })
+  it('says nothing was there to stash, with no retry', () => {
+    expect(render('nothing')).toContain('git.write.nothing')
+    expect(render('nothing')).not.toContain('git.write.retry')
+  })
+  it('says a stash stopped on conflicts and was kept, with no retry', () => {
+    expect(render('stashConflicts', 'CONFLICT (content): Merge conflict in a.txt')).toContain('git.write.stashConflicts')
+    expect(render('stashConflicts')).not.toContain('git.write.retry')
+  })
   it('offers a retry for a lock or a refusal only, and always a close', () => {
     expect(render('locked')).toContain('git.write.retry')
     expect(render('failed')).toContain('git.write.retry')

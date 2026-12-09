@@ -4415,5 +4415,10 @@ export const ko = {
   'git.write.empty': '커밋할 변경이 남지 않아서 멈췄습니다. 위의 건너뛰기로 이 커밋을 빼거나 중단을 누르세요.',
   'git.conflict.editedTitle': '고친 내용을 버릴까요?',
   'git.conflict.editedBody': '이 파일에는 충돌 표시가 없고 양쪽 어느 쪽 내용과도 다릅니다. 손으로 고친 것으로 보입니다. 한쪽을 고르면 고친 내용이 사라지고 되찾을 수 없습니다.',
-  'git.reset.hardUntracked': '추적하지 않는 파일도 이 커밋에 같은 이름의 파일이 있으면 그 내용으로 덮어씁니다.'
+  'git.reset.hardUntracked': '추적하지 않는 파일도 이 커밋에 같은 이름의 파일이 있으면 그 내용으로 덮어씁니다.',
+  'git.write.nothing': 'Stash 할 변경이 없습니다. 추적하지 않는 파일만 바뀌었다면 추적하지 않는 파일 포함을 켜세요.',
+  'git.write.stashConflicts': '충돌이 나서 일부만 적용했습니다. 충돌 목록에서 파일마다 고르세요. Stash 는 목록에 그대로 남아 있습니다.',
+  'git.write.running.stash': 'Stash 에 넣는 중…',
+  'git.write.running.stashApply': 'Stash 를 적용하는 중…',
+  'git.write.running.stashDrop': 'Stash 를 지우는 중…'
 } as const

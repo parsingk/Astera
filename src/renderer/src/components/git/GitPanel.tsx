@@ -82,7 +82,10 @@ const RUNNING: Record<GitWriteKind, MessageKey> = {
   resolve: 'git.write.running.resolve',
   continue: 'git.write.running.continue',
   abort: 'git.write.running.abort',
-  skip: 'git.write.running.skip'
+  skip: 'git.write.running.skip',
+  stash: 'git.write.running.stash',
+  stashApply: 'git.write.running.stashApply',
+  stashDrop: 'git.write.running.stashDrop'
 }
 const ABORT_BODY: Record<GitOperationKind, MessageKey> = {
   merge: 'git.op.abortBody.merge',

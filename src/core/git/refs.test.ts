@@ -80,11 +80,16 @@ describe('parseRefs', () => {
 })
 
 describe('parseStashList', () => {
-  it('reads each stash ref and message', () => {
-    const out = parseStashList(['stash@{0}' + US + 'WIP on main: abc fix', 'stash@{1}' + US + 'On feat: try'].join(NUL) + NUL)
+  const H1 = 'a'.repeat(40)
+  const H2 = 'b'.repeat(40)
+  it('reads each stash ref, hash and message', () => {
+    const out = parseStashList(['stash@{0}' + US + H1 + US + 'WIP on main: abc fix', 'stash@{1}' + US + H2 + US + 'On feat: a' + US + 'b'].join(NUL) + NUL)
     expect(out).toEqual([
-      { ref: 'stash@{0}', message: 'WIP on main: abc fix' },
-      { ref: 'stash@{1}', message: 'On feat: try' },
+      { ref: 'stash@{0}', hash: H1, message: 'WIP on main: abc fix' },
+      { ref: 'stash@{1}', hash: H2, message: 'On feat: a' + US + 'b' },
     ])
+  })
+  it('skips a record without a hash', () => {
+    expect(parseStashList('stash@{0}' + US + 'WIP on main' + NUL)).toEqual([])
   })
 })

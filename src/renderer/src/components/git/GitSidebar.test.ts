@@ -24,7 +24,7 @@ const html = renderToStaticMarkup(
       ],
       remotes: [{ name: 'origin', branches: [{ name: 'main', tip: 'c'.repeat(40) }] }, { name: 'mirror', branches: [] }],
       tags: [{ name: 'v1.0', tip: 'd'.repeat(40) }],
-      stashes: [{ ref: 'stash@{0}', message: 'WIP on main: experiment' }]
+      stashes: [{ ref: 'stash@{0}', hash: 'c'.repeat(40), message: 'WIP on main: experiment' }]
     },
     view: 'history',
     onFileStatus: noop,

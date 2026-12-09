@@ -7,7 +7,7 @@ import { git, listGitWorktrees } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF, NO_INDEX_WRITE, PLAIN, DIFF_MAX_BYTES, boundedDiff, boundedDiffBytes, readChanges, readFileDiff, totalOf } from '../../core/git/changes'
 import { parseStatusV2 } from '../../core/git/statusV2'
 import { DETAIL_FORMAT, EMPTY_TREE, UTF8_LOG, logArgs, logPageSize, parseCommitDetail, parseLog } from '../../core/git/log'
-import { REFS_FORMAT, parseRefs, parseStashList } from '../../core/git/refs'
+import { REFS_FORMAT, STASH_FORMAT, parseRefs, parseStashList } from '../../core/git/refs'
 import { operationFrom, type GitOperationFiles } from '../../core/git/operation'
 import type {
   GitAmendInfo,
@@ -65,7 +65,7 @@ export async function readLogPage(root: string, o: { skip: number; scope: 'all' 
 export async function readRefs(root: string, run: Run = git): Promise<GitSidebarRefs | null> {
   const [refs, stashes, merged, remotes] = await Promise.all([
     run(['for-each-ref', `--format=${REFS_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'], opts(root)),
-    run([...UTF8_LOG, '-c', 'log.showSignature=false', 'stash', 'list', '--no-color', '-z', '--format=%gd%x1f%s'], opts(root)),
+    run([...UTF8_LOG, '-c', 'log.showSignature=false', 'stash', 'list', '--no-color', '-z', `--format=${STASH_FORMAT}`], opts(root)),
     // The full ref: %(refname:short) prints heads/<name> for a branch a tag shares its name with
     run(['for-each-ref', '--merged', 'HEAD', '--format=%(refname)', 'refs/heads'], opts(root)),
     readRemoteNames(root, run),

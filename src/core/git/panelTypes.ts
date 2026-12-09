@@ -71,7 +71,40 @@ export interface GitSidebarRefs {
   branches: GitBranchRow[]
   remotes: { name: string; branches: { name: string; tip: string }[] }[]
   tags: { name: string; tip: string }[]
-  stashes: { ref: string; message: string }[]
+  stashes: GitStash[]
+}
+
+/** A stash in `git stash list`: its reflog name (stash@{n}, which shifts when another stash is saved), the stash
+ *  commit and its subject. */
+export interface GitStash {
+  ref: string
+  hash: string
+  message: string
+}
+
+/** A stash's changes (design §10): the tracked ones against the commit it was made on (its first parent, base), and
+ *  the untracked files it took apart (its third parent, a root commit), or null when it took none. */
+export interface GitStashDetail {
+  hash: string
+  base: string
+  message: string
+  time: number
+  files: ChangedFile[]
+  total: number
+  untracked: { commit: string; files: ChangedFile[]; total: number } | null
+}
+
+/** Stash (design §10): message '' lets git write its own. */
+export interface GitStashSave {
+  message: string
+  keepIndex: boolean
+  untracked: boolean
+}
+
+/** A stash as the panel showed it: main refuses (moved) when the ref now names another stash. */
+export interface GitStashTarget {
+  ref: string
+  hash: string
 }
 
 export interface GitCommitDetail {
@@ -150,6 +183,9 @@ export type GitWriteKind =
   | 'continue'
   | 'abort'
   | 'skip'
+  | 'stash'
+  | 'stashApply'
+  | 'stashDrop'
 /** locked: another git holds index.lock (the panel never deletes it); identity: git does not know who commits; stale:
  *  the file changed after the person picked lines; split: the picked lines cannot be cut apart; unreachable: the
  *  repository's folder does not answer; rejected: the remote refused a push (it has commits this one lacks, or a lease
@@ -158,9 +194,26 @@ export type GitWriteKind =
  *  repository is not in the state the panel showed, so nothing was done; markers: the file still holds conflict
  *  markers (send again with force to mark it anyway); edited: the conflicted file was changed by hand, so taking a side
  *  would throw that away (send again with force to take it anyway); empty: a cherry-pick or revert stopped with nothing
- *  left to commit (the change is already there), which only a skip or an abort ends; failed: anything else, with git's
- *  output. */
-export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'unreachable' | 'rejected' | 'exists' | 'cancelled' | 'conflicts' | 'moved' | 'markers' | 'edited' | 'empty' | 'failed'
+ *  left to commit (the change is already there), which only a skip or an abort ends; nothing: git saved no stash, as
+ *  nothing it would take had changed; stashConflicts: a stash apply stopped with conflicted files and no operation in
+ *  progress, the stash kept; failed: anything else, with git's output. */
+export type GitWriteFailure =
+  | 'locked'
+  | 'identity'
+  | 'stale'
+  | 'split'
+  | 'unreachable'
+  | 'rejected'
+  | 'exists'
+  | 'cancelled'
+  | 'conflicts'
+  | 'moved'
+  | 'markers'
+  | 'edited'
+  | 'empty'
+  | 'nothing'
+  | 'stashConflicts'
+  | 'failed'
 export type GitWriteReply = { ok: true } | { ok: false; reason: GitWriteFailure; output: string }
 
 /** Picked rows of the diff the person saw (`shown`, as the diff tab got it), by the diff's line index. main reads the

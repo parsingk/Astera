@@ -283,7 +283,7 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     ])
     expect(refs.remotes).toEqual([{ name: 'origin', branches: [{ name: 'main', tip: head(repo) }] }])
     expect(refs.tags).toEqual([{ name: 'v1', tip: head(repo) }])
-    expect(refs.stashes).toEqual([{ ref: 'stash@{0}', message: 'On main: keep this' }])
+    expect(refs.stashes).toEqual([{ ref: 'stash@{0}', hash: gitSync(repo, ['rev-parse', 'stash@{0}']), message: 'On main: keep this' }])
   })
 
   it('reads work while index.lock exists', async () => {

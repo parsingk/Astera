@@ -1,5 +1,5 @@
 // The Git panel sidebar's branches, remotes, tags and stashes, parsed from `for-each-ref` and `stash list`. Node-free.
-import type { GitBranchRow, GitSidebarRefs } from './panelTypes'
+import type { GitBranchRow, GitSidebarRefs, GitStash } from './panelTypes'
 
 const NUL = String.fromCharCode(0)
 const US = String.fromCharCode(31)
@@ -47,13 +47,17 @@ export function parseRefs(stdout: string, o: { merged: ReadonlySet<string>; remo
   return { branches, remotes, tags }
 }
 
-/** `git stash list -z --format=%gd%x1f%s`. */
-export function parseStashList(stdout: string): GitSidebarRefs['stashes'] {
-  const out: GitSidebarRefs['stashes'] = []
+/** `git stash list -z`'s format: the reflog name, the stash commit, the subject. */
+export const STASH_FORMAT = '%gd%x1f%H%x1f%s'
+
+/** `git stash list -z --format=STASH_FORMAT`. */
+export function parseStashList(stdout: string): GitStash[] {
+  const out: GitStash[] = []
   for (const record of stdout.split(NUL)) {
-    const at = record.indexOf(US)
-    if (at < 0) continue
-    out.push({ ref: record.slice(0, at), message: record.slice(at + 1) })
+    const a = record.indexOf(US)
+    const b = a < 0 ? -1 : record.indexOf(US, a + 1)
+    if (b < 0) continue
+    out.push({ ref: record.slice(0, a), hash: record.slice(a + 1, b), message: record.slice(b + 1) })
   }
   return out
 }

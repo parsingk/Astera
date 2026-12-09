@@ -4184,5 +4184,10 @@ export const ja: Catalog = {
   'git.write.empty': 'コミットする変更が残らなかったため止まりました。上のスキップでこのコミットを外すか、中止を押してください。',
   'git.conflict.editedTitle': '直した内容を破棄しますか？',
   'git.conflict.editedBody': 'このファイルには競合マーカーがなく、どちらの側の内容とも違います。手で直したように見えます。片方を選ぶと直した内容は消え、取り戻せません。',
-  'git.reset.hardUntracked': '追跡していないファイルも、このコミットに同じ名前のファイルがあればその内容で上書きします。'
+  'git.reset.hardUntracked': '追跡していないファイルも、このコミットに同じ名前のファイルがあればその内容で上書きします。',
+  'git.write.nothing': 'Stash する変更がありません。追跡していないファイルだけが変わったなら、追跡していないファイルを含めるをオンにしてください。',
+  'git.write.stashConflicts': '競合したため一部だけ適用しました。競合の一覧でファイルごとに選んでください。Stash は一覧にそのまま残っています。',
+  'git.write.running.stash': 'Stash しています…',
+  'git.write.running.stashApply': 'Stash を適用しています…',
+  'git.write.running.stashDrop': 'Stash を削除しています…'
 }

@@ -4214,5 +4214,10 @@ export const es: Catalog = {
   'git.write.empty': 'Se detuvo porque no queda nada que confirmar. Pulsa Omitir arriba para dejar fuera este commit, o Abortar.',
   'git.conflict.editedTitle': '¿Descartar tus ediciones?',
   'git.conflict.editedBody': 'Este archivo no tiene marcas de conflicto y no coincide con ningún lado. Parece editado a mano. Si tomas un lado, tus ediciones se pierden y no se pueden recuperar.',
-  'git.reset.hardUntracked': 'Un archivo sin seguimiento también se sobrescribe si este commit tiene un archivo con el mismo nombre.'
+  'git.reset.hardUntracked': 'Un archivo sin seguimiento también se sobrescribe si este commit tiene un archivo con el mismo nombre.',
+  'git.write.nothing': 'No había nada que guardar en el stash. Si solo cambiaron archivos sin seguimiento, activa Incluir archivos sin seguimiento.',
+  'git.write.stashConflicts': 'Se aplicó solo una parte por conflictos. Elige un lado para cada archivo en la lista de conflictos. El stash sigue en la lista.',
+  'git.write.running.stash': 'Guardando en el stash…',
+  'git.write.running.stashApply': 'Aplicando el stash…',
+  'git.write.running.stashDrop': 'Eliminando el stash…'
 }

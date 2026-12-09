@@ -49,6 +49,7 @@ describe('the git the Git panel reads with', () => {
     const stash = r.calls.find((c) => c.includes('stash'))!
     expect(stash.slice(0, 4)).toEqual(['-c', 'i18n.logOutputEncoding=UTF-8', '-c', 'log.showSignature=false'])
     expect(stash).toContain('--no-color')
+    expect(stash).toContain('--format=%gd%x1f%H%x1f%s')
     expect(r.calls.find((c) => c.includes('for-each-ref'))).toBeDefined()
   })
 
