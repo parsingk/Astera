@@ -36,7 +36,8 @@ const html = renderToStaticMarkup(
     onHistory: noop,
     onTip: noop,
     onActivate: noop,
-    onMenu: noop
+    onMenu: noop,
+    onAddRemote: noop
   })
 )
 
@@ -84,5 +85,12 @@ describe('GitSidebar', () => {
     for (const item of ["\\{ kind: 'branch', row: b \\}", "\\{ kind: 'tag', name: tag\\.name \\}", "\\{ kind: 'remoteBranch', remote: r\\.name, name: b\\.name \\}"]) {
       expect(src).toMatch(new RegExp(`onContextMenu=\\{\\(e\\) => menu\\(e, ${item}\\)\\}`))
     }
+  })
+
+  it('adds a remote from a + on the 원격 heading and opens a menu on a remote row', () => {
+    const src = readFileSync(path.join(__dirname, 'GitSidebar.tsx'), 'utf8')
+    expect(html).toContain('aria-label="git.remote.add"')
+    expect(src).toMatch(/onClick=\{onAddRemote\}/)
+    expect(src).toMatch(/onContextMenu=\{\(e\) => menu\(e, \{ kind: 'remote', name: r\.name \}\)\}/)
   })
 })

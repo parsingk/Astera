@@ -31,7 +31,7 @@ import {
   type GitWriteEvent,
   type OpenedRepo,
 } from '../../core/git/panelTypes'
-import { badRefName } from '../../core/git/refName'
+import { badRefName, badRemoteUrl, GIT_REMOTE_URL_MAX } from '../../core/git/refName'
 import type { OpenedReposStore } from './openedRepos'
 import type * as Reads from './reads'
 import type * as Writes from './writes'
@@ -80,8 +80,6 @@ const ROWS_MAX = 100_000
 const MESSAGE_MAX = 64 * 1024
 /** Branches, or tag names, in one push. */
 const PUSH_REFS_MAX = 100
-/** A remote URL as typed: well past any real one. */
-const URL_MAX = 2048
 
 function str(v: unknown, what: string): string {
   if (typeof v !== 'string' || v === '') throw new Error(`gitPanel: ${what} must be a non-empty string`)
@@ -178,11 +176,7 @@ function refName(v: unknown, what: string): string {
 /** A remote URL git takes as one argument and never as an option: one line, no control character, not starting with
  *  '-'. Which transports git allows is git's to say (protocol.allow). */
 function remoteUrl(v: unknown): string {
-  if (typeof v !== 'string' || v === '' || v.length > URL_MAX || v.startsWith('-')) throw new Error(`gitPanel: url must be 1 to ${URL_MAX} characters, not starting with -`)
-  for (let i = 0; i < v.length; i++) {
-    const c = v.charCodeAt(i)
-    if (c < 32 || c === 127) throw new Error('gitPanel: url must hold no control character')
-  }
+  if (typeof v !== 'string' || badRemoteUrl(v)) throw new Error(`gitPanel: url must be 1 to ${GIT_REMOTE_URL_MAX} characters, not starting with -, with no control character`)
   return v
 }
 

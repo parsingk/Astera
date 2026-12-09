@@ -4281,5 +4281,21 @@ export const ja: Catalog = {
   'git.write.running.remote': 'リモート設定を変更しています…',
   'git.write.running.submodule': 'サブモジュールを更新しています…',
   'git.write.running.flow': 'Git-flow を実行しています…',
-  'git.irebase.moved': 'リポジトリが変わったためリベースしていません。コミットを読み直し、残っているコミットには変更をそのまま残しました。'
+  'git.irebase.moved': 'リポジトリが変わったためリベースしていません。コミットを読み直し、残っているコミットには変更をそのまま残しました。',
+  'git.remote.add': 'リモートを追加',
+  'git.remote.addTitle': 'リモートを追加',
+  'git.remote.name': '名前',
+  'git.remote.url': 'URL',
+  'git.remote.addHint': '追加したあと Fetch すると、そのリモートのブランチがサイドバーに表示されます。',
+  'git.remote.addConfirm': '追加',
+  'git.remote.badName': 'git がリモート名として受け付けない文字があります。',
+  'git.remote.taken': '同じ名前のリモートがすでにあります。',
+  'git.remote.badUrl': 'URL は一行で、ハイフンで始まらず、2048 文字以内にしてください。',
+  'git.remote.renameTitle': 'リモートの名前を変更',
+  'git.remote.renameBody': 'リモート {name} の名前を変更します。このリモートを追跡していたブランチも新しい名前に従います。',
+  'git.remote.removeTitle': 'リモートを削除しますか?',
+  'git.remote.removeBody': 'リモート {name} とそのリモートブランチの記録がこのリポジトリから消えます。サーバーのリポジトリはそのままです。',
+  'git.menu.fetchRemote': 'Fetch',
+  'git.menu.renameRemote': '名前を変更…',
+  'git.menu.removeRemote': '削除…'
 }

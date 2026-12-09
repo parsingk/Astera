@@ -40,6 +40,7 @@ import { GitResetDialog, hardResetQuestion } from './GitResetDialog'
 import { GitRebaseDialog } from './GitRebaseDialog'
 import { GitStashDialog } from './GitStashDialog'
 import { GitTagDialog } from './GitTagDialog'
+import { GitRemoteDialog } from './GitRemoteDialog'
 import { GitSidebar } from './GitSidebar'
 import { GitWriteError } from './GitWriteError'
 import { ResizableColumn } from './ResizableColumn'
@@ -938,6 +939,7 @@ function RepoView({
     | { kind: 'reset'; hash: string }
     | { kind: 'stash' }
     | { kind: 'irebase'; base: string; moved: number }
+    | { kind: 'remote' }
     | null
   >(null)
   const openPull = async (): Promise<void> => {
@@ -1021,6 +1023,39 @@ function RepoView({
   const deleteTagNamed = async (name: string): Promise<void> => {
     const ok = await confirmModal({ title: t('git.tag.deleteTitle'), body: t('git.tag.deleteBody'), code: name, confirmLabel: t('git.confirm.delete') })
     if (ok) await write(() => window.api.gitPanel.deleteTag(root, name))
+  }
+  // Remotes (G5e, design §10): from the + on the 원격 heading and a remote row's menu. None asks past the agent sessions:
+  // none touches the work tree.
+  /** Fetches one remote with the prune choice the Fetch question remembers, shown and cancelled as Fetch is. */
+  const fetchOne = async (remote: string): Promise<void> => {
+    onFetching(true)
+    try {
+      await write(() => window.api.gitPanel.fetch(root, { prune: savedPrune(), remote }))
+    } finally {
+      onFetching(false)
+    }
+  }
+  const renameRemoteNamed = async (name: string): Promise<void> => {
+    const to = await confirmModalWithInput({
+      title: t('git.remote.renameTitle'),
+      body: t('git.remote.renameBody', { name }),
+      input: { label: t('git.remote.name'), maxLength: 255, initial: name, check: nameCheck('git.remote.badName') },
+      confirmLabel: t('git.confirm.rename')
+    })
+    if (to === null || to === '' || to === name) return
+    await write(() => window.api.gitPanel.renameRemote(root, { from: name, to }))
+  }
+  /** One question naming the remote and its URL; Cancel holds the focus, as its remote branches go with it. */
+  const removeRemoteNamed = async (name: string): Promise<void> => {
+    const url = refs?.remotes.find((r) => r.name === name)?.url ?? null
+    const ok = await confirmModal({
+      title: t('git.remote.removeTitle'),
+      body: t('git.remote.removeBody', { name }),
+      code: url === null ? name : `${name}  ${url}`,
+      confirmLabel: t('git.confirm.delete'),
+      cancelFocus: true
+    })
+    if (ok) await write(() => window.api.gitPanel.removeRemote(root, name))
   }
   const deleteOnRemote = async (remote: string, kind: 'branch' | 'tag', name: string): Promise<void> => {
     const ok = await confirmModal({ title: t('git.remote.deleteTitle'), body: t('git.remote.deleteBody'), code: `${remote}/${name}`, confirmLabel: t('git.confirm.delete'), cancelFocus: true })
@@ -1194,7 +1229,10 @@ function RepoView({
     pushTag: 'git.menu.pushTag',
     deleteRemote: 'git.menu.deleteRemote',
     applyStash: 'git.menu.applyStash',
-    dropStash: 'git.menu.dropStash'
+    dropStash: 'git.menu.dropStash',
+    fetchRemote: 'git.menu.fetchRemote',
+    renameRemote: 'git.menu.renameRemote',
+    removeRemote: 'git.menu.removeRemote'
   }
   const runEntry = (item: GitSideItem, e: GitMenuEntry): void => {
     const remote = e.remote ?? ''
@@ -1205,6 +1243,10 @@ function RepoView({
       if (e.action === 'push') openPushFor(item.row)
       if (e.action === 'rename') void renameBranchRow(item.row)
       if (e.action === 'delete') void deleteBranchRow(item.row)
+    } else if (item.kind === 'remote') {
+      if (e.action === 'fetchRemote') void fetchOne(item.name)
+      if (e.action === 'renameRemote') void renameRemoteNamed(item.name)
+      if (e.action === 'removeRemote') void removeRemoteNamed(item.name)
     } else if (item.kind === 'remoteBranch') {
       if (e.action === 'checkout') void checkoutRef({ remote: item.remote, branch: item.name })
       if (e.action === 'merge') void startMerge({ remote: item.remote, branch: item.name })
@@ -1222,8 +1264,14 @@ function RepoView({
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const openSideMenu = (item: GitSideItem, x: number, y: number): void => {
     const items = sideMenu(item, remoteNames, { busy: operation !== null || noCommit }).map(
-      (e): MenuItem => ({ label: t(MENU_LABEL[e.action], e.remote !== undefined ? { remote: e.remote } : undefined), onSelect: () => runEntry(item, e), danger: e.action === 'delete' || e.action === 'deleteRemote' || e.action === 'dropStash' })
+      (e): MenuItem => ({
+        label: t(MENU_LABEL[e.action], e.remote !== undefined ? { remote: e.remote } : undefined),
+        onSelect: () => runEntry(item, e),
+        danger: e.action === 'delete' || e.action === 'deleteRemote' || e.action === 'dropStash' || e.action === 'removeRemote'
+      })
     )
+    // A remote's Fetch apart from what changes the remote itself, as board G5e 1 draws it
+    if (item.kind === 'remote') items.splice(1, 0, 'separator')
     if (items.length > 0) setMenu({ x, y, items })
   }
   const ROW_LABEL: Record<GitRowEntry['action'], MessageKey> = {
@@ -1437,6 +1485,7 @@ function RepoView({
             onStash={(s) => setSel({ kind: 'stash', ref: s.ref, hash: s.hash })}
             onActivate={activate}
             onMenu={openSideMenu}
+            onAddRemote={() => setDialog({ kind: 'remote' })}
           />
         </ResizableColumn>
         <GitGraph
@@ -1502,6 +1551,16 @@ function RepoView({
             onSubmit={(tag) => {
               setDialog(null)
               void write(() => window.api.gitPanel.createTag(root, { name: tag.name, at: dialog.at.hash, message: tag.message }))
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'remote' && (
+          <GitRemoteDialog
+            taken={remoteNames}
+            onSubmit={(req) => {
+              setDialog(null)
+              void write(() => window.api.gitPanel.addRemote(root, req))
             }}
             onCancel={() => setDialog(null)}
           />

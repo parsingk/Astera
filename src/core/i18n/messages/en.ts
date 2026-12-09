@@ -4256,5 +4256,21 @@ export const en: Record<keyof typeof ko, string> = {
   'git.write.running.remote': 'Changing the remotes…',
   'git.write.running.submodule': 'Updating the submodule…',
   'git.write.running.flow': 'Running Git-flow…',
-  'git.irebase.moved': 'The repository changed, so nothing was rebased. The commits were read again, and your changes stay on the ones still here.'
+  'git.irebase.moved': 'The repository changed, so nothing was rebased. The commits were read again, and your changes stay on the ones still here.',
+  'git.remote.add': 'Add remote',
+  'git.remote.addTitle': 'Add remote',
+  'git.remote.name': 'Name',
+  'git.remote.url': 'URL',
+  'git.remote.addHint': 'After adding it, Fetch shows its branches in the sidebar.',
+  'git.remote.addConfirm': 'Add',
+  'git.remote.badName': 'The name has characters git does not take in a remote name.',
+  'git.remote.taken': 'A remote with this name already exists.',
+  'git.remote.badUrl': 'The URL must be one line, must not start with a hyphen, and must be at most 2048 characters.',
+  'git.remote.renameTitle': 'Rename remote',
+  'git.remote.renameBody': 'Renames the remote {name}. Branches that track it follow the new name.',
+  'git.remote.removeTitle': 'Remove the remote?',
+  'git.remote.removeBody': 'The remote {name} and its remote branches leave this repository. The repository on the server stays as it is.',
+  'git.menu.fetchRemote': 'Fetch',
+  'git.menu.renameRemote': 'Rename…',
+  'git.menu.removeRemote': 'Remove…'
 }

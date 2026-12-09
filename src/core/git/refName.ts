@@ -18,3 +18,17 @@ export function badRefName(name: string): boolean {
   for (let i = 0; i < name.length; i++) if (badChar(name.charCodeAt(i))) return true
   return false
 }
+
+/** The longest remote URL the panel sends to git. */
+export const GIT_REMOTE_URL_MAX = 2048
+
+/** True when the panel does not send `url` to git as a remote's URL: empty, longer than GIT_REMOTE_URL_MAX, starting
+ *  with '-' (read as an option), or holding a control character (0 to 31, 127; a newline would end the config line). */
+export function badRemoteUrl(url: string): boolean {
+  if (url === '' || url.length > GIT_REMOTE_URL_MAX || url.startsWith('-')) return true
+  for (let i = 0; i < url.length; i++) {
+    const c = url.charCodeAt(i)
+    if (c < 32 || c === 127) return true
+  }
+  return false
+}

@@ -481,4 +481,32 @@ describe('GitPanel', () => {
       expect(src).toMatch(/return answer\n  \}/)
     })
   })
+
+  describe('remotes (G5e)', () => {
+    it('adds a remote from the + on the 원격 heading, through its dialog, as a write', () => {
+      expect(src).toMatch(/onAddRemote=\{\(\) => setDialog\(\{ kind: 'remote' \}\)\}/)
+      expect(src).toMatch(/dialog\?\.kind === 'remote' && \(\s*<GitRemoteDialog\s+taken=\{remoteNames\}/)
+      expect(src).toMatch(/void write\(\(\) => window\.api\.gitPanel\.addRemote\(root, req\)\)/)
+    })
+
+    it('labels the remote menu and marks only 삭제 as dangerous', () => {
+      for (const [k, v] of [['fetchRemote', 'git.menu.fetchRemote'], ['renameRemote', 'git.menu.renameRemote'], ['removeRemote', 'git.menu.removeRemote']]) expect(src).toContain(`${k}: '${v}'`)
+      expect(src).toMatch(/danger: e\.action === 'delete' \|\| e\.action === 'deleteRemote' \|\| e\.action === 'dropStash' \|\| e\.action === 'removeRemote'/)
+    })
+
+    it('fetches one remote with the remembered prune choice, shown and cancelled as Fetch is', () => {
+      expect(src).toMatch(/if \(e\.action === 'fetchRemote'\) void fetchOne\(item\.name\)/)
+      expect(src).toMatch(/onFetching\(true\)\s+try \{\s+await write\(\(\) => window\.api\.gitPanel\.fetch\(root, \{ prune: savedPrune\(\), remote \}\)\)\s+\} finally \{\s+onFetching\(false\)/)
+    })
+
+    it('renames a remote with the name question a branch rename uses, opened on the old name', () => {
+      expect(src).toMatch(/title: t\('git\.remote\.renameTitle'\),\s+body: t\('git\.remote\.renameBody', \{ name \}\),\s+input: \{ label: t\('git\.remote\.name'\), maxLength: 255, initial: name, check: nameCheck\('git\.remote\.badName'\) \}/)
+      expect(src).toMatch(/if \(to === null \|\| to === '' \|\| to === name\) return\s+await write\(\(\) => window\.api\.gitPanel\.renameRemote\(root, \{ from: name, to \}\)\)/)
+    })
+
+    it('asks before removing a remote, naming it and its URL, with Cancel holding the focus', () => {
+      expect(src).toMatch(/title: t\('git\.remote\.removeTitle'\),\s+body: t\('git\.remote\.removeBody', \{ name \}\),\s+code: url === null \? name : `\$\{name\}  \$\{url\}`,\s+confirmLabel: t\('git\.confirm\.delete'\),\s+cancelFocus: true/)
+      expect(src).toMatch(/if \(ok\) await write\(\(\) => window\.api\.gitPanel\.removeRemote\(root, name\)\)/)
+    })
+  })
 })

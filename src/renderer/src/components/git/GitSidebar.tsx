@@ -3,6 +3,7 @@
 // remote branch selects its tip in the graph; G3 (design §8) adds a double click to check a branch out and a right
 // click for its menu. A stash (design §10) shows its changes on the right, applies on a double click and has a menu.
 import { useState } from 'react'
+import { Plus } from 'lucide-react'
 import type { GitSidebarRefs, GitStash } from '../../../../core/git/panelTypes'
 import type { GitSideItem } from '../../lib/gitMenus'
 import { useI18n } from '../../i18n/I18nProvider'
@@ -17,7 +18,8 @@ export function GitSidebar({
   onTip,
   onStash,
   onActivate,
-  onMenu
+  onMenu,
+  onAddRemote
 }: {
   statusTotal: number
   refs: GitSidebarRefs | null
@@ -34,6 +36,8 @@ export function GitSidebar({
   onActivate: (item: GitSideItem) => void
   /** A right click, at the pointer. */
   onMenu: (item: GitSideItem, x: number, y: number) => void
+  /** The + on the 원격 heading (design §10). */
+  onAddRemote: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const menu = (e: React.MouseEvent, item: GitSideItem): void => {
@@ -94,10 +98,22 @@ export function GitSidebar({
           </button>
         ))}
 
-      <div className="git-side-head">{t('git.sidebar.remotes')}</div>
+      <div className="git-side-head with-action">
+        {t('git.sidebar.remotes')}
+        <button type="button" className="git-side-add" aria-label={t('git.remote.add')} title={t('git.remote.add')} onClick={onAddRemote}>
+          <Plus size={12} />
+        </button>
+      </div>
       {refs?.remotes.map((r) => (
         <div key={r.name}>
-          <button type="button" className="git-side-item" aria-expanded={remotesOpen.has(r.name)} onClick={() => toggleRemote(r.name)}>
+          <button
+            type="button"
+            className="git-side-item"
+            aria-expanded={remotesOpen.has(r.name)}
+            title={r.url ?? r.name}
+            onClick={() => toggleRemote(r.name)}
+            onContextMenu={(e) => menu(e, { kind: 'remote', name: r.name })}
+          >
             <span className="git-side-caret" aria-hidden="true">
               {remotesOpen.has(r.name) ? '▾' : '▸'}
             </span>

@@ -4512,5 +4512,21 @@ export const ko = {
   'git.write.running.remote': '원격 설정을 바꾸는 중…',
   'git.write.running.submodule': '서브모듈을 업데이트하는 중…',
   'git.write.running.flow': 'Git-flow 작업 중…',
-  'git.irebase.moved': '저장소가 바뀌어 리베이스하지 않았습니다. 커밋 목록을 다시 읽었고, 남아 있는 커밋에는 고친 내용을 그대로 두었습니다.'
+  'git.irebase.moved': '저장소가 바뀌어 리베이스하지 않았습니다. 커밋 목록을 다시 읽었고, 남아 있는 커밋에는 고친 내용을 그대로 두었습니다.',
+  'git.remote.add': '원격 추가',
+  'git.remote.addTitle': '원격 추가',
+  'git.remote.name': '이름',
+  'git.remote.url': 'URL',
+  'git.remote.addHint': '추가한 뒤 Fetch 하면 그 원격의 브랜치가 사이드바에 보입니다.',
+  'git.remote.addConfirm': '추가',
+  'git.remote.badName': 'git 이 원격 이름으로 받지 않는 글자가 있습니다.',
+  'git.remote.taken': '이미 있는 원격 이름입니다.',
+  'git.remote.badUrl': 'URL 은 한 줄이어야 하고, 하이픈으로 시작하거나 2048자를 넘을 수 없습니다.',
+  'git.remote.renameTitle': '원격 이름 바꾸기',
+  'git.remote.renameBody': '원격 {name} 의 이름을 바꿉니다. 이 원격을 따라가던 브랜치도 새 이름을 따라갑니다.',
+  'git.remote.removeTitle': '원격을 지울까요?',
+  'git.remote.removeBody': '이 저장소에서 원격 {name} 의 설정과 원격 브랜치 기록이 사라집니다. 서버의 저장소는 그대로입니다.',
+  'git.menu.fetchRemote': 'Fetch',
+  'git.menu.renameRemote': '이름 바꾸기…',
+  'git.menu.removeRemote': '삭제…'
 } as const

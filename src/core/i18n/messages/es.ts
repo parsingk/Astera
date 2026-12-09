@@ -4311,5 +4311,21 @@ export const es: Catalog = {
   'git.write.running.remote': 'Cambiando los remotos…',
   'git.write.running.submodule': 'Actualizando el submódulo…',
   'git.write.running.flow': 'Ejecutando Git-flow…',
-  'git.irebase.moved': 'El repositorio cambió, así que no se hizo el rebase. Se volvieron a leer los commits y tus cambios siguen en los que quedan.'
+  'git.irebase.moved': 'El repositorio cambió, así que no se hizo el rebase. Se volvieron a leer los commits y tus cambios siguen en los que quedan.',
+  'git.remote.add': 'Añadir remoto',
+  'git.remote.addTitle': 'Añadir remoto',
+  'git.remote.name': 'Nombre',
+  'git.remote.url': 'URL',
+  'git.remote.addHint': 'Después de añadirlo, Fetch muestra sus ramas en la barra lateral.',
+  'git.remote.addConfirm': 'Añadir',
+  'git.remote.badName': 'El nombre tiene caracteres que git no acepta en un nombre de remoto.',
+  'git.remote.taken': 'Ya existe un remoto con este nombre.',
+  'git.remote.badUrl': 'La URL debe ser una sola línea, no puede empezar con un guion y debe tener como máximo 2048 caracteres.',
+  'git.remote.renameTitle': 'Cambiar nombre del remoto',
+  'git.remote.renameBody': 'Cambia el nombre del remoto {name}. Las ramas que lo siguen pasan al nuevo nombre.',
+  'git.remote.removeTitle': '¿Quitar el remoto?',
+  'git.remote.removeBody': 'El remoto {name} y sus ramas remotas salen de este repositorio. El repositorio del servidor queda como está.',
+  'git.menu.fetchRemote': 'Fetch',
+  'git.menu.renameRemote': 'Cambiar nombre…',
+  'git.menu.removeRemote': 'Quitar…'
 }

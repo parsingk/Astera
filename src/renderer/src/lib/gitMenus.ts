@@ -2,8 +2,16 @@
 // Pure: GitPanel turns each entry into a menu item and its question.
 import type { GitBranchRow, GitStash } from '../../../core/git/panelTypes'
 
-export type GitSideItem = { kind: 'branch'; row: GitBranchRow } | { kind: 'remoteBranch'; remote: string; name: string } | { kind: 'tag'; name: string } | { kind: 'stash'; stash: GitStash }
-export type GitMenuEntry = { action: 'checkout' | 'merge' | 'rebase' | 'push' | 'rename' | 'delete' | 'deleteRemote' | 'pushTag' | 'applyStash' | 'dropStash'; remote?: string }
+export type GitSideItem =
+  | { kind: 'branch'; row: GitBranchRow }
+  | { kind: 'remote'; name: string }
+  | { kind: 'remoteBranch'; remote: string; name: string }
+  | { kind: 'tag'; name: string }
+  | { kind: 'stash'; stash: GitStash }
+export type GitMenuEntry = {
+  action: 'checkout' | 'merge' | 'rebase' | 'push' | 'rename' | 'delete' | 'deleteRemote' | 'pushTag' | 'applyStash' | 'dropStash' | 'fetchRemote' | 'renameRemote' | 'removeRemote'
+  remote?: string
+}
 export type GitRowEntry = { action: 'branchHere' | 'tagHere' | 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'interactiveRebase' | 'compare' }
 /** busy: an operation is in progress or there is no commit yet, so nothing that moves HEAD is offered. */
 type MenuContext = { busy: boolean }
@@ -18,6 +26,9 @@ export function sideMenu(item: GitSideItem, remotes: readonly string[], ctx: Men
   switch (item.kind) {
     case 'branch':
       return item.row.current ? [...push, { action: 'rename' }] : [{ action: 'checkout' }, ...into, ...push, { action: 'rename' }, { action: 'delete' }]
+    case 'remote':
+      // None moves HEAD, so the same while busy
+      return [{ action: 'fetchRemote' }, { action: 'renameRemote' }, { action: 'removeRemote' }]
     case 'remoteBranch':
       return remotes.includes(item.remote) ? [{ action: 'checkout' }, ...into, { action: 'deleteRemote', remote: item.remote }] : []
     case 'tag':

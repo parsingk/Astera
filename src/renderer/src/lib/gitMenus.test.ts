@@ -14,6 +14,11 @@ describe('sideMenu', () => {
     expect(actions(sideMenu(stash, ['origin'], IDLE))).toEqual(['applyStash', 'dropStash'])
     expect(actions(sideMenu(stash, ['origin'], BUSY))).toEqual(['dropStash'])
   })
+  it('a remote offers fetch, rename and delete, busy or not, as none moves HEAD', () => {
+    const remote = { kind: 'remote' as const, name: 'origin' }
+    expect(actions(sideMenu(remote, ['origin'], IDLE))).toEqual(['fetchRemote', 'renameRemote', 'removeRemote'])
+    expect(actions(sideMenu(remote, ['origin'], BUSY))).toEqual(['fetchRemote', 'renameRemote', 'removeRemote'])
+  })
   it('offers push and rename on the current branch', () => {
     expect(actions(sideMenu({ kind: 'branch', row: row({}) }, ['origin'], IDLE))).toEqual(['push', 'rename'])
   })
