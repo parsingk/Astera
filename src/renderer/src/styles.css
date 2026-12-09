@@ -4407,6 +4407,9 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-chip.remote { color: var(--text-dim); }
 .git-chip.tag { border-color: color-mix(in srgb, var(--warn) 55%, transparent); color: var(--warn); }
 .git-chip.head { border-color: var(--danger); color: var(--danger); }
+/* G5b: a file history's rename note, a search's matched text */
+.git-chip.note { max-width: 280px; }
+.git-hit { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inherit; border-radius: 2px; }
 
 /* The right column: a commit's details and files, or the uncommitted changes */
 .git-right { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -4428,6 +4431,8 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-file-row { display: flex; align-items: center; }
 .git-file-row:hover { background: var(--surface-hover); }
 .git-file-row.picked { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.git-file-row.marked { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.git-compare-title { font-weight: 600; color: var(--text); }
 .git-file {
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 22px; padding: 0 12px; text-align: left;
   background: none; border: 0; border-radius: 0; color: var(--text); font-size: 12px;

@@ -4213,5 +4213,9 @@ export const ja: Catalog = {
   'git.stash.dropBody': '削除した Stash は一覧から消え、取り戻すのは難しくなります。',
   'git.stash.switchMessage': '{branch} に切り替える前に入れておいた変更',
   'git.stash.switched': '変更を Stash に入れて {branch} に切り替えました。サイドバーの Stash から再び適用できます。',
-  'git.write.stashKept': '切り替えられず、Stash に入れた変更も元に戻せませんでした。変更はサイドバーの Stash 一覧にあるので、そこから適用してください。'
+  'git.write.stashKept': '切り替えられず、Stash に入れた変更も元に戻せませんでした。変更はサイドバーの Stash 一覧にあるので、そこから適用してください。',
+  'git.menu.compare': '2 つのコミットの比較に追加',
+  'git.compare.title': '2 つのコミットの比較',
+  'git.compare.summary': '古い方から新しい方への変更 · ファイル {count} 個',
+  'git.compare.hint': 'Ctrl を押しながらコミットをクリックすると 2 つのコミットを比較します · ファイルをクリックすると diff タブ'
 }

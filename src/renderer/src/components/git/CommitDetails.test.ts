@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { GitCommitDetail } from '../../../../core/git/panelTypes'
 import { CommitDetails } from './CommitDetails'
 
@@ -49,5 +51,16 @@ describe('CommitDetails', () => {
     expect(render(detail({ total: 2502 }))).toContain('git.details.more{&quot;count&quot;:2500}')
     expect(render(detail({ total: 3 }))).toContain('git.details.moreOne')
     expect(render(detail())).not.toContain('git.details.more')
+  })
+})
+
+describe('CommitDetails in a file history', () => {
+  it('marks the file the history is about, and passes a right click on a file to the file menu', () => {
+    const html = renderToStaticMarkup(React.createElement(CommitDetails, { detail: detail(), onSelectParent: noop, onOpenFile: noop, onCopy: noop, mark: 'b.md' }))
+    expect(html.match(/class="git-file-row marked"/g)?.length).toBe(1)
+    expect(html.indexOf('git-file-row marked')).toBeGreaterThan(html.indexOf('a.ts'))
+    const src = readFileSync(path.join(__dirname, 'CommitDetails.tsx'), 'utf8')
+    expect(src).toMatch(/marked=\{f\.path === mark\}/)
+    expect(src).toMatch(/onMenu=\{onFileMenu \? \(x, y\) => onFileMenu\(f, x, y\) : undefined\}/)
   })
 })

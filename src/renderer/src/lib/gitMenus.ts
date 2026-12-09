@@ -4,7 +4,7 @@ import type { GitBranchRow, GitStash } from '../../../core/git/panelTypes'
 
 export type GitSideItem = { kind: 'branch'; row: GitBranchRow } | { kind: 'remoteBranch'; remote: string; name: string } | { kind: 'tag'; name: string } | { kind: 'stash'; stash: GitStash }
 export type GitMenuEntry = { action: 'checkout' | 'merge' | 'rebase' | 'push' | 'rename' | 'delete' | 'deleteRemote' | 'pushTag' | 'applyStash' | 'dropStash'; remote?: string }
-export type GitRowEntry = { action: 'branchHere' | 'tagHere' | 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' }
+export type GitRowEntry = { action: 'branchHere' | 'tagHere' | 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'compare' }
 /** busy: an operation is in progress or there is no commit yet, so nothing that moves HEAD is offered. */
 type MenuContext = { busy: boolean }
 
@@ -29,10 +29,12 @@ export function sideMenu(item: GitSideItem, remotes: readonly string[], ctx: Men
 }
 
 /** A history row's menu: a branch or a tag here, then what moves HEAD. The HEAD row is not merged, rebased onto or
- *  cherry-picked (each would do nothing); while busy only the branch and the tag. */
-export function rowMenu(hash: string, ctx: { head: string | null; busy: boolean }): GitRowEntry[] {
+ *  cherry-picked (each would do nothing); while busy only the branch and the tag. Last, 두 커밋 비교에 추가 when another
+ *  commit was selected before (`compareWith`), busy or not: comparing reads only. */
+export function rowMenu(hash: string, ctx: { head: string | null; busy: boolean; compareWith?: string | null }): GitRowEntry[] {
   const here: GitRowEntry[] = [{ action: 'branchHere' }, { action: 'tagHere' }]
-  if (ctx.busy) return here
+  const compare: GitRowEntry[] = ctx.compareWith && ctx.compareWith !== hash ? [{ action: 'compare' }] : []
+  if (ctx.busy) return [...here, ...compare]
   const onto: GitRowEntry[] = hash === ctx.head ? [] : [{ action: 'merge' }, { action: 'rebase' }, { action: 'cherryPick' }]
-  return [...here, ...onto, { action: 'revert' }, { action: 'reset' }]
+  return [...here, ...onto, { action: 'revert' }, { action: 'reset' }, ...compare]
 }

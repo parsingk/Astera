@@ -1,7 +1,8 @@
 // One file in the Git panel's right column (git panel design §5): a coloured status letter, the name, its folder dim
 // after it, and the line counts at the right. A button: Enter or a click opens its diff tab. In the uncommitted lists
 // (G2, §7) Ctrl or Cmd click picks it, Shift click picks the run from the last pick, and its stage, unstage or discard
-// buttons sit after it in the row, so no button is inside another.
+// buttons sit after it in the row, so no button is inside another. A right click opens the file menu (diff 열기, 파일
+// 기록; G5b) where one is given, and a file history marks the file it is about.
 import type { MessageKey, MessageParams } from '../../../../core/i18n'
 
 export type FileLetter = 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '?'
@@ -26,7 +27,9 @@ export function FileRow({
   onOpen,
   picked,
   onPick,
-  actions
+  actions,
+  marked,
+  onMenu
 }: {
   letter: FileLetter
   path: string
@@ -38,6 +41,10 @@ export function FileRow({
   /** With it, Ctrl or Cmd click toggles the row and Shift click picks the run; a plain click still opens. */
   onPick?: (mode: 'toggle' | 'range') => void
   actions?: React.ReactNode
+  /** The file a file history is about (design §10). */
+  marked?: boolean
+  /** A right click, at the pointer. */
+  onMenu?: (x: number, y: number) => void
 }): React.JSX.Element {
   const { name, dir } = splitPath(path)
   const click = (e: React.MouseEvent): void => {
@@ -46,7 +53,10 @@ export function FileRow({
     else onOpen()
   }
   return (
-    <div className={picked ? 'git-file-row picked' : 'git-file-row'}>
+    <div
+      className={picked ? 'git-file-row picked' : marked ? 'git-file-row marked' : 'git-file-row'}
+      onContextMenu={onMenu ? (e) => { e.preventDefault(); onMenu(e.clientX, e.clientY) } : undefined}
+    >
       <button type="button" className="git-file" title={oldPath ? `${oldPath} → ${path}` : path} onClick={click}>
         <span className={`git-st st-${letter === '?' ? 'Q' : letter}`}>{letter}</span>
         <span className="git-file-name">{name}</span>

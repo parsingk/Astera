@@ -17,12 +17,18 @@ export function CommitDetails({
   detail,
   onSelectParent,
   onOpenFile,
-  onCopy
+  onCopy,
+  onFileMenu,
+  mark
 }: {
   detail: GitCommitDetail
   onSelectParent: (hash: string) => void
   onOpenFile: (f: ChangedFile) => void
   onCopy: () => void
+  /** A right click on a file, at the pointer: the file menu (design §10). */
+  onFileMenu?: (f: ChangedFile, x: number, y: number) => void
+  /** The path a file history is about, as it was in this commit: its row is marked. */
+  mark?: string
 }): React.JSX.Element {
   const { t } = useI18n()
   const added = detail.files.reduce((n, f) => n + (f.additions ?? 0), 0)
@@ -59,7 +65,17 @@ export function CommitDetails({
       </div>
       <div className="git-files">
         {detail.files.map((f) => (
-          <FileRow key={f.id} letter={LETTER[f.status]} path={f.path} oldPath={f.oldPath} additions={f.binary ? undefined : f.additions} deletions={f.binary ? undefined : f.deletions} onOpen={() => onOpenFile(f)} />
+          <FileRow
+            key={f.id}
+            letter={LETTER[f.status]}
+            path={f.path}
+            oldPath={f.oldPath}
+            additions={f.binary ? undefined : f.additions}
+            deletions={f.binary ? undefined : f.deletions}
+            onOpen={() => onOpenFile(f)}
+            marked={f.path === mark}
+            onMenu={onFileMenu ? (x, y) => onFileMenu(f, x, y) : undefined}
+          />
         ))}
         {detail.total > detail.files.length && <p className="git-note">{moreFiles(detail.total - detail.files.length, t)}</p>}
       </div>

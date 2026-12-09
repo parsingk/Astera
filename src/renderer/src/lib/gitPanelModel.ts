@@ -48,9 +48,35 @@ export function selectionAfterReload(rows: GitCommitRow[], prev: string | null):
   return prev !== null && rows.some((r) => r.hash === prev) ? prev : null
 }
 
-/** What the panel has selected: the uncommitted row, a commit, or a stash in the sidebar (design §10), which marks no
- *  graph row. */
-export type GitSelection = { kind: 'working' } | { kind: 'commit'; hash: string } | { kind: 'stash'; ref: string; hash: string }
+/** What the panel has selected: the uncommitted row, a commit, a stash in the sidebar (design §10), which marks no
+ *  graph row, or two commits compared, the older first (from) as the graph shows them. */
+export type GitSelection =
+  | { kind: 'working' }
+  | { kind: 'commit'; hash: string }
+  | { kind: 'stash'; ref: string; hash: string }
+  | { kind: 'compare'; from: string; to: string }
+
+/** Two commits compared (design §10): the lower row in the graph, the older, is `from`, whichever was picked first, so
+ *  the diff never runs backwards. A commit the rows do not hold counts as the older. */
+export function compareOf(rows: readonly GitCommitRow[], a: string, b: string): GitSelection {
+  const at = (h: string): number => {
+    const i = rows.findIndex((r) => r.hash === h)
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i
+  }
+  return at(a) >= at(b) ? { kind: 'compare', from: a, to: b } : { kind: 'compare', from: b, to: a }
+}
+
+/** A click on a commit row: that commit; with Ctrl or Cmd (`mod`) while another commit is selected, the two compared.
+ *  From a compare a Ctrl click starts again with the clicked commit alone. */
+export function clickSelection(cur: GitSelection | null, hash: string, rows: readonly GitCommitRow[], mod: boolean): GitSelection {
+  return mod && cur?.kind === 'commit' && cur.hash !== hash ? compareOf(rows, cur.hash, hash) : { kind: 'commit', hash }
+}
+
+/** The graph a search or a file history draws: one dot per row in the first lane, no lines, as its rows are not one
+ *  history (design §10). */
+export function dotsGraph(n: number): GraphRow[] {
+  return Array.from({ length: n }, () => ({ lane: 0, color: 0, up: [], down: [], width: 1 }))
+}
 
 /** A stash selection after the stashes were read again: stash@{n} shifts as stashes are saved and dropped, so it is
  *  kept by its hash and takes the ref that hash has now; 'gone' when the stash is no longer listed. Any other selection

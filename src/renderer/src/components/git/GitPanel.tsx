@@ -951,7 +951,8 @@ function RepoView({
     rebase: 'git.menu.rebase',
     cherryPick: 'git.menu.cherryPick',
     revert: 'git.menu.revert',
-    reset: 'git.menu.reset'
+    reset: 'git.menu.reset',
+    compare: 'git.menu.compare'
   }
   const runRow = (hash: string, action: GitRowEntry['action']): void => {
     const start = hash === status?.head ? 'HEAD' : hash

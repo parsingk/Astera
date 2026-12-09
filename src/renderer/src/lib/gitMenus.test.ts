@@ -51,6 +51,12 @@ describe('rowMenu', () => {
     expect(rowActions(rowMenu('h1', { head: 'h1', busy: false }))).toEqual(['branchHere', 'tagHere', 'revert', 'reset'])
     expect(rowActions(rowMenu('c2', { head: 'h1', busy: false }))).toEqual(['branchHere', 'tagHere', 'merge', 'rebase', 'cherryPick', 'revert', 'reset'])
   })
+  it('offers 두 커밋 비교에 추가 last when another commit was selected, busy or not', () => {
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: false, compareWith: 'c1' }))).toEqual(['branchHere', 'tagHere', 'merge', 'rebase', 'cherryPick', 'revert', 'reset', 'compare'])
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: true, compareWith: 'c1' }))).toEqual(['branchHere', 'tagHere', 'compare'])
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: false, compareWith: 'c2' }))).not.toContain('compare')
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: false, compareWith: null }))).not.toContain('compare')
+  })
   it('gives a busy row only branch and tag', () => {
     expect(rowActions(rowMenu('c2', { head: 'h1', busy: true }))).toEqual(['branchHere', 'tagHere'])
     expect(rowActions(rowMenu('h1', { head: 'h1', busy: true }))).toEqual(['branchHere', 'tagHere'])

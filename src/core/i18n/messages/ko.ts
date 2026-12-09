@@ -4444,5 +4444,9 @@ export const ko = {
   'git.stash.dropBody': '지운 Stash 는 목록에서 사라지고 되찾기 어렵습니다.',
   'git.stash.switchMessage': '{branch} 로 전환하기 전에 넣어 둔 변경',
   'git.stash.switched': '변경을 Stash 에 넣고 {branch} 로 전환했습니다. 사이드바의 Stash 에서 다시 적용할 수 있습니다.',
-  'git.write.stashKept': '전환하지 못했고, stash 에 넣은 변경 사항을 되돌려 놓지 못했습니다. 변경 사항은 사이드바의 Stash 목록에 있으니 거기서 적용하세요.'
+  'git.write.stashKept': '전환하지 못했고, stash 에 넣은 변경 사항을 되돌려 놓지 못했습니다. 변경 사항은 사이드바의 Stash 목록에 있으니 거기서 적용하세요.',
+  'git.menu.compare': '두 커밋 비교에 추가',
+  'git.compare.title': '두 커밋 비교',
+  'git.compare.summary': '오래된 쪽에서 새 쪽으로 바뀐 것 · 파일 {count}개',
+  'git.compare.hint': 'Ctrl 을 누른 채 커밋을 누르면 두 커밋을 비교합니다 · 파일을 누르면 diff 탭'
 } as const

@@ -36,7 +36,8 @@ export function WorkingChanges({
   onResolve,
   onEdit,
   canEdit,
-  footer
+  footer,
+  onFileMenu
 }: {
   status: GitStatusSummary
   /** A write runs: every button is off. */
@@ -54,6 +55,8 @@ export function WorkingChanges({
   onEdit?: (e: GitStatusEntry) => void
   canEdit?: (path: string) => boolean
   footer?: React.ReactNode
+  /** A right click on a file, at the pointer, with the list it is in (design §10). */
+  onFileMenu?: (e: GitStatusEntry, side: 'staged' | 'working', x: number, y: number) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const { staged, unstaged, conflicted } = workingLists(status)
@@ -81,6 +84,7 @@ export function WorkingChanges({
       path={e.path}
       oldPath={e.oldPath}
       onOpen={() => onOpen(e, side)}
+      onMenu={onFileMenu ? (x, y) => onFileMenu(e, side, x, y) : undefined}
       {...(p
         ? {
             picked: p.pick.picked.has(e.path),
@@ -119,6 +123,7 @@ export function WorkingChanges({
                   path={e.path}
                   oldPath={e.oldPath}
                   onOpen={() => onOpen(e, 'working')}
+                  onMenu={onFileMenu ? (x, y) => onFileMenu(e, 'working', x, y) : undefined}
                   actions={
                     <span className="git-file-actions">
                       {act('git.conflict.mine', <ChevronsLeft size={13} />, () => onResolve(e, 'mine'))}

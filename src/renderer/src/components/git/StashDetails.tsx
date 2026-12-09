@@ -20,7 +20,8 @@ export function StashDetails({
   onApply,
   onDrop,
   onSelectBase,
-  onOpenFile
+  onOpenFile,
+  onFileMenu
 }: {
   stash: GitStash
   detail: GitStashDetail
@@ -31,10 +32,21 @@ export function StashDetails({
   onSelectBase(hash: string): void
   /** `commit`: the stash commit for a tracked file, the untracked files' own commit for one of those. */
   onOpenFile(f: ChangedFile, commit: string): void
+  /** A right click on a file, at the pointer, with the commit it is in (the stash's, or its untracked files'). */
+  onFileMenu?(f: ChangedFile, commit: string, x: number, y: number): void
 }): React.JSX.Element {
   const { t } = useI18n()
   const row = (f: ChangedFile, letter: FileLetter, commit: string): React.JSX.Element => (
-    <FileRow key={f.id} letter={letter} path={f.path} oldPath={f.oldPath} additions={f.binary ? undefined : f.additions} deletions={f.binary ? undefined : f.deletions} onOpen={() => onOpenFile(f, commit)} />
+    <FileRow
+      key={f.id}
+      letter={letter}
+      path={f.path}
+      oldPath={f.oldPath}
+      additions={f.binary ? undefined : f.additions}
+      deletions={f.binary ? undefined : f.deletions}
+      onOpen={() => onOpenFile(f, commit)}
+      onMenu={onFileMenu ? (x, y) => onFileMenu(f, commit, x, y) : undefined}
+    />
   )
   const loose = detail.untracked
   return (

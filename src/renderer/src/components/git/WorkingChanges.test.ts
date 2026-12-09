@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { GitStatusEntry, GitStatusSummary } from '../../../../core/git/panelTypes'
 
 vi.mock('../../i18n/I18nProvider', () => ({
@@ -108,5 +110,13 @@ describe('WorkingChanges', () => {
   it('never puts a button inside a button', () => {
     const html = render([staged, loose, clash])
     expect(html).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<button/s)
+  })
+})
+
+describe('WorkingChanges file menu', () => {
+  it('passes a right click on a file to the file menu with its side, conflicted files too', () => {
+    const src = readFileSync(path.join(__dirname, 'WorkingChanges.tsx'), 'utf8')
+    expect(src).toMatch(/onMenu=\{onFileMenu \? \(x, y\) => onFileMenu\(e, side, x, y\) : undefined\}/)
+    expect(src).toMatch(/onMenu=\{onFileMenu \? \(x, y\) => onFileMenu\(e, 'working', x, y\) : undefined\}/)
   })
 })

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow, GitStatusEntry, GitStatusSummary } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, stashAfterReload, stashOnlyUntracked, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
+import { GIT_ROW_H, clickSelection, compareOf, dotsGraph, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, stashAfterReload, stashOnlyUntracked, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -181,5 +181,37 @@ describe('stashOnlyUntracked', () => {
     expect(stashOnlyUntracked(summary([loose('a'), { path: 'c', index: null, worktree: 'modified' }]))).toBe(false)
     expect(stashOnlyUntracked(summary([loose('a')], 2))).toBe(false)
     expect(stashOnlyUntracked(summary([]))).toBe(false)
+  })
+})
+
+describe('compareOf', () => {
+  const rows = ['h0', 'h1', 'h2'].map((hash) => ({ hash, parents: [], author: 'a', email: 'e', time: 0, subject: hash, refs: [] }))
+  it('puts the lower row (the older) first, whichever was picked first', () => {
+    expect(compareOf(rows, 'h0', 'h2')).toEqual({ kind: 'compare', from: 'h2', to: 'h0' })
+    expect(compareOf(rows, 'h2', 'h0')).toEqual({ kind: 'compare', from: 'h2', to: 'h0' })
+  })
+})
+
+describe('clickSelection', () => {
+  const rows = ['h0', 'h1', 'h2'].map((hash) => ({ hash, parents: [], author: 'a', email: 'e', time: 0, subject: hash, refs: [] }))
+  it('selects the commit on a plain click, and on a Ctrl click compares it with the one selected', () => {
+    expect(clickSelection({ kind: 'commit', hash: 'h0' }, 'h1', rows, false)).toEqual({ kind: 'commit', hash: 'h1' })
+    expect(clickSelection({ kind: 'commit', hash: 'h0' }, 'h1', rows, true)).toEqual({ kind: 'compare', from: 'h1', to: 'h0' })
+  })
+  it('selects the commit alone on a Ctrl click on the same one, from a compare, or from nothing comparable', () => {
+    expect(clickSelection({ kind: 'commit', hash: 'h1' }, 'h1', rows, true)).toEqual({ kind: 'commit', hash: 'h1' })
+    expect(clickSelection({ kind: 'compare', from: 'h2', to: 'h0' }, 'h1', rows, true)).toEqual({ kind: 'commit', hash: 'h1' })
+    expect(clickSelection({ kind: 'working' }, 'h1', rows, true)).toEqual({ kind: 'commit', hash: 'h1' })
+    expect(clickSelection({ kind: 'stash', ref: 'stash@{0}', hash: 'h9' }, 'h1', rows, true)).toEqual({ kind: 'commit', hash: 'h1' })
+    expect(clickSelection(null, 'h1', rows, true)).toEqual({ kind: 'commit', hash: 'h1' })
+  })
+})
+
+describe('dotsGraph', () => {
+  it('draws one dot per row in the first lane, with no lines', () => {
+    expect(dotsGraph(2)).toEqual([
+      { lane: 0, color: 0, up: [], down: [], width: 1 },
+      { lane: 0, color: 0, up: [], down: [], width: 1 },
+    ])
   })
 })

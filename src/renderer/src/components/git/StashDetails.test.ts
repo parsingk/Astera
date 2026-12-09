@@ -68,3 +68,10 @@ describe('StashDetails', () => {
     expect(html).toContain('class="git-files-sub"')
   })
 })
+
+describe('StashDetails file menu', () => {
+  it('passes a right click on a file to the file menu with the commit it is in', () => {
+    const src = readFileSync(path.resolve(__dirname, 'StashDetails.tsx'), 'utf8')
+    expect(src).toMatch(/onMenu=\{onFileMenu \? \(x, y\) => onFileMenu\(f, commit, x, y\) : undefined\}/)
+  })
+})

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { GraphRow } from '../../../../core/git/graph'
 import { laneColor } from '../../../../core/git/laneColors'
 import type { GitCommitRow, GitRefChip } from '../../../../core/git/panelTypes'
-import { GIT_ROW_H, GRAPH_W, commitDate, graphColumnWidth, scrollToShow, visibleRange, workingLane, type GitSelection } from '../../lib/gitPanelModel'
+import { GIT_ROW_H, GRAPH_W, clickSelection, commitDate, graphColumnWidth, scrollToShow, visibleRange, workingLane, type GitSelection } from '../../lib/gitPanelModel'
 import { useI18n } from '../../i18n/I18nProvider'
 import { Select } from '../Select'
 import { dragWidth } from './ResizableColumn'
@@ -59,6 +59,42 @@ function GraphCell({ g, width, mark, merge }: { g: GraphRow | null; width: numbe
   )
 }
 
+/** `text` with each place it holds `needle` marked, case ignored (a search's match, design §10). */
+function hit(text: string, needle: string | undefined): React.ReactNode {
+  if (!needle) return text
+  const lower = text.toLowerCase()
+  const n = needle.toLowerCase()
+  // A letter whose lower case is longer (İ) would put the marks in the wrong place
+  if (lower.length !== text.length) return text
+  const out: React.ReactNode[] = []
+  let from = 0
+  for (let at = lower.indexOf(n); at >= 0; at = lower.indexOf(n, from)) {
+    if (at > from) out.push(text.slice(from, at))
+    out.push(
+      <mark key={at} className="git-hit">
+        {text.slice(at, at + n.length)}
+      </mark>
+    )
+    from = at + n.length
+  }
+  if (from === 0) return text
+  out.push(text.slice(from))
+  return out
+}
+
+/** The short hash, its start marked when the hash starts with `needle`, as a search finds a hash. */
+function hashHit(hash: string, needle: string | undefined): React.ReactNode {
+  const short = hash.slice(0, 8)
+  if (!needle || !hash.startsWith(needle.toLowerCase())) return short
+  const k = Math.min(8, needle.length)
+  return (
+    <>
+      <mark className="git-hit">{short.slice(0, k)}</mark>
+      {short.slice(k)}
+    </>
+  )
+}
+
 function Chip({ chip }: { chip: GitRefChip }): React.JSX.Element {
   if (chip.kind === 'head') return <span className="git-chip head">HEAD</span>
   return (
@@ -82,7 +118,11 @@ export function GitGraph({
   shown,
   scope,
   onScope,
-  onRowMenu
+  onRowMenu,
+  plain = false,
+  highlight,
+  notes,
+  bar
 }: {
   rows: GitCommitRow[]
   graph: GraphRow[]
@@ -101,8 +141,17 @@ export function GitGraph({
   shown: boolean
   scope: 'all' | 'current'
   onScope: (s: 'all' | 'current') => void
-  /** A right click on a commit row, at the pointer: the row is selected first. */
-  onRowMenu: (hash: string, x: number, y: number) => void
+  /** A right click on a commit row, at the pointer: the row is selected first. compareWith: the commit selected before,
+   *  which 두 커밋 비교에 추가 compares it with. */
+  onRowMenu: (hash: string, x: number, y: number, compareWith: string | null) => void
+  /** Rows that are not one history (a search's matches, a file's commits): dots with no lines, no uncommitted row. */
+  plain?: boolean
+  /** A search's text, marked where the subject, the author or the hash's start holds it. */
+  highlight?: string
+  /** A chip after a row's ref chips, by hash (a file history's rename). */
+  notes?: Record<string, string>
+  /** Above the headings: what the rows are (a search's or a file history's result bar). */
+  bar?: React.ReactNode
 }): React.JSX.Element {
   const { t } = useI18n()
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -121,7 +170,7 @@ export function GitGraph({
     return () => ro.disconnect()
   }, [])
 
-  const offset = statusTotal > 0 ? 1 : 0
+  const offset = !plain && statusTotal > 0 ? 1 : 0
   const total = offset + rows.length + (loading ? 1 : 0)
   const range = visibleRange(scrollTop, viewH, total)
   const headIndex = head === null ? -1 : rows.findIndex((r) => r.hash === head)
@@ -182,14 +231,17 @@ export function GitGraph({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.n])
 
+  // A compare marks both rows; the arrow keys go on from its newer one
   const selectedIndex =
     selected === null || selected.kind === 'stash' ? -1 : selected.kind === 'working' ? (offset > 0 ? 0 : -1) : (() => {
-      const i = rows.findIndex((r) => r.hash === selected.hash)
+      const want = selected.kind === 'compare' ? selected.to : selected.hash
+      const i = rows.findIndex((r) => r.hash === want)
       return i < 0 ? -1 : offset + i
     })()
-  const selectAt = (index: number): void => {
+  const compared = selected?.kind === 'compare' ? selected : null
+  const selectAt = (index: number, mod = false): void => {
     if (index < offset) onSelect({ kind: 'working' })
-    else if (index - offset < rows.length) onSelect({ kind: 'commit', hash: rows[index - offset].hash })
+    else if (index - offset < rows.length) onSelect(clickSelection(selected, rows[index - offset].hash, rows, mod))
     show(index)
   }
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -232,8 +284,11 @@ export function GitGraph({
     const r = rows[k]
     const mark: WorkingMark =
       offset === 0 || headIndex < 0 ? null : k < headIndex ? { pass: wLane } : k === headIndex ? { join: wLane, to: graph[k].lane } : null
+    const rowOn = compared ? r.hash === compared.from || r.hash === compared.to : on
+    const note = notes?.[r.hash]
+    const before = selected?.kind === 'commit' && selected.hash !== r.hash ? selected.hash : null
     drawn.push(
-      <div key={r.hash} className={on ? 'git-row on' : 'git-row'} role="option" aria-selected={on} onClick={() => selectAt(i)} onContextMenu={(e) => { e.preventDefault(); selectAt(i); onRowMenu(r.hash, e.clientX, e.clientY) }}>
+      <div key={r.hash} className={rowOn ? 'git-row on' : 'git-row'} role="option" aria-selected={rowOn} onClick={(e) => selectAt(i, e.ctrlKey || e.metaKey)} onContextMenu={(e) => { e.preventDefault(); selectAt(i); onRowMenu(r.hash, e.clientX, e.clientY, before) }}>
         <span className="git-cell-graph" style={{ width }}>
           <GraphCell g={graph[k] ?? null} width={width} mark={mark} merge={r.parents.length > 1} />
         </span>
@@ -241,21 +296,27 @@ export function GitGraph({
           {r.refs.map((c) => (
             <Chip key={`${c.kind}:${c.name}`} chip={c} />
           ))}
+          {note !== undefined && (
+            <span className="git-chip note" title={note}>
+              {note}
+            </span>
+          )}
           <span className="git-subject" title={r.subject}>
-            {r.subject}
+            {hit(r.subject, highlight)}
           </span>
         </span>
         <span className="git-cell-date">{commitDate(r.time, now)}</span>
         <span className="git-cell-author" title={r.email}>
-          {r.author}
+          {hit(r.author, highlight)}
         </span>
-        <span className="git-cell-hash">{r.hash.slice(0, 8)}</span>
+        <span className="git-cell-hash">{hashHit(r.hash, highlight)}</span>
       </div>
     )
   }
 
   return (
     <div className="git-graph">
+      {bar}
       <div className="git-graph-head">
         <span className="git-cell-graph" style={{ width }}>
           {t('git.graph.col.graph')}
