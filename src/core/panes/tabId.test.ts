@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab } from './tabId'
+import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab } from './tabId'
 import type { GitDiffTarget } from '../git/panelTypes'
 
 describe('tabId', () => {
@@ -136,5 +136,34 @@ describe('git diff tabs', () => {
     expect(parseGitDiffTab('%2Fr/other/a/')).toBeNull()
     expect(parseGitDiffTab('%2Fr/c%3Azz/a/')).toBeNull()
     expect(parseGitDiffTab('/working//')).toBeNull()
+  })
+})
+
+describe('gitBlameTab', () => {
+  const h = 'ab12'.repeat(10)
+  it('round trips a work tree blame and a commit blame, a Windows root and a path with spaces and #', () => {
+    for (const t of [
+      { root: 'C:\\work\\repo', rev: 'working' as const, path: 'src/a b#1.ts' },
+      { root: '/r', rev: h, path: 'x/y.ts' }
+    ]) {
+      const id = gitBlameTab(t)
+      expect(id.startsWith('git:')).toBe(true)
+      expect(parseGitBlameTab(id.slice(4))).toEqual(t)
+    }
+  })
+
+  it('is not a diff tab, and a diff tab is not a blame tab', () => {
+    const blame = gitBlameTab({ root: '/r', rev: 'working', path: 'a' }).slice(4)
+    expect(parseGitDiffTab(blame)).toBeNull()
+    expect(parseGitBlameTab(gitDiffTab({ root: '/r', side: 'working', path: 'a' }).slice(4))).toBeNull()
+    expect(parseGitBlameTab(gitDiffTab({ root: '/r', side: { commit: h }, path: 'a' }).slice(4))).toBeNull()
+  })
+
+  it('refuses a revision that is not a hash, a fourth part, and an empty root or path', () => {
+    expect(parseGitBlameTab('%2Fr/b%3AHEAD/a/')).toBeNull()
+    expect(parseGitBlameTab('%2Fr/b%3Aworking/a/old')).toBeNull()
+    expect(parseGitBlameTab('/b%3Aworking/a/')).toBeNull()
+    expect(parseGitBlameTab('%2Fr/b%3Aworking//')).toBeNull()
+    expect(parseGitBlameTab('%2Fr/b%3Aworking/a')).toBeNull()
   })
 })

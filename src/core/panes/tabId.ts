@@ -4,7 +4,7 @@
 // 도입하는 것이 아니라 흩어져 있던 형식을 한 곳으로 모으는 것이다.
 // node: import 없음 — 렌더러가 import한다.
 import type { ObjectRef } from '../kube/cluster/types'
-import type { GitDiffSide, GitDiffTarget } from '../git/panelTypes'
+import type { GitBlameTarget, GitDiffSide, GitDiffTarget } from '../git/panelTypes'
 import { contributionKey } from '../plugins/manifest'
 
 export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin' | 'git'
@@ -88,6 +88,27 @@ export function parseGitDiffTab(id: string): GitDiffTarget | null {
     else return null
   }
   return { root, side, path, ...(oldPath !== '' ? { oldPath } : {}) }
+}
+
+/** A file's blame (design §10), in a git tab beside the diffs: the side part is `b:working` or `b:<commit>` and the
+ *  fourth part is empty, so parseGitDiffTab refuses it and the pane slots tell the two apart. */
+export const gitBlameTab = (t: GitBlameTarget): string =>
+  'git:' + [t.root, `b:${t.rev}`, t.path, ''].map(encodeURIComponent).join('/')
+const GIT_BLAME_REV = /^b:(working|[0-9a-f]{4,64})$/
+/** The blame a git tab's id (the part after `git:`) names; null for anything gitBlameTab did not make. */
+export function parseGitBlameTab(id: string): GitBlameTarget | null {
+  const parts = id.split('/')
+  if (parts.length !== 4) return null
+  let decoded: string[]
+  try {
+    decoded = parts.map(decodeURIComponent)
+  } catch {
+    return null // a broken escape
+  }
+  const [root, revKey, path, rest] = decoded
+  const m = GIT_BLAME_REV.exec(revKey)
+  if (root === '' || path === '' || rest !== '' || !m) return null
+  return { root, rev: m[1], path }
 }
 
 /** A plugin's panel (Phase 2 step 3, ADR-008): one tab per panel, so a second run of its command finds this tab

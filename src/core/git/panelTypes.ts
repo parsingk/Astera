@@ -337,3 +337,25 @@ export interface GitCompare {
   files: ChangedFile[]
   total: number
 }
+
+/** A file's blame, opened from the Git panel (design §10): at a commit, or the work tree with what is not committed. */
+export interface GitBlameTarget {
+  root: string
+  rev: string | 'working'
+  path: string
+}
+/** A commit a blame names, read the first time it shows. */
+export interface GitBlameCommit {
+  author: string
+  /** Author time, seconds. */
+  time: number
+  summary: string
+}
+/** One line of the file and the commit that last changed it; null when it is not committed yet. */
+export interface GitBlameLine {
+  hash: string | null
+  text: string
+}
+/** Larger files are not blamed: the tab says so. */
+export const GIT_BLAME_MAX_BYTES = 1024 * 1024
+export type GitBlame = { kind: 'lines'; lines: GitBlameLine[]; commits: Record<string, GitBlameCommit> } | { kind: 'tooBig' } | { kind: 'binary' }
