@@ -4023,7 +4023,7 @@ export const en: Record<keyof typeof ko, string> = {
   'git.write.running.checkout': 'Switching…',
   'git.write.running.branch': 'Working on the branch…',
   'git.write.running.tag': 'Working on the tag…',
-  'git.write.rejected': 'The remote did not accept it. It may have commits that are not here, so pull first.',
+  'git.write.rejected': 'The push was rejected. The remote branch has a commit pushed from somewhere else that this computer does not have yet, and pushing as it is would erase it. Pull to bring it in, then push again.',
   'git.write.exists': 'A local branch with that name already exists and does not track this remote branch.',
   'git.write.cancelled': 'Cancelled.',
   'git.agent.askTitle': 'Agent sessions are in this folder',

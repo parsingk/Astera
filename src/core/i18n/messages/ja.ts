@@ -4048,7 +4048,7 @@ export const ja: Catalog = {
   'git.write.running.checkout': '切り替えています…',
   'git.write.running.branch': 'ブランチを処理しています…',
   'git.write.running.tag': 'タグを処理しています…',
-  'git.write.rejected': 'リモートが受け付けませんでした。ここにないコミットがリモートにあるかもしれないので、先に Pull してください。',
+  'git.write.rejected': 'Push が拒否されました。別の場所からリモートのブランチに送られたコミットがこのコンピューターにはまだなく、このまま送るとそのコミットが消えるためです。Pull で取り込んでから、もう一度 Push してください。',
   'git.write.exists': '同じ名前のローカルブランチがすでにあり、このリモートブランチを追跡していません。',
   'git.write.cancelled': 'キャンセルしました。',
   'git.agent.askTitle': 'このフォルダにエージェントセッションがあります',
