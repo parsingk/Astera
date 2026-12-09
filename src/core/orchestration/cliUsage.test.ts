@@ -478,6 +478,14 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     expect(check('tasks add --job j --account a --spec -')).toBeNull()
     expect(check('tasks add --job j --account a --body -')).toContain('--body')
   })
+
+  // Universal agents Task 18: a Task names its own reviewer when it is added, as `tasks review --reviewer` names one
+  it('tasks add takes --reviewer, one account id or one external agent id', () => {
+    expect(check('tasks add --run r --account a --spec s --review --reviewer ext_0a1b2c3d')).toBeNull()
+    const about = (USAGE['tasks-add'].flags ?? []).find((f) => f.name === 'reviewer')
+    expect(about?.value).toBe('<accountId|ext_id>')
+    expect(about?.about).toContain('`agents eligible --role reviewer`')
+  })
 })
 
 // 문서·가이드·스킬이 가르치는 줄이 전부 이 파서와 위의 검사를 지난다. 에이전트와 사람은 이 줄들을

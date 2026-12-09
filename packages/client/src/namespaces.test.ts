@@ -325,6 +325,26 @@ describe('astera.agentProfiles, and the profile a Job or Task runs as', () => {
     expect(sent(host)).toEqual([])
   })
 
+  // Universal agents Task 18: a Task names its own reviewer when it is made, as `astera tasks add --reviewer` sends it
+  it('creates a Task with its own reviewer, and sends none without one', async () => {
+    const { host, astera } = await setup(answers, ['orch', 'requests', 'task-reviewer'])
+    await astera.tasks.create({ runId: 'run_1', spec: 'x', accountIds: ['acc_2'], review: true, reviewer: 'ext_0a1b2c3d' })
+    await astera.tasks.create({ runId: 'run_1', spec: 'x', accountIds: ['acc_2'] })
+    expect(sent(host)).toEqual([
+      ['tasks-add', { run: 'run_1', spec: 'x', account: 'acc_2', review: true, reviewer: 'ext_0a1b2c3d' }, undefined],
+      ['tasks-add', { run: 'run_1', spec: 'x', account: 'acc_2' }, undefined]
+    ])
+    expect((await rejection(astera.tasks.create({ runId: 'run_1', spec: 'x', accountIds: ['acc_2'], reviewer: '' }))).code).toBe('INVALID_ARGUMENTS')
+  })
+
+  // An older Host would ignore the unknown argument and make the Task with no reviewer of its own, as M10 says of an agent
+  it('refuses a reviewer with VERSION_MISMATCH on a Host without the feature, sending nothing', async () => {
+    const { host, astera } = await setup(answers)
+    const e = await rejection(astera.tasks.create({ runId: 'run_1', spec: 'x', accountIds: ['acc_2'], reviewer: 'acc_2' }))
+    expect(e.code).toBe('VERSION_MISMATCH')
+    expect(sent(host)).toEqual([])
+  })
+
   it('a Task of a Job that runs as a profile takes its accounts from that profile, not the coordinator', async () => {
     const { host, astera } = await setup(answers)
     await astera.tasks.create({ jobId: 'job_prof', spec: 'x' })

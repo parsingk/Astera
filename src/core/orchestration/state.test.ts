@@ -4704,6 +4704,21 @@ describe('closeOrphanedExternalReviews and external work', () => {
     expect(run.state.tasks.find((t) => t.runId === run.value.id)?.externalAgentId).toBe('ext_0a1b2c3d')
   })
 
+  // Universal agents Task 18: the reviewer a planned Task names reviews every Run's copy of it; a Task with none gets none
+  it('a Run started from a Job copies the reviewer of each planned Task, and none for a Task without one', () => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!job.ok) throw new Error(job.error)
+    const chosen = createTask(job.state, { jobId: job.value.id, title: 'A', spec: 'a', deps: [], reviewRequested: true, reviewer: { agentId: 'ext_0a1b2c3d' } } as never, NOW)
+    if (!chosen.ok) throw new Error(chosen.error)
+    const plain = createTask(chosen.state, { jobId: job.value.id, title: 'B', spec: 'b', deps: [] } as never, NOW)
+    if (!plain.ok) throw new Error(plain.error)
+    const run = startJobRun(plain.state, job.value.id, NOW)
+    if (!run.ok) throw new Error(run.error)
+    const copies = run.state.tasks.filter((t) => t.runId === run.value.id)
+    expect(copies.find((t) => t.title === 'A')).toMatchObject({ reviewRequested: true, reviewer: { agentId: 'ext_0a1b2c3d' } })
+    expect(Object.keys(copies.find((t) => t.title === 'B')!)).not.toContain('reviewer')
+  })
+
   it('puts the Task of a closed external work to a person, who answers to have it worked again', () => {
     const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
     if (!job.ok) throw new Error(job.error)

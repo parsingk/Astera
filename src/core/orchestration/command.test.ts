@@ -12373,6 +12373,133 @@ describe('tasks-revise (task-revise)', () => {
   })
 })
 
+// Universal agents Task 18: a Task names its own reviewer when it is made (the New Task form, `tasks add --reviewer`, MCP
+// create_task, SDK tasks.create), checked as `tasks review --reviewer` checks one, and kept as Task.reviewer, which every
+// review of the Task reads (exec/review.ts; exec/externalReview.test.ts "a Task's own reviewer" for the automatic one).
+describe('task-create --reviewer (universal agents Task 18)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const EXT: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  /** A Job Astera places, and its one Run. */
+  const planned = (job: Partial<Job> = {}, withRun = true): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jT', objective: 'o', cwd: 'D:/p', createdAt: NOW, autoDispatch: true, ...job }],
+    runs: withRun ? [{ id: 'rT', jobId: 'jT', ordinal: 1, createdAt: NOW }] : []
+  })
+  const setup = (initial: OrchState) => {
+    const agents = createHostAgents({
+      registrations: async () => [EXT],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test'
+    })
+    const read = vi.spyOn(agents, 'command')
+    const deps = Object.assign(makeDeps(initial), {
+      agents,
+      listAccounts: () => [{ id: 'c1', label: 'c1', provider: 'claude' }, { id: 'x1', label: 'x1', provider: 'codex' }]
+    })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'task-create') => handleCommand(deps, caller, cmd, args)
+    return { deps, as, read, tasks: () => deps.getState().tasks }
+  }
+
+  it('an eligible external agent is kept as the Task’s reviewer', async () => {
+    const x = setup(planned())
+    const r = await x.as(person, { runId: 'rT', spec: 's', account: 'x1', review: true, reviewer: EXT.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ runId: 'rT', accountIds: ['x1'], reviewRequested: true, reviewer: { agentId: EXT.id } })
+    expect(x.tasks()[0].reviewer).toEqual({ agentId: EXT.id })
+  })
+
+  it('an eligible account is kept as that one account, and `tasks add --reviewer` sends it the same way', async () => {
+    const x = setup(planned())
+    const r = await x.as(person, { runId: 'rT', spec: 's', externalAgent: EXT.id, reviewer: 'c1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect((r.body as Task).reviewer).toEqual({ accountIds: ['c1'] })
+    const added = await x.as(person, { run: 'rT', spec: 's2', account: 'c1', reviewer: 'x1' }, 'tasks-add')
+    expect(added.status, JSON.stringify(added.body)).toBe(200)
+    expect(x.tasks().find((t) => t.spec === 's2')?.reviewer).toEqual({ accountIds: ['x1'] })
+  })
+
+  it('without a reviewer the Task is made as before: no reviewer, and the agents are not asked', async () => {
+    const x = setup(planned())
+    const r = await x.as(person, { runId: 'rT', spec: 's', account: 'x1', review: true })
+    expect(r.status).toBe(200)
+    expect(Object.keys(r.body as Task)).not.toContain('reviewer')
+    expect(x.read).not.toHaveBeenCalled()
+    // A process with no agents at all (the app's own copy of the command layer) makes it as it always did
+    const bare = makeDeps(planned())
+    Object.assign(bare, { listAccounts: () => [{ id: 'x1', label: 'x1', provider: 'codex' }] })
+    expect((await handleCommand(bare, person, 'task-create', { runId: 'rT', spec: 's', account: 'x1' })).status).toBe(200)
+  })
+
+  it('an agent that may not review here is 400 with its reason, and nothing is made', async () => {
+    const x = setup(planned({ sandboxed: true }))
+    const r = await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: EXT.id })
+    expect(r).toEqual({
+      status: 400,
+      body: { error: `${EXT.id} cannot be the reviewer here: this Job runs in a sandbox, and an external agent cannot be sandboxed` }
+    })
+    expect(x.tasks()).toEqual([])
+  })
+
+  it('an id nothing has is 404, and one that is not one account or one ext_ id is 400, as tasks review answers', async () => {
+    const x = setup(planned())
+    expect(await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: 'nope' })).toEqual({ status: 404, body: { error: 'unknown agent: nope' } })
+    expect(await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: 'ext_99999999' })).toEqual({
+      status: 404,
+      body: { error: 'unknown agent: ext_99999999' }
+    })
+    const shape = '--reviewer must be one account id or one external agent id (ext_ and 8 hex, from Settings, Agents)'
+    for (const reviewer of ['x1,c1', 'ext_nothex!'])
+      expect(await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer }), reviewer).toEqual({ status: 400, body: { error: shape } })
+    expect((await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: '' })).status).toBe(400)
+    // The same words `tasks review` gives
+    const reviewed = await x.as(person, { task: 'tNope', reviewer: 'x1,c1' }, 'tasks-review')
+    expect(reviewed).toEqual({ status: 400, body: { error: shape } })
+    expect(x.tasks()).toEqual([])
+  })
+
+  it('a sandboxed session’s Task takes no external reviewer, since its work runs in the sandbox', async () => {
+    const x = setup(planned())
+    Object.assign(x.deps, { sessionSandboxed: (id: string) => id === 'boxed' })
+    const r = await x.as({ sessionId: 'boxed', role: 'cli' }, { runId: 'rT', spec: 's', account: 'x1', reviewer: EXT.id })
+    expect(r).toEqual({
+      status: 400,
+      body: { error: `${EXT.id} cannot be the reviewer here: this task's work runs in a sandbox, and an external agent cannot be sandboxed` }
+    })
+    const byAccount = await x.as({ sessionId: 'boxed', role: 'cli' }, { runId: 'rT', spec: 's', account: 'x1', reviewer: 'c1' })
+    expect(byAccount.status, JSON.stringify(byAccount.body)).toBe(200)
+    expect(byAccount.body).toMatchObject({ sandboxed: true, reviewer: { accountIds: ['c1'] } })
+  })
+
+  // The Runs started from it copy it (state.test.ts, startJobRun)
+  it('a Job’s planned Task keeps its reviewer, checked by its Job’s sandbox before any Run', async () => {
+    const x = setup(planned({}, false))
+    const r = await x.as(person, { runId: 'jT', spec: 's', account: 'x1', review: true, reviewer: EXT.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ jobId: 'jT', reviewer: { agentId: EXT.id } })
+
+    const boxed = setup(planned({ sandboxed: true }, false))
+    expect((await boxed.as(person, { runId: 'jT', spec: 's', account: 'x1', reviewer: EXT.id })).status).toBe(400)
+  })
+
+  it('agents-eligible answers a Job not run yet by its own sandbox, so the New Task form can list its reviewers', async () => {
+    type Row = { ref: string; role: string; eligible: boolean; reason?: string }
+    const free = setup(planned({}, false))
+    const r = await free.as(person, { run: 'jT', role: 'reviewer' }, 'agents-eligible')
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect((r.body as Row[]).find((e) => e.ref === EXT.id)).toMatchObject({ role: 'reviewer', eligible: true })
+    const boxed = setup(planned({ sandboxed: true }, false))
+    const b = await boxed.as(person, { run: 'jT', role: 'reviewer' }, 'agents-eligible')
+    expect((b.body as Row[]).find((e) => e.ref === EXT.id)).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })
+    // An id that is neither a Run nor a Job is still 404
+    expect((await free.as(person, { run: 'jNope' }, 'agents-eligible')).status).toBe(404)
+  })
+})
+
 // Universal agents Task 13: `tasks review` (the plan's task-review) puts a Task's current revision before a reviewer the
 // caller chose, one `agents eligible --role reviewer` lists as eligible, and keeps it as the Task's reviewer.
 describe('tasks-review (task-review)', () => {

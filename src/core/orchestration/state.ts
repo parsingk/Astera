@@ -424,6 +424,8 @@ export function startJobRun(s: OrchState, jobId: string, now: string): Res<JobRu
     ...(t.validateConfigId !== undefined ? { validateConfigId: t.validateConfigId } : {}),
     ...(t.validateConfigIds?.length ? { validateConfigIds: [...t.validateConfigIds] } : {}),
     ...(t.reviewRequested ? { reviewRequested: true } : {}),
+    // Universal agents Task 18: the reviewer a planned Task names reviews every Run's copy of it
+    ...(t.reviewer !== undefined ? { reviewer: 'agentId' in t.reviewer ? { agentId: t.reviewer.agentId } : { accountIds: [...t.reviewer.accountIds] } } : {}),
     status: 'pending',
     consecutiveFailures: 0,
     createdAt: now,

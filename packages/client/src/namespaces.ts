@@ -6,7 +6,7 @@ import path from 'node:path'
 import type { CallOptions, CallResult } from './client.js'
 import { DEFAULT_WAIT_TIMEOUT_MS, FOLLOW_WINDOW_MS, TIMEOUT_HEADROOM_MS } from './deadlines.js'
 import { AsteraError } from './errors.js'
-import { HOST_FEATURE_EXTERNAL_AGENTS } from './protocol.js'
+import { HOST_FEATURE_EXTERNAL_AGENTS, HOST_FEATURE_TASK_REVIEWER } from './protocol.js'
 import { createEventsApi, stoppable, type EventsApi } from './events.js'
 import { eventKey } from './follow.js'
 import { publicEvent } from './shape.js'
@@ -115,6 +115,10 @@ interface CreateTaskFields {
   /** An external agent a person registered in Astera's Settings, Agents (`ext_` and 8 hex), that works the Task in the Run
    *  folder instead of accounts. Give it or `accountIds` and `agentProfileId`, not both. */
   readonly externalAgentId?: string
+  /** Who reviews it, kept as the Task's own reviewer: one account id or one external agent's `ext_` id, one that
+   *  `agents.eligible({ runId, role: 'reviewer' })` lists as eligible. It decides every review of the Task, `review`'s
+   *  included; without it Astera's settings decide, as before. Needs a Host that announces `task-reviewer`. */
+  readonly reviewer?: string
 }
 
 /** Whose Task: a Job's definition (`jobId`) or a Run's (`runId`), exactly one. */
@@ -432,6 +436,10 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
       // An older Host ignores the argument and runs the Task on accounts (final review M10): refused before anything is sent
       if (external !== undefined && !features().includes(HOST_FEATURE_EXTERNAL_AGENTS))
         throw new AsteraError('VERSION_MISMATCH', `this Host cannot give a Task to an external agent (no '${HOST_FEATURE_EXTERNAL_AGENTS}' feature); update the Astera app`)
+      const reviewer = input.reviewer !== undefined ? need('reviewer', input.reviewer) : undefined
+      // The same for a Task's own reviewer (universal agents Task 18): an older Host would make the Task without it
+      if (reviewer !== undefined && !features().includes(HOST_FEATURE_TASK_REVIEWER))
+        throw new AsteraError('VERSION_MISMATCH', `this Host cannot give a Task its own reviewer (no '${HOST_FEATURE_TASK_REVIEWER}' feature); update the Astera app`)
       let account = input.accountIds !== undefined ? idList('accountIds', input.accountIds) : undefined
       // A profile named here gives the Task its accounts, so the Host needs no account; an external agent needs none
       if (account === undefined && profile === undefined && external === undefined) {
@@ -454,7 +462,8 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
         ...(validate !== undefined ? { validate } : {}),
         ...(input.review === true ? { review: true } : {}),
         ...(profile !== undefined ? { agentProfile: profile } : {}),
-        ...(external !== undefined ? { externalAgent: external } : {})
+        ...(external !== undefined ? { externalAgent: external } : {}),
+        ...(reviewer !== undefined ? { reviewer } : {})
       }
       return body<Task>('tasks-add', args, callOptions(o))
     },

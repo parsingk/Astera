@@ -99,6 +99,7 @@ import { readTestReport } from '../core/tests/read'
 import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
 import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
+import { needsHostAgents } from '../core/orchestration/hostAgents'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { createAppCompletionChecks } from './host/pluginChecksRoute'
@@ -5144,6 +5145,12 @@ export function registerIpc(
     call: (m) => orchCall(m),
     notRunning: "The Astera Host is not running, and it keeps the findings' states. Start it and try again."
   })
+  // Who may review a Task, and a Task made with its own reviewer (universal agents Task 18, `needsHostAgents`): the agents
+  // are the Host's, and this process's copy of the command layer answered both 409.
+  const hostAgents = createHostRoute({
+    call: (m) => orchCall(m),
+    notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
+  })
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       await assertAllowedPath(projectPath)
       // The server is not up — a boot that failed, or one still in flight. Not 'orchestration is
@@ -5174,6 +5181,7 @@ export function registerIpc(
       }
       // After the ownership check, which holds for the Host's commands as for this process's own
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
+      if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
       if (hostWritesFinding(cmd)) return hostFindings(cmd, args ?? {})
       try {

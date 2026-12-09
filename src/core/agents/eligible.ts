@@ -28,10 +28,11 @@ export interface EligibleAgent {
 const entryOf = (row: AgentRow): CatalogEntry | undefined =>
   row.agentId.startsWith('custom.') ? customEntry(row.agentId, row.name) : BUILTIN_CATALOG.find((e) => e.id === row.agentId)
 
-/** Whether the Run's Job runs in a sandbox (Job.sandboxed, the mark `task-create` refuses an external agent by). */
+/** Whether the Run's Job runs in a sandbox (Job.sandboxed, the mark `task-create` refuses an external agent by). A Job id
+ *  stands for the Job itself, as task-create takes one for a Task of the Job's plan (universal agents Task 18). */
 export function runJobSandboxed(s: OrchState, runId: string | undefined): boolean {
   if (runId === undefined) return false
-  const jobId = s.runs.find((r) => r.id === runId)?.jobId
+  const jobId = s.runs.find((r) => r.id === runId)?.jobId ?? (s.jobs.some((j) => j.id === runId) ? runId : undefined)
   return jobId !== undefined && s.jobs.some((j) => j.id === jobId && j.sandboxed === true)
 }
 

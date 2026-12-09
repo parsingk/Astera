@@ -174,6 +174,10 @@ export const HOST_FEATURE_LSP = 'lsp'
  *  a Task. Announced by every Host, like `lsp`. A client checks for it first: an older Host ignores the argument and
  *  runs the Task on accounts (final review M10). */
 export const HOST_FEATURE_EXTERNAL_AGENTS = 'external-agents'
+/** A Task's own reviewer at its making (universal agents Task 18): this Host's `task-create` takes `reviewer`, checks it
+ *  against `agents eligible --role reviewer` and keeps it as Task.reviewer. Announced by every Host, like
+ *  `external-agents`. A client checks for it first: an older Host ignores the argument and makes the Task without it. */
+export const HOST_FEATURE_TASK_REVIEWER = 'task-reviewer'
 /** Host-owned recovery (remote runtime design §2.6, DC-3): this Host decides and carries out the recovery of lost
  *  workers itself, while it drives, writes the Job Journal and no attached app keeps HOST_YIELD_RECOVERY. An app in
  *  front of a Host that announces it runs no reconciler of its own. Announced with `spawn`: recovery starts workers. */

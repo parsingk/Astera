@@ -44,6 +44,15 @@ describe('eligibleAgents', () => {
     expect(open.find((e) => e.ref === 'ext_0000beef')?.eligible).toBe(true)
   })
 
+  // Universal agents Task 18: a Task of a Job's plan names its reviewer before the Job has a Run
+  it('a Job id is read by that Job’s own sandbox, as for its Runs', () => {
+    const plan = (sandboxed: boolean): OrchState => ({ ...withRun(sandboxed), runs: [] })
+    const boxed = eligibleAgents(plan(true), { runId: 'job_1', role: 'reviewer', rows: rows(), callerSandboxed: false })
+    expect(boxed.find((e) => e.ref === 'ext_0000beef')).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })
+    const open = eligibleAgents(plan(false), { runId: 'job_1', role: 'reviewer', rows: rows(), callerSandboxed: false })
+    expect(open.find((e) => e.ref === 'ext_0000beef')?.eligible).toBe(true)
+  })
+
   it('a sandboxed caller cannot delegate work to an external agent', () => {
     const r = eligibleAgents(emptyState(), { role: 'worker', rows: rows(), callerSandboxed: true })
     expect(r.find((e) => e.ref === 'ext_0000beef')).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })

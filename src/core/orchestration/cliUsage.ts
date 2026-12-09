@@ -741,7 +741,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'tasks-add': {
     summary: 'add a task to a Job, or to one run of it',
     detail:
-      "Exactly one of --job or --run. A task added to a Job is copied into every run `jobs run` starts from then on; a task added to a run belongs to that run only. An id of the other kind is not found (4), never quietly the other thing. Returns the task. With --agent-profile, or in a Job made with one, the task runs as that agent profile: without --account it runs on the profile's accounts, copied now, and with --account on those, the profile still deciding its MCP servers and permission prompts. A profile named here must not be archived (2); a task that only inherits its Job's archived profile still gets that profile's accounts. From inside an agent session, a task that would run as a bypass profile, named or its Job's, is refused with 5 unless Astera's \"Run agents without permission checks\" is on. The coordinator Astera started for a run is not asked about its Job's profile when adding tasks to that run, only about one it names; a session driving the run from outside is asked.",
+      "Exactly one of --job or --run. A task added to a Job is copied into every run `jobs run` starts from then on; a task added to a run belongs to that run only. An id of the other kind is not found (4), never quietly the other thing. Returns the task. With --agent-profile, or in a Job made with one, the task runs as that agent profile: without --account it runs on the profile's accounts, copied now, and with --account on those, the profile still deciding its MCP servers and permission prompts. A profile named here must not be archived (2); a task that only inherits its Job's archived profile still gets that profile's accounts. From inside an agent session, a task that would run as a bypass profile, named or its Job's, is refused with 5 unless Astera's \"Run agents without permission checks\" is on. The coordinator Astera started for a run is not asked about its Job's profile when adding tasks to that run, only about one it names; a session driving the run from outside is asked. --reviewer names who reviews it, kept as the task's own reviewer for every review of it (--review asks for one): one account id or one registered external agent's `ext_` id that `agents eligible --run <runId|jobId> --role reviewer` lists as eligible, checked as `tasks review --reviewer` checks one (2 with its reason when it may not review there, 4 for an id nothing has); a task added from inside a sandboxed session takes no external agent as its reviewer (2). Without it Astera's settings decide who reviews, as before.",
     flags: [
       { name: 'job', value: '<jobId>', about: 'the Job to add it to (exactly one of --job or --run)' },
       { name: 'run', value: '<runId>', about: 'the run to add it to (exactly one of --job or --run)' },
@@ -776,7 +776,12 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
         about:
           'run configurations that must pass before it counts as done (from `run-configs list`), or `plugin:<id>` for a completion check plugin (from `plugins list`)'
       },
-      { name: 'review', about: 'have the result reviewed before it counts as done' }
+      { name: 'review', about: 'have the result reviewed before it counts as done' },
+      {
+        name: 'reviewer',
+        value: '<accountId|ext_id>',
+        about: "who reviews it: one account id or one external agent id (from `agents eligible --role reviewer`); default: Astera's settings decide"
+      }
     ]
   },
 

@@ -481,7 +481,7 @@ const LISTED_TOOLS: ToolDef[] = [
     readOnly: false,
     cmd: 'tasks-add',
     description:
-      "Add a Task to a Job's plan (jobId: every Run started from then on copies it) or to one Run (runId). Give exactly one. Use this to lay out the work yourself; a Job run with no Tasks is planned by its coordinator instead. deps are the Task ids it waits for; validate names run configurations from list_run_configs, or plugin:<pluginId> completion checks a person installed, that must pass on the result; review asks for a review before it counts as done. Without accountId the Task runs on the accounts of its agent profile (agentProfileId, else its Job's), or else on the Job's coordinator account. With both, it runs on accountId and the profile still decides its MCP servers and permission prompts.",
+      "Add a Task to a Job's plan (jobId: every Run started from then on copies it) or to one Run (runId). Give exactly one. Use this to lay out the work yourself; a Job run with no Tasks is planned by its coordinator instead. deps are the Task ids it waits for; validate names run configurations from list_run_configs, or plugin:<pluginId> completion checks a person installed, that must pass on the result; review asks for a review before it counts as done, and reviewer names who reviews it: one account id or one external agent id that list_eligible_agents lists as an eligible reviewer for the Run (or the Job, before its first Run), kept as the Task's own reviewer for every review of it; one that may not review there is refused with its reason, and without it Astera's settings decide. Without accountId the Task runs on the accounts of its agent profile (agentProfileId, else its Job's), or else on the Job's coordinator account. With both, it runs on accountId and the profile still decides its MCP servers and permission prompts.",
     inputSchema: {
       jobId: id.optional(),
       runId: id.optional(),
@@ -501,6 +501,9 @@ const LISTED_TOOLS: ToolDef[] = [
         .describe(
           "An external agent a person registered in Astera's Settings, Agents (ext_ and 8 hex), that works the Task in the Run folder instead of accounts. Give it or accountId and agentProfileId, not both."
         ),
+      reviewer: id
+        .optional()
+        .describe('Who reviews it: one account id or one external agent id, a ref from list_eligible_agents with role reviewer. Without it Astera\'s settings decide.'),
       requestId
     },
     // The CLI parser's shapes, which tasks-add reads: `--deps` a JSON array (cliArgs.ts JSON_ARRAY),
@@ -515,6 +518,7 @@ const LISTED_TOOLS: ToolDef[] = [
       ...(Array.isArray(i.validate) ? { validate: i.validate.join(',') } : {}),
       ...(i.review === true ? { review: true } : {}),
       ...(i.externalAgentId !== undefined ? { externalAgent: i.externalAgentId } : {}),
+      ...(i.reviewer !== undefined ? { reviewer: i.reviewer } : {}),
       ...profileArg(i)
     })
   },

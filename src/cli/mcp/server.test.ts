@@ -587,6 +587,18 @@ describe('the MCP server', () => {
     expect(calls.find((c) => c.cmd === 'tasks-add')).toMatchObject({ args: { run: 'run_1', externalAgent: 'ext_0a1b2c3d' } })
   })
 
+  // Universal agents Task 18: a Task names its own reviewer when it is made, as `tasks add --reviewer` takes it
+  it('create_task passes its reviewer as tasks add takes it, and sends none when none is given', async () => {
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: { id: 'tsk_1' } } })
+    const client = await connected(link)
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc_1', review: true, reviewer: 'ext_0a1b2c3d' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)).toMatchObject({ args: { run: 'run_1', account: 'acc_1', review: true, reviewer: 'ext_0a1b2c3d' } })
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc_1' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)?.args).not.toHaveProperty('reviewer')
+    const { tools } = await client.listTools()
+    expect(JSON.stringify(tools.find((t) => t.name === 'create_task')?.inputSchema)).toContain('list_eligible_agents')
+  })
+
   it('create_task passes a plugin check’s id as it is, and a missing plugin comes back as PLUGIN_CAPABILITY_MISSING with its step', async () => {
     const { link, calls } = answering({
       'tasks-add': { status: 409, body: { error: 'no plugin astera-x is installed', code: 'PLUGIN_CAPABILITY_MISSING' } }

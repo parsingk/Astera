@@ -17,6 +17,7 @@ import {
   HOST_FEATURE_ROLL_JOURNAL,
   HOST_FEATURE_SLACK_OWNER,
   HOST_FEATURE_SPAWN,
+  HOST_FEATURE_TASK_REVIEWER,
   HOST_FEATURE_UNDERSTANDING,
   HOST_FEATURE_WORKSPACE,
   HOST_FEATURE_WORKSPACE_SIZE,
@@ -58,6 +59,8 @@ export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: 
     HOST_FEATURE_LSP,
     // Every Host's command layer takes an external agent (Phase 5 A1), like the language servers every Host runs
     HOST_FEATURE_EXTERNAL_AGENTS,
+    // Every Host's task-create takes a Task's own reviewer (universal agents Task 18), as it takes an external agent
+    HOST_FEATURE_TASK_REVIEWER,
     ...(a.workspace === true ? [HOST_FEATURE_WORKSPACE, HOST_FEATURE_WORKSPACE_SIZE] : [])
   ]
 }

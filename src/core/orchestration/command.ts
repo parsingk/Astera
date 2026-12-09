@@ -175,7 +175,7 @@ import type { AgentCommands, AgentRow } from '../agents/view'
 import { eligibleAgents } from '../agents/eligible'
 import { delegateTask } from './delegate'
 import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
-import { requestReview } from './reviewRequest'
+import { eligibleReviewer, requestReview, reviewerNamed } from './reviewRequest'
 import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
 import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
 import { CANCEL_WAIT_MS } from '../acp/client'
@@ -4213,6 +4213,16 @@ export async function handleCommand(
       const spec = str(args.spec)
       if (!runId) return bad('--run is required (no run exists)')
       if (!spec) return bad('--spec is required')
+      // **Its own reviewer** (universal agents Task 18): one account id or one external agent id, read as `tasks review
+      // --reviewer` reads it (reviewRequest.ts), and kept as Task.reviewer, which every review of the Task reads first
+      // (exec/review.ts). Without it nothing below asks the agents, and the Task is made as it always was.
+      let reviewerArg: ReturnType<typeof reviewerNamed> | undefined
+      if (args.reviewer !== undefined) {
+        const raw = str(args.reviewer)
+        if (raw === null) return bad('--reviewer needs a value: an account id or an external agent id, from `agents eligible --role reviewer`')
+        reviewerArg = reviewerNamed(raw.trim())
+        if (!reviewerArg.ok) return reviewerArg.reply
+      }
       // `--account` 는 이 Task 를 띄울 계정들이다 — **쉼표로 순서 있는 목록**을 받는다(`a,b,c`).
       // 첫 계정으로 띄우고 나머지는 한도에 걸렸을 때 갈아탈 순서다.
       // **필수다.** 이 목록이 provider 의 유일한 출처이므로(Task.accountIds), 없으면 어느 CLI 로
@@ -4239,6 +4249,19 @@ export async function handleCommand(
       })
       if (!target.ok) return target.reply
       const { accountIds, externalAgentId: externalAgentArg, agentProfileId } = target
+      // Checked as `tasks review` checks its reviewer: eligible for this Run by `agents eligible --role reviewer` (a Job
+      // id is read by its Job's sandbox, a Task of its plan having no Run yet), and no external agent for work that runs
+      // in a sandbox, which the review start would refuse (exec/externalReview.ts)
+      let reviewer: NonNullable<Task['reviewer']> | undefined
+      if (reviewerArg?.ok) {
+        const rows = await agentRows(deps)
+        if (!Array.isArray(rows)) return rows
+        const chosen = eligibleReviewer(eligibleAgents(deps.getState(), { runId, role: 'reviewer', rows, callerSandboxed: callerBoxed }), reviewerArg.ref)
+        if (!chosen.ok) return chosen.reply
+        if (chosen.entry.instance.kind === 'external' && callerBoxed)
+          return bad(`${reviewerArg.ref} cannot be the reviewer here: this task's work runs in a sandbox, and an external agent cannot be sandboxed`)
+        reviewer = reviewerArg.stored
+      }
       // `--validate` 는 쉼표 목록이다(설계 D8) — `--account` 와 같은 규약. 옛 단일 값도 한 칸짜리
       // 목록으로 저장한다; validateConfigId 는 더 쓰지 않는다(읽기는 checkConfigIdsOf 가 합친다).
       const validateArg = str(args.validate)
@@ -4276,7 +4299,8 @@ export async function handleCommand(
             ...(validateIds ? { validateConfigIds: validateIds } : {}),
             // `--review` 는 값이 없는 플래그다(task-list --ready 와 같은 모양). 어느 provider 가
             // 읽을지는 앱이 고른다 — 계정 풀을 아는 것은 앱이다.
-            reviewRequested: args.review === true ? true : undefined
+            reviewRequested: args.review === true ? true : undefined,
+            ...(reviewer !== undefined ? { reviewer } : {})
           },
           now
         )
@@ -5844,9 +5868,10 @@ export async function handleCommand(
       const asked = str(args.run) ?? str(args.runId)
       let runId: string | undefined
       if (asked) {
-        // A Job id reads its latest Run, as the other run reads do
+        // A Job id reads its latest Run, as the other run reads do, and a Job not run yet is read by its own sandbox
+        // (eligible.ts runJobSandboxed), so a Task of its plan can name its reviewer (universal agents Task 18)
         runId = resolveRunId(s, asked) ?? asked
-        if (!s.runs.some((r) => r.id === runId)) return notFound(`unknown run: ${asked}`)
+        if (!s.runs.some((r) => r.id === runId) && !s.jobs.some((j) => j.id === runId)) return notFound(`unknown run: ${asked}`)
         const outOfScope = runScopeRefusal(s, caller, runId)
         if (outOfScope) return outOfScope
       }

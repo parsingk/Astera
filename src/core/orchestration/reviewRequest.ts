@@ -69,11 +69,24 @@ export interface ReviewRequestPorts {
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
 
-/** The reviewer `--reviewer` names: one account id, or one external agent id. Null when it is neither. */
-function reviewerRef(raw: string): { ref: string; stored: NonNullable<Task['reviewer']> } | null {
-  if (raw.includes(',')) return null
-  if (raw.startsWith('ext_')) return EXTERNAL_AGENT_ID.test(raw) ? { ref: raw, stored: { agentId: raw } } : null
-  return { ref: raw, stored: { accountIds: [raw] } }
+/** The reviewer `--reviewer` names, by its shape: one account id, or one external agent id, and the Task.reviewer that
+ *  keeps it; else the 400 that refuses it. `tasks review` and task-create (universal agents Task 18) read it so. */
+export function reviewerNamed(raw: string): { ok: true; ref: string; stored: NonNullable<Task['reviewer']> } | { ok: false; reply: Reply } {
+  const no = { ok: false as const, reply: bad('--reviewer must be one account id or one external agent id (ext_ and 8 hex, from Settings, Agents)') }
+  if (raw.includes(',')) return no
+  if (raw.startsWith('ext_')) return EXTERNAL_AGENT_ID.test(raw) ? { ok: true, ref: raw, stored: { agentId: raw } } : no
+  return { ok: true, ref: raw, stored: { accountIds: [raw] } }
+}
+
+/** The `agents eligible --role reviewer` entry of the reviewer `ref` names, from the answer for the Task's Run: an id no
+ *  entry has is 404 and one that may not review there is 400 with its reason (delegate.ts eligibilityRefusal). `tasks
+ *  review` and task-create (universal agents Task 18) check their reviewer with it. */
+export function eligibleReviewer(entries: readonly EligibleAgent[], ref: string): { ok: true; entry: EligibleAgent } | { ok: false; reply: Reply } {
+  const unfit = eligibilityRefusal(entries, [ref], 'reviewer')
+  if (unfit) return { ok: false, reply: unfit }
+  const entry = entries.find((e) => e.ref === ref && e.role === 'reviewer')
+  if (!entry) return { ok: false, reply: { status: 404, body: { error: `unknown agent: ${ref}` } } }
+  return { ok: true, entry }
 }
 
 /** The Task's status that takes a review now: `completed` is reviewed now, and so is a Task `blocked` by a Gate on its
@@ -103,8 +116,8 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   if (taskId === null) return bad('--task is required: the Task to review (from `tasks list`)')
   const raw = text(args.reviewer)
   if (raw === null) return bad('--reviewer is required: an account id or an external agent id, from `agents eligible --role reviewer`')
-  const named = reviewerRef(raw)
-  if (named === null) return bad('--reviewer must be one account id or one external agent id (ext_ and 8 hex, from Settings, Agents)')
+  const named = reviewerNamed(raw)
+  if (!named.ok) return named.reply
   let asked: number | undefined
   if (args.revision !== undefined && args.revision !== null && args.revision !== '') {
     const n = typeof args.revision === 'number' ? args.revision : /^\d+$/.test(String(args.revision)) ? Number(args.revision) : NaN
@@ -131,10 +144,9 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
 
   const entries = await io.eligible(task.runId)
   if (!Array.isArray(entries)) return entries
-  const unfit = eligibilityRefusal(entries, [named.ref], 'reviewer')
-  if (unfit) return unfit
-  const entry = entries.find((e) => e.ref === named.ref && e.role === 'reviewer')
-  if (!entry) return { status: 404, body: { error: `unknown agent: ${named.ref}` } }
+  const chosen = eligibleReviewer(entries, named.ref)
+  if (!chosen.ok) return chosen.reply
+  const entry = chosen.entry
 
   // The state again: the eligibility read awaited. Nothing awaits from here to the commit.
   const fresh = io.state()

@@ -955,7 +955,7 @@ astera runs    checks --id <runId>
 astera runs    reconverge --id <runId>
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
-astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review]
+astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>]
 astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
@@ -1241,6 +1241,15 @@ include `completion-check`), in the order the checks run: `--validate npm-test,p
 That id is checked against the plugins, not the run configurations, and a plugin that is not installed,
 does not offer completion checks, or is disabled is refused with `PLUGIN_CAPABILITY_MISSING` (see Exit
 codes). Installing a plugin adds no check to any task.
+
+**`--reviewer <id>` names the task's own reviewer when it is added**: one account id or one registered external
+agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as eligible (for a task of a Job's plan,
+`--run <jobId>` reads the Job before its first run). It is checked as `tasks review --reviewer` checks one: one that may
+not review there is a 2 with its reason, an id nothing has is a 4, and more than one id is a 2. A task added from
+inside a sandboxed session takes no external agent as its reviewer (2), since its work runs in the sandbox. The
+reviewer is kept on the task (`reviewer`), and every review of it is that reviewer's, the one `--review` asks for
+included, whatever Settings choose; the runs a Job starts copy it with the task. `tasks review` can name another later.
+Without `--reviewer` the task is made as before, and Settings decide who reviews it.
 
 **`tasks delegate --run <runId> --objective <text> --agent <who>` hands a task to any agent that may take it**, and
 Astera places it. `--agent` is account ids (one, or several separated by commas in the order to fail over to) or a
@@ -1667,9 +1676,9 @@ registration), `role`, `eligible`, `status` and the `reason` when it is not elig
 instance by. The `status` is the catalog's, unchanged: `supported` only with a real-account record, otherwise
 `unverified`. Without `--role` it lists `worker`, `reviewer` and `coordinator`; `interactive` is no collaboration role.
 An agent with no account or registration has nothing to reference and is left out. Given `--run` (a Run id, or a Job id
-for its latest Run), a Run whose Job runs in a sandbox rules every external agent out of the worker and reviewer roles,
-and a caller that is itself a sandboxed session cannot hand work to an external agent; without it nothing is
-sandboxed. Eligible entries come first, then the order of `agents list`, then worker, reviewer, coordinator, then `ref`.
+for its latest Run, or for the Job itself before its first Run), a Run whose Job runs in a sandbox rules every external
+agent out of the worker and reviewer roles, and a caller that is itself a sandboxed session cannot hand work to an
+external agent; without it nothing is sandboxed. Eligible entries come first, then the order of `agents list`, then worker, reviewer, coordinator, then `ref`.
 An unknown run is a 4, a `--role` that is none of the three a 2, and a worker session naming a Run it does not work on
 a 5. Nothing is started and whether a program is installed is not checked. The entries are under `data.eligible`. An
 agent session and MCP (`list_eligible_agents`) may read it.

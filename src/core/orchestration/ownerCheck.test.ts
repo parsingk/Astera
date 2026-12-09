@@ -55,4 +55,11 @@ describe('ownerMismatchOf', () => {
     expect(check('runs-reconverge', { id: 'run_theirs' })).toBe('run run_theirs does not belong to D:/mine')
     expect(check('runs-reconverge', { id: 'run_mine' })).toBe(null)
   })
+
+  // Universal agents Task 18: the New Task form reads who may review a Task of the Run it shows
+  it('refuses reading who may review in another project’s Run', () => {
+    expect(check('agents-eligible', { run: 'run_theirs', role: 'reviewer' })).toBe('run run_theirs does not belong to D:/mine')
+    expect(check('agents-eligible', { run: 'job_theirs', role: 'reviewer' })).toBe('run run_theirs does not belong to D:/mine')
+    expect(check('agents-eligible', { run: 'run_mine', role: 'reviewer' })).toBe(null)
+  })
 })

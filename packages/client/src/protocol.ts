@@ -52,6 +52,10 @@ export const HOST_FEATURE_EVENTS = 'events'
  *  argument and runs the Task on accounts, so @astera-app/client checks for this first. */
 export const HOST_FEATURE_EXTERNAL_AGENTS = 'external-agents'
 
+/** A Task's own reviewer at its making (universal agents Task 18): the Host's `task-create` takes `reviewer`. A Host from
+ *  before it ignores the argument and makes the Task without one, so @astera-app/client checks for this first. */
+export const HOST_FEATURE_TASK_REVIEWER = 'task-reviewer'
+
 /** `app` is a version string: the app (`main/host/client.ts`) sends its version, the CLI (through
  *  connect.ts) its own, and @astera-app/client `sdk-<version>`. The first two can be the identical
  *  string, so it cannot say *what* is connecting. `role` does.
