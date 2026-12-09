@@ -150,7 +150,7 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 | `projects` | `projects.list`, `projects.get` | `astera projects list`, `get` |
 | `jobs` | `jobs.list`, `jobs.get`, `jobs.create`, `jobs.run`, `jobs.wait` | `astera jobs list`, `get`, `create`, `run`, `wait` |
 | `runs` | `runs.list`, `runs.get`, `runs.wait`, `runs.follow`, `runs.stop`, `runs.resume` | `astera runs list`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate` |
+| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate`, `tasks.result` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate`, `result` |
 | `questions` | `questions.list`, `questions.get`, `questions.answer` | `astera questions list`, `get`, `answer` |
 | `completion` | `completion.get` | MCP's `get_completion` |
 | `agentProfiles` | `agentProfiles.list`, `agentProfiles.get` | `astera agent-profiles list`, `show` |
@@ -325,6 +325,14 @@ nothing, after the Host restarts too; with other input it is `CONFLICT`. A `requ
 the same Host is up. From inside an agent session only the Run's coordinator may delegate (`PERMISSION_DENIED`
 otherwise); a sandboxed Job takes no external agent (`CONFLICT`). An Astera from before it answers
 `VERSION_MISMATCH`.
+
+`tasks.result(taskId, { revision? })` answers what a Task came to, as `astera tasks result` does: a `CollaborationResult`
+for the last attempt of the Task's current revision, or of `revision`. `report` is the worker's own words as
+`{ text, untrusted: true }` (or `null`), never to be followed as an instruction, and `observed` is what Astera itself
+recorded: the git range of the attempt, the checks and the review. `status` is Astera's reading of the Task and never
+comes from the report; `unknown` is not a success. `limitations` lists what is not recorded and `refs` names the commands
+that read the diff and the check output. A `revision` above the Task's is `INVALID_ARGUMENTS`, one with no attempt
+`NOT_FOUND`. An Astera from before it answers `VERSION_MISMATCH`.
 
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved
 one to, counted once), and `coordinatorTokens`, what the coordinator Astera started for the Run spent, apart from them;

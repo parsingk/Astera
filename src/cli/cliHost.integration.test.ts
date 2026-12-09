@@ -1872,9 +1872,9 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
       // 39 since G5c's reconverge_run (44371e05): this test runs only where out/main/cli.js is built, so a stale build
       // kept the old count passing (found in G7a). 40 since list_agent_profiles (Agent Profiles Task 7, 22a03402), 42 since
       // list_plugin_tools and call_plugin_tool (plugin agent tools design §2), 44 since list_agents and list_eligible_agents (universal agents Tasks 6 and 9),
-      // 45 since delegate_task (universal agents Task 10)
+      // 45 since delegate_task (universal agents Task 10), 46 since get_task_result (Task 11)
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(45)
+      expect(listed).toHaveLength(46)
       expect(listed.map((t) => t.name)).toContain('list_agent_profiles')
       expect(listed.map((t) => t.name)).toContain('list_agents')
       const projects = (await client.callTool({ name: 'list_projects', arguments: {} })) as ToolResult
@@ -2179,7 +2179,7 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
   it('astera mcp status is 0 with a Host that speaks mcp and 3 without one', async () => {
     const h = await hostRig({ repo: false })
     const up = okData(await astera(['mcp', 'status'], h.env), 'mcp status')
-    expect(up).toMatchObject({ transport: 'stdio', host: { running: true, version: '9.9.9', protocol: HOST_PROTOCOL, mcp: true }, access: 'control', tools: 47 })
+    expect(up).toMatchObject({ transport: 'stdio', host: { running: true, version: '9.9.9', protocol: HOST_PROTOCOL, mcp: true }, access: 'control', tools: 48 })
     await h.stop()
     const down = await astera(['mcp', 'status'], h.env)
     expect(down.code).toBe(3)

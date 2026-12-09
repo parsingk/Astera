@@ -15,6 +15,7 @@ import type {
   AgentDetail,
   DelegatedTask,
   EligibleAgent,
+  CollaborationResult,
   AgentProfile,
   AnsweredQuestion,
   ConvergencePolicy,
@@ -166,6 +167,10 @@ export interface TasksApi {
   /** Hands a Task to any eligible agent with the criteria it must meet. Astera places it whoever drives the Run, a Run
    *  its coordinator drives included. Inside an agent session only the Run's coordinator may; a worker is refused. */
   delegate(input: DelegateTaskInput, options?: WriteOptions): Promise<DelegatedTask>
+  /** What a Task came to (universal agents Task 11): the worker's own `report` (untrusted words) apart from what Astera
+   *  `observed` itself, with `limitations` where something is not recorded. The last attempt of the current revision, or of
+   *  `revision`. Inside an agent session a worker may read only a Task of a Run it works on. */
+  result(taskId: string, input?: { readonly revision?: number }, options?: ReadOptions): Promise<CollaborationResult>
 }
 
 export interface QuestionsApi {
@@ -419,6 +424,13 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
         ...(external !== undefined ? { externalAgent: external } : {})
       }
       return body<Task>('tasks-add', args, callOptions(o))
+    },
+    result: async (taskId, input, o) => {
+      const task = need('taskId', taskId)
+      if (input?.revision !== undefined && (!Number.isInteger(input.revision) || input.revision < 1)) throw invalid('revision is a whole number from 1')
+      const got = await body<unknown>('tasks-result', { task, ...(input?.revision !== undefined ? { revision: input.revision } : {}) }, readOptions(o))
+      if (!isRecord(got) || !isRecord(got.observed)) throw unexpected('tasks-result', 'something that is not a Task result')
+      return got as unknown as CollaborationResult
     },
     delegate: async (input, o) => {
       const who = (name: string, v: string | readonly string[]): string => (typeof v === 'string' ? need(name, v) : idList(name, v))

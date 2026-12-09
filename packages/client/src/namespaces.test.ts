@@ -657,3 +657,28 @@ describe('astera.events and close()', () => {
     expect(Date.now() - closedAt).toBeLessThan(1000)
   })
 })
+
+// Universal agents Task 11: what a Task came to, as `astera tasks result` sends it
+describe('astera.tasks.result', () => {
+  const RESULT = { taskId: 'tsk_1', revision: 1, status: 'unknown', report: { text: 'done', untrusted: true }, observed: { changedPaths: [], checks: [] }, limitations: [] }
+  const answers = { 'tasks-result': () => ok(RESULT) }
+
+  it('sends the Task and the revision as the Host names them and answers the result whole', async () => {
+    const { host, astera } = await setup(answers)
+    expect(await astera.tasks.result('tsk_1')).toEqual(RESULT)
+    await astera.tasks.result('tsk_1', { revision: 2 })
+    expect(sent(host)).toEqual([
+      ['tasks-result', { task: 'tsk_1' }, undefined],
+      ['tasks-result', { task: 'tsk_1', revision: 2 }, undefined]
+    ])
+  })
+
+  it('refuses an empty Task id or a revision that is not a whole number from 1 before sending', async () => {
+    const { host, astera } = await setup(answers)
+    expect((await rejection(astera.tasks.result(''))).code).toBe('INVALID_ARGUMENTS')
+    for (const revision of [0, 1.5, -1]) expect((await rejection(astera.tasks.result('tsk_1', { revision }))).code).toBe('INVALID_ARGUMENTS')
+    expect(sent(host)).toEqual([])
+    const bad = await setup({ 'tasks-result': () => ok({ nope: 1 }) })
+    expect((await rejection(bad.astera.tasks.result('tsk_1'))).code).toBe('FAILED')
+  })
+})

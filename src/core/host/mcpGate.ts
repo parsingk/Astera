@@ -44,7 +44,9 @@ export const MCP_READ_COMMANDS = [
   'agents-list',
   'agents-inspect',
   // list_eligible_agents (universal agents Task 9): who may take which role in a Run. A read; nothing is started.
-  'agents-eligible'
+  'agents-eligible',
+  // get_task_result (universal agents Task 11): what a Task came to, the worker's words apart from the Host's evidence. A read.
+  'tasks-result'
 ] as const
 
 export const MCP_CONTROL_COMMANDS = [

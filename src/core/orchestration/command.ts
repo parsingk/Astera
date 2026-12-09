@@ -100,6 +100,7 @@ import {
   canTransition,
   isGitHubGateKind,
   isPlaceholderSessionId,
+  revisionOf,
   recomputeReady,
   type AskedFinding,
   type CheckResult,
@@ -145,7 +146,7 @@ import { GITHUB_CI_CHECK, GITHUB_LIFECYCLE_DEFAULTS, LIFECYCLE_CHECKS_MAX, LIFEC
 import { lifecyclePreflight } from '../github/preflight'
 import type { GitHubLifecycleDefaults } from '../github/lifecycleDefaults'
 import { RepairNeeded } from '../settings/repairNeeded'
-import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
+import { EXTERNAL_AGENT_ID, type ExternalReviewer } from '../settings/externalReviewers'
 import { findProfile, liveAccounts } from '../agentProfiles/store'
 import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
 import { archivedProfilesOfJob, profileIdsOfJob } from './archivedProfiles'
@@ -172,6 +173,7 @@ import { startedSandboxKind } from './exec/checkSandbox'
 import type { AgentCommands, AgentRow } from '../agents/view'
 import { eligibleAgents } from '../agents/eligible'
 import { delegateTask } from './delegate'
+import { collaborationResultOf } from './collabResult'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
 
@@ -5674,6 +5676,34 @@ export async function handleCommand(
         )
       if (!deps.agents) return conflict('the agents are answered by the Astera Host')
       return deps.agents.command({ cmd: routed, args, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+    }
+    case 'tasks-result': {
+      // What a Task came to, the worker's words apart from the Host's own evidence (universal agents Task 11). A read.
+      const id = str(args.task) ?? str(args.taskId) ?? str(args.id)
+      if (!id) return bad('--task is required')
+      const task = s.tasks.find((t) => t.id === id)
+      if (!task) return notFound(`unknown task: ${id}`)
+      const outOfScope = taskScopeRefusal(s, caller, id)
+      if (outOfScope) return outOfScope
+      let revision: number | undefined
+      if (args.revision !== undefined && args.revision !== null && args.revision !== '') {
+        const n = typeof args.revision === 'number' ? args.revision : /^\d+$/.test(String(args.revision)) ? Number(args.revision) : NaN
+        if (!Number.isInteger(n) || n < 1) return bad('--revision must be a whole number from 1')
+        if (n > revisionOf(task)) return bad(`task ${id} is on revision ${revisionOf(task)}; there is no revision ${n}`)
+        revision = n
+      }
+      // An external agent's catalog id comes from its registration, which the Host's agents hold: their rows carry it
+      const registrations: ExternalReviewer[] = []
+      if (deps.agents) {
+        const listed = await deps.agents.command({ cmd: 'agents-list', args: {}, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+        if (listed.status === 200 && Array.isArray(listed.body))
+          for (const row of listed.body as AgentRow[])
+            for (const i of row.instances)
+              if (i.kind === 'external') registrations.push({ id: i.id, name: i.name, command: i.command, args: i.args, ...(i.preset !== undefined ? { preset: i.preset } : {}) })
+      }
+      const result = collaborationResultOf(s, id, revision, registrations)
+      if (!result) return notFound(`task ${id} has no attempt for revision ${revision ?? revisionOf(task)}`)
+      return okBody(result)
     }
     case 'agents-eligible': {
       // Who may take which role in a Run (universal agents Task 9). A read like agents-list: nothing is started.

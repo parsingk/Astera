@@ -210,6 +210,8 @@ const LISTING: Record<string, readonly string[]> = {
   'tasks-add': ['astera jobs list', 'astera runs list', 'astera tasks list', 'astera accounts list'],
   // `--run` 의 회차, `--deps` 의 Task, `--agent`·`--reviewer` 의 계정이나 외부 에이전트: 그 둘의 id 는 `agents eligible`
   // 의 `ref` 다 (universal agents Task 10).
+  // The Task `--task` names (universal agents Task 11)
+  'tasks-result': ['astera tasks list'],
   'tasks-delegate': ['astera runs list', 'astera tasks list', 'astera agents eligible'],
   // 못 찾는 것은 `--job` 의 계획이다. 명사 규칙은 첫 대시에서 잘라 `run` 을 명사로 읽는다.
   'run-configs-list': ['astera jobs list'],

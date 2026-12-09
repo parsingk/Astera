@@ -21,7 +21,7 @@ const TOOLS = [
   'get_pr_status', 'get_ci', 'get_issue', 'create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run',
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
-  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task'
+  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task', 'get_task_result'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
@@ -844,6 +844,24 @@ describe('the MCP server', () => {
     expect(tool?.description).toContain('a client that passes no session')
   })
 
+  // Universal agents Task 11: what a Task came to; a read
+  it('get_task_result sends tasks-result with the Task and the revision, and is read only', async () => {
+    const result = { taskId: 'tsk_1', status: 'unknown', report: { text: 'hi', untrusted: true }, observed: { changedPaths: [], checks: [] }, limitations: [] }
+    const { link, calls } = answering({ 'tasks-result': { status: 200, body: result } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'get_task_result', arguments: { taskId: 'tsk_1', revision: 2 } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(r.structuredContent).toEqual(result)
+    await client.callTool({ name: 'get_task_result', arguments: { taskId: 'tsk_1' } })
+    expect(calls).toEqual([
+      { cmd: 'tasks-result', args: { task: 'tsk_1', revision: 2 }, request: undefined },
+      { cmd: 'tasks-result', args: { task: 'tsk_1' }, request: undefined }
+    ])
+    expect((await client.callTool({ name: 'get_task_result', arguments: { taskId: 'tsk_1', revision: 0 } })).isError).toBe(true)
+    const { tools } = await client.listTools()
+    expect(tools.find((x) => x.name === 'get_task_result')?.annotations?.readOnlyHint).toBe(true)
+  })
+
   it('list_agents names the command it sent in a refusal', async () => {
     const { link } = answering({ 'agents-inspect': { status: 404, body: { error: 'unknown agent: nope' } } })
     const r = await (await connected(link)).callTool({ name: 'list_agents', arguments: { agent: 'nope' } })
@@ -1541,9 +1559,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists forty-five tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists forty-six tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(45)
+    expect(tools).toHaveLength(46)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

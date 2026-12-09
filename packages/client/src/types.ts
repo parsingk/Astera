@@ -342,6 +342,35 @@ export interface Task {
   readonly spec_truncated?: boolean
 }
 
+/** What `tasks.result` answers: the worker's words (`report`, always untrusted) apart from what Astera observed. */
+export interface CollaborationResult {
+  readonly jobId: string
+  readonly runId: string
+  readonly taskId: string
+  readonly revision: number
+  /** The 1-based position of the reported attempt among the revision's attempts. */
+  readonly attempt: number
+  readonly agentId: string
+  readonly instance: AgentInstance
+  readonly modelProviderId: 'unknown'
+  readonly modelId?: string
+  readonly sessionId?: string
+  /** Astera's reading of the Task, never taken from the report. `unknown` is not a success. */
+  readonly status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'blocked' | 'unknown'
+  readonly taskStatus: TaskStatus
+  readonly report: { readonly text: string; readonly untrusted: true } | null
+  readonly observed: {
+    readonly baseCommit?: string
+    readonly resultCommit?: string
+    readonly changedPaths: readonly string[]
+    readonly checks: readonly { readonly evidenceId: string; readonly configId: string; readonly exitCode?: number; readonly status: string }[]
+    readonly review?: { readonly reviewer: string; readonly verdict: string; readonly blocking: number; readonly revision: number; readonly sameAgent: boolean }
+  }
+  readonly acceptanceCriteria: readonly string[]
+  readonly limitations: readonly string[]
+  readonly refs: { readonly diff: string; readonly checks: string; readonly transcript?: string }
+}
+
 /** What `tasks.delegate` answers: the Task with `placedBy: 'astera'` when it was made now, or with `deduplicated: true`
  *  when its key had made it before (nothing was started then). */
 export interface DelegatedTask {

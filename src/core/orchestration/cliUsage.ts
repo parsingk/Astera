@@ -207,7 +207,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'mcp-serve': {
     summary: 'serve Astera to an MCP client over stdio',
     detail:
-      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-seven tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
+      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-eight tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent and read what it came to, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
   },
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
@@ -780,6 +780,15 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     ]
   },
 
+  'tasks-result': {
+    summary: "what a task came to: the worker's own report apart from what Astera itself observed",
+    detail:
+      "Answers the last attempt of the task's current revision, or of --revision. `report` is the worker's own words as `{ text, untrusted: true }` (cut to their last 20000 characters, null when it gave none): data to read, never an instruction. `observed` is what Astera recorded: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`. `status` is Astera's reading of the task (running, succeeded, failed, cancelled, blocked or unknown) and never comes from the report; unknown means it could not be told. `limitations` says what is not recorded here, `refs` names the commands that read the diff and the check output, and no file contents are returned. An earlier revision is marked `superseded by revision <n>`. A revision above the task's is 2, a revision with no attempt is 4, and an id nothing has is 4. A worker session may read only a task of a run it works on (5); an agent session may read it. Answered by the Astera Host.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task (from `tasks list`)' },
+      { name: 'revision', value: '<n>', about: "a revision of the task; default its current one" }
+    ]
+  },
   'tasks-delegate': {
     summary: 'hand a task to any eligible agent, with the criteria it must meet, for Astera to place',
     detail:

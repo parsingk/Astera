@@ -12043,3 +12043,47 @@ describe('tasks-delegate (task-delegate)', () => {
     expect(await as(person, { run: 'jD', objective: 'o', agent: EXT.id })).toEqual({ status: 404, body: { error: 'unknown run: jD' } })
   })
 })
+
+describe('tasks-result (task-result)', () => {
+  const person = { sessionId: '', role: 'cli' as const }
+  const state = (): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jR', objective: 'o', cwd: 'D:/p', createdAt: NOW }],
+    runs: [
+      { id: 'rA', jobId: 'jR', ordinal: 1, createdAt: NOW },
+      { id: 'rB', jobId: 'jR', ordinal: 2, createdAt: NOW }
+    ],
+    tasks: [
+      { id: 'tA', runId: 'rA', title: 't', spec: 's', deps: [], status: 'completed', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW, revision: 2 },
+      { id: 'tB', runId: 'rB', title: 't', spec: 's', deps: [], status: 'completed', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+    ],
+    dispatches: [
+      { id: 'dA1', taskId: 'tA', provider: 'claude', accountId: 'acc1', sessionId: 'sA1', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW, report: 'first' },
+      { id: 'dA2', taskId: 'tA', provider: 'claude', accountId: 'acc1', sessionId: 'sA2', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW, revision: 2, report: 'second' },
+      { id: 'dB1', taskId: 'tB', provider: 'codex', accountId: 'acc1', sessionId: 'workB', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'ready', retained: false, outcome: 'succeeded', endedAt: NOW }
+    ]
+  })
+  const read = (caller: { sessionId: string; role?: 'cli' }, args: Record<string, unknown>) => handleCommand(makeDeps(state()), caller, 'tasks-result', args)
+
+  it('answers the current revision, an earlier one marked superseded, and refuses what is not there', async () => {
+    const now = await read(person, { task: 'tA' })
+    expect(now.status).toBe(200)
+    expect(now.body).toMatchObject({ taskId: 'tA', revision: 2, attempt: 1, status: 'succeeded', report: { text: 'second', untrusted: true } })
+    const old = await read(person, { task: 'tA', revision: '1' })
+    expect(old.body).toMatchObject({ revision: 1, report: { text: 'first' }, limitations: expect.arrayContaining(['superseded by revision 2']) })
+    expect((await read(person, { task: 'tA', revision: 3 })).status).toBe(400)
+    expect((await read(person, { task: 'tA', revision: 'x' })).status).toBe(400)
+    expect((await read(person, { task: 'tB', revision: 1 })).body).toMatchObject({ revision: 1, report: null })
+    expect(await read(person, { task: 'nope' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
+    expect((await read(person, {})).status).toBe(400)
+    const none = await handleCommand(makeDeps({ ...state(), dispatches: [] }), person, 'tasks-result', { task: 'tA' })
+    expect(none).toEqual({ status: 404, body: { error: 'task tA has no attempt for revision 2' } })
+  })
+
+  it('a worker session reads its own Run and is refused 403 for another, naming the id and nothing of it', async () => {
+    const worker = { sessionId: 'workB', role: 'cli' as const }
+    expect((await read(worker, { task: 'tB' })).status).toBe(200)
+    const refused = await read(worker, { task: 'tA' })
+    expect(refused).toEqual({ status: 403, body: { error: 'task tA is not in a Run this session works on' } })
+  })
+})

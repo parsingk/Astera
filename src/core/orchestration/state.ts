@@ -4,6 +4,7 @@ import {
   DELIVERY_MAX,
   FAILURE_LIMIT,
   canTransition,
+  capReport,
   isGitHubGateKind,
   newId,
   placeholderSessionId,
@@ -733,6 +734,9 @@ export function createTask(
   return ok({ ...s, tasks }, tasks.find((t) => t.id === task.id)!)
 }
 
+/** The revision a Dispatch is opened on, written only when the Task is past its first (absent means 1, `revisionOf`). */
+const revisionStamp = (task: Task): { revision?: number } => (task.revision !== undefined ? { revision: task.revision } : {})
+
 export function openDispatch(
   s: OrchState,
   a: {
@@ -813,6 +817,7 @@ export function openDispatch(
     // 리뷰 Finding 3).
     ...(a.ignoreCircuit ? { grantedExtra: true } : {}),
     ...(a.askedFindings && a.askedFindings.length > 0 ? { askedFindings: a.askedFindings } : {}),
+    ...revisionStamp(task),
     // The worker's spawn reads it from here (worker-start, recovery): what the Task runs as when it is opened
     ...(profile !== undefined ? { agentProfileId: profile } : {})
   }
@@ -901,7 +906,10 @@ export function applyWorkerDone(
     ...dispatch,
     outcome: a.outcome,
     endedAt: now,
-    workerState: a.outcome === 'succeeded' ? 'stopped' : 'failed'
+    workerState: a.outcome === 'succeeded' ? 'stopped' : 'failed',
+    // What the worker said, untrusted words kept apart from the Host's own evidence (task-result); a review's body is no
+    // attempt's report
+    ...(dispatch.review ? {} : { report: capReport(a.body) })
   }
   let state: OrchState = {
     ...s,
@@ -1238,6 +1246,7 @@ export function openRepairDispatch(
     workerState: 'ready',
     retained: false,
     repair: a.reason,
+    ...revisionStamp(task),
     // performRepair's spawn reads it from here, borrowed with the accounts for a lifecycle Task (workerProfileOf)
     ...(profile !== undefined ? { agentProfileId: profile } : {})
   }
@@ -1625,7 +1634,8 @@ export function openReviewDispatch(
     review: true,
     startedAt: now,
     workerState: 'ready',
-    retained: false
+    retained: false,
+    ...revisionStamp(task)
   }
   // A lifecycle review reads the head Astera pushed (G5b): the verdict's merge-ready needs to know which
   const reviewHead = isLifecycleTask(task) ? s.runs.find((r) => r.id === task.runId)?.githubState?.lastPushedSha : undefined

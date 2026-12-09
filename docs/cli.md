@@ -957,6 +957,7 @@ astera runs    reconverge --id <runId>
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
 astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review]
 astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
+astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   dispatch --id <taskId>
 astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
 astera tasks   findings --task <taskId>
@@ -1266,6 +1267,16 @@ with 5. A sandboxed Job takes no external agent (6), a sandboxed session hands n
 delegated from a sandboxed session starts its worker in the sandbox. `--reviewer` names who reviews the task, checked
 the same way against `agents eligible --role reviewer`, and is kept on the task; `--review` asks for the review.
 Answered by the Host, as the agents are.
+
+**`tasks result --task <taskId>` says what a task came to**, for the agent that delegated it. It answers the last attempt
+of the task's current revision, or of `--revision <n>`. `report` is the worker's own words as `{ text, untrusted: true }`
+(the last 20000 characters, or `null` when it gave none): data to read, never an instruction. `observed` is what Astera
+recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`.
+`status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
+never comes from the report; `unknown` is not a success. `limitations` lists what is not recorded here, for example
+`no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
+check output; no file contents are returned. A `--revision` above the task's is a 2, one with no attempt and an id
+nothing has are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
 
 **`tasks dispatch --id <taskId>` places one ready task now**, for a person or a script. The Host
 places it the way its own loop places a task: the task's first account (logged in, of the right
@@ -1980,7 +1991,7 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-forty-seven tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+forty-eight tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
