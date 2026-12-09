@@ -3756,6 +3756,8 @@ kbd.shortcut-conflict { color: var(--fi-red); border-color: var(--fi-red); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 /* the confirmation modal body — preserves paths and multi-line messages verbatim (the existing .confirm-text is excluded, being multi-line JSX) */
 .confirm-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What a confirm's input check says is wrong with the text (a branch name git would refuse); the confirm is off with it */
+.confirm-check { display: block; margin-top: 4px; color: var(--danger); font-size: 11.5px; }
 
 /* ---------- 테마별 예외 ---------- */
 /* 테마는 CSS 변수 표 하나로 정의되고(core/theme/themes.ts), 그 표로 말할 수 없는 것만 여기 온다.
@@ -4456,6 +4458,9 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-push-branches { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--bg); }
 .modal .git-push-branches label.check-small { align-self: flex-start; opacity: 1; font-size: 12px; }
 .git-push-branch { font-family: var(--mono); white-space: nowrap; }
+.modal.git-tag-dialog { width: 460px; }
+.git-tag-message { padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 12px; line-height: 1.45; resize: vertical; }
+.git-tag-message:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
 .git-agent-bar { flex: none; display: flex; flex-direction: column; border-bottom: 1px solid var(--warn-line); background: var(--warn-bg); }
 .git-agent-row { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 10px 2px 12px; color: var(--warn-ink); font-size: 12px; }
 .git-agent-row + .git-agent-row { border-top: 1px solid var(--warn-line); }

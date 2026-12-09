@@ -153,6 +153,25 @@ describe('ConfirmView', () => {
     const typed = renderToStaticMarkup(React.createElement(ConfirmView, { pending, checked: [], onChecked: () => {}, text: 'known', onText: () => {} }))
     expect(typed).not.toMatch(/<button class="primary" type="button" disabled=""/)
   })
+
+  // The Git panel's rename: the field opens on the branch's name, which ConfirmHost puts in as the confirm opens
+  it('opens the input with its initial text', () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ConfirmHost.tsx'), 'utf8')
+    expect(src).toMatch(/setText\(next\?\.input\?\.initial \?\? ''\)/)
+  })
+
+  // A branch or tag name git would refuse says so under the field, and the confirm stays off
+  it('shows what check says and turns the confirm off', () => {
+    const check = (s: string): string | null => (s.includes(' ') ? 'BAD-NAME' : null)
+    const pending = { title: 'T', body: 'B', input: { label: 'NAME', maxLength: 255, check }, resolve: () => {} }
+    const bad = renderToStaticMarkup(React.createElement(ConfirmView, { pending, checked: [], onChecked: () => {}, text: 'a b', onText: () => {} }))
+    expect(bad).toContain('BAD-NAME')
+    expect(bad.indexOf('NAME')).toBeLessThan(bad.indexOf('BAD-NAME'))
+    expect(bad).toMatch(/<button class="primary" type="button" disabled=""/)
+    const good = renderToStaticMarkup(React.createElement(ConfirmView, { pending, checked: [], onChecked: () => {}, text: 'ab', onText: () => {} }))
+    expect(good).not.toContain('BAD-NAME')
+    expect(good).not.toMatch(/<button class="primary" type="button" disabled=""/)
+  })
 })
 
 // Test matrix T17, a plugin removed by keys (2026-11-28 screen check): the confirm took the focus to its button and,

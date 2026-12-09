@@ -27,8 +27,10 @@ export type ConfirmRequest = {
   cancelLabel?: string
   choices?: ConfirmChoice[]
   /** A line of text the person must type before confirming, drawn after the body: a dismissal's note (Phase 3 Part 1b).
-   *  The confirm button is off while it is blank. `secret`: a password field, as a panel's secret prompt (PE-B part 1). */
-  input?: { label: string; maxLength: number; secret?: boolean }
+   *  The confirm button is off while it is blank. `secret`: a password field, as a panel's secret prompt (PE-B part 1).
+   *  `initial`: the text it opens with (a rename opens on the old name). `check`: what is wrong with the text, shown under
+   *  the field with the confirm off, or null (a branch name git would refuse). */
+  input?: { label: string; maxLength: number; secret?: boolean; initial?: string; check?: (text: string) => string | null }
   /** No button holds the focus, so a stray Enter answers nothing: a plugin panel's prompt, which a key press in the panel
    *  can open (PE-B part 1). The modal itself has it, so Escape still closes it. */
   focusNone?: boolean

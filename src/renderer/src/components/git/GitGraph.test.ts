@@ -34,7 +34,8 @@ const render = (rows: GitCommitRow[], statusTotal: number): string =>
       reveal: null,
       shown: true,
       scope: 'all',
-      onScope: noop
+      onScope: noop,
+      onRowMenu: noop
     })
   )
 
@@ -108,5 +109,16 @@ describe('GitGraph scroll', () => {
   const src = readFileSync(path.join(__dirname, 'GitGraph.tsx'), 'utf8')
   it('puts the list back where it was when shown again (a body moved out and back loses its scroll)', () => {
     expect(src).toMatch(/if \(shown && body\) body\.scrollTop = lastTop\.current/)
+  })
+
+  it('opens a row menu on a commit row and not on the uncommitted row', () => {
+    const src = readFileSync(path.join(__dirname, 'GitGraph.tsx'), 'utf8')
+    const NL = String.fromCharCode(10)
+    const line = (needle: string): string => {
+      const at = src.indexOf(needle)
+      return src.slice(at, src.indexOf(NL, at))
+    }
+    expect(line('<div key="working"')).not.toContain('onContextMenu')
+    expect(line('<div key={r.hash}')).toMatch(/onContextMenu=\{\(e\) => \{[^}]*onRowMenu\(r\.hash, e\.clientX, e\.clientY\)/)
   })
 })

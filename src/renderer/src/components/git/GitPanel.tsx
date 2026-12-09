@@ -1,22 +1,26 @@
 // The Git tab's body (git panel design §2 to §5, board 1): the toolbar with the repository picker, then the sidebar, the
 // history graph and the right column (the selected commit, or the uncommitted changes). The toolbar's 커밋 and 버리기
 // and the uncommitted lists' buttons write (G2, design §7), one write at a time, and the status reads again after each.
-// Pull, Push and Fetch reach the remotes (G3, design §8).
+// Pull, Push and Fetch reach the remotes, and branches and tags are made, checked out and deleted from the toolbar, the
+// sidebar and the graph's rows (G3, design §8).
 // The panel reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status
 // bar).
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Download, GitCommitHorizontal, RefreshCw, Undo2, Upload } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitPullRequest, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { Download, GitBranch, GitCommitHorizontal, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
+import { GIT_LOG_MAX_COUNT, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitDiffTarget, type GitPullRequest, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
+import { badRefName } from '../../../../core/git/refName'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
 import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
 import { thrownWrite } from '../../lib/gitWriteFailure'
-import { discardFooter, type GitAgent } from '../../lib/gitAgents'
-import { defaultRemote, pullDefaults } from '../../lib/gitRemoteModel'
-import { confirmModal, confirmModalWithChoices } from '../../lib/confirm'
+import { askPastAgents, discardFooter, type GitAgent } from '../../lib/gitAgents'
+import { defaultRemote, pullDefaults, upstreamRemote } from '../../lib/gitRemoteModel'
+import { sideMenu, type GitMenuEntry, type GitSideItem } from '../../lib/gitMenus'
+import { confirmModal, confirmModalWithChoices, confirmModalWithInput } from '../../lib/confirm'
 import { onFileChanges } from '../../lib/fileChanges'
 import { toast } from '../../lib/toast'
 import { useI18n } from '../../i18n/I18nProvider'
+import { ContextMenu, type MenuItem } from '../ContextMenu'
 import { CommitBox } from './CommitBox'
 import { GitAgentBar } from './GitAgentBar'
 import { CommitDetails } from './CommitDetails'
@@ -24,6 +28,7 @@ import { GitGraph } from './GitGraph'
 import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
 import { GitPullDialog } from './GitPullDialog'
 import { GitPushDialog } from './GitPushDialog'
+import { GitTagDialog } from './GitTagDialog'
 import { GitSidebar } from './GitSidebar'
 import { GitWriteError } from './GitWriteError'
 import { ResizableColumn } from './ResizableColumn'
@@ -46,9 +51,9 @@ const savedPrune = (): boolean => {
   }
 }
 /** What the toolbar knows of the shown repository: the counts beside Pull and Push, and when its buttons are off. */
-type RepoInfo = { unstaged: number; ahead: number; behind: number; remotes: number; detached: boolean }
-const NO_INFO: RepoInfo = { unstaged: 0, ahead: 0, behind: 0, remotes: 0, detached: true }
-type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number }
+type RepoInfo = { unstaged: number; ahead: number; behind: number; remotes: number; detached: boolean; noCommit: boolean }
+const NO_INFO: RepoInfo = { unstaged: 0, ahead: 0, behind: 0, remotes: 0, detached: true, noCommit: true }
+type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number; branch: number; tag: number }
 /** A burst of work tree events reads once. */
 const REFRESH_DELAY = 200
 const RUNNING: Record<GitWriteKind, MessageKey> = {
@@ -94,7 +99,7 @@ export function GitPanel({
   const projectTop = projectRepo !== null && 'root' in projectRepo ? projectRepo.root : null
   const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(null)
   /** The toolbar's buttons reach the repository view as counters: a new value is a new press. */
-  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0 })
+  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0, branch: 0, tag: 0 })
   const ask = (k: keyof Asks): void => setAsks((a) => ({ ...a, [k]: a[k] + 1 }))
   const [info, setInfo] = useState<RepoInfo>(NO_INFO)
   /** The write main is running, by repository (`gitPanel:write`): from this panel or a diff tab. */
@@ -183,9 +188,17 @@ export function GitPanel({
           <RefreshCw size={14} />
           {t('git.toolbar.fetch')}
         </button>
+        <button type="button" className="git-tool" disabled={root === null || info.noCommit} onClick={() => ask('branch')}>
+          <GitBranch size={14} />
+          {t('git.toolbar.branch')}
+        </button>
         <button type="button" className="git-tool" disabled={root === null || info.unstaged === 0} onClick={() => ask('discard')}>
           <Undo2 size={14} />
           {t('git.toolbar.discard')}
+        </button>
+        <button type="button" className="git-tool" disabled={root === null || info.noCommit} onClick={() => ask('tag')}>
+          <Tag size={14} />
+          {t('git.toolbar.tag')}
         </button>
         {running !== null && (
           <span className="git-toolbar-running">
@@ -234,7 +247,7 @@ function RepoView({
   onOpenDiff: (t: GitDiffTarget) => void
   asks: Asks
   /** Unstaged files (버리기 is off at none), ahead and behind (beside Push and Pull), remotes (Pull, Push and Fetch are
-   *  off at none) and a detached HEAD (Pull is off). */
+   *  off at none), a detached HEAD (Pull is off) and no commit yet (브랜치 and 태그 are off). */
   onStatus: (info: RepoInfo) => void
   /** The agent sessions working in this folder, named by a discard, pull or forced push question. */
   agents: GitAgent[]
@@ -476,7 +489,11 @@ function RepoView({
   const behind = status?.behind ?? 0
   const remoteCount = refs?.remotes.length ?? 0
   const detached = status === null || status.branch === null
-  useEffect(() => onStatus({ unstaged: unstagedCount, ahead, behind, remotes: remoteCount, detached }), [unstagedCount, ahead, behind, remoteCount, detached, onStatus])
+  const noCommit = status === null || status.head === null
+  useEffect(
+    () => onStatus({ unstaged: unstagedCount, ahead, behind, remotes: remoteCount, detached, noCommit }),
+    [unstagedCount, ahead, behind, remoteCount, detached, noCommit, onStatus]
+  )
   /** The unstaged list's picks, which the toolbar's 버리기 starts checked. */
   const unstagedPicked = useRef<ReadonlySet<string>>(new Set())
   const onPicked = useCallback((p: ReadonlySet<string>): void => {
@@ -513,7 +530,9 @@ function RepoView({
     if (answer.ok && answer.checked.length > 0) await write(() => window.api.gitPanel.discard(root, answer.checked))
   }
   // Pull, Push and Fetch (G3, design §8)
-  const [dialog, setDialog] = useState<{ kind: 'pull'; initial: GitPullRequest } | { kind: 'push'; initial: { remote: string; branches: string[] } } | null>(null)
+  const [dialog, setDialog] = useState<
+    { kind: 'pull'; initial: GitPullRequest } | { kind: 'push'; initial: { remote: string; branches: string[] } } | { kind: 'tag'; at: { hash: string; label: string } } | null
+  >(null)
   const openPull = async (): Promise<void> => {
     if (!status || !refs) return
     const rebase = await window.api.gitPanel.pullRebase(root).catch(() => false)
@@ -542,6 +561,112 @@ function RepoView({
     }
     await write(() => window.api.gitPanel.fetch(root, { prune }))
   }
+  // Branches and tags (G3, design §8): from the toolbar (on the selected commit or HEAD), the sidebar and the graph's rows
+  const remoteNames = refs?.remotes.map((r) => r.name) ?? []
+  /** The selected commit, or HEAD when none is (or the selection is HEAD itself). */
+  const startPoint = (): string => (sel?.kind === 'commit' && sel.hash !== status?.head ? sel.hash : 'HEAD')
+  const whereOf = (start: string): string => (start !== 'HEAD' ? start.slice(0, 8) : status?.branch ? `HEAD (${status.branch})` : 'HEAD')
+  const nameCheck = (bad: MessageKey) => (s: string): string | null => (s === '' || !badRefName(s) ? null : t(bad))
+  const checkoutRef = async (req: GitCheckoutRequest): Promise<void> => {
+    if (!(await askPastAgents(agents, t, 'git.agent.askCheckout'))) return
+    await write(() => window.api.gitPanel.checkout(root, req))
+  }
+  const createBranchAt = async (start: string): Promise<void> => {
+    const lines = discardFooter(agents, t)
+    const answer = await confirmModalWithChoices({
+      title: t('git.branch.createTitle'),
+      body: t('git.branch.createBody', { where: whereOf(start) }),
+      input: { label: t('git.branch.name'), maxLength: 255, check: nameCheck('git.branch.badName') },
+      choices: [{ id: 'switch', label: t('git.branch.switchAfter'), defaultChecked: true }],
+      ...(lines !== undefined ? { footer: `${lines}\n${t('git.agent.askCheckout')}` } : {}),
+      confirmLabel: t('git.confirm.create')
+    })
+    const name = answer.text ?? ''
+    if (!answer.ok || name === '') return
+    await write(() => window.api.gitPanel.createBranch(root, { name, start, switch: answer.checked.includes('switch') }))
+  }
+  const renameBranchRow = async (row: GitBranchRow): Promise<void> => {
+    const to = await confirmModalWithInput({
+      title: t('git.branch.renameTitle'),
+      body: t('git.branch.renameBody', { name: row.name }),
+      input: { label: t('git.branch.name'), maxLength: 255, initial: row.name, check: nameCheck('git.branch.badName') },
+      confirmLabel: t('git.confirm.rename')
+    })
+    if (to === null || to === '' || to === row.name) return
+    await write(() => window.api.gitPanel.renameBranch(root, { from: row.name, to }))
+  }
+  /** One question, naming the branch; an unmerged one says what is lost and keeps Enter from deleting it. */
+  const deleteBranchRow = async (row: GitBranchRow): Promise<void> => {
+    const ok = await confirmModal({
+      title: t('git.branch.deleteTitle'),
+      body: t(row.merged ? 'git.branch.deleteBody' : 'git.branch.deleteUnmergedBody'),
+      code: row.name,
+      confirmLabel: t('git.confirm.delete'),
+      ...(row.merged ? {} : { cancelFocus: true })
+    })
+    if (ok) await write(() => window.api.gitPanel.deleteBranch(root, { name: row.name, force: !row.merged }))
+  }
+  const deleteTagNamed = async (name: string): Promise<void> => {
+    const ok = await confirmModal({ title: t('git.tag.deleteTitle'), body: t('git.tag.deleteBody'), code: name, confirmLabel: t('git.confirm.delete') })
+    if (ok) await write(() => window.api.gitPanel.deleteTag(root, name))
+  }
+  const deleteOnRemote = async (remote: string, kind: 'branch' | 'tag', name: string): Promise<void> => {
+    const ok = await confirmModal({ title: t('git.remote.deleteTitle'), body: t('git.remote.deleteBody'), code: `${remote}/${name}`, confirmLabel: t('git.confirm.delete'), cancelFocus: true })
+    if (ok) await write(() => window.api.gitPanel.deleteRemoteRef(root, { remote, kind, name }))
+  }
+  const openTag = (start: string): void => setDialog({ kind: 'tag', at: { hash: start, label: whereOf(start) } })
+  /** The Push dialog with one branch checked, to the remote it tracks or the default one. */
+  const openPushFor = (row: GitBranchRow): void => {
+    if (!status) return
+    const remote = upstreamRemote(row.upstream, remoteNames) ?? defaultRemote(status, remoteNames)
+    if (remote !== null) setDialog({ kind: 'push', initial: { remote, branches: [row.name] } })
+  }
+  const activate = (item: GitSideItem): void => {
+    if (item.kind === 'branch' && !item.row.current) void checkoutRef({ branch: item.row.name })
+    if (item.kind === 'remoteBranch' && remoteNames.includes(item.remote)) void checkoutRef({ remote: item.remote, branch: item.name })
+  }
+  const MENU_LABEL: Record<GitMenuEntry['action'], MessageKey> = {
+    checkout: 'git.menu.checkout',
+    push: 'git.menu.push',
+    rename: 'git.menu.rename',
+    delete: 'git.menu.delete',
+    pushTag: 'git.menu.pushTag',
+    deleteRemote: 'git.menu.deleteRemote'
+  }
+  const runEntry = (item: GitSideItem, e: GitMenuEntry): void => {
+    const remote = e.remote ?? ''
+    if (item.kind === 'branch') {
+      if (e.action === 'checkout') void checkoutRef({ branch: item.row.name })
+      if (e.action === 'push') openPushFor(item.row)
+      if (e.action === 'rename') void renameBranchRow(item.row)
+      if (e.action === 'delete') void deleteBranchRow(item.row)
+    } else if (item.kind === 'remoteBranch') {
+      if (e.action === 'checkout') void checkoutRef({ remote: item.remote, branch: item.name })
+      if (e.action === 'deleteRemote') void deleteOnRemote(remote, 'branch', item.name)
+    } else {
+      if (e.action === 'pushTag') void write(() => window.api.gitPanel.push(root, { remote, branches: [], tags: [item.name], force: false }))
+      if (e.action === 'delete') void deleteTagNamed(item.name)
+      if (e.action === 'deleteRemote') void deleteOnRemote(remote, 'tag', item.name)
+    }
+  }
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const openSideMenu = (item: GitSideItem, x: number, y: number): void => {
+    const items = sideMenu(item, remoteNames).map(
+      (e): MenuItem => ({ label: t(MENU_LABEL[e.action], e.remote !== undefined ? { remote: e.remote } : undefined), onSelect: () => runEntry(item, e), danger: e.action === 'delete' || e.action === 'deleteRemote' })
+    )
+    if (items.length > 0) setMenu({ x, y, items })
+  }
+  const openRowMenu = (hash: string, x: number, y: number): void => {
+    const start = hash === status?.head ? 'HEAD' : hash
+    setMenu({
+      x,
+      y,
+      items: [
+        { label: t('git.menu.branchHere'), onSelect: () => void createBranchAt(start) },
+        { label: t('git.menu.tagHere'), onSelect: () => openTag(start) }
+      ]
+    })
+  }
   const [focusAsk, setFocusAsk] = useState(0)
   const seenAsks = useRef(asks)
   useEffect(() => {
@@ -556,6 +681,8 @@ function RepoView({
     if (asks.pull !== was.pull) void openPull()
     if (asks.push !== was.push) openPush()
     if (asks.fetch !== was.fetch) void askFetch()
+    if (asks.branch !== was.branch) void createBranchAt(startPoint())
+    if (asks.tag !== was.tag) openTag(startPoint())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asks])
 
@@ -606,6 +733,8 @@ function RepoView({
           onFileStatus={() => setSel({ kind: 'working' })}
           onHistory={() => undefined}
           onTip={selectTip}
+          onActivate={activate}
+          onMenu={openSideMenu}
         />
       </ResizableColumn>
       <GitGraph
@@ -622,6 +751,7 @@ function RepoView({
         shown={visible}
         scope={scope}
         onScope={chooseScope}
+        onRowMenu={openRowMenu}
       />
       <ResizableColumn edge="left" storageKey="astera.git.detailW" def={330} min={240} max={560} label={t('git.resizeDetail')} className="git-detail-col">
         <section className="git-right" aria-label={t('git.details.label')}>
@@ -653,6 +783,17 @@ function RepoView({
           onCancel={() => setDialog(null)}
         />
       )}
+      {dialog?.kind === 'tag' && (
+        <GitTagDialog
+          at={dialog.at}
+          onSubmit={(tag) => {
+            setDialog(null)
+            void write(() => window.api.gitPanel.createTag(root, { name: tag.name, at: dialog.at.hash, message: tag.message }))
+          }}
+          onCancel={() => setDialog(null)}
+        />
+      )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>
   )
 }

@@ -1,8 +1,10 @@
 // The Git panel's sidebar (git panel design §3, board 1), read only in G1: the workspace (file status and history),
 // branches, tags folded under their count, each remote folded with its branches, and the stashes. A branch, tag or
-// remote branch selects its tip in the graph.
+// remote branch selects its tip in the graph; G3 (design §8) adds a double click to check a branch out and a right
+// click for its menu.
 import { useState } from 'react'
 import type { GitSidebarRefs } from '../../../../core/git/panelTypes'
+import type { GitSideItem } from '../../lib/gitMenus'
 import { useI18n } from '../../i18n/I18nProvider'
 
 export function GitSidebar({
@@ -11,7 +13,9 @@ export function GitSidebar({
   view,
   onFileStatus,
   onHistory,
-  onTip
+  onTip,
+  onActivate,
+  onMenu
 }: {
   statusTotal: number
   refs: GitSidebarRefs | null
@@ -20,8 +24,16 @@ export function GitSidebar({
   onFileStatus: () => void
   onHistory: () => void
   onTip: (hash: string) => void
+  /** A double click: checks a branch or remote branch out (the current branch does nothing). */
+  onActivate: (item: GitSideItem) => void
+  /** A right click, at the pointer. */
+  onMenu: (item: GitSideItem, x: number, y: number) => void
 }): React.JSX.Element {
   const { t } = useI18n()
+  const menu = (e: React.MouseEvent, item: GitSideItem): void => {
+    e.preventDefault()
+    onMenu(item, e.clientX, e.clientY)
+  }
   const [tagsOpen, setTagsOpen] = useState(false)
   const [remotesOpen, setRemotesOpen] = useState<ReadonlySet<string>>(new Set())
   const toggleRemote = (name: string): void =>
@@ -51,6 +63,8 @@ export function GitSidebar({
           className={b.current ? 'git-side-item current' : 'git-side-item'}
           title={b.upstream ? `${b.name} → ${b.upstream}` : b.name}
           onClick={() => onTip(b.tip)}
+          onDoubleClick={() => onActivate({ kind: 'branch', row: b })}
+          onContextMenu={(e) => menu(e, { kind: 'branch', row: b })}
         >
           <span className="git-side-name">{b.current ? `● ${b.name}` : b.name}</span>
           {b.ahead !== null && b.ahead > 0 && <span className="git-side-ahead">↑{b.ahead}</span>}
@@ -69,7 +83,7 @@ export function GitSidebar({
       )}
       {tagsOpen &&
         refs?.tags.map((tag) => (
-          <button type="button" key={tag.name} className="git-side-item nested" title={tag.name} onClick={() => onTip(tag.tip)}>
+          <button type="button" key={tag.name} className="git-side-item nested" title={tag.name} onClick={() => onTip(tag.tip)} onContextMenu={(e) => menu(e, { kind: 'tag', name: tag.name })}>
             <span className="git-side-name">{tag.name}</span>
           </button>
         ))}
@@ -85,7 +99,15 @@ export function GitSidebar({
           </button>
           {remotesOpen.has(r.name) &&
             r.branches.map((b) => (
-              <button type="button" key={b.name} className="git-side-item nested" title={`${r.name}/${b.name}`} onClick={() => onTip(b.tip)}>
+              <button
+                type="button"
+                key={b.name}
+                className="git-side-item nested"
+                title={`${r.name}/${b.name}`}
+                onClick={() => onTip(b.tip)}
+                onDoubleClick={() => onActivate({ kind: 'remoteBranch', remote: r.name, name: b.name })}
+                onContextMenu={(e) => menu(e, { kind: 'remoteBranch', remote: r.name, name: b.name })}
+              >
                 <span className="git-side-name">{b.name}</span>
               </button>
             ))}

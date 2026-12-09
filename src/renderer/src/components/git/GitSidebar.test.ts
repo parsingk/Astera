@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { GitSidebar } from './GitSidebar'
 
 vi.mock('../../i18n/I18nProvider', () => ({
@@ -20,14 +22,16 @@ const html = renderToStaticMarkup(
         { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 0, tip: 'a'.repeat(40), merged: true },
         { name: 'feat/x', current: false, upstream: null, ahead: null, behind: null, tip: 'b'.repeat(40), merged: false }
       ],
-      remotes: [{ name: 'origin', branches: [{ name: 'main', tip: 'c'.repeat(40) }] }],
+      remotes: [{ name: 'origin', branches: [{ name: 'main', tip: 'c'.repeat(40) }] }, { name: 'mirror', branches: [] }],
       tags: [{ name: 'v1.0', tip: 'd'.repeat(40) }],
       stashes: [{ ref: 'stash@{0}', message: 'WIP on main: experiment' }]
     },
     view: 'history',
     onFileStatus: noop,
     onHistory: noop,
-    onTip: noop
+    onTip: noop,
+    onActivate: noop,
+    onMenu: noop
   })
 )
 
@@ -53,5 +57,18 @@ describe('GitSidebar', () => {
 
   it('has no search entry in G1', () => {
     expect(html).not.toContain('git.sidebar.search')
+  })
+
+  it('lists a configured remote that has no fetched branch', () => {
+    expect(html).toContain('mirror')
+  })
+
+  it('checks out on a double click and opens a menu on a right click, on branches, tags and remote branches', () => {
+    const src = readFileSync(path.join(__dirname, 'GitSidebar.tsx'), 'utf8')
+    expect(src).toMatch(/onDoubleClick=\{\(\) => onActivate\(\{ kind: 'branch', row: b \}\)\}/)
+    expect(src).toMatch(/onDoubleClick=\{\(\) => onActivate\(\{ kind: 'remoteBranch', remote: r\.name, name: b\.name \}\)\}/)
+    for (const item of ["\\{ kind: 'branch', row: b \\}", "\\{ kind: 'tag', name: tag\\.name \\}", "\\{ kind: 'remoteBranch', remote: r\\.name, name: b\\.name \\}"]) {
+      expect(src).toMatch(new RegExp(`onContextMenu=\\{\\(e\\) => menu\\(e, ${item}\\)\\}`))
+    }
   })
 })

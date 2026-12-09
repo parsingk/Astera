@@ -81,7 +81,8 @@ export function GitGraph({
   reveal,
   shown,
   scope,
-  onScope
+  onScope,
+  onRowMenu
 }: {
   rows: GitCommitRow[]
   graph: GraphRow[]
@@ -100,6 +101,8 @@ export function GitGraph({
   shown: boolean
   scope: 'all' | 'current'
   onScope: (s: 'all' | 'current') => void
+  /** A right click on a commit row, at the pointer: the row is selected first. */
+  onRowMenu: (hash: string, x: number, y: number) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -230,7 +233,7 @@ export function GitGraph({
     const mark: WorkingMark =
       offset === 0 || headIndex < 0 ? null : k < headIndex ? { pass: wLane } : k === headIndex ? { join: wLane, to: graph[k].lane } : null
     drawn.push(
-      <div key={r.hash} className={on ? 'git-row on' : 'git-row'} role="option" aria-selected={on} onClick={() => selectAt(i)}>
+      <div key={r.hash} className={on ? 'git-row on' : 'git-row'} role="option" aria-selected={on} onClick={() => selectAt(i)} onContextMenu={(e) => { e.preventDefault(); selectAt(i); onRowMenu(r.hash, e.clientX, e.clientY) }}>
         <span className="git-cell-graph" style={{ width }}>
           <GraphCell g={graph[k] ?? null} width={width} mark={mark} merge={r.parents.length > 1} />
         </span>

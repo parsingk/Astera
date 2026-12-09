@@ -23,7 +23,7 @@ export function ConfirmHost(): React.JSX.Element | null {
         if (next !== null && opener.current === null) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
         setPending(next)
         setChecked((next?.choices ?? []).filter((c) => c.defaultChecked).map((c) => c.id))
-        setText('')
+        setText(next?.input?.initial ?? '')
       }),
     []
   )
@@ -72,8 +72,9 @@ export function ConfirmView({
   onText?: (text: string) => void
 }): React.JSX.Element {
   const { t } = useI18n()
-  /** A confirmation that asks for a line of text is not confirmed without one. */
-  const blank = pending.input !== undefined && text.trim() === ''
+  /** A confirmation that asks for a line of text is not confirmed without one, nor with one its check refuses. */
+  const problem = pending.input?.check?.(text) ?? null
+  const blank = (pending.input !== undefined && text.trim() === '') || problem !== null
   /** A prompt that holds no button in the focus takes it on its box: React's autoFocus moves it to a button or a field
    *  only, and the panel that opened a plugin's prompt would keep it, Escape going to the panel. */
   const box = useRef<HTMLDivElement>(null)
@@ -107,6 +108,7 @@ export function ConfirmView({
                 confirm()
               }}
             />
+            {problem !== null && <span className="confirm-check">{problem}</span>}
           </label>
         )}
         {/* 곁가지 선택. 되돌릴 수 없는 동작에 딸린 결정을 이 자리에서 받는다 — 확인 창을 닫고 다른

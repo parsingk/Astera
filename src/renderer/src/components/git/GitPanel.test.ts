@@ -50,8 +50,8 @@ describe('GitPanel', () => {
     expect(tab.slice(at, tab.indexOf(NL, at))).toContain('cancelFocus: true')
   })
 
-  it('orders the toolbar 커밋, Pull, Push, Fetch, 버리기', () => {
-    const keys = ['git.toolbar.commit', 'git.toolbar.pull', 'git.toolbar.push', 'git.toolbar.fetch', 'git.toolbar.discard']
+  it('orders the toolbar 커밋, Pull, Push, Fetch, 브랜치, 버리기, 태그', () => {
+    const keys = ['git.toolbar.commit', 'git.toolbar.pull', 'git.toolbar.push', 'git.toolbar.fetch', 'git.toolbar.branch', 'git.toolbar.discard', 'git.toolbar.tag']
     const at = keys.map((k) => src.indexOf(`{t('${k}')}`))
     expect(at.every((i) => i > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
@@ -69,5 +69,21 @@ describe('GitPanel', () => {
 
   it('offers 취소 beside the running label while a fetch runs, which stops it', () => {
     expect(src).toMatch(/running === 'fetch'[\s\S]{0,240}cancelFetch\(root\)[\s\S]{0,120}git\.fetch\.cancel/)
+  })
+
+  it('asks past the agent sessions before a checkout', () => {
+    expect(src).toMatch(/if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return\s*await write\(\(\) => window\.api\.gitPanel\.checkout\(root, req\)\)/)
+  })
+
+  it('deletes an unmerged branch with force only after a question whose Enter keeps it', () => {
+    const del = src.slice(src.indexOf('const deleteBranchRow'), src.indexOf('const deleteBranchRow') + 900)
+    expect(del).toMatch(/row\.merged \? \{\} : \{ cancelFocus: true \}/)
+    expect(del).toMatch(/force: !row\.merged/)
+  })
+
+  it('asks before deleting on a remote, with Enter keeping it', () => {
+    const del = src.slice(src.indexOf('const deleteOnRemote'), src.indexOf('const deleteOnRemote') + 700)
+    expect(del).toMatch(/code: `\$\{remote\}\/\$\{name\}`/)
+    expect(del).toContain('cancelFocus: true')
   })
 })
