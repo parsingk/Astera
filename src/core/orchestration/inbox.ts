@@ -1,7 +1,7 @@
 // 앱이 스스로 돌리는 Run 의 받은편지함 판정. 순수하고 부수 효과가 없다 — schedule.ts 의
 // slotsToFill 과 같은 이유로 그렇다(이 슬라이스에서 기계가 검사할 수 있는 유일한 부분이고,
 // 매다는 자리는 main 의 배선이라 테스트가 없다).
-import { collaborationResultOf } from './collabResult'
+import { resultStatusOf } from './collabResult'
 import type { OrchState } from './state'
 import { RESULT_OUTCOMES, newId, resultKeyOf, type Dispatch, type JobRun, type Message, type ResultOutcome, type Task } from './types'
 
@@ -189,8 +189,8 @@ export function nudgeTextOf(s: OrchState, messageIds: readonly string[]): string
 // a Gate's answer, a cancel or its confirmation seen later, through a command or an app's put. Each of those lands at one
 // of the Host's two commit points, and the app's mirror stamps its own puts the same way (src/main/ipc.ts), so the
 // message is built there, from the state the commit makes, never by the paths themselves: a path added later is told
-// too. The stamp reads the state, not the step to it, so an outcome a commit made without it (the load's restart
-// cleanup) is told at the next commit.
+// too. The load runs it on its restart cleanup as well (store.ts), and since the stamp reads the state, not the step to
+// it, an outcome some write made without it is told at the next commit.
 //
 // **Once per (task, revision, outcome).** The Task keeps what was told (Task.resultsDelivered); a commit keeps what the
 // state before it told even when the writer's copy lacks it (an app mirror that had not heard of it), so a repeated save,
@@ -225,13 +225,12 @@ function titleLine(title: string): string {
 const mayHaveOutcome = (task: Task): boolean =>
   task.status === 'completed' || task.status === 'failed' || task.status === 'blocked' || task.cancelled !== undefined
 
-/** What delegated Task `task`'s current revision came to, as `tasks result` reads it now (collaborationResultOf), or null
- *  while it has nothing to tell: `succeeded`, `failed`, `blocked`, `cancelled`, and `unknown` for a cancel not confirmed
- *  yet. Any other `unknown` is a Task still on its way (validating, reviewing, an attempt that ended unproven), and
- *  `running` is running. `own` is the Task's Dispatches, all `tasks result` reads of the state besides the Task and Run. */
-function resultOutcomeOf(task: Task, run: JobRun, own: Dispatch[]): { revision: number; outcome: ResultOutcome } | null {
-  const only: OrchState = { jobs: [], runs: [run], tasks: [task], dispatches: own, messages: [], deliveries: [], gates: [], projects: [] }
-  const r = collaborationResultOf(only, task.id)
+/** What delegated Task `task`'s current revision came to, by the status decision `tasks result` makes (resultStatusOf),
+ *  or null while it has nothing to tell: `succeeded`, `failed`, `blocked`, `cancelled` (a cancel before the revision's
+ *  first attempt too), and `unknown` for a cancel not confirmed yet. Any other `unknown` is a Task still on its way
+ *  (validating, reviewing, an attempt that ended unproven), and `running` is running. `own` is the Task's Dispatches. */
+function resultOutcomeOf(task: Task, own: readonly Dispatch[]): { revision: number; outcome: ResultOutcome } | null {
+  const r = resultStatusOf(task, own)
   if (r === null) return null
   if (r.status === 'running') return null
   if (r.status === 'unknown' && !(task.cancelled !== undefined && !task.cancelled.confirmed)) return null
@@ -285,7 +284,7 @@ export function stampResultMessages(prev: OrchState, next: OrchState, now: strin
           else dispatches.set(d.taskId, [d])
         }
       }
-      reading = resultOutcomeOf(task, run, dispatches.get(task.id) ?? [])
+      reading = resultOutcomeOf(task, dispatches.get(task.id) ?? [])
     }
     const key = reading !== null ? resultKeyOf(reading.revision, reading.outcome) : null
     const fresh = key !== null && !keys.includes(key)

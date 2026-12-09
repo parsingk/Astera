@@ -343,23 +343,27 @@ export interface Task {
   readonly spec_truncated?: boolean
 }
 
-/** What `tasks.result` answers: the worker's words (`report`, always untrusted) apart from what Astera observed. */
+/** What `tasks.result` answers: the worker's words (`report`, always untrusted) apart from what Astera observed. The
+ *  attempt's fields (`attempt`, `agentId`, `instance`, `modelProviderId`, `modelId`, `sessionId`, `report`,
+ *  `observed.baseCommit`, `observed.resultCommit`, `observed.review` and `refs.diff`) are absent only for a Task cancelled
+ *  before the revision's first attempt, which had none: its `status` is `cancelled` (`unknown` while the cancel is not
+ *  confirmed). */
 export interface CollaborationResult {
   readonly jobId: string
   readonly runId: string
   readonly taskId: string
   readonly revision: number
   /** The 1-based position of the reported attempt among the revision's attempts. */
-  readonly attempt: number
-  readonly agentId: string
-  readonly instance: AgentInstance
-  readonly modelProviderId: 'unknown'
+  readonly attempt?: number
+  readonly agentId?: string
+  readonly instance?: AgentInstance
+  readonly modelProviderId?: 'unknown'
   readonly modelId?: string
   readonly sessionId?: string
   /** Astera's reading of the Task, never taken from the report. `unknown` is not a success. */
   readonly status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'blocked' | 'unknown'
   readonly taskStatus: TaskStatus
-  readonly report: { readonly text: string; readonly untrusted: true } | null
+  readonly report?: { readonly text: string; readonly untrusted: true } | null
   readonly observed: {
     readonly baseCommit?: string
     readonly resultCommit?: string
@@ -378,7 +382,7 @@ export interface CollaborationResult {
   }
   readonly acceptanceCriteria: readonly string[]
   readonly limitations: readonly string[]
-  readonly refs: { readonly diff: string; readonly checks: string; readonly transcript?: string }
+  readonly refs: { readonly diff?: string; readonly checks: string; readonly transcript?: string }
 }
 
 /** What `tasks.delegate` answers: the Task with `placedBy: 'astera'` when it was made now, or with `deduplicated: true`

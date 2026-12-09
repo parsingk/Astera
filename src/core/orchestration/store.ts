@@ -22,6 +22,7 @@ import {
   type OrchState
 } from './state'
 import { latestImplDispatch } from './convergence'
+import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
 import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
@@ -536,14 +537,23 @@ export class OrchestrationStore {
       swept = detached.state
       coordinatorsLost++
     }
-    this.state = deleteRuns({ ...swept, dispatches }, doomed)
+    const cleaned = deleteRuns({ ...swept, dispatches }, doomed)
+    // **A delegated Task's outcome the cleanup made is told here, as a commit tells one** (universal agents Task 15, fix
+    // round 1): the same stamp the Host runs on every commit (inbox.ts stampResultMessages), from the file to what the
+    // cleanup made of it, so a coordinator does not wait for the next commit to hear that its Task was blocked here (an
+    // external agent's work cut off, a check or review the restart interrupted). It also tells an outcome the file held
+    // untold. What it tells is written below with the rest: told only in memory, a message read before a crash would be
+    // told again after it, with another id.
+    this.state = stampResultMessages(before, cleaned, now)
+    const told = this.state !== cleaned
 
     if (
       unknownOutcomes > 0 ||
       doomed.size > 0 ||
       staleValidations > 0 ||
       staleReviews > 0 ||
-      coordinatorsLost > 0
+      coordinatorsLost > 0 ||
+      told
     ) {
       if (doomed.size > 0) await fs.copyFile(this.filePath, this.filePath + '.bak').catch(() => {})
       // Unguarded save — the same rewrite convention as RunConfigStore and SchedulerConfigStore

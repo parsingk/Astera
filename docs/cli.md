@@ -1278,15 +1278,19 @@ recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths`,
 with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
 never comes from the report; `unknown` is not a success. `limitations` lists what is not recorded here, for example
 `no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
-check output; no file contents are returned. A `--revision` above the task's is a 2, one with no attempt and an id
-nothing has are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
+check output; no file contents are returned. A task cancelled before the revision's first attempt is answered from
+its cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and what only an attempt has (`attempt`,
+`agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review` and
+`refs.diff`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing
+has, are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
 
 **A delegated task tells its run's coordinator what it came to.** When a task handed out with `tasks delegate` reaches
 an outcome, its run's inbox gets one `status` message that names the task and no dispatch. The coordinator reads it with
 `check` like any other mail, a coordinator that was not running at the time included: the message is kept with the run,
 as all its mail is. Its subject is
 `task <taskId> revision <n>: <status>`, the status being what `tasks result` reads for that revision at that moment:
-`succeeded`, `failed`, `blocked`, `cancelled`, or `unknown` for a cancel not confirmed yet. Its body is the task's title
+`succeeded`, `failed`, `blocked`, `cancelled`, or `unknown` for a cancel not confirmed yet. A task cancelled before
+its first attempt, or before the first attempt of a later revision, is told `cancelled` too. Its body is the task's title
 on one line, for a blocked task its open question (`open question: <questionId>`), and last the command that reads the
 whole result:
 
@@ -1297,7 +1301,8 @@ whole result:
 Each revision and status is told once, across a restart too. A later change is told again: a cancel told `unknown` is
 told `cancelled` once its stop is seen, and a blocked task completed after its question is answered is told
 `succeeded`. A task that is still running, validating or being reviewed is told nothing yet, and neither is a task that
-was not delegated. The message never carries the worker's own words; `tasks result` returns them, marked untrusted. A
+was not delegated. A task blocked before any attempt has no result yet: its question's `decision_gate` message tells
+that. The message never carries the worker's own words; `tasks result` returns them, marked untrusted. A
 coordinator Astera started is nudged about it as about any unread mail, with a line that says a delegated task has a
 result and names `astera tasks result`.
 

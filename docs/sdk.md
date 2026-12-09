@@ -332,8 +332,11 @@ for the last attempt of the Task's current revision, or of `revision`. `report` 
 recorded: the git range of the attempt, the checks and the review, with its `independence` label when the Task's own
 reviewer took it. `status` is Astera's reading of the Task and never
 comes from the report; `unknown` is not a success. `limitations` lists what is not recorded and `refs` names the commands
-that read the diff and the check output. A `revision` above the Task's is `INVALID_ARGUMENTS`, one with no attempt
-`NOT_FOUND`. An Astera from before it answers `VERSION_MISMATCH`.
+that read the diff and the check output. A Task cancelled before the revision's first attempt is answered from its
+cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and the fields only an attempt has are
+absent (`attempt`, `agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `observed.baseCommit`,
+`observed.resultCommit`, `observed.review` and `refs.diff`). A `revision` above the Task's is `INVALID_ARGUMENTS`, any
+other one with no attempt `NOT_FOUND`. An Astera from before it answers `VERSION_MISMATCH`.
 
 `tasks.revise(taskId, { instruction, key? })` sends a completed, failed or blocked Task back to its agent with
 `instruction`, as `astera tasks revise` does: the Task goes back to ready on its next revision, at most five after the

@@ -12695,6 +12695,21 @@ describe('tasks-cancel (task-cancel)', () => {
     }
   })
 
+  // Task 15 fix round 1 (the controller's ruling): a Task cancelled before its first attempt has a result, read from the
+  // cancel, where it used to be a 404; one blocked before any attempt still has none
+  it('tasks-result answers a Task cancelled before its first attempt from the cancel, and a blocked one with no attempt is still 404', async () => {
+    const x = setup(seeded({ status: 'pending' }))
+    expect(await x.as(person, { task: 'tA' }, 'tasks-result')).toEqual({ status: 404, body: { error: 'task tA has no attempt for revision 1' } })
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    const r = await x.as(person, { task: 'tA', revision: 1 }, 'tasks-result')
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ taskId: 'tA', runId: 'rC', revision: 1, status: 'cancelled', taskStatus: 'failed', observed: { changedPaths: [], checks: [] } })
+    expect(r.body).not.toHaveProperty('attempt')
+    expect((r.body as { refs: object }).refs).not.toHaveProperty('diff')
+    const blocked = setup(seeded({ status: 'blocked' }))
+    expect(await blocked.as(person, { task: 'tA' }, 'tasks-result')).toEqual({ status: 404, body: { error: 'task tA has no attempt for revision 1' } })
+  })
+
   it('a working account worker is stopped as worker-stop stops it, and the cancel is confirmed once its session end is seen', async () => {
     // The session's exit reaches handleExit within the wait: the answer is confirmed
     const seen = setup(working(), { wait: 2_000, onRelease: (_id, deps) => void setTimeout(() => void handleExit(deps, { sessionId: 'wA', exitCode: 0 }), 30) })

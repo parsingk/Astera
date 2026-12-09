@@ -5223,6 +5223,95 @@ describe('a delegated Task’s result at the commit points', () => {
     expect((await orch.call({ cmd: 'state-put', args: { state: failed, version: got.version }, sessionId: '', from: app })).status).toBe(200)
     expect(results(orch.state(), ids.taskId).map((x) => x.subject)).toEqual([`task ${ids.taskId} revision 1: failed`])
   })
+
+  // Fix round 1 (the controller's ruling): a cancel before the revision's first attempt is told, and `tasks result` answers
+  // it from the cancel; a Task blocked before any attempt is told by its question's mail and still has no result
+  /** A delegated Task of a Run `ses_coord` drives, in the test's own folder, with no attempt yet; `attempt` opens one. */
+  const seedUnstarted = async (o: { attempt?: boolean; blocked?: boolean } = {}): Promise<{ taskId: string; runId: string; dispatchId?: string }> => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: dir }, NOW)
+    if (!job.ok) throw new Error(job.error)
+    const run = startJobRun(job.state, job.value.id, NOW)
+    if (!run.ok) throw new Error(run.error)
+    const coordinated: OrchState = { ...run.state, runs: run.state.runs.map((r) => ({ ...r, coordinatorSessionId: 'ses_coord' })) }
+    const task = createTask(coordinated, { runId: run.value.id, title: 'Fix the parser', spec: 's', deps: [], accountIds: ['accA'] }, NOW)
+    if (!task.ok) throw new Error(task.error)
+    let st: OrchState = { ...task.state, tasks: task.state.tasks.map((t) => ({ ...t, delegation: { by: 'ses_coord', at: NOW }, hostPlaced: true as const })) }
+    let dispatchId: string | undefined
+    if (o.attempt) {
+      const dsp = openDispatch(st, { taskId: task.value.id, provider: 'codex', accountId: 'accA', sessionId: 'ses_w', cwd: dir, specPath: path.join(dir, 's.md') }, NOW)
+      if (!dsp.ok) throw new Error(dsp.error)
+      st = dsp.state
+      dispatchId = dsp.value.id
+    }
+    if (o.blocked) {
+      const gate = createGate(st, { taskId: task.value.id, question: 'Which repository?' }, NOW)
+      if (!gate.ok) throw new Error(gate.error)
+      st = gate.state
+    }
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(st), 'utf8')
+    return { taskId: task.value.id, runId: run.value.id, ...(dispatchId !== undefined ? { dispatchId } : {}) }
+  }
+  const resultOf = (orch: ReturnType<typeof createHostOrch>, taskId: string, revision: number) =>
+    orch.call({ cmd: 'tasks-result', args: { task: taskId, revision }, sessionId: '' })
+
+  it('a pending delegated Task a person cancels is told cancelled once, and tasks result answers the cancel', async () => {
+    const ids = await seedUnstarted()
+    const orch = orchOver({ now: () => NOW, aliveSessionIds: () => new Set(['ses_coord']) })
+    expect(['pending', 'ready']).toContain((await stateNow(orch)).state.tasks[0].status)
+    const cancelled = await orch.call({ cmd: 'tasks-cancel', args: { task: ids.taskId }, sessionId: '' })
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200)
+    expect(cancelled.body).toMatchObject({ cancelled: { by: 'person', confirmed: true } })
+    const told = results(orch.state(), ids.taskId)
+    expect(told.map((m) => m.subject)).toEqual([`task ${ids.taskId} revision 1: cancelled`])
+    expect(told[0]).toMatchObject({ runId: ids.runId })
+    expect(told[0].body.split('\n')).toEqual(['Fix the parser', `astera tasks result --task ${ids.taskId} --revision 1`])
+    // In the coordinator's inbox
+    const checked = await orch.call({ cmd: 'check', args: { run: ids.runId }, sessionId: '' })
+    expect((checked.body as { messages: { subject: string }[] }).messages.map((x) => x.subject)).toContain(`task ${ids.taskId} revision 1: cancelled`)
+    // The command the message ends with answers the cancel, with no attempt's fields
+    const result = await resultOf(orch, ids.taskId, 1)
+    expect(result.status, JSON.stringify(result.body)).toBe(200)
+    expect(result.body).toMatchObject({ taskId: ids.taskId, revision: 1, status: 'cancelled', taskStatus: 'failed' })
+    for (const k of ['attempt', 'agentId', 'instance', 'report']) expect(result.body, k).not.toHaveProperty(k)
+    // A second cancel and a put of the same state tell nothing again
+    expect((await orch.call({ cmd: 'tasks-cancel', args: { task: ids.taskId }, sessionId: '' })).body).toMatchObject({ repeated: true })
+    const got = await stateNow(orch)
+    expect((await orch.call({ cmd: 'state-put', args: { state: got.state, version: got.version }, sessionId: '', from: app })).status).toBe(200)
+    expect(results(orch.state(), ids.taskId)).toHaveLength(1)
+  })
+
+  it('a revision 2 cancelled before its first attempt is told cancelled for revision 2, and tasks result answers it', async () => {
+    const ids = await seedUnstarted({ attempt: true })
+    const orch = orchOver({ now: () => NOW, aliveSessionIds: () => new Set(['ses_w', 'ses_coord']) })
+    const done = { cmd: 'send', args: { type: 'worker_done', taskId: ids.taskId, dispatchId: ids.dispatchId, outcome: 'succeeded', subject: 's', body: 'b' }, sessionId: 'ses_w' }
+    expect((await orch.call(done)).status).toBe(200)
+    const revised = await orch.call({ cmd: 'tasks-revise', args: { task: ids.taskId, instruction: 'Rename it.' }, sessionId: 'ses_coord' })
+    expect(revised.status, JSON.stringify(revised.body)).toBe(200)
+    expect(orch.state().tasks[0]).toMatchObject({ status: 'ready', revision: 2 })
+    const cancelled = await orch.call({ cmd: 'tasks-cancel', args: { task: ids.taskId }, sessionId: '' })
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200)
+    expect(results(orch.state(), ids.taskId).map((m) => m.subject)).toEqual([`task ${ids.taskId} revision 1: succeeded`, `task ${ids.taskId} revision 2: cancelled`])
+    expect(results(orch.state(), ids.taskId)[1].body.split('\n').at(-1)).toBe(`astera tasks result --task ${ids.taskId} --revision 2`)
+    const result = await resultOf(orch, ids.taskId, 2)
+    expect(result.status, JSON.stringify(result.body)).toBe(200)
+    expect(result.body).toMatchObject({ revision: 2, status: 'cancelled' })
+    expect(result.body).not.toHaveProperty('attempt')
+    // Revision 1 still answers its attempt
+    expect((await resultOf(orch, ids.taskId, 1)).body).toMatchObject({ revision: 1, attempt: 1 })
+  })
+
+  it('a Task blocked before any attempt sends no result message, and tasks result is still a 404', async () => {
+    const ids = await seedUnstarted({ blocked: true })
+    const orch = orchOver({ now: () => NOW, aliveSessionIds: () => new Set(['ses_coord']) })
+    // A commit over it: the app puts the state back
+    const got = await stateNow(orch)
+    expect(got.state.tasks[0].status).toBe('blocked')
+    expect((await orch.call({ cmd: 'state-put', args: { state: got.state, version: got.version }, sessionId: '', from: app })).status).toBe(200)
+    expect(results(orch.state(), ids.taskId)).toEqual([])
+    // Its question's own mail is what tells the coordinator
+    expect(orch.state().messages.filter((m) => m.taskId === ids.taskId).map((m) => m.type)).toEqual(['decision_gate'])
+    expect(await resultOf(orch, ids.taskId, 1)).toEqual({ status: 404, body: { error: `task ${ids.taskId} has no attempt for revision 1` } })
+  })
 })
 
 describe('How It Works at the commit points (E1 Task 3)', () => {

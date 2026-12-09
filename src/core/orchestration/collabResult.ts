@@ -3,6 +3,12 @@
 // for anything here. `observed` is what the Host itself recorded: the git range, the checks, the review. A status is the
 // Host's reading of the Task's own state, never of the report; what the Host did not record is left out and said so in
 // `limitations`, so an unknown is never shown as a success, a zero or a support.
+//
+// A revision with no attempt has nothing to answer, except a Task cancelled before that revision's first attempt
+// (universal agents Task 15, fix round 1, the controller's ruling): its answer is the cancel, read from the Task's
+// `cancelled` record, and every field that describes an attempt (the attempt, its worker, its report, its git range,
+// its review and the diff ref) is left out rather than filled in. The delegator is told that outcome as any other
+// (inbox.ts stampResultMessages), and both read it through resultStatusOf, so the answer and the message agree.
 import type { AgentInstance } from '../agents/resolve'
 import { catalogIdOf } from '../agents/catalog'
 import type { ExternalReviewer } from '../settings/externalReviewers'
@@ -11,22 +17,25 @@ import { independenceOf } from './reviewer'
 import type { OrchState } from './state'
 import { revisionOf, type Dispatch, type ReviewIndependence, type Task, type TaskStatus } from './types'
 
+/** What `tasks result` answers. The attempt's fields (`attempt`, `agentId`, `instance`, `modelProviderId`, `modelId`,
+ *  `sessionId`, `report`, `observed.baseCommit`, `observed.resultCommit`, `observed.review`, `refs.diff`) are absent
+ *  only for a Task cancelled before the revision's first attempt, which had none. */
 export interface CollaborationResult {
   jobId: string
   runId: string
   taskId: string
   revision: number
   /** 1-based position of the reported attempt among this revision's attempts. */
-  attempt: number
-  agentId: string
-  instance: AgentInstance
-  modelProviderId: 'unknown'
+  attempt?: number
+  agentId?: string
+  instance?: AgentInstance
+  modelProviderId?: 'unknown'
   modelId?: string
   sessionId?: string
-  status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'blocked' | 'unknown'
+  status: ResultStatus
   taskStatus: TaskStatus
   /** The worker's own report: untrusted words, cut to their last REPORT_MAX characters. Null when it gave none. */
-  report: { text: string; untrusted: true } | null
+  report?: { text: string; untrusted: true } | null
   observed: {
     baseCommit?: string
     resultCommit?: string
@@ -37,13 +46,47 @@ export interface CollaborationResult {
   }
   acceptanceCriteria: string[]
   limitations: string[]
-  refs: { diff: string; checks: string; transcript?: string }
+  refs: { diff?: string; checks: string; transcript?: string }
 }
+
+export type ResultStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'blocked' | 'unknown'
 
 const dispatchRevision = (d: Dispatch): number => d.revision ?? 1
 
 /** The attempts at a Task's work (a review is no attempt), oldest first. */
 export const attemptsOf = (s: OrchState, taskId: string): Dispatch[] => s.dispatches.filter((d) => d.taskId === taskId && !d.review)
+
+/** Task `task`'s attempts of revision `revision`, oldest first, out of `dispatches` (any list holding the Task's own). */
+const revisionAttempts = (task: Task, dispatches: readonly Dispatch[], revision: number): Dispatch[] =>
+  dispatches.filter((d) => d.taskId === task.id && !d.review && dispatchRevision(d) === revision)
+
+/** The status decision of `tasks result`, alone: what Task `task` came to on `revision` (its current one by default), read
+ *  from the Task and its last attempt of that revision out of `dispatches`, never from a report. `caveat` is what the
+ *  status could not tell, for the answer's limitations. Null when there is nothing to answer: a Task in no Run, a
+ *  revision above the Task's, or a revision with no attempt that no cancel ended. collaborationResultOf builds its answer
+ *  on it and inbox.ts stampResultMessages tells the delegator from it, so the two never disagree. */
+export function resultStatusOf(
+  task: Task,
+  dispatches: readonly Dispatch[],
+  revision?: number
+): { revision: number; status: ResultStatus; caveat?: string } | null {
+  if (task.runId === undefined) return null
+  const currentRevision = revisionOf(task)
+  const asked = revision ?? currentRevision
+  if (asked > currentRevision) return null
+  const attempts = revisionAttempts(task, dispatches, asked)
+  const last = attempts[attempts.length - 1]
+  const superseded = asked === currentRevision ? undefined : `superseded by revision ${currentRevision}`
+  if (last === undefined) {
+    // Only a cancel ends a revision before its first attempt; a Task blocked first is told by its question's mail
+    if (task.cancelled === undefined) return null
+  } else if (last.outcome === undefined && last.endedAt === undefined) return { revision: asked, status: 'running' }
+  if (task.cancelled?.confirmed) return { revision: asked, status: 'cancelled' }
+  if (task.cancelled !== undefined) return { revision: asked, status: 'unknown', caveat: 'the cancel is not confirmed' }
+  if (superseded !== undefined) return { revision: asked, status: last!.outcome === 'failed' ? 'failed' : 'unknown', caveat: superseded }
+  const status = task.status === 'completed' ? 'succeeded' : task.status === 'failed' ? 'failed' : task.status === 'blocked' ? 'blocked' : 'unknown'
+  return { revision: asked, status }
+}
 
 /** The agent instance and catalog id of the Dispatch's worker. An external agent maps through its registration when the
  *  caller has it, else `custom.<ext id>` with what the Dispatch itself recorded. `tasks review` and the review start ask
@@ -87,55 +130,61 @@ function reviewOf(
 export function collaborationResultOf(s: OrchState, taskId: string, revision?: number, registrations: readonly ExternalReviewer[] = []): CollaborationResult | null {
   const task = s.tasks.find((t) => t.id === taskId)
   if (!task || task.runId === undefined) return null
+  const reading = resultStatusOf(task, s.dispatches, revision)
+  if (reading === null) return null
   const run = s.runs.find((r) => r.id === task.runId)
-  const currentRevision = revisionOf(task)
-  const asked = revision ?? currentRevision
-  if (asked > currentRevision) return null
-  const attempts = attemptsOf(s, taskId).filter((d) => dispatchRevision(d) === asked)
+  const asked = reading.revision
+  const current = asked === revisionOf(task)
+  const attempts = revisionAttempts(task, s.dispatches, asked)
   const last = attempts[attempts.length - 1]
-  if (last === undefined) return null
-  const current = asked === currentRevision
-  const limitations: string[] = []
+  const limitations: string[] = reading.caveat !== undefined ? [reading.caveat] : []
+  const checks = current ? (task.checks ?? []) : []
+  const shared = {
+    jobId: run?.jobId ?? '',
+    runId: task.runId,
+    taskId,
+    revision: asked
+  }
+  const observedChecks = checks.map((c) => ({ evidenceId: `${taskId}:${c.configId}`, configId: c.configId, ...(c.exitCode !== undefined ? { exitCode: c.exitCode } : {}), status: c.status }))
 
-  const open = last.outcome === undefined && last.endedAt === undefined
-  let status: CollaborationResult['status']
-  if (open) status = 'running'
-  else if (task.cancelled?.confirmed) status = 'cancelled'
-  else if (task.cancelled !== undefined) {
-    status = 'unknown'
-    limitations.push('the cancel is not confirmed')
-  } else if (current) status = task.status === 'completed' ? 'succeeded' : task.status === 'failed' ? 'failed' : task.status === 'blocked' ? 'blocked' : 'unknown'
-  else {
-    status = last.outcome === 'failed' ? 'failed' : 'unknown'
-    limitations.push(`superseded by revision ${currentRevision}`)
+  if (last === undefined) {
+    // Cancelled before this revision's first attempt (resultStatusOf): the Task's own record, and no attempt's fields
+    limitations.push(`no attempt of revision ${asked} started: the task was cancelled before one did`)
+    if (!current) limitations.push('the checks of an earlier revision are not kept here')
+    else if (checks.length === 0) limitations.push('no checks ran for this Task')
+    return {
+      ...shared,
+      status: reading.status,
+      taskStatus: task.status,
+      observed: { changedPaths: [], checks: observedChecks },
+      acceptanceCriteria: [...(task.acceptanceCriteria ?? [])],
+      limitations,
+      refs: { checks: `astera tasks-check-output --id ${taskId}`, transcript: `astera tasks-output --id ${taskId}` }
+    }
   }
 
   // Changed paths are what the worker listed (Task.filesModified), which the Host did not observe
   limitations.push('changed paths are not recorded here; see refs.diff')
-  const checks = current ? (task.checks ?? []) : []
   if (!current) limitations.push('the checks of an earlier revision are not kept here')
   else if (checks.length === 0) limitations.push('no checks ran for this Task')
   const review = reviewOf(s, task, asked, current, last, registrations)
   const { agentId, instance } = workerOf(last, registrations)
 
   return {
-    jobId: run?.jobId ?? '',
-    runId: task.runId,
-    taskId,
-    revision: asked,
+    ...shared,
     attempt: attempts.length,
     agentId,
     instance,
     modelProviderId: 'unknown',
     ...(last.sessionId !== '' ? { sessionId: last.sessionId } : {}),
-    status,
+    status: reading.status,
     taskStatus: task.status,
     report: last.report !== undefined ? { text: last.report, untrusted: true } : null,
     observed: {
       ...(last.git?.base !== undefined ? { baseCommit: last.git.base } : {}),
       ...(last.git?.head !== undefined ? { resultCommit: last.git.head } : {}),
       changedPaths: [],
-      checks: checks.map((c) => ({ evidenceId: `${taskId}:${c.configId}`, configId: c.configId, ...(c.exitCode !== undefined ? { exitCode: c.exitCode } : {}), status: c.status })),
+      checks: observedChecks,
       ...(review !== undefined ? { review } : {})
     },
     acceptanceCriteria: [...(task.acceptanceCriteria ?? [])],

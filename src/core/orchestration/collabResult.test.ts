@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { collaborationResultOf } from './collabResult'
+import { collaborationResultOf, resultStatusOf } from './collabResult'
 import { applyWorkerDone, emptyState, type OrchState } from './state'
 import { REPORT_MAX, type Dispatch, type Task } from './types'
 import type { ExternalReviewer } from '../settings/externalReviewers'
@@ -133,5 +133,63 @@ describe('collaborationResultOf', () => {
   it('an unknown Task, or one with no attempt of the revision, is null', () => {
     expect(collaborationResultOf(emptyState(), 'tsk_x')).toBeNull()
     expect(collaborationResultOf(state([task()], []), 'tsk_1')).toBeNull()
+    // Blocked before any attempt (its question's mail tells that) and failed with no cancel have nothing to answer
+    expect(collaborationResultOf(state([task({ status: 'blocked' })], []), 'tsk_1')).toBeNull()
+    expect(collaborationResultOf(state([task({ status: 'failed' })], []), 'tsk_1')).toBeNull()
+  })
+
+  // Universal agents Task 15, fix round 1 (the controller's ruling): a cancel before the revision's first attempt is
+  // answered from the Task's record, and nothing an attempt would have said is made up
+  it('a Task cancelled before its first attempt answers the cancel, with no attempt field', () => {
+    const cancelled = task({ status: 'failed', cancelled: { by: 'person', at: 'x', confirmed: true }, acceptanceCriteria: ['works'] })
+    expect(collaborationResultOf(state([cancelled], []), 'tsk_1')).toEqual({
+      jobId: 'job_1',
+      runId: 'run_1',
+      taskId: 'tsk_1',
+      revision: 1,
+      status: 'cancelled',
+      taskStatus: 'failed',
+      observed: { changedPaths: [], checks: [] },
+      acceptanceCriteria: ['works'],
+      limitations: ['no attempt of revision 1 started: the task was cancelled before one did', 'no checks ran for this Task'],
+      refs: { checks: 'astera tasks-check-output --id tsk_1', transcript: 'astera tasks-output --id tsk_1' }
+    })
+    // A cancel still waiting on an earlier stop is unknown, and says why
+    const waiting = collaborationResultOf(state([task({ status: 'failed', cancelled: { by: 'person', at: 'x', confirmed: false } })], []), 'tsk_1')!
+    expect(waiting).toMatchObject({ status: 'unknown', limitations: ['the cancel is not confirmed', 'no attempt of revision 1 started: the task was cancelled before one did', 'no checks ran for this Task'] })
+    expect(waiting).not.toHaveProperty('attempt')
+  })
+
+  it('a revision 2 cancelled before its first attempt answers the cancel; revision 1 still answers its attempt', () => {
+    const t = task({ status: 'failed', revision: 2, cancelled: { by: 'person', at: 'x', confirmed: true } })
+    const s = state([t], [dsp({ report: 'first' })])
+    const now = collaborationResultOf(s, 'tsk_1')!
+    expect(now).toMatchObject({ revision: 2, status: 'cancelled' })
+    for (const k of ['attempt', 'agentId', 'instance', 'modelProviderId', 'sessionId', 'report']) expect(now, k).not.toHaveProperty(k)
+    expect(now.observed).toEqual({ changedPaths: [], checks: [] })
+    expect(now.refs).not.toHaveProperty('diff')
+    expect(collaborationResultOf(s, 'tsk_1', 1)).toMatchObject({ revision: 1, attempt: 1, report: { text: 'first' }, refs: { diff: expect.any(String) } })
+  })
+
+  it('resultStatusOf is the status decision collaborationResultOf answers with, null where it is', () => {
+    const cases: [Task, Dispatch[], number | undefined][] = [
+      [task(), [dsp()], undefined],
+      [task({ status: 'failed' }), [dsp({ outcome: 'failed' })], undefined],
+      [task({ status: 'blocked' }), [dsp()], undefined],
+      [task({ status: 'validating' }), [dsp()], undefined],
+      [task({ status: 'dispatched' }), [dsp({ outcome: undefined, endedAt: undefined })], undefined],
+      [task({ status: 'failed', cancelled: { by: 'person', at: 'x', confirmed: true } }), [dsp()], undefined],
+      [task({ status: 'failed', cancelled: { by: 'person', at: 'x', confirmed: false } }), [], undefined],
+      [task({ revision: 2 }), [dsp({ outcome: 'failed' }), dsp({ id: 'dsp_2', revision: 2 })], 1],
+      [task({ revision: 2 }), [dsp()], 3],
+      [task({ status: 'blocked' }), [], undefined],
+      [task({ runId: undefined }), [dsp()], undefined]
+    ]
+    for (const [t, ds, revision] of cases) {
+      const full = collaborationResultOf(state([t], ds), 'tsk_1', revision)
+      const alone = resultStatusOf(t, ds, revision)
+      expect(alone === null, JSON.stringify(t)).toBe(full === null)
+      if (full !== null) expect({ revision: alone!.revision, status: alone!.status }).toEqual({ revision: full.revision, status: full.status })
+    }
   })
 })

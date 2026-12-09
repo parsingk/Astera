@@ -393,6 +393,68 @@ describe('stampResultMessages', () => {
     expect(stampResultMessages(s2, s2, LATER)).toBe(s2)
   })
 
+  // Fix round 1 (the controller's ruling): a cancel before the revision's first attempt is an outcome `tasks result`
+  // answers (collabResult.ts resultStatusOf), so it is told; a Task blocked before any attempt is told by its Gate's mail
+  it('a Task cancelled before its first attempt is told cancelled, its body the title and the command', () => {
+    const pending = world([dtask({ status: 'pending' })], [])
+    expect(stampResultMessages(emptyState(), pending, T)).toBe(pending)
+    const cancelled = world([dtask({ status: 'failed', cancelled: { by: 'person', at: T, confirmed: true } })], [])
+    const s1 = stampResultMessages(pending, cancelled, T)
+    expect(told(s1)).toHaveLength(1)
+    expect(told(s1)[0]).toMatchObject({ runId: RUN, type: 'status', taskId: 'tsk_d', subject: 'task tsk_d revision 1: cancelled' })
+    expect(told(s1)[0].body.split('\n')).toEqual(['Fix the parser', 'astera tasks result --task tsk_d --revision 1'])
+    expect(stampResultMessages(s1, s1, LATER)).toBe(s1)
+  })
+
+  it('a revision 2 cancelled before its first attempt is told cancelled for revision 2', () => {
+    const s1 = stampResultMessages(running, done, T)
+    const revised: OrchState = { ...s1, tasks: s1.tasks.map((t) => ({ ...t, revision: 2, status: 'ready' as const })) }
+    const s2 = stampResultMessages(s1, revised, LATER)
+    expect(s2).toBe(revised)
+    const cancelled: OrchState = { ...s2, tasks: s2.tasks.map((t) => ({ ...t, status: 'failed' as const, cancelled: { by: 'person', at: LATER, confirmed: true } })) }
+    const s3 = stampResultMessages(s2, cancelled, LATER)
+    expect(subjects(s3)).toEqual(['task tsk_d revision 1: succeeded', 'task tsk_d revision 2: cancelled'])
+    expect(told(s3)[1].body.split('\n').at(-1)).toBe('astera tasks result --task tsk_d --revision 2')
+  })
+
+  it('a Task blocked before any attempt tells nothing: its question’s own mail does', () => {
+    const gate: Gate = { id: 'gat_b', runId: RUN, taskId: 'tsk_d', question: 'Which repo?', status: 'open', createdAt: T }
+    const blocked = world([dtask({ status: 'blocked' })], [], [gate])
+    expect(stampResultMessages(world([dtask({ status: 'pending' })], []), blocked, T)).toBe(blocked)
+  })
+
+  it('the load tells what its restart cleanup made, and writes it, so a reload tells nothing again', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-results-'))
+    try {
+      const file = path.join(dir, 'orchestration.json')
+      // The Host went down while the Task's work was being checked: the restart puts it to a person (blocked)
+      const checking = world([dtask({ status: 'validating' })], [attempt()])
+      await fs.writeFile(file, JSON.stringify(checking))
+      const store = new OrchestrationStore(file, () => Date.parse(LATER))
+      const r = await store.load({ aliveSessionIds: new Set() })
+      expect(r.staleValidations).toBe(1)
+      // The question's own mail, and the result
+      const results = (st: OrchState): Message[] => told(st).filter((m) => isResultMessage(st, m))
+      expect(results(store.get()).map((m) => m.subject)).toEqual(['task tsk_d revision 1: blocked'])
+      const gate = store.get().gates.find((g) => g.taskId === 'tsk_d' && g.status === 'open')!
+      expect(results(store.get())[0].body.split('\n')).toEqual(['Fix the parser', `open question: ${gate.id}`, 'astera tasks result --task tsk_d --revision 1'])
+      // Written with the cleanup, so the next load reads it told
+      const again = new OrchestrationStore(file, () => Date.parse(LATER))
+      await again.load({ aliveSessionIds: new Set() })
+      expect(again.get().messages.map((m) => m.id)).toEqual(store.get().messages.map((m) => m.id))
+
+      // An outcome the file held untold, with nothing else to clean (its coordinator still alive), is told and written too
+      await fs.writeFile(file, JSON.stringify(done))
+      const third = new OrchestrationStore(file, () => Date.parse(LATER))
+      expect(await third.load({ aliveSessionIds: new Set(['coord1']) })).toMatchObject({ unknownOutcomes: 0, pruned: 0, coordinatorsLost: 0 })
+      expect(subjects(third.get())).toEqual(['task tsk_d revision 1: succeeded'])
+      const onDisk = JSON.parse(await fs.readFile(file, 'utf8')) as OrchState
+      expect(onDisk.messages.map((m) => m.id)).toEqual(told(third.get()).map((m) => m.id))
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('a failure is told failed', () => {
     const failed = world([dtask({ status: 'failed' })], [attempt({ outcome: 'failed', workerState: 'failed' })])
     expect(subjects(stampResultMessages(running, failed, T))).toEqual(['task tsk_d revision 1: failed'])
