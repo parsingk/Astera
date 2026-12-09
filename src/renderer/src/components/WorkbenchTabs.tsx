@@ -5,7 +5,7 @@ import type { KubeFileKind } from '../../../core/kube/types'
 import { displayContextName } from '../../../core/kube/contextName'
 import { useI18n } from '../i18n/I18nProvider'
 import { FileIcon } from './FileIcon'
-import { FileDiff, Film, Globe, Image as ImageIcon, MessageSquare, Monitor, Repeat, Shield, Terminal } from 'lucide-react'
+import { FileDiff, Film, Globe, Image as ImageIcon, MessageSquare, Monitor, Repeat, ScrollText, Shield, Terminal } from 'lucide-react'
 import { SidebarIcon } from './SidebarIcon'
 import type { SidebarIconName } from '../../../core/plugins/sidebarIcons'
 import { SandboxMarker } from './SandboxMarker'
@@ -164,6 +164,8 @@ export type WorkbenchTab =
       side: string
       /** The file's path in its work tree, for the tooltip. */
       path: string
+      /** A blame tab (design §10) rather than a diff: its own glyph. */
+      blame?: true
     }
   | {
       tabId: string
@@ -425,7 +427,7 @@ ${tab.profileTooltip}`
             <FileIcon id="kubernetes" tone="blue" />
           ) : tab.kind === 'git' ? (
             <span className="tab-glyph" aria-hidden="true">
-              <FileDiff size={11} />
+              {tab.blame ? <ScrollText size={11} /> : <FileDiff size={11} />}
             </span>
           ) : tab.kind === 'plugin' ? (
             <span className="tab-glyph" aria-hidden="true">

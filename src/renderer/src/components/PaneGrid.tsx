@@ -14,12 +14,14 @@ import {
   type PaneNode,
   type Rect
 } from '../../../core/panes/tree'
-import { parseGitDiffTab, parseKubeTab, parseTab, sessionTab } from '../../../core/panes/tabId'
+import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseTab, sessionTab } from '../../../core/panes/tabId'
 import { isSandboxPartition } from '../../../core/preview/guards'
 import { mediaKindOf } from '../../../core/files/media'
 import { MediaViewer } from './MediaViewer'
 import { KubeObjectTab, type KubeTabHost } from './kube/cluster/KubeObjectTab'
 import { GitDiffTab, gitDiffTitle } from './git/GitDiffTab'
+import { GitBlameTab, gitBlameTitle } from './git/GitBlameTab'
+import type { GitPanelAskWanted } from '../lib/gitPanelModel'
 import type { GitAgent } from '../lib/gitAgents'
 import { HeldTab } from './HeldTab'
 import { PluginPanelTab } from './PluginPanelTab'
@@ -73,6 +75,7 @@ export function PaneGrid({
   kubeKinds,
   kubeHost,
   gitAgentsIn,
+  onGitAsk,
   held,
   onRelease,
   recordTabs,
@@ -134,6 +137,8 @@ export function PaneGrid({
   kubeHost: KubeTabHost
   /** The agent sessions working in a Git diff tab's folder, named by its discard question (git panel design §11.2). */
   gitAgentsIn: (root: string) => GitAgent[]
+  /** A blame tab's line or 파일 기록 asks the Git panel to show a commit, the uncommitted changes or a file history. */
+  onGitAsk: (a: GitPanelAskWanted) => void
   /** Restored preview and cluster object tabs that have read nothing yet (spec W3): drawn as a placeholder instead of
    *  their page or their object, until onRelease. */
   held: ReadonlySet<string>
@@ -623,7 +628,8 @@ export function PaneGrid({
           Not restored after a restart, so never held. */}
       {[...paneOfGit.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
         const target = parseGitDiffTab(tabId.slice('git:'.length))
-        if (!target) return null
+        const blame = target ? null : parseGitBlameTab(tabId.slice('git:'.length))
+        if (!target && !blame) return null
         const rect = rects.get(pane.id)
         const visible = rect != null && pane.activeTabId === tabId
         return (
@@ -643,7 +649,17 @@ export function PaneGrid({
             }
             onMouseDown={() => onFocusPane(pane.id)}
           >
-            <GitDiffTab target={target} visible={visible && windowShown} agents={gitAgentsIn(target.root)} />
+            {target ? (
+              <GitDiffTab target={target} visible={visible && windowShown} agents={gitAgentsIn(target.root)} />
+            ) : blame ? (
+              <GitBlameTab
+                target={blame}
+                visible={visible && windowShown}
+                onCommit={(hash) => onGitAsk({ root: blame.root, kind: 'commit', hash })}
+                onWorking={() => onGitAsk({ root: blame.root, kind: 'working' })}
+                onHistory={() => onGitAsk({ root: blame.root, kind: 'history', path: blame.path })}
+              />
+            ) : null}
           </div>
         )
       })}
@@ -813,7 +829,12 @@ export function PaneGrid({
             }
             if (ref?.kind === 'git') {
               const target = parseGitDiffTab(ref.id)
-              if (!target) return null
+              if (!target) {
+                const blame = parseGitBlameTab(ref.id)
+                if (!blame) return null
+                const title = gitBlameTitle(blame, t)
+                return { tabId, kind: 'git', title: title.name, side: title.side, path: blame.path, blame: true }
+              }
               const title = gitDiffTitle(target, t)
               return { tabId, kind: 'git', title: title.name, side: title.side, path: target.path }
             }

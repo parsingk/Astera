@@ -9,12 +9,12 @@
 // bar).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Download, GitBranch, GitCommitHorizontal, GitMerge, History, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, GIT_SEARCH_MAX, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitCommitRow, type GitCompare, type GitDiffTarget, type GitFileHistory, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { GIT_LOG_MAX_COUNT, GIT_SEARCH_MAX, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitBlameTarget, type GitCommitRow, type GitCompare, type GitDiffTarget, type GitFileHistory, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import { stopOf } from '../../../../core/git/operation'
 import { badRefName } from '../../../../core/git/refName'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
-import { appendPage, batchTouches, compareOf, dotsGraph, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, stashAfterReload, stashOnlyUntracked, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
+import { appendPage, batchTouches, compareOf, dotsGraph, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, stashAfterReload, stashOnlyUntracked, workingLists, type GitPanelAsk, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
 import { thrownWrite } from '../../lib/gitWriteFailure'
 import { askPastAgents, discardFooter, inFolder, type GitAgent } from '../../lib/gitAgents'
 import { absPath, mergeTargetOf, targetLabel } from '../../lib/gitOperations'
@@ -121,6 +121,9 @@ export function GitPanel({
   projectRepo,
   visible,
   onOpenDiff,
+  onOpenBlame,
+  panelAsk,
+  onAskDone,
   onRoot,
   agents,
   onOpenSession,
@@ -132,6 +135,11 @@ export function GitPanel({
    *  reads nothing then, and reads again when shown. */
   visible: boolean
   onOpenDiff: (t: GitDiffTarget) => void
+  /** A file's blame, from the file menu (design §10). */
+  onOpenBlame: (t: GitBlameTarget) => void
+  /** A blame tab's ask, until onAskDone: shown in its repository, which the panel switches to. */
+  panelAsk: GitPanelAsk | null
+  onAskDone: (n: number) => void
   onRoot: (root: string | null) => void
   /** The agent sessions working in the shown repository's folder (git panel design §11.2). */
   agents: GitAgent[]
@@ -203,6 +211,14 @@ export function GitPanel({
     void window.api.gitPanel.forget(r).then(loadOpened, () => undefined)
     if (sameRoot(chosen?.root ?? null, r)) setChosen(null)
   }
+  // A blame tab asks about its repository: the panel switches to it, as a project one when it is the project's top or
+  // one of its work trees (never added to the opened list then)
+  useEffect(() => {
+    if (panelAsk === null || sameRoot(panelAsk.root, root)) return
+    const r = panelAsk.root
+    choose(r, sameRoot(r, projectTop) || workTrees.some((w) => sameRoot(w.path, r)) ? 'project' : 'opened')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panelAsk?.n])
   const openOther = (): void => {
     void window.api.gitPanel.openRepo().then(
       (r) => {
@@ -294,6 +310,9 @@ export function GitPanel({
           onFetching={setFetchPending}
           search={search}
           onClearSearch={() => setSearch((s) => ({ ...s, text: '' }))}
+          onOpenBlame={onOpenBlame}
+          ask={panelAsk !== null && sameRoot(panelAsk.root, root) ? panelAsk : null}
+          onAskDone={onAskDone}
         />
       ) : target === null ? null : (
         <div className="git-empty">
@@ -327,7 +346,10 @@ function RepoView({
   running,
   onFetching,
   search,
-  onClearSearch
+  onClearSearch,
+  onOpenBlame,
+  ask,
+  onAskDone
 }: {
   root: string
   /** The open project: a conflicted file inside it opens in the editor. */
@@ -350,6 +372,10 @@ function RepoView({
   search: SearchWanted
   /** Empties the toolbar's search text: a file history opened. */
   onClearSearch: () => void
+  onOpenBlame: (t: GitBlameTarget) => void
+  /** A blame tab's ask for this repository, answered once with onAskDone. */
+  ask: GitPanelAsk | null
+  onAskDone: (n: number) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<GitStatusSummary | null>(null)
@@ -745,6 +771,29 @@ function RepoView({
     pendingTip.current = hash
     chooseScope('all')
   }
+  /** A commit a blame line names: read into view, the history widened to all branches when the current branch's ends
+   *  without it (a blame at a commit on another branch). */
+  const revealCommit = (hash: string): void => {
+    leaveList(true)
+    enqueue(async (g) => {
+      await seek(g, hash)
+      if (g === gen.current && !histRef.current.rows.some((r) => r.hash === hash) && scopeRef.current === 'current') {
+        pendingTip.current = hash
+        chooseScope('all')
+      }
+    })
+  }
+  // An ask from a blame tab (design §10), answered once
+  useEffect(() => {
+    if (ask === null) return
+    if (ask.kind === 'commit') revealCommit(ask.hash)
+    else if (ask.kind === 'working') {
+      leaveList()
+      setSel({ kind: 'working' })
+    } else openHistory(ask.path)
+    onAskDone(ask.n)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask?.n])
   // Back from a list (its clear or close button, or emptying the box): the commit picked in it is read into the history
   // and scrolled to, with a new reveal
   const wasListing = useRef(listing)
@@ -1170,13 +1219,16 @@ function RepoView({
     setMenu({ x, y, items })
   }
   /** A file row's right-click menu (design §10): its diff, or its history. */
-  const openFileMenu = (target: GitDiffTarget, x: number, y: number): void => {
+  /** What Blame opens for a file row: null when the side has no such file (deleted, untracked) or nothing is committed. */
+  const blameAt = (rev: string | 'working', path: string, gone: boolean): GitBlameTarget | null => (gone || noCommit ? null : { root, rev, path })
+  const openFileMenu = (target: GitDiffTarget, x: number, y: number, blame: GitBlameTarget | null): void => {
     setMenu({
       x,
       y,
       items: [
         { label: t('git.fileMenu.diff'), onSelect: () => onOpenDiff(target) },
-        { label: t('git.fileMenu.history'), disabled: noCommit, onSelect: () => openHistory(target.path) }
+        { label: t('git.fileMenu.history'), disabled: noCommit, onSelect: () => openHistory(target.path) },
+        { label: t('git.fileMenu.blame'), disabled: blame === null, onSelect: () => blame && onOpenBlame(blame) }
       ]
     })
   }
@@ -1219,7 +1271,9 @@ function RepoView({
         status={status}
         writing={writing || running !== null}
         onOpen={(e, side) => onOpenDiff({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) })}
-        onFileMenu={(e, side, x, y) => openFileMenu({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) }, x, y)}
+        onFileMenu={(e, side, x, y) =>
+          openFileMenu({ root, side, path: e.path, ...(e.oldPath ? { oldPath: e.oldPath } : {}) }, x, y, blameAt('working', e.path, side === 'staged' ? e.index === 'deleted' : e.worktree === 'deleted' || e.worktree === 'untracked'))
+        }
         onStage={(paths) => void write(() => window.api.gitPanel.stage(root, paths))}
         onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
         onDiscard={(entries) => void discardFiles(entries)}
@@ -1245,7 +1299,7 @@ function RepoView({
           onDrop={() => void dropStashQ(stash)}
           onSelectBase={selectTip}
           onOpenFile={(f, commit) => onOpenDiff({ root, side: { commit }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) })}
-          onFileMenu={(f, commit, x, y) => openFileMenu({ root, side: { commit }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y)}
+          onFileMenu={(f, commit, x, y) => openFileMenu({ root, side: { commit }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y, blameAt(commit, f.path, f.status === 'deleted'))}
         />
       )
     }
@@ -1259,7 +1313,7 @@ function RepoView({
           compare={shown}
           onSelect={(hash) => setSel({ kind: 'commit', hash })}
           onOpenFile={(f) => onOpenDiff({ root, side: { commit: shown.to, base: shown.from }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) })}
-          onFileMenu={(f, x, y) => openFileMenu({ root, side: { commit: shown.to, base: shown.from }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y)}
+          onFileMenu={(f, x, y) => openFileMenu({ root, side: { commit: shown.to, base: shown.from }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y, blameAt(shown.to, f.path, f.status === 'deleted'))}
         />
       )
   } else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
@@ -1271,7 +1325,7 @@ function RepoView({
         onSelectParent={selectCommit}
         onCopy={() => copy(detail.hash)}
         onOpenFile={(f) => onOpenDiff({ root, side: { commit: detail.hash }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) })}
-        onFileMenu={(f, x, y) => openFileMenu({ root, side: { commit: detail.hash }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y)}
+        onFileMenu={(f, x, y) => openFileMenu({ root, side: { commit: detail.hash }, path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }, x, y, blameAt(detail.hash, f.path, f.status === 'deleted'))}
         mark={historyOf !== null ? fileHist?.reply?.paths[detail.hash]?.path : undefined}
       />
     )

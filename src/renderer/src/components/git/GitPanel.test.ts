@@ -383,5 +383,47 @@ describe('GitPanel', () => {
       expect(cut('const refresh = ', 'useEffect(() => {')).toMatch(/cur\?\.kind === 'compare'/)
     })
   })
-})
 
+  describe('blame (G5c)', () => {
+    const cut = (from: string, to: string): string => {
+      const at = src.indexOf(from)
+      expect(at, from).toBeGreaterThan(-1)
+      return src.slice(at, src.indexOf(to, at + from.length))
+    }
+
+    it('switches to the repository a blame asks about, keeping a project work tree a project one', () => {
+      const sw = cut('// A blame tab asks about', '\n  }, [panelAsk')
+      expect(sw).toMatch(/if \(panelAsk === null \|\| sameRoot\(panelAsk\.root, root\)\) return/)
+      expect(sw).toMatch(/choose\(r, sameRoot\(r, projectTop\) \|\| workTrees\.some\(\(w\) => sameRoot\(w\.path, r\)\) \? 'project' : 'opened'\)/)
+    })
+
+    it('hands the ask to the repository view of its root only', () => {
+      expect(src).toMatch(/ask=\{panelAsk !== null && sameRoot\(panelAsk\.root, root\) \? panelAsk : null\}\s*onAskDone=\{onAskDone\}/)
+    })
+
+    it('answers an ask once: a commit revealed, the uncommitted changes, or a file history', () => {
+      const h = cut('// An ask from a blame tab', '\n  }, [ask?.n])')
+      expect(h).toMatch(/if \(ask\.kind === 'commit'\) revealCommit\(ask\.hash\)/)
+      expect(h).toMatch(/else if \(ask\.kind === 'working'\) \{\s*leaveList\(\)\s*setSel\(\{ kind: 'working' \}\)/)
+      expect(h).toMatch(/else openHistory\(ask\.path\)/)
+      expect(h).toContain('onAskDone(ask.n)')
+    })
+
+    it('reveals a commit by reading pages, and widens to all branches when the current branch ends without it', () => {
+      const rv = cut('const revealCommit = ', '\n  }\n')
+      expect(rv).toContain('leaveList(true)')
+      expect(rv).toMatch(/await seek\(g, hash\)/)
+      expect(rv).toMatch(/if \(g === gen\.current && !histRef\.current\.rows\.some\(\(r\) => r\.hash === hash\) && scopeRef\.current === 'current'\) \{\s*pendingTip\.current = hash\s*chooseScope\('all'\)/)
+    })
+
+    it('offers Blame in the file menu, off for a file the side does not have or before the first commit', () => {
+      const menu = cut('const openFileMenu = ', '\n  }\n')
+      expect(menu).toMatch(/label: t\('git\.fileMenu\.blame'\), disabled: blame === null, onSelect: \(\) => blame && onOpenBlame\(blame\)/)
+      expect(src).toMatch(/const blameAt = \(rev: string \| 'working', path: string, gone: boolean\): GitBlameTarget \| null => \(gone \|\| noCommit \? null : \{ root, rev, path \}\)/)
+      expect(src).toMatch(/blameAt\(detail\.hash, f\.path, f\.status === 'deleted'\)/)
+      expect(src).toMatch(/blameAt\(commit, f\.path, f\.status === 'deleted'\)/)
+      expect(src).toMatch(/blameAt\(shown\.to, f\.path, f\.status === 'deleted'\)/)
+      expect(src).toMatch(/blameAt\('working', e\.path, side === 'staged' \? e\.index === 'deleted' : e\.worktree === 'deleted' \|\| e\.worktree === 'untracked'\)/)
+    })
+  })
+})

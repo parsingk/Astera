@@ -182,7 +182,7 @@ import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from 
 import { useTheme } from './lib/theme'
 import { canStartSession, followAction, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
-import { mediaTabsUnder, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
+import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
@@ -216,10 +216,11 @@ import { KubeLogView } from './components/kube/logs/KubeLogView'
 import { KubeShellView } from './components/kube/shell/KubeShellView'
 import { useClusterView } from './hooks/useClusterView'
 import type { ManifestMatch, ObjectRef } from '../../core/kube/cluster/types'
-import type { GitDiffTarget } from '../../core/git/panelTypes'
+import type { GitBlameTarget, GitDiffTarget } from '../../core/git/panelTypes'
 import type { K8sObject } from '../../core/kube/objects'
 import { clusterSeen, kubeRailClick } from './lib/kubeRail'
 import { gitRailClick } from './lib/gitRail'
+import type { GitPanelAsk, GitPanelAskWanted } from './lib/gitPanelModel'
 import { useProjectRepo } from './hooks/useProjectRepo'
 import { GitStatusItem } from './components/git/GitStatusItem'
 import { GitPanel } from './components/git/GitPanel'
@@ -2288,6 +2289,12 @@ export default function App(): React.JSX.Element {
     setLayout(placed.root)
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
+  /** Opens a file's blame from the Git panel in its tab, or focuses the tab already showing it (design §10). */
+  const openGitBlame = (target: GitBlameTarget): void => {
+    const placed = placeGitBlameTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
 
   /** Opens a plugin's panel in its tab, or focuses the tab already showing it (placePluginTab; Phase 2 step 3). The
    *  tab keeps the project open now: its page may ask which project it was opened in (main/plugins/panelGuests.ts).
@@ -3595,6 +3602,8 @@ export default function App(): React.JSX.Element {
   /** The repository the Git panel shows, as it reports it (the watcher follows it while the Git tab shows); dropped
    *  when the project changes (the panel goes back to the project's own work tree then). */
   const [gitPanelRoot, setGitPanelRoot] = useState<string | null>(null)
+  /** A blame tab's ask, held until the Git panel answers it (it may mount, or switch repository, first). */
+  const [gitAsk, setGitAsk] = useState<GitPanelAsk | null>(null)
   // Not at mount: a panel drawn at startup may already have reported its repository (child effects run first)
   const gitPanelProject = useRef(currentProject)
   useEffect(() => {
@@ -4612,6 +4621,11 @@ export default function App(): React.JSX.Element {
     setRunPanelOpen(true)
     setBottomTab('git')
     if (next.height !== null) setRunPanelHeight(next.height)
+  }
+  /** A blame tab's line or 파일 기록 (design §10): the Git tab opens and the panel shows what was asked. */
+  const askGitPanel = (a: GitPanelAskWanted): void => {
+    openGitTab()
+    setGitAsk((cur) => ({ ...a, n: (cur?.n ?? 0) + 1 }))
   }
 
   // Loads that project's run configurations and active run whenever the host pane or the root changes
@@ -6493,6 +6507,7 @@ export default function App(): React.JSX.Element {
                 kubeKinds={kubeKinds}
                 kubeHost={kubeHost}
                 gitAgentsIn={(root) => agentsInFolder(root, sessions, accounts, busy)}
+                onGitAsk={askGitPanel}
                 recordTabs={recordTabs}
                 recordStatuses={recordStatuses}
                 browserTabs={browserTabs}
@@ -6747,6 +6762,9 @@ export default function App(): React.JSX.Element {
                       projectRepo={projectRepo}
                       visible={gitTabShown}
                       onOpenDiff={openGitDiff}
+                      onOpenBlame={openGitBlame}
+                      panelAsk={gitAsk}
+                      onAskDone={(n) => setGitAsk((cur) => (cur?.n === n ? null : cur))}
                       onRoot={setGitPanelRoot}
                       agents={gitPanelRoot === null ? [] : agentsInFolder(gitPanelRoot, sessions, accounts, busy)}
                       onOpenSession={(id) => selectWorkbenchTab(sessionTab(id))}

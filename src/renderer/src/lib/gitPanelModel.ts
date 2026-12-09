@@ -182,3 +182,9 @@ export function commitDate(time: number, now: number): string {
 export function blameRows(lines: readonly GitBlameLine[]): { hash: string | null; text: string; first: boolean }[] {
   return lines.map((l, i) => ({ hash: l.hash, text: l.text, first: i === 0 || lines[i - 1].hash !== l.hash }))
 }
+
+/** What a blame tab asks of the Git panel (design §10): pick a commit, show the uncommitted changes, or open a file's
+ *  history, in the blame's repository. */
+export type GitPanelAskWanted = { root: string } & ({ kind: 'commit'; hash: string } | { kind: 'working' } | { kind: 'history'; path: string })
+/** An ask as App holds it until the panel answers: n tells one click from the next. */
+export type GitPanelAsk = GitPanelAskWanted & { n: number }
