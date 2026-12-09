@@ -43,8 +43,8 @@ function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
 function acpCaps(id: string, interactiveReason: string): AgentCapabilities {
   return {
     roles: {
-      interactive: cap(id, 'role:interactive', false, undefined, interactiveReason),
-      coordinator: cap(id, 'role:coordinator', false, undefined, NO_COORDINATOR),
+      interactive: cap<boolean>(id, 'role:interactive', false, undefined, interactiveReason),
+      coordinator: cap<boolean>(id, 'role:coordinator', false, undefined, NO_COORDINATOR),
       worker: cap(id, 'role:worker', true),
       reviewer: cap(id, 'role:reviewer', true),
     },
