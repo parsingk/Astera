@@ -252,7 +252,7 @@ OpenCode 에 대해 확인한 것이 둘 있습니다. Astera 는 OpenCode 를 �
 
 | 하려는 일 | CLI | MCP |
 | --- | --- | --- |
-| 어떤 에이전트가 있는지, 상태 보기 | `astera agents list`, `inspect`, `doctor` | `list_agents` |
+| 어떤 에이전트가 있는지, 상태 보기 | `astera agents list`, `inspect --agent <id>`, `doctor --agent <id>` | `list_agents` |
 | 역할을 맡을 수 있는 에이전트 | `astera agents eligible --role <worker\|reviewer>` | `list_eligible_agents` |
 | Task 를 맡기기 | `astera tasks delegate` | `delegate_task` |
 | 결과 읽기 | `astera tasks result --task <id> [--revision <n>]` | `get_task_result` |
@@ -260,7 +260,7 @@ OpenCode 에 대해 확인한 것이 둘 있습니다. Astera 는 OpenCode 를 �
 | 고른 검토자에게 검토 맡기기 | `astera tasks review` | `request_review` |
 | 일 멈추기 | `astera tasks cancel` | `cancel_task` |
 
-**능력 상태.** `agents list` 의 능력 상태는 `supported`, `unverified`, `not run` 셋입니다. `supported` 는 실제 계정으로 돌려 본 증거가 있을 때만 붙습니다. `unverified` 는 계약 테스트만 통과했다는 뜻이고, `not run` 은 돌려 보지 않았다는 뜻입니다.
+**능력 상태.** `agents list` 의 능력 상태는 `supported`, `unverified`, `unsupported` 셋입니다. `supported` 는 실제 계정으로 돌려 본 증거가 있을 때만 붙습니다. `unverified` 는 그 증거가 아직 없다는 뜻이고, 이유가 `contract tests only`(계약 테스트만 통과) 또는 `not run`(돌려 보지 않음)으로 함께 나옵니다. `unsupported` 는 구현되지 않았거나 그 공급자가 할 수 없다는 뜻이고, 이유가 함께 나옵니다.
 
 **맡기기.** `tasks delegate` 는 목표와 인수 기준(`--acceptance`, 여러 번)을 적어 맡을 수 있는 에이전트에게 Task 를 줍니다. 같은 키로 다시 보내면 Task 를 또 만들지 않습니다. 에이전트를 어디서 일하게 할지는 Astera 가 정합니다.
 
@@ -274,7 +274,7 @@ OpenCode 에 대해 확인한 것이 둘 있습니다. Astera 는 OpenCode 를 �
 
 **취소.** `tasks cancel` 은 일을 멈춥니다. 멈춘 프로세스의 끝을 본 뒤에야 `confirmed` 가 됩니다. 끝을 보지 못했으면 `tasks result` 가 `unknown` 이라고 읽습니다. 끝을 보지 못한 검토(예를 들어 지워진 검토 시도 뒤에 있는 계정 검토자)도 취소를 확인되지 않은 채로 둡니다.
 
-**어디서 일하나.** `run-create` 로 만든 Run 에 워크트리가 없으면 맡긴 Task 는 프로젝트 폴더(현재 루트)에서 일합니다. 그 폴더에서 다른 워커가 일하는 동안에는 알림 없이 조용히 기다립니다. GitHub 로 진행하는 수명 주기 Task 에는 Run 워크트리가 여전히 필요합니다.
+**어디서 일하나.** `run-create` 로 만든 Run 에 워크트리가 없으면 맡긴 Task 는 그 Run 의 프로젝트 폴더에서 일합니다. 그 폴더에서 다른 워커가 일하는 동안에는 알림 없이 조용히 기다립니다. GitHub 로 진행하는 수명 주기 Task 에는 Run 워크트리가 여전히 필요합니다.
 
 **거절 사유의 코드.** 에이전트 계층이 거절하는 이유에는 ` (code X)` 가 붙습니다. 코드는 `NOT_INSTALLED`, `UNSUPPORTED_VERSION`, `AUTH_REQUIRED`, `ENTITLEMENT_REQUIRED`, `RATE_LIMITED`, `PERMISSION_DENIED`, `UNSUPPORTED_CAPABILITY`, `TRANSPORT_LOST`, `PROVIDER_CRASH`, `PROTOCOL_ERROR`, `TIMEOUT`, `CANCELED`, `OUTCOME_UNKNOWN`, `UNKNOWN` 이고, 소스는 `src/core/agents/errors.ts` 입니다. 사람이 손대야 하는 것(`NOT_INSTALLED`, `UNSUPPORTED_VERSION`, `AUTH_REQUIRED`, `ENTITLEMENT_REQUIRED`, `PERMISSION_DENIED`)과 다시 시도해 볼 만한 것(`TIMEOUT`, `PROVIDER_CRASH`, `TRANSPORT_LOST`)이 나뉩니다. 코드는 실패의 종류만 보고 붙으므로, 에이전트가 쓴 글에서 짐작하지 않습니다.
 

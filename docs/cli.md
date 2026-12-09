@@ -1251,10 +1251,12 @@ spec is the objective, then each `--acceptance` criterion (repeat the flag, up t
 under an `## Acceptance criteria` heading, and the criteria are kept on the task. Astera places the task itself,
 through the same loop and the same doors as any task it places, whoever drives the run: a run its coordinator drives
 takes a delegated task, even one an external agent works, and the coordinator does not start it: `worker-start` on a
-delegated task is a 6 for everyone but Astera's own loop and the app's manual Start. On a run made with `run-create` that has no worktree of its
+delegated task is a 6 for everyone but Astera's own loop and the app's
+manual Start. On a run made with `run-create` that has no worktree of its
 own, the task works in the run's folder, where that coordinator's own `worker-start` puts a worker by default, and
 Astera neither makes a worktree for the run nor merges the coordinator's worktrees there. A delegated task waits there
-silently while another worker works in that folder. A GitHub lifecycle task still needs a run worktree. The answer is the task and who places it:
+silently while another worker works in that folder. A GitHub lifecycle task still needs a run
+worktree. The answer is the task and who places it:
 
 ```json
 {"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","acceptanceCriteria":["the parser test passes"],"delegation":{"by":"sess_coord","at":"2026-12-10T09:00:00.000Z"},"externalAgentId":"ext_0a1b2c3d"},"placedBy":"astera"}}
@@ -1326,8 +1328,9 @@ It is a 6 while a lifecycle task carries the run through GitHub, an attempt of t
 it, down the whole chain, has started (`task <id> (<title>) already started on its result`, as `tasks repair` says
 it), or the folder its next attempt works in is gone. It is a 6 as well when nobody would place the next attempt: a
 task Astera does not place, in a run Astera does not drive, that had a driver which is no longer running (`task <id>
-would wait for a driver: run <id>'s coordinator is not running; restart it from the Jobs list, or, for a run-create run whose session is gone, run `astera check --run <runId>` from a live session, then revise`). A
-coordinator whose stop is pending counts as not running, and one being started counts as running. A completed task is a 6 too once its run was
+would wait for a driver: run <id>'s coordinator is not running; restart it from the Jobs list, or, for a run-create
+run whose session is gone, run `astera check --run <runId>` from a live session, then revise`). A coordinator whose stop
+is pending counts as not running, and one being started counts as running. A completed task is a 6 too once its run was
 merged into its project folder (`run-merge`) or carried through GitHub, since its work has moved on; a failed or blocked
 one is not. The answer is the task and its revision:
 
@@ -1392,7 +1395,9 @@ pending:
 task was running (a pending, ready or blocked task, or a validating one, whose agent's work had ended: a check
 already running is not stopped, but its result does not count). The answer waits a few seconds for that; when it says `false`,
 the work may still be running, and an end seen later still confirms it. A task whose latest attempt was abandoned
-(`worker-abandon`) or lost is not confirmed until that attempt's end is seen. So is one whose review's process end was not seen (an account reviewer behind a removed review attempt, for one): that record outlives later rounds, and the cancel stays unconfirmed until the end is seen. The same holds for a failure of an
+(`worker-abandon`) or lost is not confirmed until that attempt's end is seen. So is one whose review's process end
+was not seen (an account reviewer behind a removed review attempt, for one): that record outlives later rounds, and the
+cancel stays unconfirmed until the end is seen. The same holds for a failure of an
 external agent's work or of an external review that put the task to a person: it counts as seen only when its run saw
 the agent end or started none. Until then `tasks result` says `unknown`, and
 `cancelled` once it is confirmed. A question left open on the task is closed, and a report that arrives after the

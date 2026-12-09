@@ -1363,7 +1363,7 @@ should be a specific agent whose own words you must not take for the outcome.
 
 | When you need to | Use |
 |---|---|
-| know which agents exist and what each has been verified for | `agents list`, `agents inspect <id>`; `agents doctor` asks whether the program is installed |
+| know which agents exist and what each has been verified for | `agents list`, `agents inspect --agent <agentId>`; `agents doctor --agent <agentId>` asks whether the program is installed |
 | know who can take a role right now, and why another cannot | `agents eligible --run <runId> --role worker` (or `--role reviewer`) |
 | hand a Task with acceptance criteria to one of them | `tasks delegate --run <runId> --objective <text> --agent <who> --acceptance <criterion>` (repeat the flag; add `--key` so a retry is safe) |
 | learn what a Task came to | `tasks result --task <taskId> [--revision <n>]` |
@@ -1378,7 +1378,7 @@ should be a specific agent whose own words you must not take for the outcome.
 - **Ask before you choose.** `agents eligible` lists who can take the role in this Run and says why each other
   cannot. Never assume a provider pair, and never assume the agent that worked is the one to review: a refusal
   with a reason (and a ` (code X)` suffix) is the answer, not a reason to guess another id. A capability marked
-  `supported` has real-account evidence; `unverified` has contract tests only; `not run` was not run.
+  `supported` has real-account evidence; `unverified` has no such evidence yet (its reason says `contract tests only` or `not run`); `unsupported` is not implemented or the provider cannot, with its reason.
 - **Astera places a delegated Task.** Do not `worker-start` it. Keep waiting with `check --wait` as section 3
   does. On a Run without its own worktree the Task works in the project folder and waits quietly while another
   worker holds it. A GitHub lifecycle Task still needs a Run worktree.
