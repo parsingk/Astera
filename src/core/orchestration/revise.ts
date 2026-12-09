@@ -136,7 +136,7 @@ export function nothingMovedOn(
   if (o.folderExists !== undefined && !o.folderExists(o.folder.path)) return refuse(409, `${o.folder.gone}: ${o.folder.path}`)
   const placement = placementOf(s, task, run, now, o.sessionAlive)
   if (placement === 'nobody')
-    return refuse(409, `task ${task.id} would wait for a driver: run ${run.id}'s coordinator is not running; restart it from the Jobs list, then ${o.act.ask}`)
+    return refuse(409, `task ${task.id} would wait for a driver: run ${run.id}'s coordinator is not running; restart it from the Jobs list, or, for a run-create run whose session is gone, run \`astera check --run ${run.id}\` from a live session, then ${o.act.ask}`)
   return { ok: true, placement }
 }
 

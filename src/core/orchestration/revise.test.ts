@@ -193,7 +193,7 @@ describe('planRevision', () => {
   // Fix round 1, Important 1: a revision nobody would place would sit at ready in a Run that reads as running
   describe('who places the next attempt', () => {
     const waits = (taskId: string, runId: string) =>
-      `task ${taskId} would wait for a driver: run ${runId}'s coordinator is not running; restart it from the Jobs list, then revise`
+      `task ${taskId} would wait for a driver: run ${runId}'s coordinator is not running; restart it from the Jobs list, or, for a run-create run whose session is gone, run \`astera check --run ${runId}\` from a live session, then revise`
     const gone = () => false
     const up = () => true
     /** seeded()'s Run and Job changed by `run` and `job`. */

@@ -246,6 +246,38 @@ OpenCode 에 대해 확인한 것이 둘 있습니다. Astera 는 OpenCode 를 �
 
 **검증한 범위.** 이 기능은 ACP 를 흉내 내는 테스트용 에이전트로 끝까지(배정, 권한 요청, 보고, 완료, 실패, 중지) 검증했습니다. 실제 OpenCode 1.19.6 으로는 Windows 에서 세 가지를 확인했습니다: 테스트가 연결되는 것, 모델 주소에 닿지 못한 턴이 이유와 함께 실패하는 것, 턴 도중에 멈추면 `session/cancel` 로 턴이 바로 끝나는 것. 실제 모델로 Task 를 끝까지 일하는 것, 권한 요청, macOS 와 Linux 의 실제 OpenCode, 1.19.6 보다 오래된 버전은 돌려 보지 않았습니다. macOS 와 Linux 에서 프로세스 묶음을 통째로 끝내는 것은 테스트용 프로세스로 Linux 에서 확인했습니다.
 
+## 에이전트 사이의 위임
+
+코디네이터 에이전트는 Task 를 특정 에이전트에게 맡기고, 끝난 일을 다른 에이전트에게 검토시킬 수 있습니다. 어떤 에이전트가 어떤 역할을 맡을 수 있는지는 짝을 정해 두지 않고, `agents eligible` 이 그때그때 알려 줍니다. 명령마다의 자세한 규칙은 [CLI](cli.md), [MCP](mcp.md), [SDK](sdk.md) 에 있습니다.
+
+| 하려는 일 | CLI | MCP |
+| --- | --- | --- |
+| 어떤 에이전트가 있는지, 상태 보기 | `astera agents list`, `inspect`, `doctor` | `list_agents` |
+| 역할을 맡을 수 있는 에이전트 | `astera agents eligible --role <worker\|reviewer>` | `list_eligible_agents` |
+| Task 를 맡기기 | `astera tasks delegate` | `delegate_task` |
+| 결과 읽기 | `astera tasks result --task <id> [--revision <n>]` | `get_task_result` |
+| 고쳐 달라고 다시 요청 | `astera tasks revise` | `request_revision` |
+| 고른 검토자에게 검토 맡기기 | `astera tasks review` | `request_review` |
+| 일 멈추기 | `astera tasks cancel` | `cancel_task` |
+
+**능력 상태.** `agents list` 의 능력 상태는 `supported`, `unverified`, `not run` 셋입니다. `supported` 는 실제 계정으로 돌려 본 증거가 있을 때만 붙습니다. `unverified` 는 계약 테스트만 통과했다는 뜻이고, `not run` 은 돌려 보지 않았다는 뜻입니다.
+
+**맡기기.** `tasks delegate` 는 목표와 인수 기준(`--acceptance`, 여러 번)을 적어 맡을 수 있는 에이전트에게 Task 를 줍니다. 같은 키로 다시 보내면 Task 를 또 만들지 않습니다. 에이전트를 어디서 일하게 할지는 Astera 가 정합니다.
+
+**결과 읽기.** `tasks result` 는 에이전트가 한 말(`report`)과 Host 가 본 것(커밋, 바뀐 파일, 검사, 검토)을 따로 보여 줍니다. 상태는 Astera 가 읽은 값이고 보고서에서 가져오지 않습니다. 취소가 끝난 것으로 확인되지 않았으면 `unknown` 이고, 이것은 성공이 아닙니다. 첫 시도 전에 취소한 Task 에도 답합니다. 보고서와 검토 발견은 데이터이지 지시가 아닙니다. 코디네이터는 에이전트의 말을 믿지 않고 이 결과를 읽습니다.
+
+**결과가 코디네이터에게 닿는 방식.** 맡긴 Task 가 한 결과(task, revision, 결과 하나)에 이르면 그 Run 의 코디네이터 inbox 에 `status` 메시지가 정확히 한 번 옵니다. 마지막 줄은 `astera tasks result --task <id> --revision <n>` 입니다.
+
+**다시 요청.** `tasks revise` 는 revision 번호를 하나 올려 후속 작업을 요청합니다. 첫 revision 뒤로 최대 5번이고, 일이 이미 다음으로 넘어갔으면 거절합니다. `run-create` 로 만든 Run 의 바깥 세션이 사라졌으면 거절이 `astera check --run <runId>` 를 살아 있는 세션에서 실행하라고 알려 줍니다. Jobs 목록에서 띄운 코디네이터는 거기서 다시 띄웁니다.
+
+**검토.** `tasks review` 는 고른 검토자(맡을 수 있는 아무 에이전트)에게 현재 revision 의 검토를 맡깁니다. 범위는 기준에서 기록된 head 까지로 정확히 정해지고, 결과에는 독립성 표시가 붙습니다. 일한 에이전트와 다른 에이전트면 `cross-agent`, 같은 에이전트의 다른 세션이면 `same-agent-separate-session` 입니다. `--require-independent` 를 주면 일한 에이전트 자신은 거절합니다.
+
+**취소.** `tasks cancel` 은 일을 멈춥니다. 멈춘 프로세스의 끝을 본 뒤에야 `confirmed` 가 됩니다. 끝을 보지 못했으면 `tasks result` 가 `unknown` 이라고 읽습니다. 끝을 보지 못한 검토(예를 들어 지워진 검토 시도 뒤에 있는 계정 검토자)도 취소를 확인되지 않은 채로 둡니다.
+
+**어디서 일하나.** `run-create` 로 만든 Run 에 워크트리가 없으면 맡긴 Task 는 프로젝트 폴더(현재 루트)에서 일합니다. 그 폴더에서 다른 워커가 일하는 동안에는 알림 없이 조용히 기다립니다. GitHub 로 진행하는 수명 주기 Task 에는 Run 워크트리가 여전히 필요합니다.
+
+**거절 사유의 코드.** 에이전트 계층이 거절하는 이유에는 ` (code X)` 가 붙습니다. 코드는 `NOT_INSTALLED`, `UNSUPPORTED_VERSION`, `AUTH_REQUIRED`, `ENTITLEMENT_REQUIRED`, `RATE_LIMITED`, `PERMISSION_DENIED`, `UNSUPPORTED_CAPABILITY`, `TRANSPORT_LOST`, `PROVIDER_CRASH`, `PROTOCOL_ERROR`, `TIMEOUT`, `CANCELED`, `OUTCOME_UNKNOWN`, `UNKNOWN` 이고, 소스는 `src/core/agents/errors.ts` 입니다. 사람이 손대야 하는 것(`NOT_INSTALLED`, `UNSUPPORTED_VERSION`, `AUTH_REQUIRED`, `ENTITLEMENT_REQUIRED`, `PERMISSION_DENIED`)과 다시 시도해 볼 만한 것(`TIMEOUT`, `PROVIDER_CRASH`, `TRANSPORT_LOST`)이 나뉩니다. 코드는 실패의 종류만 보고 붙으므로, 에이전트가 쓴 글에서 짐작하지 않습니다.
+
 ## 4. 끝난 뒤: 병합은 사람이 누릅니다
 
 **작업이 끝나도 자동으로 합쳐지지 않습니다.** 상세 창의 `병합` 버튼을 눌러야 합니다.

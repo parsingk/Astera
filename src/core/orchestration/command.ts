@@ -4597,7 +4597,8 @@ export async function handleCommand(
       if (task.externalAgentId !== undefined)
         return conflict(`task ${taskId} is worked by the external agent ${task.externalAgentId}, which Astera starts itself; it takes no worker-start`)
       // A delegated Task is Astera's to place (`tasks delegate`, Task.hostPlaced): the dispatch loop starts its worker through
-      // this command, as the app or the Host, and nobody else does, or a coordinator's start would race the loop's for it
+      // this command, as the app (its loop, and a person's manual Start) or the Host, and nobody else does, or a coordinator's start
+      // would race the loop's for it
       if (task.hostPlaced === true && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER)
         return conflict(`task ${taskId} was delegated, and Astera starts its worker itself; it takes no worker-start`)
       if (task.status === 'blocked') return bad('task is blocked by an open gate')

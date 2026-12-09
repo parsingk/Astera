@@ -12242,7 +12242,7 @@ describe('tasks-revise (task-revise)', () => {
       Object.assign(x.deps, { listSessions: typeof sessions === 'function' ? sessions : async () => sessions, log: (m: string) => logs.push(m) })
       return { ...x, logs }
     }
-    const waits = 'task tA would wait for a driver: run rV\'s coordinator is not running; restart it from the Jobs list, then revise'
+    const waits = 'task tA would wait for a driver: run rV\'s coordinator is not running; restart it from the Jobs list, or, for a run-create run whose session is gone, run `astera check --run rV` from a live session, then revise'
     /** seeded() driven by the coordinator Astera started on account accC, in slot `coordinator` (none: its exit emptied it). */
     const coordinated = (coordinator?: string): OrchState => {
       const s = seeded(coordinator ? { coordinator } : { external: 'unused' })
