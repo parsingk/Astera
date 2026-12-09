@@ -1,0 +1,18 @@
+// Which branch and tag names the Git panel sends to git (git panel design §8). Node-free: the dialogs check a typed name
+// with it, and main checks every name the renderer sends, so a name is never read as an option or a refspec.
+
+/** Characters git refuses in a ref name: control characters (0 to 32, 127) and ~ ^ : ? * [ and backslash. */
+function badChar(c: number): boolean {
+  return c <= 32 || c === 127 || c === 126 || c === 94 || c === 58 || c === 63 || c === 42 || c === 91 || c === 92
+}
+
+/** True when git would refuse `name` as a branch or tag name (`git check-ref-format --branch` rules), or when it would
+ *  be read as an option or a refspec: empty, longer than 255, starting with '-' or '/', ending with '/', '.' or
+ *  '.lock', holding '..', '@{', '//', a control character (0 to 32, 127), or any of ~ ^ : ? * [ and backslash. */
+export function badRefName(name: string): boolean {
+  if (name === '' || name.length > 255) return true
+  if (name.startsWith('-') || name.startsWith('/') || name.endsWith('/') || name.endsWith('.') || name.endsWith('.lock')) return true
+  if (name.includes('..') || name.includes('@{') || name.includes('//')) return true
+  for (let i = 0; i < name.length; i++) if (badChar(name.charCodeAt(i))) return true
+  return false
+}

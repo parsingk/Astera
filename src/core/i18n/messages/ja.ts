@@ -4041,5 +4041,14 @@ export const ja: Catalog = {
   'git.write.running.commit': 'コミットしています…',
   'git.agent.working': 'エージェントセッションがこのフォルダで作業中です: {name}',
   'git.agent.open': 'エージェントセッションがこのフォルダで開いています: {name}',
-  'git.agent.openSession': 'セッションを開く'
+  'git.agent.openSession': 'セッションを開く',
+  'git.write.running.fetch': 'Fetch しています…',
+  'git.write.running.pull': 'Pull しています…',
+  'git.write.running.push': 'Push しています…',
+  'git.write.running.checkout': '切り替えています…',
+  'git.write.running.branch': 'ブランチを処理しています…',
+  'git.write.running.tag': 'タグを処理しています…',
+  'git.write.rejected': 'リモートが受け付けませんでした。ここにないコミットがリモートにあるかもしれないので、先に Pull してください。',
+  'git.write.exists': '同じ名前のローカルブランチがすでにあり、このリモートブランチを追跡していません。',
+  'git.write.cancelled': 'キャンセルしました。'
 }

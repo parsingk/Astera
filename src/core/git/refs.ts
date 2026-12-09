@@ -16,9 +16,11 @@ function track(upstream: string, t: string): { ahead: number | null; behind: num
   return { ahead: ahead ? Number(ahead[1]) : 0, behind: behind ? Number(behind[1]) : 0 }
 }
 
-export function parseRefs(stdout: string): Omit<GitSidebarRefs, 'stashes'> {
+/** `o.merged`: the branches in HEAD's history. `o.remotes`: the configured remotes (`git remote`), each listed even with no
+ *  fetched branch, in that order; a refs/remotes prefix that is not configured follows, as git keeps its refs. */
+export function parseRefs(stdout: string, o: { merged: ReadonlySet<string>; remotes: readonly string[] }): Omit<GitSidebarRefs, 'stashes'> {
   const branches: GitBranchRow[] = []
-  const remotes: GitSidebarRefs['remotes'] = []
+  const remotes: GitSidebarRefs['remotes'] = o.remotes.map((name) => ({ name, branches: [] }))
   const tags: GitSidebarRefs['tags'] = []
   for (const line of stdout.split('\n')) {
     const f = line.split(NUL)
@@ -26,7 +28,8 @@ export function parseRefs(stdout: string): Omit<GitSidebarRefs, 'stashes'> {
     const [ref, object, peeled, upstream, t, head] = f
     const tip = peeled || object
     if (ref.startsWith('refs/heads/')) {
-      branches.push({ name: ref.slice('refs/heads/'.length), current: head === '*', upstream: upstream || null, ...track(upstream, t), tip })
+      const name = ref.slice('refs/heads/'.length)
+      branches.push({ name, current: head === '*', upstream: upstream || null, ...track(upstream, t), tip, merged: o.merged.has(name) })
     } else if (ref.startsWith('refs/remotes/')) {
       const rest = ref.slice('refs/remotes/'.length)
       const slash = rest.indexOf('/')

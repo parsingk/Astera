@@ -58,12 +58,31 @@ export async function readLogPage(root: string, o: { skip: number; scope: 'all' 
 }
 
 export async function readRefs(root: string, run: Run = git): Promise<GitSidebarRefs | null> {
-  const [refs, stashes] = await Promise.all([
+  const [refs, stashes, merged, remotes] = await Promise.all([
     run(['for-each-ref', `--format=${REFS_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'], opts(root)),
     run([...UTF8_LOG, '-c', 'log.showSignature=false', 'stash', 'list', '--no-color', '-z', '--format=%gd%x1f%s'], opts(root)),
+    run(['for-each-ref', '--merged', 'HEAD', '--format=%(refname:short)', 'refs/heads'], opts(root)),
+    readRemoteNames(root, run),
   ])
-  if (!refs.ok || !stashes.ok) return null
-  return { ...parseRefs(refs.stdout), stashes: parseStashList(stashes.stdout) }
+  if (!refs.ok || !stashes.ok || remotes === null) return null
+  // An unborn HEAD has no history, so `--merged HEAD` fails there: nothing is merged
+  const mergedSet = new Set(merged.ok ? lines(merged.stdout) : [])
+  return { ...parseRefs(refs.stdout, { merged: mergedSet, remotes }), stashes: parseStashList(stashes.stdout) }
+}
+
+const lines = (out: string): string[] => out.split('\n').map((l) => l.trim()).filter((l) => l !== '')
+
+/** The configured remotes (`git remote`): the only names a remote write may run against. */
+export async function readRemoteNames(root: string, run: Run = git): Promise<string[] | null> {
+  const r = await run(['remote'], opts(root))
+  return r.ok ? lines(r.stdout) : null
+}
+
+/** Whether Pull rebases by default: any `pull.rebase` value but unset or false (true, merges, interactive). */
+export async function readPullRebase(root: string, run: Run = git): Promise<boolean> {
+  const r = await run(['config', '--get', 'pull.rebase'], opts(root))
+  const v = r.ok ? r.stdout.trim().toLowerCase() : ''
+  return v !== '' && v !== 'false'
 }
 
 /** A commit's detail and its files against its first parent (a root commit against the empty tree). */

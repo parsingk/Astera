@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, tempDir, addOrigin } from '../../core/worktrees/testRepo'
-import { repoTop, readStatus, readLogPage, readRefs, readCommitDetail, readDiff, addedFileDiff, readWorkTrees, readAmendInfo } from './reads'
+import { repoTop, readStatus, readLogPage, readRefs, readCommitDetail, readDiff, addedFileDiff, readWorkTrees, readAmendInfo, readPullRebase } from './reads'
 
 const CR = String.fromCharCode(13)
 const LF = String.fromCharCode(10)
@@ -43,6 +43,38 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect(status.head).toBeNull()
     expect(status.branch).toBe('main')
     expect(await readRefs(repo)).toEqual({ branches: [], remotes: [], tags: [], stashes: [] })
+  })
+
+  it('readRefs marks a merged branch merged and an unmerged one not, and an unborn HEAD merges nothing', async () => {
+    const repo = await makeRepo('astera-gp-')
+    gitSync(repo, ['branch', 'old'])
+    gitSync(repo, ['checkout', '-q', '-b', 'side'])
+    await write(repo, 's.txt', 's')
+    commit(repo, 'side work')
+    gitSync(repo, ['checkout', '-q', 'main'])
+    const refs = (await readRefs(repo))!
+    expect(refs.branches.map((b) => [b.name, b.merged])).toEqual([['main', true], ['old', true], ['side', false]])
+    gitSync(repo, ['checkout', '-q', '--orphan', 'fresh'])
+    expect((await readRefs(repo))!.branches.every((b) => !b.merged)).toBe(true)
+  })
+
+  it('readRefs lists a remote added with git remote add and never fetched', async () => {
+    const repo = await makeRepo('astera-gp-')
+    await addOrigin(repo)
+    gitSync(repo, ['remote', 'add', 'mirror', 'https://example.invalid/m.git'])
+    const refs = (await readRefs(repo))!
+    expect(refs.remotes.map((r) => r.name)).toEqual(['mirror', 'origin'])
+    expect(refs.remotes.find((r) => r.name === 'mirror')!.branches).toEqual([])
+    expect(refs.remotes.find((r) => r.name === 'origin')!.branches.map((b) => b.name)).toEqual(['main'])
+  })
+
+  it('readPullRebase reads merges and true as rebase, false and unset as merge', async () => {
+    const repo = await makeRepo('astera-gp-')
+    expect(await readPullRebase(repo)).toBe(false)
+    for (const [v, want] of [['merges', true], ['true', true], ['false', false]] as const) {
+      gitSync(repo, ['config', 'pull.rebase', v])
+      expect(await readPullRebase(repo), v).toBe(want)
+    }
   })
 
   it('reads all branches from an orphan branch, which has no commit of its own yet', async () => {

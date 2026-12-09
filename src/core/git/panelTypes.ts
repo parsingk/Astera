@@ -63,6 +63,8 @@ export interface GitBranchRow {
   ahead: number | null
   behind: number | null
   tip: string
+  /** In HEAD's history (`for-each-ref --merged HEAD`); false for every branch on an unborn HEAD. */
+  merged: boolean
 }
 
 export interface GitSidebarRefs {
@@ -127,12 +129,14 @@ export const GIT_LOG_PAGE = 500
  *  not a page at a time (about 1 MB of output; git's buffer is 64 MB). */
 export const GIT_LOG_MAX_COUNT = 5000
 
-/** What the panel writes (design §7). One write at a time per repository, queued in main (§11.4). */
-export type GitWriteKind = 'stage' | 'unstage' | 'discard' | 'commit'
+/** What the panel writes (design §7, §8). One write at a time per repository, queued in main (§11.4). */
+export type GitWriteKind = 'stage' | 'unstage' | 'discard' | 'commit' | 'fetch' | 'pull' | 'push' | 'checkout' | 'branch' | 'tag'
 /** locked: another git holds index.lock (the panel never deletes it); identity: git does not know who commits; stale:
- *  the file changed after the person picked lines; split: the picked lines cannot be cut apart; failed: anything else,
- *  with git's output. */
-export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'unreachable' | 'failed'
+ *  the file changed after the person picked lines; split: the picked lines cannot be cut apart; unreachable: the
+ *  repository's folder does not answer; rejected: the remote refused a push (it has commits this one lacks, or a lease
+ *  went stale); exists: a local branch of that name tracks something else; cancelled: the person stopped a fetch (the
+ *  panel shows nothing); failed: anything else, with git's output. */
+export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'unreachable' | 'rejected' | 'exists' | 'cancelled' | 'failed'
 export type GitWriteReply = { ok: true } | { ok: false; reason: GitWriteFailure; output: string }
 
 /** Picked rows of the diff the person saw (`shown`, as the diff tab got it), by the diff's line index. main reads the
@@ -156,4 +160,43 @@ export interface GitAmendInfo {
 export interface GitWriteEvent {
   root: string
   kind: GitWriteKind | null
+}
+
+/** Pull (design §8): a remote's branch into the current one, merged or rebased. */
+export interface GitPullRequest {
+  remote: string
+  branch: string
+  rebase: boolean
+}
+
+/** Push (design §8): local branches by name, all tags or some, forced only with a lease. */
+export interface GitPushRequest {
+  remote: string
+  branches: string[]
+  tags: 'all' | string[]
+  force: boolean
+}
+
+/** A local branch, or a remote branch to check out as a local branch tracking it. */
+export type GitCheckoutRequest = { branch: string } | { remote: string; branch: string }
+
+/** start: 'HEAD' or a commit hash. */
+export interface GitBranchCreate {
+  name: string
+  start: string
+  switch: boolean
+}
+
+/** message '' makes a lightweight tag, any other an annotated one. */
+export interface GitTagCreate {
+  name: string
+  at: string
+  message: string
+}
+
+/** A branch or tag on a remote, to delete there. */
+export interface GitRemoteRef {
+  remote: string
+  kind: 'branch' | 'tag'
+  name: string
 }

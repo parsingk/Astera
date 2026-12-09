@@ -17,8 +17,8 @@ const html = renderToStaticMarkup(
     statusTotal: 3,
     refs: {
       branches: [
-        { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 0, tip: 'a'.repeat(40) },
-        { name: 'feat/x', current: false, upstream: null, ahead: null, behind: null, tip: 'b'.repeat(40) }
+        { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 0, tip: 'a'.repeat(40), merged: true },
+        { name: 'feat/x', current: false, upstream: null, ahead: null, behind: null, tip: 'b'.repeat(40), merged: false }
       ],
       remotes: [{ name: 'origin', branches: [{ name: 'main', tip: 'c'.repeat(40) }] }],
       tags: [{ name: 'v1.0', tip: 'd'.repeat(40) }],

@@ -39,7 +39,13 @@ const RUNNING: Record<GitWriteKind, MessageKey> = {
   stage: 'git.write.running.stage',
   unstage: 'git.write.running.unstage',
   discard: 'git.write.running.discard',
-  commit: 'git.write.running.commit'
+  commit: 'git.write.running.commit',
+  fetch: 'git.write.running.fetch',
+  pull: 'git.write.running.pull',
+  push: 'git.write.running.push',
+  checkout: 'git.write.running.checkout',
+  branch: 'git.write.running.branch',
+  tag: 'git.write.running.tag'
 }
 
 /** What says HEAD or a ref moved, so the history must be read again. */

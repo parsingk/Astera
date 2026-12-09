@@ -28,6 +28,12 @@ describe('GitWriteError', () => {
     expect(render('unreachable')).toContain('git.write.unreachable')
     expect(render('unreachable')).toContain('git.write.retry')
   })
+  it('says rejected with no retry, exists with no retry', () => {
+    expect(render('rejected', '! refs/heads/main:refs/heads/main [rejected] (fetch first)')).toContain('git.write.rejected')
+    expect(render('rejected')).not.toContain('git.write.retry')
+    expect(render('exists')).toContain('git.write.exists')
+    expect(render('exists')).not.toContain('git.write.retry')
+  })
   it('offers a retry for a lock or a refusal only, and always a close', () => {
     expect(render('locked')).toContain('git.write.retry')
     expect(render('failed')).toContain('git.write.retry')

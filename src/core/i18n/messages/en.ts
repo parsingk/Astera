@@ -4016,5 +4016,14 @@ export const en: Record<keyof typeof ko, string> = {
   'git.write.running.commit': 'Committing…',
   'git.agent.working': 'An agent session is working in this folder: {name}',
   'git.agent.open': 'An agent session is open in this folder: {name}',
-  'git.agent.openSession': 'Open session'
+  'git.agent.openSession': 'Open session',
+  'git.write.running.fetch': 'Fetching…',
+  'git.write.running.pull': 'Pulling…',
+  'git.write.running.push': 'Pushing…',
+  'git.write.running.checkout': 'Switching…',
+  'git.write.running.branch': 'Working on the branch…',
+  'git.write.running.tag': 'Working on the tag…',
+  'git.write.rejected': 'The remote did not accept it. It may have commits that are not here, so pull first.',
+  'git.write.exists': 'A local branch with that name already exists and does not track this remote branch.',
+  'git.write.cancelled': 'Cancelled.'
 }

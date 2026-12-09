@@ -4272,5 +4272,14 @@ export const ko = {
   'git.write.running.commit': '커밋하는 중…',
   'git.agent.working': '에이전트 세션이 이 폴더에서 일하는 중입니다: {name}',
   'git.agent.open': '에이전트 세션이 이 폴더에 열려 있습니다: {name}',
-  'git.agent.openSession': '세션 열기'
+  'git.agent.openSession': '세션 열기',
+  'git.write.running.fetch': 'Fetch 하는 중…',
+  'git.write.running.pull': 'Pull 하는 중…',
+  'git.write.running.push': 'Push 하는 중…',
+  'git.write.running.checkout': '전환하는 중…',
+  'git.write.running.branch': '브랜치 작업 중…',
+  'git.write.running.tag': '태그 작업 중…',
+  'git.write.rejected': '원격이 받지 않았습니다. 원격에 여기 없는 커밋이 생겼을 수 있으니 먼저 Pull 하세요.',
+  'git.write.exists': '같은 이름의 로컬 브랜치가 이미 있고, 이 원격 브랜치를 따라가지 않습니다.',
+  'git.write.cancelled': '취소했습니다.'
 } as const

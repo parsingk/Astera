@@ -4,6 +4,8 @@ import { parseRefs, parseStashList } from './refs'
 const NUL = String.fromCharCode(0)
 const US = String.fromCharCode(31)
 const line = (...f: string[]): string => f.join(NUL)
+/** Nothing merged, no remote configured: what G1's tests read. */
+const NONE = { merged: new Set<string>(), remotes: [] }
 
 describe('parseRefs', () => {
   it('sorts local, remote and tag refs', () => {
@@ -15,11 +17,11 @@ describe('parseRefs', () => {
       line('refs/remotes/origin/HEAD', 'c3', '', '', '', ' '),
       line('refs/remotes/upstream/main', 'c5', '', '', '', ' '),
       line('refs/tags/v1', 'c1', '', '', '', ' '),
-    ].join('\n') + '\n')
+    ].join('\n') + '\n', NONE)
     expect(out).toEqual({
       branches: [
-        { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 1, tip: 'c1' },
-        { name: 'feat/x', current: false, upstream: null, ahead: null, behind: null, tip: 'c2' },
+        { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 1, tip: 'c1', merged: false },
+        { name: 'feat/x', current: false, upstream: null, ahead: null, behind: null, tip: 'c2', merged: false },
       ],
       remotes: [
         { name: 'origin', branches: [{ name: 'main', tip: 'c3' }, { name: 'feat/y', tip: 'c4' }] },
@@ -30,7 +32,7 @@ describe('parseRefs', () => {
   })
 
   it('takes an annotated tag tip from the commit it points at', () => {
-    const out = parseRefs(line('refs/tags/v2', 'tagobject', 'commit9', '', '', ' ') + '\n')
+    const out = parseRefs(line('refs/tags/v2', 'tagobject', 'commit9', '', '', ' ') + '\n', NONE)
     expect(out.tags).toEqual([{ name: 'v2', tip: 'commit9' }])
   })
 
@@ -39,12 +41,28 @@ describe('parseRefs', () => {
       line('refs/heads/a', 'c1', '', 'origin/a', '', ' '),
       line('refs/heads/b', 'c2', '', 'origin/b', 'gone', ' '),
       line('refs/heads/c', 'c3', '', 'origin/c', 'behind 4', ' '),
-    ].join('\n'))
+    ].join('\n'), NONE)
     expect(out.branches.map((b) => [b.name, b.ahead, b.behind])).toEqual([['a', 0, 0], ['b', null, null], ['c', 0, 4]])
   })
 
   it('reads nothing from empty output', () => {
-    expect(parseRefs('')).toEqual({ branches: [], remotes: [], tags: [] })
+    expect(parseRefs('', NONE)).toEqual({ branches: [], remotes: [], tags: [] })
+  })
+
+  it('lists a configured remote with no fetched branches', () => {
+    const out = parseRefs(line('refs/remotes/origin/main', 'c3', '', '', '', ' ') + '\n', { merged: new Set(), remotes: ['origin', 'mirror'] })
+    expect(out.remotes).toEqual([
+      { name: 'origin', branches: [{ name: 'main', tip: 'c3' }] },
+      { name: 'mirror', branches: [] },
+    ])
+  })
+
+  it('marks a branch merged when it is in the merged set', () => {
+    const out = parseRefs([line('refs/heads/main', 'c1', '', '', '', '*'), line('refs/heads/old', 'c0', '', '', '', ' '), line('refs/heads/new', 'c2', '', '', '', ' ')].join('\n'), {
+      merged: new Set(['main', 'old']),
+      remotes: [],
+    })
+    expect(out.branches.map((b) => [b.name, b.merged])).toEqual([['main', true], ['old', true], ['new', false]])
   })
 })
 
