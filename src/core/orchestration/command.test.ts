@@ -11732,6 +11732,18 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       noneStarted(s)
     })
 
+    // Universal agents Task 18 ruling: the answer says why a status is short of supported
+    it('an unverified reviewer carries the catalog reason for its status, a supported one none', async () => {
+      const s = setup({ registrations: [CUSTOM] })
+      const rows = (await s.as(s.person, 'agents-eligible', { role: 'reviewer' })).body as (Row & { statusReason?: string })[]
+      const custom = rows.find((x) => x.ref === 'ext_00c0ffee')!
+      expect(custom).toMatchObject({ eligible: true, status: 'unverified', statusReason: 'contract tests only' })
+      expect(custom.reason).toBeUndefined()
+      const codex = rows.find((x) => x.ref === 'acc1')!
+      expect(codex).toMatchObject({ eligible: true, status: 'supported' })
+      expect('statusReason' in codex).toBe(false)
+    })
+
     it('--role narrows to one role and an unknown or interactive role is 400', async () => {
       const s = setup({ registrations: [AGY] })
       const r = await s.as(s.person, 'agents-eligible', { role: 'coordinator' })

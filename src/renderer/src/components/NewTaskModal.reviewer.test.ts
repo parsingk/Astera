@@ -66,7 +66,15 @@ function elements(node: unknown): El[] {
 const ACCOUNTS: Account[] = [{ id: 'x1', label: 'me@home', configDir: '', color: '#000', createdAt: '', provider: 'codex' }]
 const ELIGIBLE = [
   { agentId: 'codex', instance: { kind: 'account', provider: 'codex', accountIds: ['x1'] }, role: 'reviewer', eligible: true, status: 'supported', ref: 'x1' },
-  { agentId: 'opencode', instance: { kind: 'external', id: 'ext_0a1b2c3d', name: 'OpenCode', command: 'opencode', args: ['acp'] }, role: 'reviewer', eligible: true, status: 'unverified', ref: 'ext_0a1b2c3d' },
+  {
+    agentId: 'opencode',
+    instance: { kind: 'external', id: 'ext_0a1b2c3d', name: 'OpenCode', command: 'opencode', args: ['acp'] },
+    role: 'reviewer',
+    eligible: true,
+    status: 'unverified',
+    statusReason: 'contract tests only',
+    ref: 'ext_0a1b2c3d'
+  },
   {
     agentId: 'custom.ext_11111111',
     instance: { kind: 'external', id: 'ext_11111111', name: 'Boxed out', command: '/opt/x', args: [] },
@@ -125,7 +133,7 @@ describe('NewTaskModal reviewer picker', () => {
     expect(command).toHaveBeenCalledWith('agents-eligible', { run: 'run_1', role: 'reviewer' })
   })
 
-  it('lists the eligible reviewers with their status labels, and an ineligible one disabled with its reason', async () => {
+  it('lists the eligible reviewers with their status labels, an unverified one with its reason, and an ineligible one disabled with its reason', async () => {
     const f = form()
     await fill(f)
     const items = picker(hooks.render(f))!.props.items as Array<{ value: string; label: string; meta?: string; disabled?: boolean }>
@@ -133,7 +141,10 @@ describe('NewTaskModal reviewer picker', () => {
     expect(items[0].label).toBe('jobs.task.reviewerAuto')
     expect(items[1]).toMatchObject({ meta: 'jobs.task.reviewerStatus.supported' })
     expect(items[1].disabled).toBeUndefined()
-    expect(items[2]).toMatchObject({ label: 'OpenCode', meta: 'jobs.task.reviewerStatus.unverified' })
+    expect(items[2]).toMatchObject({
+      label: 'OpenCode',
+      meta: `jobs.task.reviewerStatusWhy ${JSON.stringify({ status: 'jobs.task.reviewerStatus.unverified', reason: 'contract tests only' })}`
+    })
     expect(items[3]).toMatchObject({ label: 'Boxed out', disabled: true })
     expect(items[3].meta).toContain('this Job runs in a sandbox')
     expect(picker(hooks.render(f))!.props.value).toBe('')

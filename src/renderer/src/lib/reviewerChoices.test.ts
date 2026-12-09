@@ -14,7 +14,7 @@ const ext = { kind: 'external', id: 'ext_0a1b2c3d', name: 'OpenCode here', comma
 /** An answer as the Host gives it: eligible first, then the others with their reason. */
 const ANSWER = [
   { agentId: 'claude', instance: { kind: 'account', provider: 'claude', accountIds: ['c1'] }, role: 'reviewer', eligible: true, status: 'supported', ref: 'c1' },
-  { agentId: 'opencode', instance: ext, role: 'reviewer', eligible: true, status: 'unverified', reason: 'contract tests only', ref: 'ext_0a1b2c3d' },
+  { agentId: 'opencode', instance: ext, role: 'reviewer', eligible: true, status: 'unverified', statusReason: 'contract tests only', ref: 'ext_0a1b2c3d' },
   { agentId: 'custom.ext_11111111', instance: { ...ext, id: 'ext_11111111', name: 'Mine' }, role: 'reviewer', eligible: true, status: 'unverified', ref: 'ext_11111111' },
   {
     agentId: 'google-antigravity',
@@ -22,6 +22,7 @@ const ANSWER = [
     role: 'reviewer',
     eligible: false,
     status: 'unverified',
+    statusReason: 'contract tests only',
     reason: 'this Job runs in a sandbox, and an external agent cannot be sandboxed',
     ref: 'ext_22222222'
   }
@@ -33,7 +34,7 @@ describe('reviewerItemsOf', () => {
     const items = reviewerItemsOf(entries, ACCOUNTS, en)
     expect(items[0]).toEqual({ value: AUTOMATIC_REVIEWER, label: en('jobs.task.reviewerAuto') })
     expect(items[1]).toEqual({ value: 'c1', label: en('jobs.task.reviewerAccount', { account: 'me@work', provider: 'Claude' }), meta: en('jobs.task.reviewerStatus.supported') })
-    // unverified with the reason the answer gives
+    // unverified with the reason the answer gives for that status (statusReason)
     expect(items[2]).toEqual({
       value: 'ext_0a1b2c3d',
       label: 'OpenCode here',
@@ -57,11 +58,14 @@ describe('reviewerItemsOf', () => {
   it('never shows a status the answer did not give', () => {
     const odd = [
       { ...ANSWER[0], status: 'certified' },
-      { ...ANSWER[1], status: undefined, reason: undefined }
+      { ...ANSWER[1], status: undefined, statusReason: undefined },
+      // a why-not on an eligible entry is no status reason
+      { ...ANSWER[2], reason: 'contract tests only' }
     ]
     const items = reviewerItemsOf(reviewerEntriesOf({ status: 200, body: odd })!, ACCOUNTS, en)
     expect(items[1]).toEqual({ value: 'c1', label: en('jobs.task.reviewerAccount', { account: 'me@work', provider: 'Claude' }) })
     expect(items[2]).toEqual({ value: 'ext_0a1b2c3d', label: 'OpenCode here' })
+    expect(items[3]).toEqual({ value: 'ext_11111111', label: 'Mine', meta: en('jobs.task.reviewerStatus.unverified') })
     expect(JSON.stringify(items)).not.toContain('certified')
   })
 

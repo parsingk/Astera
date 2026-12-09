@@ -31,6 +31,9 @@ export interface ReviewerEntry {
   name?: string
   provider?: Provider
   status?: keyof typeof STATUS_KEY
+  /** Why the status is short of supported (`contract tests only`, `not run`), shown beside it. */
+  statusReason?: string
+  /** Why it may not review here, on an entry that is not eligible. */
   reason?: string
 }
 
@@ -50,13 +53,17 @@ export function reviewerEntriesOf(reply: CommandReply): ReviewerEntry[] | null {
     const instance = isObject(e.instance) ? e.instance : {}
     const name = instance.kind === 'external' ? text(instance.name) : undefined
     const provider = instance.kind === 'account' && isProvider(instance.provider) ? instance.provider : undefined
-    const reason = text(e.reason)
+    const status = isStatus(e.status) ? e.status : undefined
+    // A status reason only beside a status the answer gave, and a why-not only on an entry that is not eligible
+    const statusReason = status !== undefined ? text(e.statusReason) : undefined
+    const reason = e.eligible ? undefined : text(e.reason)
     out.push({
       ref,
       eligible: e.eligible,
       ...(name !== undefined ? { name } : {}),
       ...(provider !== undefined ? { provider } : {}),
-      ...(isStatus(e.status) ? { status: e.status } : {}),
+      ...(status !== undefined ? { status } : {}),
+      ...(statusReason !== undefined ? { statusReason } : {}),
       ...(reason !== undefined ? { reason } : {})
     })
   }
@@ -71,8 +78,8 @@ function nameOf(e: ReviewerEntry, accounts: readonly Account[], t: T): string {
   return t('jobs.task.reviewerAccount', { account: accounts.find((a) => a.id === e.ref)?.label ?? e.ref, provider: PROVIDER_META[e.provider].displayName })
 }
 
-/** The picker's rows: Automatic, then each entry by its name, an eligible one with its status (and the answer's reason
- *  for it), an ineligible one disabled with its reason. */
+/** The picker's rows: Automatic, then each entry by its name, an eligible one with its status (and, short of supported,
+ *  the answer's reason for that status), an ineligible one disabled with its reason. */
 export function reviewerItemsOf(entries: readonly ReviewerEntry[], accounts: readonly Account[], t: T): SelectItem[] {
   const items: SelectItem[] = [{ value: AUTOMATIC_REVIEWER, label: t('jobs.task.reviewerAuto') }]
   for (const e of entries) {
@@ -87,7 +94,7 @@ export function reviewerItemsOf(entries: readonly ReviewerEntry[], accounts: rea
       continue
     }
     const status = e.status !== undefined ? t(STATUS_KEY[e.status]) : undefined
-    const meta = status !== undefined && e.reason !== undefined ? t('jobs.task.reviewerStatusWhy', { status, reason: e.reason }) : (status ?? e.reason)
+    const meta = status !== undefined && e.statusReason !== undefined ? t('jobs.task.reviewerStatusWhy', { status, reason: e.statusReason }) : status
     items.push({ value: e.ref, label, ...(meta !== undefined ? { meta } : {}) })
   }
   return items

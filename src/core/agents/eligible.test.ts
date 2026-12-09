@@ -53,6 +53,30 @@ describe('eligibleAgents', () => {
     expect(open.find((e) => e.ref === 'ext_0000beef')?.eligible).toBe(true)
   })
 
+  // Universal agents Task 18 ruling: a status short of supported says why, in a field of its own, beside `reason`
+  it('carries the catalog role status reason whenever the status is not supported, apart from why it is not eligible', () => {
+    const r = eligibleAgents(withRun(true), { runId: 'run_1', rows: rows(), callerSandboxed: false })
+    const supported = r.find((e) => e.ref === 'acc_c1' && e.role === 'reviewer')!
+    expect(supported).toMatchObject({ eligible: true, status: 'supported' })
+    expect('statusReason' in supported).toBe(false)
+    // Eligible and unverified: the catalog's reason, and no `reason`, which stays the why-not
+    const open = eligibleAgents(withRun(false), { runId: 'run_1', role: 'reviewer', rows: rows(), callerSandboxed: false })
+    const custom = open.find((e) => e.ref === 'ext_0000beef')!
+    expect(custom).toMatchObject({ eligible: true, status: 'unverified', statusReason: 'contract tests only' })
+    expect('reason' in custom).toBe(false)
+    // Ineligible for the sandbox: both, each its own
+    expect(r.find((e) => e.ref === 'ext_0a1b2c3d' && e.role === 'reviewer')).toMatchObject({
+      eligible: false,
+      status: 'unverified',
+      statusReason: 'contract tests only',
+      reason: expect.stringMatching(/sandbox/)
+    })
+    // Unsupported: the catalog's reason for it
+    const coord = r.find((e) => e.ref === 'ext_0000beef' && e.role === 'coordinator')!
+    expect(coord).toMatchObject({ eligible: false, status: 'unsupported', statusReason: expect.stringMatching(/coordinator/) })
+    for (const e of r) expect(e.status === 'supported' ? e.statusReason === undefined : typeof e.statusReason === 'string').toBe(true)
+  })
+
   it('a sandboxed caller cannot delegate work to an external agent', () => {
     const r = eligibleAgents(emptyState(), { role: 'worker', rows: rows(), callerSandboxed: true })
     expect(r.find((e) => e.ref === 'ext_0000beef')).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })

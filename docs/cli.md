@@ -1674,7 +1674,8 @@ lists one entry per instance and role: each account of Claude Code or Codex (its
 registration of an ACP agent (its `ref` is its `ext_` id), with `agentId`, `instance` (narrowed to that account or
 registration), `role`, `eligible`, `status` and the `reason` when it is not eligible. `ref` is the id to name that
 instance by. The `status` is the catalog's, unchanged: `supported` only with a real-account record, otherwise
-`unverified`. Without `--role` it lists `worker`, `reviewer` and `coordinator`; `interactive` is no collaboration role.
+`unverified`. Whenever the `status` is not `supported`, eligible or not, `statusReason` gives the catalog's words for
+it: `contract tests only` when only contract tests ran, `not run` when nothing did, or why the role is unsupported. Without `--role` it lists `worker`, `reviewer` and `coordinator`; `interactive` is no collaboration role.
 An agent with no account or registration has nothing to reference and is left out. Given `--run` (a Run id, or a Job id
 for its latest Run, or for the Job itself before its first Run), a Run whose Job runs in a sandbox rules every external
 agent out of the worker and reviewer roles, and a caller that is itself a sandboxed session cannot hand work to an

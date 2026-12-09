@@ -20,6 +20,10 @@ export interface EligibleAgent {
   eligible: boolean
   /** The catalog's status for this role, unchanged: `unverified` stays `unverified`. */
   status: Availability
+  /** Why the status is short of `supported`, as the catalog gives it for this role (`contract tests only`, `not run`, or
+   *  why it is unsupported); present whenever the status is not `supported`, eligible or not (universal agents Task 18). */
+  statusReason?: string
+  /** Why it is not eligible; only on an entry that is not. */
   reason?: string
   /** What `task-delegate --agent` and `task-review --reviewer` take: an account id, or an `ext_` id. */
   ref: string
@@ -59,8 +63,19 @@ export function eligibleAgents(
       const resolved = resolveAgent(entry, instance, ctx)
       for (const role of roles) {
         const a = resolved.roles[role]
+        // The catalog's own words for the status, as resolveAgent reads them for an unsupported role
+        const statusReason = a.status === 'supported' ? undefined : (entry.capabilities.roles[role].reason ?? (a.status === 'unsupported' ? 'not supported' : undefined))
         out.push({
-          e: { agentId: row.agentId, instance, role, eligible: a.eligible, status: a.status, ...(a.reason !== undefined ? { reason: a.reason } : {}), ref },
+          e: {
+            agentId: row.agentId,
+            instance,
+            role,
+            eligible: a.eligible,
+            status: a.status,
+            ...(statusReason !== undefined ? { statusReason } : {}),
+            ...(a.reason !== undefined ? { reason: a.reason } : {}),
+            ref
+          },
           order: order++
         })
       }

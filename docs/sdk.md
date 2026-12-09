@@ -446,7 +446,9 @@ that, from a person's shell. A Host from before the agents answers both with `VE
 `agents.eligible({ runId?, role? })` answers who may take which role in a Run, as `astera agents eligible` does: one
 `EligibleAgent` per account of Claude Code or Codex (its `ref` is the account id) or registration of an ACP agent (its
 `ref` is the `ext_` id) and role, with `agentId`, `instance`, `role` (`worker`, `reviewer` or `coordinator`),
-`eligible`, the catalog's `status` unchanged and the `reason` when it is not eligible. Eligible entries come first. With
+`eligible`, the catalog's `status` unchanged, its `statusReason` whenever that status is not `supported` (the
+catalog's words for it, as `contract tests only` or `not run`) and the `reason` when it is not eligible. Eligible
+entries come first. With
 `runId`, a Run whose Job runs in a sandbox rules the external agents out of the roles a sandbox forbids them. Nothing
 is started.
 

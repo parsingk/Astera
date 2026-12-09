@@ -530,6 +530,9 @@ export interface EligibleAgent {
   readonly eligible: boolean
   /** The catalog's status for the role, unchanged. */
   readonly status: AgentAvailability
+  /** Why the status is short of `supported`, in the catalog's words for the role (`contract tests only`, `not run`, or
+   *  why it is unsupported): present whenever `status` is not `supported`, eligible or not. */
+  readonly statusReason?: string
   /** Why not, when it is not eligible. */
   readonly reason?: string
   /** The id to name this instance by: an account id, or an `ext_` id. */

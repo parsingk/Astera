@@ -277,7 +277,7 @@ OpenCode 에 대해 확인한 것이 둘 있습니다. Astera 는 OpenCode 를 �
 
 **검토.** `tasks review` 는 고른 검토자(맡을 수 있는 아무 에이전트)에게 현재 revision 의 검토를 맡깁니다. 범위는 기준에서 기록된 head 까지로 정확히 정해지고, 결과에는 독립성 표시가 붙습니다. 일한 에이전트와 다른 에이전트면 `cross-agent`, 같은 에이전트의 다른 세션이면 `same-agent-separate-session` 입니다. `--require-independent` 를 주면 일한 에이전트 자신은 거절합니다.
 
-**만들 때 검토자 고르기.** Task 를 만들 때 그 Task 의 검토자를 정해 둘 수 있습니다. 앱의 Task 추가 칸에서 `다른 에이전트가 검토` 를 켜면 `검토할 에이전트` 칸이 나옵니다. 기본값 `자동` 이면 지금처럼 설정이 검토자를 고릅니다. 목록에는 그 Run(아직 실행하지 않은 Job 이면 그 Job)에서 검토를 맡을 수 있는 에이전트가 이름과 상태(지원됨, 검증 안 됨 등)와 함께 나오고, 맡을 수 없는 에이전트는 이유와 함께 고를 수 없게 나옵니다. 목록을 읽지 못하면 `자동` 으로 둔다고 알려 줍니다. CLI 는 `astera tasks add --reviewer <계정 id 또는 ext_ id>`, MCP 는 `create_task` 의 `reviewer`, SDK 는 `tasks.create` 의 `reviewer` 이고, `tasks review --reviewer` 와 같은 규칙으로 확인합니다. 고른 검토자는 그 Task 의 모든 검토를 맡고, Job 의 계획에 넣은 Task 면 회차마다 함께 복사됩니다. 나중에 `tasks review` 로 다른 검토자를 고르면 그 뒤의 검토는 새 검토자가 맡습니다.
+**만들 때 검토자 고르기.** Task 를 만들 때 그 Task 의 검토자를 정해 둘 수 있습니다. 앱의 Task 추가 칸에서 `다른 에이전트가 검토` 를 켜면 `검토할 에이전트` 칸이 나옵니다. 기본값 `자동` 이면 지금처럼 설정이 검토자를 고릅니다. 목록에는 그 Run(아직 실행하지 않은 Job 이면 그 Job)에서 검토를 맡을 수 있는 에이전트가 이름과 상태(지원됨, 검증 안 됨 등)와 함께 나옵니다. 지원됨이 아니면 그 까닭(`contract tests only` 등)이 상태 옆에 붙습니다. 맡을 수 없는 에이전트는 이유와 함께 고를 수 없게 나옵니다. 목록을 읽지 못하면 `자동` 으로 둔다고 알려 줍니다. CLI 는 `astera tasks add --reviewer <계정 id 또는 ext_ id>`, MCP 는 `create_task` 의 `reviewer`, SDK 는 `tasks.create` 의 `reviewer` 이고, `tasks review --reviewer` 와 같은 규칙으로 확인합니다. 고른 검토자는 그 Task 의 모든 검토를 맡고, Job 의 계획에 넣은 Task 면 회차마다 함께 복사됩니다. 나중에 `tasks review` 로 다른 검토자를 고르면 그 뒤의 검토는 새 검토자가 맡습니다.
 
 **취소.** `tasks cancel` 은 일을 멈춥니다. 멈춘 프로세스의 끝을 본 뒤에야 `confirmed` 가 됩니다. 끝을 보지 못했으면 `tasks result` 가 `unknown` 이라고 읽습니다. 끝을 보지 못한 검토(예를 들어 지워진 검토 시도 뒤에 있는 계정 검토자)도 취소를 확인되지 않은 채로 둡니다.
 
