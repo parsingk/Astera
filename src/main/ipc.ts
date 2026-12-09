@@ -54,6 +54,7 @@ import { executableProbe, parseExecutablePath, hostKillPlan, killHostCommand } f
 import { hostPidFilePath, parseHostPidFile } from '../core/host/pidFile'
 import { ensureAppKey, readHostKey } from '../core/host/hostKey'
 import { hostAddress, retireOlderHosts } from '../host/address'
+import { folderHead } from '../host/folderCommit'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
 import { APP_CALLER } from '../core/host/driver'
@@ -3457,6 +3458,9 @@ export function registerIpc(
       startWorker: (w) => deps.startWorker(w),
       specsDir,
       rangeDiff: (cwd, base, head, o) => readRangeDiff(cwd, base, head, o),
+      // Whether the folder moved past the head a review judges, and the paths that range changes (universal agents Task 13)
+      headOf: (cwd) => folderHead(cwd),
+      rangeFiles: (cwd, base, head) => readRangeFiles(cwd, base, head),
       // A reviewer registered in Settings runs as this process's own child (design 3.5): nodeProcFactory, never the Host's
       // registry, so it dies with the app. `handle` is the in-process door, bound late like startWorker above.
       external: {

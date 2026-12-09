@@ -356,13 +356,16 @@ it answers `VERSION_MISMATCH`.
 as `astera tasks review` does: an account id or an external agent's `ext_` id that `agents.eligible` lists as an eligible
 reviewer for its Run, whichever agent did the work. The reviewer is kept as the Task's own, so every later review of the
 Task is that reviewer's too, whatever Settings chooses. A completed Task goes back to reviewing and Astera starts the
-review of its current revision; a Task still validating, or reviewing before its review has started, keeps the reviewer
-for the review still to come (`queued: true`). The verdict is read as every review's is: a blocking finding sends the
+review of its current revision, over the range from the Task's own base to the head its last attempt recorded, not the
+folder as it is now; a Task still validating, or reviewing before its review has started, keeps the reviewer for the
+review still to come (`queued: true`). A Task blocked because its chosen reviewer could not start takes another the
+same way: that question is closed as superseded. The verdict is read as every review's is: a blocking finding sends the
 Task to a repair or a question. It answers a `ReviewRequested`: `{ task, review: { reviewer, independence, queued? } }`,
 where `independence` is `{ sameAgent, sameProvider, label }` and `label` is `cross-agent` or
-`same-agent-separate-session`; it never says the models differ. `requireIndependent` makes the agent that did the work
-`CONFLICT`. `revision` must be the current one (an earlier one is `CONFLICT`, `revision <n> is superseded`). It is
-`CONFLICT` too for any other status, a review already running, a paused Run, and for the reasons `tasks.revise` gives
+`same-agent-separate-session`; it never says the models differ. In a Run a person made with `run-create` from their own
+shell it carries `placedBy: 'hand'` and a `note`: what the verdict sends back is theirs to start. `requireIndependent`
+makes the agent that did the work `CONFLICT`. `revision` must be the current one (an earlier one is `CONFLICT`,
+`revision <n> is superseded`). It is `CONFLICT` too for any other status, a review already running, a paused Run, and for the reasons `tasks.revise` gives
 once the work has moved on. A reviewer that may not take the role is `INVALID_ARGUMENTS` with its reason. From inside an
 agent session only the Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers
 `VERSION_MISMATCH`.

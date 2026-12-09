@@ -196,6 +196,8 @@ describe('publicFor', () => {
       task: { id: 't1', delegation: { by: 'person', at: 'T' }, reviewer: { agentId: 'ext_0000000b' } },
       review: { reviewer: 'ext_0000000b', independence, queued: true }
     })
+    // A Run a person drives by hand: the note says what a verdict sends back is theirs to start
+    expect(publicFor('tasks-review', { task, review: { reviewer: 'x1', independence }, placedBy: 'hand', note: 'start it by hand' })).toMatchObject({ placedBy: 'hand', note: 'start it by hand' })
   })
 
   it('a task event publishes its delegation without the key', () => {

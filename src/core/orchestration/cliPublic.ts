@@ -115,8 +115,10 @@ const TASK_HIDDEN = [
   'hostPlaced'
 ] as const
 
-/** A question's field kept back on purpose: who answered it, the Host's own record for its run report. */
-const QUESTION_HIDDEN = ['resolvedBy'] as const
+/** A question's fields kept back on purpose: who answered it, the Host's own record for its run report; and the chosen
+ *  reviewer a review-start question is about (universal agents Task 13), the Host's own mark for `tasks review`, whose
+ *  question text names it already. */
+const QUESTION_HIDDEN = ['resolvedBy', 'chosenReviewer'] as const
 
 /** A followed event's message body (pages long) and the app's link from an event to a tab. */
 // `github` (G7b): a GitHub line's facts for the app's timeline; the public line says them in its summary

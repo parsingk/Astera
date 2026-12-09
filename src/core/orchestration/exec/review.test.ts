@@ -9,7 +9,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createReviewStarter, type ReviewContext } from './review'
+import { createReviewStarter, type ExternalReviewDeps, type ReviewContext } from './review'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, reconvergeRun, startJobRun, type OrchState } from '../state'
 import type { Account } from '../../types'
 import type { Task } from '../types'
@@ -63,6 +63,15 @@ interface RigOpts {
   implGit?: { base: string; head: string }
   /** The rig gives no external reviewer deps; with this it gives a Settings read that answers these */
   external?: ReviewerSettings
+  /** With `external`: the Settings read throws this instead */
+  externalThrows?: string
+  /** What the folder's HEAD reads as (ReviewContext.headOf); absent, the rig gives no reader */
+  folderHead?: string | null
+  /** The paths changed in a range, as the Host reads them (ReviewContext.rangeFiles) */
+  rangeFiles?: string[]
+  /** Changes the state once, while the start reads the accounts' sign-ins: a change that lands between the start's first
+   *  read and its open */
+  duringLogin?: (s: OrchState) => OrchState
 }
 
 type StartArgs = Parameters<ReviewContext['startWorker']>[0]
@@ -140,6 +149,7 @@ function rig(o: RigOpts) {
   const logs: string[] = []
   let committed: boolean | undefined
   let specFileContent: string | undefined
+  let changed = false
   const startWorker = vi.fn(async (a: StartArgs) => {
     committed = state.dispatches.some((x) => x.id === a.dispatchId)
     specFileContent = a.specFileContent
@@ -156,10 +166,28 @@ function rig(o: RigOpts) {
     now: () => NOW,
     log: (m) => logs.push(m),
     accounts: () => o.accounts,
-    loginStatus: async (id) => o.loggedIn.includes(id),
+    loginStatus: async (id) => {
+      if (o.duringLogin && !changed) {
+        changed = true
+        state = o.duringLogin(state)
+      }
+      return o.loggedIn.includes(id)
+    },
     assertAllowedPath: async (p) => p,
     startWorker,
-    specsDir
+    specsDir,
+    ...(o.external
+      ? {
+          external: {
+            settings: async () => {
+              if (o.externalThrows !== undefined) throw new Error(o.externalThrows)
+              return o.external!
+            }
+          } as unknown as ExternalReviewDeps
+        }
+      : {}),
+    ...('folderHead' in o ? { headOf: async () => o.folderHead ?? null } : {}),
+    ...(o.rangeFiles ? { rangeFiles: async () => o.rangeFiles! } : {})
   }
 
   return {
@@ -467,5 +495,106 @@ describe("createReviewStarter — a Task's own reviewer", () => {
     const review = h.state().dispatches.find((d) => d.review)!
     expect(review).not.toHaveProperty('independence')
     expect(review).not.toHaveProperty('reviewHead')
+  })
+})
+
+// Universal agents Task 13, fix round 1: a review with a recorded head judges the Task's own range up to that head, never
+// the folder as it is now; and a reviewer changed while the start began is started over with, never passed over
+describe("createReviewStarter — a Task's own reviewer, fix round 1", () => {
+  const BASE = 'b0'
+  const WORK = 'h1'
+  const SIBLING = 'h2'
+
+  it('a completed Task reviewed after a sibling commit landed in its folder: the brief names the range to its head and says the folder moved', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      implGit: { base: BASE, head: WORK },
+      taskReviewer: { accountIds: ['x1'] },
+      folderHead: SIBLING,
+      rangeFiles: ['src/flag.ts', 'src/flag.test.ts']
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ reviewHead: WORK })
+    const brief = h.specFile()
+    expect(brief).toContain(`git diff ${BASE}..${WORK}`)
+    expect(brief).toContain('- src/flag.ts')
+    expect(brief).toContain('- src/flag.test.ts')
+    // The moved head is said, and the files are read at the work's head, never as the folder holds them now
+    expect(brief).toContain(SIBLING)
+    expect(brief).toContain(`git show ${WORK}:<path>`)
+  })
+
+  it('a chosen reviewer with nothing moved gets the range, and no moved-head note', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: BASE, head: WORK }, taskReviewer: { accountIds: ['x1'] }, folderHead: WORK })
+    await h.start({ taskId: h.taskId })
+    expect(h.specFile()).toContain(`git diff ${BASE}..${WORK}`)
+    expect(h.specFile()).not.toContain('git show')
+  })
+
+  it('a folder HEAD that cannot be read is said too', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: BASE, head: WORK }, taskReviewer: { accountIds: ['x1'] }, folderHead: null })
+    await h.start({ taskId: h.taskId })
+    expect(h.specFile()).toContain('could not be read')
+    expect(h.specFile()).toContain(`git show ${WORK}:<path>`)
+  })
+
+  it('an automatic review with nothing moved is as it was: no range in its brief and no head recorded', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: BASE, head: WORK }, folderHead: WORK })
+    await h.start({ taskId: h.taskId })
+    expect(h.specFile()).not.toContain(`git diff ${BASE}..${WORK}`)
+    expect(h.state().dispatches.find((d) => d.review)).not.toHaveProperty('reviewHead')
+  })
+
+  it('an automatic review after the folder moved judges the range to the recorded head too', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: BASE, head: WORK }, folderHead: SIBLING })
+    await h.start({ taskId: h.taskId })
+    expect(h.specFile()).toContain(`git diff ${BASE}..${WORK}`)
+    expect(h.specFile()).toContain(`git show ${WORK}:<path>`)
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ reviewHead: WORK })
+  })
+
+  it('a reviewer changed between the start’s read and its open is started over with: the new one reviews, never the old', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1'), codex('x2')],
+      loggedIn: ['c1', 'x1', 'x2'],
+      taskReviewer: { accountIds: ['x1'] },
+      duringLogin: (s) => ({ ...s, tasks: s.tasks.map((t) => (t.reviewer ? { ...t, reviewer: { accountIds: ['x2'] } } : t)) })
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ accountId: 'x2' })
+    expect(h.state().dispatches.filter((d) => d.review).map((d) => d.accountId)).toEqual(['x2'])
+  })
+
+  it('a reviewer chosen while an automatic start began takes the review from it', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1'), codex('x2')],
+      loggedIn: ['c1', 'x1', 'x2'],
+      duringLogin: (s) => ({ ...s, tasks: s.tasks.map((t) => ({ ...t, reviewer: { accountIds: ['x2'] } })) })
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker.mock.calls.map((c) => c[0].accountId)).toEqual(['x2'])
+  })
+
+  it('every Gate on a chosen reviewer names it, and marks it as one `tasks review` may choose again over', async () => {
+    const unread = rig({ accounts: [claude('c1')], loggedIn: ['c1'], taskReviewer: { agentId: 'ext_0000000b' }, external: { reviewers: [], reviewBy: null }, externalThrows: 'EACCES' })
+    await unread.start({ taskId: unread.taskId })
+    expect(unread.state().gates[0].question).toContain('ext_0000000b')
+    expect(unread.state().gates[0].question).toContain('EACCES')
+    expect(unread.state().gates[0]).toMatchObject({ chosenReviewer: 'ext_0000000b' })
+    const signedOut = rig({ accounts: [claude('c1'), codex('x2')], loggedIn: ['c1'], taskReviewer: { accountIds: ['x2'] } })
+    await signedOut.start({ taskId: signedOut.taskId })
+    expect(signedOut.state().gates[0]).toMatchObject({ chosenReviewer: 'x2' })
+    expect(signedOut.state().gates[0].question).toContain('tasks review')
+    // A reviewer that was there and failed to start is named too, though choosing again is not what it asks
+    const failed = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], taskReviewer: { accountIds: ['x1'] }, startFails: 'pty refused' })
+    await failed.start({ taskId: failed.taskId })
+    expect(failed.state().gates[0].question).toContain('x1')
+    expect(failed.state().gates[0].question).toContain('pty refused')
+    // The automatic choice's Gate is as it was: unmarked
+    const automatic = rig({ accounts: [claude('c1')], loggedIn: ['c1'] })
+    await automatic.start({ taskId: automatic.taskId })
+    expect(automatic.state().gates[0]).not.toHaveProperty('chosenReviewer')
   })
 })

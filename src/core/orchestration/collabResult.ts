@@ -7,6 +7,7 @@ import type { AgentInstance } from '../agents/resolve'
 import { catalogIdOf } from '../agents/catalog'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { presetOf } from '../settings/externalReviewers'
+import { independenceOf } from './reviewer'
 import type { OrchState } from './state'
 import { revisionOf, type Dispatch, type ReviewIndependence, type Task, type TaskStatus } from './types'
 
@@ -59,15 +60,24 @@ export function workerOf(d: Dispatch, registrations: readonly ExternalReviewer[]
 }
 
 /** The review the Host ran on this revision's work, from the last review Dispatch of that revision. */
-function reviewOf(s: OrchState, task: Task, revision: number, current: boolean, worker: Dispatch): NonNullable<CollaborationResult['observed']['review']> | undefined {
+function reviewOf(
+  s: OrchState,
+  task: Task,
+  revision: number,
+  current: boolean,
+  worker: Dispatch,
+  registrations: readonly ExternalReviewer[]
+): NonNullable<CollaborationResult['observed']['review']> | undefined {
   const reviews = s.dispatches.filter((d) => d.taskId === task.id && d.review === true && dispatchRevision(d) === revision)
   const last = reviews[reviews.length - 1]
   if (last === undefined) return undefined
   const reviewer = last.externalReviewer?.name ?? (last.accountId !== '' ? last.accountId : last.provider)
-  const sameAgent =
+  // The one comparison every review asks (reviewer.ts independenceOf), of the instances the two Dispatches record
+  const reviewerInstance: AgentInstance =
     last.externalReviewer !== undefined
-      ? last.externalReviewer.id === worker.externalAgent?.id
-      : worker.externalAgent === undefined && last.accountId !== '' && last.accountId === worker.accountId
+      ? { kind: 'external', id: last.externalReviewer.id, name: last.externalReviewer.name, command: '', args: [] }
+      : { kind: 'account', provider: last.provider, accountIds: last.accountId !== '' ? [last.accountId] : [] }
+  const { sameAgent } = independenceOf(workerOf(worker, registrations).instance, reviewerInstance)
   // The Task keeps the issues of its last review only, so a past revision's verdict is not known
   const blocking = current ? (task.reviewIssues ?? []).filter((i) => i.blocking).length : 0
   const verdict = !current || last.outcome !== 'succeeded' ? 'unknown' : blocking > 0 ? 'changes-requested' : 'approved'
@@ -105,7 +115,7 @@ export function collaborationResultOf(s: OrchState, taskId: string, revision?: n
   const checks = current ? (task.checks ?? []) : []
   if (!current) limitations.push('the checks of an earlier revision are not kept here')
   else if (checks.length === 0) limitations.push('no checks ran for this Task')
-  const review = reviewOf(s, task, asked, current, last)
+  const review = reviewOf(s, task, asked, current, last, registrations)
   const { agentId, instance } = workerOf(last, registrations)
 
   return {

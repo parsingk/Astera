@@ -526,6 +526,9 @@ describe('humanFor', () => {
     expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'ext_0000000b', independence, queued: true } })).toBe(
       ['id  t1', 'reviewer ext_0000000b (cross-agent): it takes the review still to come'].join('\n')
     )
+    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'acc_x1', independence }, placedBy: 'hand', note: 'start it by hand' })).toBe(
+      ['id  t1', 'reviewer acc_x1 (cross-agent): the review starts now', 'start it by hand'].join('\n')
+    )
     expect(quietFor({ task: { id: 't1' }, review: { reviewer: 'acc_x1', independence } }, 'tasks-review')).toBe('t1')
   })
 

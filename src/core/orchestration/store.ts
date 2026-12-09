@@ -254,6 +254,9 @@ export function migrateLoadedState(st: OrchState): OrchState {
     narrowTaskExtras(t)
   }
   for (const d of (Array.isArray(st.dispatches) ? st.dispatches : []) as unknown as Record<string, unknown>[]) narrowDispatchExtras(d)
+  // A Gate's chosen reviewer (Gate.chosenReviewer) is a reviewer's id or nothing: a hand-edited other value is dropped
+  for (const g of (Array.isArray(st.gates) ? st.gates : []) as unknown as Record<string, unknown>[])
+    if (g.chosenReviewer !== undefined && (typeof g.chosenReviewer !== 'string' || g.chosenReviewer === '')) delete g.chosenReviewer
 
   // **provider 가 Run 에서 Task 로 내려간 뒤 남는 칸을 지운다.** 이제 provider 는 Task 의 계정이
   // 정하고(orchestration/types.ts 의 Task.accountIds), 한 Run 에 두 provider 의 Task 가 섞일 수

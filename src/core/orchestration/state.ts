@@ -1832,10 +1832,10 @@ export function applyReviewResult(
  *  남긴 후속이고 여기서 새로 풀지 않는다. */
 export function blockForReview(
   s: OrchState,
-  a: { taskId: string; reason: string },
+  a: { taskId: string; reason: string; chosenReviewer?: string },
   now: string
 ): Res<Gate> {
-  return createGate(
+  const r = createGate(
     s,
     {
       taskId: a.taskId,
@@ -1843,6 +1843,11 @@ export function blockForReview(
     },
     now
   )
+  // The Task's own reviewer could not run (universal agents Task 13, fix round 1): marked, so `tasks review` may choose
+  // again over this Gate
+  if (!r.ok || a.chosenReviewer === undefined) return r
+  const gate: Gate = { ...r.value, chosenReviewer: a.chosenReviewer }
+  return ok({ ...r.state, gates: r.state.gates.map((g) => (g.id === gate.id ? gate : g)) }, gate)
 }
 
 /** Settle unanswered questions without an answer — never delete them. An unacked Delivery's

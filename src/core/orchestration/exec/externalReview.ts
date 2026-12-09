@@ -22,7 +22,8 @@ import type { ProcLike } from '../../sessions/proc'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
 import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
-import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence } from '../types'
+import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
+import { sameTaskReviewer } from '../reviewer'
 import type { Provider } from '../../providers/meta'
 import { specFileName } from './coordinator'
 import { workRanSandboxed } from './checkSandbox'
@@ -56,8 +57,13 @@ export interface ExternalReviewStart {
   /** The Task chose this reviewer itself (Task.reviewer, universal agents Task 13), not Settings' reviewBy: a refusal then
    *  says how to choose another for the Task rather than in Settings. */
   chosenForTask?: true
-  /** What the review Dispatch records beside its reviewer when the Task chose it (state.ts openReviewDispatch). */
+  /** What the review Dispatch records beside its reviewer (state.ts openReviewDispatch): how it stands to the implementer
+   *  when the Task chose it, and the head the review judges when it has one. */
   record?: { independence?: ReviewIndependence; reviewHead?: string }
+  /** The Task's own reviewer this start was made for (Task.reviewer, unset for Settings' choice) and how to begin again
+   *  (universal agents Task 13, fix round 1): read once more just before the review opens, and a reviewer changed since
+   *  begins the start again instead of this one opening. */
+  madeFor?: { reviewer: Task['reviewer']; again(): Promise<void> }
 }
 
 export interface ExternalReviews {
@@ -408,7 +414,10 @@ export function createExternalReviews(c: {
       await c.assertAllowedPath(a.cwd)
       if (disposed) return void c.log(`external review of task=${a.taskId} not started: this driver was disposed while it began`)
       const fresh = c.getState()
-      if (fresh.tasks.find((t) => t.id === a.taskId)?.status !== 'reviewing') return
+      const now = fresh.tasks.find((t) => t.id === a.taskId)
+      if (now?.status !== 'reviewing') return
+      // A reviewer chosen, or chosen again, while this one was starting takes the review: begin again, open nothing here
+      if (a.madeFor !== undefined && !sameTaskReviewer(now.reviewer, a.madeFor.reviewer)) return void (await a.madeFor.again())
       const opened = openReviewDispatch(
         fresh,
         {

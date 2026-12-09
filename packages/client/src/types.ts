@@ -406,7 +406,8 @@ export interface RevisedTask {
 export type ReviewIndependenceLabel = 'cross-agent' | 'same-agent-separate-session'
 
 /** What `tasks.review` answers (universal agents Task 13): the Task, now reviewing or still waiting for the review it
- *  keeps the reviewer for, and the review asked for. `independence.sameAgent` is the reviewer being the agent that did the
+ *  keeps the reviewer for, and the review asked for. A Task blocked because its chosen reviewer could not start takes
+ *  another too: that question is closed as superseded. `independence.sameAgent` is the reviewer being the agent that did the
  *  work, `sameProvider` the same catalog agent (`claude`, `codex`, or one external agent's entry); the label never claims
  *  model independence. `queued` when the review was still to come and takes this reviewer; then nothing started now. The
  *  review's Dispatch opens after the answer, so `dispatchId` is absent; `tasks.result` shows the review. */
@@ -418,6 +419,11 @@ export interface ReviewRequested {
     readonly independence: { readonly sameAgent: boolean; readonly sameProvider: boolean; readonly label: ReviewIndependenceLabel }
     readonly queued?: true
   }
+  /** `'hand'` when nothing but the person places what a verdict sends back: a Run a person made from their own shell, whose
+   *  attempts that person starts (`worker-start`). Absent when Astera or the Run's coordinator places it. */
+  readonly placedBy?: 'hand'
+  /** With `placedBy`: what to do, in words. */
+  readonly note?: string
 }
 
 /** What an agent profile asks of a session's permission prompts: `inherit` follows Astera's own setting, `bypass` runs

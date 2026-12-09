@@ -12,8 +12,14 @@
 //
 // **Only the exact current revision is reviewed**, and only while nothing has moved on from it: the guards are
 // `tasks revise`'s own (revise.ts nothingMovedOn), so a merged or carried Run, a started dependent, a gone folder or a
-// review nobody would follow up on is refused in revise's words. The Run reopens through the Host's end stamping
-// (runRecord.ts stampRunEnds), as a revision's does. Who may ask is who may revise.
+// review nobody would follow up on is refused in revise's words. The review judges the range from the Task's own base to
+// the head its last attempt recorded, and its brief says when the folder has moved past it (exec/review.ts `judged`).
+// The Run reopens through the Host's end stamping (runRecord.ts stampRunEnds), as a revision's does. Who may ask is who
+// may revise.
+//
+// **A Task blocked because its chosen reviewer could not start** (a Gate marked Gate.chosenReviewer: the reviewer is gone,
+// signed out, sandbox-refused, or Settings could not be read) takes another here, as the Gate advises: the Gate is closed
+// as superseded and the review starts, as for a completed Task (fix round 1, minor 2). Any other blocked Task is refused.
 import type { EligibleAgent } from '../agents/eligible'
 import type { AgentInstance } from '../agents/resolve'
 import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
@@ -22,17 +28,18 @@ import { delegatorRefusal, eligibilityRefusal } from './delegate'
 import { workRanSandboxed } from './exec/checkSandbox'
 import { isLifecycleTask } from './lifecycleTask'
 import { independenceOf, type Independence } from './reviewer'
-import { nothingMovedOn } from './revise'
+import { nothingMovedOn, placementOf } from './revise'
 import { runGatedForTask, workSandboxed, type OrchState } from './state'
 import { builtOn } from './taskRepair'
-import { revisionOf, type Task } from './types'
+import { revisionOf, type Gate, type Task } from './types'
 
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
 const conflict = (error: string): Reply => ({ status: 409, body: { error } })
 
-/** What `tasks review` answers beside the Task. `dispatchId` is absent: the Host's review start opens the review Dispatch
- *  after this answer (`tasks result` shows it). `queued` when the review was still to come and takes this reviewer. */
+/** What `tasks review` answers beside the Task (and `placedBy: 'hand'` with a `note`, when nothing but the person would
+ *  place what a verdict sends back). `dispatchId` is absent: the Host's review start opens the review Dispatch after this
+ *  answer (`tasks result` shows it). `queued` when the review was still to come and takes this reviewer. */
 export interface ReviewAnswer {
   dispatchId?: string
   reviewer: string
@@ -69,16 +76,23 @@ function reviewerRef(raw: string): { ref: string; stored: NonNullable<Task['revi
   return { ref: raw, stored: { accountIds: [raw] } }
 }
 
-/** The Task's status that takes a review now: `completed` is reviewed now; `validating`, and `reviewing` before its
- *  review Dispatch opened, take the reviewer for the review still to come. */
-function whenReviewed(s: OrchState, task: Task): { now: true } | { queued: true } | { refused: string } {
+/** The Task's status that takes a review now: `completed` is reviewed now, and so is a Task `blocked` by a Gate on its
+ *  chosen reviewer (`over`, closed as superseded); `validating`, and `reviewing` before its review Dispatch opened, take
+ *  the reviewer for the review still to come. */
+function whenReviewed(s: OrchState, task: Task): { now: true; over?: Gate } | { queued: true } | { refused: string } {
   if (task.status === 'completed') return { now: true }
+  if (task.status === 'blocked') {
+    const over = s.gates.find((g) => g.taskId === task.id && g.status === 'open' && g.chosenReviewer !== undefined)
+    if (over) return { now: true, over }
+  }
   if (task.status === 'validating') return { queued: true }
   if (task.status === 'reviewing') {
     const open = s.dispatches.find((d) => d.taskId === task.id && d.review === true && !d.outcome && !d.endedAt)
     return open ? { refused: `a review of task ${task.id} is running now (dispatch ${open.id}); ask again once it has given its verdict` } : { queued: true }
   }
-  return { refused: `task ${task.id} is ${task.status}; only a completed Task, or one whose review is still to come, takes a review` }
+  return {
+    refused: `task ${task.id} is ${task.status}; only a completed Task, one whose review is still to come, or one blocked because its chosen reviewer could not start takes a review`
+  }
 }
 
 /** `tasks review`, all of it: 200 `{ task, review }`, `review.queued` when the review was still to come. Who may ask is who
@@ -119,7 +133,8 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   if (!Array.isArray(entries)) return entries
   const unfit = eligibilityRefusal(entries, [named.ref], 'reviewer')
   if (unfit) return unfit
-  const entry = entries.find((e) => e.ref === named.ref && e.role === 'reviewer')!
+  const entry = entries.find((e) => e.ref === named.ref && e.role === 'reviewer')
+  if (!entry) return { status: 404, body: { error: `unknown agent: ${named.ref}` } }
 
   // The state again: the eligibility read awaited. Nothing awaits from here to the commit.
   const fresh = io.state()
@@ -144,9 +159,17 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   if (requireIndependent && independence.sameAgent) return conflict('the reviewer is the same agent that did the work')
 
   const kept: Task = { ...now, reviewer: named.stored, reviewRequested: true, updatedAt: io.now }
+  /** A Run a person drives from their own shell: what a verdict sends back is theirs to start, and the answer says so. */
+  const byHand = (placement: string) =>
+    placement === 'hand'
+      ? { placedBy: 'hand' as const, note: `if the review sends this task back, nothing places its next attempt: start it by hand with worker-start --task ${taskId}, as its first was` }
+      : {}
   if ('queued' in when) {
     await io.commit({ ...fresh, tasks: fresh.tasks.map((t) => (t.id === taskId ? kept : t)) })
-    return { status: 200, body: { task: kept, review: { reviewer: named.ref, independence, queued: true } satisfies ReviewAnswer } }
+    return {
+      status: 200,
+      body: { task: kept, review: { reviewer: named.ref, independence, queued: true } satisfies ReviewAnswer, ...byHand(placementOf(fresh, now, run, io.now, io.sessionAlive)) }
+    }
   }
   // A reviewer is a session the Host starts for this Run: not while a person has it stopped (exec/reviewGate.ts asks the same)
   if (runGatedForTask(fresh, now))
@@ -159,13 +182,22 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   })
   if (!still.ok) return { status: still.status, body: { error: still.error } }
   // Back to `reviewing`, past the transition table as a person's repair reopens a completed Task (taskRepair.ts); every
-  // Task built on it that was ready goes back to pending, so none is placed on a result under review
+  // Task built on it that was ready goes back to pending, so none is placed on a result under review. A Task blocked on
+  // its chosen reviewer has its open questions answered by this choice, as a revision answers them (revise.ts)
   const reviewing: Task = { ...kept, status: 'reviewing' }
   const demote = new Set(builtOn(fresh, taskId).filter((t) => t.status === 'ready').map((t) => t.id))
+  const superseded = `superseded: tasks review chose ${named.ref} to review it instead`
   await io.commit({
     ...fresh,
-    tasks: fresh.tasks.map((t) => (t.id === taskId ? reviewing : demote.has(t.id) ? { ...t, status: 'pending' as const, updatedAt: io.now } : t))
+    tasks: fresh.tasks.map((t) => (t.id === taskId ? reviewing : demote.has(t.id) ? { ...t, status: 'pending' as const, updatedAt: io.now } : t)),
+    ...(when.over !== undefined
+      ? {
+          gates: fresh.gates.map((g) =>
+            g.taskId === taskId && g.status === 'open' ? { ...g, status: 'resolved' as const, resolution: superseded, resolvedAt: io.now } : g
+          )
+        }
+      : {})
   })
   io.startReview(taskId)
-  return { status: 200, body: { task: reviewing, review: { reviewer: named.ref, independence } satisfies ReviewAnswer } }
+  return { status: 200, body: { task: reviewing, review: { reviewer: named.ref, independence } satisfies ReviewAnswer, ...byHand(still.placement) } }
 }

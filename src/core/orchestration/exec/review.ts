@@ -20,7 +20,7 @@ import type { resolveAgentCommand } from '../../acp/spawn'
 import type { checkAgentVersion } from '../../acp/version'
 import type { OrchServerDeps } from '../command'
 import { checkConfigIdsOf, policyOf } from '../convergence'
-import { chosenAccountReviewer, independenceOf, pickReviewer } from '../reviewer'
+import { chosenAccountReviewer, independenceOf, pickReviewer, sameTaskReviewer } from '../reviewer'
 import { workerOf } from '../collabResult'
 import type { AgentInstance } from '../../agents/resolve'
 import type { Provider } from '../../providers/meta'
@@ -76,6 +76,11 @@ export interface ReviewContext {
   /** The whole diff of a range in a folder, capped (`readRangeDiff`): what a lifecycle review's weakening findings are
    *  read from (GitHub lifecycle G5a). Absent: no findings. */
   rangeDiff?(cwd: string, base: string, head: string, o?: { maxBytes?: number }): Promise<{ diff: string; truncated: boolean } | null>
+  /** The folder's HEAD commit, null when it cannot be read (universal agents Task 13, fix round 1): whether the folder moved
+   *  past the head a review judges. Absent: not known, and an automatic review is as it was. */
+  headOf?(cwd: string): Promise<string | null>
+  /** The paths a range changes, null when git cannot answer: listed in an account reviewer's brief. Absent: not listed. */
+  rangeFiles?(cwd: string, base: string, head: string): Promise<string[] | null>
   /** Absent: every review is automatic, as before external reviewers. */
   external?: ExternalReviewDeps
 }
@@ -98,6 +103,24 @@ const externalInstanceOf = (r: ExternalReviewer): AgentInstance => ({
   args: [...r.args],
   ...(r.preset !== undefined ? { preset: r.preset } : {})
 })
+
+/** What a Gate on the Task's own reviewer advises (universal agents Task 13, fix round 1): `tasks review` may choose again
+ *  over such a Gate (reviewRequest.ts), so the advice is one a person can take. */
+const CHOSEN_ADVICE = 'Ask again with `tasks review` once it can run, or choose another reviewer there; or complete the task by hand.'
+
+/** How many times one start begins again because the Task's reviewer changed under it before a person is asked. */
+const MAX_REVIEWER_RESTARTS = 3
+
+/** The range a review with a recorded head judges (coordinator.ts buildReviewSpecFile `judged`). */
+type Judged = { base?: string; head: string; moved?: { now: string | null } }
+
+/** The Task's own base: where its first attempt began, as the Host recorded it. */
+function taskBaseOf(s: OrchState, taskId: string): string | undefined {
+  return s.dispatches
+    .filter((d) => d.taskId === taskId && !d.review)
+    .sort((x, y) => x.startedAt.localeCompare(y.startedAt))
+    .at(0)?.git?.base
+}
 
 /** The Run's CI failures of the verification configuration (G5a, design §4.6), each check and head once, from the Run's
  *  GitHub log: the snapshot is overwritten by later reads. */
@@ -136,11 +159,16 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
 
   /** 검토 세션 하나를 띄운다. 실패하는 모든 경로가 Gate 로 간다 — 조용히 통과시키면 "검토됨"과
    *  "검토 못 함"이 화면에서 같아진다. **한 갈래만 예외이고 그것은 실패가 아니다**: 이미 검토가
-   *  돌고 있다는 거절(reviewGate.onOpenRefused). */
-  const startReview = async ({ taskId }: { taskId: string }): Promise<void> => {
+   *  돌고 있다는 거절(reviewGate.onOpenRefused).
+   *
+   *  `restarts` counts the times this start began again because the Task's reviewer changed under it (universal agents
+   *  Task 13, fix round 1). */
+  const begin = async (taskId: string, restarts: number): Promise<void> => {
     /** Gate 로 넘긴다. 규칙과 그 이유는 `createReviewGate` 에 있다(core/orchestration/exec/reviewGate.ts)
      *  — 이 자리에 있던 것을 그대로 옮겼고, 옮긴 이유는 그 파일의 머리말에 있다. */
     const gate = (reason: string): Promise<void> => reviewGate.gate({ taskId, reason })
+    // The Task's own reviewer, as this start read it: named in every Gate on it (fix round 1, minor 1)
+    let chosenRef: string | undefined
     try {
       const st = c.getState()
       const task = st.tasks.find((t) => t.id === taskId)
@@ -171,41 +199,67 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
       if (cwd === undefined) return void (await gate(`the Run of task ${taskId} has no folder of its own to review in`))
       const base = lifecycle ? run?.git?.base : undefined
       const diff = base !== undefined ? { base, head: run?.githubState?.lastPushedSha ?? 'HEAD' } : undefined
+      // **The Task's own reviewer decides every review of it** (Task.reviewer, from `tasks review` or `tasks delegate
+      // --reviewer`; universal agents Task 13), over the automatic choice and over Settings' reviewBy, which may be null. One
+      // that cannot run is a question for a person naming it, which `tasks review` may answer by choosing again: no other
+      // reviewer stands in. Its review records how it stands to the implementer. Unset: everything below is as it always was.
+      const chosen = task.reviewer
+      chosenRef = chosen === undefined ? undefined : 'agentId' in chosen ? chosen.agentId : chosen.accountIds.join(', ')
+      /** A Gate on the chosen reviewer: it names it, and is marked so `tasks review` may choose again over it. */
+      const gateChosen = (reason: string): Promise<void> => reviewGate.gate({ taskId, reason, chosenReviewer: chosenRef! })
+      /** The Task's reviewer changed after this start read it (fix round 1, Important 2): it begins again with the one the
+       *  Task has now, and never opens a review with the one it read. */
+      const again = async (): Promise<void> => {
+        if (restarts >= MAX_REVIEWER_RESTARTS)
+          return void (await gate(`the reviewer of task ${taskId} kept changing while its review started. Ask again with \`tasks review\`.`))
+        c.log(`review of task=${taskId}: its reviewer changed while the review started; starting again with the one it has now`)
+        return begin(taskId, restarts + 1)
+      }
+      // **The range a review with a recorded head judges** (fix round 1, Important 1): from the Task's own base (its first
+      // attempt's) to the head its current revision's last attempt recorded, never the folder as it is now, where a sibling
+      // Task's commit or a person's own may have landed since. The Task's own reviewer always judges it; the automatic one
+      // once the folder's HEAD is not that head (or cannot be read), and is as it always was when nothing moved. The Host
+      // records an attempt's head after it ends, so a review that follows the work at once often has none, and reads the
+      // folder's HEAD, which is that work's.
+      const recorded = lifecycle ? undefined : impl.git?.head
+      const ownBase = taskBaseOf(st, taskId)
+      const folderHead = recorded !== undefined && c.headOf ? await c.headOf(cwd).catch(() => null) : undefined
+      const reviewHead = recorded !== undefined && (chosen !== undefined || (folderHead !== undefined && folderHead !== recorded)) ? recorded : undefined
+      const judged: Judged | undefined =
+        reviewHead === undefined
+          ? undefined
+          : { ...(ownBase !== undefined ? { base: ownBase } : {}), head: reviewHead, ...(folderHead !== reviewHead ? { moved: { now: folderHead ?? null } } : {}) }
       /** Settings' reviewers, or null when they could not be read (a Gate is open then) or this driver is disposed. */
       const readSettings = async (ext: ExternalReviewDeps, runs: ExternalReviews): Promise<ReviewerSettings | null> => {
         try {
           return await ext.settings()
         } catch (e) {
+          const why = e instanceof Error ? e.message : String(e)
           // A disposed driver opens no Gate either
           if (runs.disposed()) c.log(`external review of task=${taskId} not started: this driver has been disposed`)
-          else await gate(`could not read the reviewer setting: ${e instanceof Error ? e.message : String(e)}`)
+          else if (chosenRef !== undefined) await gateChosen(`could not read Settings for the chosen reviewer ${chosenRef}: ${why}. ${CHOSEN_ADVICE}`)
+          else await gate(`could not read the reviewer setting: ${why}`)
           return null
         }
       }
-      // **The Task's own reviewer decides every review of it** (Task.reviewer, from `tasks review` or `tasks delegate
-      // --reviewer`; universal agents Task 13), over the automatic choice and over Settings' reviewBy, which may be null. One
-      // that cannot run is a question for a person naming it: no other reviewer stands in. Its review records how it stands
-      // to the implementer, and the head it judges (the last attempt's, once the Host recorded it). Unset: everything below
-      // is as it always was.
-      const chosen = task.reviewer
-      const reviewHead = chosen !== undefined && !lifecycle ? impl.git?.head : undefined
       if (chosen !== undefined && 'agentId' in chosen) {
         if (!externalReviews || !c.external)
-          return void (await gate(`the chosen reviewer ${chosen.agentId} is an external agent, and this process runs no external reviews`))
+          return void (await gateChosen(`the chosen reviewer ${chosen.agentId} is an external agent, and this process runs no external reviews. ${CHOSEN_ADVICE}`))
         const settings = await readSettings(c.external, externalReviews)
         if (settings === null) return
         const reviewer = settings.reviewers.find((r) => r.id === chosen.agentId)
-        if (!reviewer) return void (await gate(`the chosen reviewer ${chosen.agentId} is not registered any more (Settings, Agents)`))
+        if (!reviewer) return void (await gateChosen(`the chosen reviewer ${chosen.agentId} is not registered any more (Settings, Agents). ${CHOSEN_ADVICE}`))
         const independence = independenceOf(workerOf(impl, settings.reviewers).instance, externalInstanceOf(reviewer)).label
         return void (await externalReviews.start({
           taskId,
           reviewer,
           cwd,
           implProvider: impl.provider,
-          buildPrompt: (p) => externalPromptOf(c, { taskId, cwd, ...p }),
-          gate,
+          buildPrompt: (p) => externalPromptOf(c, { taskId, cwd, ...p, ...(judged !== undefined ? { judged } : {}) }),
+          gate: gateChosen,
           chosenForTask: true,
-          record: { independence, ...(reviewHead !== undefined ? { reviewHead } : {}) }
+          record: { independence, ...(reviewHead !== undefined ? { reviewHead } : {}) },
+          madeFor: { reviewer: chosen, again }
         }))
       }
       // A reviewer registered in Settings (an external agent) needs no account, so this comes before the account lookup.
@@ -220,8 +274,10 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
             reviewer,
             cwd,
             implProvider: impl.provider,
-            buildPrompt: (p) => externalPromptOf(c, { taskId, cwd, ...p }),
-            gate
+            buildPrompt: (p) => externalPromptOf(c, { taskId, cwd, ...p, ...(judged !== undefined ? { judged } : {}) }),
+            gate,
+            ...(reviewHead !== undefined ? { record: { reviewHead } } : {}),
+            madeFor: { reviewer: undefined, again }
           }))
       }
       const accounts = await c.accounts()
@@ -239,7 +295,7 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
       if (chosen !== undefined) {
         // The chosen accounts, in their order, whatever provider the implementer had (reviewer.ts chosenAccountReviewer)
         const mine = chosenAccountReviewer({ accountIds: chosen.accountIds, accounts, loggedInIds: loggedIn })
-        if ('error' in mine) return void (await gate(mine.error))
+        if ('error' in mine) return void (await gateChosen(`${mine.error}. ${CHOSEN_ADVICE}`))
         picked = mine
         // The implementer's registration is not needed here: an account is never the same agent as an external one
         independence = independenceOf(workerOf(impl, []).instance, { kind: 'account', provider: mine.provider, accountIds: [mine.accountId] }).label
@@ -256,6 +312,8 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
       // fails gives no findings, never a review that does not start
       const read = lifecycle && diff && c.rangeDiff ? await c.rangeDiff(cwd, diff.base, diff.head).catch(() => null) : null
       const findings = read ? { ...weakeningFindings(read.diff), cut: read.truncated } : undefined
+      // The paths the judged range changes, for the brief; a read that fails lists none, never a review that does not start
+      const changedPaths = judged?.base !== undefined && c.rangeFiles ? await c.rangeFiles(cwd, judged.base, judged.head).catch(() => null) : null
       // Dispatch 를 먼저 커밋한다 — 세션을 띄우기 전에 id 가 있어야 spec 파일의 보고 문장에
       // 그것을 실을 수 있다. worker-start 가 같은 순서다(server.ts: openDispatch 커밋 → startWorker).
       //
@@ -273,6 +331,8 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
       const fresh = c.getState()
       const freshTask = fresh.tasks.find((t) => t.id === taskId)
       if (freshTask?.status !== 'reviewing') return
+      // The reviewer too: one chosen, or chosen again, since this start read the Task takes the review (fix round 1, I2)
+      if (!sameTaskReviewer(freshTask.reviewer, chosen)) return void (await again())
       const opened = openReviewDispatch(
         fresh,
         {
@@ -326,6 +386,7 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         checks: task.checks,
         previousIssues: task.reviewIssues,
         ...(diff ? { diff } : {}),
+        ...(judged !== undefined ? { judged: { ...judged, ...(changedPaths ? { changedPaths } : {}) } } : {}),
         ...(lifecycle ? { lifecycle: { ...(findings ? { findings } : {}), configurationNotes: configurationNotesOf(run?.githubState) } } : {}),
         suspiciousFiles: freshTask.suspiciousFiles,
         policyChanged: freshTask.policyChanged === true,
@@ -390,7 +451,7 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         // 검토 Dispatch 의 롤백은 gate() 안에 있다 — 커밋 뒤에 던지는 경로가 이 자리 하나가 아니기
         // 때문이다(그 이유는 gate 의 주석에 있다).
         return void (await gate(
-          `failed to start the reviewer: ${e instanceof Error ? e.message : String(e)}`
+          `failed to start ${chosenRef !== undefined ? `the chosen reviewer ${chosenRef}` : 'the reviewer'}: ${e instanceof Error ? e.message : String(e)}`
         ))
       }
       // 실제 세션 id 와 spec 경로로 Dispatch 를 메운다. **여기서도 최신 상태를 다시 읽는다** —
@@ -409,9 +470,10 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         `review started task=${taskId} provider=${picked.provider} dispatch=${opened.value.id}`
       )
     } catch (err) {
-      await gate(String(err))
+      await gate(chosenRef !== undefined ? `the review by the chosen reviewer ${chosenRef} could not start: ${String(err)}` : String(err))
     }
   }
+  const startReview = ({ taskId }: { taskId: string }): Promise<void> => begin(taskId, 0)
 
   return Object.assign(startReview, {
     externalInFlight: (): ReadonlySet<string> => externalReviews?.inFlight() ?? new Set<string>(),
@@ -422,24 +484,24 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
 
 /** The prompt of an external review (design 3.4 step 3): the automatic review's own, read from the state as it is now, with
  *  the verdict asked for inline and the diff embedded, because that reviewer has no astera CLI and no shell to run git in. */
-async function externalPromptOf(c: ReviewContext, a: { taskId: string; cwd: string; dispatchId: string; resultPath?: string }): Promise<string> {
+async function externalPromptOf(c: ReviewContext, a: { taskId: string; cwd: string; dispatchId: string; resultPath?: string; judged?: Judged }): Promise<string> {
   const st = c.getState()
   const task = st.tasks.find((t) => t.id === a.taskId)
   if (!task) throw new Error(`task ${a.taskId} is gone`)
   const lifecycle = isLifecycleTask(task)
   const run = st.runs.find((r) => r.id === task.runId)
   const brief = lifecycle ? lifecycleBriefOf(st, task) : { title: task.title, spec: task.spec }
-  // A lifecycle Task: the Run's base to the head Astera pushed. Any other Task: from where its first attempt began to HEAD.
-  // Not the last attempt's recorded head: the driver records it after that attempt ends, and this prompt is built moments
-  // later, before it has (final fix wave B2); the review runs in the implementer's folder right after the work, so HEAD is
-  // what would be recorded.
+  // A lifecycle Task: the Run's base to the head Astera pushed. Any other Task: from where its first attempt began to the
+  // head the review judges (`judged`, universal agents Task 13 fix round 1), the one its last attempt recorded, whatever
+  // landed in the folder since. Without one, HEAD: the driver records an attempt's head after it ends, and an automatic
+  // review's prompt is often built moments later, before it has (final fix wave B2), in the folder the work was just done
+  // in, whose HEAD is what would be recorded.
   let range: { base: string; head: string } | undefined
   if (lifecycle) {
     if (run?.git?.base !== undefined) range = { base: run.git.base, head: run.githubState?.lastPushedSha ?? 'HEAD' }
   } else {
-    const attempts = st.dispatches.filter((d) => d.taskId === a.taskId && !d.review).sort((x, y) => x.startedAt.localeCompare(y.startedAt))
-    const base = attempts.at(0)?.git?.base
-    if (base !== undefined) range = { base, head: 'HEAD' }
+    const base = taskBaseOf(st, a.taskId)
+    if (base !== undefined) range = { base, head: a.judged?.head ?? 'HEAD' }
   }
   /** A diff that cannot be read leaves the reviewer to read the files; that is said in the log, never swallowed. */
   const readDiff = async (r: { base: string; head: string }, o?: { maxBytes?: number }): Promise<{ diff: string; truncated: boolean } | null> => {
@@ -474,6 +536,7 @@ async function externalPromptOf(c: ReviewContext, a: { taskId: string; cwd: stri
     policyChanged: current.policyChanged === true,
     ...(a.resultPath !== undefined ? { resultPath: a.resultPath } : {}),
     report: 'inline',
+    ...(a.judged !== undefined ? { judged: a.judged } : {}),
     // An empty diff is no diff: the reviewer is told to read the files instead
     ...(diffRead && diffRead.diff.trim() !== '' ? { diffText: { text: diffRead.diff, truncated: diffRead.truncated } } : {})
   })

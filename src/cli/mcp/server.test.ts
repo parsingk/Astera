@@ -877,7 +877,8 @@ describe('the MCP server', () => {
     expect(calls).toEqual([{ cmd: 'tasks-review', args: { task: 'tsk_1', reviewer: 'acc_x1', revision: 2, requireIndependent: true }, request: 'req-1' }])
     await client.callTool({ name: 'request_review', arguments: { taskId: 'tsk_1', reviewer: 'ext_0000000b', requireIndependent: false } })
     expect(calls[1]).toEqual({ cmd: 'tasks-review', args: { task: 'tsk_1', reviewer: 'ext_0000000b' } })
-    for (const args of [{ taskId: 'tsk_1', reviewer: '' }, { taskId: 'tsk_1', reviewer: 'acc_x1', revision: 0 }, { taskId: 'tsk_1' }])
+    // Fix round 1, minor 6: the reviewer is an id, bound as every other id is
+    for (const args of [{ taskId: 'tsk_1', reviewer: '' }, { taskId: 'tsk_1', reviewer: 'a'.repeat(201) }, { taskId: 'tsk_1', reviewer: 'acc_x1', revision: 0 }, { taskId: 'tsk_1' }])
       expect((await client.callTool({ name: 'request_review', arguments: args })).isError, JSON.stringify(args)).toBe(true)
     expect(calls).toHaveLength(2)
     const { tools } = await client.listTools()

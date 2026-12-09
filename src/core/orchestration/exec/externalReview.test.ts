@@ -114,6 +114,8 @@ interface RigOpts {
   implGit?: { base: string; head: string }
   /** More registrations in Settings beside the rig's reviewer */
   extraReviewers?: ExternalReviewer[]
+  /** How the folder's HEAD is read (ReviewContext.headOf) */
+  headOf?: ReviewContext['headOf']
 }
 
 function rig(o: RigOpts = {}) {
@@ -256,6 +258,7 @@ function rig(o: RigOpts = {}) {
     startWorker,
     specsDir,
     ...(o.rangeDiff ? { rangeDiff: o.rangeDiff } : {}),
+    ...(o.headOf ? { headOf: o.headOf } : {}),
     external
   }
   const start = createReviewStarter(ctx)
@@ -1002,6 +1005,76 @@ describe('createReviewStarter with an external reviewer', () => {
       expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x1' })
       expect(h.review()).toMatchObject({ accountId: 'x1', provider: 'codex', independence: 'cross-agent' })
       expect(h.review()).not.toHaveProperty('externalReviewer')
+    })
+
+    // Fix round 1, Important 1: the range ends at the head the work recorded, whatever landed in the folder since
+    it('a completed Task reviewed after a sibling commit landed in its folder is shown its own range, ending at its head', async () => {
+      const h = rig({
+        taskReviewer: { agentId: REVIEWER.id },
+        rangeDiff: (cwd, base, head, o) => readRangeDiff(cwd, base, head, o),
+        headOf: async (cwd) => gitSync(cwd, ['rev-parse', 'HEAD'])
+      })
+      const g = (args: string[]): string => gitSync(h.implCwd, args)
+      g(['init', '-q'])
+      g(['config', 'user.email', 't@t'])
+      g(['config', 'user.name', 't'])
+      g(['config', 'core.autocrlf', 'false'])
+      fs.writeFileSync(path.join(h.implCwd, 'a.txt'), 'one\n')
+      g(['add', '-A'])
+      g(['commit', '-q', '-m', 'base'])
+      const base = g(['rev-parse', 'HEAD'])
+      fs.writeFileSync(path.join(h.implCwd, 'a.txt'), 'the changed line\n')
+      g(['commit', '-q', '-am', 'work'])
+      const head = g(['rev-parse', 'HEAD'])
+      // A sibling Task's commit lands in the same folder after the work ended
+      fs.writeFileSync(path.join(h.implCwd, 'sibling.txt'), 'the sibling line\n')
+      g(['add', '-A'])
+      g(['commit', '-q', '-m', 'sibling'])
+      const moved = g(['rev-parse', 'HEAD'])
+      h.setState({ ...h.state(), dispatches: h.state().dispatches.map((d) => (d.taskId === h.taskId && !d.review ? { ...d, git: { base, head } } : d)) })
+      await h.run()
+      expect(h.review()).toMatchObject({ reviewHead: head })
+      const prompt = h.prompts()[0]
+      expect(prompt).toContain('+the changed line')
+      expect(prompt).not.toContain('the sibling line')
+      // The folder's move is said, so a file read there is not taken for this work
+      expect(prompt).toContain(moved)
+      expect(prompt).toContain(head)
+    }, 30_000)
+
+    // Fix round 1, Important 2: the reviewer is read again just before the review opens
+    it('a reviewer changed while the external start began is started over with: the new one reviews, never the old', async () => {
+      const h = rig({ taskReviewer: { agentId: REVIEWER.id }, hold: 'path' })
+      const starting = h.start({ taskId: h.taskId })
+      await sleep(30)
+      h.setState({ ...h.state(), tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, reviewer: { accountIds: ['x1'] } } : t)) })
+      h.release()
+      await starting
+      await h.start.externalIdle()
+      expect(h.spawned).toEqual([])
+      expect(h.history.flatMap((s) => s.dispatches).some((d) => d.review && d.externalReviewer !== undefined)).toBe(false)
+      expect(h.startWorker).toHaveBeenCalledTimes(1)
+      expect(h.review()).toMatchObject({ accountId: 'x1', provider: 'codex' })
+    })
+
+    it('a reviewer chosen while Settings’ external reviewer was starting takes the review from it', async () => {
+      const h = rig({ hold: 'path' })
+      const starting = h.start({ taskId: h.taskId })
+      await sleep(30)
+      h.setState({ ...h.state(), tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, reviewer: { accountIds: ['x1'] } } : t)) })
+      h.release()
+      await starting
+      await h.start.externalIdle()
+      expect(h.spawned).toEqual([])
+      expect(h.review()).toMatchObject({ accountId: 'x1' })
+    })
+
+    it('a sandbox refusal of a chosen external reviewer is marked as one `tasks review` may choose again over', async () => {
+      const h = rig({ implSandboxKind: 'sandbox', reviewBy: null, taskReviewer: { agentId: REVIEWER.id } })
+      await h.run()
+      expect(h.task().status).toBe('blocked')
+      expect(h.gateText()).toContain('Choose another reviewer for it with `tasks review`')
+      expect(h.state().gates[0]).toMatchObject({ chosenReviewer: REVIEWER.id })
     })
 
     it('a chosen registration that is gone opens a question naming it, and no other reviewer stands in', async () => {

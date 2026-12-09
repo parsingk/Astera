@@ -12510,7 +12510,10 @@ describe('tasks-review (task-review)', () => {
     for (const status of ['ready', 'pending', 'dispatched', 'failed', 'blocked'] as const) {
       const x = setup(seeded({}, { status }))
       const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
-      expect(r, status).toEqual({ status: 409, body: { error: `task tA is ${status}; only a completed Task, or one whose review is still to come, takes a review` } })
+      expect(r, status).toEqual({
+        status: 409,
+        body: { error: `task tA is ${status}; only a completed Task, one whose review is still to come, or one blocked because its chosen reviewer could not start takes a review` }
+      })
     }
   })
 
@@ -12557,6 +12560,39 @@ describe('tasks-review (task-review)', () => {
       expect((await x.as(person, args)).status, JSON.stringify(args)).toBe(400)
     expect(await x.as(person, { task: 'nope', reviewer: 'x1' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
     expect(x.task().status).toBe('completed')
+  })
+
+  // Fix round 1, minor 2: a Task blocked because its chosen reviewer could not start is pointed at another, not left there
+  it('a Task blocked because its chosen reviewer could not start takes another: its question is closed and the review starts', async () => {
+    const s = seeded({}, { status: 'blocked', reviewer: { agentId: EXT_B.id }, reviewRequested: true })
+    const gate = { id: 'gat_r', runId: 'rR', taskId: 'tA', question: 'the chosen reviewer ext_0000000b is not registered any more', status: 'open' as const, createdAt: NOW, chosenReviewer: EXT_B.id }
+    const x = setup({ ...s, gates: [gate] })
+    const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } })
+    expect(x.task()).toMatchObject({ status: 'reviewing', reviewer: { accountIds: ['x1'] } })
+    expect(x.deps.getState().gates[0]).toMatchObject({ status: 'resolved', resolvedAt: NOW })
+    expect(x.deps.getState().gates[0].resolution).toContain('superseded')
+    expect(x.started).toEqual(['tA'])
+    // Blocked for anything else stays a 409, and so does a question about a reviewer it was not chosen for
+    const other = setup({ ...s, gates: [{ ...gate, chosenReviewer: undefined, question: 'pick one' }] })
+    expect((await other.as(person, { task: 'tA', reviewer: 'x1' })).status).toBe(409)
+    expect(other.task().status).toBe('blocked')
+    expect(other.deps.getState().gates[0].status).toBe('open')
+  })
+
+  // Fix round 1, minor 3: nothing places the repair a verdict asks for in a Run a person drives from their own shell
+  it('in a Run nobody places, the answer says the verdict’s next attempt is started by hand', async () => {
+    const x = setup(seeded({}, {}, { autoDispatch: undefined }))
+    const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ placedBy: 'hand' })
+    expect((r.body as { note: string }).note).toContain('worker-start --task tA')
+    // A Run Astera places says nothing of it
+    const placed = await setup(seeded()).as(person, { task: 'tA', reviewer: 'x1' })
+    expect(placed.body).not.toHaveProperty('placedBy')
+    // The public shape keeps both
+    expect(publicFor('tasks-review', r.body)).toMatchObject({ placedBy: 'hand', note: (r.body as { note: string }).note })
   })
 
   it('a process that runs no reviews refuses', async () => {

@@ -1320,12 +1320,18 @@ with 5. From inside a sandboxed session, a task whose worker would not start in 
 account id or a registered external agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as
 eligible, whichever agent did the work. No pair of agents is preferred. The reviewer is kept as the task's own, so
 every later review of the task is that reviewer's too, whatever Settings chooses (an external reviewer chosen there
-included). A completed task goes back to reviewing and Astera starts the review of its current revision, at the head
-its last attempt recorded; the tasks waiting on it go back to pending until it completes again, and a run that has
-ended runs again. The verdict is read as every review's is: a blocking finding sends the task to a repair or a
+included). A completed task goes back to reviewing and Astera starts the review of its current revision; the tasks
+waiting on it go back to pending until it completes again, and a run that has ended runs again. The reviewer judges the
+range from the task's own base to the head its last attempt recorded (`git diff <base>..<head>`, in its brief with the
+paths it changes), not the folder as it is now: when the folder has moved on since, by another task's commit or your
+own, the brief says so and has the reviewer read files at that head (`git show <head>:<path>`); an external reviewer is
+shown that range's diff. The verdict is read as every review's is: a blocking finding sends the task to a repair or a
 question, within the current revision's budget. A task that is validating, or reviewing before its review has
-started, keeps the reviewer for the review still to come, and nothing starts now (`queued: true`). The answer is the
-task and the review:
+started, keeps the reviewer for the review still to come, and nothing starts now (`queued: true`). A task blocked
+because its chosen reviewer could not start (signed out, no longer registered, refused by the sandbox, or Settings
+could not be read; the question names it) takes another the same way: that question is closed as superseded and the
+review starts. In a run a person made with `run-create` from their own shell, the answer adds `placedBy: "hand"` and a
+`note`: what the verdict sends back is theirs to start with `worker-start`. The answer is the task and the review:
 
 ```json
 {"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"reviewing","reviewer":{"accountIds":["acc_x1"]}},"review":{"reviewer":"acc_x1","independence":{"sameAgent":false,"sameProvider":false,"label":"cross-agent"}}}}
@@ -1337,8 +1343,8 @@ external agent's entry), and the `label`, `cross-agent` or `same-agent-separate-
 models behind them differ. The review records the label, and `tasks result` shows it beside the review.
 `--require-independent` refuses the agent that did the work with a 6 (`the reviewer is the same agent that did the
 work`). `--revision <n>` says which revision you mean: an earlier one is a 6 (`revision <n> is superseded`), since an
-old revision's result never stands for the work now, and one above the task's is a 2. It is a 6 for any other status,
-while a review of the task is running, while the run or its job is paused, and for the reasons `tasks revise` gives:
+old revision's result never stands for the work now, and one above the task's is a 2. It is a 6 for any other status
+(a task blocked for another reason included), while a review of the task is running, while the run or its job is paused, and for the reasons `tasks revise` gives:
 a lifecycle task carrying the run through GitHub, a task built on it that has started, the folder its work was done
 in gone, nobody to follow the verdict up (`then ask for the review`), and for a completed task once its run was merged
 or carried through GitHub. A reviewer that may not take the role is a 2 with its reason, and an id nothing has is a 4.

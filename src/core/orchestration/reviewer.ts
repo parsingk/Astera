@@ -5,7 +5,7 @@ import { catalogIdOf } from '../agents/catalog'
 import type { AgentInstance } from '../agents/resolve'
 import { PROVIDERS, providerOf } from '../providers/meta'
 import type { Account, Provider } from '../types'
-import type { ReviewIndependence } from './types'
+import type { ReviewIndependence, Task } from './types'
 
 /** 구현자와 **다른** provider 의 계정 하나. 없으면 null(그것이 Gate 가 된다).
  *
@@ -47,6 +47,16 @@ export function chosenAccountReviewer(a: {
   return { provider: providerOf(signedIn), accountId: signedIn.id }
 }
 
+/** Whether two `Task.reviewer` values choose the same reviewer: both unset, the same external agent, or the same accounts
+ *  in the same order. The review start asks it of the Task as it is just before it opens the review, against the one it
+ *  started for (universal agents Task 13, fix round 1): a reviewer changed in between is started over with, never
+ *  passed over. */
+export function sameTaskReviewer(a: Task['reviewer'], b: Task['reviewer']): boolean {
+  if (a === undefined || b === undefined) return a === b
+  if ('agentId' in a) return 'agentId' in b && a.agentId === b.agentId
+  return 'accountIds' in b && a.accountIds.length === b.accountIds.length && a.accountIds.every((id, i) => b.accountIds[i] === id)
+}
+
 export interface Independence {
   /** The same external registration, or accounts of one provider that share an account (or are the same set). */
   sameAgent: boolean
@@ -66,6 +76,8 @@ export function independenceOf(implementer: AgentInstance, reviewer: AgentInstan
   let sameAgent = false
   if (implementer.kind === 'external' && reviewer.kind === 'external') sameAgent = implementer.id === reviewer.id
   else if (implementer.kind === 'account' && reviewer.kind === 'account' && implementer.provider === reviewer.provider) {
+    // A shared account, or the same set: two that name no account are the provider's own default, one agent. Not knowing
+    // is taken as the same agent, never as independence
     const theirs = new Set(reviewer.accountIds)
     const sameSet = implementer.accountIds.length === reviewer.accountIds.length && implementer.accountIds.every((id) => theirs.has(id))
     sameAgent = sameSet || implementer.accountIds.some((id) => theirs.has(id))

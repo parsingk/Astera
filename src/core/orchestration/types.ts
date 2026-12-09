@@ -728,9 +728,10 @@ export interface Dispatch {
   review?: boolean
   /** The head a lifecycle Task's review reads: the Run's pushed head when the review opened, the one its spec's diff
    *  names (GitHub lifecycle G5b). Merge-ready needs it to be the PR's head; the Host records `git.head` only after the
-   *  Dispatch ended, too late for the verdict. For another Task whose own reviewer (Task.reviewer) took the review
-   *  (universal agents Task 13), the head its current revision's last attempt recorded, when the Host had recorded one:
-   *  a record of what was judged, which nothing gates on. */
+   *  Dispatch ended, too late for the verdict. For another Task (universal agents Task 13, fix round 1), the head its
+   *  current revision's last attempt recorded, when the Host had recorded one and the review judges it: always when the
+   *  Task's own reviewer (Task.reviewer) took the review, and for the automatic one once the folder moved past it. The
+   *  reviewer is shown the range from the Task's own base to it (exec/review.ts `judged`). */
   reviewHead?: string
   /** Who really reviewed, when this review Dispatch was an external reviewer's (a third-party agent over ACP) and
    *  not the built-in Claude/Codex cross-review: a snapshot of the registered reviewer's id and name when it opened,
@@ -807,6 +808,10 @@ export interface Gate {
   /** Who answered it: a person, the coordinator, Astera itself, or a caller the Host cannot tell. Stamped by the Host's
    *  commit path (`stampActedBy`); the journal holds the full actor. */
   resolvedBy?: ActorGroup
+  /** The review could not start because the Task's own reviewer (Task.reviewer) cannot run: this names it, as `tasks
+   *  review` took it (universal agents Task 13, fix round 1). `tasks review` may choose a reviewer again over such a
+   *  Gate, which it closes as superseded. Absent on every other Gate. Not public. */
+  chosenReviewer?: string
 }
 
 /** Who acted on a Gate or forced a completion, as a group. No session id, address or pairing name rides on it. */

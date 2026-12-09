@@ -89,7 +89,7 @@ function carriedToGitHub(s: OrchState, run: JobRun): boolean {
  *  (a coordinator whose stop is pending is on its way out, so it counts as gone). A Run that never had a driver (a
  *  person's run-create from their own shell) is the person's: `'hand'`, placed by hand with `worker-start` as its first
  *  attempt was. `alive` is the Host's session registry; without it every recorded driver is taken to run. */
-function placementOf(s: OrchState, task: Task, run: JobRun, now: string, alive?: (sessionId: string) => boolean): 'astera' | 'driver' | 'hand' | 'nobody' {
+export function placementOf(s: OrchState, task: Task, run: JobRun, now: string, alive?: (sessionId: string) => boolean): 'astera' | 'driver' | 'hand' | 'nobody' {
   const job = jobOf(s, run)
   if (task.hostPlaced === true || placedByApp(job, run)) return 'astera'
   if (job?.coordinatorAccountId === undefined && run.coordinatorSessionId === undefined && run.externalCoordinatorSessionId === undefined)

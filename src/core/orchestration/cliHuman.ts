@@ -1168,8 +1168,10 @@ ${data.deduplicated === true ? `revised before with this key: still revision ${S
       const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
       const review = data.review !== null && typeof data.review === 'object' ? (data.review as Record<string, unknown>) : {}
       const independence = review.independence !== null && typeof review.independence === 'object' ? (review.independence as Record<string, unknown>) : {}
+      // A Run a person drives by hand: the note says what a verdict sends back is theirs to start
+      const note = typeof data.note === 'string' && data.note !== '' ? `\n${data.note}` : ''
       return `${fields(task)}
-reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}`
+reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${note}`
     }
     case 'projects-find':
     case 'runs-get':
