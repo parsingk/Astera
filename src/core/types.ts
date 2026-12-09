@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetLoss, GitResetMode, GitSearchReply, GitSearchRequest, GitFileHistory, GitCompare, GitBlame, GitRebasePlan, GitRebaseRequest, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteAdd, GitRemoteRef, GitResetLoss, GitResetMode, GitSearchReply, GitSearchRequest, GitFileHistory, GitCompare, GitBlame, GitRebasePlan, GitRebaseRequest, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1903,8 +1903,8 @@ export interface CoreApi {
     /** null before the first commit. */
     amendInfo(root: string): Promise<GitAmendInfo | null>
     // Remotes, branches and tags (design §8). A remote is one `git remote` lists; names are ones git takes.
-    /** Every remote; the only write that can be cancelled. */
-    fetch(root: string, o: { prune: boolean }): Promise<GitWriteReply>
+    /** Every remote, or the one named; the only write that can be cancelled. */
+    fetch(root: string, o: { prune: boolean; remote?: string }): Promise<GitWriteReply>
     /** Stops the root's running and waiting fetches; each answers `cancelled`. */
     cancelFetch(root: string): Promise<void>
     /** Whether Pull rebases by default (`pull.rebase`). */
@@ -1914,6 +1914,11 @@ export interface CoreApi {
     push(root: string, req: GitPushRequest): Promise<GitWriteReply>
     /** Ask the person first. */
     deleteRemoteRef(root: string, ref: GitRemoteRef): Promise<GitWriteReply>
+    /** Adds a remote without fetching it (design §10). */
+    addRemote(root: string, req: GitRemoteAdd): Promise<GitWriteReply>
+    renameRemote(root: string, req: { from: string; to: string }): Promise<GitWriteReply>
+    /** Ask the person first: its remote-tracking branches go with it. */
+    removeRemote(root: string, name: string): Promise<GitWriteReply>
     /** `exists` when a local branch of that name tracks something else. */
     checkout(root: string, req: GitCheckoutRequest): Promise<GitWriteReply>
     /** start: HEAD or a commit hash. */

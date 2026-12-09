@@ -82,6 +82,18 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect(refs.remotes.find((r) => r.name === 'origin')!.branches.map((b) => b.name)).toEqual(['main'])
   })
 
+  it('readRefs gives each remote its URL, the first when it has two, and a name with dots in it', async () => {
+    const repo = await makeRepo('astera-gp-')
+    gitSync(repo, ['remote', 'add', 'mirror', 'https://example.invalid/m.git'])
+    gitSync(repo, ['config', '--add', 'remote.mirror.url', 'https://example.invalid/second.git'])
+    gitSync(repo, ['remote', 'add', 'up.stream', 'git@example.invalid:u.git'])
+    const refs = (await readRefs(repo))!
+    expect(refs.remotes.map((r) => [r.name, r.url])).toEqual([
+      ['mirror', 'https://example.invalid/m.git'],
+      ['up.stream', 'git@example.invalid:u.git'],
+    ])
+  })
+
   it('readPullRebase reads merges and true as rebase, false and unset as merge', async () => {
     const repo = await makeRepo('astera-gp-')
     expect(await readPullRebase(repo)).toBe(false)
@@ -281,7 +293,7 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
       ['feat/x', false, null, null, null],
       ['main', true, 'origin/main', 0, 0],
     ])
-    expect(refs.remotes).toEqual([{ name: 'origin', branches: [{ name: 'main', tip: head(repo) }] }])
+    expect(refs.remotes).toEqual([{ name: 'origin', url: gitSync(repo, ['config', '--get', 'remote.origin.url']), branches: [{ name: 'main', tip: head(repo) }] }])
     expect(refs.tags).toEqual([{ name: 'v1', tip: head(repo) }])
     expect(refs.stashes).toEqual([{ ref: 'stash@{0}', hash: gitSync(repo, ['rev-parse', 'stash@{0}']), message: 'On main: keep this' }])
   })

@@ -4252,5 +4252,8 @@ export const en: Record<keyof typeof ko, string> = {
   'git.irebase.emptyMessage': 'An edited message is empty',
   'git.irebase.orphanFold': 'A row melds into nothing: no kept commit above it',
   'git.irebase.allDropped': 'Every commit cannot be dropped. Use reset to throw them all away',
-  'git.menu.interactiveRebase': 'Interactive rebase of later commits…'
+  'git.menu.interactiveRebase': 'Interactive rebase of later commits…',
+  'git.write.running.remote': 'Changing the remotes…',
+  'git.write.running.submodule': 'Updating the submodule…',
+  'git.write.running.flow': 'Running Git-flow…'
 }

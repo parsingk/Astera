@@ -3,7 +3,7 @@
 // fetch carries a signal. A recording `run` answers.
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { GitResult } from '../../core/worktrees/git'
-import { deleteRemoteRef, fetch, pull, push } from './remotes'
+import { addRemote, deleteRemoteRef, fetch, pull, push, removeRemote, renameRemote } from './remotes'
 
 type Opts = { cwd?: string; timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal }
 type Call = { args: string[]; opts?: Opts }
@@ -80,5 +80,21 @@ describe('the git the Git panel reaches remotes with', () => {
     expect(p.opts?.signal).toBeUndefined()
     expect(u.args.slice(u.args.indexOf('push'))).toEqual(['push', '--porcelain', '--force-with-lease', '--force-if-includes', '--tags', 'origin', 'refs/heads/main:refs/heads/main'])
     expect(u.opts?.signal).toBeUndefined()
+  })
+
+  it('remote names and URLs follow --, and a named fetch takes that remote without --all, with no prompt', async () => {
+    const r = recorder()
+    await addRemote('C:/repo', { name: 'mirror', url: 'https://example.invalid/m.git' }, r.run)
+    await renameRemote('C:/repo', 'mirror', 'home', r.run)
+    await removeRemote('C:/repo', 'home', r.run)
+    await fetch('C:/repo', { prune: true, remote: 'home' }, new AbortController().signal, r.run)
+    const tail = (w: string): string[][] => r.calls.filter((c) => c.args.includes(w)).map((c) => c.args.slice(c.args.indexOf(w)))
+    expect(tail('remote')).toEqual([
+      ['remote', 'add', '--', 'mirror', 'https://example.invalid/m.git'],
+      ['remote', 'rename', '--', 'mirror', 'home'],
+      ['remote', 'remove', '--', 'home'],
+    ])
+    expect(tail('fetch')).toEqual([['fetch', '--prune', '--', 'home']])
+    expect(r.calls.find((c) => c.args.includes('fetch'))!.opts?.env?.GIT_TERMINAL_PROMPT).toBe('0')
   })
 })

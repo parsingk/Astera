@@ -1,12 +1,12 @@
-// What the Git panel does with remotes (git panel design §8): fetch, pull, push, and deleting a branch or tag on a
-// remote. git is never given a terminal to prompt on (design Constraints): every call here runs with
-// GIT_TERMINAL_PROMPT=0, and ssh in batch mode unless the person set an ssh command of their own. A fetch can be
-// cancelled; pull and push are writes and run to the end. Remote names reach here checked against `git remote`, ref
-// names against badRefName (ipc.ts). None throws.
+// What the Git panel does with remotes (git panel design §8, §10): fetch, pull, push, deleting a branch or tag on a
+// remote, and adding, renaming and removing a remote. git is never given a terminal to prompt on (design Constraints):
+// every network call here runs with GIT_TERMINAL_PROMPT=0, and ssh in batch mode unless the person set an ssh command of
+// their own. A fetch can be cancelled; pull and push are writes and run to the end. Remote names reach here checked
+// against `git remote` (a new one, and ref names, against badRefName; a URL in ipc.ts). None throws.
 import { git, GIT_WRITE_TIMEOUT_MS } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF } from '../../core/git/changes'
 import { pushFailure } from '../../core/git/writeReply'
-import type { GitPullRequest, GitPushRequest, GitRemoteRef, GitWriteReply } from '../../core/git/panelTypes'
+import type { GitPullRequest, GitPushRequest, GitRemoteAdd, GitRemoteRef, GitWriteReply } from '../../core/git/panelTypes'
 import { startStopping, thrown, write, type Run } from './writes'
 
 const OK: GitWriteReply = { ok: true }
@@ -42,9 +42,38 @@ export async function networkEnv(root: string, run: Run = git): Promise<Record<s
 
 /** Every remote (`--all`), pruning remote-tracking branches gone from the remote when asked. The only call here that
  *  can be cancelled: it moves remote-tracking refs, never a working file. */
-export async function fetch(root: string, o: { prune: boolean }, signal: AbortSignal, run: Run = git): Promise<GitWriteReply> {
+export async function fetch(root: string, o: { prune: boolean; remote?: string }, signal: AbortSignal, run: Run = git): Promise<GitWriteReply> {
   try {
-    return await write(root, ['fetch', '--all', ...(o.prune ? ['--prune'] : [])], run, { env: await networkEnv(root, run), signal })
+    const which = o.remote === undefined ? ['--all'] : []
+    const after = o.remote === undefined ? [] : ['--', o.remote]
+    return await write(root, ['fetch', ...which, ...(o.prune ? ['--prune'] : []), ...after], run, { env: await networkEnv(root, run), signal })
+  } catch (e) {
+    return thrown(e)
+  }
+}
+
+/** A remote, without fetching it (no `-f`): adding reaches no server. */
+export async function addRemote(root: string, req: GitRemoteAdd, run: Run = git): Promise<GitWriteReply> {
+  try {
+    return await write(root, ['remote', 'add', '--', req.name, req.url], run)
+  } catch (e) {
+    return thrown(e)
+  }
+}
+
+/** git moves the remote-tracking refs and every `branch.<b>.remote` that named it. */
+export async function renameRemote(root: string, from: string, to: string, run: Run = git): Promise<GitWriteReply> {
+  try {
+    return await write(root, ['remote', 'rename', '--', from, to], run)
+  } catch (e) {
+    return thrown(e)
+  }
+}
+
+/** git drops the remote-tracking refs and the upstream settings that named it; the server is not reached. */
+export async function removeRemote(root: string, name: string, run: Run = git): Promise<GitWriteReply> {
+  try {
+    return await write(root, ['remote', 'remove', '--', name], run)
   } catch (e) {
     return thrown(e)
   }

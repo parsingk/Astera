@@ -4508,5 +4508,8 @@ export const ko = {
   'git.irebase.emptyMessage': '고친 메시지가 비어 있습니다',
   'git.irebase.orphanFold': '합칠 앞 커밋이 없는 줄이 있습니다',
   'git.irebase.allDropped': '모든 커밋을 뺄 수는 없습니다. 모두 버리려면 리셋을 쓰세요',
-  'git.menu.interactiveRebase': '이후 커밋 대화형 리베이스…'
+  'git.menu.interactiveRebase': '이후 커밋 대화형 리베이스…',
+  'git.write.running.remote': '원격 설정을 바꾸는 중…',
+  'git.write.running.submodule': '서브모듈을 업데이트하는 중…',
+  'git.write.running.flow': 'Git-flow 작업 중…'
 } as const

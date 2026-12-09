@@ -63,6 +63,9 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     pull: vi.fn(async () => ok),
     push: vi.fn(async () => ok),
     deleteRemoteRef: vi.fn(async () => ok),
+    addRemote: vi.fn(async () => ok),
+    renameRemote: vi.fn(async () => ok),
+    removeRemote: vi.fn(async () => ok),
   }
   const refWrites = {
     checkout: vi.fn(async () => ok),
@@ -589,6 +592,41 @@ describe('Git panel write IPC', () => {
     await call('gitPanel.reset', root, { hash: 'abc1234', mode: 'soft' })
     await new Promise((r) => setTimeout(r, 0))
     expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['merge', 'rebase', 'cherryPick', 'revert', 'reset'])
+  })
+
+  it('a remote to add needs a name git takes and a URL that is no option, one line, at most 2048 characters', async () => {
+    const { call, remotes } = setup({ allowed: ['/repo'] })
+    for (const name of ['-x', 'a b', 'a:b', '']) await expect(call('gitPanel.addRemote', root, { name, url: 'https://x/y.git' }), name).rejects.toThrow('gitPanel:')
+    for (const url of ['', '-uupload', 'https://x/y.git' + String.fromCharCode(10) + 'x', 'h'.repeat(2049), 7]) await expect(call('gitPanel.addRemote', root, { name: 'up', url }), String(url).slice(0, 12)).rejects.toThrow('gitPanel: url')
+    noCall(remotes)
+    await call('gitPanel.addRemote', root, { name: 'up', url: 'git@example.invalid:u.git' })
+    expect(remotes.addRemote).toHaveBeenCalledWith(root, { name: 'up', url: 'git@example.invalid:u.git' })
+  })
+
+  it('renames, removes and fetches only a configured remote, and renames it only to a name git takes', async () => {
+    const { call, remotes } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.renameRemote', root, { from: 'gone', to: 'x' })).rejects.toThrow('gitPanel: remote is not configured')
+    await expect(call('gitPanel.renameRemote', root, { from: 'origin', to: '-x' })).rejects.toThrow('is not a ref name git takes')
+    await expect(call('gitPanel.removeRemote', root, 'gone')).rejects.toThrow('gitPanel: remote is not configured')
+    await expect(call('gitPanel.fetch', root, { prune: false, remote: 'gone' })).rejects.toThrow('gitPanel: remote is not configured')
+    noCall(remotes)
+    await call('gitPanel.renameRemote', root, { from: 'mirror', to: 'home' })
+    expect(remotes.renameRemote).toHaveBeenCalledWith(root, 'mirror', 'home')
+    await call('gitPanel.removeRemote', root, 'origin')
+    expect(remotes.removeRemote).toHaveBeenCalledWith(root, 'origin')
+    await call('gitPanel.fetch', root, { prune: true, remote: 'mirror' })
+    expect(remotes.fetch).toHaveBeenLastCalledWith(root, { prune: true, remote: 'mirror' }, expect.anything())
+    await call('gitPanel.fetch', root, { prune: true })
+    expect(remotes.fetch).toHaveBeenLastCalledWith(root, { prune: true }, expect.anything())
+  })
+
+  it('remote writes run in the queue as remote', async () => {
+    const { call, events } = setup({ allowed: ['/repo'] })
+    await call('gitPanel.addRemote', root, { name: 'up', url: 'https://x/y.git' })
+    await call('gitPanel.renameRemote', root, { from: 'mirror', to: 'home' })
+    await call('gitPanel.removeRemote', root, 'origin')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['remote', 'remote', 'remote'])
   })
 
   it('each new write runs in the queue under its kind', async () => {

@@ -6,7 +6,7 @@ const status = (over: Partial<GitStatusSummary>): GitStatusSummary => ({ branch:
 const row = (over: Partial<GitBranchRow>): GitBranchRow => ({ name: 'main', current: true, upstream: null, ahead: null, behind: null, tip: 'c1', merged: true, ...over })
 const refs = (remotes: Record<string, string[]>): GitSidebarRefs => ({
   branches: [],
-  remotes: Object.entries(remotes).map(([name, branches]) => ({ name, branches: branches.map((b) => ({ name: b, tip: 'c' })) })),
+  remotes: Object.entries(remotes).map(([name, branches]) => ({ name, url: null, branches: branches.map((b) => ({ name: b, tip: 'c' })) })),
   tags: [],
   stashes: [],
 })

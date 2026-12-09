@@ -22,7 +22,7 @@ const html = renderToStaticMarkup(
         { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 0, tip: 'a'.repeat(40), merged: true },
         { name: 'feat/x', current: false, upstream: null, ahead: null, behind: null, tip: 'b'.repeat(40), merged: false }
       ],
-      remotes: [{ name: 'origin', branches: [{ name: 'main', tip: 'c'.repeat(40) }] }, { name: 'mirror', branches: [] }],
+      remotes: [{ name: 'origin', url: null, branches: [{ name: 'main', tip: 'c'.repeat(40) }] }, { name: 'mirror', url: null, branches: [] }],
       tags: [{ name: 'v1.0', tip: 'd'.repeat(40) }],
       stashes: [
         { ref: 'stash@{0}', hash: 'c'.repeat(40), message: 'WIP on main: experiment' },

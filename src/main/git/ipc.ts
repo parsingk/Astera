@@ -21,6 +21,7 @@ import {
   type GitRebaseRequest,
   type GitRebaseStep,
   type GitRefTarget,
+  type GitRemoteAdd,
   type GitRemoteRef,
   type GitResetMode,
   type GitSearchRequest,
@@ -50,7 +51,7 @@ export interface GitPanelIpcDeps {
   watcher: { watch(root: string): Promise<void>; unwatch(): Promise<void> }
   reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readStashDetail' | 'readDiff' | 'readWorkTrees' | 'readAmendInfo' | 'readRemoteNames' | 'readPullRebase' | 'readOperation' | 'readLeaving'>
   writes: Pick<typeof Writes, 'stage' | 'unstage' | 'discard' | 'applyLines' | 'commit'>
-  remotes: Pick<typeof Remotes, 'fetch' | 'pull' | 'push' | 'deleteRemoteRef'>
+  remotes: Pick<typeof Remotes, 'fetch' | 'pull' | 'push' | 'deleteRemoteRef' | 'addRemote' | 'renameRemote' | 'removeRemote'>
   refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
   operations: Pick<typeof Operations, 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'continueOperation' | 'abortOperation' | 'skipOperation' | 'resolveSide' | 'markResolved'>
   stash: Pick<typeof Stash, 'stashSave' | 'applyStash' | 'dropStash' | 'stashSwitch'>
@@ -79,6 +80,8 @@ const ROWS_MAX = 100_000
 const MESSAGE_MAX = 64 * 1024
 /** Branches, or tag names, in one push. */
 const PUSH_REFS_MAX = 100
+/** A remote URL as typed: well past any real one. */
+const URL_MAX = 2048
 
 function str(v: unknown, what: string): string {
   if (typeof v !== 'string' || v === '') throw new Error(`gitPanel: ${what} must be a non-empty string`)
@@ -169,6 +172,17 @@ function bool(v: unknown, what: string): boolean {
 /** A branch or tag name git takes, which no git command reads as an option or a refspec. */
 function refName(v: unknown, what: string): string {
   if (typeof v !== 'string' || badRefName(v)) throw new Error(`gitPanel: ${what} is not a ref name git takes`)
+  return v
+}
+
+/** A remote URL git takes as one argument and never as an option: one line, no control character, not starting with
+ *  '-'. Which transports git allows is git's to say (protocol.allow). */
+function remoteUrl(v: unknown): string {
+  if (typeof v !== 'string' || v === '' || v.length > URL_MAX || v.startsWith('-')) throw new Error(`gitPanel: url must be 1 to ${URL_MAX} characters, not starting with -`)
+  for (let i = 0; i < v.length; i++) {
+    const c = v.charCodeAt(i)
+    if (c < 32 || c === 127) throw new Error('gitPanel: url must hold no control character')
+  }
   return v
 }
 
@@ -460,14 +474,16 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
 
   ipcMain.handle('gitPanel.fetch', async (_e, root, o) => {
     const r = await writeRoot(root)
-    const prune = bool(obj(o, 'fetch options').prune, 'prune')
+    const fo = obj(o, 'fetch options')
+    const prune = bool(fo.prune, 'prune')
+    const one = fo.remote === undefined ? {} : { remote: await remoteOf(r, fo.remote) }
     const key = comparablePath(r)
     const stop = new AbortController()
     const set = fetching.get(key) ?? new Set<AbortController>()
     fetching.set(key, set)
     set.add(stop)
     try {
-      return await queue.run(r, 'fetch', () => remotes.fetch(r, { prune }, stop.signal))
+      return await queue.run(r, 'fetch', () => remotes.fetch(r, { prune, ...one }, stop.signal))
     } finally {
       set.delete(stop)
       if (set.size === 0 && fetching.get(key) === set) fetching.delete(key)
@@ -504,6 +520,28 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const name = refName(o.name, o.kind)
     const target: GitRemoteRef = { remote: await remoteOf(r, o.remote), kind: o.kind, name }
     return queue.run(r, 'push', () => remotes.deleteRemoteRef(r, target))
+  })
+
+  // Remotes (design §10): add, rename, remove. None changes a working file, so none asks past the agent sessions.
+  ipcMain.handle('gitPanel.addRemote', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'remote')
+    const add: GitRemoteAdd = { name: refName(o.name, 'remote'), url: remoteUrl(o.url) }
+    return queue.run(r, 'remote', () => remotes.addRemote(r, add))
+  })
+
+  ipcMain.handle('gitPanel.renameRemote', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'rename request')
+    const from = await remoteOf(r, o.from)
+    const to = refName(o.to, 'remote')
+    return queue.run(r, 'remote', () => remotes.renameRemote(r, from, to))
+  })
+
+  ipcMain.handle('gitPanel.removeRemote', async (_e, root, name) => {
+    const r = await writeRoot(root)
+    const n = await remoteOf(r, name)
+    return queue.run(r, 'remote', () => remotes.removeRemote(r, n))
   })
 
   const checkoutRequest = async (root: string, v: unknown): Promise<GitCheckoutRequest> => {

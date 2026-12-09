@@ -67,9 +67,16 @@ export interface GitBranchRow {
   merged: boolean
 }
 
+/** A configured remote and its fetched branches. */
+export interface GitRemoteGroup {
+  name: string
+  branches: { name: string; tip: string }[]
+}
+
 export interface GitSidebarRefs {
   branches: GitBranchRow[]
-  remotes: { name: string; branches: { name: string; tip: string }[] }[]
+  /** url: the remote's first `remote.<name>.url`, null when it has none. */
+  remotes: (GitRemoteGroup & { url: string | null })[]
   tags: { name: string; tip: string }[]
   stashes: GitStash[]
 }
@@ -189,6 +196,9 @@ export type GitWriteKind =
   | 'stash'
   | 'stashApply'
   | 'stashDrop'
+  | 'remote'
+  | 'submodule'
+  | 'flow'
 /** locked: another git holds index.lock (the panel never deletes it); identity: git does not know who commits; stale:
  *  the file changed after the person picked lines; split: the picked lines cannot be cut apart; unreachable: the
  *  repository's folder does not answer; rejected: the remote refused a push (it has commits this one lacks, or a lease
@@ -274,6 +284,12 @@ export interface GitTagCreate {
   name: string
   at: string
   message: string
+}
+
+/** A remote to add (design §10): a name git takes and the URL as the person typed it. */
+export interface GitRemoteAdd {
+  name: string
+  url: string
 }
 
 /** A branch or tag on a remote, to delete there. */

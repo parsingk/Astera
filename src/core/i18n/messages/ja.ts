@@ -4277,5 +4277,8 @@ export const ja: Catalog = {
   'git.irebase.emptyMessage': '修正したメッセージが空です',
   'git.irebase.orphanFold': '統合先の前のコミットがない行があります',
   'git.irebase.allDropped': 'すべてのコミットを外すことはできません。すべて捨てるにはリセットを使ってください',
-  'git.menu.interactiveRebase': '以降のコミットを対話的リベース…'
+  'git.menu.interactiveRebase': '以降のコミットを対話的リベース…',
+  'git.write.running.remote': 'リモート設定を変更しています…',
+  'git.write.running.submodule': 'サブモジュールを更新しています…',
+  'git.write.running.flow': 'Git-flow を実行しています…'
 }

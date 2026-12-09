@@ -11,8 +11,8 @@ vi.mock('../../i18n/I18nProvider', () => ({
 const { GitPullDialog } = await import('./GitPullDialog')
 
 const REMOTES: GitSidebarRefs['remotes'] = [
-  { name: 'origin', branches: [{ name: 'main', tip: 'c1' }, { name: 'trunk', tip: 'c2' }] },
-  { name: 'mirror', branches: [] },
+  { name: 'origin', url: null, branches: [{ name: 'main', tip: 'c1' }, { name: 'trunk', tip: 'c2' }] },
+  { name: 'mirror', url: null, branches: [] },
 ]
 const render = (initial: GitPullRequest, agents: { id: string; name: string; working: boolean }[] = []): string =>
   renderToStaticMarkup(React.createElement(GitPullDialog, { remotes: REMOTES, initial, agents, onSubmit: () => {}, onCancel: () => {} }))

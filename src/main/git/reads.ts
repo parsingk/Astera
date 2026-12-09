@@ -64,17 +64,36 @@ export async function readLogPage(root: string, o: { skip: number; scope: 'all' 
 }
 
 export async function readRefs(root: string, run: Run = git): Promise<GitSidebarRefs | null> {
-  const [refs, stashes, merged, remotes] = await Promise.all([
+  const [refs, stashes, merged, remotes, urls] = await Promise.all([
     run(['for-each-ref', `--format=${REFS_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'], opts(root)),
     run([...UTF8_LOG, '-c', 'log.showSignature=false', 'stash', 'list', '--no-color', '-z', `--format=${STASH_FORMAT}`], opts(root)),
     // The full ref: %(refname:short) prints heads/<name> for a branch a tag shares its name with
     run(['for-each-ref', '--merged', 'HEAD', '--format=%(refname)', 'refs/heads'], opts(root)),
     readRemoteNames(root, run),
+    // Exit 1 when no remote has a URL: an empty list then
+    run(['config', '-z', '--get-regexp', '^remote\\..*\\.url$'], opts(root)),
   ])
   if (!refs.ok || !stashes.ok || remotes === null) return null
   // An unborn HEAD has no history, so `--merged HEAD` fails there: nothing is merged
   const mergedSet = new Set(merged.ok ? lines(merged.stdout).map((r) => r.slice('refs/heads/'.length)) : [])
-  return { ...parseRefs(refs.stdout, { merged: mergedSet, remotes }), stashes: parseStashList(stashes.stdout) }
+  const parsed = parseRefs(refs.stdout, { merged: mergedSet, remotes })
+  const urlOf = remoteUrls(urls.ok ? urls.stdout : '')
+  return { ...parsed, remotes: parsed.remotes.map((r) => ({ ...r, url: urlOf.get(r.name) ?? null })), stashes: parseStashList(stashes.stdout) }
+}
+
+/** Each remote's first URL, from `config -z --get-regexp`: `remote.<name>.url`, a newline, the value, a NUL. A name may
+ *  hold dots, so it is what lies between `remote.` and the last `.url`. */
+function remoteUrls(stdout: string): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const entry of stdout.split(String.fromCharCode(0))) {
+    const nl = entry.indexOf('\n')
+    if (nl < 0) continue
+    const key = entry.slice(0, nl)
+    if (!key.startsWith('remote.') || !key.endsWith('.url')) continue
+    const name = key.slice('remote.'.length, -'.url'.length)
+    if (!out.has(name)) out.set(name, entry.slice(nl + 1))
+  }
+  return out
 }
 
 const lines = (out: string): string[] => out.split('\n').map((l) => l.trim()).filter((l) => l !== '')

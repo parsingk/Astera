@@ -15,8 +15,8 @@ const row = (over: Partial<GitBranchRow>): GitBranchRow => ({ name: 'main', curr
 const REFS: GitSidebarRefs = {
   branches: [row({ name: 'main', upstream: 'origin/trunk' }), row({ name: 'feat', current: false }), row({ name: '기능/한글', current: false, upstream: 'mirror/x' })],
   remotes: [
-    { name: 'origin', branches: [{ name: 'trunk', tip: 'c1' }] },
-    { name: 'mirror', branches: [{ name: 'x', tip: 'c1' }] },
+    { name: 'origin', url: null, branches: [{ name: 'trunk', tip: 'c1' }] },
+    { name: 'mirror', url: null, branches: [{ name: 'x', tip: 'c1' }] },
   ],
   tags: [],
   stashes: [],

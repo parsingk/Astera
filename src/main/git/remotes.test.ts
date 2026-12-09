@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, tempDir, addOrigin } from '../../core/worktrees/testRepo'
-import { deleteRemoteRef, fetch, pull, push } from './remotes'
+import { addRemote, deleteRemoteRef, fetch, pull, push, removeRemote, renameRemote } from './remotes'
 
 const write = (repo: string, rel: string, text: string): Promise<void> => fs.writeFile(path.join(repo, rel), text)
 const commitAll = (repo: string, msg: string): void => {
@@ -193,5 +193,30 @@ describe('Git panel remote writes', { timeout: 90_000 }, () => {
     const r = await push(repo, { remote: 'dead', branches: ['main'], tags: [], force: false })
     expect(r.ok).toBe(false)
     expect(Date.now() - started).toBeLessThan(30_000)
+  })
+
+  it('adds a remote without reaching it, renames it with the upstream that named it, and removes it with its branches', async () => {
+    const { repo, bare } = await pair()
+    expect(await addRemote(repo, { name: 'mirror', url: 'https://example.invalid/never.git' })).toEqual({ ok: true })
+    expect(gitSync(repo, ['config', '--get', 'remote.mirror.url'])).toBe('https://example.invalid/never.git')
+    expect(has(repo, 'refs/remotes/mirror')).toBe(false)
+    expect(await addRemote(repo, { name: 'mirror', url: bare })).toMatchObject({ ok: false, reason: 'failed' })
+    expect(await fetch(repo, { prune: false, remote: 'origin' }, live())).toEqual({ ok: true })
+    expect(upstreamOf(repo, 'main')).toBe('origin/main')
+    expect(await renameRemote(repo, 'origin', 'home')).toEqual({ ok: true })
+    expect(upstreamOf(repo, 'main')).toBe('home/main')
+    expect(has(repo, 'refs/remotes/home/main')).toBe(true)
+    expect(await removeRemote(repo, 'home')).toEqual({ ok: true })
+    expect(refsOf(repo).filter((r) => r.startsWith('refs/remotes/'))).toEqual([])
+    expect(await removeRemote(repo, 'home')).toMatchObject({ ok: false, reason: 'failed' })
+  })
+
+  it('fetches one remote alone when it is named', async () => {
+    const { repo, bare, other } = await pair()
+    gitSync(repo, ['remote', 'add', 'second', bare])
+    gitSync(other, ['push', '-q', 'origin', 'HEAD:refs/heads/feat'])
+    expect(await fetch(repo, { prune: false, remote: 'second' }, live())).toEqual({ ok: true })
+    expect(has(repo, 'refs/remotes/second/feat')).toBe(true)
+    expect(has(repo, 'refs/remotes/origin/feat')).toBe(false)
   })
 })

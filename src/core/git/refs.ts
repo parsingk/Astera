@@ -1,5 +1,5 @@
 // The Git panel sidebar's branches, remotes, tags and stashes, parsed from `for-each-ref` and `stash list`. Node-free.
-import type { GitBranchRow, GitSidebarRefs, GitStash } from './panelTypes'
+import type { GitBranchRow, GitSidebarRefs, GitStash, GitRemoteGroup } from './panelTypes'
 
 const NUL = String.fromCharCode(0)
 const US = String.fromCharCode(31)
@@ -18,9 +18,9 @@ function track(upstream: string, t: string): { ahead: number | null; behind: num
 
 /** `o.merged`: the branches in HEAD's history. `o.remotes`: the configured remotes (`git remote`), each listed even with no
  *  fetched branch, in that order; a refs/remotes prefix that is not configured follows, as git keeps its refs. */
-export function parseRefs(stdout: string, o: { merged: ReadonlySet<string>; remotes: readonly string[] }): Omit<GitSidebarRefs, 'stashes'> {
+export function parseRefs(stdout: string, o: { merged: ReadonlySet<string>; remotes: readonly string[] }): { branches: GitBranchRow[]; remotes: GitRemoteGroup[]; tags: GitSidebarRefs['tags'] } {
   const branches: GitBranchRow[] = []
-  const remotes: GitSidebarRefs['remotes'] = o.remotes.map((name) => ({ name, branches: [] }))
+  const remotes: GitRemoteGroup[] = o.remotes.map((name) => ({ name, branches: [] }))
   const tags: GitSidebarRefs['tags'] = []
   for (const line of stdout.split('\n')) {
     const f = line.split(NUL)
@@ -34,7 +34,7 @@ export function parseRefs(stdout: string, o: { merged: ReadonlySet<string>; remo
       // Only a configured remote's refs, under the longest configured name they start with (a remote may be team/a);
       // refs left from a remote no longer configured are not offered, as no write may run against it
       const rest = ref.slice('refs/remotes/'.length)
-      let group: GitSidebarRefs['remotes'][number] | undefined
+      let group: GitRemoteGroup | undefined
       for (const r of remotes) if (rest.startsWith(r.name + '/') && r.name.length > (group?.name.length ?? -1)) group = r
       if (!group) continue
       const name = rest.slice(group.name.length + 1)

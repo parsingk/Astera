@@ -4307,5 +4307,8 @@ export const es: Catalog = {
   'git.irebase.emptyMessage': 'Un mensaje editado está vacío',
   'git.irebase.orphanFold': 'Una fila se une a nada: no hay un commit mantenido encima',
   'git.irebase.allDropped': 'No se pueden quitar todos los commits. Para descartarlos todos usa reset',
-  'git.menu.interactiveRebase': 'Rebase interactivo de los commits posteriores…'
+  'git.menu.interactiveRebase': 'Rebase interactivo de los commits posteriores…',
+  'git.write.running.remote': 'Cambiando los remotos…',
+  'git.write.running.submodule': 'Actualizando el submódulo…',
+  'git.write.running.flow': 'Ejecutando Git-flow…'
 }
