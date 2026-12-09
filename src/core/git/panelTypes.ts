@@ -88,6 +88,8 @@ export interface GitStashDetail {
   hash: string
   base: string
   message: string
+  author: string
+  email: string
   time: number
   files: ChangedFile[]
   total: number

@@ -297,7 +297,7 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     const d = (await readStashDetail(repo, hash))!
     expect(d.hash).toBe(hash)
     expect(d.base).toBe(head(repo))
-    expect(d.message).toBe('On main: keep')
+    expect(d.message).toBe('On main: keep'); expect(d.author).toBe('Test User')
     expect(d.files.map((f) => [f.path, f.status])).toEqual([['a.txt', 'modified']])
     expect(d.total).toBe(1)
     expect(d.untracked!.commit).toBe(gitSync(repo, ['rev-parse', 'stash@{0}^3']))

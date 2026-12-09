@@ -177,6 +177,8 @@ export async function readStashDetail(root: string, hash: string, run: Run = git
     hash: d.hash,
     base: d.parents[0],
     message: d.message.split('\n')[0],
+    author: d.author,
+    email: d.email,
     time: d.time,
     files,
     total: totalOf(files),
