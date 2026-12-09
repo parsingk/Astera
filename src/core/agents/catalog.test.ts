@@ -57,6 +57,41 @@ describe('built-in agent catalog', () => {
   })
 })
 
+describe('catalog reasons and keys', () => {
+  const ACP = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli']
+  it('ACP worker and reviewer are unverified because only contract tests ran', () => {
+    for (const id of ACP) {
+      const c = catalogEntry(id)!.capabilities
+      expect(c.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      expect(c.roles.coordinator.reason).toContain('mcpServers: []')
+      expect(c.roles.interactive.status).toBe('unsupported')
+      expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
+    }
+  })
+  it('only OpenCode has a real cancel record', () => {
+    expect(catalogEntry('opencode')!.capabilities.cancel.status).toBe('supported')
+    expect(catalogEntry('gemini-cli')!.capabilities.cancel).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+  })
+  it('native non-role capabilities follow the baseline', () => {
+    for (const id of ['claude', 'codex']) {
+      const c = catalogEntry(id)!.capabilities
+      for (const k of ['structuredChat', 'streaming', 'toolCalls', 'permission', 'resume', 'accountRolling', 'cancel', 'modelSelection', 'filesystemIsolation'] as const) {
+        expect(c[k].status).toBe('supported')
+      }
+      expect(c.resume.value).toBe('native')
+      expect(c.fork.status).toBe('unsupported')
+      expect(c.mcp).toMatchObject({ status: 'unverified', reason: 'not run' })
+    }
+    expect(catalogEntry('claude')!.capabilities.usage).toMatchObject({ status: 'supported', value: 'reported' })
+    expect(catalogEntry('codex')!.capabilities.usage).toMatchObject({ status: 'unsupported', value: 'unavailable' })
+  })
+  it('every entry has exactly the contract capability keys', () => {
+    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'toolCalls', 'usage']
+    for (const e of BUILTIN_CATALOG) expect(Object.keys(e.capabilities).sort()).toEqual(keys)
+  })
+})
+
 describe('statusFrom', () => {
   const contract = { kind: 'contract' as const, ref: 't', date: '2026-12-09' }
   const realRec = { kind: 'real-account' as const, ref: 'r', date: '2026-12-09' }

@@ -29,7 +29,7 @@ function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
     modelSelection: cap(id, 'modelSelection', true),
     reasoningSelection: cap(id, 'reasoningSelection', false),
     configOptions: cap(id, 'configOptions', false),
-    usage: cap(id, 'usage', true, usageReported ? 'reported' as const : 'unavailable' as const),
+    usage: usageReported ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
     accountSelection: cap(id, 'accountSelection', true),
     accountRolling: cap(id, 'accountRolling', true),
     mcp: cap(id, 'mcp', true),
@@ -65,7 +65,7 @@ function acpCaps(id: string, interactiveReason: string): AgentCapabilities {
     cancel: cap(id, 'cancel', true),
     remote: cap(id, 'remote', false),
     // Not enforced by Astera for an ACP agent, and never shown: unverified, not supported.
-    filesystemIsolation: { status: 'unverified', value: 'none', reason: 'not run' },
+    filesystemIsolation: cap(id, 'filesystemIsolation', true, 'none' as const),
   }
 }
 
