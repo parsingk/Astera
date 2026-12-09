@@ -32,6 +32,7 @@ describe('gitDiffTitle', () => {
     expect(gitDiffTitle({ root: '/r', side: { commit: 'abcdef0123456789' }, path: 'dir/a.ts' }, t)).toEqual({ name: 'a.ts', side: 'abcdef01' })
     expect(gitDiffTitle({ root: '/r', side: 'working', path: 'a.ts' }, t)).toEqual({ name: 'a.ts', side: 'git.diff.side.working' })
     expect(gitDiffTitle({ root: '/r', side: 'staged', path: 'x/y/b.ts' }, t)).toEqual({ name: 'b.ts', side: 'git.diff.side.staged' })
+    expect(gitDiffTitle({ root: '/r', side: { commit: 'd296a1130000', base: '9a17b3e00000' }, path: 'a.ts' }, t)).toEqual({ name: 'a.ts', side: '9a17b3e..d296a11' })
   })
   it('names a folder git lists whole by its own name, as its row does (the screen showed nested/nested/)', () => {
     expect(gitDiffTitle({ root: '/r', side: 'working', path: 'libs/nested/' }, t).name).toBe('nested/')

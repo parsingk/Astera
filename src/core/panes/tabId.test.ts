@@ -119,6 +119,14 @@ describe('git diff tabs', () => {
 
   it('the same diff makes the same id and another side another id', () => {
     expect(gitDiffTab({ root: '/r', side: 'working', path: 'a' })).toBe(gitDiffTab({ root: '/r', side: 'working', path: 'a' }))
+  })
+
+  it('round trips a diff between two commits and refuses a half range', () => {
+    const t = { root: 'C:/r', side: { commit: 'b'.repeat(40), base: 'a'.repeat(40) }, path: 'x.ts' }
+    expect(parseGitDiffTab(gitDiffTab(t).slice(4))).toEqual(t)
+    expect(gitDiffTab(t)).not.toBe(gitDiffTab({ ...t, side: { commit: 'b'.repeat(40) } }))
+    expect(parseGitDiffTab(['C:/r', 'c:abcd..', 'x.ts', ''].map(encodeURIComponent).join('/'))).toBe(null)
+    expect(parseGitDiffTab(['C:/r', 'c:..abcd', 'x.ts', ''].map(encodeURIComponent).join('/'))).toBe(null)
     expect(gitDiffTab({ root: '/r', side: 'working', path: 'a' })).not.toBe(gitDiffTab({ root: '/r', side: 'staged', path: 'a' }))
   })
 

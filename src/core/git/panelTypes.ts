@@ -124,7 +124,8 @@ export interface GitCommitDetail {
 
 /** Which two sides a diff compares: a commit against its first parent, the index against HEAD, or the work tree
  *  against the index. */
-export type GitDiffSide = { commit: string } | 'working' | 'staged'
+/** A commit against its first parent, or against `base` when given (two commits compared, design §10). */
+export type GitDiffSide = { commit: string; base?: string } | 'working' | 'staged'
 
 export interface GitDiffTarget {
   /** The work tree top. */
@@ -302,3 +303,35 @@ export type GitResetLoss = { commits: number; untracked: string[] }
 export type GitRefTarget = { branch: string } | { remote: string; branch: string } | { commit: string }
 
 export type GitResetMode = 'soft' | 'mixed' | 'hard'
+
+/** Search, file history and compare (design §10): at most this many commits come back. */
+export const GIT_SEARCH_MAX = 500
+
+/** Commits whose message or author holds the text, or whose hash starts with it; with content, also those that added
+ *  or removed it. Text is matched as typed, case ignored. */
+export interface GitSearchRequest {
+  text: string
+  content: boolean
+  scope: 'all' | 'current'
+}
+
+/** capped: more matched than GIT_SEARCH_MAX. Newest author time first. */
+export interface GitSearchReply {
+  rows: GitCommitRow[]
+  capped: boolean
+}
+
+/** One file's commits, following renames: the path it had in each (and the old one where it was renamed). */
+export interface GitFileHistory {
+  rows: GitCommitRow[]
+  paths: Record<string, { path: string; oldPath?: string }>
+  capped: boolean
+}
+
+/** What changed from one commit to another: from is the older one as the graph shows them. */
+export interface GitCompare {
+  from: string
+  to: string
+  files: ChangedFile[]
+  total: number
+}

@@ -59,8 +59,13 @@ export function parseKubeTab(id: string): ObjectRef | null {
  *  work tree, the side (a commit, the index or the work tree), the path and a rename's source, each part encoded, so a
  *  second open of the same diff finds this tab (place.ts placeGitDiffTab). */
 export const gitDiffTab = (t: GitDiffTarget): string =>
-  'git:' + [t.root, typeof t.side === 'object' ? `c:${t.side.commit}` : t.side, t.path, t.oldPath ?? ''].map(encodeURIComponent).join('/')
+  'git:' +
+  [t.root, typeof t.side === 'object' ? (t.side.base !== undefined ? `c:${t.side.base}..${t.side.commit}` : `c:${t.side.commit}`) : t.side, t.path, t.oldPath ?? '']
+    .map(encodeURIComponent)
+    .join('/')
 const GIT_TAB_HASH = /^c:([0-9a-f]{4,64})$/
+/** Two commits compared (design §10): the older one first, as `git diff base..commit` reads. */
+const GIT_TAB_RANGE = /^c:([0-9a-f]{4,64})\.\.([0-9a-f]{4,64})$/
 /** The diff a git tab's id (the part after `git:`) names; null for anything gitDiffTab did not make. */
 export function parseGitDiffTab(id: string): GitDiffTarget | null {
   const parts = id.split('/')
@@ -77,8 +82,10 @@ export function parseGitDiffTab(id: string): GitDiffTarget | null {
   if (sideKey === 'working' || sideKey === 'staged') side = sideKey
   else {
     const m = GIT_TAB_HASH.exec(sideKey)
-    if (!m) return null
-    side = { commit: m[1] }
+    const range = m ? null : GIT_TAB_RANGE.exec(sideKey)
+    if (m) side = { commit: m[1] }
+    else if (range) side = { commit: range[2], base: range[1] }
+    else return null
   }
   return { root, side, path, ...(oldPath !== '' ? { oldPath } : {}) }
 }

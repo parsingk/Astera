@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { LOG_FORMAT, logArgs, parseLog, parseDecorations, parseCommitDetail, EMPTY_TREE } from './log'
+import { LOG_FORMAT, logArgs, parseLog, parseDecorations, parseCommitDetail, EMPTY_TREE, searchArgs, fileHistoryArgs, parseFileHistory } from './log'
+import { GIT_SEARCH_MAX } from './panelTypes'
 
 const NUL = String.fromCharCode(0)
 const US = String.fromCharCode(31)
@@ -105,5 +106,51 @@ describe('EMPTY_TREE', () => {
   it('names git empty tree for both object formats', () => {
     expect(EMPTY_TREE.sha1).toBe('4b825dc642cb6eb9a060e54bf8d69288fbee4904')
     expect(EMPTY_TREE.sha256).toBe('6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321')
+  })
+})
+
+describe('searchArgs', () => {
+  const req = { text: '-n1', content: false, scope: 'all' as const }
+  it('reads a typed text literally and case ignored, after the options', () => {
+    const m = searchArgs('message', req)
+    expect(m).toContain('--fixed-strings')
+    expect(m).toContain('-z')
+    expect(m).toContain(`--format=${LOG_FORMAT}`)
+    expect(m.indexOf('--grep=-n1')).toBeGreaterThan(m.indexOf('-i'))
+    expect(m.indexOf('-i')).toBeGreaterThan(0)
+    const n = m.indexOf('-n')
+    expect(m.slice(n, n + 2)).toEqual(['-n', String(GIT_SEARCH_MAX + 1)])
+    expect(m.slice(-5)).toEqual(['--branches', '--remotes', '--tags', 'HEAD', '--'])
+    const a = searchArgs('author', { ...req, scope: 'current' })
+    expect(a).toContain('--author=-n1')
+    expect(a.slice(-2)).toEqual(['HEAD', '--'])
+    expect(searchArgs('content', req)).toContain('-S-n1')
+  })
+})
+
+describe('fileHistoryArgs', () => {
+  it('follows one path across renames with the status of each commit', () => {
+    const a = fileHistoryArgs('src/a b.ts', 'current')
+    expect(a).toContain('--follow')
+    expect(a).toContain('--name-status')
+    expect(a).toContain('-z')
+    expect(a).toContain(`--format=format:%x1e${LOG_FORMAT}`)
+    expect(a.slice(-3)).toEqual(['HEAD', '--', 'src/a b.ts'])
+  })
+})
+
+describe('parseFileHistory', () => {
+  it('reads each commit with the path it had, a rename with its old name', () => {
+    const LF = String.fromCharCode(10)
+    const RS = String.fromCharCode(30)
+    const out = [
+      RS + rec(hash(3), hash(2), 'Ann', 'ann@x', '1700000300', 'edit b', '') + LF + ['M', 'b.txt', ''].join(NUL) + NUL,
+      RS + rec(hash(2), hash(1), 'Ann', 'ann@x', '1700000200', 'rename', '') + LF + ['R100', 'a.txt', 'b.txt', ''].join(NUL) + NUL,
+      RS + rec(hash(1), '', 'Ann', 'ann@x', '1700000100', 'add', '') + LF + ['A', 'a.txt', ''].join(NUL),
+    ].join('')
+    const h = parseFileHistory(out)
+    expect(h.rows.map((r) => r.subject)).toEqual(['edit b', 'rename', 'add'])
+    expect(h.rows[1].parents).toEqual([hash(1)])
+    expect(h.paths).toEqual({ [hash(3)]: { path: 'b.txt' }, [hash(2)]: { path: 'b.txt', oldPath: 'a.txt' }, [hash(1)]: { path: 'a.txt' } })
   })
 })

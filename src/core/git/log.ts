@@ -1,8 +1,10 @@
 // The Git panel's history: the `git log` command for one page and its output parsed. Node-free.
-import { GIT_LOG_MAX_COUNT, GIT_LOG_PAGE, type GitCommitDetail, type GitLogPage, type GitRefChip, type GitCommitRow } from './panelTypes'
+import { GIT_LOG_MAX_COUNT, GIT_LOG_PAGE, GIT_SEARCH_MAX, type GitCommitDetail, type GitFileHistory, type GitLogPage, type GitRefChip, type GitCommitRow, type GitSearchRequest } from './panelTypes'
 
 const NUL = String.fromCharCode(0)
 const US = String.fromCharCode(31)
+const RS = String.fromCharCode(30)
+const LF = String.fromCharCode(10)
 
 /** hash, parents, author name, email, author time, subject, decorations: fields split by US, commits by NUL (-z). */
 export const LOG_FORMAT = '%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%D'
@@ -25,32 +27,59 @@ export const UTF8_LOG = ['-c', 'i18n.logOutputEncoding=UTF-8']
 /** The rows one read returns for `count` asked: a page at least, GIT_LOG_MAX_COUNT at most. */
 export const logPageSize = (count?: number): number => Math.min(GIT_LOG_MAX_COUNT, Math.max(GIT_LOG_PAGE, count ?? GIT_LOG_PAGE))
 
+/** Where a read starts: every branch, remote branch and tag (and HEAD, unless there is none yet), or HEAD alone. */
+export function scopeArgs(scope: 'all' | 'current', head = true): string[] {
+  return scope === 'all' ? ['--branches', '--remotes', '--tags', ...(head ? ['HEAD'] : [])] : ['HEAD']
+}
+
 export function logArgs(o: { skip: number; scope: 'all' | 'current'; head?: boolean; count?: number }): string[] {
-  const head = o.head === false ? [] : ['HEAD']
   return [
     ...UTF8_LOG, '-c', 'log.showSignature=false', 'log', '--no-color', '--topo-order', '--decorate=full', '-z',
     `--format=${LOG_FORMAT}`, `--skip=${o.skip}`, '-n', String(logPageSize(o.count) + 1),
-    ...(o.scope === 'all' ? ['--branches', '--remotes', '--tags', ...head] : ['HEAD']),
+    ...scopeArgs(o.scope, o.head !== false),
     '--',
+  ]
+}
+
+/** One of a search's reads (design §10): the message (--grep), the author (--author, name and email) or the content
+ *  (-S, commits that changed how often the text occurs). The text is matched as typed (--fixed-strings, and -S takes
+ *  none other), case ignored, and sits in one argument with its option, so git never reads it as an option. One row past
+ *  GIT_SEARCH_MAX says the search was cut. */
+export function searchArgs(kind: 'message' | 'author' | 'content', req: GitSearchRequest): string[] {
+  const match = kind === 'message' ? `--grep=${req.text}` : kind === 'author' ? `--author=${req.text}` : `-S${req.text}`
+  return [
+    ...UTF8_LOG, '-c', 'log.showSignature=false', 'log', '--no-color', '--decorate=full', '-z', `--format=${LOG_FORMAT}`,
+    '-i', '--fixed-strings', match, '-n', String(GIT_SEARCH_MAX + 1),
+    ...scopeArgs(req.scope),
+    '--',
+  ]
+}
+
+/** One file's history (design §10): --follow carries it across renames, and --name-status names the path it had in each
+ *  commit. Each commit opens with RS, its LOG_FORMAT line, then the status and paths split by NUL. */
+export function fileHistoryArgs(path: string, scope: 'all' | 'current'): string[] {
+  return [
+    ...UTF8_LOG, '-c', 'log.showSignature=false', 'log', '--no-color', '--decorate=full', '-z', '--follow', '--name-status',
+    `--format=format:%x1e${LOG_FORMAT}`, '-n', String(GIT_SEARCH_MAX + 1),
+    ...scopeArgs(scope),
+    '--', path,
   ]
 }
 
 const parentsOf = (p: string): string[] => (p === '' ? [] : p.split(' '))
 
+/** One LOG_FORMAT record; null when it has too few fields. */
+function rowOf(record: string): GitCommitRow | null {
+  const f = record.split(US)
+  if (f.length < 7) return null
+  return { hash: f[0], parents: parentsOf(f[1]), author: f[2], email: f[3], time: Number(f[4]), subject: f[5], refs: parseDecorations(f.slice(6).join(US)) }
+}
+
 export function parseLog(stdout: string, pageSize: number = GIT_LOG_PAGE): GitLogPage {
   const rows: GitCommitRow[] = []
   for (const record of stdout.split(NUL)) {
-    const f = record.split(US)
-    if (f.length < 7) continue
-    rows.push({
-      hash: f[0],
-      parents: parentsOf(f[1]),
-      author: f[2],
-      email: f[3],
-      time: Number(f[4]),
-      subject: f[5],
-      refs: parseDecorations(f.slice(6).join(US)),
-    })
+    const row = rowOf(record)
+    if (row) rows.push(row)
   }
   const more = rows.length > pageSize
   return { rows: more ? rows.slice(0, pageSize) : rows, more }
@@ -90,4 +119,22 @@ export function parseCommitDetail(stdout: string): Omit<GitCommitDetail, 'files'
     time: Number(f[4]),
     message: f.slice(5).join(US).replace(/\n+$/, ''),
   }
+}
+
+/** fileHistoryArgs' output: the commits in order and the path each had. A rename or copy names the old path first. */
+export function parseFileHistory(stdout: string): Pick<GitFileHistory, 'rows' | 'paths'> {
+  const rows: GitCommitRow[] = []
+  const paths: GitFileHistory['paths'] = {}
+  for (const chunk of stdout.split(RS)) {
+    const end = chunk.indexOf(LF)
+    const row = rowOf(end < 0 ? chunk.split(NUL)[0] : chunk.slice(0, end))
+    if (!row) continue
+    rows.push(row)
+    if (end < 0) continue
+    const t = chunk.slice(end + 1).split(NUL)
+    const renamed = t[0].startsWith('R') || t[0].startsWith('C')
+    const p = renamed ? t[2] : t[1]
+    if (p) paths[row.hash] = renamed && t[1] ? { path: p, oldPath: t[1] } : { path: p }
+  }
+  return { rows, paths }
 }

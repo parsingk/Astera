@@ -35,10 +35,16 @@ const savedView = (): View => {
   }
 }
 
-/** The tab's title: the file name, and the side dimmed after it (a commit's short hash, 작업 중 or 스테이징됨). */
+/** The tab's title: the file name, and the side dimmed after it (a commit's short hash, two commits as base..commit,
+ *  작업 중 or 스테이징됨). */
 export function gitDiffTitle(t: GitDiffTarget, tr: (key: MessageKey) => string): { name: string; side: string } {
   const { name } = splitPath(t.path)
-  const side = typeof t.side === 'object' ? t.side.commit.slice(0, 8) : tr(t.side === 'working' ? 'git.diff.side.working' : 'git.diff.side.staged')
+  const side =
+    typeof t.side === 'object'
+      ? t.side.base !== undefined
+        ? `${t.side.base.slice(0, 7)}..${t.side.commit.slice(0, 7)}`
+        : t.side.commit.slice(0, 8)
+      : tr(t.side === 'working' ? 'git.diff.side.working' : 'git.diff.side.staged')
   return { name, side }
 }
 
