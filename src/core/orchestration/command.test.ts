@@ -11666,3 +11666,62 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
     for (const cmd of ['agents-list', 'agents-inspect', 'agents-doctor']) expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, cmd, { agent: 'opencode' })).status, cmd).toBe(409)
   })
 })
+
+describe('handleCommand — caller scope on collaboration reads', () => {
+  const seeded = (): OrchState =>
+    ({
+      ...emptyState(),
+      jobs: [
+        { id: 'jA', objective: 'o', cwd: 'D:/p', createdAt: NOW },
+        { id: 'jB', objective: 'o', cwd: 'D:/p', createdAt: NOW }
+      ],
+      runs: [
+        { id: 'rA', jobId: 'jA', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'coordA' },
+        { id: 'rB', jobId: 'jB', ordinal: 1, createdAt: NOW }
+      ],
+      tasks: [
+        { id: 'tA', runId: 'rA', title: 'Task A', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW },
+        { id: 'tB', runId: 'rB', title: 'Secret B', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+      ],
+      dispatches: [
+        { id: 'dA', taskId: 'tA', sessionId: 'workA', cwd: 'D:/p', startedAt: NOW },
+        { id: 'dB', taskId: 'tB', sessionId: 'workB', cwd: 'D:/p', startedAt: NOW }
+      ]
+    }) as unknown as OrchState
+  const as = (sessionId: string, role: 'cli' | 'mcp' | 'app' | undefined, cmd: string, args: Record<string, unknown>) =>
+    handleCommand(makeDeps(seeded()), role ? { sessionId, role } : { sessionId }, cmd, args)
+  const taskMsg = (id: string) => `task ${id} is not in a Run this session works on`
+  const runMsg = (id: string) => `run ${id} is not a Run this session works on`
+
+  it('a coordinator of run A reads its own Task', async () => {
+    expect((await as('coordA', 'cli', 'tasks-get', { id: 'tA' })).status).toBe(200)
+  })
+  it("a worker of run A asking for run B's Task is refused 403 with no Task fields", async () => {
+    for (const [cmd, args] of [['tasks-get', { id: 'tB' }], ['tasks-output', { id: 'tB' }], ['dispatch-show', { task: 'tB' }], ['worker-read', { dispatch: 'dB' }]] as const) {
+      const r = await as('workA', 'cli', cmd, args)
+      expect(r.status, cmd).toBe(403)
+      expect(r.body, cmd).toEqual({ error: taskMsg('tB') })
+    }
+  })
+  it("a worker is refused another Run's changed files and diff", async () => {
+    for (const [cmd, args] of [['runs-changed-files', { id: 'rB' }], ['runs-diff', { id: 'rB', file: 'x' }]] as const) {
+      const r = await as('workA', 'cli', cmd, args)
+      expect(r.status, cmd).toBe(403)
+      expect(r.body, cmd).toEqual({ error: runMsg('rB') })
+    }
+  })
+  it('a worker still reads its own Run, and an unknown id keeps its not-found answer', async () => {
+    expect((await as('workA', 'cli', 'tasks-get', { id: 'tA' })).status).toBe(200)
+    expect((await as('workA', 'cli', 'dispatch-show', { task: 'tA' })).status).toBe(200)
+    expect((await as('workA', 'cli', 'tasks-get', { id: 'nope' })).status).toBe(404)
+    expect((await as('workA', 'cli', 'tasks-output', { id: 'nope' })).status).toBe(404)
+    expect((await as('workA', 'cli', 'runs-changed-files', { id: 'nope' })).status).not.toBe(403)
+  })
+  it('a person, a coordinator, a plain agent session and MCP read any Run as before (ADR-UA-11)', async () => {
+    for (const [sid, role] of [['', 'cli'], ['', 'app'], ['coordA', 'cli'], ['plain', 'cli'], ['', 'mcp'], ['plain', undefined]] as const) {
+      expect((await as(sid, role, 'tasks-get', { id: 'tB' })).status, `${sid}/${role}`).toBe(200)
+      expect((await as(sid, role, 'dispatch-show', { task: 'tB' })).status, `${sid}/${role}`).toBe(200)
+      expect((await as(sid, role, 'runs-changed-files', { id: 'rB' })).status, `${sid}/${role}`).not.toBe(403)
+    }
+  })
+})

@@ -167,6 +167,7 @@ import { pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } fr
 import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
 import type { AgentCommands } from '../agents/view'
+import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
 
 /** One row of `listAccounts`. Named only because the declaration below is a union and repeating the
  *  shape on both sides invites the two halves to drift. */
@@ -1396,6 +1397,20 @@ export const agentCaller = (caller: RuleCaller): boolean =>
   caller.role === 'plugin' ||
   (caller.role === 'cli' && caller.sessionId !== '') ||
   (caller.role === 'controller' && caller.principal?.kind !== 'person')
+
+/** A worker's read of another Run's Task or Run (collaboration reads, ADR-UA-11): refused with a 403 that names the id
+ *  and carries none of what it addressed. Null for every caller the rule does not bind (a person, a coordinator, a plain
+ *  agent session, MCP) and for an id that names nothing, which keeps its own not-found answer. */
+function taskScopeRefusal(s: OrchState, caller: RuleCaller, taskId: string): Reply | null {
+  const scope = callerScopeOf(s, { sessionId: caller.sessionId, agent: agentCaller(caller) })
+  if (!scopeBinds(scope) || !s.tasks.some((t) => t.id === taskId) || taskInScope(s, scope, taskId)) return null
+  return denied(`task ${taskId} is not in a Run this session works on`)
+}
+function runScopeRefusal(s: OrchState, caller: RuleCaller, runId: string): Reply | null {
+  const scope = callerScopeOf(s, { sessionId: caller.sessionId, agent: agentCaller(caller) })
+  if (!scopeBinds(scope) || !s.runs.some((r) => r.id === runId) || runInScope(scope, runId)) return null
+  return denied(`run ${runId} is not a Run this session works on`)
+}
 
 /** How a refusal of an agent names a remote controller (remote governance design §7.3). */
 const REMOTE_AGENT = 'an agent on another computer (an MCP client or a CLI inside an agent session)'
@@ -3164,6 +3179,8 @@ export async function handleCommand(
       if (!asked) return bad('--id is required: the run whose changed files to read')
       // A Job id reads its latest Run, as runs-completion does: the Run detail names a Run by its Job.
       const runId = resolveRunId(s, asked) ?? asked
+      const outOfScope = runScopeRefusal(s, caller, runId)
+      if (outOfScope) return outOfScope
       const scoped = changesScope(s, runId, args)
       if ('status' in scoped) return scoped
       const { found, taskId, dispatchId } = scoped
@@ -3193,6 +3210,8 @@ export async function handleCommand(
       const runId = resolveRunId(s, asked) ?? asked
       const fileId = str(args.fileId) ?? str(args.file)
       if (!fileId) return bad('--file is required: a file id from runs-changed-files')
+      const outOfScope = runScopeRefusal(s, caller, runId)
+      if (outOfScope) return outOfScope
       const scoped = changesScope(s, runId, args)
       if ('status' in scoped) return scoped
       const { found, taskId: scopeTask } = scoped
@@ -4201,6 +4220,8 @@ export async function handleCommand(
     case 'tasks-get': {
       const id = str(args.id)
       if (!id) return bad('--id is required')
+      const outOfScope = taskScopeRefusal(s, caller, id)
+      if (outOfScope) return outOfScope
       const detail = taskDetailOf(s, id, await waitingForApprovalIn(deps, s.dispatches.filter((d) => d.taskId === id)))
       if (!detail) return notFound(`unknown task: ${id}`)
       // The tokens its attempts' sessions spent (observe mode design §10); left out when unknown
@@ -4223,6 +4244,8 @@ export async function handleCommand(
       const id = str(args.id)
       if (!id) return bad('--id is required')
       if (!s.tasks.some((t) => t.id === id)) return notFound(`unknown task: ${id}`)
+      const outOfScope = taskScopeRefusal(s, caller, id)
+      if (outOfScope) return outOfScope
       const skipLines = boundedInt(args.skipLines, 'skip-lines', 0, Number.MAX_SAFE_INTEGER, 0)
       const lines = boundedInt(args.lines, 'lines', 1, 500, 200)
       if (typeof skipLines === 'string') return bad(skipLines)
@@ -4382,6 +4405,8 @@ export async function handleCommand(
     case 'dispatch-show': {
       const taskId = str(args.task)
       if (!taskId) return bad('--task is required')
+      const outOfScope = taskScopeRefusal(s, caller, taskId)
+      if (outOfScope) return outOfScope
       return okBody(s.dispatches.filter((d) => d.taskId === taskId))
     }
     case 'worker-start': {
@@ -4661,6 +4686,8 @@ export async function handleCommand(
       // kind, saying where its transcript is instead (final fix wave E4).
       // An external agent's work (Phase 5 A1) the same
       const ext = s.dispatches.find((x) => x.id === id)
+      const outOfScope = ext ? taskScopeRefusal(s, caller, ext.taskId) : null
+      if (outOfScope) return outOfScope
       if (ext?.externalReviewer) return okBody({ output: EXTERNAL_REVIEW_NO_OUTPUT })
       if (ext?.externalAgent) return okBody({ output: EXTERNAL_WORK_NO_OUTPUT })
       return okBody({
