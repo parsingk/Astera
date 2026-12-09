@@ -1,0 +1,101 @@
+// What the Git panel does with remotes (git panel design §8): fetch, pull, push, and deleting a branch or tag on a
+// remote. git is never given a terminal to prompt on (design Constraints): every call here runs with
+// GIT_TERMINAL_PROMPT=0, and ssh in batch mode unless the person set an ssh command of their own. A fetch can be
+// cancelled; pull and push are writes and run to the end. Remote names reach here checked against `git remote`, ref
+// names against badRefName (ipc.ts). None throws.
+import { git, GIT_WRITE_TIMEOUT_MS } from '../../core/worktrees/git'
+import { QUOTEPATH_OFF } from '../../core/git/changes'
+import { pushFailure } from '../../core/git/writeReply'
+import type { GitPullRequest, GitPushRequest, GitRemoteRef, GitWriteReply } from '../../core/git/panelTypes'
+import { write, type Run } from './writes'
+
+const OK: GitWriteReply = { ok: true }
+const thrown = (e: unknown): GitWriteReply => ({ ok: false, reason: 'failed', output: e instanceof Error ? e.message : String(e) })
+const NUL = String.fromCharCode(0)
+const HEADS = 'refs/heads/'
+
+/** ssh that fails at once with its message instead of asking for a host key or passphrase on a hidden console, where
+ *  nobody can answer and the write would hold the queue for its whole deadline. */
+const BATCH_SSH = 'ssh -o BatchMode=yes'
+
+/** The environment a network call runs with: no terminal prompt, and batch-mode ssh unless the person set
+ *  GIT_SSH_COMMAND, GIT_SSH or core.sshCommand. */
+export async function networkEnv(root: string, run: Run = git): Promise<Record<string, string>> {
+  const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0' }
+  if (process.env.GIT_SSH_COMMAND || process.env.GIT_SSH) return env
+  const own = await run(['config', '--get', 'core.sshCommand'], { cwd: root, timeoutMs: 10_000 })
+  if (!own.ok || own.stdout.trim() === '') env.GIT_SSH_COMMAND = BATCH_SSH
+  return env
+}
+
+/** Every remote (`--all`), pruning remote-tracking branches gone from the remote when asked. The only call here that
+ *  can be cancelled: it moves remote-tracking refs, never a working file. */
+export async function fetch(root: string, o: { prune: boolean }, signal: AbortSignal, run: Run = git): Promise<GitWriteReply> {
+  try {
+    return await write(root, ['fetch', '--all', ...(o.prune ? ['--prune'] : [])], run, { env: await networkEnv(root, run), signal })
+  } catch (e) {
+    return thrown(e)
+  }
+}
+
+/** A remote's branch into the current branch, merged or rebased. `--no-edit`: a merge commit takes git's message, as no
+ *  editor can open here. */
+export async function pull(root: string, req: GitPullRequest, run: Run = git): Promise<GitWriteReply> {
+  try {
+    const mode = req.rebase ? '--rebase' : '--no-rebase'
+    return await write(root, ['pull', '--no-edit', mode, req.remote, req.branch], run, { env: await networkEnv(root, run) })
+  } catch (e) {
+    return thrown(e)
+  }
+}
+
+/** Each local branch's upstream, as `for-each-ref` reads it: its remote's name and the branch there, empty when none. */
+async function upstreams(root: string, run: Run): Promise<Map<string, { remote: string; ref: string }> | null> {
+  const r = await run(['for-each-ref', '--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)', 'refs/heads'], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
+  if (!r.ok) return null
+  const out = new Map<string, { remote: string; ref: string }>()
+  for (const line of r.stdout.split('\n')) {
+    const [ref, remote, remoteRef] = line.split(NUL)
+    if (ref?.startsWith(HEADS)) out.set(ref.slice(HEADS.length), { remote: remote ?? '', ref: remoteRef ?? '' })
+  }
+  return out
+}
+
+/** Where a branch lands on `remote`: its upstream's branch when that upstream is on `remote`, else its own name. */
+function destination(branch: string, up: { remote: string; ref: string } | undefined, remote: string): string {
+  return up !== undefined && up.remote === remote && up.ref.startsWith(HEADS) ? up.ref : HEADS + branch
+}
+
+/** The picked branches and tags in one `git push --porcelain`, forced only with a lease. A branch that had no upstream
+ *  then tracks what it was pushed to; one already tracking another remote keeps its upstream. */
+export async function push(root: string, req: GitPushRequest, run: Run = git): Promise<GitWriteReply> {
+  try {
+    const env = await networkEnv(root, run)
+    const ups = await upstreams(root, run)
+    if (ups === null) return { ok: false, reason: 'failed', output: '' }
+    const dest = new Map(req.branches.map((b) => [b, destination(b, ups.get(b), req.remote)]))
+    const specs = [...req.branches.map((b) => `${HEADS}${b}:${dest.get(b)}`), ...(req.tags === 'all' ? [] : req.tags.map((t) => `refs/tags/${t}:refs/tags/${t}`))]
+    const args = ['push', '--porcelain', ...(req.force ? ['--force-with-lease'] : []), ...(req.tags === 'all' ? ['--tags'] : []), req.remote, ...specs]
+    const r = await run([...QUOTEPATH_OFF, ...args], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS, env })
+    if (!r.ok) return pushFailure(r)
+    for (const b of req.branches) {
+      if ((ups.get(b)?.remote ?? '') !== '') continue
+      // The push went through; a branch left without an upstream is no reason to say it failed
+      await run(['branch', `--set-upstream-to=${req.remote}/${dest.get(b)!.slice(HEADS.length)}`, b], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
+    }
+    return OK
+  } catch (e) {
+    return thrown(e)
+  }
+}
+
+/** A branch or tag deleted on a remote (an empty source in the refspec, as `push --delete` sends). */
+export async function deleteRemoteRef(root: string, ref: GitRemoteRef, run: Run = git): Promise<GitWriteReply> {
+  try {
+    const target = `${ref.kind === 'branch' ? HEADS : 'refs/tags/'}${ref.name}`
+    const r = await run([...QUOTEPATH_OFF, 'push', '--porcelain', ref.remote, `:${target}`], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS, env: await networkEnv(root, run) })
+    return r.ok ? OK : pushFailure(r)
+  } catch (e) {
+    return thrown(e)
+  }
+}

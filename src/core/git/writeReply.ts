@@ -13,3 +13,14 @@ export function writeFailure(r: { stdout: string; stderr: string }): GitWriteRep
   const reason = LOCKED.test(output) ? 'locked' : IDENTITY.test(output) ? 'identity' : 'failed'
   return { ok: false, reason, output }
 }
+
+/** A ref line of `git push --porcelain` the remote refused for lacking commits or a stale lease: flag '!', summary
+ *  `[rejected]` (git prints both untranslated). `[remote rejected]` (a hook, a protected branch) is not one. */
+const PUSH_REJECTED = /^!\t[^\t]*\t\[rejected\]/m
+
+/** A failed `git push --porcelain`: rejected when a ref line starts with '!' and its summary is `[rejected]` (the
+ *  remote has commits this push lacks, or a lease went stale); otherwise as writeFailure. */
+export function pushFailure(r: { stdout: string; stderr: string }): GitWriteReply {
+  const reply = writeFailure(r)
+  return !reply.ok && PUSH_REJECTED.test(r.stdout) ? { ...reply, reason: 'rejected' } : reply
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { writeFailure } from './writeReply'
+import { pushFailure, writeFailure } from './writeReply'
 
 // Messages as git 2.45 prints them.
 const IDENTITY = `Author identity unknown
@@ -38,6 +38,20 @@ describe('writeFailure', () => {
       output: 'error: patch failed: a.txt:3\nerror: a.txt: patch does not apply',
     })
     expect(writeFailure({ stdout: 'hook said no\n', stderr: 'error: x\n' })).toEqual({ ok: false, reason: 'failed', output: 'error: x\nhook said no' })
+  })
+
+  // `git push --porcelain` as git 2.45 prints it (captured from a local bare remote): the ref lines on stdout, the
+  // error and hints on stderr. The flag and the bracketed summary are not translated.
+  const PUSH_ERR = "error: failed to push some refs to '../origin.git'\n"
+  const pushOut = (summary: string): string => ['To ../origin.git', ['!', 'refs/heads/main:refs/heads/main', summary].join('\t'), 'Done', ''].join('\n')
+  it('pushFailure reads [rejected] lines as rejected and [remote rejected] as failed', () => {
+    expect(pushFailure({ stdout: pushOut('[rejected] (fetch first)'), stderr: PUSH_ERR + 'hint: Updates were rejected because the remote contains work\n' })).toMatchObject({ ok: false, reason: 'rejected' })
+    expect(pushFailure({ stdout: pushOut('[rejected] (non-fast-forward)'), stderr: PUSH_ERR })).toMatchObject({ reason: 'rejected' })
+    expect(pushFailure({ stdout: pushOut('[rejected] (stale info)'), stderr: PUSH_ERR })).toMatchObject({ reason: 'rejected' })
+    const hook = pushFailure({ stdout: pushOut('[remote rejected] (pre-receive hook declined)'), stderr: 'remote: hook says no\n' + PUSH_ERR })
+    expect(hook).toMatchObject({ ok: false, reason: 'failed' })
+    if (!hook.ok) expect(hook.output).toContain('hook says no')
+    expect(pushFailure({ stdout: '', stderr: "fatal: 'nowhere' does not appear to be a git repository\n" })).toMatchObject({ reason: 'failed' })
   })
 
   it('cuts output past 16 KiB', () => {

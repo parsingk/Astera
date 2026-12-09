@@ -12,7 +12,7 @@ import { writeFailure } from '../../core/git/writeReply'
 import type { GitLinesRequest, GitStatusEntry, GitWriteReply } from '../../core/git/panelTypes'
 import { readPatchSource } from './reads'
 
-type Run = typeof git
+export type Run = typeof git
 
 const OK: GitWriteReply = { ok: true }
 /** A refusal with no git output to show: the panel's own message says what happened. */
@@ -24,9 +24,13 @@ const writeOpts = (root: string): { cwd: string; timeoutMs: number } => ({ cwd: 
  *  longer list is written in several runs. */
 const PATHS_CHARS_MAX = 24_000
 
-async function write(root: string, args: string[], run: Run, o: { commit?: boolean } = {}): Promise<GitWriteReply> {
-  const r = await run([...QUOTEPATH_OFF, ...args], writeOpts(root))
-  return r.ok ? OK : failure(root, r, run, o.commit === true)
+/** One git write; exported for the remote, branch and tag writes. `env`: laid over git's environment (a network call's
+ *  prompts off). `signal`: only a fetch is given one; a cancelled run answers `cancelled`. */
+export async function write(root: string, args: string[], run: Run, o: { commit?: boolean; env?: Record<string, string>; signal?: AbortSignal } = {}): Promise<GitWriteReply> {
+  const r = await run([...QUOTEPATH_OFF, ...args], { ...writeOpts(root), ...(o.env ? { env: o.env } : {}), ...(o.signal ? { signal: o.signal } : {}) })
+  if (r.ok) return OK
+  if (r.cancelled) return { ok: false, reason: 'cancelled', output: '' }
+  return failure(root, r, run, o.commit === true)
 }
 
 /** writeFailure knows git's English words. A git that speaks the person's language (a Mac in Korean) says none of
@@ -80,7 +84,7 @@ async function statusOf(root: string, run: Run): Promise<GitStatusEntry[] | null
 }
 
 /** A file in a fresh temp folder, removed after `use`: a patch or a commit message git reads. */
-async function withTempFile<T>(name: string, data: string | Buffer, use: (file: string) => Promise<T>): Promise<T> {
+export async function withTempFile<T>(name: string, data: string | Buffer, use: (file: string) => Promise<T>): Promise<T> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-git-'))
   try {
     const file = path.join(dir, name)
