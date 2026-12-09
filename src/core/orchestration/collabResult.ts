@@ -128,6 +128,10 @@ export function collaborationResultOf(s: OrchState, taskId: string, revision?: n
     },
     acceptanceCriteria: [...(task.acceptanceCriteria ?? [])],
     limitations,
-    refs: { diff: `astera runs diff --task ${taskId}`, checks: `astera tasks check-output --task ${taskId}` }
+    refs: {
+      diff: `astera runs-changed-files --id ${task.runId} --task ${taskId} --dispatch ${last.id}`,
+      checks: `astera tasks-check-output --id ${taskId}`,
+      transcript: `astera tasks-output --id ${taskId}`
+    }
   }
 }

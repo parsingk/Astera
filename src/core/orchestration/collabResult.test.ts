@@ -26,8 +26,11 @@ describe('collaborationResultOf', () => {
     expect(r.report).toEqual({ text: 'second', untrusted: true })
     expect(r.observed).toMatchObject({ baseCommit: 'b1', resultCommit: 'b2', changedPaths: [] })
     expect(r.limitations).toContain('changed paths are not recorded here; see refs.diff')
-    expect(r.refs.diff).toBe('astera runs diff --task tsk_1')
-    expect(r.refs.checks).toBe('astera tasks check-output --task tsk_1')
+    expect(r.refs).toEqual({
+      diff: 'astera runs-changed-files --id run_1 --task tsk_1 --dispatch dsp_2',
+      checks: 'astera tasks-check-output --id tsk_1',
+      transcript: 'astera tasks-output --id tsk_1'
+    })
   })
 
   it('an earlier revision gives that revision attempt and says it was superseded', () => {
