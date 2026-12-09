@@ -287,6 +287,15 @@ describe('Git panel write IPC', () => {
     ])
   })
 
+  it('a write on a folder inside the repository, not its top level, is refused and runs nothing', async () => {
+    const sub = P('/repo/sub')
+    const { call, writes } = setup({ allowed: ['/repo'], top: { [sub]: '/repo' } })
+    await expect(call('gitPanel.stage', sub, ['a.txt'])).rejects.toThrow('gitPanel: root is not the top level')
+    await expect(call('gitPanel.discard', sub, ['a.txt'])).rejects.toThrow('gitPanel: root is not the top level')
+    await expect(call('gitPanel.commit', sub, { message: 'm', amend: false })).rejects.toThrow('gitPanel: root is not the top level')
+    for (const w of Object.values(writes)) expect(w).not.toHaveBeenCalled()
+  })
+
   it('amendInfo answers through reads.readAmendInfo', async () => {
     const { call, reads } = setup({ allowed: ['/repo'] })
     expect(await call('gitPanel.amendInfo', root)).toEqual({ message: 'm', upstream: null, pushed: false })

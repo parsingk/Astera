@@ -12,7 +12,9 @@ export type PatchLineKind = 'meta' | 'hunk' | 'ctx' | 'add' | 'del'
  *  of the patch. The person acts on the whole hunk instead. */
 export class PatchSplitError extends Error {}
 
-const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/
+// The function text runs to the end of the line, whatever it holds: `.` stops at U+2028 and a lone CR, which git
+// copies from the function line as they are.
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@([\s\S]*)/
 const NOT_PLAIN = /^(new file mode|deleted file mode|rename from|copy from|old mode|similarity index|Binary files|GIT binary patch)/
 
 function linesOf(diff: string): string[] {

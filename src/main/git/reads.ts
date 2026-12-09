@@ -4,7 +4,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { git, listGitWorktrees } from '../../core/worktrees/git'
-import { QUOTEPATH_OFF, NO_INDEX_WRITE, PLAIN, DIFF_MAX_BYTES, boundedDiff, readChanges, readFileDiff, totalOf } from '../../core/git/changes'
+import { QUOTEPATH_OFF, NO_INDEX_WRITE, PLAIN, DIFF_MAX_BYTES, boundedDiff, boundedDiffBytes, readChanges, readFileDiff, totalOf } from '../../core/git/changes'
 import { parseStatusV2 } from '../../core/git/statusV2'
 import { DETAIL_FORMAT, EMPTY_TREE, UTF8_LOG, logArgs, logPageSize, parseCommitDetail, parseLog } from '../../core/git/log'
 import { REFS_FORMAT, parseRefs, parseStashList } from '../../core/git/refs'
@@ -82,6 +82,28 @@ export async function readCommitDetail(root: string, hash: string, run: Run = gi
 
 const withBinary = (r: { diff: string; truncated: boolean }): GitDiffReply => ({ ...r, binary: /^Binary files .* differ$/m.test(r.diff) })
 
+type PatchTarget = { path: string; oldPath?: string; side: 'working' | 'staged' }
+/** The index against HEAD (staged) or the work tree against the index (working). Prefixes and context pinned: the panel
+ *  builds patches from this text for `git apply`, so a person's diff.noprefix, diff.mnemonicPrefix or diff.context must
+ *  not change it. */
+function patchDiffArgs(t: PatchTarget): string[] {
+  const paths = t.oldPath !== undefined ? [t.oldPath, t.path] : [t.path]
+  return [...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, ...PATCH_SHAPE, ...(t.side === 'staged' ? ['--cached'] : []), '-M', '--', ...paths]
+}
+
+/** What a picked-lines write is built from: one read of the diff, as the panel shows it (`shown`, UTF-8) and as git
+ *  wrote it (`bytes`, one character per byte). A line that is not UTF-8 shows replacement characters but keeps its
+ *  bytes in the patch; the two split into the same lines, since no UTF-8 decoding swallows a newline byte. */
+export async function readPatchSource(
+  t: PatchTarget & { root: string },
+  run?: Run
+): Promise<{ shown: string; bytes: string; truncated: boolean; binary: boolean } | null> {
+  const r = await boundedDiffBytes(patchDiffArgs(t), t.root, { run })
+  if (!r) return null
+  const shown = r.out.toString('utf8')
+  return { shown, bytes: r.out.toString('latin1'), truncated: r.truncated, binary: withBinary({ diff: shown, truncated: false }).binary }
+}
+
 /** One file's diff: a commit against its first parent, the index against HEAD (staged), or the work tree against the
  *  index (working), where a file the index does not have is shown all added. */
 export async function readDiff(t: GitDiffTarget, run?: Run): Promise<GitDiffReply | null> {
@@ -95,10 +117,7 @@ export async function readDiff(t: GitDiffTarget, run?: Run): Promise<GitDiffRepl
     const r = await readFileDiff(t.root, first ?? emptyTreeFor(hash), hash, file, { run })
     return r && withBinary(r)
   }
-  // Prefixes and context pinned: the panel builds patches from this text for `git apply`, so a person's diff.noprefix,
-  // diff.mnemonicPrefix or diff.context must not change it.
-  const args = [...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, ...PATCH_SHAPE, ...(t.side === 'staged' ? ['--cached'] : []), '-M', '--', ...paths]
-  const r = await boundedDiff(args, t.root, { run })
+  const r = await boundedDiff(patchDiffArgs({ ...t, side: t.side }), t.root, { run })
   if (!r) return null
   if (r.diff !== '' || t.side === 'staged') return withBinary(r)
   // `H` tracked (so nothing differs), `?` untracked and not ignored. Anything else, an ignored file or a path inside

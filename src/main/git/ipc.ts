@@ -204,34 +204,42 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
 
   // Writes (design §7): one at a time per repository (§11.4), every argument checked before anything is queued.
   const queue = createWriteQueue(deps.onWrite)
+  /** A write's root: one the rule accepts that is its repository's top level. Status paths are relative to the top
+   *  level, and the queue keeps one write at a time per root, so two folders of one repository must not be two roots. */
+  const writeRoot = async (v: unknown): Promise<string> => {
+    const root = await checkRoot(v)
+    const top = await reads.repoTop(root)
+    if (top === null || !isSamePath(top, root)) throw new Error('gitPanel: root is not the top level of its repository')
+    return root
+  }
   const { writes } = deps
 
   ipcMain.handle('gitPanel.stage', async (_e, root, paths) => {
-    const r = await checkRoot(root)
+    const r = await writeRoot(root)
     const list = pathList(r, paths, true)
     return queue.run(r, 'stage', () => writes.stage(r, list))
   })
 
   ipcMain.handle('gitPanel.unstage', async (_e, root, paths) => {
-    const r = await checkRoot(root)
+    const r = await writeRoot(root)
     const list = pathList(r, paths, true)
     return queue.run(r, 'unstage', () => writes.unstage(r, list))
   })
 
   ipcMain.handle('gitPanel.discard', async (_e, root, paths) => {
-    const r = await checkRoot(root)
+    const r = await writeRoot(root)
     const list = pathList(r, paths, false) as string[]
     return queue.run(r, 'discard', () => writes.discard(r, list, deps.trash))
   })
 
   ipcMain.handle('gitPanel.applyLines', async (_e, root, req) => {
-    const r = await checkRoot(root)
+    const r = await writeRoot(root)
     const lines = linesRequest(r, req)
     return queue.run(r, lines.action, () => writes.applyLines(r, lines))
   })
 
   ipcMain.handle('gitPanel.commit', async (_e, root, req) => {
-    const r = await checkRoot(root)
+    const r = await writeRoot(root)
     const c = commitRequest(req)
     return queue.run(r, 'commit', () => writes.commit(r, c))
   })

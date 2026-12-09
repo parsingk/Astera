@@ -2,6 +2,7 @@
 // name git quotes, an unborn branch, a person's config that changes diff and apply output, someone else's index.lock, a
 // missing identity and a refusing hook.
 import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { git } from '../../core/worktrees/git'
@@ -246,4 +247,145 @@ describe('Git panel writes', { timeout: 60_000 }, () => {
     expect(reply).toMatchObject({ ok: false, reason: 'failed' })
     if (!reply.ok) expect(reply.output).toContain('hook said no')
   })
+
+  it('applyLines stages a line that is not UTF-8 (CP949) byte for byte', async () => {
+    const r = await repo()
+    await write(r, 'k.txt', TEN)
+    commitAll(r, 'ten')
+    await fs.writeFile(path.join(r, 'k.txt'), Buffer.concat([Buffer.from('1\n'), HAN, Buffer.from('\n2\n3\n4\n5\n6\n7\n8\n9\nB\n10\n')]))
+    const shown = (await readDiff({ root: r, side: 'working', path: 'k.txt' }))!.diff
+    const row = shown.split('\n').findIndex((l) => l.startsWith('+') && l.includes('�'))
+    expect(await applyLines(r, { path: 'k.txt', side: 'working', shown, rows: [row], action: 'stage' })).toEqual({ ok: true })
+    expect(rawIndexed(r, 'k.txt').equals(Buffer.concat([Buffer.from('1\n'), HAN, Buffer.from('\n2\n3\n4\n5\n6\n7\n8\n9\n10\n')]))).toBe(true)
+  })
+
+  it('applyLines discards back to a line that is not UTF-8 (CP949) byte for byte', async () => {
+    const r = await repo()
+    const base = Buffer.concat([Buffer.from('1\n'), HAN, Buffer.from('\n2\n3\n4\n5\n6\n7\n8\n9\n10\n')])
+    await fs.writeFile(path.join(r, 'k.txt'), base)
+    commitAll(r, 'ten')
+    await write(r, 'k.txt', '1\nX\n2\n3\n4\n5\n6\n7\n8\n9\nB\n10\n')
+    const shown = (await readDiff({ root: r, side: 'working', path: 'k.txt' }))!.diff
+    const rows = [shown.split('\n').findIndex((l) => l.startsWith('-') && l.includes('�')), rowOf(shown, '+X')]
+    expect(await applyLines(r, { path: 'k.txt', side: 'working', shown, rows, action: 'discard' })).toEqual({ ok: true })
+    const now = await fs.readFile(path.join(r, 'k.txt'))
+    expect(now.equals(Buffer.concat([Buffer.from('1\n'), HAN, Buffer.from('\n2\n3\n4\n5\n6\n7\n8\n9\nB\n10\n')]))).toBe(true)
+  })
+
+  it('stage all and unstage all leave a conflicted file conflicted', async () => {
+    const r = await conflicted()
+    await write(r, 'other.txt', 'o\n')
+    expect(await stage(r, 'all')).toEqual({ ok: true })
+    expect((await porcelain(r)).sort()).toEqual(['A  other.txt', 'UU c.txt'])
+    expect(await unstage(r, 'all')).toEqual({ ok: true })
+    expect((await porcelain(r)).sort()).toEqual(['?? other.txt', 'UU c.txt'])
+  })
+
+  it('stages and unstages a list longer than a command line holds', async () => {
+    const r = await repo()
+    const names = Array.from({ length: 1200 }, (_, i) => `a-file-with-a-rather-long-name-number-${String(i).padStart(4, '0')}.txt`)
+    for (const n of names) await write(r, n, 'n\n')
+    expect(await stage(r, names)).toEqual({ ok: true })
+    expect((await porcelain(r)).length).toBe(1200)
+    expect((await porcelain(r)).every((l) => l.startsWith('A  '))).toBe(true)
+    expect(await unstage(r, names)).toEqual({ ok: true })
+    expect((await porcelain(r)).every((l) => l.startsWith('?? '))).toBe(true)
+  })
+
+  it('discard sends an intent-to-add file to the trash and takes it off the index', async () => {
+    const r = await repo()
+    await write(r, 'n.txt', 'new\n')
+    gitSync(r, ['add', '-N', 'n.txt'])
+    const trash = await trashBin()
+    expect(await discard(r, ['n.txt'], trash.put)).toEqual({ ok: true })
+    expect(trash.got).toEqual([{ path: path.join(r, 'n.txt'), text: 'new\n' }])
+    expect(await porcelain(r)).toEqual([])
+  })
+
+  it('discard of an intent-to-add rename trashes the new name and brings back the old one', async () => {
+    const r = await repo()
+    await fs.rename(path.join(r, 'f.txt'), path.join(r, 'g.txt'))
+    gitSync(r, ['add', '-N', 'g.txt'])
+    const trash = await trashBin()
+    expect(await discard(r, ['g.txt'], trash.put)).toEqual({ ok: true })
+    expect(trash.got).toEqual([{ path: path.join(r, 'g.txt'), text: 'x' }])
+    expect(await read(r, 'f.txt')).toBe('x')
+    expect(await porcelain(r)).toEqual([])
+  })
+
+  it('says locked when git speaks another language', async () => {
+    const r = await repo()
+    await write(r, 'f.txt', 'y')
+    const lock = path.join(r, '.git', 'index.lock')
+    await fs.writeFile(lock, '')
+    expect(await stage(r, ['f.txt'], inKorean)).toMatchObject({ ok: false, reason: 'locked' })
+    expect(await fs.stat(lock).then(() => true)).toBe(true)
+    await fs.rm(lock)
+  })
+
+  it('says identity when git speaks another language', async () => {
+    const r = await repo()
+    gitSync(r, ['config', '--unset', 'user.name'])
+    gitSync(r, ['config', '--unset', 'user.email'])
+    gitSync(r, ['config', 'user.useConfigOnly', 'true'])
+    await write(r, 'f.txt', 'y')
+    gitSync(r, ['add', 'f.txt'])
+    const empty = path.join(await tempDir('astera-gpw-cfg-'), 'gitconfig')
+    await write(path.dirname(empty), 'gitconfig', '')
+    const run: typeof git = (args, o) => inKorean(args, { ...o, env: { GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1' } })
+    expect(await commit(r, { message: 'm', amend: false }, run)).toMatchObject({ ok: false, reason: 'identity' })
+  })
+
+  it("a hook's refusal in another language stays failed", async () => {
+    const r = await repo()
+    const hook = path.join(r, '.git', 'hooks', 'pre-commit')
+    await fs.mkdir(path.dirname(hook), { recursive: true })
+    await fs.writeFile(hook, '#!/bin/sh\nexit 1\n')
+    await fs.chmod(hook, 0o755)
+    await write(r, 'f.txt', 'y')
+    gitSync(r, ['add', 'f.txt'])
+    expect(await commit(r, { message: 'm', amend: false }, inKorean)).toMatchObject({ ok: false, reason: 'failed' })
+  })
 })
+
+/** "한글" in CP949: bytes that are not UTF-8. */
+const HAN = Buffer.from([0xc7, 0xd1, 0xb1, 0xdb])
+/** A file as the index holds it, as raw bytes. */
+const rawIndexed = (repo: string, rel: string): Buffer => execFileSync('git', ['show', `:${rel}`], { cwd: repo })
+/** git, with every failed write's words replaced by Korean ones, as a git that speaks the person's language answers. */
+const inKorean: typeof git = async (args, o) => {
+  const r = await git(args, o)
+  const command = args.find((a) => ['add', 'commit', 'restore', 'apply', 'rm'].includes(a))
+  return !r.ok && command !== undefined ? { ...r, stderr: '치명적: 요청을 처리할 수 없습니다', stdout: '' } : r
+}
+/** A trash that moves the file away and keeps what it held. */
+async function trashBin(): Promise<{ got: { path: string; text: string }[]; put: (abs: string) => Promise<void> }> {
+  const bin = await tempDir('astera-gpw-trash-')
+  const got: { path: string; text: string }[] = []
+  return {
+    got,
+    put: async (abs) => {
+      got.push({ path: abs, text: await fs.readFile(abs, 'utf8') })
+      await fs.rename(abs, path.join(bin, String(got.length)))
+    },
+  }
+}
+/** A repository in the middle of a merge that stopped on c.txt. */
+async function conflicted(): Promise<string> {
+  const r = await repo()
+  await write(r, 'c.txt', 'base\n')
+  commitAll(r, 'base')
+  gitSync(r, ['checkout', '-q', '-b', 'side'])
+  await write(r, 'c.txt', 'side\n')
+  commitAll(r, 'side')
+  gitSync(r, ['checkout', '-q', 'main'])
+  await write(r, 'c.txt', 'main\n')
+  commitAll(r, 'main')
+  try {
+    gitSync(r, ['merge', '-q', 'side'])
+  } catch {
+    // the conflict is the point
+  }
+  expect(await porcelain(r)).toEqual(['UU c.txt'])
+  return r
+}

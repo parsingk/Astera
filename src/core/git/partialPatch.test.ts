@@ -47,6 +47,20 @@ describe('patchLineKinds', () => {
   })
 })
 
+describe('a hunk header whose function text holds a line separator', () => {
+  // git copies the function line into the header as it is; U+2028 and a lone CR end JavaScript's `.`
+  const header = '@@ -1 +1 @@ f' + String.fromCharCode(0x2028) + 'g' + String.fromCharCode(13) + 'h'
+  const diff = ['diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', header, '-a', '+b', ''].join(String.fromCharCode(10))
+
+  it('is a hunk, as lib/diffLines draws it', () => {
+    expect(patchLineKinds(diff)).toEqual(['meta', 'meta', 'meta', 'hunk', 'del', 'add'])
+  })
+
+  it('keeps its lines and its header text in the patch', () => {
+    expect(buildPartialPatch(diff, new Set([4, 5]), false)).toBe(diff)
+  })
+})
+
 describe('patchable', () => {
   it('is true for a plain modification only', () => {
     expect(patchable(TWO_HUNK)).toBe(true)

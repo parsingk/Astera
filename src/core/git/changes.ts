@@ -195,6 +195,17 @@ export async function boundedDiff(
   repo: string,
   o: { maxBytes?: number; run?: GitRun } = {}
 ): Promise<{ diff: string; truncated: boolean } | null> {
+  const r = await boundedDiffBytes(args, repo, o)
+  return r && { diff: r.out.toString('utf8'), truncated: r.truncated }
+}
+
+/** boundedDiff's bytes as git wrote them, for a patch built from them (a file that is not UTF-8 keeps its bytes). Cut
+ *  at the last whole line past `maxBytes`; a character split by the byte cut is dropped with it. */
+export async function boundedDiffBytes(
+  args: string[],
+  repo: string,
+  o: { maxBytes?: number; run?: GitRun } = {}
+): Promise<{ out: Buffer; truncated: boolean } | null> {
   const maxBytes = o.maxBytes ?? DIFF_MAX_BYTES
   let out: Buffer
   if (o.run) {
@@ -206,11 +217,9 @@ export async function boundedDiff(
     if (!r.ok) return null
     out = r.out
   }
-  if (out.length <= maxBytes) return { diff: out.toString('utf8'), truncated: false }
-  const cut = out.subarray(0, maxBytes).toString('utf8')
-  // At the last whole line; a character split by the byte cut is dropped with it.
-  const at = cut.lastIndexOf('\n')
-  return { diff: at < 0 ? '' : cut.slice(0, at + 1), truncated: true }
+  if (out.length <= maxBytes) return { out, truncated: false }
+  const at = out.subarray(0, maxBytes).lastIndexOf(0x0a)
+  return { out: out.subarray(0, at + 1), truncated: true }
 }
 
 /** What an external reviewer must not change (external reviewers design 3.4): `git rev-parse HEAD` + '\n' +
