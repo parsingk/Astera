@@ -295,7 +295,7 @@ export function GitPanel({
         </button>
         {running !== null && (
           <span className="git-toolbar-running">
-            {t(RUNNING[running])}
+            <span className="git-toolbar-running-text">{t(RUNNING[running])}</span>
             {(running === 'fetch' || fetchPending) && root !== null && (
               <button type="button" className="git-toolbar-cancel" onClick={() => void window.api.gitPanel.cancelFetch(root).catch(() => undefined)}>
                 {t('git.fetch.cancel')}

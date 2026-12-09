@@ -578,4 +578,16 @@ describe('GitPanel', () => {
       expect(src).toContain("flow: 'git.write.running.flow'")
     })
   })
+
+  it('keeps every toolbar button on one line while a write runs: the search box gives way, then the running line', () => {
+    const css = readFileSync(path.join(__dirname, '..', '..', 'styles.css'), 'utf8')
+    const rule = (sel: string): string => css.match(new RegExp('^' + sel.replace(/[.]/g, '[.]') + ' [{]([^}]*)[}]', 'm'))?.[1] ?? ''
+    expect(rule('.git-tool')).toMatch(/flex: none;/)
+    expect(rule('.git-tool')).toMatch(/white-space: nowrap;/)
+    expect(rule('.git-toolbar-running')).toMatch(/min-width: 0;/)
+    expect(rule('.git-toolbar-running-text')).toMatch(/white-space: nowrap;/)
+    expect(rule('.git-toolbar-running-text')).toMatch(/text-overflow: ellipsis;/)
+    expect(src).toContain('<span className="git-toolbar-running-text">{t(RUNNING[running])}</span>')
+    expect(rule('.git-picker')).toMatch(/flex: none;/)
+  })
 })
