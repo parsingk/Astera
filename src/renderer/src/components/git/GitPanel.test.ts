@@ -49,4 +49,25 @@ describe('GitPanel', () => {
     const at = tab.indexOf("title: t('git.discard.title')")
     expect(tab.slice(at, tab.indexOf(NL, at))).toContain('cancelFocus: true')
   })
+
+  it('orders the toolbar 커밋, Pull, Push, Fetch, 버리기', () => {
+    const keys = ['git.toolbar.commit', 'git.toolbar.pull', 'git.toolbar.push', 'git.toolbar.fetch', 'git.toolbar.discard']
+    const at = keys.map((k) => src.indexOf(`{t('${k}')}`))
+    expect(at.every((i) => i > 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+  })
+
+  it('shows how far behind beside Pull and how far ahead beside Push', () => {
+    expect(src).toMatch(/info\.behind > 0 && <span className="git-tool-count">↓\{info\.behind\}/)
+    expect(src).toMatch(/info\.ahead > 0 && <span className="git-tool-count">↑\{info\.ahead\}/)
+  })
+
+  it('shows nothing for a fetch the person cancelled', () => {
+    const w = src.slice(src.indexOf('const write = async'), src.indexOf('const write = async') + 900)
+    expect(w).toMatch(/!answer\.ok && answer\.reason !== 'cancelled'/)
+  })
+
+  it('offers 취소 beside the running label while a fetch runs, which stops it', () => {
+    expect(src).toMatch(/running === 'fetch'[\s\S]{0,240}cancelFetch\(root\)[\s\S]{0,120}git\.fetch\.cancel/)
+  })
 })

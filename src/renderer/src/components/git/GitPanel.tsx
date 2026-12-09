@@ -1,16 +1,18 @@
 // The Git tab's body (git panel design §2 to §5, board 1): the toolbar with the repository picker, then the sidebar, the
 // history graph and the right column (the selected commit, or the uncommitted changes). The toolbar's 커밋 and 버리기
 // and the uncommitted lists' buttons write (G2, design §7), one write at a time, and the status reads again after each.
+// Pull, Push and Fetch reach the remotes (G3, design §8).
 // The panel reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status
 // bar).
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { GitCommitHorizontal, Undo2 } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { Download, GitCommitHorizontal, RefreshCw, Undo2, Upload } from 'lucide-react'
+import { GIT_LOG_MAX_COUNT, type GitCommitDetail, type GitDiffTarget, type GitPullRequest, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
 import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
 import { thrownWrite } from '../../lib/gitWriteFailure'
 import { discardFooter, type GitAgent } from '../../lib/gitAgents'
+import { defaultRemote, pullDefaults } from '../../lib/gitRemoteModel'
 import { confirmModal, confirmModalWithChoices } from '../../lib/confirm'
 import { onFileChanges } from '../../lib/fileChanges'
 import { toast } from '../../lib/toast'
@@ -20,6 +22,8 @@ import { GitAgentBar } from './GitAgentBar'
 import { CommitDetails } from './CommitDetails'
 import { GitGraph } from './GitGraph'
 import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
+import { GitPullDialog } from './GitPullDialog'
+import { GitPushDialog } from './GitPushDialog'
 import { GitSidebar } from './GitSidebar'
 import { GitWriteError } from './GitWriteError'
 import { ResizableColumn } from './ResizableColumn'
@@ -33,6 +37,18 @@ const savedScope = (): 'all' | 'current' => {
     return 'all'
   }
 }
+const PRUNE_KEY = 'astera.git.fetchPrune'
+const savedPrune = (): boolean => {
+  try {
+    return localStorage.getItem(PRUNE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+/** What the toolbar knows of the shown repository: the counts beside Pull and Push, and when its buttons are off. */
+type RepoInfo = { unstaged: number; ahead: number; behind: number; remotes: number; detached: boolean }
+const NO_INFO: RepoInfo = { unstaged: 0, ahead: 0, behind: 0, remotes: 0, detached: true }
+type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number }
 /** A burst of work tree events reads once. */
 const REFRESH_DELAY = 200
 const RUNNING: Record<GitWriteKind, MessageKey> = {
@@ -78,8 +94,9 @@ export function GitPanel({
   const projectTop = projectRepo !== null && 'root' in projectRepo ? projectRepo.root : null
   const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(null)
   /** The toolbar's buttons reach the repository view as counters: a new value is a new press. */
-  const [asks, setAsks] = useState({ commit: 0, discard: 0 })
-  const [unstaged, setUnstaged] = useState(0)
+  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0 })
+  const ask = (k: keyof Asks): void => setAsks((a) => ({ ...a, [k]: a[k] + 1 }))
+  const [info, setInfo] = useState<RepoInfo>(NO_INFO)
   /** The write main is running, by repository (`gitPanel:write`): from this panel or a diff tab. */
   const [writesNow, setWritesNow] = useState<RunningWrites>([])
   useEffect(() => window.api.on('gitPanel:write', (e) => setWritesNow((w) => nextRunning(w, e))), [])
@@ -148,19 +165,42 @@ export function GitPanel({
     <div className="git-panel">
       <div className="git-toolbar">
         <GitPicker current={root} workTrees={workTrees} opened={opened ?? []} onChoose={choose} onForget={forget} onOpenOther={openOther} />
-        <button type="button" className="git-tool" disabled={root === null} onClick={() => setAsks((a) => ({ ...a, commit: a.commit + 1 }))}>
+        <button type="button" className="git-tool" disabled={root === null} onClick={() => ask('commit')}>
           <GitCommitHorizontal size={14} />
           {t('git.toolbar.commit')}
         </button>
-        <button type="button" className="git-tool" disabled={root === null || unstaged === 0} onClick={() => setAsks((a) => ({ ...a, discard: a.discard + 1 }))}>
+        <button type="button" className="git-tool" disabled={root === null || info.detached || info.remotes === 0} onClick={() => ask('pull')}>
+          <Download size={14} />
+          {t('git.toolbar.pull')}
+          {info.behind > 0 && <span className="git-tool-count">↓{info.behind}</span>}
+        </button>
+        <button type="button" className="git-tool" disabled={root === null || info.remotes === 0} onClick={() => ask('push')}>
+          <Upload size={14} />
+          {t('git.toolbar.push')}
+          {info.ahead > 0 && <span className="git-tool-count">↑{info.ahead}</span>}
+        </button>
+        <button type="button" className="git-tool" disabled={root === null || info.remotes === 0 || running === 'fetch'} onClick={() => ask('fetch')}>
+          <RefreshCw size={14} />
+          {t('git.toolbar.fetch')}
+        </button>
+        <button type="button" className="git-tool" disabled={root === null || info.unstaged === 0} onClick={() => ask('discard')}>
           <Undo2 size={14} />
           {t('git.toolbar.discard')}
         </button>
-        {running !== null && <span className="git-toolbar-running">{t(RUNNING[running])}</span>}
+        {running !== null && (
+          <span className="git-toolbar-running">
+            {t(RUNNING[running])}
+            {running === 'fetch' && root !== null && (
+              <button type="button" className="git-toolbar-cancel" onClick={() => void window.api.gitPanel.cancelFetch(root).catch(() => undefined)}>
+                {t('git.fetch.cancel')}
+              </button>
+            )}
+          </span>
+        )}
       </div>
       {root !== null && <GitAgentBar agents={agents} onOpen={onOpenSession} />}
       {root !== null ? (
-        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setUnstaged} agents={agents} running={running} />
+        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setInfo} agents={agents} running={running} />
       ) : target === null ? null : (
         <div className="git-empty">
           <p className="git-note">{t(target.kind === 'notRepo' ? 'git.empty.notRepo' : 'git.empty.noRepos')}</p>
@@ -192,10 +232,11 @@ function RepoView({
   root: string
   visible: boolean
   onOpenDiff: (t: GitDiffTarget) => void
-  asks: { commit: number; discard: number }
-  /** How many files have unstaged changes: the toolbar's 버리기 is off at none. */
-  onStatus: (unstaged: number) => void
-  /** The agent sessions working in this folder, named by a discard question. */
+  asks: Asks
+  /** Unstaged files (버리기 is off at none), ahead and behind (beside Push and Pull), remotes (Pull, Push and Fetch are
+   *  off at none) and a detached HEAD (Pull is off). */
+  onStatus: (info: RepoInfo) => void
+  /** The agent sessions working in this folder, named by a discard, pull or forced push question. */
   agents: GitAgent[]
   /** The write main is running for this repository, from any tab. */
   running: GitWriteKind | null
@@ -423,14 +464,19 @@ function RepoView({
     setWriteFailure(null)
     try {
       const answer = await job().catch(thrownWrite)
-      if (!answer.ok) setWriteFailure({ reply: answer, again: () => void write(job) })
+      // A fetch the person stopped is what they asked for, not a failure
+      if (!answer.ok && answer.reason !== 'cancelled') setWriteFailure({ reply: answer, again: () => void write(job) })
     } finally {
       setWriting(false)
       refresh()
     }
   }
   const unstagedCount = status ? workingLists(status).unstaged.length : 0
-  useEffect(() => onStatus(unstagedCount), [unstagedCount, onStatus])
+  const ahead = status?.ahead ?? 0
+  const behind = status?.behind ?? 0
+  const remoteCount = refs?.remotes.length ?? 0
+  const detached = status === null || status.branch === null
+  useEffect(() => onStatus({ unstaged: unstagedCount, ahead, behind, remotes: remoteCount, detached }), [unstagedCount, ahead, behind, remoteCount, detached, onStatus])
   /** The unstaged list's picks, which the toolbar's 버리기 starts checked. */
   const unstagedPicked = useRef<ReadonlySet<string>>(new Set())
   const onPicked = useCallback((p: ReadonlySet<string>): void => {
@@ -466,6 +512,36 @@ function RepoView({
     })
     if (answer.ok && answer.checked.length > 0) await write(() => window.api.gitPanel.discard(root, answer.checked))
   }
+  // Pull, Push and Fetch (G3, design §8)
+  const [dialog, setDialog] = useState<{ kind: 'pull'; initial: GitPullRequest } | { kind: 'push'; initial: { remote: string; branches: string[] } } | null>(null)
+  const openPull = async (): Promise<void> => {
+    if (!status || !refs) return
+    const rebase = await window.api.gitPanel.pullRebase(root).catch(() => false)
+    const initial = pullDefaults(status, refs, rebase)
+    if (initial !== null) setDialog({ kind: 'pull', initial })
+  }
+  const openPush = (): void => {
+    if (!status || !refs) return
+    const remote = defaultRemote(status, refs.remotes.map((r) => r.name))
+    if (remote !== null) setDialog({ kind: 'push', initial: { remote, branches: status.branch !== null ? [status.branch] : [] } })
+  }
+  /** Asks whether to prune, remembering the answer, then fetches every remote. */
+  const askFetch = async (): Promise<void> => {
+    const answer = await confirmModalWithChoices({
+      title: t('git.fetch.title'),
+      body: t('git.fetch.body'),
+      choices: [{ id: 'prune', label: t('git.fetch.prune'), defaultChecked: savedPrune() }],
+      confirmLabel: t('git.toolbar.fetch')
+    })
+    if (!answer.ok) return
+    const prune = answer.checked.includes('prune')
+    try {
+      localStorage.setItem(PRUNE_KEY, String(prune))
+    } catch {
+      // the choice just is not remembered
+    }
+    await write(() => window.api.gitPanel.fetch(root, { prune }))
+  }
   const [focusAsk, setFocusAsk] = useState(0)
   const seenAsks = useRef(asks)
   useEffect(() => {
@@ -477,6 +553,9 @@ function RepoView({
       requestAnimationFrame(() => setFocusAsk((n) => n + 1))
     }
     if (asks.discard !== was.discard) void discardPicked()
+    if (asks.pull !== was.pull) void openPull()
+    if (asks.push !== was.push) openPush()
+    if (asks.fetch !== was.fetch) void askFetch()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asks])
 
@@ -550,6 +629,30 @@ function RepoView({
           {right}
         </section>
       </ResizableColumn>
+      {dialog?.kind === 'pull' && refs && (
+        <GitPullDialog
+          remotes={refs.remotes}
+          initial={dialog.initial}
+          agents={agents}
+          onSubmit={(req) => {
+            setDialog(null)
+            void write(() => window.api.gitPanel.pull(root, req))
+          }}
+          onCancel={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'push' && refs && (
+        <GitPushDialog
+          refs={refs}
+          initial={dialog.initial}
+          agents={agents}
+          onSubmit={(req) => {
+            setDialog(null)
+            void write(() => window.api.gitPanel.push(root, req))
+          }}
+          onCancel={() => setDialog(null)}
+        />
+      )}
     </div>
   )
 }
