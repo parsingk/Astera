@@ -56,6 +56,13 @@ describe('GitWriteError', () => {
     expect(render('stashConflicts', 'CONFLICT (content): Merge conflict in a.txt')).toContain('git.write.stashConflicts')
     expect(render('stashConflicts')).not.toContain('git.write.retry')
   })
+  it('says the changes wait in the stash list, offering neither a retry nor another Stash 하고 전환', () => {
+    const html = renderToStaticMarkup(React.createElement(GitWriteError, { reply: { ok: false, reason: 'stashKept', output: 'fatal: x' }, onRetry: () => {}, onStashSwitch: () => {}, onDismiss: () => {} }))
+    expect(html).toContain('git.write.stashKept')
+    expect(html).toContain('fatal: x')
+    expect(html).not.toContain('git.write.retry')
+    expect(html).not.toContain('git.stash.switch')
+  })
   it('offers a retry for a lock or a refusal only, and always a close', () => {
     expect(render('locked')).toContain('git.write.retry')
     expect(render('failed')).toContain('git.write.retry')

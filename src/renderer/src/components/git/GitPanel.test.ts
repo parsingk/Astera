@@ -38,7 +38,7 @@ describe('GitPanel', () => {
   })
 
   it('reads status again after every write, whatever git answered', () => {
-    const w = src.slice(src.indexOf('const write = async'), src.indexOf('const write = async') + 900)
+    const w = src.slice(src.indexOf('const write = async'), src.indexOf('const unstagedCount'))
     expect(w).toMatch(/finally \{[^}]*refresh\(\)/)
   })
   it('gives Cancel the focus in a discard question that lists no path in a code box', () => {
@@ -63,7 +63,7 @@ describe('GitPanel', () => {
   })
 
   it('shows nothing for a fetch the person cancelled', () => {
-    const w = src.slice(src.indexOf('const write = async'), src.indexOf('const write = async') + 900)
+    const w = src.slice(src.indexOf('const write = async'), src.indexOf('const unstagedCount'))
     expect(w).toMatch(/!answer\.ok && answer\.reason !== 'cancelled'/)
   })
 
@@ -214,6 +214,7 @@ describe('GitPanel', () => {
       expect(button).toContain('running !== null')
       expect(button).toContain('info.operation')
       expect(button).toContain('!info.stashable')
+      expect(button).toContain('info.noCommit')
       expect(button).toContain("ask('stash')")
       expect(src).toMatch(/const stashable = status !== null && status\.total > 0 && workingLists\(status\)\.conflicted\.length === 0/)
       expect(src).toMatch(/operation: inOperation, stashable \}/)
@@ -257,11 +258,23 @@ describe('GitPanel', () => {
 
     it('offers Stash 하고 전환 after a refused checkout while there are changes, asking past the sessions', () => {
       expect(cut('const checkoutRef = ', 'const createBranchAt')).toMatch(/\{ switchTo: req \}/)
-      expect(src).toMatch(/onStashSwitch=\{writeFailure\.switchTo !== undefined && total > 0 \?/)
+      // Never while something is in progress: a stash would reset a merge, cherry-pick or revert away
+      expect(src).toMatch(/onStashSwitch=\{writeFailure\.switchTo !== undefined && total > 0 && operation === null \?/)
       const go = cut('const stashSwitchTo = ', '\n  }\n')
       expect(go).toMatch(/askPastAgents\(agents, t, 'git\.agent\.askStash'\)/)
       expect(go).toMatch(/stashSwitch\(root, \{ checkout: to, message: t\('git\.stash\.switchMessage', \{ branch: to\.branch \}\) \}\)/)
       expect(go).toMatch(/toast\.info\(t\('git\.stash\.switched', \{ branch: to\.branch \}\)\)/)
+      // In the job, so a 다시 시도 that succeeds says so too
+      expect(go).toMatch(/if \(answer\.ok\) toast\.info\([^\n]*\n\s*return answer/)
+    })
+
+    it('offers 다시 시도 after a stash write git refused only for a lock or an unreachable repository', () => {
+      expect(cut('const write = ', 'const unstagedCount')).toMatch(/o\.noRetryAfterRefusal && answer\.reason === 'failed' \? \{\} : \{ again: \(\) => void write\(job, o\) \}/)
+      for (const call of ['applyStash(root', 'dropStash(root', 'stashSave(root, req)', 'stashSwitch(root']) {
+        const at = src.indexOf(call)
+        expect(at, call).toBeGreaterThan(0)
+        expect(src.slice(at, src.indexOf('noRetryAfterRefusal: true', at)).length, call).toBeLessThan(400)
+      }
     })
 
     it('opens the stash dialog with only untracked changes told apart, and saves through the queue', () => {

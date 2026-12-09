@@ -229,7 +229,7 @@ export function GitPanel({
           <GitMerge size={14} />
           {t('git.toolbar.merge')}
         </button>
-        <button type="button" className="git-tool" disabled={root === null || running !== null || info.operation || !info.stashable} onClick={() => ask('stash')}>
+        <button type="button" className="git-tool" disabled={root === null || running !== null || info.noCommit || info.operation || !info.stashable} onClick={() => ask('stash')}>
           <Archive size={14} />
           {t('git.toolbar.stash')}
         </button>
@@ -578,15 +578,23 @@ function RepoView({
 
   // Writes (G2): every button is off while one runs; a refusal shows at the top of the right column with git's output
   const [writing, setWriting] = useState(false)
-  /** switchTo: the checkout that was refused, which Stash 하고 전환 tries again behind a stash. */
-  const [writeFailure, setWriteFailure] = useState<{ reply: Failed; again: () => void; switchTo?: GitCheckoutRequest } | null>(null)
-  const write = async (job: () => Promise<GitWriteReply>, o: { switchTo?: GitCheckoutRequest } = {}): Promise<void> => {
+  /** switchTo: the checkout that was refused, which Stash 하고 전환 tries again behind a stash. noRetryAfterRefusal: a
+   *  refusal git gives the same way the second time (a stash write: what was in the way still is), so 다시 시도 is
+   *  offered only for a lock or a repository that could not be reached. */
+  const [writeFailure, setWriteFailure] = useState<{ reply: Failed; again?: () => void; switchTo?: GitCheckoutRequest } | null>(null)
+  const write = async (job: () => Promise<GitWriteReply>, o: { switchTo?: GitCheckoutRequest; noRetryAfterRefusal?: true } = {}): Promise<void> => {
     setWriting(true)
     setWriteFailure(null)
     try {
       const answer = await job().catch(thrownWrite)
       // A fetch the person stopped is what they asked for, not a failure
-      if (!answer.ok && answer.reason !== 'cancelled') setWriteFailure({ reply: answer, again: () => void write(job, o), ...(o.switchTo ? { switchTo: o.switchTo } : {}) })
+      if (!answer.ok && answer.reason !== 'cancelled') {
+        setWriteFailure({
+          reply: answer,
+          ...(o.noRetryAfterRefusal && answer.reason === 'failed' ? {} : { again: () => void write(job, o) }),
+          ...(o.switchTo ? { switchTo: o.switchTo } : {})
+        })
+      }
       // A merge, rebase, cherry-pick, revert, pull or stash stopped on conflicts: the list where they are resolved
       if (!answer.ok && (answer.reason === 'conflicts' || answer.reason === 'stashConflicts')) setSel({ kind: 'working' })
     } finally {
@@ -766,7 +774,9 @@ function RepoView({
       ...filesFooter(),
       confirmLabel: t('git.confirm.apply')
     })
-    if (answer.ok) await write(() => window.api.gitPanel.applyStash(root, { ref: s.ref, hash: s.hash, drop: answer.checked.includes('drop') }))
+    if (answer.ok) {
+      await write(() => window.api.gitPanel.applyStash(root, { ref: s.ref, hash: s.hash, drop: answer.checked.includes('drop') }), { noRetryAfterRefusal: true })
+    }
   }
   /** Always asks, Enter keeping it: a dropped stash is hard to get back, and a session's work may be in it. */
   const dropStashQ = async (s: GitStash): Promise<void> => {
@@ -779,19 +789,20 @@ function RepoView({
       confirmLabel: t('git.confirm.delete'),
       cancelFocus: true
     })
-    if (ok) await write(() => window.api.gitPanel.dropStash(root, { ref: s.ref, hash: s.hash }))
+    if (ok) await write(() => window.api.gitPanel.dropStash(root, { ref: s.ref, hash: s.hash }), { noRetryAfterRefusal: true })
   }
   /** Stash 하고 전환, after a checkout git refused: every change into a stash, then the checkout again. Nothing is applied
    *  back after: the stash waits in the sidebar. */
   const stashSwitchTo = async (to: GitCheckoutRequest): Promise<void> => {
     if (!(await askPastAgents(agents, t, 'git.agent.askStash'))) return
-    let switched = false
-    await write(async () => {
-      const answer = await window.api.gitPanel.stashSwitch(root, { checkout: to, message: t('git.stash.switchMessage', { branch: to.branch }) })
-      switched = answer.ok
-      return answer
-    })
-    if (switched) toast.info(t('git.stash.switched', { branch: to.branch }))
+    await write(
+      async () => {
+        const answer = await window.api.gitPanel.stashSwitch(root, { checkout: to, message: t('git.stash.switchMessage', { branch: to.branch }) })
+        if (answer.ok) toast.info(t('git.stash.switched', { branch: to.branch }))
+        return answer
+      },
+      { noRetryAfterRefusal: true }
+    )
   }
   const subjectOf = (hash: string): string => hist.rows.find((r) => r.hash === hash)?.subject ?? ''
   const commitLine = (hash: string): string => `${hash.slice(0, 8)} ${subjectOf(hash)}`.trim()
@@ -1084,7 +1095,7 @@ function RepoView({
               <GitWriteError
                 reply={writeFailure.reply}
                 onRetry={writeFailure.again}
-                onStashSwitch={writeFailure.switchTo !== undefined && total > 0 ? () => void stashSwitchTo(writeFailure.switchTo!) : undefined}
+                onStashSwitch={writeFailure.switchTo !== undefined && total > 0 && operation === null ? () => void stashSwitchTo(writeFailure.switchTo!) : undefined}
                 onDismiss={() => setWriteFailure(null)}
               />
             )}
@@ -1143,7 +1154,7 @@ function RepoView({
             agents={agents}
             onSubmit={(req) => {
               setDialog(null)
-              void write(() => window.api.gitPanel.stashSave(root, req))
+              void write(() => window.api.gitPanel.stashSave(root, req), { noRetryAfterRefusal: true })
             }}
             onCancel={() => setDialog(null)}
           />

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 
 vi.mock('../../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? key + JSON.stringify(p) : key) })
@@ -37,5 +39,12 @@ describe('GitStashDialog', () => {
     const html = render(false, [{ id: 's1', name: 'wide', working: true }])
     expect(html).toContain('git.agent.inQuestion{&quot;name&quot;:&quot;wide&quot;}')
     expect(html).toContain('git.agent.askStash')
+  })
+})
+
+describe('the stash dialog stylesheet', () => {
+  it('keeps the dialog check boxes at their own width, as in the pull and push dialogs', () => {
+    const css = readFileSync(path.resolve(__dirname, '../../styles.css'), 'utf8')
+    expect(css).toContain('.modal.git-stash-dialog label.check-small')
   })
 })
