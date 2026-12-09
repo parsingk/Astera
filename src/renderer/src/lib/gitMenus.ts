@@ -1,22 +1,35 @@
-// The Git panel sidebar's right-click menus (git panel design §8): what each branch, remote branch and tag offers.
+// The Git panel's right-click menus (git panel design §8, §9): what each branch, remote branch, tag and history row offers.
 // Pure: GitPanel turns each entry into a menu item and its question.
 import type { GitBranchRow } from '../../../core/git/panelTypes'
 
 export type GitSideItem = { kind: 'branch'; row: GitBranchRow } | { kind: 'remoteBranch'; remote: string; name: string } | { kind: 'tag'; name: string }
-export type GitMenuEntry = { action: 'checkout' | 'push' | 'rename' | 'delete' | 'deleteRemote' | 'pushTag'; remote?: string }
+export type GitMenuEntry = { action: 'checkout' | 'merge' | 'rebase' | 'push' | 'rename' | 'delete' | 'deleteRemote' | 'pushTag'; remote?: string }
+export type GitRowEntry = { action: 'branchHere' | 'tagHere' | 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' }
+/** busy: an operation is in progress or there is no commit yet, so nothing that moves HEAD is offered. */
+type MenuContext = { busy: boolean }
 
-/** The current branch: push, rename. Another local branch: checkout, push, rename, delete. A remote branch: checkout,
- *  then a delete on its remote. A tag: a push per remote, the local delete, then a delete per remote. With no remote,
- *  no push and no remote delete; a remote branch whose remote is no longer configured offers nothing, as main refuses
- *  every write naming that remote. */
-export function sideMenu(item: GitSideItem, remotes: readonly string[]): GitMenuEntry[] {
+/** The current branch: push, rename. Another local branch: checkout, merge, rebase, push, rename, delete. A remote
+ *  branch: checkout, merge, rebase, then a delete on its remote. A tag: a push per remote, the local delete, then a delete
+ *  per remote. With no remote, no push and no remote delete; a remote branch whose remote is no longer configured offers
+ *  nothing, as main refuses every write naming that remote. While busy, no merge or rebase. */
+export function sideMenu(item: GitSideItem, remotes: readonly string[], ctx: MenuContext): GitMenuEntry[] {
   const push: GitMenuEntry[] = remotes.length > 0 ? [{ action: 'push' }] : []
+  const into: GitMenuEntry[] = ctx.busy ? [] : [{ action: 'merge' }, { action: 'rebase' }]
   switch (item.kind) {
     case 'branch':
-      return item.row.current ? [...push, { action: 'rename' }] : [{ action: 'checkout' }, ...push, { action: 'rename' }, { action: 'delete' }]
+      return item.row.current ? [...push, { action: 'rename' }] : [{ action: 'checkout' }, ...into, ...push, { action: 'rename' }, { action: 'delete' }]
     case 'remoteBranch':
-      return remotes.includes(item.remote) ? [{ action: 'checkout' }, { action: 'deleteRemote', remote: item.remote }] : []
+      return remotes.includes(item.remote) ? [{ action: 'checkout' }, ...into, { action: 'deleteRemote', remote: item.remote }] : []
     case 'tag':
       return [...remotes.map((remote): GitMenuEntry => ({ action: 'pushTag', remote })), { action: 'delete' }, ...remotes.map((remote): GitMenuEntry => ({ action: 'deleteRemote', remote }))]
   }
+}
+
+/** A history row's menu: a branch or a tag here, then what moves HEAD. The HEAD row is not merged, rebased onto or
+ *  cherry-picked (each would do nothing); while busy only the branch and the tag. */
+export function rowMenu(hash: string, ctx: { head: string | null; busy: boolean }): GitRowEntry[] {
+  const here: GitRowEntry[] = [{ action: 'branchHere' }, { action: 'tagHere' }]
+  if (ctx.busy) return here
+  const onto: GitRowEntry[] = hash === ctx.head ? [] : [{ action: 'merge' }, { action: 'rebase' }, { action: 'cherryPick' }]
+  return [...here, ...onto, { action: 'revert' }, { action: 'reset' }]
 }

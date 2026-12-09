@@ -1,29 +1,53 @@
 import { describe, it, expect } from 'vitest'
 import type { GitBranchRow } from '../../../core/git/panelTypes'
-import { sideMenu } from './gitMenus'
+import { rowMenu, sideMenu } from './gitMenus'
 
 const row = (over: Partial<GitBranchRow>): GitBranchRow => ({ name: 'main', current: true, upstream: null, ahead: null, behind: null, tip: 'c1', merged: true, ...over })
 const actions = (entries: { action: string; remote?: string }[]): string[] => entries.map((e) => (e.remote ? `${e.action}:${e.remote}` : e.action))
 
+const IDLE = { busy: false }
+const BUSY = { busy: true }
+
 describe('sideMenu', () => {
   it('offers push and rename on the current branch', () => {
-    expect(actions(sideMenu({ kind: 'branch', row: row({}) }, ['origin']))).toEqual(['push', 'rename'])
+    expect(actions(sideMenu({ kind: 'branch', row: row({}) }, ['origin'], IDLE))).toEqual(['push', 'rename'])
   })
-  it('offers checkout, push, rename and delete on another local branch', () => {
-    expect(actions(sideMenu({ kind: 'branch', row: row({ name: 'feat', current: false }) }, ['origin']))).toEqual(['checkout', 'push', 'rename', 'delete'])
+  it('offers checkout, merge, rebase, push, rename and delete on another local branch', () => {
+    expect(actions(sideMenu({ kind: 'branch', row: row({ name: 'feat', current: false }) }, ['origin'], IDLE))).toEqual(['checkout', 'merge', 'rebase', 'push', 'rename', 'delete'])
   })
-  it('offers checkout and a delete on its remote for a remote branch', () => {
-    expect(actions(sideMenu({ kind: 'remoteBranch', remote: 'mirror', name: 'x' }, ['origin', 'mirror']))).toEqual(['checkout', 'deleteRemote:mirror'])
+  it('offers checkout, merge, rebase and a delete on its remote for a remote branch', () => {
+    expect(actions(sideMenu({ kind: 'remoteBranch', remote: 'mirror', name: 'x' }, ['origin', 'mirror'], IDLE))).toEqual(['checkout', 'merge', 'rebase', 'deleteRemote:mirror'])
   })
   it('offers a push per remote, the local delete and a delete per remote for a tag', () => {
-    expect(actions(sideMenu({ kind: 'tag', name: 'v1' }, ['origin', 'mirror']))).toEqual(['pushTag:origin', 'pushTag:mirror', 'delete', 'deleteRemote:origin', 'deleteRemote:mirror'])
+    expect(actions(sideMenu({ kind: 'tag', name: 'v1' }, ['origin', 'mirror'], IDLE))).toEqual(['pushTag:origin', 'pushTag:mirror', 'delete', 'deleteRemote:origin', 'deleteRemote:mirror'])
   })
   it('leaves out every push and remote delete with no remote', () => {
-    expect(actions(sideMenu({ kind: 'branch', row: row({}) }, []))).toEqual(['rename'])
-    expect(actions(sideMenu({ kind: 'branch', row: row({ name: 'feat', current: false }) }, []))).toEqual(['checkout', 'rename', 'delete'])
-    expect(actions(sideMenu({ kind: 'tag', name: 'v1' }, []))).toEqual(['delete'])
+    expect(actions(sideMenu({ kind: 'branch', row: row({}) }, [], IDLE))).toEqual(['rename'])
+    expect(actions(sideMenu({ kind: 'branch', row: row({ name: 'feat', current: false }) }, [], IDLE))).toEqual(['checkout', 'merge', 'rebase', 'rename', 'delete'])
+    expect(actions(sideMenu({ kind: 'tag', name: 'v1' }, [], IDLE))).toEqual(['delete'])
   })
   it('offers nothing on a remote branch whose remote is no longer configured: main refuses every write there', () => {
-    expect(sideMenu({ kind: 'remoteBranch', remote: 'gone', name: 'x' }, ['origin'])).toEqual([])
+    expect(sideMenu({ kind: 'remoteBranch', remote: 'gone', name: 'x' }, ['origin'], IDLE)).toEqual([])
+  })
+  it('offers merge and rebase on a local branch that is not current and on a configured remote branch', () => {
+    expect(actions(sideMenu({ kind: 'branch', row: row({}) }, ['origin'], IDLE))).not.toContain('merge')
+    expect(actions(sideMenu({ kind: 'remoteBranch', remote: 'origin', name: 'x' }, ['origin'], IDLE))).toEqual(['checkout', 'merge', 'rebase', 'deleteRemote:origin'])
+    expect(actions(sideMenu({ kind: 'tag', name: 'v1' }, ['origin'], IDLE))).not.toContain('merge')
+  })
+  it('offers neither while busy', () => {
+    expect(actions(sideMenu({ kind: 'branch', row: row({ name: 'feat', current: false }) }, ['origin'], BUSY))).toEqual(['checkout', 'push', 'rename', 'delete'])
+    expect(actions(sideMenu({ kind: 'remoteBranch', remote: 'origin', name: 'x' }, ['origin'], BUSY))).toEqual(['checkout', 'deleteRemote:origin'])
+  })
+})
+
+describe('rowMenu', () => {
+  const rowActions = (entries: { action: string }[]): string[] => entries.map((e) => e.action)
+  it('gives HEAD row no merge, rebase or cherry-pick', () => {
+    expect(rowActions(rowMenu('h1', { head: 'h1', busy: false }))).toEqual(['branchHere', 'tagHere', 'revert', 'reset'])
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: false }))).toEqual(['branchHere', 'tagHere', 'merge', 'rebase', 'cherryPick', 'revert', 'reset'])
+  })
+  it('gives a busy row only branch and tag', () => {
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: true }))).toEqual(['branchHere', 'tagHere'])
+    expect(rowActions(rowMenu('h1', { head: 'h1', busy: true }))).toEqual(['branchHere', 'tagHere'])
   })
 })

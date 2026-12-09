@@ -4096,5 +4096,10 @@ export const en: Record<keyof typeof ko, string> = {
   'git.write.running.skip': 'Skipping…',
   'git.write.conflicts': 'Stopped on conflicts. Pick a side for each file in the conflict list, then press Continue above.',
   'git.write.moved': 'The repository changed in the meantime, so nothing was done. Look at the refreshed view and try again.',
-  'git.write.markers': 'This file still has conflict markers.'
+  'git.write.markers': 'This file still has conflict markers.',
+  'git.menu.merge': 'Merge into the current branch…',
+  'git.menu.rebase': 'Rebase the current branch onto this…',
+  'git.menu.cherryPick': 'Cherry-pick…',
+  'git.menu.revert': 'Revert this commit…',
+  'git.menu.reset': 'Reset the current branch to here…'
 }

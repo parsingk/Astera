@@ -4352,5 +4352,10 @@ export const ko = {
   'git.write.running.skip': '건너뛰는 중…',
   'git.write.conflicts': '충돌이 나서 멈췄습니다. 충돌 목록에서 파일마다 고른 뒤 위의 계속을 누르세요.',
   'git.write.moved': '그사이 저장소 상태가 바뀌어서 아무것도 하지 않았습니다. 다시 읽은 화면을 보고 다시 해 주세요.',
-  'git.write.markers': '이 파일에 아직 충돌 표시가 남아 있습니다.'
+  'git.write.markers': '이 파일에 아직 충돌 표시가 남아 있습니다.',
+  'git.menu.merge': '현재 브랜치에 병합…',
+  'git.menu.rebase': '현재 브랜치를 이 위로 리베이스…',
+  'git.menu.cherryPick': '체리픽…',
+  'git.menu.revert': '이 커밋 되돌리기…',
+  'git.menu.reset': '현재 브랜치를 여기로 리셋…'
 } as const

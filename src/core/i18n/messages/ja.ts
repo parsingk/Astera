@@ -4121,5 +4121,10 @@ export const ja: Catalog = {
   'git.write.running.skip': 'スキップしています…',
   'git.write.conflicts': '競合で止まりました。競合の一覧でファイルごとに選んでから、上の続行を押してください。',
   'git.write.moved': 'その間にリポジトリの状態が変わったため、何もしませんでした。読み直した画面を見てから、もう一度行ってください。',
-  'git.write.markers': 'このファイルにはまだ競合の印が残っています。'
+  'git.write.markers': 'このファイルにはまだ競合の印が残っています。',
+  'git.menu.merge': '現在のブランチにマージ…',
+  'git.menu.rebase': '現在のブランチをこの上にリベース…',
+  'git.menu.cherryPick': 'チェリーピック…',
+  'git.menu.revert': 'このコミットを取り消す…',
+  'git.menu.reset': '現在のブランチをここにリセット…'
 }

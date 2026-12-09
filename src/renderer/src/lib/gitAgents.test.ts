@@ -4,13 +4,23 @@ import { PROVIDER_META } from '../../../core/providers/meta'
 
 const confirmModal = vi.fn(async (_req: unknown) => true)
 vi.mock('./confirm', () => ({ confirmModal: (req: unknown) => confirmModal(req) }))
-const { agentsInFolder, askPastAgents } = await import('./gitAgents')
+const { agentsInFolder, askPastAgents, inFolder } = await import('./gitAgents')
 const t = (key: string, p?: Record<string, unknown>): string => (p ? key + JSON.stringify(p) : key)
 
 const account = (id: string, provider: 'claude' | 'codex'): Account => ({ id, label: id, configDir: `/cfg/${id}`, color: '#888', createdAt: '2026-12-01T00:00:00Z', provider })
 const ACCOUNTS = [account('a-claude', 'claude'), account('a-codex', 'codex')]
 const session = (over: Partial<SessionInfo>): SessionInfo => ({ id: 's1', accountId: 'a-claude', cwd: String.raw`C:\repo\src`, status: 'running', title: 'wide', ...over })
 const ROOT = String.raw`C:\repo`
+
+describe('inFolder', () => {
+  it('tells a path inside a folder from one beside it', () => {
+    expect(inFolder('C:/p', 'C:/p/a.txt', 'win32')).toBe(true)
+    expect(inFolder('C:/p', 'C:/p', 'win32')).toBe(true)
+    expect(inFolder('C:/p', 'C:/pa/a.txt', 'win32')).toBe(false)
+    expect(inFolder(String.raw`C:\P`, 'c:/p/sub/a.txt', 'win32')).toBe(true)
+    expect(inFolder('/home/P', '/home/p/a.txt', 'linux')).toBe(false)
+  })
+})
 
 describe('agentsInFolder', () => {
   it('calls a busy Claude session inside the work tree working, and the same session idle only open', () => {

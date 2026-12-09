@@ -646,6 +646,8 @@ function RepoView({
   }
   const MENU_LABEL: Record<GitMenuEntry['action'], MessageKey> = {
     checkout: 'git.menu.checkout',
+    merge: 'git.menu.merge',
+    rebase: 'git.menu.rebase',
     push: 'git.menu.push',
     rename: 'git.menu.rename',
     delete: 'git.menu.delete',
@@ -670,7 +672,7 @@ function RepoView({
   }
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const openSideMenu = (item: GitSideItem, x: number, y: number): void => {
-    const items = sideMenu(item, remoteNames).map(
+    const items = sideMenu(item, remoteNames, { busy: true }).map(
       (e): MenuItem => ({ label: t(MENU_LABEL[e.action], e.remote !== undefined ? { remote: e.remote } : undefined), onSelect: () => runEntry(item, e), danger: e.action === 'delete' || e.action === 'deleteRemote' })
     )
     if (items.length > 0) setMenu({ x, y, items })

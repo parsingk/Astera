@@ -19,14 +19,18 @@ export interface GitAgent {
 
 const comparable = (p: string, platform?: string): string => foldPathCase(p.replace(/\\/g, '/').replace(/\/+$/, ''), platform)
 
+/** Whether `p` is the folder or inside it; a sibling sharing its prefix is not. Case folded where the platform does. */
+export function inFolder(folder: string, p: string, platform?: string): boolean {
+  const top = comparable(folder, platform)
+  const q = comparable(p, platform)
+  return q === top || q.startsWith(`${top}/`)
+}
+
 /** Running sessions whose folder is the work tree or inside it. working: the session's busy signal is trusted
  *  (PROVIDER_META busyTitleReliable) and on. name: the session's title, or the provider's displayName when blank. */
 export function agentsInFolder(root: string, sessions: readonly SessionInfo[], accounts: readonly Account[], busy: Readonly<Record<string, boolean>>, platform?: string): GitAgent[] {
-  const top = comparable(root, platform)
   return sessions.flatMap((s) => {
-    if (s.status !== 'running') return []
-    const cwd = comparable(s.cwd, platform)
-    if (cwd !== top && !cwd.startsWith(`${top}/`)) return []
+    if (s.status !== 'running' || !inFolder(root, s.cwd, platform)) return []
     const meta = metaOf(accounts.find((a) => a.id === s.accountId) ?? {})
     return [{ id: s.id, name: s.title.trim() || meta.displayName, working: meta.busyTitleReliable && busy[s.id] === true }]
   })

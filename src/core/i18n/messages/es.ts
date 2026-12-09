@@ -4151,5 +4151,10 @@ export const es: Catalog = {
   'git.write.running.skip': 'Omitiendo…',
   'git.write.conflicts': 'Se detuvo por conflictos. Elija un lado para cada archivo en la lista de conflictos y pulse Continuar arriba.',
   'git.write.moved': 'El repositorio cambió mientras tanto, así que no se hizo nada. Revise la vista actualizada e inténtelo de nuevo.',
-  'git.write.markers': 'Este archivo todavía tiene marcas de conflicto.'
+  'git.write.markers': 'Este archivo todavía tiene marcas de conflicto.',
+  'git.menu.merge': 'Fusionar en la rama actual…',
+  'git.menu.rebase': 'Rebasar la rama actual sobre esta…',
+  'git.menu.cherryPick': 'Cherry-pick…',
+  'git.menu.revert': 'Revertir este commit…',
+  'git.menu.reset': 'Restablecer la rama actual aquí…'
 }
