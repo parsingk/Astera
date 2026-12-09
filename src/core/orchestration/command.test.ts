@@ -18,6 +18,7 @@ import {
   blockForValidation,
   createGate,
   emptyState,
+  openDispatch,
   openReviewDispatch,
   rekeyDispatch,
   type OrchState
@@ -12801,6 +12802,107 @@ describe('tasks-cancel (task-cancel)', () => {
     const refused = await y.as(person, { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' }, 'worker-start')
     expect(refused.status).not.toBe(200)
     expect(y.task()).toMatchObject({ status: 'failed', cancelled: record })
+  })
+
+  // Fix round 1, Important 1: a repair sets the Task going again past the table, and drops the record as every reopen does
+  it('a cancelled Task repaired drops its record, and once the repair completes it tasks result reads succeeded', async () => {
+    const checks: CheckResult[] = [{ configId: 'c1', name: 'build', status: 'failed', exitCode: 1, outputTail: 'x' }]
+    const done = attempt({ outcome: 'succeeded', endedAt: NOW, workerState: 'stopped' })
+    const x = setup(seeded({ status: 'validating', checks }, [done]))
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    expect(x.task().cancelled?.confirmed).toBe(true)
+    // What the real repairOnce does (exec/repair.ts): a repair Dispatch opened on the state the command hands it
+    Object.assign(x.deps, {
+      repairOnce: async (a: { taskId: string; from?: OrchState }) => {
+        const opened = openDispatch(a.from!, { taskId: a.taskId, provider: 'codex', accountId: 'acc1', sessionId: 'wR', cwd: dir, specPath: '', retryOf: 'dA1', repair: 'check-failure', ignoreCircuit: true }, NOW)
+        if (!opened.ok) return { ok: false, error: opened.error }
+        await x.deps.setState(opened.state)
+        return { ok: true }
+      }
+    })
+    const repaired = await x.as(person, { task: 'tA' }, 'tasks-repair')
+    expect(repaired.status, JSON.stringify(repaired.body)).toBe(200)
+    expect(x.task().status).toBe('dispatched')
+    expect(x.task()).not.toHaveProperty('cancelled')
+    const d = x.deps.getState().dispatches.find((y) => y.sessionId === 'wR')!
+    const reported = await x.as({ sessionId: 'wR', role: 'cli' }, { type: 'worker_done', taskId: 'tA', dispatchId: d.id, outcome: 'succeeded', subject: 'fixed', body: 'fixed the build' }, 'send')
+    expect(reported.status, JSON.stringify(reported.body)).toBe(200)
+    expect(x.task().status).toBe('completed')
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'succeeded' })
+  })
+
+  // Fix round 1, Important 2 (the controller's ruling): an attempt whose end was never seen is not a seen stop
+  it('a Task whose latest attempt was abandoned or lost is cancelled unconfirmed, until that attempt’s end is observed', async () => {
+    for (const lost of [
+      { closedBy: 'abandon' as const, workerState: 'outcome_unknown' as const },
+      { workerState: 'outcome_unknown' as const }
+    ]) {
+      const gone = attempt({ endedAt: '2026-01-01T00:00:00.000Z', ...lost })
+      const x = setup(seeded({}, [gone]), { wait: 50 })
+      const r = await x.as(person, { task: 'tA' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(body(r).cancelled.confirmed).toBe(false)
+      // Nothing is open to stop; the attempt is left as it was closed, and the cancel waits on it
+      expect(x.released).toEqual([])
+      expect(x.dispatch()).toEqual({ ...gone, exitObserved: false })
+      expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'unknown' })
+      await handleExit(x.deps, { sessionId: 'elsewhere', exitCode: 0 })
+      expect(x.task().cancelled?.confirmed).toBe(false)
+      // Its session is seen to end: now the cancel is confirmed
+      await handleExit(x.deps, { sessionId: 'wA', exitCode: 0 })
+      expect(x.task().cancelled?.confirmed).toBe(true)
+      expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'cancelled' })
+    }
+    // Only the latest attempt: one abandoned before an attempt that ended on its own leaves nothing unseen
+    const old = attempt({ id: 'dA0', sessionId: 'w0', startedAt: '2026-01-01T00:00:00.000Z', endedAt: '2026-01-01T00:00:00.000Z', closedBy: 'abandon', workerState: 'outcome_unknown' })
+    const ended = attempt({ outcome: 'failed', endedAt: NOW, workerState: 'stopped' })
+    const y = setup(seeded({ status: 'ready' }, [old, ended]))
+    expect(body(await y.as(person, { task: 'tA' })).cancelled.confirmed).toBe(true)
+    expect(y.dispatch('dA0')).not.toHaveProperty('exitObserved')
+  })
+
+  // Fix round 1, minor 3: an attempt that opens while the last ones are being released is released too, or refused
+  it('an attempt opened while the cancel releases the last one is released too; one opening every time is refused', async () => {
+    const second = attempt({ id: 'dA2', sessionId: 'wA2', startedAt: '2026-12-31T00:00:00.000Z' })
+    const opensOnce = (_id: string, deps: OrchServerDeps): void => {
+      const st = deps.getState()
+      if (!st.dispatches.some((d) => d.id === 'dA2')) void deps.setState({ ...st, dispatches: [...st.dispatches, second] })
+    }
+    const x = setup(working(), { wait: 50, onRelease: opensOnce })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(x.released).toEqual(['dA1', 'dA2'])
+    expect([x.dispatch('dA1'), x.dispatch('dA2')]).toMatchObject([{ closedBy: 'stop', exitObserved: false }, { closedBy: 'stop', exitObserved: false }])
+    // A new attempt every round: past the bound the cancel is refused, and nothing is marked stopped
+    let n = 0
+    const opensEvery = (_id: string, deps: OrchServerDeps): void => {
+      const st = deps.getState()
+      n++
+      void deps.setState({ ...st, dispatches: [...st.dispatches, attempt({ id: `dX${n}`, sessionId: `wX${n}` })] })
+    }
+    const y = setup(working(), { wait: 50, onRelease: opensEvery })
+    const refused = await y.as(person, { task: 'tA' })
+    expect(refused.status).toBe(409)
+    expect((refused.body as { error: string }).error).toMatch(/^task tA opened attempt dX\d+ while it was being cancelled; cancel it again$/)
+    expect(y.task().status).toBe('dispatched')
+    expect(y.task()).not.toHaveProperty('cancelled')
+    expect(y.deps.getState().dispatches.some((d) => d.closedBy === 'stop')).toBe(false)
+  })
+
+  // Fix round 1, minor 4: a start that rolls back restores the record confirmed as its stops read now
+  it('a rolled-back start restores the record with an end seen meanwhile counted', async () => {
+    const x = setup(working(), { wait: 50 })
+    expect(body(await x.as(person, { task: 'tA' })).cancelled.confirmed).toBe(false)
+    const record = x.task().cancelled!
+    x.deps.startWorker = async () => {
+      // The stopped session's end arrives while the Task, set going again, carries no record
+      await handleExit(x.deps, { sessionId: 'wA', exitCode: 0 })
+      throw new Error('no app to start it')
+    }
+    const refused = await x.as(person, { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' }, 'worker-start')
+    expect(refused.status).not.toBe(200)
+    expect(x.dispatch().exitObserved).toBe(true)
+    expect(x.task()).toMatchObject({ status: 'failed', cancelled: { ...record, confirmed: true } })
   })
 
   it('a blocked Task is cancelled and its open question closed as superseded; one already answered stays as it was', async () => {

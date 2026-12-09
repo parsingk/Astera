@@ -80,7 +80,7 @@ for await (const item of astera.runs.follow(run.id)) {
 - A wait or a follow ends with data, not an error: `completed`, `failed`, `waiting` (a question for a person),
   `paused`, `limited` (every worker waits for a usage limit) or `timeout`.
 - Words follow the Host: a question's status is `open` or `resolved`, and a Run is stopped (paused, `resume`
-  takes it back); there is no cancel.
+  takes it back); a Run has no cancel, a Task does (`tasks.cancel`).
 - `jobs.create` takes a `projectId` (its folder is looked up) or an absolute `cwd`; a relative one is refused, since
   the Host would resolve it against its own folder. With no `coordinator`, the Job runs only the Tasks added to it, as
   with the CLI. `tasks.create` without `accountIds` runs on its agent profile's accounts (its own `agentProfileId`, or
@@ -149,7 +149,7 @@ for await (const e of astera.events.subscribe({ types: ['run.completed', 'run.fa
 - A subscription outlives a Host restart: a call that fails because the Host went away or did not answer is sent
   again from the same cursor after 250 ms, 1 s, then every 5 s. It ends only on `break`/`return()`, its `signal`, or
   an error waiting cannot mend (a Host too old for events answers `VERSION_MISMATCH`).
-- Not produced yet: `run.cancelled` (there is no cancel; a stop pauses), `runtime.*`. Local Host only for
+- Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses), `runtime.*`. Local Host only for
   now.
 
 It is versioned apart from the Astera app, and 0.x, so a minor version may still change names:

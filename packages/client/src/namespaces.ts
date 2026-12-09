@@ -155,7 +155,7 @@ export interface RunsApi {
   /** The Run's events as they happen, each once, and its ending last; a timeout ending at `timeoutMs` (default an
    *  hour). An AbortSignal ends it with its reason. */
   follow(runId: string, options?: WaitOptions): AsyncIterable<FollowItem>
-  /** Releases the Run's workers and pauses it (there is no cancel: `resume` takes it back). */
+  /** Releases the Run's workers and pauses it (a Run has no cancel: `resume` takes it back). */
   stop(runId: string, options?: WriteOptions): Promise<StopResult>
   resume(runId: string, options?: WriteOptions): Promise<Run>
 }

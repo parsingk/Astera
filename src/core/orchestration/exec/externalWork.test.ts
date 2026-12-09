@@ -60,8 +60,9 @@ interface RigOpts {
   timeoutMs?: number
   agentArgs?: string[]
   versionCheck?: ExternalWorkDeps['versionCheck']
-  /** How the agent's exit reaches the driver: never (a kill whose exit is never reported), or this many ms late */
-  exitReport?: 'never' | number
+  /** How the agent's exit reaches the driver: never (a kill whose exit is never reported), this many ms late, or as a
+   *  kill that could not be delivered (the process runs on; nodeProcFactory reports it with endNotSeen) */
+  exitReport?: 'never' | 'kill-error' | number
   /** How long `tasks cancel` waits for its stop to be seen (OrchServerDeps.cancelWaitMs) */
   cancelWaitMs?: number
 }
@@ -106,6 +107,18 @@ function rig(o: RigOpts = {}) {
       if (proc.pid > 0) pids.add(proc.pid)
       const late = o.exitReport
       if (late === undefined) return proc
+      if (late === 'kill-error') {
+        let cb: (e: { exitCode: number; endNotSeen?: true }) => void = () => {}
+        return {
+          get pid() {
+            return proc.pid
+          },
+          onLine: (f) => proc.onLine(f),
+          write: (line, by) => proc.write(line, by),
+          onExit: (f) => void (cb = f),
+          kill: () => setImmediate(() => cb({ exitCode: 1, endNotSeen: true }))
+        }
+      }
       // The process still dies on a kill; only its exit reaches the driver late, or never
       return {
         get pid() {
@@ -468,6 +481,21 @@ describe('external agent work — a cancel', () => {
     const result = await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })
     expect(result.body).toMatchObject({ status: 'unknown', limitations: expect.arrayContaining(['the cancel is not confirmed']) })
     expect(r.state().gates).toHaveLength(0)
+  })
+
+  // Fix round 1: an end Node reports for a kill it could not deliver is no observed end
+  it('a kill that could not be delivered is no seen end: not confirmed, and the agent still runs', async () => {
+    const r = rig({ mode: 'hang-prompt', exitReport: 'kill-error', cancelWaitMs: 1_500 })
+    const id = await r.start()
+    await until(() => r.transcript.some((l) => l.includes('agent:')), 'the session to open')
+    const pid = [...pids].at(-1)!
+    const answered = await cancel(r)
+    expect((answered.body as Answer).cancelled.confirmed).toBe(false)
+    await r.works.idle()
+    await sleep(300)
+    expect(alive(pid)).toBe(true)
+    expect(r.task().cancelled?.confirmed).toBe(false)
+    expect(r.dispatch(id).exitObserved).toBe(false)
   })
 
   it('an exit seen after the answer confirms the cancel then, and tasks result reads cancelled', async () => {

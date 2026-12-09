@@ -127,7 +127,7 @@ const INIT = JSON.stringify({
 const JSON_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
 
 describe('serveMcpHttp', () => {
-  it('serves initialize, the 45 tools and a tool call to a client with the token', async () => {
+  it('serves initialize, the 49 tools and a tool call to a client with the token', async () => {
     const s = await start()
     const { client } = await connect(s.url, TOKEN, 'alpha')
     const { tools } = await client.listTools()

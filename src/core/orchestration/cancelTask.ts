@@ -8,9 +8,11 @@
 // **Confirmed only when seen** (spec §3.5 OUTCOME_UNKNOWN): `cancelled.confirmed` is true at once when nothing of the Task
 // was running, and otherwise only once the end of every process the cancel stopped was observed: an account worker's
 // session exit reaching handleExit, an external agent's or reviewer's process exit seen by its run. Each Dispatch the
-// cancel closed carries `exitObserved` for that (false, then true). The answer waits for it up to the stop and kill
-// graces the code already has; an end seen after the answer still confirms the cancel through the normal commit
-// (`observeStopEnd`), and `tasks result` reads `cancelled` from then on, `unknown` before.
+// cancel closed carries `exitObserved` for that (false, then true). So does the Task's latest attempt when it was closed
+// without its end being seen (abandoned, or `outcome_unknown`; fix round 1, the controller's ruling): its process may
+// still run, so the cancel waits on it too and stays unconfirmed until that end is observed. The answer waits up to the
+// stop and kill graces the code already has; an end seen after the answer still confirms the cancel through the normal
+// commit (`observeStopEnd`), and `tasks result` reads `cancelled` from then on, `unknown` before.
 import { delegatorRefusal } from './delegate'
 import { isLifecycleTask } from './lifecycleTask'
 import { settlePendingQuestions, type OrchState } from './state'
@@ -25,15 +27,19 @@ export type CancelRecord = NonNullable<Task['cancelled']>
 
 /** How often the answer looks again for the stop to be seen: the state polls' interval in command.ts (POLL_MS). */
 const SEEN_POLL_MS = 50
+/** How many times the open attempts are read and released before the cancel is planned (fix round 1, minor 3): an
+ *  attempt opened while the last ones were being released is released too, and one still opening after these rounds is
+ *  refused rather than closed with its session running on. */
+const RELEASE_ROUNDS = 3
 
 const isOpen = (d: Dispatch): boolean => !d.outcome && !d.endedAt
 
-/** The Dispatches Task `task`'s cancel closed: each carries `exitObserved` from that close, and ended at the cancel's own
- *  time (a Task reopened by hand and cancelled again does not count the first cancel's). */
+/** The Dispatches Task `task`'s cancel waits on: every one of the Task that carries `exitObserved`, which only a cancel
+ *  sets. That is each attempt it closed, and an attempt it found closed with its end unseen (unseenEnd). A stop an earlier
+ *  cancel of the Task made and never saw end counts as well: its process may still be running the Task's work. */
 export function stoppedByCancel(s: OrchState, task: Task): Dispatch[] {
-  const at = task.cancelled?.at
-  if (at === undefined) return []
-  return s.dispatches.filter((d) => d.taskId === task.id && d.exitObserved !== undefined && d.endedAt === at)
+  if (task.cancelled === undefined) return []
+  return s.dispatches.filter((d) => d.taskId === task.id && d.exitObserved !== undefined)
 }
 
 /** Whether the end of every process Task `task`'s cancel stopped was seen; true when it stopped none. */
@@ -58,12 +64,24 @@ export function observeStopEnd(s: OrchState, pick: (d: Dispatch) => boolean): Or
   }
 }
 
+/** The Task's latest attempt when nothing of the Task is open and that attempt was closed without its end being seen:
+ *  abandoned (`worker-abandon` gives up tracking it, and its resources may still be live) or `outcome_unknown` (lost).
+ *  Undefined otherwise, and for one whose end a cancel already saw. */
+function unseenEnd(mine: readonly Dispatch[]): Dispatch | undefined {
+  if (mine.some(isOpen)) return undefined
+  const latest = [...mine].sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1)
+  if (latest === undefined || latest.exitObserved !== undefined) return undefined
+  return latest.closedBy === 'abandon' || latest.workerState === 'outcome_unknown' ? latest : undefined
+}
+
 /** The state with Task `taskId` cancelled, or the refusal. Its open Dispatches are closed as worker-stop closes one
  *  (`stopped`, `closedBy: 'stop'`) and marked `exitObserved: false`, their pending questions settled with no answer as a
- *  report settles them; its open questions to a person are closed as superseded, so no answer brings it back; and the
- *  Task goes to `failed` with the record, confirmed when nothing was open. The move to `failed` is past the transition
- *  table, as mark-failed's is: a pending, ready or blocked Task has no edge there. `by` is the caller's session id or
- *  `'person'`; who may ask is the caller's check (cancelTask). Pure. */
+ *  report settles them; a latest attempt whose end was never seen (unseenEnd) is marked `exitObserved: false` too and
+ *  left as it was otherwise; its open questions to a person are closed as superseded, so no answer brings it back; and
+ *  the Task goes to `failed` with the record, confirmed only when every Dispatch it waits on (stoppedByCancel) was seen
+ *  to end, which is at once when it waits on none. The move to `failed` is past the transition table, as mark-failed's
+ *  is: a pending, ready or blocked Task has no edge there. `by` is the caller's session id or `'person'`; who may ask is
+ *  the caller's check (cancelTask). Pure. */
 export function planCancel(
   s: OrchState,
   taskId: string,
@@ -79,8 +97,18 @@ export function planCancel(
     return refuse(`task ${taskId} belongs to no Run: a Job’s plan is not cancelled, a Task of its Run is`)
   if (task.status === 'completed') return refuse(`task ${taskId} is completed: its work is done, and a completed Task is not cancelled`)
   if (task.status === 'failed') return refuse(`task ${taskId} has already failed: there is no work of it to stop`)
-  const open = new Set(s.dispatches.filter((d) => d.taskId === taskId && isOpen(d)).map((d) => d.id))
-  const record: CancelRecord = { by, at: now, ...(reason !== undefined ? { reason } : {}), confirmed: open.size === 0 }
+  const mine = s.dispatches.filter((d) => d.taskId === taskId)
+  const open = new Set(mine.filter(isOpen).map((d) => d.id))
+  const unseen = unseenEnd(mine)?.id
+  const dispatches = s.dispatches.map((d) =>
+    open.has(d.id)
+      ? { ...d, workerState: 'stopped' as const, endedAt: now, closedBy: 'stop' as const, exitObserved: false }
+      : d.id === unseen
+        ? { ...d, exitObserved: false }
+        : d
+  )
+  const seen = dispatches.every((d) => d.taskId !== taskId || d.exitObserved !== false)
+  const record: CancelRecord = { by, at: now, ...(reason !== undefined ? { reason } : {}), confirmed: seen }
   let messages = s.messages
   for (const id of open) messages = settlePendingQuestions(messages, id)
   // Out of `validating` a skipped round and a lifecycle round handed over are over, as moveTask drops them
@@ -93,9 +121,7 @@ export function planCancel(
       ...s,
       messages,
       tasks: s.tasks.map((t) => (t.id === taskId ? cancelled : t)),
-      dispatches: s.dispatches.map((d) =>
-        open.has(d.id) ? { ...d, workerState: 'stopped' as const, endedAt: now, closedBy: 'stop' as const, exitObserved: false } : d
-      ),
+      dispatches,
       gates: s.gates.map((g) =>
         g.taskId === taskId && g.status === 'open' ? { ...g, status: 'resolved' as const, resolution: 'superseded by the cancel', resolvedAt: now } : g
       )
@@ -154,20 +180,32 @@ export async function cancelTask(io: CancelPorts, args: Record<string, unknown>)
   const checked = planCancel(s, taskId, by, reason, io.now)
   if (!checked.ok) return { status: checked.status, body: { error: checked.error } }
 
-  // worker-stop's two refusals, before anything is stopped
-  const open = s.dispatches.filter((d) => d.taskId === taskId && isOpen(d))
-  const retained = open.find((d) => d.retained)
-  if (retained)
-    return { status: 409, body: { error: `dispatch is retained: ${retained.id} (a session held by worker-retain is not stopped); release it with worker-release first` } }
-  const starting = io.stillStarting(open)
-  if (starting) return starting
-  // Each session is ended first, as worker-stop ends it: a refusal leaves everything as it was
-  for (const d of open) await io.release(d)
+  // Each session is ended first, as worker-stop ends it, and worker-stop's two refusals come before that: in the first
+  // round a refusal leaves everything as it was. An attempt opened while those were released is released in the next
+  // round the same way; the plan closes only attempts this cancel released, so none is marked stopped while it runs on.
+  const released = new Set<string>()
+  const unreleased = (st: OrchState): Dispatch[] => st.dispatches.filter((d) => d.taskId === taskId && isOpen(d) && !released.has(d.id))
+  for (let round = 0; round < RELEASE_ROUNDS; round++) {
+    const open = unreleased(io.state())
+    if (open.length === 0) break
+    const retained = open.find((d) => d.retained)
+    if (retained)
+      return { status: 409, body: { error: `dispatch is retained: ${retained.id} (a session held by worker-retain is not stopped); release it with worker-release first` } }
+    const starting = io.stillStarting(open)
+    if (starting) return starting
+    for (const d of open) {
+      await io.release(d)
+      released.add(d.id)
+    }
+  }
 
   // Planned again on the state as it is now: what is open now is closed, and a Task that moved meanwhile is answered
   const fresh = io.state()
   const now = fresh.tasks.find((t) => t.id === taskId)
   if (now?.status === 'failed' && now.cancelled !== undefined) return answer(fresh, now, true)
+  const late = unreleased(fresh)[0]
+  if (late !== undefined)
+    return { status: 409, body: { error: `task ${taskId} opened attempt ${late.id} while it was being cancelled; cancel it again` } }
   const plan = planCancel(fresh, taskId, by, reason, io.now)
   if (!plan.ok) return { status: plan.status, body: { error: plan.error } }
   await io.commit(plan.next)

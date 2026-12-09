@@ -159,7 +159,7 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 
 Answers come in the public shapes the CLI prints with `--json`, typed: `Project`, `Job`, `Run`, `Task`, `Question`,
 `RunCompletion`, `AsteraEvent` and the rest are exported from the package. The words are the Host's: a question is
-`open` or `resolved`, and a stop pauses a Run (`runs.resume` takes it back). There is no cancel.
+`open` or `resolved`, and a stop pauses a Run (`runs.resume` takes it back). A Run has no cancel; a Task does (`tasks.cancel`).
 
 A Job made with the GitHub lifecycle (`astera jobs create --github-lifecycle`, Astera 1.4.15 and `@astera-app/client`
 0.4.0 and later) carries its
@@ -594,7 +594,7 @@ handled, and, while you are not handling one, the subscription's own `cursor`. T
 read a gap. Saved while you handle an event, it is where that event's page was read from, so that page comes again.
 [notify-webhook.ts](../examples/sdk/notify-webhook.ts) does both, posting to a webhook.
 
-Not produced yet: `run.cancelled` (there is no cancel; a stop pauses) and `runtime.*`.
+Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses) and `runtime.*`.
 
 ## Errors
 

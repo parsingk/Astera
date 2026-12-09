@@ -176,7 +176,7 @@ import { eligibleAgents } from '../agents/eligible'
 import { delegateTask } from './delegate'
 import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
 import { requestReview } from './reviewRequest'
-import { cancelTask, observeStopEnd } from './cancelTask'
+import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
 import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
 import { CANCEL_WAIT_MS } from '../acp/client'
 import { GROUP_KILL_GRACE_MS } from '../sessions/nodeProcFactory'
@@ -4803,15 +4803,17 @@ export async function handleCommand(
         // fixed. Any other failure stays an ordinary commit and keeps its receipt, which is what the
         // receipts design pinned for a start refused for want of the app (host/orch.test.ts).
         const latest = deps.getState()
+        const kept = latest.dispatches.filter((d) => d.id !== dispatchId)
+        // A cancelled Task's record comes back with its status, since the start left nothing (universal agents Task 14),
+        // confirmed as the stops it waits on read now: an end seen while the record was off still counts (fix round 1)
+        const record =
+          previousStatus === 'failed' && task.cancelled !== undefined
+            ? { cancelled: { ...task.cancelled, confirmed: cancelSeen({ ...latest, dispatches: kept }, task) } }
+            : {}
         const rolledBack: OrchState = {
           ...latest,
-          dispatches: latest.dispatches.filter((d) => d.id !== dispatchId),
-          tasks: latest.tasks.map((t) =>
-            // A cancelled Task's record comes back with its status: the start left nothing (universal agents Task 14)
-            t.id === taskId
-              ? { ...t, status: previousStatus, updatedAt: now, ...(previousStatus === 'failed' && task.cancelled !== undefined ? { cancelled: task.cancelled } : {}) }
-              : t
-          )
+          dispatches: kept,
+          tasks: latest.tasks.map((t) => (t.id === taskId ? { ...t, status: previousStatus, updatedAt: now, ...record } : t))
         }
         if (leftNothingBehind(e)) await deps.setState(rolledBack, { rollsBack: true })
         else await deps.setState(rolledBack)

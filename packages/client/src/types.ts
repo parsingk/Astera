@@ -746,7 +746,7 @@ export interface ListResult<T> {
 }
 
 /** What the Host's public event log records (SDK spec §6, the session events of plugin Phase 3, and the GitHub
- *  lifecycle's `github.*` from Astera 1.4.15). `run.cancelled` and `runtime.*` are not produced: there is no cancel (a
+ *  lifecycle's `github.*` from Astera 1.4.15). `run.cancelled` and `runtime.*` are not produced: a Run has no cancel (a
  *  stop pauses), and a Runtime's presence does not move the state. */
 export type EventType =
   | 'job.created'

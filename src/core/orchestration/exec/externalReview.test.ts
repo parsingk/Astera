@@ -11,6 +11,7 @@ import { specFileName } from './coordinator'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER } from '../../host/driver'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../state'
+import { planCancel } from '../cancelTask'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
 import { removeFixture, waitPidsGone } from '../../testFixtures'
 import { resolveAgentCommand } from '../../acp/spawn'
@@ -788,14 +789,11 @@ describe('createReviewStarter with an external reviewer', () => {
     await h.start({ taskId: h.taskId })
     await until(() => h.prompts().length === 1, 'the agent to be mid-turn')
     const pid = h.pid()
-    // what tasks cancel commits (cancelTask.ts planCancel): the review closed unseen, the Task failed with its record
-    h.setState({
-      ...h.state(),
-      tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, status: 'failed' as const, cancelled: { by: 'person', at: NOW, confirmed: false } } : t)),
-      dispatches: h.state().dispatches.map((d) =>
-        d.review ? { ...d, endedAt: NOW, workerState: 'stopped' as const, closedBy: 'stop' as const, exitObserved: false } : d
-      )
-    })
+    // What tasks cancel commits: the review closed unseen, the Task failed with its record
+    const plan = planCancel(h.state(), h.taskId, 'person', undefined, NOW)
+    if (!plan.ok) throw new Error(plan.error)
+    expect(plan.record.confirmed).toBe(false)
+    h.setState(plan.next)
     await gone(pid)
     await until(() => h.state().tasks.find((t) => t.id === h.taskId)?.cancelled?.confirmed === true, 'the cancel to be confirmed')
     expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ exitObserved: true, closedBy: 'stop', endedAt: NOW })

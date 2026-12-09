@@ -1366,9 +1366,12 @@ pending:
 `confirmed` is true only once the end of every process the cancel stopped was seen, or at once when nothing of the
 task was running (a pending, ready or blocked task, or a validating one, whose agent's work had ended: a check
 already running is not stopped, but its result does not count). The answer waits a few seconds for that; when it says `false`,
-the work may still be running, and an end seen later still confirms it. Until then `tasks result` says `unknown`, and
+the work may still be running, and an end seen later still confirms it. A task whose latest attempt was abandoned
+(`worker-abandon`) or lost is not confirmed until that attempt's end is seen. Until then `tasks result` says `unknown`, and
 `cancelled` once it is confirmed. A question left open on the task is closed, and a report that arrives after the
-cancel changes nothing. The run's outcome reads the cancelled task as any failed one. A second cancel answers the
+cancel changes nothing. With Job Continuity on, the run's journal records the cancel as one row, with `confirmed` as
+it was when the cancel was made; a confirmation that comes later writes no row of its own. The run's outcome reads the
+cancelled task as any failed one. A second cancel answers the
 first record as it is, with `repeated: true`, and changes nothing. It is a 6 for a completed task, one that already
 failed otherwise, a lifecycle task (stop the run instead), a task of a job's plan, a session held by `worker-retain`
 (release it first) and a worker still starting (try again in a moment); an id nothing has is a 4. A person may cancel

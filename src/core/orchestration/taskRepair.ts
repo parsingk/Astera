@@ -8,7 +8,7 @@
 import { maskForAgent } from '../context/contextRef'
 import { isSamePath } from '../files/tree'
 import { latestImplDispatch } from './convergence'
-import type { OrchState } from './state'
+import { leavingFailed, type OrchState } from './state'
 import type { AskedFinding, RepairRefusal } from './types'
 
 /** At most this many findings ride on one repair, each at most this long: a repair spec is a prompt, not a report. */
@@ -50,14 +50,19 @@ export function builtOn(s: OrchState, taskId: string): OrchState['tasks'] {
 /**
  * The state a person's repair opens on (final review I1): the Task ready, and every Task built on it that was ready back
  * to pending, so the loop places none of them on the result being repaired; recomputeReady promotes them again once the
- * Task completes. The Task's own move is past the transition table, as mark-failed's is.
+ * Task completes. The Task's own move is past the transition table, as mark-failed's is. A cancelled Task repaired is no
+ * longer cancelled (universal agents Task 14, state.ts leavingFailed).
  */
 export function readyForRepair(s: OrchState, taskId: string, now: string): OrchState {
   const demote = new Set(builtOn(s, taskId).filter((t) => t.status === 'ready').map((t) => t.id))
   return {
     ...s,
     tasks: s.tasks.map((t) =>
-      t.id === taskId ? { ...t, status: 'ready' as const, updatedAt: now } : demote.has(t.id) ? { ...t, status: 'pending' as const, updatedAt: now } : t
+      t.id === taskId
+        ? { ...leavingFailed(t, 'ready'), status: 'ready' as const, updatedAt: now }
+        : demote.has(t.id)
+          ? { ...t, status: 'pending' as const, updatedAt: now }
+          : t
     )
   }
 }

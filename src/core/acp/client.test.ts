@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcLike } from '../sessions/proc'
-import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, type AcpSession } from './client'
+import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, watchExit, type AcpSession } from './client'
 
 const FAKE = fileURLToPath(new URL('./__fixtures__/fakeAgent.mjs', import.meta.url))
 
@@ -434,5 +434,44 @@ describe('openAcpSession as a worker', () => {
     expect(s.handshake.mcp).toEqual({ stdio: true, http: true, sse: false })
     expect(s.handshake.authMethods).toEqual([{ id: 'k' }])
     s.close()
+  })
+})
+
+// Universal agents Task 14: what a cancel reads as an observed end of an external agent's process
+describe('watchExit', () => {
+  /** A proc whose exit the test reports by hand. */
+  const fake = (): { proc: ProcLike; report: (e: { exitCode: number; endNotSeen?: true }) => void } => {
+    let cb: (e: { exitCode: number; endNotSeen?: true }) => void = () => {}
+    return {
+      proc: { pid: 7, onLine: () => {}, onExit: (f) => void (cb = f), write: () => {}, kill: () => {} },
+      report: (e) => cb(e)
+    }
+  }
+  const settled = async (p: Promise<void>): Promise<boolean> => {
+    let done = false
+    void p.then(() => (done = true))
+    await new Promise((r) => setImmediate(r))
+    return done
+  }
+
+  it('settles on a reported exit, and hands it on to the one listener', async () => {
+    const f = fake()
+    const w = watchExit(f.proc)
+    const heard: unknown[] = []
+    w.proc.onExit((e) => heard.push(e))
+    expect(await settled(w.exited)).toBe(false)
+    f.report({ exitCode: 0 })
+    expect(await settled(w.exited)).toBe(true)
+    expect(heard).toEqual([{ exitCode: 0 }])
+  })
+
+  it('an end marked endNotSeen (a kill that could not be delivered) is handed on but is no observed end', async () => {
+    const f = fake()
+    const w = watchExit(f.proc)
+    const heard: unknown[] = []
+    w.proc.onExit((e) => heard.push(e))
+    f.report({ exitCode: 1, endNotSeen: true })
+    expect(heard).toEqual([{ exitCode: 1, endNotSeen: true }])
+    expect(await settled(w.exited)).toBe(false)
   })
 })
