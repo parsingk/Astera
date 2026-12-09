@@ -13,6 +13,7 @@
 //   else: no Gate, no settle, the Task untouched. Left open, that Dispatch would refuse the Task's next start.
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { codeSuffix } from '../../agents/errors'
 import { AcpFailure, killOnce, openAcpSession, type AcpSession } from '../../acp/client'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
@@ -221,23 +222,26 @@ export function createExternalReviews(c: {
     const reasonOf = (e: unknown): string => {
       if (timedOut) return `the external reviewer ${name} did not finish in ${Math.max(1, Math.round(timeoutMs / 60_000))} minutes.`
       if (e instanceof AcpFailure) {
-        switch (e.kind) {
-          case 'sign-in':
-            // Not "then review again": answering a review Gate sends the Task back to be worked on, and the Gate's own
-            // closing line says how to close the Task without that (final fix wave C3)
-            return `the external reviewer ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
-          case 'exited':
-            // A process that never had a pid was not started at all
-            if (proc !== undefined && proc.pid === 0)
-              return `the external reviewer ${name} could not be started: ${reviewer.command} was not found. Install it or correct the command in Settings.`
-            return `the external reviewer ${name} stopped before giving a verdict (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
-          case 'violation':
-            return `the external reviewer ${name} changed a file without asking (${agentWords(e.message)}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
-          default:
-            return `the external reviewer ${name} could not be used: ${agentWords(e.message)}`
-        }
+        return acpReason(e) + codeSuffix(e.kind === 'exited' && proc !== undefined && proc.pid === 0 ? { kind: 'not-found' } : e)
       }
       return `the external reviewer ${name} could not be used: ${agentWords(e instanceof Error ? e.message : String(e))}`
+    }
+    const acpReason = (e: AcpFailure): string => {
+      switch (e.kind) {
+        case 'sign-in':
+          // Not "then review again": answering a review Gate sends the Task back to be worked on, and the Gate's own
+          // closing line says how to close the Task without that (final fix wave C3)
+          return `the external reviewer ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
+        case 'exited':
+          // A process that never had a pid was not started at all
+          if (proc !== undefined && proc.pid === 0)
+            return `the external reviewer ${name} could not be started: ${reviewer.command} was not found. Install it or correct the command in Settings.`
+          return `the external reviewer ${name} stopped before giving a verdict (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
+        case 'violation':
+          return `the external reviewer ${name} changed a file without asking (${agentWords(e.message)}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
+        default:
+          return `the external reviewer ${name} could not be used: ${agentWords(e.message)}`
+      }
     }
     /** This review still has something to answer: its Dispatch is open and its Task is still `reviewing`. */
     const live = (s: OrchState): boolean => isOpenIn(s, d.id) && s.tasks.find((t) => t.id === taskId)?.status === 'reviewing'
@@ -279,7 +283,7 @@ export function createExternalReviews(c: {
       // reviewer gets in that folder
       const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform, env: baseEnv })
       if (dropped()) return
-      if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}`)
+      if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
 
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls

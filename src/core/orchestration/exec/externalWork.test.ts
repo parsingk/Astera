@@ -224,6 +224,7 @@ describe('external agent work', () => {
     const gate = r.state().gates.find((g) => g.taskId === r.taskId && g.status === 'open')!
     expect(gate.question).toContain('the external agent Fake Agent stopped before it finished (exit 3)')
     expect(gate.question).toContain('out of memory')
+    expect(gate.question).toContain('(code PROVIDER_CRASH)')
     const resolved = await handleCommand(r.deps, { sessionId: APP_CALLER }, 'gate-resolve', { id: gate.id, resolution: 'retry' })
     expect(resolved.status).toBe(200)
     expect(r.task().status).toBe('ready')

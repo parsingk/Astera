@@ -439,6 +439,7 @@ describe('createReviewStarter with an external reviewer', () => {
       // Final fix wave C3: one period, and no promise of "then review again"
       "the external reviewer Fake Agent needs a sign-in: Gemini API key is missing or not configured. Sign in with that agent's own CLI in a terminal first."
     )
+    expect(h.gateText()).toContain('(code AUTH_REQUIRED)')
     expect(h.gateText()).not.toMatch(/review again/)
     await gone(h.pid())
   })
@@ -510,6 +511,7 @@ describe('createReviewStarter with an external reviewer', () => {
     await h.run()
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain('the external reviewer Fake Agent could not be started: astera-no-such-agent-cmd was not found. Install it or correct the command in Settings.')
+    expect(h.gateText()).toContain('(code NOT_INSTALLED)')
     expect(h.state().dispatches.filter((d) => d.review)).toEqual([])
   })
 
@@ -528,6 +530,7 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain('the external reviewer Fake Agent stopped before giving a verdict (exit 3): ')
     expect(h.gateText()).toContain('agent crashed: out of memory')
+    expect(h.gateText()).toContain('(code PROVIDER_CRASH)')
     await gone(h.pid())
   })
 

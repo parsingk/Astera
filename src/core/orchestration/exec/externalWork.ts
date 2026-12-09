@@ -10,6 +10,7 @@
 // - The turn's end is the report: `worker_done` through the same command a worker uses, so validation, review and the
 //   completion checks run as they do for any Task.
 import path from 'node:path'
+import { codeSuffix } from '../../agents/errors'
 import { AcpFailure, killOnce, openAcpSession, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
@@ -252,18 +253,21 @@ export function createExternalWorks(c: {
     const reasonOf = (e: unknown): string => {
       if (timedOut) return `the external agent ${name} did not finish in ${Math.max(1, Math.round(budgetMs / 60_000))} minutes.`
       if (e instanceof AcpFailure) {
-        switch (e.kind) {
-          case 'sign-in':
-            return `the external agent ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
-          case 'exited':
-            if (proc !== undefined && proc.pid === 0)
-              return `the external agent ${name} could not be started: ${command} was not found. Install it or correct the command in Settings.`
-            return `the external agent ${name} stopped before it finished (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
-          default:
-            return `the external agent ${name} could not be used: ${agentWords(e.message)}`
-        }
+        return acpReason(e) + codeSuffix(e.kind === 'exited' && proc !== undefined && proc.pid === 0 ? { kind: 'not-found' } : e)
       }
       return `the external agent ${name} could not be used: ${agentWords(e instanceof Error ? e.message : String(e))}`
+    }
+    const acpReason = (e: AcpFailure): string => {
+      switch (e.kind) {
+        case 'sign-in':
+          return `the external agent ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
+        case 'exited':
+          if (proc !== undefined && proc.pid === 0)
+            return `the external agent ${name} could not be started: ${command} was not found. Install it or correct the command in Settings.`
+          return `the external agent ${name} stopped before it finished (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
+        default:
+          return `the external agent ${name} could not be used: ${agentWords(e.message)}`
+      }
     }
 
     /** Requests are decided one at a time (final review I6): a person is asked one question at a time, which the app
@@ -365,7 +369,7 @@ export function createExternalWorks(c: {
       // agent gets in that folder
       const gate = await (ext.versionCheck ?? checkAgentVersion)(agent, { platform: ext.platform, env: baseEnv })
       if (dropped()) return
-      if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}`)
+      if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
       try {
         proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
