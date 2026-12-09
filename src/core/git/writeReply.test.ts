@@ -54,6 +54,11 @@ describe('writeFailure', () => {
     expect(pushFailure({ stdout: '', stderr: "fatal: 'nowhere' does not appear to be a git repository\n" })).toMatchObject({ reason: 'failed' })
   })
 
+  it('pushFailure reads a refusal that pulling would not cure as failed', () => {
+    expect(pushFailure({ stdout: pushOut('[rejected] (already exists)'), stderr: PUSH_ERR })).toMatchObject({ reason: 'failed' })
+    expect(pushFailure({ stdout: pushOut('[rejected] (remote does not support deleting refs)'), stderr: PUSH_ERR })).toMatchObject({ reason: 'failed' })
+  })
+
   it('cuts output past 16 KiB', () => {
     const r = writeFailure({ stdout: '', stderr: 'x'.repeat(40_000) })
     expect(r.ok).toBe(false)

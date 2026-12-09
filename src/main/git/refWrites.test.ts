@@ -109,6 +109,17 @@ describe('Git panel branch and tag writes', { timeout: 60_000 }, () => {
     expect(has(repo, 'refs/heads/u')).toBe(false)
   })
 
+  it('deleteBranch without force deletes a branch merged into HEAD whose upstream lacks those commits', async () => {
+    const repo = await withRemoteBranches('feat')
+    gitSync(repo, ['checkout', '-q', '-b', 'feat', '--track', 'origin/feat'])
+    await write(repo, 'g.txt', 'feat work\n')
+    commitAll(repo, 'feat work')
+    gitSync(repo, ['checkout', '-q', 'main'])
+    gitSync(repo, ['merge', '-q', '--no-ff', '--no-edit', 'feat'])
+    expect(await deleteBranch(repo, 'feat', false)).toEqual({ ok: true })
+    expect(has(repo, 'refs/heads/feat')).toBe(false)
+  })
+
   it('createTag makes a lightweight tag without a message and an annotated one from a message file', async () => {
     const repo = await makeRepo('astera-gp-rw-')
     expect(await createTag(repo, { name: 'light', at: 'HEAD', message: '' })).toEqual({ ok: true })
@@ -118,6 +129,21 @@ describe('Git panel branch and tag writes', { timeout: 60_000 }, () => {
     expect(await createTag(repo, { name: 'v1.0', at: tip(repo, 'HEAD'), message })).toEqual({ ok: true })
     expect(gitSync(repo, ['cat-file', '-t', 'v1.0'])).toBe('tag')
     expect(gitSync(repo, ['for-each-ref', '--format=%(contents)', 'refs/tags/v1.0'])).toBe(message)
+  })
+
+  it('createTag without a message makes a lightweight tag even when tag.gpgSign asks for signed ones, opening no editor', async () => {
+    const repo = await makeRepo('astera-gp-rw-')
+    gitSync(repo, ['config', 'tag.gpgSign', 'true'])
+    // An editor that fails: a tag that wanted a message would fail with it
+    const editor = process.env.GIT_EDITOR
+    process.env.GIT_EDITOR = 'false'
+    try {
+      expect(await createTag(repo, { name: 'light', at: 'HEAD', message: '' })).toEqual({ ok: true })
+    } finally {
+      if (editor === undefined) delete process.env.GIT_EDITOR
+      else process.env.GIT_EDITOR = editor
+    }
+    expect(gitSync(repo, ['cat-file', '-t', 'refs/tags/light'])).toBe('commit')
   })
 
   it('createTag with a message answers identity when git cannot name the tagger', async () => {

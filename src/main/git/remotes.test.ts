@@ -73,6 +73,18 @@ describe('Git panel remote writes', { timeout: 90_000 }, () => {
     expect(gitSync(repo, ['log', '--format=%s', 'origin/main..HEAD']).split('\n')).toEqual(['mine e', 'mine c'])
   })
 
+  it('pull of a branch that shares its name with a tag on the remote merges the branch, not the tag', async () => {
+    const { repo, other } = await pair()
+    gitSync(other, ['tag', 'rel'])
+    gitSync(other, ['push', '-q', 'origin', 'refs/tags/rel'])
+    gitSync(other, ['checkout', '-q', '-b', 'rel'])
+    await write(other, 'r.txt', 'r\n')
+    commitAll(other, 'on rel')
+    gitSync(other, ['push', '-q', 'origin', 'refs/heads/rel'])
+    expect(await pull(repo, { remote: 'origin', branch: 'rel', rebase: false })).toEqual({ ok: true })
+    expect(tip(repo, 'HEAD')).toBe(tip(other, 'refs/heads/rel'))
+  })
+
   it('pull that conflicts answers failed and leaves the file conflicted in status', async () => {
     const { repo, other } = await pair()
     await write(other, 'f.txt', 'theirs\n')
@@ -97,6 +109,22 @@ describe('Git panel remote writes', { timeout: 90_000 }, () => {
     expect(upstreamOf(repo, 'newb')).toBe('origin/newb')
     expect(upstreamOf(repo, 'm')).toBe('mirror/m')
     expect(has(repo, 'refs/remotes/origin/m')).toBe(true)
+  })
+
+  it('push of a new branch sets its upstream in a single-branch clone, and beside a local branch named origin/<it>', async () => {
+    const { bare } = await pair()
+    const single = await tempDir('astera-gp-s-')
+    gitSync(single, ['clone', '-q', '--single-branch', '-b', 'main', bare, '.'])
+    gitSync(single, ['checkout', '-q', '-b', 'solo'])
+    expect(await push(single, { remote: 'origin', branches: ['solo'], tags: [], force: false })).toEqual({ ok: true })
+    expect(gitSync(single, ['config', 'branch.solo.remote'])).toBe('origin')
+    expect(gitSync(single, ['config', 'branch.solo.merge'])).toBe('refs/heads/solo')
+
+    gitSync(single, ['branch', 'origin/twin'])
+    gitSync(single, ['checkout', '-q', '-b', 'twin'])
+    expect(await push(single, { remote: 'origin', branches: ['twin'], tags: [], force: false })).toEqual({ ok: true })
+    expect(gitSync(single, ['config', 'branch.twin.remote'])).toBe('origin')
+    expect(gitSync(single, ['config', 'branch.twin.merge'])).toBe('refs/heads/twin')
   })
 
   it('push answers rejected when the remote has a commit this one lacks, and force-with-lease with no fetch since is rejected too', async () => {

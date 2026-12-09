@@ -31,14 +31,14 @@ export function parseRefs(stdout: string, o: { merged: ReadonlySet<string>; remo
       const name = ref.slice('refs/heads/'.length)
       branches.push({ name, current: head === '*', upstream: upstream || null, ...track(upstream, t), tip, merged: o.merged.has(name) })
     } else if (ref.startsWith('refs/remotes/')) {
+      // Only a configured remote's refs, under the longest configured name they start with (a remote may be team/a);
+      // refs left from a remote no longer configured are not offered, as no write may run against it
       const rest = ref.slice('refs/remotes/'.length)
-      const slash = rest.indexOf('/')
-      if (slash < 0) continue
-      const remote = rest.slice(0, slash)
-      const name = rest.slice(slash + 1)
+      let group: GitSidebarRefs['remotes'][number] | undefined
+      for (const r of remotes) if (rest.startsWith(r.name + '/') && r.name.length > (group?.name.length ?? -1)) group = r
+      if (!group) continue
+      const name = rest.slice(group.name.length + 1)
       if (name === 'HEAD') continue
-      let group = remotes.find((r) => r.name === remote)
-      if (!group) remotes.push((group = { name: remote, branches: [] }))
       group.branches.push({ name, tip })
     } else if (ref.startsWith('refs/tags/')) {
       tags.push({ name: ref.slice('refs/tags/'.length), tip })

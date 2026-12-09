@@ -17,13 +17,26 @@ const HEADS = 'refs/heads/'
  *  nobody can answer and the write would hold the queue for its whole deadline. */
 const BATCH_SSH = 'ssh -o BatchMode=yes'
 
-/** The environment a network call runs with: no terminal prompt, and batch-mode ssh unless the person set
- *  GIT_SSH_COMMAND, GIT_SSH or core.sshCommand. */
+/** Whether an ssh command runs OpenSSH (its program is ssh or ssh.exe, quoted or not), which takes `-o`. */
+function runsOpenSsh(command: string): boolean {
+  const program = command.startsWith('"') ? command.slice(1, command.indexOf('"', 1)) : command.split(' ')[0]
+  const base = program.split('/').pop()!.split(String.fromCharCode(92)).pop()!.toLowerCase()
+  return base === 'ssh' || base === 'ssh.exe'
+}
+
+/** The environment a network call runs with: no terminal prompt, and batch-mode ssh. An ssh command the person set
+ *  (GIT_SSH_COMMAND or core.sshCommand) that runs OpenSSH gets `-o BatchMode=yes` added unless it names BatchMode;
+ *  another program (plink) and GIT_SSH (a program without arguments) are left as they are. */
 export async function networkEnv(root: string, run: Run = git): Promise<Record<string, string>> {
   const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0' }
-  if (process.env.GIT_SSH_COMMAND || process.env.GIT_SSH) return env
-  const own = await run(['config', '--get', 'core.sshCommand'], { cwd: root, timeoutMs: 10_000 })
-  if (!own.ok || own.stdout.trim() === '') env.GIT_SSH_COMMAND = BATCH_SSH
+  if (process.env.GIT_SSH) return env
+  let own = process.env.GIT_SSH_COMMAND?.trim() ?? ''
+  if (own === '') {
+    const r = await run(['config', '--get', 'core.sshCommand'], { cwd: root, timeoutMs: 10_000 })
+    own = r.ok ? r.stdout.trim() : ''
+  }
+  if (own === '') env.GIT_SSH_COMMAND = BATCH_SSH
+  else if (runsOpenSsh(own) && !/batchmode/i.test(own)) env.GIT_SSH_COMMAND = `${own} -o BatchMode=yes`
   return env
 }
 
@@ -38,11 +51,11 @@ export async function fetch(root: string, o: { prune: boolean }, signal: AbortSi
 }
 
 /** A remote's branch into the current branch, merged or rebased. `--no-edit`: a merge commit takes git's message, as no
- *  editor can open here. */
+ *  editor can open here. The branch goes as its full ref: git would take a tag of the same name first. */
 export async function pull(root: string, req: GitPullRequest, run: Run = git): Promise<GitWriteReply> {
   try {
     const mode = req.rebase ? '--rebase' : '--no-rebase'
-    return await write(root, ['pull', '--no-edit', mode, req.remote, req.branch], run, { env: await networkEnv(root, run) })
+    return await write(root, ['pull', '--no-edit', mode, req.remote, HEADS + req.branch], run, { env: await networkEnv(root, run) })
   } catch (e) {
     return thrown(e)
   }
@@ -79,8 +92,11 @@ export async function push(root: string, req: GitPushRequest, run: Run = git): P
     if (!r.ok) return pushFailure(r)
     for (const b of req.branches) {
       if ((ups.get(b)?.remote ?? '') !== '') continue
-      // The push went through; a branch left without an upstream is no reason to say it failed
-      await run(['branch', `--set-upstream-to=${req.remote}/${dest.get(b)!.slice(HEADS.length)}`, b], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
+      // Written as config, as `push -u` does: --set-upstream-to needs a remote-tracking ref (none in a single-branch
+      // clone) and could resolve to a local branch named <remote>/<it>. The push went through; a branch left without an
+      // upstream is no reason to say it failed
+      await run(['config', `branch.${b}.remote`, req.remote], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
+      await run(['config', `branch.${b}.merge`, dest.get(b)!], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
     }
     return OK
   } catch (e) {

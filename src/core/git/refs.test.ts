@@ -17,7 +17,7 @@ describe('parseRefs', () => {
       line('refs/remotes/origin/HEAD', 'c3', '', '', '', ' '),
       line('refs/remotes/upstream/main', 'c5', '', '', '', ' '),
       line('refs/tags/v1', 'c1', '', '', '', ' '),
-    ].join('\n') + '\n', NONE)
+    ].join('\n') + '\n', { merged: new Set<string>(), remotes: ['origin', 'upstream'] })
     expect(out).toEqual({
       branches: [
         { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 1, tip: 'c1', merged: false },
@@ -54,6 +54,19 @@ describe('parseRefs', () => {
     expect(out.remotes).toEqual([
       { name: 'origin', branches: [{ name: 'main', tip: 'c3' }] },
       { name: 'mirror', branches: [] },
+    ])
+  })
+
+  it('leaves out refs of a remote that is not configured, and groups a remote named with a slash', () => {
+    const out = parseRefs([
+      line('refs/remotes/origin/main', 'c1', '', '', '', ' '),
+      line('refs/remotes/gone/main', 'c2', '', '', '', ' '),
+      line('refs/remotes/team/a/feat', 'c3', '', '', '', ' '),
+    ].join('\n') + '\n', { merged: new Set(), remotes: ['origin', 'team/a', 'team'] })
+    expect(out.remotes).toEqual([
+      { name: 'origin', branches: [{ name: 'main', tip: 'c1' }] },
+      { name: 'team/a', branches: [{ name: 'feat', tip: 'c3' }] },
+      { name: 'team', branches: [] },
     ])
   })
 

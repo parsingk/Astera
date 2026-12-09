@@ -7,10 +7,12 @@ function badChar(c: number): boolean {
 }
 
 /** True when git would refuse `name` as a branch or tag name (`git check-ref-format --branch` rules), or when it would
- *  be read as an option or a refspec: empty, longer than 255, starting with '-' or '/', ending with '/', '.' or
- *  '.lock', holding '..', '@{', '//', a control character (0 to 32, 127), or any of ~ ^ : ? * [ and backslash. */
+ *  be read as an option or a refspec: empty, longer than 255, HEAD or '@', starting with '-' or '/', ending with '/',
+ *  '.' or '.lock', a part between slashes starting with '.' or ending with '.lock', holding '..', '@{', '//', a control
+ *  character (0 to 32, 127), or any of ~ ^ : ? * [ and backslash. */
 export function badRefName(name: string): boolean {
-  if (name === '' || name.length > 255) return true
+  if (name === '' || name.length > 255 || name === 'HEAD' || name === '@') return true
+  if (name.split('/').some((part) => part.startsWith('.') || part.endsWith('.lock'))) return true
   if (name.startsWith('-') || name.startsWith('/') || name.endsWith('/') || name.endsWith('.') || name.endsWith('.lock')) return true
   if (name.includes('..') || name.includes('@{') || name.includes('//')) return true
   for (let i = 0; i < name.length; i++) if (badChar(name.charCodeAt(i))) return true

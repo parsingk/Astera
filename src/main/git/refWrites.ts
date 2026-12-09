@@ -54,21 +54,25 @@ export async function renameBranch(root: string, from: string, to: string, run: 
   }
 }
 
-/** `branch -d`, which git refuses for a branch not merged; `-D` when the person asked to delete it anyway. */
+/** `-D` when the person asked to delete it anyway, or when HEAD's history holds the branch, as the question said: git's
+ *  own `-d` also asks the branch's upstream, and refuses a branch merged locally but not pushed. Otherwise `-d`, which
+ *  git refuses with its output for a branch not merged (it moved since the panel read it). */
 export async function deleteBranch(root: string, name: string, force: boolean, run: Run = git): Promise<GitWriteReply> {
   try {
-    return await write(root, ['branch', force ? '-D' : '-d', name], run)
+    const inHead = force || (await run(['merge-base', '--is-ancestor', `refs/heads/${name}`, 'HEAD'], { cwd: root, timeoutMs: 30_000 })).ok
+    return await write(root, ['branch', inHead ? '-D' : '-d', name], run)
   } catch (e) {
     return thrown(e)
   }
 }
 
-/** A lightweight tag when the message is empty; otherwise an annotated one, its message from a file and kept as typed
+/** A lightweight tag when the message is empty (`--no-sign`: with tag.gpgSign git would make a signed annotated tag and
+ *  open an editor for its message); otherwise an annotated one, its message from a file and kept as typed
  *  (`--cleanup=whitespace`: git tag would otherwise drop lines starting with '#'). An annotated tag names its tagger, so a
  *  missing identity answers `identity`. */
 export async function createTag(root: string, req: GitTagCreate, run: Run = git): Promise<GitWriteReply> {
   try {
-    if (req.message === '') return await write(root, ['tag', req.name, req.at], run)
+    if (req.message === '') return await write(root, ['tag', '--no-sign', req.name, req.at], run)
     return await withTempFile('tag-message.txt', req.message, (file) => write(root, ['tag', '-a', '--cleanup=whitespace', '-F', file, req.name, req.at], run, { commit: true }))
   } catch (e) {
     return thrown(e)

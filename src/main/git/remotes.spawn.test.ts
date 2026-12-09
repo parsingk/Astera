@@ -49,10 +49,21 @@ describe('the git the Git panel reaches remotes with', () => {
     vi.stubEnv('GIT_SSH', '')
     for (const c of await everyCall()) expect(c.opts?.env?.GIT_SSH_COMMAND).toBe('ssh -o BatchMode=yes')
     for (const c of await everyCall('plink -batch')) expect(c.opts?.env?.GIT_SSH_COMMAND).toBeUndefined()
-    vi.stubEnv('GIT_SSH_COMMAND', 'ssh -i my-key')
-    for (const c of await everyCall()) expect(c.opts?.env?.GIT_SSH_COMMAND).toBeUndefined()
     vi.stubEnv('GIT_SSH_COMMAND', '')
     vi.stubEnv('GIT_SSH', 'C:/putty/plink.exe')
+    for (const c of await everyCall()) expect(c.opts?.env?.GIT_SSH_COMMAND).toBeUndefined()
+  })
+
+  it('an ssh command the person set that runs OpenSSH gets -o BatchMode=yes added', async () => {
+    vi.stubEnv('GIT_SSH', '')
+    vi.stubEnv('GIT_SSH_COMMAND', '')
+    for (const c of await everyCall('ssh -i ~/.ssh/work')) expect(c.opts?.env?.GIT_SSH_COMMAND).toBe('ssh -i ~/.ssh/work -o BatchMode=yes')
+    const quoted = '"C:/Program Files/OpenSSH/ssh.exe" -i k'
+    for (const c of await everyCall(quoted)) expect(c.opts?.env?.GIT_SSH_COMMAND).toBe(quoted + ' -o BatchMode=yes')
+    for (const c of await everyCall('ssh -o BatchMode=no')) expect(c.opts?.env?.GIT_SSH_COMMAND).toBeUndefined()
+    vi.stubEnv('GIT_SSH_COMMAND', 'ssh -i my-key')
+    for (const c of await everyCall()) expect(c.opts?.env?.GIT_SSH_COMMAND).toBe('ssh -i my-key -o BatchMode=yes')
+    vi.stubEnv('GIT_SSH_COMMAND', 'C:/tools/plink.exe -batch')
     for (const c of await everyCall()) expect(c.opts?.env?.GIT_SSH_COMMAND).toBeUndefined()
   })
 
@@ -65,7 +76,7 @@ describe('the git the Git panel reaches remotes with', () => {
     const [f, p, u] = network(r.calls)
     expect(f.args.slice(f.args.indexOf('fetch'))).toEqual(['fetch', '--all'])
     expect(f.opts?.signal).toBe(signal)
-    expect(p.args.slice(p.args.indexOf('pull'))).toEqual(['pull', '--no-edit', '--rebase', 'origin', 'main'])
+    expect(p.args.slice(p.args.indexOf('pull'))).toEqual(['pull', '--no-edit', '--rebase', 'origin', 'refs/heads/main'])
     expect(p.opts?.signal).toBeUndefined()
     expect(u.args.slice(u.args.indexOf('push'))).toEqual(['push', '--porcelain', '--force-with-lease', '--tags', 'origin', 'refs/heads/main:refs/heads/main'])
     expect(u.opts?.signal).toBeUndefined()

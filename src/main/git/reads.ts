@@ -61,12 +61,13 @@ export async function readRefs(root: string, run: Run = git): Promise<GitSidebar
   const [refs, stashes, merged, remotes] = await Promise.all([
     run(['for-each-ref', `--format=${REFS_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'], opts(root)),
     run([...UTF8_LOG, '-c', 'log.showSignature=false', 'stash', 'list', '--no-color', '-z', '--format=%gd%x1f%s'], opts(root)),
-    run(['for-each-ref', '--merged', 'HEAD', '--format=%(refname:short)', 'refs/heads'], opts(root)),
+    // The full ref: %(refname:short) prints heads/<name> for a branch a tag shares its name with
+    run(['for-each-ref', '--merged', 'HEAD', '--format=%(refname)', 'refs/heads'], opts(root)),
     readRemoteNames(root, run),
   ])
   if (!refs.ok || !stashes.ok || remotes === null) return null
   // An unborn HEAD has no history, so `--merged HEAD` fails there: nothing is merged
-  const mergedSet = new Set(merged.ok ? lines(merged.stdout) : [])
+  const mergedSet = new Set(merged.ok ? lines(merged.stdout).map((r) => r.slice('refs/heads/'.length)) : [])
   return { ...parseRefs(refs.stdout, { merged: mergedSet, remotes }), stashes: parseStashList(stashes.stdout) }
 }
 
@@ -78,11 +79,15 @@ export async function readRemoteNames(root: string, run: Run = git): Promise<str
   return r.ok ? lines(r.stdout) : null
 }
 
-/** Whether Pull rebases by default: any `pull.rebase` value but unset or false (true, merges, interactive). */
+/** Every spelling git reads as false. */
+const FALSE = new Set(['false', 'no', 'off', '0'])
+
+/** Whether Pull rebases by default: any `pull.rebase` value but unset or false in any spelling (true, merges,
+ *  interactive). */
 export async function readPullRebase(root: string, run: Run = git): Promise<boolean> {
   const r = await run(['config', '--get', 'pull.rebase'], opts(root))
   const v = r.ok ? r.stdout.trim().toLowerCase() : ''
-  return v !== '' && v !== 'false'
+  return v !== '' && !FALSE.has(v)
 }
 
 /** A commit's detail and its files against its first parent (a root commit against the empty tree). */

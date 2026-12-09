@@ -58,6 +58,20 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect((await readRefs(repo))!.branches.every((b) => !b.merged)).toBe(true)
   })
 
+  it('readRefs marks a merged branch merged when a tag has the same name', async () => {
+    const repo = await makeRepo('astera-gp-')
+    gitSync(repo, ['branch', 'twin'])
+    gitSync(repo, ['tag', 'twin'])
+    expect((await readRefs(repo))!.branches.find((b) => b.name === 'twin')!.merged).toBe(true)
+  })
+
+  it('readRefs leaves out remote-tracking refs of a remote that is not configured', async () => {
+    const repo = await makeRepo('astera-gp-')
+    await addOrigin(repo)
+    gitSync(repo, ['update-ref', 'refs/remotes/gone/main', 'HEAD'])
+    expect((await readRefs(repo))!.remotes.map((r) => r.name)).toEqual(['origin'])
+  })
+
   it('readRefs lists a remote added with git remote add and never fetched', async () => {
     const repo = await makeRepo('astera-gp-')
     await addOrigin(repo)
@@ -71,7 +85,7 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
   it('readPullRebase reads merges and true as rebase, false and unset as merge', async () => {
     const repo = await makeRepo('astera-gp-')
     expect(await readPullRebase(repo)).toBe(false)
-    for (const [v, want] of [['merges', true], ['true', true], ['false', false]] as const) {
+    for (const [v, want] of [['merges', true], ['true', true], ['false', false], ['no', false], ['off', false], ['0', false], ['FALSE', false]] as const) {
       gitSync(repo, ['config', 'pull.rebase', v])
       expect(await readPullRebase(repo), v).toBe(want)
     }
