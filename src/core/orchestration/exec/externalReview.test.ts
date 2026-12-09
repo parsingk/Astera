@@ -462,6 +462,33 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.spawned[0].env).not.toHaveProperty('ASTERA_HOST_PIPE')
   })
 
+  // Universal agents Task 12 (the controller's rulings round, C2): the external reviewer of a revised Task reads the change
+  // asked for beside the spec, as the account reviewer does
+  it('the prompt of a revised Task’s review carries its revision requests and acceptance criteria', async () => {
+    const h = rig()
+    const requests = [
+      { revision: 2, instruction: 'Rename the flag.', by: 'person', at: NOW },
+      { revision: 3, instruction: 'Now the docs.', by: 'person', at: NOW }
+    ]
+    h.setState({
+      ...h.state(),
+      tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, revision: 3, revisionRequests: requests, acceptanceCriteria: ['the docs name the flag'] } : t))
+    })
+    await h.run()
+    const prompt = h.prompts()[0]
+    expect(prompt).toContain('This is revision 3 of the task.')
+    expect(prompt).toContain('Revision 2 asked:\n\nRename the flag.')
+    expect(prompt).toContain('Revision 3 asked (the latest):\n\nNow the docs.')
+    expect(prompt).toContain('- the docs name the flag')
+    expect(prompt.indexOf('## Revision request')).toBeLessThan(prompt.indexOf('## What the implementer reported'))
+  })
+
+  it('the prompt of revision 1’s review has no revision request', async () => {
+    const h = rig()
+    await h.run()
+    expect(h.prompts()[0]).not.toContain('Revision request')
+  })
+
   // Final fix wave B2: the implementer's head is recorded after it ends, later than the review builds its prompt
   describe('the diff in the prompt', () => {
     /** A repository in the implementer's folder, its first commit recorded as the implementer's base (and no head) */

@@ -429,6 +429,10 @@ export interface JobRun {
    *  C9, `stampRunReports`), kept through later commits and dropped on the commit that sets the Run running again. Absent
    *  on a Run that runs and on one that finished before reports. Kept back from the public surface. */
   report?: RunReport
+  /** When `run-merge` last merged this Run's worktrees into its project folder (universal agents Task 12): its work has
+   *  moved on, so a completed Task of it is not revised (`tasks revise`). Stamped only when something was merged. Kept
+   *  back from the public surface. */
+  mergedAt?: string
   /** 이 회차의 워커들이 일하는 워크트리. **없으면 아직 만들어지지 않았다** — 첫 워커를 띄우기
    *  직전에 만들고 기록한다: 예약의 게으른 포크는 배선이 `run-worktree-set` 으로(src/main/ipc.ts),
    *  코디네이터가 있는 Job 의 첫 실행은 command.ts 가 직접(Host 도 만든다, Host S3).

@@ -23,6 +23,7 @@ import { checkConfigIdsOf, policyOf } from '../convergence'
 import { pickReviewer } from '../reviewer'
 import { openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { isLifecycleTask, latestOrdinaryWork, lifecycleBriefOf } from '../lifecycleTask'
+import { reviewRevisionOf } from '../revise'
 import { buildReviewSpecFile, knowledgeIn, specFileName } from './coordinator'
 import { promptText, weakeningFindings } from '../../github/weakening'
 import type { RunGitHubState } from '../../github/lifecycle'
@@ -244,6 +245,8 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         dispatchId: opened.value.id,
         implReport: task.result,
         filesModified: task.filesModified,
+        // A revision past the first: the change asked for is part of what is judged (universal agents Task 12, C2)
+        revision: reviewRevisionOf(task),
         // checkConfigIdsOf 는 옛 validateConfigId 와 새 validateConfigIds 를 함께 읽는다 — 이 칸만
         // 보면 새 필드만 쓰는 Task 는 "검증 없음"으로 잘못 읽힌다.
         validated: checkConfigIdsOf(task).length > 0,
@@ -401,6 +404,8 @@ async function externalPromptOf(c: ReviewContext, a: { taskId: string; cwd: stri
     dispatchId: a.dispatchId,
     implReport: current.result,
     filesModified: current.filesModified,
+    // A revision past the first: the change asked for is part of what is judged (universal agents Task 12, C2)
+    revision: reviewRevisionOf(current),
     validated: checkConfigIdsOf(current).length > 0,
     knowledge: await knowledgeIn(a.cwd, c.log),
     checks: current.checks,

@@ -248,6 +248,15 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     expect(s.tasks[0].revisionRequests).toEqual([keyed, { ...good, revision: 4 }, { ...good, revision: 5 }, { ...good, revision: 6 }])
   })
 
+  // The controller's rulings round, C3: run-merge's stamp, which a completed Task's revision reads, is a text or nothing
+  it('a Run keeps a merge stamp that is a text, and loses one that is not', async () => {
+    const s = await load((x) => { x.runs[0].mergedAt = '2026-12-10T00:00:00.000Z' })
+    expect(s.runs[0].mergedAt).toBe('2026-12-10T00:00:00.000Z')
+    const bad = await load((x) => { x.runs[0].mergedAt = 7 })
+    expect(bad.runs[0]).not.toHaveProperty('mergedAt')
+    expect(bad.runs[0].id).toBe(s.runs[0].id)
+  })
+
   it('a report over 20 000 characters is cut to its last 20 000', async () => {
     const long = 'x'.repeat(5) + 'y'.repeat(20_000)
     const s = await load((x) => { x.dispatches[0].report = long })

@@ -342,6 +342,31 @@ describe('the reporting obligation in a sandboxed Claude Code session', () => {
   })
 })
 
+// Universal agents Task 12 (the controller's rulings round, C2): a revised Task's reviewer judges the change asked for, with
+// every request so far and the acceptance criteria, right after the requirement
+describe('buildReviewSpecFile — a revision request', () => {
+  const base = { title: 'T', spec: 'the spec', taskId: 'tsk', dispatchId: 'dsp', validated: true }
+
+  it('lists every request, the latest marked, and the acceptance criteria, after the requirement', () => {
+    const out = buildReviewSpecFile({
+      ...base,
+      revision: { revision: 3, requests: [{ revision: 2, instruction: 'Rename the flag.' }, { revision: 3, instruction: 'Now the docs.' }], acceptanceCriteria: ['a', 'b'] }
+    })
+    expect(out).toContain('This is revision 3 of the task.')
+    expect(out).toContain('Revision 2 asked:\n\nRename the flag.\n\nRevision 3 asked (the latest):\n\nNow the docs.')
+    expect(out).toContain('The acceptance criteria the result must still meet:\n\n- a\n- b')
+    expect(out.indexOf('the spec')).toBeLessThan(out.indexOf('## Revision request'))
+    expect(out.indexOf('## Revision request')).toBeLessThan(out.indexOf('## What the implementer reported'))
+  })
+
+  it('has no criteria part without criteria, and no section on revision 1', () => {
+    const out = buildReviewSpecFile({ ...base, revision: { revision: 2, requests: [{ revision: 2, instruction: 'x' }] } })
+    expect(out).toContain('Revision 2 asked (the latest):')
+    expect(out).not.toContain('acceptance criteria')
+    expect(buildReviewSpecFile(base)).not.toContain('Revision request')
+  })
+})
+
 // GitHub lifecycle G3c1: a lifecycle Task's reviewer reads the pull request's whole diff
 // GitHub lifecycle G5a (design §7.4, §7.5): the review before a GitHub Run is ready to merge
 describe('buildReviewSpecFile — the review before merge-ready', () => {

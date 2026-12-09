@@ -263,7 +263,11 @@ export function migrateLoadedState(st: OrchState): OrchState {
   // 그 기본 계정은 지금 무엇인지 이 자리에서 알 수 없고(계정 목록은 core 도 store 도 보지 않는다)
   // 사람이 아끼려던 계정에 일을 보내는 쪽으로 틀릴 수 있다. 계정 없는 Task 는 자동 배치에서
   // 빠지고 디스패치 시점에 Gate 를 연다 — 조용히 멈추지 않으므로 사람이 계정을 넣으면 곧바로 돈다.
-  for (const r of st.runs as unknown as Record<string, unknown>[]) delete r.provider
+  for (const r of st.runs as unknown as Record<string, unknown>[]) {
+    delete r.provider
+    // A merge's stamp (universal agents Task 12) is a time or nothing
+    if (r.mergedAt !== undefined && !isStr(r.mergedAt)) delete r.mergedAt
+  }
 
   // **Job 과 회차를 가른다** (docs/2026-09-21-job-run-split-and-projects-design.md §5).
   //

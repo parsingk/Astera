@@ -3928,6 +3928,13 @@ export async function handleCommand(
       if (mergeCwd === undefined) return bad(`no project folder for ${id}`)
       const merged = await deps.mergeWorktrees(mergeCwd, worktrees)
       if (!merged.ok) return conflict(merged.reason)
+      // Its work has moved on into the project folder: a completed Task of it is not revised (universal agents Task 12,
+      // revise.ts). Stamped on the state as it is after the merge's await, and only when something was merged
+      if (merged.merged.length > 0) {
+        const latest = deps.getState()
+        if (latest.runs.some((r) => r.id === id))
+          await deps.setState({ ...latest, runs: latest.runs.map((r) => (r.id === id ? { ...r, mergedAt: now } : r)) })
+      }
       // **워크트리를 걷지 않는다.** 사람이 결과를 보고 다시 합칠 수도 있고, 폴더 정리는 삭제
       // 모달의 체크박스가 이미 하는 일이다 — 이 명령이 그것까지 하면 "합치기" 가 "합치고 지우기" 가
       // 되고, 그 둘을 따로 고를 수 있게 만든 결정이 무의미해진다.
@@ -5698,7 +5705,10 @@ export async function handleCommand(
       // A finished Task back to its agent with an instruction, as a bounded new revision (universal agents Task 12, the
       // plan's task-revise). revise.ts has the command; the state machine, the dispatch loop and the placement are the
       // ones every Task has.
-      return reviseTask({ state: () => deps.getState(), now, caller: { sessionId: caller.sessionId, agent: agentCaller(caller) }, commit: (n) => deps.setState(n) }, args)
+      return reviseTask(
+        { state: () => deps.getState(), now, caller: { sessionId: caller.sessionId, agent: agentCaller(caller) }, folderExists: isFolder, commit: (n) => deps.setState(n) },
+        args
+      )
     case 'tasks-result': {
       // What a Task came to, the worker's words apart from the Host's own evidence (universal agents Task 11). A read.
       const id = str(args.task) ?? str(args.taskId) ?? str(args.id)

@@ -4925,6 +4925,22 @@ describe('run-merge', () => {
     expect((r.body as { uncommittedUnchecked?: string[] }).uncommittedUnchecked).toBeUndefined()
   })
 
+  // Universal agents Task 12 (the controller's rulings round, C3): a merge is what a revision cannot undo
+  it('stamps the Run merged, so a completed Task of it is not revised; a merge that merged nothing stamps nothing', async () => {
+    const { deps, runId } = await withFinishedWorktree()
+    const r = await call(deps, 'run-merge', { run: runId })
+    expect(r.body).toMatchObject({ merged: ['D:/wt/a'] })
+    expect(deps.getState().runs[0].mergedAt).toBe(NOW)
+    expect(await handleCommand(deps, { sessionId: '', role: 'cli' }, 'tasks-revise', { task: 'tsk_w', instruction: 'x' })).toEqual({
+      status: 409,
+      body: { error: `run ${runId} was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not revised` }
+    })
+    const none = await withFinishedWorktree()
+    Object.assign(none.deps, { mergeWorktrees: async () => ({ ok: true as const, merged: [] as string[], uncommitted: 0, notMerged: ['D:/wt/a'] }) })
+    expect((await call(none.deps, 'run-merge', { run: none.runId })).status).toBe(200)
+    expect(none.deps.getState().runs[0]).not.toHaveProperty('mergedAt')
+  })
+
   it('합쳐도 Run 은 남는다 — 이 명령은 지우지 않는다', async () => {
     const { deps, runId } = await withFinishedWorktree()
     await call(deps, 'run-merge', { run: runId })
@@ -12093,10 +12109,11 @@ describe('tasks-result (task-result)', () => {
 describe('tasks-revise (task-revise)', () => {
   type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
   const person: Caller = { sessionId: '', role: 'cli' }
-  /** A Run driven as `drive` says, with Task A completed after one attempt on session `wA`, and Task B built on it. */
+  /** A Run driven as `drive` says, with Task A completed after one attempt on session `wA`, and Task B built on it. Its
+   *  Job's folder is the test's own, so the next attempt has a folder to work in. */
   const seeded = (drive: { coordinator?: string; external?: string } = {}, a: Partial<Task> = {}): OrchState => ({
     ...emptyState(),
-    jobs: [{ id: 'jV', objective: 'o', cwd: 'D:/p', createdAt: NOW }],
+    jobs: [{ id: 'jV', objective: 'o', cwd: dir, createdAt: NOW }],
     runs: [
       {
         id: 'rV',
@@ -12191,6 +12208,14 @@ describe('tasks-revise (task-revise)', () => {
     const five = Array.from({ length: 5 }, (_, i) => ({ revision: i + 2, instruction: `change ${i + 2}`, by: 'person', at: NOW }))
     const capped = setup(seeded({}, { revision: 6, revisionRequests: five }))
     expect(await capped.as(person, { task: 'tA', instruction: 'once more' })).toEqual({ status: 409, body: { error: 'this Task has had 5 revisions' } })
+  })
+
+  // The controller's rulings round, C3: tasks-repair's folder-gone check, for the folder the next attempt works in
+  it('refuses when the folder its next attempt works in is gone', async () => {
+    const gone = path.join(dir, 'gone')
+    const { as, task } = setup({ ...seeded(), jobs: seeded().jobs.map((j) => ({ ...j, cwd: gone })) })
+    expect(await as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: `the folder its next attempt works in is gone: ${gone}` } })
+    expect(task().revision).toBeUndefined()
   })
 
   it('answers 404 for an unknown Task and 400 for what it lacks', async () => {

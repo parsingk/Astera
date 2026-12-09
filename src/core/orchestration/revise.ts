@@ -5,16 +5,24 @@
 // Its next Dispatch carries the new revision (state.ts revisionStamp), and its brief the request (revisionSectionOf).
 //
 // **Bounded**: revision 1 is the original, and a Task takes MAX_REVISIONS more. **Only while nothing has moved on from
-// it**, as a person's repair of a completed Task is (taskRepair.ts): its Run has not ended or gone to GitHub, and no Task
-// built on it, down the whole chain, has started. **The key makes a retry safe**: kept on the request it made, so a
-// revise sent again after a lost answer answers that revision and changes nothing.
-import type { OrchState } from './state'
+// it** (the controller's rulings round, C3). A Run's end is derived from its Tasks and undone when one runs again
+// (runRecord.ts stampRunEnds), so an ended Run is no bar: what cannot be undone is a merge into the project folder
+// (`run-merge`, JobRun.mergedAt) and a carry through GitHub. A failed or blocked Task is revised as tasks-repair repairs
+// one, after its Run's end too, while no lifecycle Task carries the Run; a completed Task only while its Run has been
+// neither merged nor carried to GitHub. For every one, no Task built on it, down the whole chain, has started, and the
+// folder its next attempt works in (the Run's root) is still there. **The key makes a retry safe**: kept on the request
+// it made, so a revise sent again after a lost answer answers that revision and changes nothing.
+//
+// **A revision starts a fresh convergence budget** (C4), as a new Task would: the round's fields and the time budget's
+// clock are cleared here, and the repair and review-round counts read the current revision's Dispatches alone
+// (convergence.ts ofCurrentRevision).
+import { jobOf, type OrchState } from './state'
 import { attemptsOf } from './collabResult'
 import { delegatorRefusal } from './delegate'
+import { runRootOf } from './integrate'
 import { isLifecycleTask, openLifecycleTaskOf } from './lifecycleTask'
-import { outcomeOf } from './running'
 import { builtOn, readyForRepair } from './taskRepair'
-import { DELEGATION_KEY_MAX, MAX_REVISIONS, REVISION_INSTRUCTION_MAX, REVISION_REPORT_MAX, revisionOf, type Task } from './types'
+import { DELEGATION_KEY_MAX, MAX_REVISIONS, REVISION_INSTRUCTION_MAX, REVISION_REPORT_MAX, revisionOf, type JobRun, type Task } from './types'
 
 export { MAX_REVISIONS, REVISION_INSTRUCTION_MAX, REVISION_REPORT_MAX }
 
@@ -31,11 +39,20 @@ export interface RevisionSection {
   cut: boolean
 }
 
+/** What a revised Task's reviewer reads beside the original requirement (C2, exec/coordinator.ts buildReviewSpecFile):
+ *  every revision request so far, the latest last, and the acceptance criteria the result must still meet. */
+export interface ReviewRevision {
+  revision: number
+  requests: { revision: number; instruction: string }[]
+  acceptanceCriteria?: string[]
+}
+
 /** The fields of a round that decide a Task's completion, cleared for the new revision so it is checked and reviewed
  *  afresh (Review Focus 3): the last round's checks, their history (which reads an unstable check across rounds), the
- *  review's issues, the last failure's words, a skipped check's resume, whether the last review was file-tools-only, and
- *  a forced completion of the last revision. The completion policy's fingerprint stays (policySnapshot, policyChanged):
- *  the policy is the Task's, not the round's. */
+ *  review's issues, the last failure's words, a skipped check's resume, whether the last review was file-tools-only, a
+ *  forced completion of the last revision, and the time budget's clock (C4: the first validating of the new revision
+ *  stamps it again). The completion policy's fingerprint stays (policySnapshot, policyChanged): the policy is the Task's,
+ *  not the round's. */
 const ROUND_FIELDS = [
   'checks',
   'checkHistory',
@@ -44,19 +61,34 @@ const ROUND_FIELDS = [
   'checkResume',
   'reviewFileToolsOnly',
   'completionOverride',
-  'completionOverrideBy'
+  'completionOverrideBy',
+  'convergenceStartedAt'
 ] as const satisfies readonly (keyof Task)[]
 
+/** Whether Run `run`'s work has gone to GitHub: a lifecycle Task of it was made (it carries the Run, or carried it), or
+ *  the Host's GitHub record of it (`runs-github-record`, JobRun.githubState) shows its branch there: a pull request
+ *  bound, candidates for one, or a head read or pushed. A record of a failed read alone is no carry: the Host's watch
+ *  reads a GitHub Job's Run from its start (host/githubWatch.ts), before anything of it is pushed. */
+function carriedToGitHub(s: OrchState, run: JobRun): boolean {
+  if (s.tasks.some((t) => t.runId === run.id && isLifecycleTask(t))) return true
+  const gs = run.githubState
+  if (gs === undefined) return false
+  return gs.binding !== undefined || gs.pr !== undefined || (gs.prCandidates?.length ?? 0) > 0 || gs.headSha !== undefined || gs.lastPushedSha !== undefined
+}
+
 /** The state with Task `taskId` on its next revision, or the refusal. `by` is the caller's session id or `'person'`;
- *  who may ask is the caller's check (reviseTask), as delegate.ts's is. Pure. */
+ *  who may ask is the caller's check (reviseTask), as delegate.ts's is. `key` rides on the request. `folderExists`
+ *  answers for the folder the next attempt works in, as tasks-repair's does for its last attempt's (the command passes
+ *  the disk's answer); without it the folder is taken to be there. Pure. */
 export function planRevision(
   s: OrchState,
   taskId: string,
   instruction: string,
   by: string,
   now: string,
-  key?: string
+  o: { key?: string; folderExists?: (path: string) => boolean } = {}
 ): { ok: true; next: OrchState } | Refusal {
+  const key = o.key
   const asked = instruction.trim()
   if (asked === '') return refuse(400, '--instruction is required: what to change, in full')
   if (asked.length > REVISION_INSTRUCTION_MAX) return refuse(400, `--instruction is at most ${REVISION_INSTRUCTION_MAX} characters`)
@@ -73,15 +105,25 @@ export function planRevision(
   const open = s.dispatches.find((d) => d.taskId === taskId && !d.outcome && !d.endedAt)
   if (open) return refuse(409, `attempt ${open.id} is still open`)
   if (attemptsOf(s, taskId).length === 0) return refuse(409, `task ${taskId} has no attempt to revise`)
-  if (run.endedAt !== undefined) return refuse(409, `run ${run.id} ended at ${run.endedAt}`)
-  const outcome = outcomeOf(s, run.id)
-  if (outcome !== 'running') return refuse(409, `run ${run.id} has ended (${outcome})`)
+  // Whatever the Task's status: a Run carried through GitHub now takes no change under it until that ends
   const carrying = openLifecycleTaskOf(s, run.id)
   if (carrying)
     return refuse(409, `run ${run.id} is carried through GitHub now (its lifecycle Task ${carrying.id} is open): no Task of it can be revised until that ends`)
+  // A completed Task's work may have moved on past its Run: into the project folder, or to GitHub. Neither is undone by
+  // running the Task again. A failed or blocked Task's never did (tasks-repair takes one after its Run's end too)
+  if (task.status === 'completed') {
+    if (run.mergedAt !== undefined)
+      return refuse(409, `run ${run.id} was merged into its project folder at ${run.mergedAt}: its work has moved on, so a completed Task of it is not revised`)
+    if (carriedToGitHub(s, run))
+      return refuse(409, `run ${run.id} was carried through GitHub: its work has moved on, so a completed Task of it is not revised`)
+  }
   // tasks-repair's rule for a completed Task, and its words; a Task tried on the result counts though it is back at ready
   const started = builtOn(s, taskId).find((t) => (t.status !== 'pending' && t.status !== 'ready') || s.dispatches.some((d) => d.taskId === t.id))
   if (started) return refuse(409, `task ${started.id} (${started.title}) already started on its result`)
+  // tasks-repair's folder-gone check, for the folder the loop places the next attempt in: the Run's root (its worktree,
+  // or the project folder a run-create Run works in), and every worktree a placement forks is forked from it
+  const root = runRootOf(run, jobOf(s, run))
+  if (o.folderExists !== undefined && !o.folderExists(root)) return refuse(409, `the folder its next attempt works in is gone: ${root}`)
 
   const revision = revisionOf(task) + 1
   // tasks-repair's move: the Task to ready and every Task built on it that was ready back to pending, so none is placed on
@@ -132,12 +174,24 @@ export function revisionSectionOf(s: OrchState, task: Task): RevisionSection | u
   return { revision, instruction: request.instruction, report: report === null ? null : cut ? report.slice(-REVISION_REPORT_MAX) : report, cut }
 }
 
-/** What the command layer lends `tasks revise`: the state, the time, who calls, and its commit. */
+/** What a reviewer of Task `task`'s current revision reads beside its spec (C2), or undefined on revision 1: so it judges
+ *  the change asked for, not only the original requirement. */
+export function reviewRevisionOf(task: Task): ReviewRevision | undefined {
+  const revision = revisionOf(task)
+  if (revision <= 1) return undefined
+  const requests = (task.revisionRequests ?? []).filter((r) => r.revision <= revision).map((r) => ({ revision: r.revision, instruction: r.instruction }))
+  if (requests.length === 0) return undefined
+  return { revision, requests, ...(task.acceptanceCriteria !== undefined && task.acceptanceCriteria.length > 0 ? { acceptanceCriteria: task.acceptanceCriteria } : {}) }
+}
+
+/** What the command layer lends `tasks revise`: the state, the time, who calls, whether a folder is there, and its
+ *  commit. */
 export interface RevisePorts {
   /** The state now. Nothing awaits between the read and the commit, so nothing lands between them. */
   state(): OrchState
   now: string
   caller: { sessionId: string; agent: boolean }
+  folderExists(path: string): boolean
   commit(next: OrchState): Promise<void>
 }
 
@@ -171,7 +225,10 @@ export async function reviseTask(io: RevisePorts, args: Record<string, unknown>)
         ? { status: 200, body: { task, revision: made.revision, deduplicated: true } }
         : { status: 409, body: { error: `the key ${key} was used for a different revision of this Task` } }
   }
-  const plan = planRevision(s, taskId, instruction, io.caller.agent ? io.caller.sessionId : 'person', io.now, typeof key === 'string' ? key : undefined)
+  const plan = planRevision(s, taskId, instruction, io.caller.agent ? io.caller.sessionId : 'person', io.now, {
+    ...(typeof key === 'string' ? { key } : {}),
+    folderExists: io.folderExists
+  })
   if (!plan.ok) return { status: plan.status, body: { error: plan.error } }
   await io.commit(plan.next)
   const revised = plan.next.tasks.find((t) => t.id === taskId)!

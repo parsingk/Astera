@@ -51,6 +51,8 @@ interface RigOpts {
   reviewerSandboxKind?: 'sandbox' | 'deny-only'
   /** A sandboxed session made the work (final fix pass C3): it added the Task, or made its Job */
   madeBySandboxed?: 'task' | 'job'
+  /** The Task is on revision 2, with acceptance criteria (universal agents Task 12) */
+  revised?: boolean
 }
 
 type StartArgs = Parameters<ReviewContext['startWorker']>[0]
@@ -100,6 +102,15 @@ function rig(o: RigOpts) {
   }
   if (o.madeBySandboxed === 'task') state = { ...state, tasks: state.tasks.map((x) => (x.id === t.value.id ? { ...x, sandboxed: true as const } : x)) }
   if (o.madeBySandboxed === 'job') state = { ...state, jobs: state.jobs.map((j) => ({ ...j, sandboxed: true as const })) }
+  if (o.revised)
+    state = {
+      ...state,
+      tasks: state.tasks.map((x) =>
+        x.id === t.value.id
+          ? { ...x, revision: 2, revisionRequests: [{ revision: 2, instruction: 'Rename the flag to --verbose.', by: 'coord', at: NOW }], acceptanceCriteria: ['the flag is --verbose'] }
+          : x
+      )
+    }
 
   const history: OrchState[] = []
   const logs: string[] = []
@@ -328,6 +339,22 @@ describe('createReviewStarter', () => {
     await h.start({ taskId: h.taskId })
     expect(h.startWorker).not.toHaveBeenCalled()
     expect(h.task().status).toBe('blocked')
+  })
+
+  // Universal agents Task 12 (the controller's rulings round, C2): a revised Task's reviewer judges the change asked for
+  it('gives the reviewer of a revised Task its revision request and acceptance criteria, and revision 1’s neither', async () => {
+    const revised = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], revised: true })
+    await revised.start({ taskId: revised.taskId })
+    const brief = revised.specFile()
+    expect(brief).toContain('## Revision request (assembled by the app, do not delete)')
+    expect(brief).toContain('This is revision 2 of the task.')
+    expect(brief).toContain('Revision 2 asked (the latest):\n\nRename the flag to --verbose.')
+    expect(brief).toContain('The acceptance criteria the result must still meet:\n\n- the flag is --verbose')
+    expect(brief.indexOf('do it')).toBeLessThan(brief.indexOf('## Revision request'))
+    expect(brief.indexOf('## Revision request')).toBeLessThan(brief.indexOf('## What the implementer reported'))
+    const plain = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'] })
+    await plain.start({ taskId: plain.taskId })
+    expect(plain.specFile()).not.toContain('Revision request')
   })
 
   // Finding 1, as behaviour (R28).

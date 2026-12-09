@@ -337,12 +337,14 @@ that read the diff and the check output. A `revision` above the Task's is `INVAL
 `tasks.revise(taskId, { instruction, key? })` sends a completed, failed or blocked Task back to its agent with
 `instruction`, as `astera tasks revise` does: the Task goes back to ready on its next revision, at most five after the
 first (the sixth is `CONFLICT`). Its last checks, check history and review are cleared, so the revision is checked and
-reviewed afresh, and the Tasks waiting on it go back to pending until it completes again. The next worker's brief
+reviewed afresh with a repair and review budget of its own, and the Tasks waiting on it go back to pending until it
+completes again. Its reviewer reads the revision requests and the acceptance criteria. The next worker's brief
 carries the instruction and the previous attempt's report, quoted as that agent's own words. It answers a
 `RevisedTask`: `{ task, revision }`. `key` makes a retry safe for good: the same key on the same Task with the same
 instruction answers the revision it made with `deduplicated: true` and changes nothing, after the Host restarts too;
-with another instruction it is `CONFLICT`. It is `CONFLICT` too while the Run has ended or is carried through GitHub,
-an attempt is still open, or a Task built on it has started. From inside an agent session only the Run's coordinator
+with another instruction it is `CONFLICT`. A Run that has ended runs again. It is `CONFLICT` too while a lifecycle
+Task carries the Run through GitHub, an attempt is still open, a Task built on it has started, or the folder its next
+attempt works in is gone, and for a completed Task once its Run was merged or carried through GitHub. From inside an agent session only the Run's coordinator
 may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers `VERSION_MISMATCH`.
 
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved

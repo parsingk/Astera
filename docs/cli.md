@@ -1283,15 +1283,20 @@ nothing has are a 4. A worker session may read only a task of a run it works on 
 task's next revision. A completed, failed or blocked task goes back to ready on revision 2, then 3, and so on: revision
 1 is the first, and a task takes at most 5 more (the sixth ask is a 6, `this Task has had 5 revisions`). The last
 round's checks, check history, review issues and failure are cleared, so the new revision is checked and reviewed
-afresh and nothing the last revision passed counts for it; the completion policy it was checked under stays. A question
+afresh and nothing the last revision passed counts for it; the completion policy it was checked under stays, and the
+new revision has its repairs, review rounds and minutes of that policy afresh, as a new task would. Its reviewer reads
+every revision request so far and the task's acceptance criteria beside the requirement. A question
 left open on the task is closed, and its failures are cleared so it can be placed again. The tasks waiting on it go
 back to pending until it completes again. Whoever places it now places it again: Astera for a task it places (`tasks
 delegate`), the run's driver otherwise. The next worker's brief has a `## Revision request` section with the revision,
 the instruction and the report of the previous revision's last attempt, its last 4000 characters quoted line by line as
 that agent's own words: data for the worker to read, not instructions. Its next attempt is recorded on the new
-revision, which is what `tasks result --revision <n>` reads. It is a 6 while the run has ended or is carried through
-GitHub, an attempt of the task is still open, or a task built on it, down the whole chain, has started (`task <id>
-(<title>) already started on its result`, as `tasks repair` says it). The answer is the task and its revision:
+revision, which is what `tasks result --revision <n>` reads. A run that has ended runs again: its end is its tasks'.
+It is a 6 while a lifecycle task carries the run through GitHub, an attempt of the task is still open, a task built on
+it, down the whole chain, has started (`task <id> (<title>) already started on its result`, as `tasks repair` says
+it), or the folder its next attempt works in is gone. A completed task is a 6 too once its run was merged into its
+project folder (`run-merge`) or carried through GitHub, since its work has moved on; a failed or blocked one is not.
+The answer is the task and its revision:
 
 ```json
 {"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","revision":2,"revisionRequests":[{"revision":2,"instruction":"Keep the old flag as an alias.","by":"person","at":"2026-12-10T10:00:00.000Z"}]},"revision":2}}

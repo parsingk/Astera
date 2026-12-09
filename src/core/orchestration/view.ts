@@ -17,7 +17,7 @@ import { repoPathOf } from '../worktrees/repo'
 import { coordinatorStarting, type OrchState } from './state'
 import { eventCountsOf } from './timeline'
 import { isTerminal, outcomeOf, outcomeOfTasks, tasksOwnedBy, withoutSupersededLifecycle } from './running'
-import { checkConfigIdsOf, policyOfJob, repairCountIn, reviewRoundIn } from './convergence'
+import { checkConfigIdsOf, ofCurrentRevision, policyOfJob, repairCountIn, reviewRoundIn } from './convergence'
 import { githubLifecycleOf } from '../github/view'
 import { isLifecycleTask, lifecycleFactsIn } from './lifecycleTask'
 import type { Dispatch, Gate, Job, JobRun, Message, Task } from './types'
@@ -257,9 +257,10 @@ function jobTaskOf(
             // 분모는 예산이므로 여기서 맞춘다: 크래시 쪽은 유령이 부풀린 값이라 셀 것이 아니고, grantedExtra 쪽은
             // 예산을 실제로 다 썼으므로 3/3 이 진행을 속이는 거짓말이 아니다. grantedExtra 를 스냅숏에 실어
             // "3/3 (+1 허락)" 같은 별도 문구를 쓰는 것이 더 나은 답이지만 다음 조각의 Completion 블록 몫이다.
-            repairs: Math.min(repairCountIn(own), policy.maxFixAttempts),
+            // The current revision's alone (universal agents Task 12): a revision's budget starts afresh
+            repairs: Math.min(repairCountIn(ofCurrentRevision(own, task)), policy.maxFixAttempts),
             maxFixAttempts: policy.maxFixAttempts,
-            reviewRound: reviewRoundIn(own),
+            reviewRound: reviewRoundIn(ofCurrentRevision(own, task)),
             maxReviewRounds: policy.maxReviewRounds,
             repairing: running?.repair ?? null,
             stopped: task.convergenceOff === true

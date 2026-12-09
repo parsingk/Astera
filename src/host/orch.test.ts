@@ -32,6 +32,7 @@ import {
   type OrchState
 } from '../core/orchestration/state'
 import { outcomeOf } from '../core/orchestration/view'
+import { slotsToFill } from '../core/orchestration/schedule'
 import { CHECK_TIMEOUT_MS, type FindingRecord } from '../core/orchestration/types'
 import type { HostChecks } from './checks'
 import { codeForStatus, exitCodeFor } from '../core/orchestration/cliOutput'
@@ -5058,6 +5059,35 @@ describe('a Run’s end at the commit points', () => {
     const bare = orchOver({ now: () => LATER })
     expect((await bare.call({ cmd: 'state-put', args: { state: finished }, sessionId: '', from: app })).status).toBe(200)
     expect(bare.state().runs[0].endedAt).toBe(NOW)
+  })
+
+  // Universal agents Task 12 (the controller's rulings round, C3): a revision runs the Task again, so the Run it ended
+  // reopens at the revision's commit, as one a new Task is added to does
+  it('a tasks-revise commit reopens the run-create Run its one delegated Task ended, and the loop has its next attempt to place', async () => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: dir }, NOW)
+    if (!job.ok) throw new Error(job.error)
+    const run = startJobRun(job.state, job.value.id, NOW)
+    if (!run.ok) throw new Error(run.error)
+    // run-create's Run: driven by the session that made it, with no worktree of Astera's
+    const coordinated: OrchState = { ...run.state, runs: run.state.runs.map((r) => ({ ...r, coordinatorSessionId: 'ses_coord' })) }
+    const task = createTask(coordinated, { runId: run.value.id, title: 't', spec: 's', deps: [], accountIds: ['accA'] }, NOW)
+    if (!task.ok) throw new Error(task.error)
+    const delegated: OrchState = { ...task.state, tasks: task.state.tasks.map((t) => ({ ...t, hostPlaced: true as const })) }
+    const dsp = openDispatch(delegated, { taskId: task.value.id, provider: 'codex', accountId: 'accA', sessionId: 'ses_w', cwd: dir, specPath: path.join(dir, 's.md') }, NOW)
+    if (!dsp.ok) throw new Error(dsp.error)
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(dsp.state), 'utf8')
+    let clock = NOW
+    const orch = orchOver({ now: () => clock, aliveSessionIds: () => new Set(['ses_w']) })
+    const ids = { taskId: task.value.id, dispatchId: dsp.value.id }
+    expect((await orch.call({ cmd: 'send', args: { type: 'worker_done', ...ids, outcome: 'succeeded', subject: 's', body: 'b' }, sessionId: 'ses_w' })).status).toBe(200)
+    expect(orch.state().runs[0].endedAt).toBe(NOW)
+    clock = LATER
+    const revised = await orch.call({ cmd: 'tasks-revise', args: { task: task.value.id, instruction: 'Rename it.' }, sessionId: 'ses_coord' })
+    expect(revised.status, JSON.stringify(revised.body)).toBe(200)
+    expect(orch.state().runs[0]).not.toHaveProperty('endedAt')
+    expect((JSON.parse(await fs.readFile(path.join(dir, 'orchestration.json'), 'utf8')) as OrchState).runs[0]).not.toHaveProperty('endedAt')
+    expect(orch.state().tasks[0]).toMatchObject({ status: 'ready', revision: 2 })
+    expect(slotsToFill(orch.state())).toEqual([{ runId: run.value.id, taskId: task.value.id, accountIds: ['accA'] }])
   })
 
   // Phase 3 Part 1b: finding states move at the same commit points, and the app's mirror cannot take them away
