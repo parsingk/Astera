@@ -78,7 +78,7 @@ export function GitResetDialog({
         )}
         <div className="row right">
           <button onClick={onCancel}>{t('common.cancel')}</button>
-          <button className={mode === 'hard' ? 'danger' : 'primary'} onClick={() => onSubmit(mode)}>
+          <button className={mode === 'hard' ? 'primary danger' : 'primary'} onClick={() => onSubmit(mode)}>
             {t('git.confirm.reset')}
           </button>
         </div>

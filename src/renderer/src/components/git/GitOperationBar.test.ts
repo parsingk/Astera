@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import type { GitOperation } from '../../../../core/git/panelTypes'
 
 vi.mock('../../i18n/I18nProvider', () => ({
@@ -60,5 +62,17 @@ describe('GitOperationBar', () => {
     const buttons = html.match(/<button[^>]*>/g) ?? []
     expect(buttons).toHaveLength(3)
     for (const b of buttons) expect(b).toContain('disabled')
+  })
+})
+
+describe('the bar and reset styles', () => {
+  const css = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+  it('draws 중단 in the danger colour, as a plain danger class has no style of its own', () => {
+    expect(css).toMatch(/\.git-op-row button\.danger \{ color: var\(--danger\); border-color: var\(--danger\); \}/)
+  })
+  it('fills the reset dialog 리셋 red once Hard is picked', () => {
+    const src = readFileSync(fileURLToPath(new URL('./GitResetDialog.tsx', import.meta.url)), 'utf8')
+    expect(src).toContain("className={mode === 'hard' ? 'primary danger' : 'primary'}")
+    expect(css).toMatch(/button\.primary\.danger \{ background: var\(--danger\);/)
   })
 })

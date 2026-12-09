@@ -4474,6 +4474,7 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-op-name { flex: none; color: var(--info); font-weight: 600; }
 .git-op-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .git-op-row button { flex: none; padding: 1px 10px; font-size: 11.5px; }
+.git-op-row button.danger { color: var(--danger); border-color: var(--danger); }
 .git-op-sides { padding: 0 12px 5px; color: var(--text-dim); font-size: 11.5px; }
 .git-commit { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--line-soft); }
 .git-commit .git-write-error { margin: -8px -12px 0; }
