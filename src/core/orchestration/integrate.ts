@@ -201,6 +201,14 @@ export function isIntegrationTask(t: Task): boolean {
   return !!t.parentId
 }
 
+/** The open Dispatches in folder `cwd`, of any Task and any Run: the one reading of "who works in this folder". Used by
+ *  runsWorkingIn below, by taskRepair.ts's folder-in-use refusal, and by an external agent's repair, which waits for its
+ *  folder (exec/externalWork.ts folderTakenFor). Each caller asks its own question of this list; none keeps its own copy
+ *  of the test. */
+export function dispatchesWorkingIn(s: OrchState, cwd: string): Dispatch[] {
+  return s.dispatches.filter((d) => !d.outcome && !d.endedAt && isSamePath(d.cwd, cwd))
+}
+
 /** 지금 그 폴더에서 일하고 있는 워커들의 Run id.
  *
  *  **이 파일의 폴더 판정은 전부 여기서 나온다.** 부르는 쪽의 질문이 셋인데 답의 재료는 하나다:
@@ -221,8 +229,7 @@ export function runsWorkingIn(s: OrchState, cwd: string): Set<string> {
   const runIds = new Set<string>()
   // The first Task under each id, as a search would find it, built once rather than searched per Dispatch (M1)
   let runOfTask: Map<string, string | undefined> | null = null
-  for (const d of s.dispatches) {
-    if (d.outcome || d.endedAt || !isSamePath(d.cwd, cwd)) continue
+  for (const d of dispatchesWorkingIn(s, cwd)) {
     if (runOfTask === null) {
       runOfTask = new Map()
       for (const t of s.tasks) if (!runOfTask.has(t.id)) runOfTask.set(t.id, t.runId)

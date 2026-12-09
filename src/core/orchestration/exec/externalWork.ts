@@ -8,7 +8,9 @@
 //   killed and nothing is recorded.
 // - A failure is a Gate: the Dispatch ends unproven and the Task is put to a person, who answers to have it worked again.
 // - A repair (universal agents Task 17) is one more attempt: exec/repair.ts performRepair hands over the repair Dispatch
-//   an automatic repair or a person's retry opened, and its brief says what failed (buildExternalWorkSpec).
+//   an automatic repair or a person's retry opened, and its brief says what failed (buildExternalWorkSpec). It waits for
+//   its folder first (folderTakenFor). One that fails ends unproven like any attempt, which uses up no repair round
+//   (convergence.ts repairCountOf counts a repair only once it reports).
 // - The turn's end is the report: `worker_done` through the same command a worker uses, so validation, review and the
 //   completion checks run as they do for any Task.
 // - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
@@ -31,6 +33,7 @@ import { externalRepairSection, revisionSection, specFileName, type RepairSectio
 import { revisionSectionOf, type RevisionSection } from '../revise'
 import { repairSectionOf } from './repair'
 import { observeStopEnd } from '../cancelTask'
+import { dispatchesWorkingIn } from '../integrate'
 import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX } from './externalReview'
 import type { ExternalReviewDeps } from './review'
 
@@ -143,6 +146,16 @@ export function optionForAnswer(req: AcpPermissionRequest, answer: string): stri
   return req.options.find((o) => o.kind === 'reject_once')?.optionId ?? req.options.find((o) => o.kind === 'reject_always')?.optionId ?? null
 }
 
+/** What an external agent's repair Dispatch `d` waits for before it starts (universal agents Task 17, fix round 1): another
+ *  Task's attempt open in its folder, since the agent works in that folder itself, as a first attempt does, which the loop
+ *  places only once nobody works there (dispatchLoop placeExternal). A repair not started yet (no brief or spec, so no
+ *  agent or worker running it) holds back only a repair opened after it, in `startedAt` then id order: two repairs waiting
+ *  on one folder start one after the other and never wait on each other. Undefined when the folder is free. */
+export function folderTakenFor(s: OrchState, d: Dispatch): Dispatch | undefined {
+  const before = (x: Dispatch): boolean => x.startedAt < d.startedAt || (x.startedAt === d.startedAt && x.id < d.id)
+  return dispatchesWorkingIn(s, d.cwd).find((x) => x.taskId !== d.taskId && (x.repair === undefined || x.specPath !== '' || before(x)))
+}
+
 export function createExternalWorks(c: {
   getState(): OrchState
   setState(next: OrchState): Promise<void>
@@ -194,9 +207,12 @@ export function createExternalWorks(c: {
     let poll: ReturnType<typeof setInterval> | undefined
     let stopped = false
     let timedOut = false
+    /** Ends a wait for the folder at once (folderFree) */
+    let wake: (() => void) | undefined
 
     const stop = (): void => {
       stopped = true
+      wake?.()
       if (timer !== undefined) clearTimeout(timer)
       if (poll !== undefined) clearInterval(poll)
       timer = poll = undefined
@@ -292,6 +308,31 @@ export function createExternalWorks(c: {
       }
     }
 
+    /** A repair waits here until its folder is free (folderTakenFor), polled as often as its Dispatch is; the work clock
+     *  has not started, and starts only once the agent is spawned. False when the Dispatch closes meanwhile (a cancel, a
+     *  Run stopped) or the driver stops it: nothing was started, so nothing is recorded. */
+    const folderFree = async (): Promise<boolean> => {
+      let told = false
+      for (;;) {
+        if (stopped || dropped()) return false
+        const other = folderTakenFor(c.getState(), d)
+        if (other === undefined) return true
+        if (!told) {
+          told = true
+          c.log(`external work: task=${taskId} waits — a worker is still working in ${d.cwd}`)
+          log(`waiting: task ${other.taskId} is still working in ${d.cwd}`)
+        }
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
+          wake = () => {
+            clearTimeout(t)
+            resolve()
+          }
+        })
+        wake = undefined
+      }
+    }
+
     /** Requests are decided one at a time (final review I6): a person is asked one question at a time, which the app
      *  shows, and the clock is stopped from the first ask to the last answer instead of restarted by the first answer. */
     let deciding: Promise<unknown> = Promise.resolve()
@@ -356,6 +397,9 @@ export function createExternalWorks(c: {
       } catch (e) {
         c.log(`external agent transcripts could not be pruned: ${String(e)}`)
       }
+      // A repair works where another Task's attempt may still be working: it waits for that folder before its brief is
+      // written, so the brief says what failed as it stands when the agent starts (fix round 1)
+      if (d.repair !== undefined && !(await folderFree())) return
       let settings
       try {
         settings = await ext.settings()

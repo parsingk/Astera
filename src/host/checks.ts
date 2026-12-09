@@ -255,8 +255,11 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     setState: (n) => d.deps().setState(n),
     startWorker: (a) => d.deps().startWorker(a),
     // An external agent's repair is run by this Host's external work driver below, when it has one (universal agents
-    // Task 17); without one such a repair is put to a person
-    ...(d.handle ? { startExternalWork: (a: { dispatchId: string }) => externalWorks?.start(a) } : {}),
+    // Task 17). Read at the repair, since the driver is made after these deps: with none, the repair is put to a person
+    // (performRepair), never left open with nothing running it
+    get startExternalWork() {
+      return externalWorks ? (a: { dispatchId: string }) => externalWorks.start(a) : undefined
+    },
     isAlive,
     knowledge: (cwd) => knowledgeIn(cwd, log),
     lang: langNow,

@@ -6,8 +6,8 @@
 // else is refused with a reason the app turns into a new Job draft instead. Pure: the Host's command decides with it, the
 // folder check is its caller's.
 import { maskForAgent } from '../context/contextRef'
-import { isSamePath } from '../files/tree'
 import { latestImplDispatch } from './convergence'
+import { dispatchesWorkingIn } from './integrate'
 import { leavingFailed, type OrchState } from './state'
 import type { AskedFinding, RepairRefusal } from './types'
 
@@ -99,7 +99,7 @@ export function repairEligibility(s: OrchState, taskId: string, folderExists: (p
   const last = latestImplDispatch(s, taskId)
   if (!last) return refuse('not-repairable', 'the task has no attempt to repair')
   if (!folderExists(last.cwd)) return refuse('folder-gone', `the folder of its last attempt is gone: ${last.cwd}`)
-  const neighbour = s.dispatches.find((d) => d.taskId !== taskId && !d.outcome && !d.endedAt && isSamePath(d.cwd, last.cwd))
+  const neighbour = dispatchesWorkingIn(s, last.cwd).find((d) => d.taskId !== taskId)
   if (neighbour) return refuse('folder-in-use', `task ${neighbour.taskId} is working in ${last.cwd}`)
   return { ok: true, via, ...(gateId !== undefined ? { gateId } : {}) }
 }

@@ -139,19 +139,21 @@ describe('an external agent’s Task — automatic repair', () => {
     expect(deps.box.state.gates.at(-1)?.question).toContain('Fake Agent')
   })
 
-  // An external agent works in the folder itself: a second agent never starts beside another (taskRepair.ts, final review I2)
-  it('while another Task’s attempt works in its folder, the repair is a Gate and nothing starts', async () => {
+  // An external agent works in the folder itself, so it waits while another Task's attempt works there, as a first attempt
+  // waits for its place (fix round 1). The wait is the driver's (externalWork.test.ts): here it is handed over, never put
+  // to a person
+  it('while another Task’s attempt works in its folder, the repair is still handed to the driver, which waits; no question', async () => {
     const { s, taskId } = externalValidating()
     const judged = unwrap<Task>(applyValidationResult(s, { taskId, results: failing, repair: repairTargetFor(s, taskId, () => false)! }, NOW) as never)
     const other = unwrap<{ id: string }>(createTask(judged.state, { runId: judged.state.runs[0].id, title: 'Other', spec: 's', deps: [] }, NOW) as never)
     const busy = unwrap(openDispatch(other.state, { taskId: other.value.id, provider: 'codex', accountId: 'accB', sessionId: 'sessB', cwd: 'D:/wt', specPath: 'C:/specs/b.md' }, NOW) as never).state
     const repair = busy.dispatches.find((d) => d.repair)!
     const deps = externalDeps(busy)
-    expect((await performRepair(deps, { dispatchId: repair.id })).ok).toBe(false)
-    expect(deps.handed).toHaveLength(0)
+    expect(await performRepair(deps, { dispatchId: repair.id })).toEqual({ ok: true })
+    expect(deps.handed).toEqual([{ dispatchId: repair.id }])
     expect(deps.started).toHaveLength(0)
-    expect(deps.box.state.gates.at(-1)?.question).toContain(`task ${other.value.id}`)
-    expect(deps.box.state.gates.at(-1)?.question).toContain('Fake Agent')
+    expect(deps.box.state.gates).toHaveLength(0)
+    expect(deps.box.state.dispatches.find((d) => d.id === repair.id)?.endedAt).toBeUndefined()
   })
 
   /** Fails the Task's checks `rounds` times, each repair reporting done in between, then once more: the verdict of the last

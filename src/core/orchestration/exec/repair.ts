@@ -152,11 +152,10 @@ function liveRepairDispatch(s: OrchState, dispatchId: string): { task: Task; d: 
  *  **결과를 돌려준다.** void 였을 때는 startWorker 도 createGate 도 실패한 자리를 아무도 알 방법이
  *  없었다 — 부르는 쪽(repairOnce, 그리고 앞으로의 배선)이 실패를 보고 에스컬레이션할 수 있어야 한다. */
 export async function performRepair(deps: RepairDeps, a: { dispatchId: string }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const s0 = deps.getState()
-  const live0 = liveRepairDispatch(s0, a.dispatchId)
+  const live0 = liveRepairDispatch(deps.getState(), a.dispatchId)
   if (!live0) return { ok: true } // 이미 수행됐거나, repair 가 아니거나, 이미 끝났다 — 할 일이 없다
   // An external agent's repair (universal agents Task 17) is its driver's
-  if (live0.d.externalAgent) return startExternalRepair(deps, s0, live0)
+  if (live0.d.externalAgent) return startExternalRepair(deps, live0)
   const knowledge = await deps.knowledge(live0.d.cwd).catch(() => undefined)
 
   // knowledge 스캔은 fs 를 훑는 await 하나다 — 그 사이 다른 흐름이 이 Dispatch 를 건드렸을 수
@@ -222,22 +221,18 @@ export async function performRepair(deps: RepairDeps, a: { dispatchId: string })
 
 /** An external agent's repair (universal agents Task 17): the external work driver writes its brief, the repair section
  *  included (externalWork.ts), runs that same agent in the folder its last attempt worked in, and reports it as it reports
- *  every attempt of it; the agent failing to run there is that driver's own Gate naming it. No knowledge scan: that brief
- *  carries none. Two things keep it from starting at all, each put to a person as an account worker that cannot start is:
- *  another Task's attempt working in that folder, which an external agent works in itself (a second agent never starts
- *  beside another, taskRepair.ts's rule), and no driver here. Never an account worker. */
-async function startExternalRepair(deps: RepairDeps, s: OrchState, live: { task: Task; d: Dispatch }): Promise<{ ok: true } | { ok: false; error: string }> {
+ *  every attempt of it. The driver waits while another Task's attempt works in that folder, as a first attempt waits for
+ *  its place, and the agent failing to run there is that driver's own Gate naming it. No knowledge scan: that brief carries
+ *  none. With no driver here the repair is put to a person, as an account worker that cannot start is. Never an account
+ *  worker. */
+async function startExternalRepair(deps: RepairDeps, live: { task: Task; d: Dispatch }): Promise<{ ok: true } | { ok: false; error: string }> {
   const { task, d } = live
-  const agent = d.externalAgent!
-  const neighbour = s.dispatches.find((x) => x.taskId !== task.id && !x.outcome && !x.endedAt && isSamePath(x.cwd, d.cwd))
-  if (!neighbour && deps.startExternalWork) {
+  if (deps.startExternalWork) {
     deps.startExternalWork({ dispatchId: d.id })
     return { ok: true }
   }
-  const name = agent.name || agent.id
-  const reason = neighbour
-    ? `task ${neighbour.taskId} is working in ${d.cwd}, and the external agent ${name} works in that folder itself: it does not start beside another agent`
-    : `the external agent ${name} cannot be run here: nothing runs external agents in this process`
+  const agent = d.externalAgent!
+  const reason = `the external agent ${agent.name || agent.id} cannot be run here: nothing runs external agents in this process`
   deps.log(`repair: could not start the external agent ${agent.id} for task=${task.id} dispatch=${d.id}: ${reason}`)
   return repairNotStarted(deps, task, d, reason)
 }
