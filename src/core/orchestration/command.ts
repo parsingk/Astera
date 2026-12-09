@@ -173,6 +173,8 @@ import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
 import type { AgentCommands, AgentRow } from '../agents/view'
 import { eligibleAgents } from '../agents/eligible'
+import { collaborationMatrix, matrixEntries } from '../agents/matrix'
+import { EVIDENCE } from '../agents/evidence'
 import { delegateTask } from './delegate'
 import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
 import { eligibleReviewer, requestReview, reviewerNamed } from './reviewRequest'
@@ -1445,6 +1447,19 @@ function runScopeRefusal(s: OrchState, caller: RuleCaller, runId: string): Reply
   const scope = callerScopeOf(s, { sessionId: caller.sessionId, agent: agentCaller(caller) })
   if (!scopeBinds(scope) || !s.runs.some((r) => r.id === runId) || runInScope(scope, runId)) return null
   return denied(`run ${runId} is not a Run this session works on`)
+}
+
+/** The Run `--run` names for the agents reads (agents-eligible, agents-matrix), or none without it. A Job id reads its
+ *  latest Run, as the other run reads do, and a Job not run yet is read by its own sandbox (eligible.ts runJobSandboxed),
+ *  so a Task of its plan can name its reviewer (universal agents Task 18). An unknown one is 404; a worker session may
+ *  name only a Run it works on. */
+function agentsRunOf(s: OrchState, caller: RuleCaller, args: Record<string, unknown>): { runId?: string } | { refused: Reply } {
+  const asked = str(args.run) ?? str(args.runId)
+  if (!asked) return {}
+  const runId = resolveRunId(s, asked) ?? asked
+  if (!s.runs.some((r) => r.id === runId) && !s.jobs.some((j) => j.id === runId)) return { refused: notFound(`unknown run: ${asked}`) }
+  const outOfScope = runScopeRefusal(s, caller, runId)
+  return outOfScope ? { refused: outOfScope } : { runId }
 }
 
 /** How a refusal of an agent names a remote controller (remote governance design §7.3). */
@@ -5865,16 +5880,9 @@ export async function handleCommand(
       const role = str(args.role)
       const collab = ['worker', 'reviewer', 'coordinator']
       if (role !== null && !collab.includes(role)) return bad(`--role must be one of ${collab.join(', ')}`)
-      const asked = str(args.run) ?? str(args.runId)
-      let runId: string | undefined
-      if (asked) {
-        // A Job id reads its latest Run, as the other run reads do, and a Job not run yet is read by its own sandbox
-        // (eligible.ts runJobSandboxed), so a Task of its plan can name its reviewer (universal agents Task 18)
-        runId = resolveRunId(s, asked) ?? asked
-        if (!s.runs.some((r) => r.id === runId) && !s.jobs.some((j) => j.id === runId)) return notFound(`unknown run: ${asked}`)
-        const outOfScope = runScopeRefusal(s, caller, runId)
-        if (outOfScope) return outOfScope
-      }
+      const run = agentsRunOf(s, caller, args)
+      if ('refused' in run) return run.refused
+      const { runId } = run
       const rows = await agentRows(deps)
       if (!Array.isArray(rows)) return rows
       // A sandboxed session's work stays in its sandbox (OrchServerDeps.sessionSandboxed, the source the refusals use)
@@ -5887,6 +5895,18 @@ export async function handleCommand(
           callerSandboxed
         })
       )
+    }
+    case 'agents-matrix': {
+      // Every agent as a coordinator against every agent as a worker, and every reviewer over each eligible pair, with the
+      // records that show a pair ran (universal agents Task 19, matrix.ts). A read like agents-eligible, over the same
+      // entries and the same Run: nothing is started.
+      const run = agentsRunOf(s, caller, args)
+      if ('refused' in run) return run.refused
+      const rows = await agentRows(deps)
+      if (!Array.isArray(rows)) return rows
+      const callerSandboxed = await sandboxedCaller(deps, caller)
+      const entries = matrixEntries(deps.getState(), { ...(run.runId !== undefined ? { runId: run.runId } : {}), rows, callerSandboxed })
+      return okBody(collaborationMatrix(entries, EVIDENCE))
     }
     // 공개 이름(phase C). 같은 목록이고, 공개 표면의 칸은 publicFor(packages/client/src/shape.ts)가 가린다.
     case 'accounts':

@@ -983,6 +983,12 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'role', value: '<worker|reviewer|coordinator>', about: 'only this role' }
     ]
   },
+  'agents-matrix': {
+    summary: 'every coordinator and worker pair, every reviewer over each, and what shows each pair ran',
+    detail:
+      "Built from the entries `agents eligible` gives, one agent per catalog id (`claude`, `codex`, an ACP agent, `custom.<ext id>`) whatever its accounts or registrations. `pairs` holds every agent as coordinator against every agent as worker, the same agent on both sides included: `status` is eligible when the coordinator may coordinate and the worker may work, otherwise blocked with the `reason` of the side that may not (an ACP agent may not coordinate yet, and an agent with no account or registration says AUTH_REQUIRED or NOT_REGISTERED). `verified` is real-account or contract only when a record of that very pair says it ran, alone or with a reviewer, otherwise none: what each agent showed in its own role never verifies a pair. `triples` holds every reviewer that may review over each eligible pair, with `independence` (same-agent-separate-session when the reviewer is the worker's agent, otherwise cross-agent) and `verified` from a record of that triple. `counts` has eligiblePairs, realPassed, contractPassed and unverified, over the eligible pairs. Eligible pairs come first. With --human it is a table of the pairs, then the counts. Given --run, the Run's Job being sandboxed or the caller being a sandboxed session rules the external agents out as `agents eligible` does. Nothing is started and whether a program is installed is not checked. A worker session may read only a Run it works on. An agent session may read it.",
+    flags: [{ name: 'run', value: '<run id>', about: 'the Run whose Job decides whether a sandbox rules external agents out' }]
+  },
   'agents-doctor': {
     summary: "whether an ACP agent's program is there and new enough, asked afresh",
     detail:

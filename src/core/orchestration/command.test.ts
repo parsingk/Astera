@@ -11702,22 +11702,24 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
 
   it('without the Host’s agents, the three answer 409', async () => {
     const deps = makeDeps()
-    for (const cmd of ['agents-list', 'agents-inspect', 'agents-doctor', 'agents-eligible']) expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, cmd, { agent: 'opencode' })).status, cmd).toBe(409)
+    for (const cmd of ['agents-list', 'agents-inspect', 'agents-doctor', 'agents-eligible', 'agents-matrix']) expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, cmd, { agent: 'opencode' })).status, cmd).toBe(409)
   })
+
+  // A Job and two Runs of it, the first one coordinated by coordE (agents-eligible and agents-matrix)
+  const withRuns = (s: ReturnType<typeof setup>, boxed: boolean, extra: Partial<OrchState> = {}) =>
+    s.deps.setState({
+      ...s.deps.getState(),
+      jobs: [{ id: 'jE', objective: 'o', cwd: 'D:/p', createdAt: NOW, ...(boxed ? { sandboxed: true } : {}) } as never],
+      runs: [
+        { id: 'rE', jobId: 'jE', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'coordE' } as never,
+        { id: 'rOther', jobId: 'jE', ordinal: 2, createdAt: NOW } as never
+      ],
+      ...extra
+    })
 
   // Universal agents Task 9: agents-eligible, who may take which role in a Run
   describe('agents-eligible', () => {
     type Row = { agentId: string; role: string; ref: string; eligible: boolean; status: string; reason?: string }
-    const withRuns = (s: ReturnType<typeof setup>, boxed: boolean, extra: Partial<OrchState> = {}) =>
-      s.deps.setState({
-        ...s.deps.getState(),
-        jobs: [{ id: 'jE', objective: 'o', cwd: 'D:/p', createdAt: NOW, ...(boxed ? { sandboxed: true } : {}) } as never],
-        runs: [
-          { id: 'rE', jobId: 'jE', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'coordE' } as never,
-          { id: 'rOther', jobId: 'jE', ordinal: 2, createdAt: NOW } as never
-        ],
-        ...extra
-      })
 
     it('lists worker, reviewer and coordinator per account and registration, starting nothing, for any reader', async () => {
       const s = setup({ registrations: [AGY, CUSTOM] })
@@ -11789,6 +11791,49 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       expect((await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-eligible', { run: 'rE' })).status).toBe(200)
       expect((await s.as({ sessionId: 'coordE', role: 'cli' }, 'agents-eligible', { run: 'rOther' })).status).toBe(200)
       expect((await s.as(s.person, 'agents-eligible', { run: 'rOther' })).status).toBe(200)
+    })
+  })
+
+  // Universal agents Task 19: agents-matrix, every coordinator and worker as a directed pair, with what shows each ran
+  describe('agents-matrix', () => {
+    type Pair = { coordinator: string; worker: string; status: string; reason?: string; verified: string }
+    type Matrix = { pairs: Pair[]; triples: Array<{ reviewer: string }>; counts: Record<string, number> }
+    const pair = (m: Matrix, c: string, w: string) => m.pairs.find((p) => p.coordinator === c && p.worker === w)
+
+    it('answers every pair of the agents, starting nothing, for any reader', async () => {
+      const s = setup({ registrations: [AGY, CUSTOM] })
+      for (const caller of [s.person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }]) {
+        const r = await s.as(caller, 'agents-matrix')
+        expect(r.status).toBe(200)
+        const m = r.body as Matrix
+        // Every row of agents-list is a coordinator and a worker, none left out
+        expect(m.pairs).toHaveLength(8 * 8)
+        // makeDeps' one account is a Codex account: claude has none, and its pairs say so
+        expect(pair(m, 'claude', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: AUTH_REQUIRED/) })
+        expect(pair(m, 'google-antigravity', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: /) })
+        expect(pair(m, 'codex', 'custom.ext_00c0ffee')).toMatchObject({ status: 'eligible', verified: 'none' })
+        // codex coordinates codex, google-antigravity and the custom agent; nothing has a collaboration record
+        expect(m.counts).toEqual({ eligiblePairs: 3, contractPassed: 0, realPassed: 0, unverified: 3 })
+        expect(m.triples).toHaveLength(3 * 3)
+      }
+      noneStarted(s)
+    })
+
+    it('--run reads the Run’s sandbox, an unknown Run is 404, and a worker session reads only a Run it works on', async () => {
+      const s = setup({ registrations: [AGY] })
+      await withRuns(s, true, {
+        tasks: [{ id: 'tE', runId: 'rE', title: 't', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW } as never],
+        dispatches: [{ id: 'dE', taskId: 'tE', sessionId: 'workE', cwd: 'D:/p', startedAt: NOW } as never]
+      })
+      const m = (await s.as(s.person, 'agents-matrix', { run: 'rE' })).body as Matrix
+      expect(pair(m, 'codex', 'google-antigravity')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^worker: .*sandbox/) })
+      expect(m.counts.eligiblePairs).toBe(1)
+      expect(pair((await s.as(s.person, 'agents-matrix')).body as Matrix, 'codex', 'google-antigravity')).toMatchObject({ status: 'eligible' })
+      expect((await s.as(s.person, 'agents-matrix', { run: 'rNope' })).status).toBe(404)
+      const refused = await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-matrix', { run: 'rOther' })
+      expect(refused.status).toBe(403)
+      expect((await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-matrix', { run: 'rE' })).status).toBe(200)
+      noneStarted(s)
     })
   })
 })

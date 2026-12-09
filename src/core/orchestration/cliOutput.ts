@@ -219,6 +219,8 @@ const LISTING: Record<string, readonly string[]> = {
   'tasks-review': ['astera tasks list', 'astera agents eligible'],
   // The Task `--task` names (universal agents Task 14)
   'tasks-cancel': ['astera tasks list'],
+  // The Run `--run` names (universal agents Task 19); the noun rule would offer `agents list`
+  'agents-matrix': ['astera runs list'],
   // 못 찾는 것은 `--job` 의 계획이다. 명사 규칙은 첫 대시에서 잘라 `run` 을 명사로 읽는다.
   'run-configs-list': ['astera jobs list'],
   'task-update': ['astera tasks list'],

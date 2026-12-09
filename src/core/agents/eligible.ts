@@ -29,8 +29,13 @@ export interface EligibleAgent {
   ref: string
 }
 
-const entryOf = (row: AgentRow): CatalogEntry | undefined =>
+/** The catalog entry a row is of: a built-in one, or a registered agent's `custom.<ext id>`. */
+export const entryOf = (row: AgentRow): CatalogEntry | undefined =>
   row.agentId.startsWith('custom.') ? customEntry(row.agentId, row.name) : BUILTIN_CATALOG.find((e) => e.id === row.agentId)
+
+/** The catalog's own words for a role status short of `supported`, as resolveAgent reads them for an unsupported role. */
+export const statusReasonOf = (entry: CatalogEntry, role: Role, status: Availability): string | undefined =>
+  status === 'supported' ? undefined : (entry.capabilities.roles[role].reason ?? (status === 'unsupported' ? 'not supported' : undefined))
 
 /** Whether the Run's Job runs in a sandbox (Job.sandboxed, the mark `task-create` refuses an external agent by). A Job id
  *  stands for the Job itself, as task-create takes one for a Task of the Job's plan (universal agents Task 18). */
@@ -63,8 +68,7 @@ export function eligibleAgents(
       const resolved = resolveAgent(entry, instance, ctx)
       for (const role of roles) {
         const a = resolved.roles[role]
-        // The catalog's own words for the status, as resolveAgent reads them for an unsupported role
-        const statusReason = a.status === 'supported' ? undefined : (entry.capabilities.roles[role].reason ?? (a.status === 'unsupported' ? 'not supported' : undefined))
+        const statusReason = statusReasonOf(entry, role, a.status)
         out.push({
           e: {
             agentId: row.agentId,

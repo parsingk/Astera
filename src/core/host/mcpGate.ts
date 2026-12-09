@@ -45,6 +45,9 @@ export const MCP_READ_COMMANDS = [
   'agents-inspect',
   // list_eligible_agents (universal agents Task 9): who may take which role in a Run. A read; nothing is started.
   'agents-eligible',
+  // `agents matrix` (universal agents Task 19): every coordinator and worker pair over the same entries. A read; nothing
+  // is started. No MCP tool sends it yet; it is listed so it is gated as the other agents reads are.
+  'agents-matrix',
   // get_task_result (universal agents Task 11): what a Task came to, the worker's words apart from the Host's evidence. A read.
   'tasks-result'
 ] as const

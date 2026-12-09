@@ -36,7 +36,18 @@ export const ACP_CONTRACT: readonly { capability: Cap; evidence: Evidence }[] = 
   { capability: 'cancel', evidence: contract('src/core/acp/client.test.ts') },
 ]
 
-export const EVIDENCE: readonly EvidenceRecord[] = [
+/** A run of one collaboration (universal agents Task 19): a coordinator handing a Task to a worker and reading what it came
+ *  to, and, with `reviewer`, that reviewer reviewing the worker's revision. Catalog agent ids. Only such a record shows a
+ *  pair or triple ran: what each agent showed in its own role (the records above) never does. */
+export interface CollaborationRecord {
+  coordinator: string
+  worker: string
+  reviewer?: string
+  kind: 'real-account' | 'contract'
+  ref: string
+}
+
+const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'claude', capability: 'role:interactive', evidence: real('existing terminal and chat sessions') },
   { agentId: 'claude', capability: 'role:coordinator', evidence: real('coordinator.ts, astera-orchestration skill, external coordinator design 2026-10-13') },
   { agentId: 'claude', capability: 'role:worker', evidence: real('dispatchLoop.ts, workerStart.ts') },
@@ -51,6 +62,14 @@ export const EVIDENCE: readonly EvidenceRecord[] = [
   // A real OpenCode cancelled mid turn; it never ran a Task with a real model, so nothing real on worker or reviewer.
   { agentId: 'opencode', capability: 'cancel', evidence: { kind: 'real-account', ref: 'OpenCode 1.19.6 real cancel mid turn', date: '2026-12-07', version: '1.19.6', platform: 'win32' } },
 ]
+
+/** No pair or triple has run yet, with real accounts or in a contract test that drives that pair end to end. */
+const COLLABORATIONS: readonly CollaborationRecord[] = []
+
+/** The per-agent records, with the collaboration records beside them as `collaborations`. */
+export const EVIDENCE: readonly EvidenceRecord[] & { readonly collaborations: readonly CollaborationRecord[] } = Object.assign([...RECORDS], {
+  collaborations: COLLABORATIONS
+})
 
 /** A status from what is built and what was shown: nothing built is unsupported; a real-account record is supported;
  *  otherwise unverified, saying whether only contract tests ran or nothing did. */

@@ -1173,6 +1173,22 @@ ${data.deduplicated === true ? `revised before with this key: still revision ${S
       return `${fields(task)}
 reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${note}`
     }
+    // Universal agents Task 19: a row per directed pair (coordinator → worker) with its status, what shows it ran and why
+    // it is blocked, then the counts. A pair with no record reads unverified: nothing here says verified or supported
+    // without one. The triples are counted; the JSON output lists them
+    case 'agents-matrix': {
+      const pairs = asList(data, 'pairs')
+      const ran: Record<string, string> = { 'real-account': 'real-account', contract: 'contract' }
+      const word = (v: unknown): string => ran[str(v)] ?? 'unverified'
+      const counts = data.counts !== null && typeof data.counts === 'object' ? (data.counts as Record<string, unknown>) : {}
+      const blocked = pairs.filter((p) => p.status !== 'eligible').length
+      return [
+        pairs.length === 0 ? '(no agents)' : columns(pairs.map((p) => [`${str(p.coordinator)} → ${str(p.worker)}`, str(p.status), word(p.verified), str(p.reason)])),
+        '',
+        `eligible pairs: ${str(counts.eligiblePairs)} (${str(counts.realPassed)} real-account, ${str(counts.contractPassed)} contract, ${str(counts.unverified)} unverified); blocked: ${blocked}`,
+        `triples with a reviewer: ${asList(data, 'triples').length} (in the JSON output)`
+      ].join('\n')
+    }
     // Universal agents Task 14: the Task, then whether its stop was seen, and the Tasks left waiting on it
     case 'tasks-cancel': {
       const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}

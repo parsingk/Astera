@@ -16,7 +16,7 @@ describe('mcpRefusal', () => {
   // Universal agents Task 6: list_agents reads the agents; agents doctor starts a program, so no MCP setting opens it
   it('admits agents-list and agents-inspect as reads and refuses agents-doctor at every access level', () => {
     for (const access of ['read', 'control'] as const) {
-      for (const cmd of ['agents-list', 'agents-inspect', 'agents-eligible']) expect(mcpRefusal(cmd, access, false, false), cmd).toBeNull()
+      for (const cmd of ['agents-list', 'agents-inspect', 'agents-eligible', 'agents-matrix']) expect(mcpRefusal(cmd, access, false, false), cmd).toBeNull()
       expect(mcpRefusal('agents-doctor', access, true, true)?.status).toBe(403)
     }
     expect(mcpRefusal('agents-list', 'off', true, true)?.status).toBe(403)

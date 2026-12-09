@@ -984,6 +984,7 @@ astera agents  list
 astera agents  inspect --agent <agentId|ext id>
 astera agents  doctor  --agent <agentId|ext id> [--probe]
 astera agents  eligible [--run <run id>] [--role <worker|reviewer|coordinator>]
+astera agents  matrix   [--run <run id>]
 
 astera agent-profiles list
 astera agent-profiles show    --id <profileId|name>
@@ -1683,6 +1684,23 @@ external agent; without it nothing is sandboxed. Eligible entries come first, th
 An unknown run is a 4, a `--role` that is none of the three a 2, and a worker session naming a Run it does not work on
 a 5. Nothing is started and whether a program is installed is not checked. The entries are under `data.eligible`. An
 agent session and MCP (`list_eligible_agents`) may read it.
+
+**`agents matrix [--run <id>]` lays every agent as a coordinator against every agent as a worker.** It is built from
+the entries `agents eligible` gives, with one candidate per catalog agent (`claude`, `codex`, each ACP agent,
+`custom.<ext id>`) whatever its accounts or registrations, so a new agent adds its pairs and no pair is written down
+anywhere. `data.pairs` holds each directed pair once, the same agent on both sides included, with `coordinator`,
+`worker`, `status` and `verified`. A pair is `eligible` when the coordinator may coordinate and the worker may work;
+otherwise it is `blocked` and `reason` says which side may not and why. An ACP agent may not coordinate yet, so every
+pair it would coordinate is blocked with its catalog reason, and an agent with no account or registration is still a
+candidate, blocked with `AUTH_REQUIRED` or `NOT_REGISTERED`. `verified` is `real-account` or `contract` only when a
+record of that very pair says it ran, alone or with a reviewer, and `none` otherwise: what each agent showed in its own
+role never verifies a pair. `data.triples` holds every reviewer that may review over each eligible pair, with `independence`
+(`same-agent-separate-session` when the reviewer is the worker's agent, `cross-agent` otherwise) and `verified` from a
+record of that triple. `data.counts` gives `eligiblePairs`, then `realPassed`, `contractPassed` and `unverified`,
+which together are the eligible pairs. Eligible pairs come first. With `--human` it prints a row per pair (coordinator
+→ worker, status, `real-account`, `contract` or `unverified`, and the reason), then the counts. `--run` is read as
+`agents eligible` reads it, and so are a sandboxed caller and a worker session. Nothing is started. An agent session
+may read it; MCP has no tool for it.
 
 **`agents doctor --agent <agentId|ext id>` asks an ACP agent's program whether it is there and new enough**, afresh,
 with nothing remembered from an earlier start. It looks for the program the way a start finds it and, when it is
