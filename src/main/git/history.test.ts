@@ -45,6 +45,16 @@ describe('searchCommits', { timeout: 60_000 }, () => {
     expect(subjects((await searchCommits(r, { text: '[', content: false, scope: 'all' }))!.rows)).toEqual([])
   })
 
+  it('finds a commit whose hash prefix is also a branch on another commit', async () => {
+    const r = await repo()
+    const first = await commitFile(r, 'a.txt', '1\n', 'one')
+    await commitFile(r, 'a.txt', '2\n', 'two')
+    const prefix = first.slice(0, 8)
+    gitSync(r, ['branch', prefix])
+    const found = (await searchCommits(r, { text: prefix, content: false, scope: 'all' }))!
+    expect(found.rows.map((x) => x.hash)).toEqual([first])
+  })
+
   it('lists no branch tip for a hash prefix that is a branch name', async () => {
     const r = await repo()
     await commitFile(r, 'a.txt', '1\n', 'one')
@@ -89,6 +99,11 @@ describe('readFileHistory', { timeout: 60_000 }, () => {
     const c4 = gitSync(r, ['rev-parse', 'HEAD'])
     const h = (await readFileHistory(r, { path: 'c.txt', scope: 'all' }))!
     expect(h.rows.map((x) => x.subject)).toEqual(['b to c', 'a to b', 'edit a', 'add a'])
+    // Then deleted: its history reads from the deletion back through both renames
+    gitSync(r, ['rm', '-q', 'c.txt'])
+    gitSync(r, ['commit', '-q', '-m', 'drop c'])
+    const gone = (await readFileHistory(r, { path: 'c.txt', scope: 'all' }))!
+    expect(gone.rows.map((x) => x.subject)).toEqual(['drop c', 'b to c', 'a to b', 'edit a', 'add a'])
     expect(h.paths[c4]).toEqual({ path: 'c.txt', oldPath: 'b.txt' })
     expect(h.paths[c3]).toEqual({ path: 'b.txt', oldPath: 'a.txt' })
     expect(h.paths[c2]).toEqual({ path: 'a.txt' })
@@ -121,6 +136,30 @@ describe('readCompare', { timeout: 60_000 }, () => {
     const diff = (await readDiff({ root: r, side: { commit: c3, base: c1 }, path: 'a.txt' }))!
     expect(diff.diff).toContain('-one')
     expect(diff.diff).toContain('+three')
+  })
+
+  it('takes the older commit as from whichever way the two were given', async () => {
+    const r = await repo()
+    const c1 = await commitFile(r, 'a.txt', 'one\n', 'c1')
+    const c2 = await commitFile(r, 'a.txt', 'two\n', 'c2')
+    const c = (await readCompare(r, { from: c2, to: c1 }))!
+    expect([c.from, c.to]).toEqual([c1, c2])
+  })
+
+  it('orders two unrelated commits by author time', async () => {
+    const r = await repo()
+    await write(r, 'a.txt', 'main\n')
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '--date=2030-01-01T00:00:00', '-m', 'newer'])
+    const newer = gitSync(r, ['rev-parse', 'HEAD'])
+    gitSync(r, ['checkout', '-q', '--orphan', 'other'])
+    gitSync(r, ['rm', '-rqf', '.'])
+    await write(r, 'o.txt', 'other\n')
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '--date=2001-01-01T00:00:00', '-m', 'older'])
+    const older = gitSync(r, ['rev-parse', 'HEAD'])
+    const c = (await readCompare(r, { from: newer, to: older }))!
+    expect([c.from, c.to]).toEqual([older, newer])
   })
 })
 

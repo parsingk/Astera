@@ -20,45 +20,69 @@ const opts = (cwd: string, timeoutMs = READ_TIMEOUT_MS): { cwd: string; timeoutM
 /** A text that may be the start of a commit's hash (sha1 or sha256). */
 const HEX = /^[0-9a-fA-F]{4,64}$/
 
-/** The commit a hash prefix names, when it is one and the graph's scope shows it: a branch or tag that happens to be
- *  named like the text is not a match, and a commit no branch holds (the scope's) is not listed. */
-async function commitByHash(root: string, req: GitSearchRequest, run: Run): Promise<GitCommitRow | null> {
+/** At most this many objects a short prefix names are looked at: 4 hex characters can name many in a big repository. */
+const HASH_CANDIDATES_MAX = 20
+
+/** Whether the graph's scope shows the commit: the current branch's history, or any branch, remote branch or tag. Not a
+ *  commit (a tree or blob a prefix also names) answers no. */
+async function inScope(root: string, hash: string, scope: 'all' | 'current', run: Run): Promise<boolean> {
+  if ((await run(['merge-base', '--is-ancestor', hash, 'HEAD'], opts(root))).ok) return true
+  if (scope === 'current') return false
+  const r = await run(['for-each-ref', '--count=1', '--format=%(refname)', `--contains=${hash}`, 'refs/heads', 'refs/remotes', 'refs/tags'], opts(root))
+  return r.ok && r.stdout.trim() !== ''
+}
+
+/** The commits a hash prefix names that the graph's scope shows. Every object with the prefix is looked at
+ *  (`--disambiguate`), so a branch or tag named like the text neither matches nor hides the commit, and a prefix two
+ *  commits share lists both. */
+async function commitsByHash(root: string, req: GitSearchRequest, run: Run): Promise<GitCommitRow[]> {
   const prefix = req.text.toLowerCase()
-  const r = await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${prefix}^{commit}`], opts(root))
-  const hash = r.ok ? r.stdout.trim() : ''
-  if (!hash.startsWith(prefix)) return null
-  const inScope =
-    req.scope === 'current'
-      ? (await run(['merge-base', '--is-ancestor', hash, 'HEAD'], opts(root))).ok
-      : (await run(['merge-base', '--is-ancestor', hash, 'HEAD'], opts(root))).ok ||
-        ((await run(['for-each-ref', '--count=1', '--format=%(refname)', `--contains=${hash}`, 'refs/heads', 'refs/remotes', 'refs/tags'], opts(root))).stdout.trim() !== '')
-  if (!inScope) return null
-  const row = await run(
-    ['-c', 'i18n.logOutputEncoding=UTF-8', '-c', 'log.showSignature=false', 'log', '--no-color', '--decorate=full', '-z', '--no-walk', `--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%D`, '--end-of-options', hash, '--'],
+  const r = await run(['rev-parse', `--disambiguate=${prefix}`], opts(root))
+  if (!r.ok) return []
+  const candidates = r.stdout
+    .split('\n')
+    .map((x) => x.trim())
+    .filter((x) => x.startsWith(prefix))
+    .slice(0, HASH_CANDIDATES_MAX)
+  const shown = await Promise.all(candidates.map((h) => inScope(root, h, req.scope, run)))
+  const hashes = candidates.filter((_, i) => shown[i])
+  if (hashes.length === 0) return []
+  const rows = await run(
+    ['-c', 'i18n.logOutputEncoding=UTF-8', '-c', 'log.showSignature=false', 'log', '--no-color', '--decorate=full', '-z', '--no-walk', `--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%D`, '--end-of-options', ...hashes, '--'],
     opts(root),
   )
-  return row.ok ? (parseLog(row.stdout).rows[0] ?? null) : null
+  // An annotated tag the prefix names peels to a commit whose own hash is another
+  return rows.ok ? parseLog(rows.stdout).rows.filter((x) => x.hash.startsWith(prefix)) : []
 }
+
+/** The content search running in each repository: a new one stops it, as typing or a ref move starts another. */
+const contentRuns = new Map<string, AbortController>()
 
 /** Commits whose message or author holds the text, or whose hash starts with it, and with content asked those that
  *  added or removed it: one list, newest author time first, at most GIT_SEARCH_MAX. Null when git gave no answer. */
 export async function searchCommits(root: string, req: GitSearchRequest, run: Run = git): Promise<GitSearchReply | null> {
-  const kinds: ('message' | 'author' | 'content')[] = req.content ? ['message', 'author', 'content'] : ['message', 'author']
-  const [reads, byHash] = await Promise.all([
-    Promise.all(kinds.map((k) => run(searchArgs(k, req), opts(root, k === 'content' ? CONTENT_TIMEOUT_MS : READ_TIMEOUT_MS)))),
-    HEX.test(req.text) ? commitByHash(root, req, run) : Promise.resolve(null),
-  ])
+  // The root ipc checked, the same string for the same repository each time
+  const key = root
+  contentRuns.get(key)?.abort()
+  const stop = req.content ? new AbortController() : null
+  if (stop) contentRuns.set(key, stop)
+  const quick = Promise.all((['message', 'author'] as const).map((k) => run(searchArgs(k, req), opts(root))))
+  const slow = stop ? run(searchArgs('content', req), { ...opts(root, CONTENT_TIMEOUT_MS), signal: stop.signal }) : Promise.resolve(null)
+  const [reads, content, byHash] = await Promise.all([quick, slow, HEX.test(req.text) ? commitsByHash(root, req, run) : Promise.resolve([])])
+  if (stop && contentRuns.get(key) === stop) contentRuns.delete(key)
   if (reads.some((r) => !r.ok)) return null
   const found = new Map<string, GitCommitRow>()
   let capped = false
-  if (byHash) found.set(byHash.hash, byHash)
-  for (const r of reads) {
+  for (const row of byHash) found.set(row.hash, row)
+  // A content search that ran out of time or was stopped leaves the rest standing
+  const contentFailed = content !== null && !content.ok
+  for (const r of content?.ok ? [...reads, content] : reads) {
     const page = parseLog(r.stdout, GIT_SEARCH_MAX)
     capped ||= page.more
     for (const row of page.rows) if (!found.has(row.hash)) found.set(row.hash, row)
   }
   const rows = [...found.values()].sort((a, b) => b.time - a.time)
-  return { rows: rows.slice(0, GIT_SEARCH_MAX), capped: capped || rows.length > GIT_SEARCH_MAX }
+  return { rows: rows.slice(0, GIT_SEARCH_MAX), capped: capped || rows.length > GIT_SEARCH_MAX, ...(contentFailed ? { contentFailed: true as const } : {}) }
 }
 
 /** One file's commits across renames, with the path it had in each. The path is read literally, never as a pattern. */
@@ -71,9 +95,20 @@ export async function readFileHistory(root: string, req: { path: string; scope: 
 
 /** What changed from one commit to another: from is the older, as the panel orders them. */
 export async function readCompare(root: string, req: { from: string; to: string }, run: Run = git): Promise<GitCompare | null> {
-  const files = await readChanges(root, req.from, req.to, run)
+  const [from, to] = await olderFirst(root, req.from, req.to, run)
+  const files = await readChanges(root, from, to, run)
   if (!files) return null
-  return { from: req.from, to: req.to, files, total: totalOf(files) }
+  return { from, to, files, total: totalOf(files) }
+}
+
+/** The two commits older first: by ancestry when one holds the other, else by author time. The panel orders them by
+ *  graph row, which a search or file history (or a commit outside them) cannot tell. */
+async function olderFirst(root: string, a: string, b: string, run: Run): Promise<[string, string]> {
+  if (a === b || (await run(['merge-base', '--is-ancestor', a, b], opts(root))).ok) return [a, b]
+  if ((await run(['merge-base', '--is-ancestor', b, a], opts(root))).ok) return [b, a]
+  const t = await run(['log', '--no-walk=unsorted', '--no-color', '--format=%at', '--end-of-options', a, b, '--'], opts(root))
+  const [ta, tb] = t.ok ? t.stdout.trim().split('\n').map(Number) : [0, 0]
+  return tb < ta ? [b, a] : [a, b]
 }
 
 /** The file's size at the revision, or on disk for the work tree; null when it is not there. */

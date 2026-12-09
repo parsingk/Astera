@@ -321,6 +321,8 @@ export interface GitSearchRequest {
 export interface GitSearchReply {
   rows: GitCommitRow[]
   capped: boolean
+  /** The content search ran out of time or was stopped by a newer one: the rows hold the rest. */
+  contentFailed?: true
 }
 
 /** One file's commits, following renames: the path it had in each (and the old one where it was renamed). */

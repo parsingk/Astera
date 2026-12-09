@@ -221,7 +221,7 @@ export async function readDiff(t: GitDiffTarget, run?: Run): Promise<GitDiffRepl
       const r = await readFileDiff(t.root, t.side.base, hash, file, { run })
       return r && withBinary(r)
     }
-    const p =await (run ?? git)(['rev-list', '--parents', '-n', '1', '--end-of-options', hash, '--'], opts(t.root))
+    const p = await (run ?? git)(['rev-list', '--parents', '-n', '1', '--end-of-options', hash, '--'], opts(t.root))
     if (!p.ok) return null
     const first = p.stdout.trim().split(' ')[1]
     const file = { id: '', path: t.path, ...(t.oldPath !== undefined ? { oldPath: t.oldPath } : {}), status: 'modified' as const }
