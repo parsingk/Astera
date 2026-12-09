@@ -471,13 +471,13 @@ describe('GitPanel', () => {
 
     it('draws the dialog with the folder agents and runs the rebase it makes as a write', () => {
       expect(src).toMatch(/dialog\?\.kind === 'irebase' && \(\s*<GitRebaseDialog\s+root=\{root\}\s+base=\{dialog\.base\}\s+agents=\{agents\}/)
-      expect(src).toMatch(/const answer = await write\(\(\) => window\.api\.gitPanel\.interactiveRebase\(root, req\), \{ quietMoved: true \}\)/)
+      expect(src).toMatch(/const answer = await write\(\(\) => window\.api\.gitPanel\.interactiveRebase\(root, req\), \{ quiet: \['moved'\] \}\)/)
     })
 
     it('keeps the dialog open while git runs, and after a moved answer, so the person loses no edit', () => {
       expect(src).toMatch(/moved=\{dialog\.moved\}\s+busy=\{writing\}/)
       expect(src).toMatch(/setDialog\(\(d\) => \(d\?\.kind !== 'irebase' \? d : !answer\.ok && answer\.reason === 'moved' \? \{ \.\.\.d, moved: d\.moved \+ 1 \} : null\)\)/)
-      expect(src).toMatch(/if \(!answer\.ok && answer\.reason !== 'cancelled' && !\(o\.quietMoved && answer\.reason === 'moved'\)\)/)
+      expect(src).toMatch(/if \(!answer\.ok && answer\.reason !== 'cancelled' && !\(o\.quiet\?\.includes\(answer\.reason\) \?\? false\)\)/)
       expect(src).toMatch(/return answer\n  \}/)
     })
   })
@@ -529,6 +529,36 @@ describe('GitPanel', () => {
       for (const [k, v] of [['updateSubmodule', 'git.menu.updateSubmodule'], ['openSubmodule', 'git.menu.openSubmodule'], ['copySubmodulePath', 'git.menu.copySubmodulePath']]) expect(src).toContain(`${k}: '${v}'`)
       expect(src).toMatch(/disabled: e\.disabled === true/)
       expect(src).toMatch(/if \(e\.action === 'copySubmodulePath'\) window\.api\.clipboard\.writeText\(item\.sub\.path\)/)
+    })
+  })
+
+  describe('git-flow (G5e)', () => {
+    it('draws the Git-flow button after 태그, off with no commit, a running write or an operation', () => {
+      expect(src).toMatch(/disabled=\{root === null \|\| running !== null \|\| info\.noCommit \|\| info\.operation\} onClick=\{\(e\) => openFlow\(e\.currentTarget\)\}>\s*<GitFork size=\{14\} \/>\s*\{t\('git\.toolbar\.flow'\)\}/)
+      expect(src.indexOf("t('git.toolbar.tag')")).toBeLessThan(src.indexOf("t('git.toolbar.flow')"))
+    })
+
+    it('opens the menu under the button from the flow state read when pressed', () => {
+      expect(src).toMatch(/setFlowAt\(\{ x: r\.left, y: r\.bottom \+ 2 \}\)\s+ask\('flow'\)/)
+      expect(src).toMatch(/const state = await window\.api\.gitPanel\.flow\(root\)\.catch\(\(\) => null\)/)
+      expect(src).toMatch(/flowMenu\(state, status\?\.branch \?\? null, running !== null \|\| operation !== null\)/)
+      expect(src).toMatch(/if \(asks\.flow !== was\.flow\) void openFlowMenu\(\)/)
+    })
+
+    it('asks past the agent sessions before a start and a resume; the finish dialog names them inside instead', () => {
+      expect(src).toMatch(/const startFlowNamed = async \(kind: GitFlowKind, name: string\): Promise<void> => \{\s+if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return/)
+      expect(src).toMatch(/const resumeFlow = async \(finish: GitFlowFinish\): Promise<void> => \{\s+if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return\s+await runFinish\(finish\)/)
+      expect(src).toMatch(/<GitFlowFinishDialog\s+finish=\{dialog\.finish\}\s+config=\{dialog\.config\}\s+agentLines=\{discardFooter\(agents, t\)\}/)
+    })
+
+    it('says how to go on when a finish stops on conflicts, and names a tag already taken', () => {
+      expect(src).toMatch(/const answer = await write\(\(\) => window\.api\.gitPanel\.finishFlow\(root, finish\), \{ quiet: \['exists'\] \}\)/)
+      expect(src).toMatch(/if \(!answer\.ok && answer\.reason === 'conflicts'\) toast\.info\(t\('git\.flow\.stopped'\)\)/)
+      expect(src).toMatch(/if \(!answer\.ok && answer\.reason === 'exists'\) toast\.info\(t\('git\.flow\.tagExists', \{ tag: finish\.tag \}\)\)/)
+    })
+
+    it('shows the flow writes as running', () => {
+      expect(src).toContain("flow: 'git.write.running.flow'")
     })
   })
 })

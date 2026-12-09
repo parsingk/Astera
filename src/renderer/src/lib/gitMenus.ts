@@ -1,7 +1,8 @@
 // The Git panel's right-click menus (git panel design §8 to §10): what each branch, remote, remote branch, tag, stash,
-// submodule and history row offers.
+// submodule and history row offers, and the Git-flow button's menu.
 // Pure: GitPanel turns each entry into a menu item and its question.
-import type { GitBranchRow, GitStash, GitSubmodule } from '../../../core/git/panelTypes'
+import { flowBranchOf } from '../../../core/git/gitflow'
+import type { GitBranchRow, GitFlowFinish, GitFlowKind, GitFlowState, GitStash, GitSubmodule } from '../../../core/git/panelTypes'
 
 export type GitSideItem =
   | { kind: 'branch'; row: GitBranchRow }
@@ -77,4 +78,27 @@ export function rowMenu(hash: string, ctx: { head: string | null; busy: boolean;
   const onto: GitRowEntry[] = hash === ctx.head ? [] : [{ action: 'merge' }, { action: 'rebase' }, { action: 'cherryPick' }]
   const later: GitRowEntry[] = hash !== ctx.head && ctx.branch === true ? [{ action: 'interactiveRebase' }] : []
   return [...here, ...onto, { action: 'revert' }, { action: 'reset' }, ...later, ...compare]
+}
+
+export type GitFlowEntry =
+  | { action: 'heading' }
+  | { action: 'separator' }
+  | { action: 'setup' }
+  | { action: 'start'; kind: GitFlowKind; disabled?: boolean }
+  | { action: 'finish'; kind: GitFlowKind; name: string; disabled?: boolean }
+  | { action: 'resume'; finish: GitFlowFinish; disabled?: boolean }
+  | { action: 'forget' }
+
+/** The Git-flow button's menu (board G5e 3): setup alone until git-flow is set up; then the three starts, and below
+ *  them a finish of the current branch when it is a flow branch, or else a finish that stopped part way to resume or
+ *  drop. While busy (a write running, an operation stopped) only dropping is on. */
+export function flowMenu(state: GitFlowState, branch: string | null, busy: boolean): GitFlowEntry[] {
+  const cfg = state.config
+  if (cfg === null) return [{ action: 'setup' }]
+  const off = busy ? { disabled: true } : {}
+  const out: GitFlowEntry[] = [{ action: 'heading' }, ...(['feature', 'release', 'hotfix'] as const).map((kind): GitFlowEntry => ({ action: 'start', kind, ...off }))]
+  const here = branch === null ? null : flowBranchOf(branch, cfg)
+  if (here !== null) out.push({ action: 'separator' }, { action: 'finish', kind: here.kind, name: here.name, ...off })
+  else if (state.pending !== null) out.push({ action: 'separator' }, { action: 'resume', finish: state.pending, ...off }, { action: 'forget' })
+  return out
 }

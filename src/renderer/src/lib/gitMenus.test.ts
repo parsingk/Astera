@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { GitBranchRow } from '../../../core/git/panelTypes'
-import { rowMenu, sideMenu } from './gitMenus'
+import { flowMenu, rowMenu, sideMenu, type GitFlowEntry } from './gitMenus'
 
 const row = (over: Partial<GitBranchRow>): GitBranchRow => ({ name: 'main', current: true, upstream: null, ahead: null, behind: null, tip: 'c1', merged: true, ...over })
 const actions = (entries: { action: string; remote?: string }[]): string[] => entries.map((e) => (e.remote ? `${e.action}:${e.remote}` : e.action))
@@ -80,5 +80,38 @@ describe('rowMenu', () => {
   it('gives a busy row only branch and tag', () => {
     expect(rowActions(rowMenu('c2', { head: 'h1', busy: true }))).toEqual(['branchHere', 'tagHere'])
     expect(rowActions(rowMenu('h1', { head: 'h1', busy: true }))).toEqual(['branchHere', 'tagHere'])
+  })
+})
+
+describe('flowMenu', () => {
+  const CFG = { production: 'main', develop: 'develop', feature: 'feature/', release: 'release/', hotfix: 'hotfix/', versionTag: 'v' }
+  const PENDING = { kind: 'release' as const, name: '1.6.0', tag: 'v1.6.0', deleteBranch: true }
+  const shape = (es: GitFlowEntry[]): string[] =>
+    es.map((e) => {
+      const off = 'disabled' in e && e.disabled ? ' off' : ''
+      if (e.action === 'start') return `start ${e.kind}${off}`
+      if (e.action === 'finish') return `finish ${e.kind} ${e.name}${off}`
+      if (e.action === 'resume') return `resume ${e.finish.name}${off}`
+      return e.action
+    })
+
+  it('offers only setup when git-flow is not set up', () => {
+    expect(shape(flowMenu({ config: null, pending: null }, 'main', false))).toEqual(['setup'])
+  })
+
+  it('offers a heading and the three starts, and on a flow branch a finish of it', () => {
+    expect(shape(flowMenu({ config: CFG, pending: null }, 'develop', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix'])
+    expect(shape(flowMenu({ config: CFG, pending: null }, 'feature/catalog-search', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'finish feature catalog-search'])
+  })
+
+  it('offers to resume or drop a finish that stopped, while HEAD is on no flow branch', () => {
+    expect(shape(flowMenu({ config: CFG, pending: PENDING }, 'main', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'resume 1.6.0', 'forget'])
+    expect(shape(flowMenu({ config: CFG, pending: PENDING }, null, false))).toContain('resume 1.6.0')
+    expect(shape(flowMenu({ config: CFG, pending: PENDING }, 'hotfix/1.5.9', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'finish hotfix 1.5.9'])
+  })
+
+  it('keeps the starts, finishes and resume off while busy, and dropping on', () => {
+    expect(shape(flowMenu({ config: CFG, pending: null }, 'feature/x', true))).toEqual(['heading', 'start feature off', 'start release off', 'start hotfix off', 'separator', 'finish feature x off'])
+    expect(shape(flowMenu({ config: CFG, pending: PENDING }, 'main', true)).slice(-2)).toEqual(['resume 1.6.0 off', 'forget'])
   })
 })

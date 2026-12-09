@@ -8,8 +8,8 @@
 // The panel reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status
 // bar).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, Download, GitBranch, GitCommitHorizontal, GitMerge, History, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, GIT_SEARCH_MAX, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitBlameTarget, type GitCommitRow, type GitCompare, type GitDiffTarget, type GitFileHistory, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitSubmodule, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { Archive, Download, GitBranch, GitCommitHorizontal, GitFork, GitMerge, History, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
+import { GIT_LOG_MAX_COUNT, GIT_SEARCH_MAX, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitBlameTarget, type GitCommitRow, type GitCompare, type GitDiffTarget, type GitFileHistory, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitSubmodule, type GitFlowConfig, type GitFlowFinish, type GitFlowKind, type GitWorkTree, type GitWriteFailure, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import { stopOf } from '../../../../core/git/operation'
 import { badRefName } from '../../../../core/git/refName'
@@ -19,7 +19,7 @@ import { thrownWrite } from '../../lib/gitWriteFailure'
 import { askPastAgents, discardFooter, inFolder, type GitAgent } from '../../lib/gitAgents'
 import { absPath, mergeTargetOf, targetLabel } from '../../lib/gitOperations'
 import { defaultRemote, pullDefaults, pushAfterCommit, upstreamRemote } from '../../lib/gitRemoteModel'
-import { rowMenu, sideMenu, type GitMenuEntry, type GitRowEntry, type GitSideItem } from '../../lib/gitMenus'
+import { flowMenu, rowMenu, sideMenu, type GitMenuEntry, type GitRowEntry, type GitSideItem } from '../../lib/gitMenus'
 import { confirmModal, confirmModalWithChoices, confirmModalWithInput } from '../../lib/confirm'
 import { onFileChanges } from '../../lib/fileChanges'
 import { toast } from '../../lib/toast'
@@ -41,6 +41,7 @@ import { GitRebaseDialog } from './GitRebaseDialog'
 import { GitStashDialog } from './GitStashDialog'
 import { GitTagDialog } from './GitTagDialog'
 import { GitRemoteDialog } from './GitRemoteDialog'
+import { GitFlowFinishDialog, GitFlowSetupDialog, GitFlowStartDialog } from './GitFlowDialogs'
 import { GitSidebar } from './GitSidebar'
 import { GitWriteError } from './GitWriteError'
 import { ResizableColumn } from './ResizableColumn'
@@ -67,7 +68,7 @@ const savedPrune = (): boolean => {
  *  operation: a merge, rebase, cherry-pick or revert is stopped part way (병합 is off). */
 type RepoInfo = { unstaged: number; ahead: number; behind: number; remotes: number; detached: boolean; noCommit: boolean; operation: boolean; stashable: boolean }
 const NO_INFO: RepoInfo = { unstaged: 0, ahead: 0, behind: 0, remotes: 0, detached: true, noCommit: true, operation: false, stashable: false }
-type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number; branch: number; merge: number; stash: number; tag: number }
+type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number; branch: number; merge: number; stash: number; tag: number; flow: number }
 /** A burst of work tree events reads once. */
 const REFRESH_DELAY = 200
 const RUNNING: Record<GitWriteKind, MessageKey> = {
@@ -158,8 +159,15 @@ export function GitPanel({
   const projectTop = projectRepo !== null && 'root' in projectRepo ? projectRepo.root : null
   const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(null)
   /** The toolbar's buttons reach the repository view as counters: a new value is a new press. */
-  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0, branch: 0, merge: 0, stash: 0, tag: 0 })
+  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0, branch: 0, merge: 0, stash: 0, tag: 0, flow: 0 })
   const ask = (k: keyof Asks): void => setAsks((a) => ({ ...a, [k]: a[k] + 1 }))
+  /** Where the Git-flow menu opens: under its button (board G5e 3). */
+  const [flowAt, setFlowAt] = useState({ x: 0, y: 0 })
+  const openFlow = (el: HTMLElement): void => {
+    const r = el.getBoundingClientRect()
+    setFlowAt({ x: r.left, y: r.bottom + 2 })
+    ask('flow')
+  }
   const [info, setInfo] = useState<RepoInfo>(NO_INFO)
   /** The toolbar's commit search (G5b): the text as typed and 내용 포함. */
   const [search, setSearch] = useState<SearchWanted>({ text: '', content: false })
@@ -281,6 +289,10 @@ export function GitPanel({
           <Tag size={14} />
           {t('git.toolbar.tag')}
         </button>
+        <button type="button" className="git-tool" disabled={root === null || running !== null || info.noCommit || info.operation} onClick={(e) => openFlow(e.currentTarget)}>
+          <GitFork size={14} />
+          {t('git.toolbar.flow')}
+        </button>
         {running !== null && (
           <span className="git-toolbar-running">
             {t(RUNNING[running])}
@@ -319,6 +331,7 @@ export function GitPanel({
           ask={panelAsk !== null && sameRoot(panelAsk.root, root) ? panelAsk : null}
           onAskDone={onAskDone}
           onOpenRepo={(r) => void choose(r, 'opened')}
+          flowAt={flowAt}
         />
       ) : target === null ? null : (
         <div className="git-empty">
@@ -356,7 +369,8 @@ function RepoView({
   onOpenBlame,
   ask,
   onAskDone,
-  onOpenRepo
+  onOpenRepo,
+  flowAt
 }: {
   root: string
   /** The open project: a conflicted file inside it opens in the editor. */
@@ -385,6 +399,8 @@ function RepoView({
   onAskDone: (n: number) => void
   /** Switches the panel to a repository just added to the opened list (a submodule's 저장소로 열기). */
   onOpenRepo: (root: string) => void
+  /** Where the Git-flow menu opens, under its button. */
+  flowAt: { x: number; y: number }
 }): React.JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<GitStatusSummary | null>(null)
@@ -871,16 +887,16 @@ function RepoView({
    *  refusal git gives the same way the second time (a stash write: what was in the way still is), so 다시 시도 is
    *  offered only for a lock or a repository that could not be reached. */
   const [writeFailure, setWriteFailure] = useState<{ reply: Failed; again?: () => void; switchTo?: GitCheckoutRequest } | null>(null)
-  /** Runs a write and shows how it failed; the answer goes back to a caller that acts on it. `quietMoved`: the caller
-   *  says `moved` itself (the rebase dialog stays open), so no failure box. */
-  const write = async (job: () => Promise<GitWriteReply>, o: { switchTo?: GitCheckoutRequest; noRetryAfterRefusal?: true; quietMoved?: true } = {}): Promise<GitWriteReply> => {
+  /** Runs a write and shows how it failed; the answer goes back to a caller that acts on it. `quiet`: failures the caller
+   *  says itself (the rebase dialog stays open on `moved`, a flow finish names the tag taken), so no failure box. */
+  const write = async (job: () => Promise<GitWriteReply>, o: { switchTo?: GitCheckoutRequest; noRetryAfterRefusal?: true; quiet?: readonly GitWriteFailure[] } = {}): Promise<GitWriteReply> => {
     setWriting(true)
     setWriteFailure(null)
     let answer: GitWriteReply = { ok: false, reason: 'failed', output: '' }
     try {
       answer = await job().catch(thrownWrite)
       // A fetch the person stopped is what they asked for, not a failure
-      if (!answer.ok && answer.reason !== 'cancelled' && !(o.quietMoved && answer.reason === 'moved')) {
+      if (!answer.ok && answer.reason !== 'cancelled' && !(o.quiet?.includes(answer.reason) ?? false)) {
         setWriteFailure({
           reply: answer,
           ...(o.noRetryAfterRefusal && answer.reason === 'failed' ? {} : { again: () => void write(job, o) }),
@@ -951,6 +967,9 @@ function RepoView({
     | { kind: 'stash' }
     | { kind: 'irebase'; base: string; moved: number }
     | { kind: 'remote' }
+    | { kind: 'flowSetup' }
+    | { kind: 'flowStart'; start: GitFlowKind; config: GitFlowConfig }
+    | { kind: 'flowFinish'; finish: { kind: GitFlowKind; name: string }; config: GitFlowConfig }
     | null
   >(null)
   const openPull = async (): Promise<void> => {
@@ -1077,6 +1096,52 @@ function RepoView({
   const openSubmoduleRow = async (s: GitSubmodule): Promise<void> => {
     const opened = await window.api.gitPanel.openSubmodule(root, s.path).catch(() => null)
     if (opened !== null) onOpenRepo(opened.root)
+  }
+  // Git-flow (G5e, design §10): the menu is built from the state read when the button is pressed. A start and 마치기
+  // 이어가기 ask past the agent sessions; the finish dialog names them inside, its button being the one question.
+  const startFlowNamed = async (kind: GitFlowKind, name: string): Promise<void> => {
+    if (!(await askPastAgents(agents, t, 'git.agent.askCheckout'))) return
+    await write(() => window.api.gitPanel.startFlow(root, { kind, name }))
+  }
+  const runFinish = async (finish: GitFlowFinish): Promise<void> => {
+    const answer = await write(() => window.api.gitPanel.finishFlow(root, finish), { quiet: ['exists'] })
+    if (!answer.ok && answer.reason === 'conflicts') toast.info(t('git.flow.stopped'))
+    if (!answer.ok && answer.reason === 'exists') toast.info(t('git.flow.tagExists', { tag: finish.tag }))
+  }
+  const resumeFlow = async (finish: GitFlowFinish): Promise<void> => {
+    if (!(await askPastAgents(agents, t, 'git.agent.askCheckout'))) return
+    await runFinish(finish)
+  }
+  const openFlowMenu = async (): Promise<void> => {
+    const state = await window.api.gitPanel.flow(root).catch(() => null)
+    if (state === null) {
+      toast.info(t('git.error.read'))
+      return
+    }
+    const cfg = state.config
+    const items = flowMenu(state, status?.branch ?? null, running !== null || operation !== null).map((e): MenuItem => {
+      switch (e.action) {
+        case 'heading':
+          return { heading: t('git.flow.heading') }
+        case 'separator':
+          return 'separator'
+        case 'setup':
+          return { label: t('git.flow.setup'), onSelect: () => setDialog({ kind: 'flowSetup' }) }
+        case 'start':
+          return { label: t(`git.flow.start.${e.kind}`), disabled: e.disabled === true, onSelect: () => cfg && setDialog({ kind: 'flowStart', start: e.kind, config: cfg }) }
+        case 'finish':
+          return {
+            label: t(`git.flow.finish.${e.kind}`, { branch: status?.branch ?? '' }),
+            disabled: e.disabled === true,
+            onSelect: () => cfg && setDialog({ kind: 'flowFinish', finish: { kind: e.kind, name: e.name }, config: cfg })
+          }
+        case 'resume':
+          return { label: t('git.flow.resume', { branch: cfg ? `${cfg[e.finish.kind]}${e.finish.name}` : e.finish.name }), disabled: e.disabled === true, onSelect: () => void resumeFlow(e.finish) }
+        case 'forget':
+          return { label: t('git.flow.forget'), onSelect: () => void write(() => window.api.gitPanel.forgetFlow(root)) }
+      }
+    })
+    setMenu({ x: flowAt.x, y: flowAt.y, items })
   }
   const deleteOnRemote = async (remote: string, kind: 'branch' | 'tag', name: string): Promise<void> => {
     const ok = await confirmModal({ title: t('git.remote.deleteTitle'), body: t('git.remote.deleteBody'), code: `${remote}/${name}`, confirmLabel: t('git.confirm.delete'), cancelFocus: true })
@@ -1369,6 +1434,7 @@ function RepoView({
     if (asks.merge !== was.merge) mergeSelected()
     if (asks.stash !== was.stash && stashable) setDialog({ kind: 'stash' })
     if (asks.tag !== was.tag) openTag(startPoint())
+    if (asks.flow !== was.flow) void openFlowMenu()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asks])
 
@@ -1598,6 +1664,41 @@ function RepoView({
             onCancel={() => setDialog(null)}
           />
         )}
+        {dialog?.kind === 'flowSetup' && (
+          <GitFlowSetupDialog
+            branches={refs?.branches.map((b) => b.name) ?? []}
+            current={status?.branch ?? null}
+            onSubmit={(cfg) => {
+              setDialog(null)
+              void write(() => window.api.gitPanel.setupFlow(root, cfg))
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'flowStart' && (
+          <GitFlowStartDialog
+            kind={dialog.start}
+            config={dialog.config}
+            onSubmit={(name) => {
+              const kind = dialog.start
+              setDialog(null)
+              void startFlowNamed(kind, name)
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'flowFinish' && (
+          <GitFlowFinishDialog
+            finish={dialog.finish}
+            config={dialog.config}
+            agentLines={discardFooter(agents, t)}
+            onSubmit={(req) => {
+              setDialog(null)
+              void runFinish(req)
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
         {dialog?.kind === 'reset' && (
           <GitResetDialog
             target={here}
@@ -1630,7 +1731,7 @@ function RepoView({
             busy={writing}
             onSubmit={async (req) => {
               // The dialog stays while git runs: refused as moved, it reads the commits again and keeps the person's rows
-              const answer = await write(() => window.api.gitPanel.interactiveRebase(root, req), { quietMoved: true })
+              const answer = await write(() => window.api.gitPanel.interactiveRebase(root, req), { quiet: ['moved'] })
               setDialog((d) => (d?.kind !== 'irebase' ? d : !answer.ok && answer.reason === 'moved' ? { ...d, moved: d.moved + 1 } : null))
             }}
             onCancel={() => setDialog(null)}

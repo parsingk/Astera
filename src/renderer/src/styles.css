@@ -4511,6 +4511,12 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .modal.git-tag-dialog { width: 460px; }
 .modal.git-remote-dialog { width: 420px; }
 .git-remote-url { font-family: var(--font-mono, monospace); }
+/* G5e (board G5e 4): the Git-flow dialogs; setup sets its six names two to a row */
+.modal.git-flow-dialog { width: 440px; }
+.modal.git-flow-setup { width: 500px; }
+.git-flow-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.git-flow-grid .confirm-input, .git-flow-tag { font-family: var(--mono); }
+.modal.git-flow-dialog label.check-small { align-self: flex-start; opacity: 1; font-size: 12.5px; }
 .modal.git-reset-dialog { width: 500px; }
 .git-reset-modes { display: flex; flex-direction: column; gap: 6px; }
 .modal .git-reset-modes label.check-small { align-self: flex-start; opacity: 1; font-size: 12.5px; }
