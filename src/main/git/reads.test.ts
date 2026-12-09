@@ -166,6 +166,9 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     const nested = path.join(repo, 'nested')
     await fs.mkdir(nested)
     gitSync(nested, ['init', '-q', '-b', 'main'])
+    // A new repository has no user config; without it the commit fails where git has no global identity (CI)
+    gitSync(nested, ['config', 'user.email', 't@t.com'])
+    gitSync(nested, ['config', 'user.name', 'Test User'])
     await write(nested, 'x.txt', 'x' + LF)
     commit(nested, 'inner')
     const status = (await readStatus(repo))!

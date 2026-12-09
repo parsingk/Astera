@@ -15,7 +15,12 @@ async function fixture(): Promise<{ lib: string; main: string; l0: string }> {
   const l0 = gitSync(lib, ['rev-parse', 'HEAD'])
   const main = await makeRepo('astera-submain-')
   gitSync(main, ['config', 'core.autocrlf', 'false'])
-  for (const p of ['sub dir', '한글', 'a (b)']) gitSync(main, [...ALLOW_FILE, 'submodule', 'add', '-q', lib, p])
+  for (const p of ['sub dir', '한글', 'a (b)']) {
+    gitSync(main, [...ALLOW_FILE, 'submodule', 'add', '-q', lib, p])
+    // A clone does not copy the library's user config; without it a commit inside fails where git has no global identity (CI)
+    gitSync(path.join(main, p), ['config', 'user.email', 't@t.com'])
+    gitSync(path.join(main, p), ['config', 'user.name', 'Test User'])
+  }
   gitSync(main, ['commit', '-q', '-m', 'subs'])
   return { lib, main, l0 }
 }
