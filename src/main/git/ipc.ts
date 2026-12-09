@@ -18,6 +18,7 @@ import {
   type GitRefTarget,
   type GitRemoteRef,
   type GitResetMode,
+  type GitSearchRequest,
   type GitStashSave,
   type GitStashTarget,
   type GitTagCreate,
@@ -32,6 +33,7 @@ import type * as Remotes from './remotes'
 import type * as RefWrites from './refWrites'
 import type * as Operations from './operations'
 import type * as Stash from './stash'
+import type * as History from './history'
 import { createWriteQueue } from './writeQueue'
 
 export interface GitPanelIpcDeps {
@@ -46,6 +48,7 @@ export interface GitPanelIpcDeps {
   refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
   operations: Pick<typeof Operations, 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'continueOperation' | 'abortOperation' | 'skipOperation' | 'resolveSide' | 'markResolved'>
   stash: Pick<typeof Stash, 'stashSave' | 'applyStash' | 'dropStash' | 'stashSwitch'>
+  history: Pick<typeof History, 'searchCommits' | 'readFileHistory' | 'readCompare'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -82,8 +85,24 @@ function hash(v: unknown): string {
 
 function side(v: unknown): GitDiffSide {
   if (v === 'working' || v === 'staged') return v
-  if (v !== null && typeof v === 'object' && !Array.isArray(v)) return { commit: hash((v as { commit?: unknown }).commit) }
-  throw new Error('gitPanel: side must be working, staged or { commit }')
+  if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+    const o = v as { commit?: unknown; base?: unknown }
+    return { commit: hash(o.commit), ...(o.base !== undefined ? { base: hash(o.base) } : {}) }
+  }
+  throw new Error('gitPanel: side must be working, staged or { commit, base? }')
+}
+
+/** A search's text: one line (git would read a second as another pattern), no NUL. */
+const SEARCH_TEXT_MAX = 200
+const SEARCH_TEXT = /^[^\r\n\0]+$/
+
+function searchRequest(v: unknown): GitSearchRequest {
+  const o = v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+  const { text, content, scope } = o
+  if (typeof text !== 'string' || text.length > SEARCH_TEXT_MAX || !SEARCH_TEXT.test(text) || typeof content !== 'boolean' || (scope !== 'all' && scope !== 'current')) {
+    throw new Error(`gitPanel: search must be { text: 1 to ${SEARCH_TEXT_MAX} characters on one line, content, scope }`)
+  }
+  return { text, content, scope }
 }
 
 /** A file path inside the work tree, never the tree itself. */
@@ -310,6 +329,23 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const out: GitDiffTarget = { root, side: side(t.side), path: inside(root, t.path) }
     if (t.oldPath !== undefined) out.oldPath = inside(root, t.oldPath)
     return reads.readDiff(out)
+  })
+
+  // Search, file history and compare (design §10): reads only
+  ipcMain.handle('gitPanel.search', async (_e, root, req) => {
+    const r = await checkRoot(root)
+    return deps.history.searchCommits(r, searchRequest(req))
+  })
+  ipcMain.handle('gitPanel.fileHistory', async (_e, root, req) => {
+    const r = await checkRoot(root)
+    const o = obj(req, 'file history')
+    if (o.scope !== 'all' && o.scope !== 'current') throw new Error('gitPanel: scope must be all or current')
+    return deps.history.readFileHistory(r, { path: inside(r, o.path), scope: o.scope })
+  })
+  ipcMain.handle('gitPanel.compare', async (_e, root, req) => {
+    const r = await checkRoot(root)
+    const o = obj(req, 'compare')
+    return deps.history.readCompare(r, { from: hash(o.from), to: hash(o.to) })
   })
 
   ipcMain.handle('gitPanel.amendInfo', async (_e, root) => reads.readAmendInfo(await checkRoot(root)))

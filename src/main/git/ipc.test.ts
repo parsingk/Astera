@@ -90,6 +90,11 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     dropStash: vi.fn(async () => ok),
     stashSwitch: vi.fn(async () => ok),
   }
+  const history = {
+    searchCommits: vi.fn(async () => ({ rows: [], capped: false })),
+    readFileHistory: vi.fn(async () => ({ rows: [], paths: {}, capped: false })),
+    readCompare: vi.fn(async () => null),
+  }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
   const deps: GitPanelIpcDeps = {
@@ -108,12 +113,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     refWrites,
     operations,
     stash,
+    history,
     trash: vi.fn(async () => {}),
     onWrite: (e) => void events.push(e),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, events, fetchSignals, releaseFetch }
+  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, history, events, fetchSignals, releaseFetch }
 }
 
 describe('Git panel IPC', () => {
@@ -222,6 +228,16 @@ describe('Git panel IPC', () => {
     expect(reads.readDiff).not.toHaveBeenCalled()
     await call('gitPanel.diff', { root, side: { commit: 'abc1234' }, path: 'dir/a.txt', oldPath: 'b.txt' })
     expect(reads.readDiff).toHaveBeenCalledWith({ root, side: { commit: 'abc1234' }, path: 'dir/a.txt', oldPath: 'b.txt' })
+  })
+
+  it('diff takes a base commit for two commits compared, checked as a hash', async () => {
+    const { call, reads } = setup({ allowed: ['/repo'] })
+    const root = P('/repo')
+    await expect(call('gitPanel.diff', { root, side: { commit: 'abc1234', base: 'HEAD~1' }, path: 'a.txt' })).rejects.toThrow('gitPanel: hash')
+    await expect(call('gitPanel.diff', { root, side: { commit: 'abc1234', base: 5 }, path: 'a.txt' })).rejects.toThrow('gitPanel: hash')
+    expect(reads.readDiff).not.toHaveBeenCalled()
+    await call('gitPanel.diff', { root, side: { commit: 'abc1234', base: 'def5678' }, path: 'a.txt' })
+    expect(reads.readDiff).toHaveBeenCalledWith({ root, side: { commit: 'abc1234', base: 'def5678' }, path: 'a.txt' })
   })
 
   it('log takes a page offset and a scope', async () => {
@@ -595,5 +611,48 @@ describe('Git panel stash channels', () => {
     expect(stash.stashSwitch).toHaveBeenCalledWith(root, { checkout: { remote: 'origin', branch: 'feat' }, message: 'before feat' })
     await new Promise((r) => setTimeout(r, 0))
     expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['checkout'])
+  })
+})
+
+describe('Git panel search, file history and compare channels', () => {
+  const root = P('/repo')
+  const A = 'a'.repeat(40)
+  const B = 'b'.repeat(40)
+  it('searches with a text of 1 to 200 characters on one line, a content flag and a scope', async () => {
+    const { call, history } = setup({ allowed: ['/repo'] })
+    const NL = String.fromCharCode(10)
+    for (const req of [
+      { text: '', content: false, scope: 'all' },
+      { text: 'x'.repeat(201), content: false, scope: 'all' },
+      { text: 'a' + NL + 'b', content: false, scope: 'all' },
+      { text: 'a' + String.fromCharCode(0), content: false, scope: 'all' },
+      { text: 1, content: false, scope: 'all' },
+      { text: 'a', content: 'yes', scope: 'all' },
+      { text: 'a', content: false, scope: 'some' },
+    ]) {
+      await expect(call('gitPanel.search', root, req), JSON.stringify(req)).rejects.toThrow('gitPanel: search')
+    }
+    await expect(call('gitPanel.search', P('/elsewhere'), { text: 'a', content: false, scope: 'all' })).rejects.toThrow()
+    expect(history.searchCommits).not.toHaveBeenCalled()
+    await call('gitPanel.search', root, { text: '-n1', content: true, scope: 'current' })
+    expect(history.searchCommits).toHaveBeenCalledWith(root, { text: '-n1', content: true, scope: 'current' })
+  })
+
+  it('reads a file history for a path inside the work tree, in a scope', async () => {
+    const { call, history } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.fileHistory', root, { path: '../x', scope: 'all' })).rejects.toThrow('gitPanel: path')
+    await expect(call('gitPanel.fileHistory', root, { path: 'a.txt', scope: 'some' })).rejects.toThrow('gitPanel: scope')
+    expect(history.readFileHistory).not.toHaveBeenCalled()
+    await call('gitPanel.fileHistory', root, { path: 'src/a.ts', scope: 'all' })
+    expect(history.readFileHistory).toHaveBeenCalledWith(root, { path: 'src/a.ts', scope: 'all' })
+  })
+
+  it('compares two commits given as hashes', async () => {
+    const { call, history } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.compare', root, { from: 'HEAD', to: B })).rejects.toThrow('gitPanel: hash')
+    await expect(call('gitPanel.compare', root, { from: A, to: '--output=x' })).rejects.toThrow('gitPanel: hash')
+    expect(history.readCompare).not.toHaveBeenCalled()
+    await call('gitPanel.compare', root, { from: A, to: B })
+    expect(history.readCompare).toHaveBeenCalledWith(root, { from: A, to: B })
   })
 })

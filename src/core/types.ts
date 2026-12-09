@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetLoss, GitResetMode, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetLoss, GitResetMode, GitSearchReply, GitSearchRequest, GitFileHistory, GitCompare, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1962,6 +1962,13 @@ export interface CoreApi {
     /** Stash every change, untracked files too, then the checkout; a checkout that still fails puts everything back, or
      *  answers `stashKept` when it could not. `moved` when a merge, cherry-pick, revert or rebase is in progress. */
     stashSwitch(root: string, req: { checkout: GitCheckoutRequest; message: string }): Promise<GitWriteReply>
+    /** Commits whose message or author holds the text or whose hash starts with it, and with content those that added
+     *  or removed it (design §10); null when git gave no answer. */
+    search(root: string, req: GitSearchRequest): Promise<GitSearchReply | null>
+    /** One file's commits across renames, with the path it had in each. */
+    fileHistory(root: string, req: { path: string; scope: 'all' | 'current' }): Promise<GitFileHistory | null>
+    /** What changed from one commit (the older) to another. */
+    compare(root: string, req: { from: string; to: string }): Promise<GitCompare | null>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only

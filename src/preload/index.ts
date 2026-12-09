@@ -406,7 +406,10 @@ const api = {
     stashSave: invoke('gitPanel.stashSave'),
     applyStash: invoke('gitPanel.applyStash'),
     dropStash: invoke('gitPanel.dropStash'),
-    stashSwitch: invoke('gitPanel.stashSwitch')
+    stashSwitch: invoke('gitPanel.stashSwitch'),
+    search: invoke('gitPanel.search'),
+    fileHistory: invoke('gitPanel.fileHistory'),
+    compare: invoke('gitPanel.compare')
   },
   run: {
     list: invoke('run.list'),
