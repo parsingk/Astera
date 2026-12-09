@@ -119,6 +119,25 @@ describe('CommitBox wiring', () => {
   })
 })
 
+describe('CommitBox layout', () => {
+  it('keeps the two options on a row of their own, above the hint and the button', () => {
+    setDraft('/layout', 'feat: a')
+    const html = renderToStaticMarkup(
+      React.createElement(CommitBox, { root: '/layout', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter: null, onWritten: () => {} })
+    )
+    const opts = html.indexOf('class="git-commit-opts"')
+    const row = html.indexOf('class="git-commit-row"')
+    expect(opts).toBeGreaterThan(-1)
+    expect(row).toBeGreaterThan(opts)
+    const optsHtml = html.slice(opts, row)
+    expect(optsHtml).toContain('git.commit.amend')
+    expect(optsHtml).toContain('git.commit.pushAfter')
+    const rowHtml = html.slice(row)
+    expect(rowHtml).not.toContain('type="checkbox"')
+    expect(rowHtml).toContain('git-commit-btn')
+  })
+})
+
 describe('CommitBox and the push after it', () => {
   const run = SOURCE.slice(SOURCE.indexOf('const run = async'), SOURCE.indexOf('const busy ='))
   it('pushes only after a commit that worked, when the box is on', () => {

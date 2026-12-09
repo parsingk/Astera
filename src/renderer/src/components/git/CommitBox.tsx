@@ -175,7 +175,7 @@ export function CommitBox({
         }}
       />
       {amend && info?.pushed && <p className="git-commit-warn">{t('git.commit.pushed', { upstream: info.upstream ?? '' })}</p>}
-      <div className="git-commit-row">
+      <div className="git-commit-opts">
         <label className="git-commit-amend">
           <input type="checkbox" checked={amend} disabled={headless || busy} onChange={(e) => toggleAmend(e.target.checked)} />
           {t('git.commit.amend')}
@@ -184,6 +184,8 @@ export function CommitBox({
           <input type="checkbox" checked={pushOn && pushAfter !== null} disabled={pushAfter === null || busy} onChange={(e) => togglePush(e.target.checked)} />
           {t('git.commit.pushAfter')}
         </label>
+      </div>
+      <div className="git-commit-row">
         <span className="git-spacer" />
         <span className="git-commit-hint">{t('git.commit.shortcut', { mod: modKey() })}</span>
         <button type="button" className="primary git-commit-btn" disabled={!ready} onClick={() => void commit()}>
