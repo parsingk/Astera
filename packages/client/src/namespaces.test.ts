@@ -342,6 +342,49 @@ describe('astera.agentProfiles, and the profile a Job or Task runs as', () => {
   })
 })
 
+// Universal agents Task 6: the agents Astera knows and the roles each may take, read only
+describe('astera.agents', () => {
+  const ROW = {
+    agentId: 'google-antigravity',
+    name: 'Google Antigravity',
+    kind: 'acp',
+    stage: 'stable',
+    source: 'builtin',
+    instances: [{ kind: 'external', id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }],
+    roles: {
+      interactive: { role: 'interactive', eligible: false, status: 'unsupported', reason: 'no preset and no ACP conversation session' },
+      coordinator: { role: 'coordinator', eligible: false, status: 'unsupported', reason: 'external agents are kept out of coordinator Jobs' },
+      worker: { role: 'worker', eligible: true, status: 'unverified' },
+      reviewer: { role: 'reviewer', eligible: true, status: 'unverified' }
+    }
+  }
+  const DETAIL = { ...ROW, capabilities: { roles: {} }, evidence: [{ capability: 'role:worker', evidence: { kind: 'contract', ref: 'x', date: 'T' } }] }
+  const answers = {
+    'agents-list': () => ok([ROW]),
+    'agents-inspect': (a: Record<string, unknown>) => (a.agent === ROW.agentId ? ok(DETAIL) : { status: 404, body: { error: `unknown agent: ${String(a.agent)}` } })
+  }
+
+  it('lists the agents and inspects one, as `astera agents list` and `inspect` do', async () => {
+    const { host, astera } = await setup(answers)
+    expect(await astera.agents.list()).toEqual({ items: [ROW] })
+    expect(await astera.agents.inspect('google-antigravity')).toEqual(DETAIL)
+    expect((await rejection(astera.agents.inspect('nope'))).code).toBe('NOT_FOUND')
+    expect(sent(host)).toEqual([
+      ['agents-list', {}, undefined],
+      ['agents-inspect', { agent: 'google-antigravity' }, undefined],
+      ['agents-inspect', { agent: 'nope' }, undefined]
+    ])
+  })
+
+  it('refuses an empty agent id before sending anything, and a Host answer that is not a list or a row', async () => {
+    const { host, astera } = await setup({ 'agents-list': () => ok({ nope: 1 }), 'agents-inspect': () => ok([]) })
+    expect((await rejection(astera.agents.inspect(''))).code).toBe('INVALID_ARGUMENTS')
+    expect(sent(host)).toEqual([])
+    expect((await rejection(astera.agents.list())).code).toBe('FAILED')
+    expect((await rejection(astera.agents.inspect('opencode'))).code).toBe('FAILED')
+  })
+})
+
 describe('astera.questions and astera.completion', () => {
   const GATE = { id: 'gat_1', runId: 'run_1', taskId: 'tsk_1', question: 'q', status: 'open', createdAt: 'T' }
   const COMPLETION = { runId: 'run_1', jobId: 'job_1', state: 'checking', tasks: [], extra: 1 }

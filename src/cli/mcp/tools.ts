@@ -1,4 +1,4 @@
-// The forty-four MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6). Each but the two Runtime tools is one Host command; `args` maps the
+// The forty-five MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Task 6). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
@@ -206,6 +206,9 @@ export interface ToolDef {
   /** The Host command. create_job, and list_jobs given a projectId, read the project with
    *  `projects-get` first (server.ts) and find its folder in `projectPath`. */
   cmd: string
+  /** The Host command for this input when it is not always `cmd` (list_agents given an agent reads agents-inspect).
+   *  The MCP gate and a Runtime's are asked of what is sent, so each command it may name must be open to them. */
+  cmdFor?(input: Record<string, unknown>): string
   args(input: Record<string, unknown>): Record<string, unknown>
 }
 
@@ -250,6 +253,20 @@ const LISTED_TOOLS: ToolDef[] = [
       'The agent profiles Astera holds: each a name for a set of accounts in failover order, the shared MCP servers its sessions leave out (mcpExclude, by their ids) and its permission choice (inherit, bypass or ask). Pass an id or a name as agentProfileId to create_job, create_task or create_session. An archived profile starts no new work. Read only: profiles are made and changed in Astera and with the astera agent-profiles commands. Needs MCP access "Read only" or "Read and control".',
     inputSchema: {},
     args: () => ({})
+  },
+  // Universal agents Task 6: the agents Astera knows. agents doctor starts a program, so no tool sends it.
+  {
+    name: 'list_agents',
+    title: 'List agents',
+    readOnly: true,
+    cmd: 'agents-list',
+    cmdFor: (i) => (i.agent !== undefined ? 'agents-inspect' : 'agents-list'),
+    description:
+      'The agents Astera knows: Claude Code and Codex (native, on the accounts in list_accounts) and the ACP agents (Google Antigravity, DeepSeek Harness, OpenCode, Gemini CLI, GitHub Copilot CLI, and any agent a person registered that matches none of them, as custom.<ext id>). Each with its kind, stage (stable, preview or legacy), notice, instances (the accounts, or the registrations from Astera Settings › Agents with their ext_ id, command and arguments) and roles: interactive, coordinator, worker and reviewer, each with status (supported only where a run with a real account showed it, unverified where only contract tests did or nothing has, unsupported where Astera does not do it), eligible and the reason when not. With agent, that one agent with every capability and the evidence records its statuses rest on. Nothing is started, and whether a program is installed is not checked. An ACP agent works a Task given externalAgentId (its ext_ id) on create_task. Needs MCP access "Read only" or "Read and control".',
+    inputSchema: {
+      agent: id.optional().describe('One agent, with its capabilities and evidence: an agentId from this list, or a registration\'s ext_ id.')
+    },
+    args: (i) => (i.agent !== undefined ? { agent: i.agent } : {})
   },
   {
     name: 'list_accounts',

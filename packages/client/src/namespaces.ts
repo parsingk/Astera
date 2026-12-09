@@ -11,6 +11,8 @@ import { createEventsApi, stoppable, type EventsApi } from './events.js'
 import { eventKey } from './follow.js'
 import { publicEvent } from './shape.js'
 import type {
+  Agent,
+  AgentDetail,
   AgentProfile,
   AnsweredQuestion,
   ConvergencePolicy,
@@ -151,6 +153,15 @@ export interface AgentProfilesApi {
   get(idOrName: string, options?: ReadOptions): Promise<AgentProfile>
 }
 
+/** The agents Astera knows (universal agents Task 6), read only: whether a program is installed is asked only by
+ *  `astera agents doctor`, which no SDK method sends. */
+export interface AgentsApi {
+  /** Every agent: the built-in ones in a fixed order, then each registered agent that matches no preset. */
+  list(options?: ReadOptions): Promise<ListResult<Agent>>
+  /** One agent by its id from `list`, or a registration's `ext_` id, with every capability and its evidence. */
+  inspect(agentId: string, options?: ReadOptions): Promise<AgentDetail>
+}
+
 export interface CompletionApi {
   /** Where each Task of a Run stands on its way to done. Read only: whether work is done stays Astera's call. */
   get(runId: string, options?: ReadOptions): Promise<RunCompletion>
@@ -164,6 +175,7 @@ export interface Namespaces {
   readonly questions: QuestionsApi
   readonly completion: CompletionApi
   readonly agentProfiles: AgentProfilesApi
+  readonly agents: AgentsApi
   readonly events: EventsApi
 }
 
@@ -412,5 +424,18 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
     }
   }
 
-  return { projects, jobs, runs, tasks, questions, completion, agentProfiles, events: createEventsApi(call, features, closed !== undefined ? { closed } : {}) }
+  const agents: AgentsApi = {
+    list: async (o) => {
+      const listed = await body<unknown>('agents-list', {}, readOptions(o))
+      if (!Array.isArray(listed)) throw unexpected('agents-list', 'something that is not a list of agents')
+      return { items: listed as Agent[] }
+    },
+    inspect: async (agentId, o) => {
+      const found = await body<unknown>('agents-inspect', { agent: need('agentId', agentId) }, readOptions(o))
+      if (!isRecord(found)) throw unexpected('agents-inspect', 'something that is not an agent')
+      return found as unknown as AgentDetail
+    }
+  }
+
+  return { projects, jobs, runs, tasks, questions, completion, agentProfiles, agents, events: createEventsApi(call, features, closed !== undefined ? { closed } : {}) }
 }

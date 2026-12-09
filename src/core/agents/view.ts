@@ -1,0 +1,113 @@
+// The agents as `astera agents list` and `inspect` show them (universal agents Task 6): one row per catalog entry, then
+// one per registration that matches no preset (`custom.<ext id>`), each with the accounts or registrations that are
+// its instances and the roles it may take. Pure: nothing here starts a process or reads a file, so the Host, the CLI's
+// `agents capabilities --json` and the later eligibility read all build the same rows.
+import { ACP_CONTRACT, EVIDENCE, type EvidenceRecord } from './evidence'
+import { BUILTIN_CATALOG, catalogIdOf, customEntry } from './catalog'
+import { resolveAgent, type AdmissionContext, type AgentInstance, type RoleAdmission } from './resolve'
+import { ROLES, type AgentCapabilities, type AgentDescriptor, type AgentKind, type CatalogEntry, type Role } from './types'
+import type { Provider } from '../providers/meta'
+import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+
+export interface AgentRow {
+  agentId: string
+  name: string
+  kind: AgentKind
+  stage: CatalogEntry['stage']
+  source: AgentDescriptor['source']
+  instances: AgentInstance[]
+  roles: Record<Role, RoleAdmission>
+  notice?: string
+}
+
+/** A row with every capability of its entry and the evidence records its statuses rest on (`agents inspect`). */
+export interface AgentDetail extends AgentRow {
+  capabilities: AgentCapabilities
+  evidence: Omit<EvidenceRecord, 'agentId'>[]
+}
+
+/** An account as the rows read it: which provider's. */
+export interface AccountRef {
+  id: string
+  provider: Provider
+}
+
+/** Why a row with no instance takes no role: a native agent needs an account, an ACP one a registration. */
+const NO_ACCOUNT = 'AUTH_REQUIRED: no account of this provider is in Astera; add one in Settings › Accounts'
+const NO_REGISTRATION = 'NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents'
+
+/** The registration as an instance: its id, name, command, arguments and preset, and nothing else it may hold. */
+function externalOf(r: ExternalReviewer): AgentInstance {
+  const preset = presetOf(r)
+  return { kind: 'external', id: r.id, name: r.name, command: r.command, args: [...r.args], ...(preset !== null ? { preset } : {}) }
+}
+
+function rowOf(entry: CatalogEntry, instances: AgentInstance[], ctx: AdmissionContext): AgentRow {
+  const roles =
+    instances.length > 0
+      ? resolveAgent(entry, instances[0], ctx).roles
+      : (Object.fromEntries(
+          ROLES.map((role) => [
+            role,
+            { role, eligible: false, status: entry.capabilities.roles[role].status, reason: entry.kind === 'native' ? NO_ACCOUNT : NO_REGISTRATION }
+          ])
+        ) as Record<Role, RoleAdmission>)
+  return {
+    agentId: entry.id,
+    name: entry.name,
+    kind: entry.kind,
+    stage: entry.stage,
+    source: entry.source,
+    instances,
+    roles,
+    ...(entry.notice !== undefined ? { notice: entry.notice } : {})
+  }
+}
+
+/** Catalog entries first in catalog order, then `custom.*` in registration order. A native entry's one instance holds
+ *  every account of its provider; an ACP entry has one instance per registration of it. A row's roles are its first
+ *  instance's, resolved with nothing installed asked (not checked) outside any sandbox. */
+export function agentRows(input: { accounts: AccountRef[]; registrations: ExternalReviewer[]; platform: NodeJS.Platform }): AgentRow[] {
+  const ctx: AdmissionContext = { platform: input.platform, jobSandboxed: false, callerSandboxed: false }
+  const rows: AgentRow[] = []
+  for (const entry of BUILTIN_CATALOG) {
+    const instances: AgentInstance[] = []
+    if (entry.provider !== undefined) {
+      const accountIds = input.accounts.filter((a) => a.provider === entry.provider).map((a) => a.id)
+      if (accountIds.length > 0) instances.push({ kind: 'account', provider: entry.provider, accountIds })
+    } else {
+      for (const r of input.registrations) if (catalogIdOf(r) === entry.id) instances.push(externalOf(r))
+    }
+    rows.push(rowOf(entry, instances, ctx))
+  }
+  for (const r of input.registrations) {
+    const id = catalogIdOf(r)
+    if (id.startsWith('custom.')) rows.push(rowOf(customEntry(id, r.name), [externalOf(r)], ctx))
+  }
+  return rows
+}
+
+/** The row an id names: a catalog id, `custom.<ext id>`, or a bare ext id, which is the row its registration is under. */
+export function findAgent(rows: readonly AgentRow[], id: string): AgentRow | undefined {
+  if (/^ext_[0-9a-f]{8}$/.test(id)) return rows.find((r) => r.instances.some((i) => i.kind === 'external' && i.id === id))
+  return rows.find((r) => r.agentId === id)
+}
+
+/** The row with its entry's capabilities and evidence: a custom agent's are the generic ACP contract's. */
+export function agentDetail(row: AgentRow): AgentDetail {
+  const custom = row.agentId.startsWith('custom.')
+  const entry = custom ? customEntry(row.agentId, row.name) : BUILTIN_CATALOG.find((e) => e.id === row.agentId)
+  if (entry === undefined) throw new Error(`no catalog entry for ${row.agentId}`)
+  const evidence = custom
+    ? ACP_CONTRACT.map((r) => ({ capability: r.capability, evidence: r.evidence }))
+    : EVIDENCE.filter((r) => r.agentId === row.agentId).map((r) => ({ capability: r.capability, evidence: r.evidence }))
+  return { ...row, capabilities: entry.capabilities, evidence }
+}
+
+export type AgentCommandName = 'agents-list' | 'agents-inspect' | 'agents-doctor'
+
+/** The three commands as the Host answers them (host/agents.ts); the command layer only refuses a probe to an agent
+ *  first. `accounts` is the command layer's account list, read only by the commands that need it. */
+export interface AgentCommands {
+  command(a: { cmd: AgentCommandName; args: Record<string, unknown>; accounts(): Promise<AccountRef[]> }): Promise<{ status: number; body: unknown }>
+}

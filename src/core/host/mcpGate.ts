@@ -38,7 +38,11 @@ export const MCP_READ_COMMANDS = [
   'runs-changed-files',
   'runs-diff',
   // list_agent_profiles (Agent Profiles design §6): read only; the profiles change only from the app and the CLI.
-  'agent-profiles-list'
+  'agent-profiles-list',
+  // list_agents (universal agents Task 6): the agents and their roles, and one with its evidence. Neither starts a
+  // process; agents-doctor does, so it is not listed.
+  'agents-list',
+  'agents-inspect'
 ] as const
 
 export const MCP_CONTROL_COMMANDS = [

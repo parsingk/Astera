@@ -166,6 +166,7 @@ export { JOB_SOURCE } from './commandSources'
 import { pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
 import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
+import type { AgentCommands } from '../agents/view'
 
 /** One row of `listAccounts`. Named only because the declaration below is a union and repeating the
  *  shape on both sides invites the two halves to drift. */
@@ -765,6 +766,10 @@ export interface OrchServerDeps {
    *  `tasks-get` total. **Only the Host injects it**, from its token store (host/tokens/store.ts): it reads the sessions.
    *  Absent, the two leave their token fields out. */
   spentTokens?(): readonly SpentTokens[]
+  /** The agents Astera knows (universal agents Task 6): `agents-list`, `agents-inspect` and `agents-doctor`, over the
+   *  catalog and the registrations in app-settings.json. **Only the Host injects it** (host/agents.ts); absent, the three
+   *  answer 409. */
+  agents?: AgentCommands
 }
 
 /** A plugin as the early refusal reads it (plugin Phase 5 C7). */
@@ -5530,6 +5535,22 @@ export async function handleCommand(
     // CLI 는 자기 버전을 빌드에서 받아 알고 있다(§4) — 여기서 답하는 것은 앱 쪽 값이다.
     case 'version':
       return okBody({ version: deps.appVersion?.() ?? null, protocol: CLI_PROTOCOL })
+    /**
+     * The agents Astera knows (universal agents Task 6), answered by the Host's agents (host/agents.ts). list and
+     * inspect start nothing; doctor asks a program its version. `--probe` starts the agent and opens a session with it,
+     * which is a person's to do, so it is refused to an agent's shell, an MCP client and a plugin by the same check
+     * `tasks dismiss` makes, before anything is read or started.
+     */
+    case 'agents-list':
+    case 'agents-inspect':
+    case 'agents-doctor': {
+      if (routed === 'agents-doctor' && args.probe !== undefined && agentCaller(caller))
+        return denied(
+          withUnsaidNote(caller, 'agents doctor --probe is for a person: it starts the agent and opens a session with it. Run it from the app or your own shell, not from inside an agent session')
+        )
+      if (!deps.agents) return conflict('the agents are answered by the Astera Host')
+      return deps.agents.command({ cmd: routed, args, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+    }
     // 공개 이름(phase C). 같은 목록이고, 공개 표면의 칸은 publicFor(packages/client/src/shape.ts)가 가린다.
     case 'accounts':
     case 'accounts-list': {

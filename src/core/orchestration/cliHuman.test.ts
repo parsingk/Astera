@@ -752,6 +752,13 @@ describe('quietFor', () => {
     expect(quietFor({ running: true, jobs: 3 })).toBe('')
     expect(quietFor({ cli: '1.0.0', app: null })).toBe('')
   })
+
+  // Universal agents Task 6: an agent's id is its agentId, the value `agents inspect --agent` takes
+  it('agents list prints each agentId', () => {
+    expect(quietFor({ agents: [{ agentId: 'claude', instances: [{ kind: 'account' }] }, { agentId: 'custom.ext_00c0ffee', instances: [{ kind: 'external', id: 'ext_00c0ffee' }] }] }, 'agents-list')).toBe(
+      'claude\ncustom.ext_00c0ffee'
+    )
+  })
 })
 
 // Plugin Phase 4 J21: the job-source commands as a person reads them

@@ -376,8 +376,10 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
         )
     }
   }
-  const read = await hostRead(link, t.cmd, t.name, t.args(args), typeof input.requestId === 'string' ? input.requestId : undefined)
-  if (!read.ok) return errorResult(read.code, read.message, t.cmd, read.body)
+  // The command this input reads: list_agents given an agent reads that one agent (ToolDef.cmdFor)
+  const cmd = t.cmdFor?.(args) ?? t.cmd
+  const read = await hostRead(link, cmd, t.name, t.args(args), typeof input.requestId === 'string' ? input.requestId : undefined)
+  if (!read.ok) return errorResult(read.code, read.message, cmd, read.body)
   const { shaped, replayed } = read
   // A list tool orders its rows and cuts the page the cursor names (lists.ts); `truncated`, `total`
   // and `nextCursor` sit beside the list.
@@ -388,9 +390,9 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
   // MCP structured content is an object: a list goes under its name, as in the CLI's `data`.
   let data =
     cut === null
-      ? dataFor(t.cmd, shaped)
+      ? dataFor(cmd, shaped)
       : {
-          ...dataFor(t.cmd, cut.list),
+          ...dataFor(cmd, cut.list),
           ...(cut.truncated ? { truncated: true, total: cut.total } : {}),
           ...(cut.nextCursor !== undefined ? { nextCursor: cut.nextCursor } : {})
         }
@@ -460,10 +462,11 @@ async function runtimeTool(runtimes: McpRuntimes | undefined, t: ToolDef, input:
  *  is the third check, there. */
 async function linkForCall(a: { link: HostLink; runtimes?: McpRuntimes }, t: ToolDef, input: Record<string, unknown>): Promise<HostLink | CallToolResult> {
   if (typeof input.runtimeId !== 'string') return a.link
-  if (remoteTarget(t.cmd) === 'no')
+  const cmd = t.cmdFor?.(input) ?? t.cmd
+  if (remoteTarget(cmd) === 'no')
     return errorResult('RUNTIME_CAPABILITY_MISSING', `${t.name} works on this machine only; leave runtimeId out`)
   if (!a.runtimes) return errorResult('RUNTIME_CAPABILITY_MISSING', 'this MCP server reaches no paired Runtime')
-  const refused = await a.runtimes.refusal(t.cmd, input)
+  const refused = await a.runtimes.refusal(cmd, input)
   if (refused !== null) return errorResult('PERMISSION_DENIED', refused)
   const link = await a.runtimes.linkFor(input.runtimeId)
   if ('code' in link) return errorResult(link.code, link.message)

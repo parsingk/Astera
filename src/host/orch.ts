@@ -599,6 +599,9 @@ export function createHostOrch(a: {
   /** What this Host's sessions spent (observe mode design §10), from its token store (host/tokens/store.ts), passed
    *  through to `hostOrchDeps`. Absent: `runs get` and `tasks-get` carry no tokens. */
   spentTokens?: OrchServerDeps['spentTokens']
+  /** The agents Astera knows (universal agents Task 6, host/agents.ts), passed through to `hostOrchDeps`. Absent: the
+   *  three `agents-*` commands answer 409. */
+  agents?: OrchServerDeps['agents']
   /** How It Works records (MCP P2-C), passed through to `hostOrchDeps`. Absent: the `understanding-*`
    *  commands answer 409. */
   readUnderstanding?: OrchServerDeps['readUnderstanding']
@@ -962,6 +965,7 @@ export function createHostOrch(a: {
       ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
       ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
       ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
+      ...(a.agents ? { agents: a.agents } : {}),
       workUnits: a.workUnits?.() ?? null,
       ...(a.journal ? { journalTimeline: (runId: string, st: OrchState) => a.journal!.timeline(runId, st) } : {}),
       onEffect: () => {

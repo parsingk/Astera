@@ -20,15 +20,16 @@ const TOOLS = [
   'get_pr_status', 'get_ci', 'get_issue', 'create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run',
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
-  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool'
+  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
  *  design §2.8); list_job_sources answers the few sources whole, and list_source_items is paged by the source, with the
  *  source's own cursor (plugin 4b R4). */
 // list_agent_profiles answers this machine's few profiles whole (Agent Profiles design §6), list_plugin_tools the few tools
-// the running plugins offer (at most 20 a plugin, plugin agent tools design §1).
-const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools'])
+// the running plugins offer (at most 20 a plugin, plugin agent tools design §1), list_agents the seven catalog agents and at
+// most ten registered ones (universal agents Task 6).
+const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools', 'list_agents'])
 
 async function connected(link: HostLink) {
   const server = createMcpServer({ link, version: '1.4.1', log: () => {} })
@@ -761,6 +762,37 @@ describe('the MCP server', () => {
     expect(tools.map((t) => t.name).filter((n) => n.includes('profile'))).toEqual(['list_agent_profiles'])
   })
 
+  // Universal agents Task 6: the agents and the roles each may take, read only; an `agent` reads one with its evidence
+  it('list_agents reads agents-list, and with an agent agents-inspect, and is a read', async () => {
+    const row = { agentId: 'opencode', name: 'OpenCode', kind: 'acp', stage: 'stable', source: 'builtin', instances: [], roles: {} }
+    const { link, calls } = answering({
+      'agents-list': { status: 200, body: [row] },
+      'agents-inspect': { status: 200, body: { ...row, capabilities: {}, evidence: [] } }
+    })
+    const client = await connected(link)
+    const listed = await client.callTool({ name: 'list_agents', arguments: {} })
+    expect(listed.isError, JSON.stringify(listed.content)).toBeFalsy()
+    expect(listed.structuredContent).toEqual({ agents: [row] })
+    const one = await client.callTool({ name: 'list_agents', arguments: { agent: 'opencode' } })
+    expect(one.isError, JSON.stringify(one.content)).toBeFalsy()
+    expect(one.structuredContent).toEqual({ ...row, capabilities: {}, evidence: [] })
+    expect(calls).toEqual([
+      { cmd: 'agents-list', args: {}, request: undefined },
+      { cmd: 'agents-inspect', args: { agent: 'opencode' }, request: undefined }
+    ])
+    const { tools } = await client.listTools()
+    expect(tools.find((t) => t.name === 'list_agents')?.annotations?.readOnlyHint).toBe(true)
+    // agents doctor starts a program: no tool sends it
+    expect(tools.map((t) => t.name).filter((n) => n.includes('agent') && !n.includes('profile'))).toEqual(['list_agents'])
+  })
+
+  it('list_agents names the command it sent in a refusal', async () => {
+    const { link } = answering({ 'agents-inspect': { status: 404, body: { error: 'unknown agent: nope' } } })
+    const r = await (await connected(link)).callTool({ name: 'list_agents', arguments: { agent: 'nope' } })
+    expect(r.isError).toBe(true)
+    expect(errorOf(r)).toMatchObject({ code: 'NOT_FOUND' })
+  })
+
   it("create_task without an accountId uses the Job's coordinator account", async () => {
     const { link, calls } = answering({ 'jobs-get': { status: 200, body: { id: 'job_1', coordinatorAccountId: 'coord_1' } } })
     const client = await connected(link)
@@ -1451,9 +1483,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists forty-two tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists forty-three tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(42)
+    expect(tools).toHaveLength(43)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

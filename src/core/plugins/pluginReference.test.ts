@@ -62,8 +62,9 @@ const CHECKED: readonly string[] = [API, MIGRATION, GUIDE, STUB, TEMPLATE]
 /** Names a checked page cites that do not exist on purpose: old names on the migration page, and what the SDK does not
  *  offer. Each must appear in a checked page and must not be a real name. */
 const ALLOW: ReadonlySet<string> = new Set<string>([
-  // The reference says this namespace is closed to plugins
-  'ctx.astera.agentProfiles'
+  // The reference says these namespaces are closed to plugins
+  'ctx.astera.agentProfiles',
+  'ctx.astera.agents'
 ])
 /** What an agent session refuses: the Host's plugin changes that are CLI verbs, and `dev`, which the CLI refuses itself.
  *  The guide shows none of them as a command to type. */

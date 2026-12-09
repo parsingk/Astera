@@ -460,7 +460,8 @@ const NOT_FORWARDED = [
   'jobSources',
   'pluginTools',
   'completionChecks',
-  'spentTokens'
+  'spentTokens',
+  'agents'
 ] as const
 
 /** Every name the groups above classify between them. Nothing is unsupplied any more: the four
@@ -623,7 +624,10 @@ const EFFECTFUL: Record<Classified, boolean> = {
   completionChecks: false,
   // NOT_FORWARDED as well (observe mode design §10): a read of this Host's token store, never the app's. It leaves
   // nothing outside the call.
-  spentTokens: false
+  spentTokens: false,
+  // NOT_FORWARDED as well (universal agents Task 6): this Host's agents, never the app's. list and inspect read; doctor
+  // runs a program's version flag and its probe a session it ends, in a folder it removes. None leaves anything behind.
+  agents: false
 }
 
 /** The names an action really travels under, narrowed to the effectful ones — the NESTED groups
@@ -760,6 +764,8 @@ export function hostOrchDeps(a: {
   /** What this Host's sessions spent (observe mode design §10), its token store's. Absent: `runs-get` and `tasks-get`
    *  leave their token fields out. */
   spentTokens?: OrchServerDeps['spentTokens']
+  /** This Host's agents (universal agents Task 6, host/agents.ts). Absent: the three `agents-*` commands answer 409. */
+  agents?: OrchServerDeps['agents']
   /** The Host's own session work units (HOST_TRACKS, E2 §5), asked whether it is their writer at every
    *  call. Null or absent (no spawner): `trackingEnabled` and `sessionTasks.*` only forward, as before. */
   workUnits?: (Pick<HostWorkUnits, 'isWriter' | 'trackingEnabled'> & {
@@ -1355,6 +1361,7 @@ export function hostOrchDeps(a: {
     ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
     ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
     ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
+    ...(a.agents ? { agents: a.agents } : {}),
     ...(a.checkWaits
       ? {
           enterCheckWait: (runId: string, sessionId: string) => a.checkWaits!.enter(runId, sessionId),

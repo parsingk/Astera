@@ -43,6 +43,11 @@ import { issueContext } from '../github/issueSource'
 import { sourcedObjective } from '../sources/objective'
 import type { AgentProfile } from '../agentProfiles/types'
 import { readAgentProfiles, writeAgentProfiles } from '../agentProfiles/store'
+import { createHostAgents } from '../../host/agents'
+import type { ExternalReviewer } from '../settings/externalReviewers'
+import type { ProcFactory } from '../sessions/proc'
+import type { checkAgentVersion } from '../acp/version'
+import type { probeReviewer } from '../acp/probe'
 
 const NOW = '2026-08-04T00:00:00.000Z'
 
@@ -11498,5 +11503,166 @@ describe('external-work-start', () => {
     await call(deps, 'runs-stop', { id: runId }, APP_CALLER)
     expect(released).toEqual([])
     expect(deps.getState().dispatches.every((d) => d.endedAt !== undefined)).toBe(true)
+  })
+})
+
+// Universal agents Task 6: `agents list`, `agents inspect` and `agents doctor`, answered by the Host's agents
+// (host/agents.ts) over the catalog. list and inspect start nothing; doctor asks a version; --probe is a person's.
+describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const AGY: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const CUSTOM: ExternalReviewer = { id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  const setup = (o: { registrations?: ExternalReviewer[]; installed?: boolean; settings?: () => Promise<ExternalReviewer[]> } = {}) => {
+    const spawn = vi.fn<ProcFactory>(() => {
+      throw new Error('nothing may be started')
+    })
+    const version = vi.fn(async (_a: { command: string; args: string[] }, _o: { fresh?: boolean }) => ({ version: '1.5.27', min: null, refusal: null }))
+    const locate = vi.fn(async () => o.installed ?? true)
+    const probe = vi.fn(async (_a: { reviewer: { command: string } }) => ({ ok: true as const, agent: { name: 'agy' }, cliVersion: '1.5.27' }))
+    const agents = createHostAgents({
+      registrations: o.settings ?? (async () => o.registrations ?? []),
+      platform: 'win32',
+      env: () => ({}),
+      spawn,
+      clientVersion: 'test',
+      locate,
+      version: version as unknown as typeof checkAgentVersion,
+      probe: probe as unknown as typeof probeReviewer,
+      tempDir: async () => ({ path: 'D:/tmp/probe', remove: async () => {} })
+    })
+    const deps = Object.assign(makeDeps(), { agents })
+    const as = (caller: Caller, cmd: string, args: Record<string, unknown> = {}) => handleCommand(deps, caller, cmd, args)
+    const person: Caller = { sessionId: '', role: 'cli' }
+    return { deps, spawn, version, locate, probe, as, person }
+  }
+  const noneStarted = (s: ReturnType<typeof setup>): void => {
+    expect(s.spawn).not.toHaveBeenCalled()
+    expect(s.version).not.toHaveBeenCalled()
+    expect(s.probe).not.toHaveBeenCalled()
+    expect(s.locate).not.toHaveBeenCalled()
+  }
+
+  it('agents-list answers every row and starts no process, for an agent session too', async () => {
+    const s = setup({ registrations: [AGY, CUSTOM] })
+    for (const caller of [s.person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }]) {
+      const r = await s.as(caller, 'agents-list')
+      expect(r.status).toBe(200)
+      const rows = r.body as Array<{ agentId: string; instances: unknown[] }>
+      expect(rows.map((x) => x.agentId)).toEqual([
+        'claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'custom.ext_00c0ffee'
+      ])
+      // makeDeps' one account is a Codex account
+      expect(rows[1].instances).toEqual([{ kind: 'account', provider: 'codex', accountIds: ['acc1'] }])
+      expect(rows[0].instances).toEqual([])
+    }
+    noneStarted(s)
+  })
+
+  it('agents-inspect answers one row with its capabilities and evidence, starting nothing', async () => {
+    const s = setup({ registrations: [AGY] })
+    const r = await s.as(s.person, 'agents-inspect', { agent: 'google-antigravity' })
+    expect(r.status).toBe(200)
+    const body = r.body as { agentId: string; instances: unknown[]; capabilities: { roles: { worker: { status: string } } }; evidence: unknown[] }
+    expect(body.agentId).toBe('google-antigravity')
+    expect(body.instances).toHaveLength(1)
+    expect(body.capabilities.roles.worker.status).toBe('unverified')
+    expect(body.evidence.length).toBeGreaterThan(0)
+    expect((await s.as(s.person, 'agents-inspect', { agent: 'ext_0a1b2c3d' })).body).toMatchObject({ agentId: 'google-antigravity' })
+    noneStarted(s)
+  })
+
+  it('agents-inspect without --agent is 400, and an id nothing has is 404', async () => {
+    const s = setup()
+    expect((await s.as(s.person, 'agents-inspect')).status).toBe(400)
+    expect((await s.as(s.person, 'agents-inspect', { agent: 'nope' })).status).toBe(404)
+    expect((await s.as(s.person, 'agents-inspect', { agent: 'custom.ext_00c0ffee' })).status).toBe(404)
+    noneStarted(s)
+  })
+
+  it('agents-doctor of a native agent is 400 and says it is checked in Settings › Accounts', async () => {
+    const s = setup()
+    for (const agent of ['claude', 'codex']) {
+      const r = await s.as(s.person, 'agents-doctor', { agent })
+      expect(r.status).toBe(400)
+      expect(JSON.stringify(r.body)).toContain('Settings › Accounts')
+    }
+    noneStarted(s)
+  })
+
+  it("agents-doctor checks each registration's command afresh and starts no session", async () => {
+    const second = { ...AGY, id: 'ext_11111111', command: 'C:/tools/agy.exe' }
+    const s = setup({ registrations: [AGY, second, CUSTOM] })
+    const r = await s.as({ sessionId: 'sess_agent', role: 'cli' }, 'agents-doctor', { agent: 'google-antigravity' })
+    expect(r.status).toBe(200)
+    expect(r.body).toEqual({
+      agentId: 'google-antigravity',
+      checks: [
+        { registrationId: 'ext_0a1b2c3d', command: 'agy', installed: true, version: '1.5.27', min: null, refusal: null },
+        { registrationId: 'ext_11111111', command: 'C:/tools/agy.exe', installed: true, version: '1.5.27', min: null, refusal: null }
+      ]
+    })
+    expect(s.version).toHaveBeenCalledTimes(2)
+    for (const c of s.version.mock.calls) expect(c[1]).toMatchObject({ fresh: true, platform: 'win32' })
+    expect(s.spawn).not.toHaveBeenCalled()
+    expect(s.probe).not.toHaveBeenCalled()
+  })
+
+  it("agents-doctor with nothing registered checks the catalog's launch command, and takes a bare ext id", async () => {
+    const s = setup({ registrations: [CUSTOM] })
+    const r = await s.as(s.person, 'agents-doctor', { agent: 'opencode' })
+    expect(r.body).toEqual({ agentId: 'opencode', checks: [{ command: 'opencode', installed: true, version: '1.5.27', min: null, refusal: null }] })
+    expect(s.version.mock.calls[0][0]).toMatchObject({ command: 'opencode', args: ['acp'] })
+    const custom = await s.as(s.person, 'agents-doctor', { agent: 'ext_00c0ffee' })
+    expect(custom.body).toMatchObject({ agentId: 'custom.ext_00c0ffee', checks: [{ registrationId: 'ext_00c0ffee', command: '/opt/x', installed: true }] })
+    expect((await s.as(s.person, 'agents-doctor', { agent: 'ext_99999999' })).status).toBe(404)
+  })
+
+  it('agents-doctor of a program not found says NOT_INSTALLED and asks it nothing', async () => {
+    const s = setup({ registrations: [AGY], installed: false })
+    const r = await s.as(s.person, 'agents-doctor', { agent: 'google-antigravity' })
+    const check = (r.body as { checks: Array<Record<string, unknown>> }).checks[0]
+    expect(check).toMatchObject({ registrationId: 'ext_0a1b2c3d', command: 'agy', installed: false, version: null, min: null })
+    expect(String(check.refusal)).toContain('NOT_INSTALLED')
+    expect(s.version).not.toHaveBeenCalled()
+  })
+
+  it('agents-doctor --probe from an agent session, an MCP client or a plugin is 403, and nothing is started', async () => {
+    const s = setup({ registrations: [AGY] })
+    for (const caller of [{ sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }, { sessionId: '', role: 'plugin' as const }]) {
+      const r = await s.as(caller, 'agents-doctor', { agent: 'google-antigravity', probe: true })
+      expect(r.status, JSON.stringify(caller)).toBe(403)
+      expect(JSON.stringify(r.body)).toContain('is for a person')
+    }
+    noneStarted(s)
+  })
+
+  it("agents-doctor --probe from a person's shell or the app probes each registration in a folder of its own", async () => {
+    const s = setup({ registrations: [AGY] })
+    for (const caller of [s.person, { sessionId: APP_CALLER }]) {
+      const r = await s.as(caller, 'agents-doctor', { agent: 'google-antigravity', probe: true })
+      expect(r.status).toBe(200)
+      expect((r.body as { checks: Array<Record<string, unknown>> }).checks[0]).toMatchObject({
+        registrationId: 'ext_0a1b2c3d',
+        probe: { ok: true, agent: { name: 'agy' }, cliVersion: '1.5.27' }
+      })
+    }
+    expect(s.probe).toHaveBeenCalledTimes(2)
+    expect(s.probe.mock.calls[0][0]).toMatchObject({ reviewer: { command: 'agy', args: ['acp'], preset: 'antigravity' }, cwd: 'D:/tmp/probe', platform: 'win32' })
+  })
+
+  it('a registration list that cannot be read answers 409 naming the file', async () => {
+    const s = setup({
+      settings: async () => {
+        throw new RepairNeeded('app-settings.json is not a valid settings file; open Astera to repair it', 'app-settings.json')
+      }
+    })
+    const r = await s.as(s.person, 'agents-list')
+    expect(r.status).toBe(409)
+    expect(r.body).toMatchObject({ repair: 'app-settings.json' })
+  })
+
+  it('without the Host’s agents, the three answer 409', async () => {
+    const deps = makeDeps()
+    for (const cmd of ['agents-list', 'agents-inspect', 'agents-doctor']) expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, cmd, { agent: 'opencode' })).status, cmd).toBe(409)
   })
 })

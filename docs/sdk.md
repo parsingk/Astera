@@ -154,6 +154,7 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 | `questions` | `questions.list`, `questions.get`, `questions.answer` | `astera questions list`, `get`, `answer` |
 | `completion` | `completion.get` | MCP's `get_completion` |
 | `agentProfiles` | `agentProfiles.list`, `agentProfiles.get` | `astera agent-profiles list`, `show` |
+| `agents` | `agents.list`, `agents.inspect` | `astera agents list`, `inspect` |
 | `events` | `events.list`, `events.cursor`, `events.subscribe` | no command ([Events](#events)) |
 
 Answers come in the public shapes the CLI prints with `--json`, typed: `Project`, `Job`, `Run`, `Task`, `Question`,
@@ -348,6 +349,27 @@ answered as your own shell is, and is not asked.
 const { items } = await astera.agentProfiles.list()
 const reviewer = items.find((p) => p.name === 'Reviewer' && p.status === 'active')
 if (reviewer) await astera.tasks.create({ jobId, spec: 'Review the change', agentProfileId: reviewer.id })
+```
+
+### Agents
+
+`agents.list()` answers every agent Astera knows, as `astera agents list` does: the built-in ones in a fixed order
+(`claude`, `codex`, `google-antigravity`, `deepseek-harness`, `opencode`, `gemini-cli`, `github-copilot-cli`), then each
+agent registered in Settings › Agents that matches no preset, as `custom.<ext id>`. Each is an `Agent`: `agentId`,
+`name`, `kind` (`native` or `acp`), `stage`, `notice` when there is one, `instances` (a native agent's accounts, or the
+registrations of an ACP agent with their `ext_` id, command and arguments, never an environment value) and `roles`:
+`interactive`, `coordinator`, `worker` and `reviewer`, each with `status`, `eligible` and the `reason` when it is not.
+A status is `supported` only where a run with a real account showed it; otherwise it is `unverified` or `unsupported`.
+An agent with no account or registration is eligible for nothing, and its reason starts with AUTH_REQUIRED or
+NOT_REGISTERED, which are reasons and not error codes. `agents.inspect(agentId)` answers one, by its `agentId` or a registration's `ext_` id, as an
+`AgentDetail`: the same fields with every capability and the `evidence` records its statuses rest on. An unknown id is
+`NOT_FOUND`. Neither starts anything, and neither says whether a program is installed: `astera agents doctor` asks
+that, from a person's shell. A Host from before the agents answers both with `VERSION_MISMATCH`.
+
+```ts
+const { items } = await astera.agents.list()
+const workers = items.filter((a) => a.roles.worker.eligible).map((a) => a.agentId)
+console.log(workers)
 ```
 
 ### Completion

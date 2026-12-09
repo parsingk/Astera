@@ -975,6 +975,9 @@ astera higgsfield use --account <id|label|email>
 astera ext     list
 astera ext     sync
 astera agents  capabilities
+astera agents  list
+astera agents  inspect --agent <agentId|ext id>
+astera agents  doctor  --agent <agentId|ext id> [--probe]
 
 astera agent-profiles list
 astera agent-profiles show    --id <profileId|name>
@@ -1460,6 +1463,43 @@ account has its own different copy, which is left alone until you replace it in 
 the items in `error.details`. Running it twice changes nothing the second time. A damaged registry or
 `accounts.json` is a 6, and the message names the file.
 
+**`agents list` names every agent Astera knows and the roles each may take.** The built-in ones come first in a fixed
+order: `claude` and `codex` (native, on your accounts), then `google-antigravity`, `deepseek-harness`, `opencode`,
+`gemini-cli` and `github-copilot-cli` (over ACP, on the agents registered in Settings › Agents). After them comes each
+registered agent that matches no preset, as `custom.<ext id>`. Each row carries `kind`, `stage` (`stable`, `preview`
+or `legacy`), `notice` when there is one (Gemini CLI's says that Antigravity CLI is its successor), `instances` and
+`roles`. A native agent's instance holds every account of its provider; an ACP agent has one instance per
+registration, with its `ext_` id, name, command and arguments and never an environment value. `roles` has
+`interactive`, `coordinator`, `worker` and `reviewer`, each with `status`, `eligible` and the `reason` when it is not
+eligible. A status is `supported` only where a run with a real account showed it, `unverified` where only contract
+tests did or nothing has, and `unsupported` where Astera does not do it: an unknown is never shown as supported. An
+agent with no account or registration is eligible for nothing, and its reason starts with `AUTH_REQUIRED` (add an
+account) or `NOT_REGISTERED` (register it). The rows are under `data.agents`. Nothing is started, and whether a
+program is installed is not checked; `agents doctor` asks that.
+
+**`agents inspect --agent <agentId|ext id>` shows one agent whole**: its row, every capability with its status,
+value and reason, and `evidence`, the records its statuses rest on, each a contract test or a run with a real account,
+with its reference and date. `--agent` takes an id from `agents list`, or a registration's `ext_` id, which names the
+row the registration is under. A registered agent that matches no preset rests on the generic ACP contract tests only.
+An id nothing has is a 4. Like `list`, it starts nothing, and an agent session and MCP (`list_agents`) may read both.
+
+**`agents doctor --agent <agentId|ext id>` asks an ACP agent's program whether it is there and new enough**, afresh,
+with nothing remembered from an earlier start. It looks for the program the way a start finds it and, when it is
+there, runs it with its version flag and nothing else. Each registration of the agent is one entry of `checks`, with
+its `registrationId`, `command`, `installed`, the `version` it printed, the oldest Astera starts (`min`) and `refusal`
+when it may not start, ending in its code (`NOT_INSTALLED` or `UNSUPPORTED_VERSION`). An agent with no registration is
+checked by the catalog's own launch command, such as `opencode acp`. An agent whose preset knows no way to ask (Gemini
+CLI, GitHub Copilot CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
+and naming one is a 2. **`--probe` also starts each registration and opens an ACP session with it**, in an empty
+folder of its own that is removed afterwards, as **Test** does in Settings › Agents, and adds what it said as
+`probe`. Starting an agent is a person's to do, so `--probe` from inside an agent session, from MCP or from a plugin
+is refused with a 5 before anything starts.
+
+**`agents capabilities` stays the provider table**, one row per kind of worker, with no Host. Its output is the
+table alone, the same with or without `--human`. **Given `--json` in so many words, `data` also carries `agents`**:
+the rows `agents list` gives, built from this profile's accounts and registrations without a Host. A damaged
+`accounts.json` or `app-settings.json` is then a 6, and `error.details.repair` names the file.
+
 **`agent-profiles` keeps the agent profiles**: each a name for a set of accounts (one provider's, in the order
 they are tried), the shared MCP servers its sessions leave out and a permission choice: `inherit` (Astera's
 setting), `bypass` (run without permission checks) or `ask` (run with permission checks). Skills and commands are
@@ -1895,11 +1935,11 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-forty-four tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+forty-five tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+and regenerate one, list the agent profiles and the agents, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
 Settings (CLI tab). The six Job tools that change something (`create_job`, `create_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and

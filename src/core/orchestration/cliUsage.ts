@@ -207,7 +207,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'mcp-serve': {
     summary: 'serve Astera to an MCP client over stdio',
     detail:
-      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-four tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
+      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-five tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
   },
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
@@ -890,7 +890,28 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'agents-capabilities': {
     summary: 'what each kind of worker can do: claude, codex, and an external agent over ACP',
     detail:
-      "One row per kind of worker, with resume (continued after a restart), toolApproval (interactive: in the agent's own terminal; astera: Astera answers by the permission mode, or puts it to the person), structuredStream, limits (usage limits detected), usageMeter, accountRolling, cancel, models and sandbox. A capability a worker lacks is missing, never emulated. An external agent is any agent registered in Settings, Agents, such as OpenCode; it works a Task given --external-agent on tasks add. It needs no Host and no app."
+      "One row per kind of worker, with resume (continued after a restart), toolApproval (interactive: in the agent's own terminal; astera: Astera answers by the permission mode, or puts it to the person), structuredStream, limits (usage limits detected), usageMeter, accountRolling, cancel, models and sandbox. A capability a worker lacks is missing, never emulated. An external agent is any agent registered in Settings, Agents, such as OpenCode; it works a Task given --external-agent on tasks add. Given --json in so many words, `data` also carries `agents`, the rows `agents list` gives, built from the profile's accounts and registrations; without it the output is the table alone. It needs no Host and no app."
+  },
+  // Answered by the Host (universal agents Task 6, host/agents.ts): the catalog's agents. list and inspect start nothing.
+  'agents-list': {
+    summary: 'every agent Astera knows, with its accounts or registrations and the roles each may take',
+    detail:
+      "The built-in agents in a fixed order (claude, codex, google-antigravity, deepseek-harness, opencode, gemini-cli, github-copilot-cli), then each registered agent that matches no preset as `custom.<ext id>`. Each with `kind` (native or acp), `stage` (stable, preview or legacy), `notice` when there is one, `instances` (a native agent's accounts, one per provider; an ACP agent's registrations from Settings › Agents, each with its id, command and arguments, never an environment value) and `roles`: interactive, coordinator, worker and reviewer, each with `status` (supported only with a real-account record, otherwise unverified or unsupported), `eligible` and the `reason` when not. An agent with no account or registration is eligible for nothing, saying AUTH_REQUIRED or NOT_REGISTERED. Nothing is started, and whether a program is installed is not checked here: `agents doctor` asks. An agent session may read it."
+  },
+  'agents-inspect': {
+    summary: 'one agent: its row from `agents list`, every capability and the evidence behind each status',
+    detail:
+      'The row, then `capabilities` (each with its status, value and reason) and `evidence`: the records a status rests on, each a contract test or a run with a real account, with its reference and date. A registered agent that matches no preset rests on the generic ACP contract tests only. An id nothing has is 4. Nothing is started. An agent session may read it.',
+    flags: [{ name: 'agent', value: '<agentId|ext id>', required: true, about: 'a catalog id, `custom.<ext id>` or a registration\'s `ext_` id (from `agents list`)' }]
+  },
+  'agents-doctor': {
+    summary: "whether an ACP agent's program is there and new enough, asked afresh",
+    detail:
+      "For each registration of the agent (or, with none, the catalog's own launch command): `command`, `installed`, the `version` it prints and the oldest Astera starts (`min`), and `refusal` when it may not start, ending in its code (NOT_INSTALLED or UNSUPPORTED_VERSION). Only the version is asked: the program runs with its version flag and nothing else, and an agent whose preset knows no way to ask gets `version` null. Claude and Codex are checked in Settings › Accounts: naming one is 2. --probe also starts each registration in an empty folder of its own and opens an ACP session with it, as Test does in Settings, and adds what it said as `probe`; that is a person's, so from inside an agent session it is refused with 5.",
+    flags: [
+      { name: 'agent', value: '<agentId|ext id>', required: true, about: 'an ACP agent: a catalog id, `custom.<ext id>` or a registration\'s `ext_` id' },
+      { name: 'probe', about: 'also start each registration and open a session with it, as Test in Settings does' }
+    ]
   },
   'ext-list': {
     summary: 'the extensions shared with every account, and where Astera put their copies',

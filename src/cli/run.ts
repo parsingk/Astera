@@ -24,7 +24,7 @@ import { hostStderr } from '../core/host/spawn'
 import { privateIPv4s } from '../core/remote/addresses'
 import { cliHostTarget, hostSpawnPlanFor, impostorError, logToStderr, otherProtocolHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
 import { higgsfieldCommand } from './higgsfield'
-import { capabilityTable } from '../core/providers/capabilities'
+import { agentsCapabilities } from './agentsCapabilities'
 import { installFailureOf, resolveSkillsDir, skillsCommand } from './skills'
 import { extensionsCommand } from './extensions'
 import { pluginDevCommand } from './pluginDev'
@@ -1503,14 +1503,18 @@ export async function main(): Promise<void> {
     process.exit(0)
   }
 
-  // agents capabilities is answered here too (Phase 5 A1), from the provider contract, no Host and no profile read.
+  // agents capabilities is answered here too (Phase 5 A1), from the provider contract, no Host. Only `--json` given in so
+  // many words adds the per-agent role matrix, read from the profile's files (universal agents Task 6): the default
+  // output, which is JSON too, stays what it was byte for byte (cli/agentsCapabilities.ts).
   if (parsed.cmd === 'agents-capabilities') {
     if (presented)
       fail({
         code: 'INVALID_ARGUMENTS',
         message: `${spelledCommand(parsed.cmd)} does not go through the Host's command layer, so it cannot carry a request id`
       })
-    out(renderOk(parsed.cmd, capabilityTable(), mode))
+    const done = await agentsCapabilities({ json: parsed.json, profileDir, platform: process.platform })
+    if (!done.ok) fail(done.error)
+    out(renderOk(parsed.cmd, done.body, mode))
     process.exit(0)
   }
 

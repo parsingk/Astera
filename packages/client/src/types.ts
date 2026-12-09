@@ -361,6 +361,72 @@ export interface AgentProfile {
   readonly archivedReason?: string
 }
 
+/** What an agent's status rests on: `supported` only where a run with a real account showed it; `unverified` where
+ *  only contract tests did, or nothing has; never shown as supported when unknown. */
+export type AgentAvailability = 'supported' | 'limited' | 'unsupported' | 'unverified'
+
+/** The four roles an agent may take in Astera. */
+export type AgentRole = 'interactive' | 'coordinator' | 'worker' | 'reviewer'
+
+/** Where an agent runs: a native agent's accounts (all of one provider), or one registration from Settings › Agents.
+ *  A registration carries its command and arguments, never an environment value. */
+export type AgentInstance =
+  | { readonly kind: 'account'; readonly provider: Provider; readonly accountIds: readonly string[] }
+  | {
+      readonly kind: 'external'
+      readonly id: string
+      readonly name: string
+      readonly command: string
+      readonly args: readonly string[]
+      readonly preset?: string
+    }
+
+/** Whether an agent may take a role now, and why not when it may not (the reason ends in its code, as AUTH_REQUIRED). */
+export interface AgentRoleAdmission {
+  readonly role: AgentRole
+  readonly eligible: boolean
+  readonly status: AgentAvailability
+  readonly reason?: string
+}
+
+/** One agent as `agents.list` gives it (`astera agents list`): a built-in one by its catalog id, or a registered agent
+ *  that matches no preset as `custom.<ext id>`. */
+export interface Agent {
+  readonly agentId: string
+  readonly name: string
+  readonly kind: 'native' | 'acp' | 'structured-cli' | 'pty' | 'plugin'
+  readonly stage: 'stable' | 'preview' | 'legacy'
+  readonly source: 'builtin' | 'official-registry' | 'verified-plugin' | 'custom'
+  readonly instances: readonly AgentInstance[]
+  readonly roles: Readonly<Record<AgentRole, AgentRoleAdmission>>
+  /** Something to know before choosing it, as that a successor exists. */
+  readonly notice?: string
+}
+
+/** One piece of proof: a contract test, or a run with a real account. */
+export interface AgentEvidence {
+  readonly kind: 'contract' | 'real-account'
+  readonly ref: string
+  readonly date: string
+  readonly version?: string
+  readonly platform?: string
+  readonly note?: string
+}
+
+/** One capability of an agent: its status, its value where it has one and why when it is not supported. */
+export interface AgentCapability {
+  readonly status: AgentAvailability
+  readonly value?: unknown
+  readonly reason?: string
+  readonly evidence?: readonly AgentEvidence[]
+}
+
+/** `agents.inspect`: the agent, every capability (`roles` among them) and the evidence records its statuses rest on. */
+export interface AgentDetail extends Agent {
+  readonly capabilities: { readonly roles: Readonly<Record<AgentRole, AgentCapability>> } & Readonly<Record<string, unknown>>
+  readonly evidence: readonly { readonly capability: string; readonly evidence: AgentEvidence }[]
+}
+
 /** One worker attempt at a Task. */
 export interface TaskAttempt {
   readonly id: string

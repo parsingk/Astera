@@ -1,0 +1,122 @@
+import { describe, it, expect } from 'vitest'
+import { agentDetail, agentRows, findAgent } from './view'
+import { BUILTIN_CATALOG } from './catalog'
+import { ROLES } from './types'
+import type { ExternalReviewer } from '../settings/externalReviewers'
+
+const AGY: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+const CUSTOM: ExternalReviewer = { id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+const rows = (accounts: { id: string; provider: 'claude' | 'codex' }[] = [], registrations: ExternalReviewer[] = []) =>
+  agentRows({ accounts, registrations, platform: 'win32' })
+
+describe('agentRows', () => {
+  it('lists all seven catalog entries in catalog order with no instances when nothing is added', () => {
+    const r = rows()
+    expect(r.map((x) => x.agentId)).toEqual(BUILTIN_CATALOG.map((e) => e.id))
+    expect(r).toHaveLength(7)
+    for (const row of r) expect(row.instances, row.agentId).toEqual([])
+  })
+
+  it('says why a row with no instance can take no role: no account for a native agent, no registration for an ACP one', () => {
+    const r = rows()
+    for (const row of r)
+      for (const role of ROLES) {
+        const a = row.roles[role]
+        expect(a.eligible, `${row.agentId} ${role}`).toBe(false)
+        expect(a.reason, `${row.agentId} ${role}`).toContain(row.kind === 'native' ? 'AUTH_REQUIRED' : 'NOT_REGISTERED')
+      }
+    // The statuses stay the catalog's: an unknown is never shown as supported
+    const claude = r.find((x) => x.agentId === 'claude')!
+    expect(claude.roles.worker.status).toBe('supported')
+    const agy = r.find((x) => x.agentId === 'google-antigravity')!
+    expect(agy.roles.worker.status).toBe('unverified')
+    expect(agy.roles.coordinator.status).toBe('unsupported')
+  })
+
+  it('gives claude one account instance for one Claude account, and its roles from the resolver', () => {
+    const r = rows([{ id: 'acc_1', provider: 'claude' }])
+    const claude = r.find((x) => x.agentId === 'claude')!
+    expect(claude.instances).toEqual([{ kind: 'account', provider: 'claude', accountIds: ['acc_1'] }])
+    for (const role of ROLES) expect(claude.roles[role]).toEqual({ role, eligible: true, status: 'supported' })
+    expect(r.find((x) => x.agentId === 'codex')!.instances).toEqual([])
+  })
+
+  it('holds every account of a provider in its one instance', () => {
+    const r = rows([
+      { id: 'acc_1', provider: 'codex' },
+      { id: 'acc_2', provider: 'claude' },
+      { id: 'acc_3', provider: 'codex' }
+    ])
+    expect(r.find((x) => x.agentId === 'codex')!.instances).toEqual([{ kind: 'account', provider: 'codex', accountIds: ['acc_1', 'acc_3'] }])
+  })
+
+  it("puts a registration of agy acp under google-antigravity, carrying its command and arguments", () => {
+    const r = rows([], [{ id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'] }])
+    const agy = r.find((x) => x.agentId === 'google-antigravity')!
+    expect(agy.instances).toEqual([{ kind: 'external', id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }])
+    expect(agy.roles.worker).toEqual({ role: 'worker', eligible: true, status: 'unverified' })
+    expect(agy.roles.reviewer).toEqual({ role: 'reviewer', eligible: true, status: 'unverified' })
+    expect(agy.roles.coordinator.eligible).toBe(false)
+    expect(r.filter((x) => x.agentId.startsWith('custom.'))).toEqual([])
+  })
+
+  it('gives an entry with two registrations two external instances', () => {
+    const second = { ...AGY, id: 'ext_11111111', name: 'Antigravity 2' }
+    const agy = rows([], [AGY, second]).find((x) => x.agentId === 'google-antigravity')!
+    expect(agy.instances.map((i) => (i.kind === 'external' ? i.id : null))).toEqual(['ext_0a1b2c3d', 'ext_11111111'])
+  })
+
+  it('lists a registration that matches no preset as custom.<ext id> after the catalog, every role unverified but coordinator and interactive', () => {
+    const r = rows([], [CUSTOM])
+    expect(r).toHaveLength(8)
+    const custom = r[7]
+    expect(custom).toMatchObject({ agentId: 'custom.ext_00c0ffee', name: 'My agent', kind: 'acp', source: 'custom', stage: 'preview' })
+    expect(custom.instances).toEqual([{ kind: 'external', id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'] }])
+    expect(custom.roles.worker.status).toBe('unverified')
+    expect(custom.roles.reviewer.status).toBe('unverified')
+    expect(custom.roles.coordinator.status).toBe('unsupported')
+    expect(custom.roles.interactive.status).toBe('unsupported')
+  })
+
+  it('carries the catalog notice of a preview or legacy agent', () => {
+    const r = rows()
+    expect(r.find((x) => x.agentId === 'gemini-cli')!.notice).toContain('Antigravity CLI is the successor')
+    expect('notice' in r.find((x) => x.agentId === 'claude')!).toBe(false)
+  })
+
+  it('never carries an environment: an instance holds only the registration’s id, name, command, arguments and preset', () => {
+    const withEnv = { ...CUSTOM, env: { SECRET: 'x' } } as unknown as ExternalReviewer
+    const custom = rows([], [withEnv]).at(-1)!
+    expect(JSON.stringify(custom)).not.toContain('SECRET')
+  })
+})
+
+describe('findAgent and agentDetail', () => {
+  const r = rows([{ id: 'acc_1', provider: 'claude' }], [AGY, CUSTOM])
+
+  it('finds a row by its catalog id, by custom.<ext id> and by a bare ext id', () => {
+    expect(findAgent(r, 'opencode')?.agentId).toBe('opencode')
+    expect(findAgent(r, 'custom.ext_00c0ffee')?.agentId).toBe('custom.ext_00c0ffee')
+    expect(findAgent(r, 'ext_00c0ffee')?.agentId).toBe('custom.ext_00c0ffee')
+    // A bare ext id of a preset's registration is that preset's row
+    expect(findAgent(r, 'ext_0a1b2c3d')?.agentId).toBe('google-antigravity')
+    // custom.<ext id> names a registration that matches no preset
+    expect(findAgent(r, 'custom.ext_0a1b2c3d')).toBeUndefined()
+    expect(findAgent(r, 'nope')).toBeUndefined()
+    expect(findAgent(r, 'ext_99999999')).toBeUndefined()
+  })
+
+  it('gives the row, every capability and the evidence its statuses rest on', () => {
+    const claude = agentDetail(findAgent(r, 'claude')!)
+    expect(claude.agentId).toBe('claude')
+    expect(claude.capabilities).toEqual(BUILTIN_CATALOG[0].capabilities)
+    expect(claude.evidence.length).toBeGreaterThan(0)
+    expect(claude.evidence.every((e) => e.evidence.kind === 'real-account' || e.evidence.kind === 'contract')).toBe(true)
+    expect(claude.evidence.some((e) => e.capability === 'role:worker')).toBe(true)
+    const custom = agentDetail(findAgent(r, 'custom.ext_00c0ffee')!)
+    // A custom agent rests on the generic ACP contract tests only
+    expect(custom.evidence.map((e) => e.evidence.kind)).toEqual(custom.evidence.map(() => 'contract'))
+    expect(custom.evidence.map((e) => e.capability)).toContain('role:worker')
+    expect(custom.capabilities.roles.worker.status).toBe('unverified')
+  })
+})

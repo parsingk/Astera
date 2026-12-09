@@ -1262,11 +1262,17 @@ export function humanFor(
  *  없는 것을 지어내는 것보다 빈 줄이 정직하다.
  *
  *  `cmd`: the findings (lifecycle design §7) are named by their `key`, the id `audit-ignore` takes, so `agent-profiles
- *  audit` prints each finding's key, the ignored ones too under `--all`, as the Host left them in. */
+ *  audit` prints each finding's key, the ignored ones too under `--all`, as the Host left them in, and `agents list`
+ *  each agent's agentId. */
 export function quietFor(data: Record<string, unknown>, cmd?: string): string {
   if (cmd === 'agent-profiles-audit')
     return asList(data, 'findings')
       .flatMap((f) => (typeof f.key === 'string' ? [f.key] : []))
+      .join('\n')
+  // An agent is named by its agentId (universal agents Task 6), the id `agents inspect --agent` takes
+  if (cmd === 'agents-list')
+    return asList(data, 'agents')
+      .flatMap((a) => (typeof a.agentId === 'string' ? [a.agentId] : []))
       .join('\n')
   const ids: string[] = []
   const take = (v: unknown): void => {

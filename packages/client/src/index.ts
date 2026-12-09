@@ -4,6 +4,7 @@ export type { AsteraClient, AsteraClientOptions, CallOptions, CallResult, HostIn
 export type * from './types.js'
 export type {
   AgentProfilesApi,
+  AgentsApi,
   CompletionApi,
   Coordinator,
   CreateJobInput,

@@ -98,6 +98,9 @@ import { hostFeatures } from './features'
 import { loadSlackSdk } from './slackSdk'
 import { composeHostSlack, type HostSlackWiring } from './slackWiring'
 import { createHostSpawner } from './spawner'
+import { createHostAgents } from './agents'
+import { readReviewerSettings } from '../core/settings/externalReviewersFile'
+import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import type { Account } from '../core/types'
 import { isLoggedIn } from '../core/accounts/loginCheck'
 import { shellCodexOf } from '../core/sandbox/claudeStart'
@@ -1185,6 +1188,19 @@ async function main(): Promise<void> {
     completionChecks: hostCompletionChecks({ manager: plugins, runtime: pluginRuntime }),
     // What the sessions spent, for `runs get` and `tasks-get` (observe mode design §10)
     spentTokens: () => tokenStore.spent(),
+    // The agents Astera knows (universal agents Task 6): the catalog and this profile's registrations. A version check
+    // and a probe start from the environment a review's agent gets, the Credentials list's hiding applied in the probe's
+    // folder when the spawner can; the probe's agent is this process's own child, as a review's is.
+    agents: createHostAgents({
+      registrations: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
+      platform: process.platform,
+      env: (cwd) => {
+        const base = hostWorkerBaseEnv(process.env)
+        return cwd !== undefined && spawner?.checkEnv ? spawner.checkEnv(base, cwd).env : base
+      },
+      spawn: nodeProcFactory,
+      clientVersion: hostVersion
+    }),
     now: () => new Date().toISOString(),
     // The handshake's own string, not a second one taken here: `requests show` answers with it so a
     // caller can tell "this Host never saw my request" from "it never arrived" (request receipts
