@@ -1,4 +1,4 @@
-// The forty-six MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6 and 9). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
+// The forty-seven MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9 and 10). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
@@ -505,6 +505,39 @@ const LISTED_TOOLS: ToolDef[] = [
       ...(i.review === true ? { review: true } : {}),
       ...(i.externalAgentId !== undefined ? { externalAgent: i.externalAgentId } : {}),
       ...profileArg(i)
+    })
+  },
+  // Universal agents Task 10: a Task for any eligible agent, which Astera places whoever drives the Run. The MCP server
+  // sends it with the session it serves (hostLink.ts), so the Host knows whether that session coordinates the Run.
+  {
+    name: 'delegate_task',
+    title: 'Delegate a Task',
+    readOnly: false,
+    cmd: 'tasks-delegate',
+    description:
+      "Hand a Task in a Run to any eligible agent, with the criteria its result must meet; Astera places it itself, whoever drives the Run, a Run its coordinator drives included. agent is who works it: account ids separated by commas (failover order) or an external agent's ext_ id, one that list_eligible_agents with role worker lists as eligible; one that is not is refused with its reason. The Task's spec is the objective, then each acceptance criterion under an Acceptance criteria heading. reviewer names who reviews it, checked against the reviewer role, and is kept on the Task. key makes a retry safe for good: the same key in the same Run with the same input answers the Task it made (deduplicated: true) and starts nothing, after a restart too; with other input it is refused. Answers { task, placedBy: 'astera' }. From inside an agent session only the Run's coordinator may delegate; a worker is refused. A sandboxed Job takes no external agent. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      runId: id.describe('The Run the Task goes to, from list_runs.'),
+      objective: z.string().min(1).max(MCP_LIMITS.spec).describe('The work, in full: the worker reads it, then the criteria.'),
+      agent: id.describe("Who works it: account ids separated by commas, or an external agent's ext_ id (from list_eligible_agents, role worker)."),
+      acceptance: z.array(z.string().min(1).max(500)).min(1).max(20).optional().describe('What the result must meet: 1 to 20 criteria of at most 500 characters.'),
+      title: z.string().min(1).max(MCP_LIMITS.title).optional().describe("A short name (default: the objective's first line)."),
+      deps: z.array(id).optional().describe('The ids of the Tasks this one waits for.'),
+      review: z.boolean().optional().describe('Have the result reviewed before the Task counts as done.'),
+      reviewer: id.optional().describe("Who reviews it: account ids separated by commas, or an external agent's ext_ id (from list_eligible_agents, role reviewer)."),
+      key: id.optional().describe('Unique in the Run: a retry with the same key and input never makes a second Task.'),
+      requestId
+    },
+    args: (i) => ({
+      run: i.runId,
+      objective: i.objective,
+      agent: i.agent,
+      ...(Array.isArray(i.acceptance) ? { acceptance: i.acceptance } : {}),
+      ...(i.title !== undefined ? { title: i.title } : {}),
+      ...(Array.isArray(i.deps) && i.deps.length > 0 ? { deps: i.deps } : {}),
+      ...(i.review === true ? { review: true } : {}),
+      ...(i.reviewer !== undefined ? { reviewer: i.reviewer } : {}),
+      ...(i.key !== undefined ? { key: i.key } : {})
     })
   },
   {

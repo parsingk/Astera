@@ -166,6 +166,19 @@ describe('publicFor', () => {
     expect(out[0]).toEqual({ id: 't1', delegation: { by: 'person', at: 'T' }, revision: 2, cancelled: { by: 'p', at: 'T', confirmed: true } })
   })
 
+  // Universal agents Task 10: tasks delegate answers the Task as tasks list shapes it, beside who places it
+  it('tasks delegate publishes its Task without the key or hostPlaced, with placedBy or deduplicated', () => {
+    const task = { id: 't1', acceptanceCriteria: ['a'], reviewer: { agentId: 'ext_0a1b2c3d' }, delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true, secret: 1 }
+    expect(publicFor('tasks-delegate', { task, placedBy: 'astera', other: 1 })).toEqual({
+      task: { id: 't1', acceptanceCriteria: ['a'], reviewer: { agentId: 'ext_0a1b2c3d' }, delegation: { by: 'person', at: 'T' } },
+      placedBy: 'astera'
+    })
+    expect(publicFor('tasks-delegate', { task, deduplicated: true })).toEqual({
+      task: { id: 't1', acceptanceCriteria: ['a'], reviewer: { agentId: 'ext_0a1b2c3d' }, delegation: { by: 'person', at: 'T' } },
+      deduplicated: true
+    })
+  })
+
   it('a task event publishes its delegation without the key', () => {
     const e = { id: 'ev_0123456789ab_3', type: 'task.started', sequence: 3, occurredAt: 'T', payload: { id: 't1', delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true } }
     const out = publicFor('events-poll', { events: [e], cursor: 'c', gap: false }) as { events: { payload: unknown }[] }

@@ -150,7 +150,7 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 | `projects` | `projects.list`, `projects.get` | `astera projects list`, `get` |
 | `jobs` | `jobs.list`, `jobs.get`, `jobs.create`, `jobs.run`, `jobs.wait` | `astera jobs list`, `get`, `create`, `run`, `wait` |
 | `runs` | `runs.list`, `runs.get`, `runs.wait`, `runs.follow`, `runs.stop`, `runs.resume` | `astera runs list`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `tasks.list`, `tasks.get`, `tasks.create` | `astera tasks list`, MCP's `get_task`, `astera tasks add` |
+| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate` |
 | `questions` | `questions.list`, `questions.get`, `questions.answer` | `astera questions list`, `get`, `answer` |
 | `completion` | `completion.get` | MCP's `get_completion` |
 | `agentProfiles` | `agentProfiles.list`, `agentProfiles.get` | `astera agent-profiles list`, `show` |
@@ -311,6 +311,20 @@ ignore it and run the Task on accounts. `tasks.list({ runId, status, ready, brie
 `tasks.get` read them. A Task with `kind: 'lifecycle'` is the one Astera adds once every other Task of a GitHub
 lifecycle Run is completed, to carry the Run through GitHub: it has no worker, and `tasks.create` on that Run is
 refused while it is open.
+
+`tasks.delegate({ runId, objective, agent, acceptance?, title?, deps?, review?, reviewer?, key? })` hands a Task in a
+Run to any agent that may take it, as `astera tasks delegate` does, and Astera places it whoever drives the Run, a Run
+its coordinator drives included. `agent` is account ids (a string, comma separated, or a list, in failover order) or a
+registered external agent's `ext_` id, one `agents.eligible({ runId, role: 'worker' })` lists as eligible: one that is
+not is `INVALID_ARGUMENTS` with its reason, and an id nothing has is `NOT_FOUND`. The Task's spec is `objective`, then
+each of `acceptance` (1 to 20 criteria of at most 500 characters) under an `## Acceptance criteria` heading, and the
+criteria are kept as `acceptanceCriteria`. `reviewer` is checked the same way against the reviewer role and kept as the
+Task's `reviewer`. It answers a `DelegatedTask`: `{ task, placedBy: 'astera' }`. `key` makes a retry safe for good:
+the same key in the same Run with the same input answers the Task it made with `deduplicated: true` and starts
+nothing, after the Host restarts too; with other input it is `CONFLICT`. A `requestId` protects a retry only while
+the same Host is up. From inside an agent session only the Run's coordinator may delegate (`PERMISSION_DENIED`
+otherwise); a sandboxed Job takes no external agent (`CONFLICT`). An Astera from before it answers
+`VERSION_MISMATCH`.
 
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved
 one to, counted once), and `coordinatorTokens`, what the coordinator Astera started for the Run spent, apart from them;

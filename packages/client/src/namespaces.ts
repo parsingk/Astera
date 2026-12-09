@@ -13,6 +13,7 @@ import { publicEvent } from './shape.js'
 import type {
   Agent,
   AgentDetail,
+  DelegatedTask,
   EligibleAgent,
   AgentProfile,
   AnsweredQuestion,
@@ -116,6 +117,29 @@ interface CreateTaskFields {
 export type CreateTaskInput = CreateTaskFields &
   ({ readonly jobId: string; readonly runId?: never } | { readonly runId: string; readonly jobId?: never })
 
+/** `tasks.delegate` (universal agents Task 10): a Task in a Run for any eligible agent, which Astera places itself. */
+export interface DelegateTaskInput {
+  readonly runId: string
+  /** The work, in full. The Task's spec is this, then the criteria under `## Acceptance criteria`. */
+  readonly objective: string
+  /** Who works it: account ids in failover order, or an external agent's `ext_` id, one that
+   *  `agents.eligible({ runId, role: 'worker' })` lists as eligible. */
+  readonly agent: string | readonly string[]
+  /** What the result must meet: 1 to 20 criteria of at most 500 characters. */
+  readonly acceptance?: readonly string[]
+  /** A short name. Default: the objective's first line. */
+  readonly title?: string
+  /** The ids of the Tasks it waits for. */
+  readonly deps?: readonly string[]
+  /** Ask for a review of the work. */
+  readonly review?: boolean
+  /** Who reviews it, checked as `agent` is against the reviewer role; kept on the Task. */
+  readonly reviewer?: string | readonly string[]
+  /** Unique in the Run, and kept on the Task: a retry with the same key and input answers the Task it made
+   *  (`deduplicated: true`) and starts nothing, after the Host restarts too. The same key with other input is refused. */
+  readonly key?: string
+}
+
 /** One step of `runs.follow`: an event of the Run's timeline, then its ending last. */
 export type FollowItem = { readonly event: RunEvent } | { readonly ending: WaitEnding | WaitTimeout }
 
@@ -139,6 +163,9 @@ export interface TasksApi {
   ): Promise<ListResult<Task>>
   get(taskId: string, options?: ReadOptions): Promise<TaskDetail>
   create(input: CreateTaskInput, options?: WriteOptions): Promise<Task>
+  /** Hands a Task to any eligible agent with the criteria it must meet. Astera places it whoever drives the Run, a Run
+   *  its coordinator drives included. Inside an agent session only the Run's coordinator may; a worker is refused. */
+  delegate(input: DelegateTaskInput, options?: WriteOptions): Promise<DelegatedTask>
 }
 
 export interface QuestionsApi {
@@ -392,6 +419,33 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
         ...(external !== undefined ? { externalAgent: external } : {})
       }
       return body<Task>('tasks-add', args, callOptions(o))
+    },
+    delegate: async (input, o) => {
+      const who = (name: string, v: string | readonly string[]): string => (typeof v === 'string' ? need(name, v) : idList(name, v))
+      const run = need('runId', input.runId)
+      const objective = need('objective', input.objective)
+      const agent = who('agent', input.agent)
+      const reviewer = input.reviewer !== undefined ? who('reviewer', input.reviewer) : undefined
+      if (input.acceptance !== undefined && (!Array.isArray(input.acceptance) || input.acceptance.some((c) => typeof c !== 'string')))
+        throw invalid('acceptance is a list of criteria')
+      if (input.title !== undefined) need('title', input.title)
+      if (input.key !== undefined) need('key', input.key)
+      if (input.deps !== undefined && (!Array.isArray(input.deps) || input.deps.some((d) => typeof d !== 'string' || d.length === 0)))
+        throw invalid('deps is a list of Task ids, none empty')
+      const args: Record<string, unknown> = {
+        run,
+        objective,
+        agent,
+        ...(input.acceptance !== undefined ? { acceptance: [...input.acceptance] } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.deps !== undefined && input.deps.length > 0 ? { deps: [...input.deps] } : {}),
+        ...(input.review === true ? { review: true } : {}),
+        ...(reviewer !== undefined ? { reviewer } : {}),
+        ...(input.key !== undefined ? { key: input.key } : {})
+      }
+      const made = await body<unknown>('tasks-delegate', args, callOptions(o))
+      if (!isRecord(made) || !isRecord(made.task)) throw unexpected('tasks-delegate', 'something that is not a delegated Task')
+      return made as unknown as DelegatedTask
     }
   }
 

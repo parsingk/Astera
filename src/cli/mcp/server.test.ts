@@ -20,7 +20,7 @@ const TOOLS = [
   'get_pr_status', 'get_ci', 'get_issue', 'create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run',
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
-  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents'
+  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
@@ -89,7 +89,7 @@ const INITIALIZE = {
 }
 
 describe('the MCP server', () => {
-  it('lists exactly the forty tools (a server with no Runtimes behind it)', async () => {
+  it('lists exactly the forty-five tools (a server with no Runtimes behind it)', async () => {
     const client = await connected(answering({}).link)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort())
@@ -804,6 +804,34 @@ describe('the MCP server', () => {
     expect(tools.find((t) => t.name === 'list_eligible_agents')?.annotations?.readOnlyHint).toBe(true)
   })
 
+  // Universal agents Task 10: a Task for any eligible agent, which Astera places; a control tool with a request id
+  it('delegate_task sends tasks-delegate with the Run, objective, agent and the rest as the command names them', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'ready', delegation: { by: 'ses-a', key: 'k-1', at: 'T' }, hostPlaced: true }
+    const { link, calls } = answering({ 'tasks-delegate': { status: 201, body: { task, placedBy: 'astera' } } })
+    const client = await connected(link)
+    const r = await client.callTool({
+      name: 'delegate_task',
+      arguments: { runId: 'run_1', objective: 'Fix it', agent: 'ext_0a1b2c3d', acceptance: ['tests pass'], deps: [], review: true, reviewer: 'acc_1', key: 'k-1', requestId: 'req-1' }
+    })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    // The public shape: the key and the Host's placement mark stay on the Host
+    expect(r.structuredContent).toEqual({ task: { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'ready', delegation: { by: 'ses-a', at: 'T' } }, placedBy: 'astera' })
+    expect(calls).toEqual([
+      {
+        cmd: 'tasks-delegate',
+        args: { run: 'run_1', objective: 'Fix it', agent: 'ext_0a1b2c3d', acceptance: ['tests pass'], review: true, reviewer: 'acc_1', key: 'k-1' },
+        request: 'req-1'
+      }
+    ])
+    // 21 criteria, or one over 500 characters, are refused before anything is sent
+    const many = Array.from({ length: 21 }, (_, i) => `c${i}`)
+    for (const acceptance of [many, ['x'.repeat(501)]])
+      expect((await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', acceptance } })).isError).toBe(true)
+    expect(calls).toHaveLength(1)
+    const { tools } = await client.listTools()
+    expect(tools.find((t) => t.name === 'delegate_task')?.annotations?.readOnlyHint).toBe(false)
+  })
+
   it('list_agents names the command it sent in a refusal', async () => {
     const { link } = answering({ 'agents-inspect': { status: 404, body: { error: 'unknown agent: nope' } } })
     const r = await (await connected(link)).callTool({ name: 'list_agents', arguments: { agent: 'nope' } })
@@ -1501,9 +1529,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists forty-four tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists forty-five tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(44)
+    expect(tools).toHaveLength(45)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

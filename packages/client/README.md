@@ -70,7 +70,7 @@ for await (const item of astera.runs.follow(run.id)) {
 | `projects` | `list`, `get` |
 | `jobs` | `list({ status, projectId })`, `get`, `create`, `run`, `wait` |
 | `runs` | `list({ jobId })`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `list({ runId, status, ready, brief })`, `get`, `create` |
+| `tasks` | `list({ runId, status, ready, brief })`, `get`, `create`, `delegate` (to any eligible agent, placed by Astera; `key` makes a retry safe) |
 | `questions` | `list({ runId, taskId, status })`, `get`, `answer` |
 | `completion` | `get` (read only: whether work is done stays Astera's call) |
 | `agentProfiles` | `list`, `get` (by id or name; profiles change only in Astera and with `astera agent-profiles`) |

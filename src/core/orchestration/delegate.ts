@@ -1,0 +1,272 @@
+// `tasks delegate` (universal agents Task 10, the plan's task-delegate): a Task handed to any eligible agent, with the
+// criteria it must meet and a durable key, which Astera places itself (Task.hostPlaced) whoever drives its Run.
+//
+// **What is here and what is not.** This module reads the request, decides who may ask, answers a retried key, checks
+// eligibility and builds the Task. What a new Task's target must pass (the account rules, the external agent's sandbox
+// and shape rules, the agent profile it inherits) is task-create's, in command.ts, and reaches this module as the
+// `target` port: the two commands share one copy of it. The Task is made by createTask, the state machine's own.
+//
+// **The key is what makes a retry safe** (a side-effecting command is never sent twice on a lost answer). It is unique
+// per Run and kept on the Task (`delegation.key`), so it holds across a restart: the same key with the same request
+// answers the Task it made, and starts nothing; with another request it is refused.
+import type { EligibleAgent } from '../agents/eligible'
+import { callerScopeOf } from './scope'
+import { createTask, type OrchState, type Res } from './state'
+import type { Task } from './types'
+
+type Reply = { status: number; body: unknown }
+const bad = (error: string): Reply => ({ status: 400, body: { error } })
+const denied = (error: string): Reply => ({ status: 403, body: { error } })
+const notFound = (error: string): Reply => ({ status: 404, body: { error } })
+const conflict = (error: string): Reply => ({ status: 409, body: { error } })
+
+/** At most this many criteria, each at most ACCEPTANCE_ITEM_MAX characters (Task.acceptanceCriteria, as a load narrows it). */
+export const ACCEPTANCE_MAX = 20
+export const ACCEPTANCE_ITEM_MAX = 500
+/** A default title is the objective's first line cut here, as task-create cuts a spec's. */
+export const TITLE_MAX = 80
+export const KEY_MAX = 200
+const EXT_ID = /^ext_[0-9a-f]{8}$/
+
+/** Who works it, as `--agent` named it: an external agent, or accounts in failover order (still unchecked). */
+export type DelegateTarget = { externalAgentId: string } | { accounts: string }
+
+export interface DelegateRequest {
+  runId: string
+  title: string
+  objective: string
+  /** The objective, then the criteria under `## Acceptance criteria`: what the worker reads. */
+  spec: string
+  acceptance?: string[]
+  target: DelegateTarget
+  deps: string[]
+  review: boolean
+  reviewer?: DelegateTarget
+  key?: string
+}
+
+/** The spec a worker reads: the objective, then a blank line and one bullet per criterion. No criteria, no section. */
+export function delegationSpec(objective: string, acceptance: readonly string[] | undefined): string {
+  if (acceptance === undefined || acceptance.length === 0) return objective
+  return `${objective}\n\n## Acceptance criteria\n${acceptance.map((c) => `- ${c}`).join('\n')}`
+}
+
+/** An `--agent` or `--reviewer` value: an `ext_` id, or account ids separated by commas. */
+function targetOf(raw: string, flag: string): DelegateTarget | string {
+  if (!raw.startsWith('ext_')) return { accounts: raw }
+  return EXT_ID.test(raw) ? { externalAgentId: raw } : `${flag} must be an external agent id (ext_ and 8 hex, from Settings, Agents) or account ids`
+}
+
+const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
+
+/** The request as the command reads it, or the 400 that refuses its shape. Nothing in the state is read here. */
+export function parseDelegation(args: Record<string, unknown>): { ok: true; req: DelegateRequest } | { ok: false; reply: Reply } {
+  const no = (msg: string) => ({ ok: false as const, reply: bad(msg) })
+  const runId = text(args.run) ?? text(args.runId)
+  if (runId === null) return no('--run is required: the Run the Task goes to (from `runs list`)')
+  const raw = text(args.objective)
+  if (raw === null) return no('--objective is required: the work, in full')
+  const objective = raw.trim()
+  let acceptance: string[] | undefined
+  if (args.acceptance !== undefined) {
+    const list = args.acceptance
+    if (!Array.isArray(list) || list.length < 1 || list.length > ACCEPTANCE_MAX)
+      return no(`--acceptance takes 1 to ${ACCEPTANCE_MAX} criteria (repeat the flag for each)`)
+    acceptance = []
+    for (const c of list) {
+      if (typeof c !== 'string' || c.trim() === '') return no('--acceptance must not hold an empty criterion')
+      if (c.trim().length > ACCEPTANCE_ITEM_MAX) return no(`each --acceptance criterion is at most ${ACCEPTANCE_ITEM_MAX} characters`)
+      acceptance.push(c.trim())
+    }
+  }
+  const agent = text(args.agent)
+  if (agent === null) return no('--agent is required: an account id (several separated by commas) or an external agent id, from `agents eligible --role worker`')
+  const target = targetOf(agent.trim(), '--agent')
+  if (typeof target === 'string') return no(target)
+  let reviewer: DelegateTarget | undefined
+  if (args.reviewer !== undefined) {
+    const r = text(args.reviewer)
+    if (r === null) return no('--reviewer must name an account id (several separated by commas) or an external agent id, from `agents eligible --role reviewer`')
+    const t = targetOf(r.trim(), '--reviewer')
+    if (typeof t === 'string') return no(t)
+    reviewer = t
+  }
+  const deps = args.deps ?? []
+  if (!Array.isArray(deps) || !deps.every((d) => typeof d === 'string' && d !== '')) return no('--deps must be a JSON array of task ids')
+  let key: string | undefined
+  if (args.key !== undefined) {
+    if (typeof args.key !== 'string' || args.key === '' || args.key.length > KEY_MAX) return no(`--key must be a text of 1 to ${KEY_MAX} characters`)
+    key = args.key
+  }
+  const title = text(args.title) ?? objective.split('\n')[0].slice(0, TITLE_MAX)
+  return {
+    ok: true,
+    req: {
+      runId,
+      title,
+      objective,
+      spec: delegationSpec(objective, acceptance),
+      ...(acceptance !== undefined ? { acceptance } : {}),
+      target,
+      deps: deps as string[],
+      review: args.review === true,
+      ...(reviewer !== undefined ? { reviewer } : {}),
+      ...(key !== undefined ? { key } : {})
+    }
+  }
+}
+
+/** Who may delegate in this Run: a person, the app or the SDK in any; an agent only in a Run it coordinates, recognised
+ *  by the coordinator fields the Host recorded (`coordinatorSessionId` for one Astera started, `externalCoordinatorSessionId`
+ *  for one that made its Run with run-create or took it with `check --run`), as callerScopeOf reads them. A worker is
+ *  refused before this (COORDINATOR_ONLY); one that reaches here is refused too. Null when it may. */
+export function delegatorRefusal(s: OrchState, caller: { sessionId: string; agent: boolean }, runId: string): Reply | null {
+  const scope = callerScopeOf(s, caller)
+  if (scope.kind === 'person') return null
+  if (!scope.worker && scope.runIds.has(runId)) return null
+  return denied(`run ${runId} is not a Run this session coordinates`)
+}
+
+/** The account ids a `{ accounts }` target names, split as task-create splits `--account`. */
+const accountIdsOf = (raw: string): string[] => raw.split(',').map((x) => x.trim())
+
+/** The stored reviewer for a target the command has checked. */
+const reviewerOf = (t: DelegateTarget, accountIds?: string[]): NonNullable<Task['reviewer']> =>
+  'externalAgentId' in t ? { agentId: t.externalAgentId } : { accountIds: accountIds ?? accountIdsOf(t.accounts) }
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
+  (a ?? []).length === (b ?? []).length && (a ?? []).every((x, i) => x === (b ?? [])[i])
+
+/** Whether a Task this key made is the same request: its stored title, spec, criteria, worker, deps, review and reviewer.
+ *  What Astera derived (the sandbox mark, the inherited agent profile) is not the caller's and is not compared. */
+export function sameDelegation(task: Task, req: DelegateRequest): boolean {
+  const worker = 'externalAgentId' in req.target
+    ? task.externalAgentId === req.target.externalAgentId && (task.accountIds?.length ?? 0) === 0
+    : task.externalAgentId === undefined && sameList(task.accountIds, accountIdsOf(req.target.accounts))
+  const want = req.reviewer === undefined ? undefined : reviewerOf(req.reviewer)
+  const has = task.reviewer
+  const reviewer =
+    want === undefined || has === undefined
+      ? want === has
+      : 'agentId' in want
+        ? 'agentId' in has && has.agentId === want.agentId
+        : 'accountIds' in has && sameList(has.accountIds, want.accountIds)
+  return (
+    task.title === req.title &&
+    task.spec === req.spec &&
+    sameList(task.acceptanceCriteria, req.acceptance) &&
+    worker &&
+    sameList(task.deps, req.deps) &&
+    (task.reviewRequested === true) === req.review &&
+    reviewer
+  )
+}
+
+/** The Task a key already made in this Run, answered again (200, nothing started), or the refusal of a key reused for
+ *  another request (409). Null when the key is new to the Run, or no key was given. */
+export function keyedAnswer(s: OrchState, req: DelegateRequest): Reply | null {
+  if (req.key === undefined) return null
+  const made = s.tasks.find((t) => t.runId === req.runId && t.delegation?.key === req.key)
+  if (made === undefined) return null
+  if (!sameDelegation(made, req)) return conflict(`the key ${req.key} was used for a different delegation in this Run`)
+  return { status: 200, body: { task: made, deduplicated: true } }
+}
+
+/** Whether each ref may take the role, by `agents eligible`'s answer for this Run and caller: an id no entry has is 404
+ *  (`unknown agent`, the agents' own words), one that may not is 400 with the entry's reason. Null when all may. */
+export function eligibilityRefusal(entries: readonly EligibleAgent[], refs: readonly string[], role: 'worker' | 'reviewer'): Reply | null {
+  for (const ref of refs) {
+    const entry = entries.find((e) => e.ref === ref && e.role === role)
+    if (entry === undefined) return notFound(`unknown agent: ${ref}`)
+    if (!entry.eligible) return bad(`${ref} cannot be the ${role} here: ${entry.reason ?? 'not eligible'}`)
+  }
+  return null
+}
+
+/** What the command layer lends this module: its own checks and its commit. */
+export interface DelegatePorts {
+  /** The state now: read again after each await, so a commit never overwrites what landed meanwhile. */
+  state(): OrchState
+  now: string
+  caller: { sessionId: string; agent: boolean }
+  /** The caller runs in its CLI's sandbox: the Task is marked so its worker starts there (Task.sandboxed). */
+  callerBoxed: boolean
+  /** task-create's checks of a new Task's worker in this Run (command.ts), with the coordinator's refusal of an external
+   *  agent lifted, since Astera places this Task: the ids it runs on and the agent profile it inherits, or the refusal. */
+  target(runId: string, target: DelegateTarget): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string } | { ok: false; reply: Reply }>
+  /** task-create's account check (`parseAccountList`), for `--reviewer`'s accounts. */
+  accounts(raw: string, flag: string): Promise<{ ok: true; ids: string[] } | { ok: false; reply: Reply }>
+  /** `agents eligible --run --role` for this caller (its sandbox included); a Reply when the agents cannot answer. */
+  eligible(runId: string, role: 'worker' | 'reviewer'): Promise<EligibleAgent[] | Reply>
+  /** task-create's refusal while the Run is carried through GitHub (its lifecycle Task is open), or null. */
+  carried(s: OrchState, runId: string): Reply | null
+  commit(r: Res<Task>): Promise<Reply>
+}
+
+/** `tasks delegate`, all of it: 201 `{ task, placedBy: 'astera' }` for a new Task, 200 `{ task, deduplicated: true }`
+ *  for a key already used for the same request. */
+export async function delegateTask(io: DelegatePorts, args: Record<string, unknown>): Promise<Reply> {
+  const parsed = parseDelegation(args)
+  if (!parsed.ok) return parsed.reply
+  const req = parsed.req
+  const s = io.state()
+  // Run ids only: a Job id is no Run, and the latest Run it would mean is not the caller's to guess
+  if (!s.runs.some((r) => r.id === req.runId)) return notFound(`unknown run: ${req.runId}`)
+  const who = delegatorRefusal(s, io.caller, req.runId)
+  if (who) return who
+  // A retry is answered before anything is asked again: the agent it named may be gone since, and the Task stands
+  const again = keyedAnswer(s, req)
+  if (again) return again
+  const target = await io.target(req.runId, req.target)
+  if (!target.ok) return target.reply
+  const workers = await io.eligible(req.runId, 'worker')
+  if (!Array.isArray(workers)) return workers
+  const refs = target.externalAgentId !== undefined ? [target.externalAgentId] : (target.accountIds ?? [])
+  const unfit = eligibilityRefusal(workers, refs, 'worker')
+  if (unfit) return unfit
+  let reviewer: NonNullable<Task['reviewer']> | undefined
+  if (req.reviewer !== undefined) {
+    const named = req.reviewer
+    let ids: string[] | undefined
+    if ('accounts' in named) {
+      // Checked as `--agent`'s accounts are: each one Astera holds, of one provider
+      const checked = await io.accounts(named.accounts, '--reviewer')
+      if (!checked.ok) return checked.reply
+      ids = checked.ids
+    }
+    const reviewers = await io.eligible(req.runId, 'reviewer')
+    if (!Array.isArray(reviewers)) return reviewers
+    const refused = eligibilityRefusal(reviewers, 'accounts' in named ? (ids ?? []) : [named.externalAgentId], 'reviewer')
+    if (refused) return refused
+    reviewer = reviewerOf(named, ids)
+  }
+  // The state again: the checks above awaited, and a second delegate with this key may have landed meanwhile
+  const latest = io.state()
+  const raced = keyedAnswer(latest, req)
+  if (raced) return raced
+  const carried = io.carried(latest, req.runId)
+  if (carried) return carried
+  const made = createTask(
+    latest,
+    {
+      runId: req.runId,
+      title: req.title,
+      spec: req.spec,
+      deps: req.deps,
+      ...(target.accountIds !== undefined ? { accountIds: target.accountIds } : {}),
+      ...(target.externalAgentId !== undefined ? { externalAgentId: target.externalAgentId } : {}),
+      ...(target.agentProfileId !== undefined ? { agentProfileId: target.agentProfileId } : {}),
+      ...(io.callerBoxed ? { sandboxed: true } : {}),
+      ...(req.review ? { reviewRequested: true } : {}),
+      ...(req.acceptance !== undefined ? { acceptanceCriteria: req.acceptance } : {}),
+      delegation: { by: io.caller.agent ? io.caller.sessionId : 'person', ...(req.key !== undefined ? { key: req.key } : {}), at: io.now },
+      ...(reviewer !== undefined ? { reviewer } : {}),
+      hostPlaced: true
+    },
+    io.now
+  )
+  const reply = await io.commit(made)
+  if (reply.status !== 200) return reply
+  return { status: 201, body: { task: reply.body, placedBy: 'astera' } }
+}
+

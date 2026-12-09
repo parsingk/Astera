@@ -1150,6 +1150,12 @@ export function humanFor(
         return `${off.length > 0 ? `turned off: ${off.join(', ')}` : 'nothing was on'} (with no Host running; the Host reads it when it starts)`
       }
       return fields(data)
+    // Universal agents Task 10: the Task, as `tasks add` prints one, then who places it or that its key made it before
+    case 'tasks-delegate': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      return `${fields(task)}
+${data.deduplicated === true ? 'delegated before with this key: nothing was started' : 'Astera places it'}`
+    }
     case 'projects-find':
     case 'runs-get':
     case 'questions-get':
@@ -1279,6 +1285,11 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
     if (v === null || typeof v !== 'object') return
     const id = (v as { id?: unknown }).id
     if (typeof id === 'string') ids.push(id)
+  }
+  // The Task it made or found again (universal agents Task 10)
+  if (cmd === 'tasks-delegate') {
+    take(data.task)
+    return ids.join('\n')
   }
   for (const v of Object.values(data)) {
     if (Array.isArray(v)) v.forEach(take)

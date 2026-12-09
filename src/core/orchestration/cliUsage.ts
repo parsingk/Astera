@@ -207,7 +207,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'mcp-serve': {
     summary: 'serve Astera to an MCP client over stdio',
     detail:
-      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-six tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
+      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-seven tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
   },
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
@@ -777,6 +777,32 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
           'run configurations that must pass before it counts as done (from `run-configs list`), or `plugin:<id>` for a completion check plugin (from `plugins list`)'
       },
       { name: 'review', about: 'have the result reviewed before it counts as done' }
+    ]
+  },
+
+  'tasks-delegate': {
+    summary: 'hand a task to any eligible agent, with the criteria it must meet, for Astera to place',
+    detail:
+      "Makes a task in the run for the agent --agent names: account ids (one, or several separated by commas in failover order) or a registered external agent's `ext_` id, one that `agents eligible --run <runId> --role worker` lists as eligible. The task's spec is the objective, then each --acceptance criterion under an `## Acceptance criteria` heading. Astera places the task itself, whoever drives the run, a run its coordinator drives included: the coordinator does not start it. Returns `{ task, placedBy: \"astera\" }`. With --key a retry is safe: the same key in the same run with the same flags answers the task it made with `deduplicated: true` and starts nothing, after a restart too, and the same key with other flags is refused with 6. A person may delegate in any run; from inside an agent session, only in a run that session coordinates (5 otherwise), and a worker session is refused with 5. An agent that may not take the role is 2 with its reason, and an id nothing has is 4. A sandboxed Job takes no external agent (6), and a sandboxed session hands no work to one (5); a task delegated from a sandboxed session starts its worker in the sandbox. --reviewer names who reviews it, checked against `agents eligible --role reviewer`, and is kept on the task. Answered by the Astera Host.",
+    flags: [
+      { name: 'run', value: '<runId>', required: true, about: 'the run the task goes to (from `runs list`)' },
+      { name: 'objective', value: '<text|->', required: true, about: 'the work, in full (a value of `-` reads it from stdin)' },
+      {
+        name: 'agent',
+        value: '<accountId,…|ext_id>',
+        required: true,
+        about: 'who works it: account ids, or an external agent id (from `agents eligible --role worker`)'
+      },
+      { name: 'acceptance', value: '<text>', about: 'a criterion the result must meet, at most 500 characters; repeat for more, up to 20' },
+      { name: 'title', value: '<text>', about: "a short name (default: the objective's first line)" },
+      { name: 'deps', value: '<json array>', about: 'the task ids this one waits for' },
+      { name: 'review', about: 'have the result reviewed before it counts as done' },
+      {
+        name: 'reviewer',
+        value: '<accountId,…|ext_id>',
+        about: 'who reviews it: account ids, or an external agent id (from `agents eligible --role reviewer`)'
+      },
+      { name: 'key', value: '<text>', about: 'an idempotency key, unique in the run: a retry with it never makes a second task' }
     ]
   },
 

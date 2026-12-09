@@ -9,6 +9,7 @@ export type {
   Coordinator,
   CreateJobInput,
   CreateTaskInput,
+  DelegateTaskInput,
   FollowItem,
   JobState,
   JobsApi,

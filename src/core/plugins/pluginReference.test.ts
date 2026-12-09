@@ -62,9 +62,10 @@ const CHECKED: readonly string[] = [API, MIGRATION, GUIDE, STUB, TEMPLATE]
 /** Names a checked page cites that do not exist on purpose: old names on the migration page, and what the SDK does not
  *  offer. Each must appear in a checked page and must not be a real name. */
 const ALLOW: ReadonlySet<string> = new Set<string>([
-  // The reference says these namespaces are closed to plugins
+  // The reference says these namespaces, and this method of an open one, are closed to plugins
   'ctx.astera.agentProfiles',
-  'ctx.astera.agents'
+  'ctx.astera.agents',
+  'ctx.astera.tasks.delegate'
 ])
 /** What an agent session refuses: the Host's plugin changes that are CLI verbs, and `dev`, which the CLI refuses itself.
  *  The guide shows none of them as a command to type. */
@@ -137,6 +138,8 @@ describe('the source readers', () => {
       'ctx.astera.agentProfiles',
       'ctx.astera.jobs.remove'
     ])
+    // A closed method of an open namespace is named alone; the namespace's other methods stay real
+    expect(invented('ctx.astera.tasks.delegate() and ctx.astera.tasks.list()', new Set())).toEqual(['ctx.astera.tasks.delegate'])
     // Final review I5 and its minors: a permission with a new verb, a panel method that is not one, a manifest field and
     // a flag no command takes
     expect(invented('`files.delete`, `jobs.cancel`, `storage.clear`, `astera.entryPoint` and astera plugins init x --watch', new Set())).toEqual([

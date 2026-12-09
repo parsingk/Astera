@@ -501,6 +501,13 @@ describe('humanFor', () => {
     expect(humanFor('tasks-add', { id: 't1', status: 'ready' })).toBe(['id      t1', 'status  ready'].join('\n'))
   })
 
+  // Universal agents Task 10: the Task as tasks add prints it, then who places it
+  it('tasks delegate prints its Task, then who places it or that its key made it before', () => {
+    expect(humanFor('tasks-delegate', { task: { id: 't1', status: 'ready' }, placedBy: 'astera' })).toBe(['id      t1', 'status  ready', 'Astera places it'].join('\n'))
+    expect(humanFor('tasks-delegate', { task: { id: 't1' }, deduplicated: true })).toBe(['id  t1', 'delegated before with this key: nothing was started'].join('\n'))
+    expect(quietFor({ task: { id: 't1' }, placedBy: 'astera' }, 'tasks-delegate')).toBe('t1')
+  })
+
   // One row per Task, and the failure under it: the summary is what a person reads the command for.
   it('runs checks 는 Task 마다 한 줄, 실패의 요약은 그 아래 줄이다', () => {
     expect(

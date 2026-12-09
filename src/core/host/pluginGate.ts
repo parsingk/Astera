@@ -38,8 +38,17 @@ export const PLUGIN_SENSITIVE_COMMANDS: ReadonlySet<string> = new Set(['jobs-cre
  *  and the docs, not a check: a plugin asking is refused by `pluginRefusal` as for any unlisted command, and the role
  *  check in src/host/agentProfiles/commands.ts (the app and the CLI, and MCP only for the list) is what enforces it
  *  behind the gate. The agents reads (universal agents Task 6) are the same: no permission names them, so this gate is
- *  what keeps them from a plugin. */
-export const SDK_COMMANDS_CLOSED_TO_PLUGINS: ReadonlySet<string> = new Set(['agent-profiles-list', 'agent-profiles-get', 'agents-list', 'agents-inspect', 'agents-eligible'])
+ *  what keeps them from a plugin. So is `tasks delegate` (universal agents Task 10): handing work to any agent, an
+ *  external one that runs outside any sandbox included, is no `tasks.write`, and only a Run's coordinator may do it from
+ *  inside an agent session. */
+export const SDK_COMMANDS_CLOSED_TO_PLUGINS: ReadonlySet<string> = new Set([
+  'agent-profiles-list',
+  'agent-profiles-get',
+  'agents-list',
+  'agents-inspect',
+  'agents-eligible',
+  'tasks-delegate'
+])
 
 /** Needs no permission: it reads only the receipts of the plugin that asks (receipts are kept per plugin). */
 const OPEN = new Set(['requests-show'])

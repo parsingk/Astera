@@ -671,6 +671,12 @@ export function createTask(
     validateConfigId?: string
     validateConfigIds?: string[]
     reviewRequested?: boolean
+    /** Universal agents Task 10 (`tasks delegate`): the criteria, who delegated it, who reviews it, and that Astera
+     *  places it whoever drives its Run. The caller (delegate.ts) has checked them. */
+    acceptanceCriteria?: string[]
+    delegation?: { by: string; key?: string; at: string }
+    reviewer?: { agentId: string } | { accountIds: string[] }
+    hostPlaced?: true
   },
   now: string
 ): Res<Task> {
@@ -705,6 +711,10 @@ export function createTask(
     ...(a.validateConfigId ? { validateConfigId: a.validateConfigId } : {}),
     ...(a.validateConfigIds?.length ? { validateConfigIds: a.validateConfigIds } : {}),
     ...(a.reviewRequested ? { reviewRequested: a.reviewRequested } : {}),
+    ...(a.acceptanceCriteria?.length ? { acceptanceCriteria: a.acceptanceCriteria } : {}),
+    ...(a.delegation ? { delegation: a.delegation } : {}),
+    ...(a.reviewer ? { reviewer: a.reviewer } : {}),
+    ...(a.hostPlaced ? { hostPlaced: true as const } : {}),
     status: 'pending',
     consecutiveFailures: 0,
     createdAt: now,

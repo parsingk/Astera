@@ -17,6 +17,7 @@ import { snapshotFor } from '../view'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
 import { removeFixture, waitPidsGone } from '../../testFixtures'
 import type { AgentPermissionMode } from '../../types'
+import { createHostAgents } from '../../../host/agents'
 
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
 const AGENT = { id: 'ext_0a1b2c3d', name: 'Fake OpenCode', command: 'fake-opencode', args: [] }
@@ -49,7 +50,9 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) await removeFixture(d)
 })
 
-function gate(o: { mode?: string; permission?: AgentPermissionMode } = {}) {
+/** `coordinator`: the Run is driven by a coordinator Astera started (that session id), which places its own Tasks, so
+ *  only a delegated Task (`tasks delegate`, hostPlaced) is Astera's to place there (universal agents Task 10). */
+function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?: string } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extgate-'))
   dirs.push(dir)
   const project = path.join(dir, 'project')
@@ -60,10 +63,14 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode } = {}) {
 
   const job = createJob(emptyState(), { objective: 'write the file', cwd: project }, now())
   if (!job.ok) throw new Error(job.error)
-  const withAuto: OrchState = { ...job.state, jobs: job.state.jobs.map((j) => ({ ...j, autoDispatch: true })) }
+  const withAuto: OrchState = o.coordinator !== undefined ? job.state : { ...job.state, jobs: job.state.jobs.map((j) => ({ ...j, autoDispatch: true })) }
   const run = startJobRun(withAuto, job.value.id, now())
   if (!run.ok) throw new Error(run.error)
-  let state = run.state
+  // A coordinator's Run has its worktree from the hand-over (handToCoordinator), and its session in the slot
+  let state: OrchState =
+    o.coordinator !== undefined
+      ? { ...run.state, runs: run.state.runs.map((r) => (r.id === run.value.id ? { ...r, coordinatorSessionId: o.coordinator, worktree } : r)) }
+      : run.state
   const runId = run.value.id
 
   // eslint-disable-next-line prefer-const
@@ -85,7 +92,17 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode } = {}) {
     appVersion: () => '1.0.0',
     startReview: () => {},
     startValidation: () => {},
-    startExternalWork: (a: { dispatchId: string }) => works.start(a)
+    startExternalWork: (a: { dispatchId: string }) => works.start(a),
+    // The Host's agents, which tasks-delegate asks who is eligible; nothing is started by asking
+    agents: createHostAgents({
+      registrations: async () => [AGENT],
+      platform: process.platform,
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('the agents list starts nothing')
+      },
+      clientVersion: '0.0.0-gate'
+    })
   } as unknown as OrchServerDeps
   const forked: string[] = []
   const ctx: DispatchLoopContext = {
@@ -146,10 +163,22 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode } = {}) {
     if (r.status !== 200) throw new Error(`tasks add answered ${r.status}: ${JSON.stringify(r.body)}`)
     return (r.body as { id: string }).id
   }
+  /** `tasks delegate` from the Run's coordinator, as its shell sends it */
+  const delegate = async (): Promise<string> => {
+    const r = await handleCommand(deps, { sessionId: o.coordinator ?? '', role: 'cli' }, 'tasks-delegate', {
+      run: runId,
+      objective: 'write work.txt',
+      acceptance: ['work.txt holds the word worked'],
+      agent: AGENT.id,
+      key: 'gate-1'
+    })
+    if (r.status !== 201) throw new Error(`tasks delegate answered ${r.status}: ${JSON.stringify(r.body)}`)
+    return (r.body as { task: { id: string } }).task.id
+  }
   const snapshotTask = (taskId: string) =>
     snapshotFor(state, project, () => false, [], () => null, () => true).runs.flatMap((r) => r.tasks).find((t) => t.id === taskId)
   return {
-    project, worktree, runId, deps, forked, works, addTask, snapshotTask,
+    project, worktree, runId, deps, forked, works, addTask, delegate, snapshotTask,
     state: () => state,
     task: (id: string) => state.tasks.find((t) => t.id === id)!,
     dispatchOf: (id: string) => state.dispatches.find((d) => d.taskId === id)
@@ -213,5 +242,24 @@ describe('Phase 5 gate: an external agent works a Task', () => {
     await until(() => !alive(pid), 'the agent to be gone')
     expect(g.state().gates).toEqual([])
     expect(g.dispatchOf(taskId)!.endedAt).toBeDefined()
+  })
+})
+
+// Universal agents Task 10: a coordinator's Run places its own Tasks, so an external agent's Task added there with
+// `tasks add` is refused; one it delegates is Astera's, and the same loop places it through createExternalWorks.
+describe('a delegated Task on a coordinator-driven Run', () => {
+  it('is placed by the loop through external-work-start and worked by the external agent to completion', async () => {
+    const g = gate({ permission: 'yolo', coordinator: 'coord-1' })
+    const plain = await handleCommand(g.deps, { sessionId: 'coord-1', role: 'cli' }, 'tasks-add', { run: g.runId, spec: 's', externalAgent: AGENT.id })
+    expect(plain.status).toBe(409)
+    const taskId = await g.delegate()
+    await until(() => g.task(taskId).status === 'completed', 'the delegated Task to complete')
+    await g.works.idle()
+    expect(g.forked).toEqual([])
+    expect(fs.readFileSync(path.join(g.worktree, 'work.txt'), 'utf8')).toBe('worked')
+    expect(g.dispatchOf(taskId)).toMatchObject({ cwd: g.worktree, outcome: 'succeeded', externalAgent: { id: AGENT.id } })
+    expect(g.task(taskId)).toMatchObject({ hostPlaced: true, delegation: { by: 'coord-1', key: 'gate-1' } })
+    // The run's coordinator is no worker here: nothing was started for it
+    expect(g.state().runs.find((r) => r.id === g.runId)?.coordinatorSessionId).toBe('coord-1')
   })
 })

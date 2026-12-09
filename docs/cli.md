@@ -956,6 +956,7 @@ astera runs    reconverge --id <runId>
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
 astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review]
+astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
 astera tasks   dispatch --id <taskId>
 astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
 astera tasks   findings --task <taskId>
@@ -1236,6 +1237,32 @@ include `completion-check`), in the order the checks run: `--validate npm-test,p
 That id is checked against the plugins, not the run configurations, and a plugin that is not installed,
 does not offer completion checks, or is disabled is refused with `PLUGIN_CAPABILITY_MISSING` (see Exit
 codes). Installing a plugin adds no check to any task.
+
+**`tasks delegate --run <runId> --objective <text> --agent <who>` hands a task to any agent that may take it**, and
+Astera places it. `--agent` is account ids (one, or several separated by commas in the order to fail over to) or a
+registered external agent's `ext_` id: one that `agents eligible --run <runId> --role worker` lists as eligible. An
+agent that may not take the role is a 2 with its reason, and an id nothing has is a 4. The accounts are checked as
+`tasks add --account` checks them, and the task runs as its Job's agent profile as a `tasks add` task does. The task's
+spec is the objective, then each `--acceptance` criterion (repeat the flag, up to 20, each at most 500 characters)
+under an `## Acceptance criteria` heading, and the criteria are kept on the task. Astera places the task itself,
+through the same loop and the same doors as any task it places, whoever drives the run: a run its coordinator drives
+takes a delegated task, even one an external agent works, and the coordinator does not start it. The answer is the
+task and who places it:
+
+```json
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","acceptanceCriteria":["the parser test passes"],"delegation":{"by":"sess_coord","at":"2026-12-10T09:00:00.000Z"},"externalAgentId":"ext_0a1b2c3d"},"placedBy":"astera"}}
+```
+
+`--key` makes a retry safe for good: a key is unique in its run and kept on the task, so the same key with the same
+flags answers the task it made, with `deduplicated: true` and nothing started, even after Astera restarts, while the
+same key with other flags is a 6 (`the key <key> was used for a different delegation in this Run`). The key is not
+printed back. `--request-id` protects a retry only while the same Host is up. A person may delegate in any run. From
+inside an agent session it is refused with 5 unless that session coordinates the run: the coordinator Astera started
+for it, or the session that made the run with `run-create` or took it with `check --run`. A worker session is refused
+with 5. A sandboxed Job takes no external agent (6), a sandboxed session hands no work to one (5), and a task
+delegated from a sandboxed session starts its worker in the sandbox. `--reviewer` names who reviews the task, checked
+the same way against `agents eligible --role reviewer`, and is kept on the task; `--review` asks for the review.
+Answered by the Host, as the agents are.
 
 **`tasks dispatch --id <taskId>` places one ready task now**, for a person or a script. The Host
 places it the way its own loop places a task: the task's first account (logged in, of the right
@@ -1950,12 +1977,12 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-forty-six tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+forty-seven tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles and the agents and who may take which role, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
-Settings (CLI tab). The six Job tools that change something (`create_job`, `create_task`, `run_job`, `stop_run`,
+and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+Settings (CLI tab). The seven Job tools that change something (`create_job`, `create_task`, `delegate_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and
 `regenerate_work_record`. See [MCP](mcp.md).

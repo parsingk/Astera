@@ -342,6 +342,14 @@ export interface Task {
   readonly spec_truncated?: boolean
 }
 
+/** What `tasks.delegate` answers: the Task with `placedBy: 'astera'` when it was made now, or with `deduplicated: true`
+ *  when its key had made it before (nothing was started then). */
+export interface DelegatedTask {
+  readonly task: Task
+  readonly placedBy?: 'astera'
+  readonly deduplicated?: true
+}
+
 /** What an agent profile asks of a session's permission prompts: `inherit` follows Astera's own setting, `bypass` runs
  *  without them and `ask` shows them. */
 export type AgentProfilePermission = 'inherit' | 'bypass' | 'ask'

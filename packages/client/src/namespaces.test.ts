@@ -342,6 +342,51 @@ describe('astera.agentProfiles, and the profile a Job or Task runs as', () => {
   })
 })
 
+// Universal agents Task 10: a Task for any eligible agent, placed by Astera, as `astera tasks delegate` sends it
+describe('astera.tasks.delegate', () => {
+  const TASK = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'ready', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T' }
+  const answers = {
+    'tasks-delegate': (a: Record<string, unknown>) =>
+      a.key === 'k-again'
+        ? ok({ task: { ...TASK, delegation: { by: 'person', key: 'k-again', at: 'T' }, hostPlaced: true }, deduplicated: true })
+        : { status: 201, body: { task: { ...TASK, delegation: { by: 'person', at: 'T' }, hostPlaced: true }, placedBy: 'astera' } }
+  }
+
+  it('sends the run, objective, agent and the rest as the Host names them, and answers the public shape', async () => {
+    const { host, astera } = await setup(answers)
+    const made = await astera.tasks.delegate(
+      { runId: 'run_1', objective: 'Fix it', agent: ['acc_1', 'acc_2'], acceptance: ['tests pass'], deps: ['tsk_0'], review: true, reviewer: 'ext_0a1b2c3d', key: 'k-1' },
+      { requestId: 'req-1' }
+    )
+    expect(made).toEqual({ task: { ...TASK, delegation: { by: 'person', at: 'T' } }, placedBy: 'astera' })
+    const again = await astera.tasks.delegate({ runId: 'run_1', objective: 'Fix it', agent: 'ext_0a1b2c3d', key: 'k-again' })
+    expect(again).toEqual({ task: { ...TASK, delegation: { by: 'person', at: 'T' } }, deduplicated: true })
+    expect(sent(host)).toEqual([
+      [
+        'tasks-delegate',
+        { run: 'run_1', objective: 'Fix it', agent: 'acc_1,acc_2', acceptance: ['tests pass'], deps: ['tsk_0'], review: true, reviewer: 'ext_0a1b2c3d', key: 'k-1' },
+        'req-1'
+      ],
+      ['tasks-delegate', { run: 'run_1', objective: 'Fix it', agent: 'ext_0a1b2c3d', key: 'k-again' }, undefined]
+    ])
+  })
+
+  it('refuses a missing run, objective or agent, and an empty key, before sending anything', async () => {
+    const { host, astera } = await setup(answers)
+    for (const input of [
+      { runId: '', objective: 'o', agent: 'a' },
+      { runId: 'r', objective: '', agent: 'a' },
+      { runId: 'r', objective: 'o', agent: [] },
+      { runId: 'r', objective: 'o', agent: 'a', key: '' },
+      { runId: 'r', objective: 'o', agent: 'a', acceptance: 'one' }
+    ])
+      expect((await rejection(astera.tasks.delegate(input as never))).code, JSON.stringify(input)).toBe('INVALID_ARGUMENTS')
+    expect(sent(host)).toEqual([])
+    const bad = await setup({ 'tasks-delegate': () => ok({ nope: 1 }) })
+    expect((await rejection(bad.astera.tasks.delegate({ runId: 'r', objective: 'o', agent: 'a' }))).code).toBe('FAILED')
+  })
+})
+
 // Universal agents Task 6: the agents Astera knows and the roles each may take, read only
 describe('astera.agents', () => {
   const ROW = {

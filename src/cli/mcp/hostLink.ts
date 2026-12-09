@@ -18,8 +18,10 @@ export interface HostLink {
 
 const isFailure = (c: HostConnection | ConnectFailure): c is ConnectFailure => 'error' in c
 
-/** The commands sent with the session the server serves (plugin agent tools design §2). */
-const SESSION_COMMANDS: ReadonlySet<string> = new Set(['plugins-call'])
+/** The commands sent with the session the server serves (plugin agent tools design §2): a plugin tool call, which asks
+ *  whose call it is, and `tasks-delegate` (universal agents Task 10), which an agent may send only for a Run its session
+ *  coordinates. */
+const SESSION_COMMANDS: ReadonlySet<string> = new Set(['plugins-call', 'tasks-delegate'])
 
 export function openHostLink(a: {
   connect(): Promise<HostConnection | ConnectFailure>
@@ -30,8 +32,8 @@ export function openHostLink(a: {
    *  (40 s), so the default leaves it 10 s for the Host's answer. */
   timeoutMs?: number
   /** The agent session this server serves, as its client passed it (`ASTERA_SESSION`, `ASTERA_GATEWAY_TOKEN`): sent with
-   *  the plugin tool commands alone, which ask whose call it is (plugin agent tools design §2). Every other call stays
-   *  sessionless, as an MCP call always was. */
+   *  the plugin tool commands and `tasks-delegate` alone (SESSION_COMMANDS), which ask whose call it is (plugin agent
+   *  tools design §2). Every other call stays sessionless, as an MCP call always was. */
   identity?: { session: string; token?: string }
 }): HostLink {
   // 50 s: Cursor cuts a tool call at 60 s and Codex documents 60 s as its default, so answering

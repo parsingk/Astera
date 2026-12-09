@@ -259,6 +259,15 @@ export function shapeEvent(e: unknown): unknown {
   return out
 }
 
+/** `tasks delegate`: the Task it made or found again, shaped as `tasks list` shapes one (the key and the placement mark
+ *  stay on the Host), and who places it or that the key was used before. */
+function shapeDelegated(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
+  const out = pick(['task', 'placedBy', 'deduplicated'], body)
+  if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
+  return out
+}
+
 /** `events-poll`: the page of events, the cursor to read on from, and whether events before it were lost. */
 function shapeEventPage(body: unknown): unknown {
   if (body === null || typeof body !== 'object') return body
@@ -273,6 +282,7 @@ export function publicFor(cmd: string, body: unknown): unknown {
   if (cmd === 'runs-checks') return shapeRunChecks(body)
   if (cmd === 'runs-completion') return shapeCompletion(body)
   if (cmd === 'events-poll') return shapeEventPage(body)
+  if (cmd === 'tasks-delegate') return shapeDelegated(body)
   if (AGENT_PROFILE_COMMANDS.has(cmd)) return shapeAgentProfiles(body)
   // Own keys only: a command named like an Object.prototype key ('constructor') is not in the table
   const fields = Object.hasOwn(SHAPE, cmd) ? SHAPE[cmd] : undefined

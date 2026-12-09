@@ -78,6 +78,18 @@ describe('openHostLink', () => {
     expect(bare.sent[0]).toMatchObject({ cmd: 'plugins-call', session: '' })
   })
 
+  // Universal agents Task 10: delegate_task says whose call it is, so the Host can tell the Run's coordinator
+  it('sends the session and the workload token with tasks-delegate', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    void link.call('tasks-delegate', { run: 'run_1', objective: 'o', agent: 'acc_1' }, 'req-1')
+    void link.call('tasks-add', { run: 'run_1', spec: 's' })
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-delegate', session: 'ses-a', token: 'tok-1', request: 'req-1' })
+    expect(f.sent[1]).toMatchObject({ cmd: 'tasks-add', session: '' })
+    expect(f.sent[1]).not.toHaveProperty('token')
+  })
+
   it('refuses a Host without the mcp feature', async () => {
     const f = fakeConn(['orch'])
     const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {} })

@@ -168,6 +168,7 @@ import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
 import type { AgentCommands, AgentRow } from '../agents/view'
 import { eligibleAgents } from '../agents/eligible'
+import { delegateTask } from './delegate'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
 
@@ -1142,7 +1143,9 @@ const COORDINATOR_ONLY = new Set([
   'check',
   'inbox',
   // A worker placing another Task is nested orchestration, refused for worker-start's reason.
-  'tasks-dispatch'
+  'tasks-dispatch',
+  // A worker handing work on is nested orchestration too, as its task-create is (universal agents Task 10).
+  'tasks-delegate'
 ])
 
 /** Session-task commands answer to the work-unit tracking toggle, not the orchestration one. They
@@ -1463,8 +1466,9 @@ export async function promptRefusal(
 }
 
 /** The commands whose work starts in the sandbox when a sandboxed session asks (final fix pass, C3): a session, a Job
- *  (its coordinator and workers), a Task (its workers), a worker. `tasks add` is `task-create` under another name. */
-const STARTS_WORK: ReadonlySet<string> = new Set(['sessions-create', 'run-create', 'task-create', 'worker-start'])
+ *  (its coordinator and workers), a Task (its workers), a worker. `tasks add` is `task-create` under another name;
+ *  `tasks delegate` makes a Task as task-create does, and Astera starts its worker (universal agents Task 10). */
+const STARTS_WORK: ReadonlySet<string> = new Set(['sessions-create', 'run-create', 'task-create', 'tasks-delegate', 'worker-start'])
 
 /** Whether a session the Host holds runs in its CLI's sandbox (OrchServerDeps.sessionSandboxed), answered in the same
  *  turn when the dep answers so; a session it does not hold, or a caller with no such dep, reads as outside it. */
@@ -1815,6 +1819,112 @@ async function archivedNamesOf(deps: OrchServerDeps, s: OrchState, jobs: readonl
  *  a person (design §5), so it is null here, while a store that cannot be read refuses, since it may hold one. */
 async function inheritedBypassRefusal(deps: OrchServerDeps, caller: RuleCaller, id: string): Promise<Reply | null> {
   return startRefusal(deps, caller, [id])
+}
+
+/** Who works a new Task, and as which agent profile: task-create's checks of its worker, shared with tasks-delegate
+ *  (universal agents Task 10) so the two cannot drift. `externalAgent` and `account` are the raw values; `flags` names
+ *  them in the refusals (`--external-agent` and `--account` for task-create, `--agent` for tasks-delegate).
+ *
+ *  `hostPlaced`: Astera places the Task itself (Task.hostPlaced), so a Job its coordinator drives may take an external
+ *  agent's Task; without it that is refused, since a coordinator places its own Tasks with worker-start and an external
+ *  agent's never starts there. Every other rule holds for both: a sandboxed caller does not hand work to an external
+ *  agent, a sandboxed Job's work never goes to one, accounts are checked as `run-create --coordinator-account`'s are, and
+ *  the Job's agent profile is inherited and asked about as before. */
+async function newTaskTarget(
+  deps: OrchServerDeps,
+  caller: RuleCaller,
+  s: OrchState,
+  a: {
+    runId: string
+    externalAgent: string | null
+    account: string | null
+    agentProfile: string | null
+    callerBoxed: boolean
+    hostPlaced: boolean
+    flags: { externalAgent: string; account: string }
+  }
+): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string } | { ok: false; reply: Reply }> {
+  const no = (reply: Reply) => ({ ok: false as const, reply })
+  const { runId, account: accountArg, agentProfile: profileArg, callerBoxed } = a
+  // Phase 5 A1: an external agent (an ACP agent registered in Settings, Agents) works the Task instead of accounts.
+  // Its id is checked here by shape; whether it is still registered is the run's to find out when it starts.
+  const externalAgentArg = a.externalAgent
+  if (externalAgentArg !== null) {
+    if (accountArg !== null || profileArg !== null) return no(bad(`${a.flags.externalAgent} works the Task instead of accounts: give one or the other`))
+    if (!/^ext_[0-9a-f]{8}$/.test(externalAgentArg)) return no(bad(`${a.flags.externalAgent} must be an external agent id (ext_ and 8 hex, from Settings, Agents)`))
+    // The agent runs outside any sandbox with the person's rights (final review C2): a sandboxed session does not
+    // hand work to it
+    if (callerBoxed) return no(denied('a sandboxed session cannot hand a Task to an external agent: the agent runs outside any sandbox'))
+  }
+  // The agent profile the Task runs as (Agent Profiles design §6), by id or name, else its Job's. Given one and no
+  // `--account`, the Task's accounts are the profile's live ones, copied now and fixed from then on; given both,
+  // the accounts are the ones given and the profile is still recorded. The Job's own is read only when its accounts
+  // are needed, and may be archived since (the Job holds it); a profile the caller names now must be usable. An
+  // agent's Task given accounts still runs as the Job's profile, so that one is asked about its permission alone
+  // (inheritedBypassRefusal). The coordinator Astera started for this Run is not asked about the Job's profile, with
+  // or without accounts (drivesRun); one it names itself is asked like any agent's, and so is an outside driver.
+  const ownerJob = s.jobs.find((j) => j.id === runId) ?? s.jobs.find((j) => j.id === s.runs.find((r) => r.id === runId)?.jobId)
+  // Only Astera's own placing starts an external agent (final review I3): a Job its coordinator drives places its own
+  // Tasks with worker-start, which an external agent's Task refuses, so such a Task would never start there. A Task
+  // Astera places itself (hostPlaced) is the exception that rule leaves room for.
+  if (externalAgentArg !== null && ownerJob && !a.hostPlaced) {
+    const ownerRun = s.runs.find((r) => r.id === runId)
+    const coordinated = ownerRun
+      ? ownerRun.coordinatorSessionId !== undefined || (ownerJob.coordinatorAccountId !== undefined && !placedByApp(ownerJob, ownerRun))
+      : ownerJob.coordinatorAccountId !== undefined && ownerJob.autoDispatch !== true
+    if (coordinated)
+      return no(conflict('a coordinator places this Job’s tasks, and only Astera itself starts an external agent: put the Task in a Job without a coordinator'))
+  }
+  // Nor does a sandboxed Job's work go to one (final review C2)
+  if (externalAgentArg !== null && ownerJob?.sandboxed === true)
+    return no(conflict('this Job runs its work in a sandbox, and an external agent cannot be sandboxed: give the Task an account'))
+  let agentProfileId = profileArg === null && externalAgentArg === null ? ownerJob?.agentProfileId : undefined
+  if (externalAgentArg === null && accountArg === null && profileArg === null && agentProfileId === undefined) return no(bad(`${a.flags.account} is required`))
+  const inheritsForItsCoordinator = profileArg === null && drivesRun(s, caller, runId)
+  let profile: AgentProfile | undefined
+  if (externalAgentArg === null && (profileArg !== null || accountArg === null)) {
+    const found = await profileFor(deps, caller, profileArg ?? agentProfileId!, { held: profileArg === null, bypassOk: inheritsForItsCoordinator })
+    if (!found.ok) return found
+    profile = found.profile
+    agentProfileId = found.profile.id
+  } else if (agentProfileId !== undefined && agentCaller(caller) && !inheritsForItsCoordinator) {
+    const refused = await inheritedBypassRefusal(deps, caller, agentProfileId)
+    if (refused) return no(refused)
+  }
+  const known = await deps.listAccounts()
+  if (externalAgentArg !== null) return { ok: true, externalAgentId: externalAgentArg, ...(agentProfileId !== undefined ? { agentProfileId } : {}) }
+  let accountIds: string[]
+  if (accountArg !== null) {
+    // 검증은 parseAccountList 가 한다 — `run-create --coordinator-account` 와 **같은 규칙**이고,
+    // 두 번 적으면 한쪽만 고쳐지는 날이 온다(그 함수의 주석).
+    const parsedAccounts = parseAccountList(accountArg, known, a.flags.account)
+    if (!parsedAccounts.ok) return no(parsedAccounts.missing ? notFound(parsedAccounts.reason) : bad(parsedAccounts.reason))
+    accountIds = parsedAccounts.ids
+  } else {
+    accountIds = liveAccounts(profile!, known)
+    if (accountIds.length === 0)
+      return no(profileRefused('agent-profile-no-account', `agent profile ${profile!.name} has no account left; add one to it, or name one with --account`))
+  }
+  return { ok: true, accountIds, ...(agentProfileId !== undefined ? { agentProfileId } : {}) }
+}
+
+/** While its lifecycle Task is open the Run is being carried through GitHub, and the PR head is what the Tasks made:
+ *  nothing is added but the integration Task the dispatch loop makes for the lifecycle Task (GitHub lifecycle L20).
+ *  task-create's refusal, shared with tasks-delegate; `parent` is the Task the new one is split out of. */
+function carriedRefusal(latest: OrchState, caller: { sessionId: string }, runId: string, parent: string | null): Reply | null {
+  const carrying = openLifecycleTaskOf(latest, runId)
+  const loopsOwn = caller.sessionId === APP_CALLER || caller.sessionId === HOST_CALLER
+  if (carrying && !(loopsOwn && parent === carrying.id))
+    return conflict('This Run is carried through GitHub now (its lifecycle Task is open): no Task can be added until it ends')
+  return null
+}
+
+/** The agents' rows as `agents list` answers them (universal agents Task 6), or the refusal when this caller has no
+ *  agents: only the Host injects them. Read by `agents eligible` and `tasks delegate`. */
+async function agentRows(deps: OrchServerDeps): Promise<AgentRow[] | Reply> {
+  if (!deps.agents) return conflict('the agents are answered by the Astera Host')
+  const listed = await deps.agents.command({ cmd: 'agents-list', args: {}, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+  return listed.status === 200 ? (listed.body as AgentRow[]) : listed
 }
 
 /** The person's decision on the third and fourth follow-ups: work an agent sets going is asked about every profile it
@@ -4050,67 +4160,17 @@ export async function handleCommand(
       // **쉼표인 이유**: parseArgs 는 같은 플래그를 두 번 주면 뒤가 앞을 덮고, 배열은 JSON_ARRAY 로만
       // 받는다. `ask --options` 가 이미 CSV 이므로 그 관례를 쓴다 — 계정 하나만 주는 기존 호출은
       // 쉼표가 없으므로 그대로 흐른다.
-      const accountArg = str(args.account)
-      // Phase 5 A1: an external agent (an ACP agent registered in Settings, Agents) works the Task instead of accounts.
-      // Its id is checked here by shape; whether it is still registered is the run's to find out when it starts.
-      const externalAgentArg = str(args.externalAgent)
-      if (externalAgentArg !== null) {
-        if (accountArg !== null || str(args.agentProfileId) !== null) return bad('--external-agent works the Task instead of accounts: give one or the other')
-        if (!/^ext_[0-9a-f]{8}$/.test(externalAgentArg)) return bad('--external-agent must be an external agent id (ext_ and 8 hex, from Settings, Agents)')
-        // The agent runs outside any sandbox with the person's rights (final review C2): a sandboxed session does not
-        // hand work to it
-        if (callerBoxed) return denied('a sandboxed session cannot hand a Task to an external agent: the agent runs outside any sandbox')
-      }
-      // The agent profile the Task runs as (Agent Profiles design §6), by id or name, else its Job's. Given one and no
-      // `--account`, the Task's accounts are the profile's live ones, copied now and fixed from then on; given both,
-      // the accounts are the ones given and the profile is still recorded. The Job's own is read only when its accounts
-      // are needed, and may be archived since (the Job holds it); a profile the caller names now must be usable. An
-      // agent's Task given accounts still runs as the Job's profile, so that one is asked about its permission alone
-      // (inheritedBypassRefusal). The coordinator Astera started for this Run is not asked about the Job's profile, with
-      // or without accounts (drivesRun); one it names itself is asked like any agent's, and so is an outside driver.
-      const profileArg = str(args.agentProfileId)
-      const ownerJob = s.jobs.find((j) => j.id === runId) ?? s.jobs.find((j) => j.id === s.runs.find((r) => r.id === runId)?.jobId)
-      // Only Astera's own placing starts an external agent (final review I3): a Job its coordinator drives places its own
-      // Tasks with worker-start, which an external agent's Task refuses, so such a Task would never start there
-      if (externalAgentArg !== null && ownerJob) {
-        const ownerRun = s.runs.find((r) => r.id === runId)
-        const coordinated = ownerRun
-          ? ownerRun.coordinatorSessionId !== undefined || (ownerJob.coordinatorAccountId !== undefined && !placedByApp(ownerJob, ownerRun))
-          : ownerJob.coordinatorAccountId !== undefined && ownerJob.autoDispatch !== true
-        if (coordinated)
-          return conflict('a coordinator places this Job’s tasks, and only Astera itself starts an external agent: put the Task in a Job without a coordinator')
-      }
-      // Nor does a sandboxed Job's work go to one (final review C2)
-      if (externalAgentArg !== null && ownerJob?.sandboxed === true)
-        return conflict('this Job runs its work in a sandbox, and an external agent cannot be sandboxed: give the Task an account')
-      let agentProfileId = profileArg === null && externalAgentArg === null ? ownerJob?.agentProfileId : undefined
-      if (externalAgentArg === null && accountArg === null && profileArg === null && agentProfileId === undefined) return bad('--account is required')
-      const inheritsForItsCoordinator = profileArg === null && drivesRun(s, caller, runId)
-      let profile: AgentProfile | undefined
-      if (externalAgentArg === null && (profileArg !== null || accountArg === null)) {
-        const found = await profileFor(deps, caller, profileArg ?? agentProfileId!, { held: profileArg === null, bypassOk: inheritsForItsCoordinator })
-        if (!found.ok) return found.reply
-        profile = found.profile
-        agentProfileId = found.profile.id
-      } else if (agentProfileId !== undefined && agentCaller(caller) && !inheritsForItsCoordinator) {
-        const refused = await inheritedBypassRefusal(deps, caller, agentProfileId)
-        if (refused) return refused
-      }
-      const known = await deps.listAccounts()
-      let accountIds: string[] | undefined
-      if (externalAgentArg !== null) accountIds = undefined
-      else if (accountArg !== null) {
-        // 검증은 parseAccountList 가 한다 — `run-create --coordinator-account` 와 **같은 규칙**이고,
-        // 두 번 적으면 한쪽만 고쳐지는 날이 온다(그 함수의 주석).
-        const parsedAccounts = parseAccountList(accountArg, known, '--account')
-        if (!parsedAccounts.ok)
-          return parsedAccounts.missing ? notFound(parsedAccounts.reason) : bad(parsedAccounts.reason)
-        accountIds = parsedAccounts.ids
-      } else {
-        accountIds = liveAccounts(profile!, known)
-        if (accountIds.length === 0)
-          return profileRefused('agent-profile-no-account', `agent profile ${profile!.name} has no account left; add one to it, or name one with --account`)
-      }
+      const target = await newTaskTarget(deps, caller, s, {
+        runId,
+        externalAgent: str(args.externalAgent),
+        account: str(args.account),
+        agentProfile: str(args.agentProfileId),
+        callerBoxed,
+        hostPlaced: false,
+        flags: { externalAgent: '--external-agent', account: '--account' }
+      })
+      if (!target.ok) return target.reply
+      const { accountIds, externalAgentId: externalAgentArg, agentProfileId } = target
       // `--validate` 는 쉼표 목록이다(설계 D8) — `--account` 와 같은 규약. 옛 단일 값도 한 칸짜리
       // 목록으로 저장한다; validateConfigId 는 더 쓰지 않는다(읽기는 checkConfigIdsOf 가 합친다).
       const validateArg = str(args.validate)
@@ -4127,12 +4187,8 @@ export async function handleCommand(
       // `run-create`'s re-read documents at length a few hundred lines up, arriving here for the
       // same reason: a dependency that used to be a function call became a round trip.
       const latest = deps.getState()
-      // While its lifecycle Task is open the Run is being carried through GitHub, and the PR head is what the Tasks made:
-      // nothing is added but the integration Task the dispatch loop makes for the lifecycle Task (GitHub lifecycle L20).
-      const carrying = openLifecycleTaskOf(latest, runId)
-      const loopsOwn = caller.sessionId === APP_CALLER || caller.sessionId === HOST_CALLER
-      if (carrying && !(loopsOwn && str(args.parent) === carrying.id))
-        return conflict('This Run is carried through GitHub now (its lifecycle Task is open): no Task can be added until it ends')
+      const carried = carriedRefusal(latest, caller, runId, str(args.parent))
+      if (carried) return carried
       return commit(
         createTask(
           latest,
@@ -4145,7 +4201,7 @@ export async function handleCommand(
             deps: Array.isArray(args.deps) ? (args.deps as string[]) : [],
             parentId: str(args.parent) ?? undefined,
             ...(accountIds ? { accountIds } : {}),
-            ...(externalAgentArg !== null ? { externalAgentId: externalAgentArg } : {}),
+            ...(externalAgentArg !== undefined ? { externalAgentId: externalAgentArg } : {}),
             ...(agentProfileId !== undefined ? { agentProfileId } : {}),
             // Added by a sandboxed session: its workers start in the sandbox, in whichever Job (final fix pass, C3)
             ...(callerBoxed ? { sandboxed: true } : {}),
@@ -4156,6 +4212,42 @@ export async function handleCommand(
           },
           now
         )
+      )
+    }
+    case 'tasks-delegate': {
+      // Universal agents Task 10 (the plan's task-delegate): a Task for any eligible agent, with its criteria and a durable
+      // key, that Astera places itself. delegate.ts has the command; this lends it task-create's own checks. The agents
+      // are listed once for the worker and the reviewer both.
+      let rows: Promise<AgentRow[] | Reply> | undefined
+      return delegateTask(
+        {
+          state: () => deps.getState(),
+          now,
+          caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
+          callerBoxed,
+          target: (runId, t) =>
+            newTaskTarget(deps, caller, deps.getState(), {
+              runId,
+              externalAgent: 'externalAgentId' in t ? t.externalAgentId : null,
+              account: 'accounts' in t ? t.accounts : null,
+              agentProfile: null,
+              callerBoxed,
+              hostPlaced: true,
+              flags: { externalAgent: '--agent', account: '--agent' }
+            }),
+          accounts: async (raw, flag) => {
+            const parsed = parseAccountList(raw, await deps.listAccounts(), flag)
+            return parsed.ok ? parsed : { ok: false, reply: parsed.missing ? notFound(parsed.reason) : bad(parsed.reason) }
+          },
+          eligible: async (runId, role) => {
+            rows ??= agentRows(deps)
+            const listed = await rows
+            return Array.isArray(listed) ? eligibleAgents(deps.getState(), { runId, role, rows: listed, callerSandboxed: callerBoxed }) : listed
+          },
+          carried: (latest, runId) => carriedRefusal(latest, caller, runId, null),
+          commit
+        },
+        args
       )
     }
     /**
@@ -5594,16 +5686,15 @@ export async function handleCommand(
         const outOfScope = runScopeRefusal(s, caller, runId)
         if (outOfScope) return outOfScope
       }
-      if (!deps.agents) return conflict('the agents are answered by the Astera Host')
-      const listed = await deps.agents.command({ cmd: 'agents-list', args: {}, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
-      if (listed.status !== 200) return listed
+      const rows = await agentRows(deps)
+      if (!Array.isArray(rows)) return rows
       // A sandboxed session's work stays in its sandbox (OrchServerDeps.sessionSandboxed, the source the refusals use)
       const callerSandboxed = await sandboxedCaller(deps, caller)
       return okBody(
         eligibleAgents(deps.getState(), {
           ...(runId !== undefined ? { runId } : {}),
           ...(role !== null ? { role: role as AgentRole } : {}),
-          rows: listed.body as AgentRow[],
+          rows,
           callerSandboxed
         })
       )
