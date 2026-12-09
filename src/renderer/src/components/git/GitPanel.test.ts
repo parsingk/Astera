@@ -547,14 +547,31 @@ describe('GitPanel', () => {
 
     it('asks past the agent sessions before a start and a resume; the finish dialog names them inside instead', () => {
       expect(src).toMatch(/const startFlowNamed = async \(kind: GitFlowKind, name: string\): Promise<void> => \{\s+if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return/)
-      expect(src).toMatch(/const resumeFlow = async \(finish: GitFlowFinish\): Promise<void> => \{\s+if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return\s+await runFinish\(finish\)/)
+      expect(src).toMatch(/const resumeFlow = async \(finish: GitFlowFinish\): Promise<void> => \{\s+if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return\s+await runFinish\(finish, true\)/)
       expect(src).toMatch(/<GitFlowFinishDialog\s+finish=\{dialog\.finish\}\s+config=\{dialog\.config\}\s+agentLines=\{discardFooter\(agents, t\)\}/)
     })
 
-    it('says how to go on when a finish stops on conflicts, and names a tag already taken', () => {
-      expect(src).toMatch(/const answer = await write\(\(\) => window\.api\.gitPanel\.finishFlow\(root, finish\), \{ quiet: \['exists'\] \}\)/)
+    it('says how to go on when a finish stops on conflicts, and names a tag already taken, saying on a resume that the merges stay', () => {
+      expect(src).toMatch(/const answer = await write\(\(\) => window\.api\.gitPanel\.finishFlow\(root, finish\), \{ quiet: \['exists'\], noRetryAfterRefusal: true \}\)/)
       expect(src).toMatch(/if \(!answer\.ok && answer\.reason === 'conflicts'\) toast\.info\(t\('git\.flow\.stopped'\)\)/)
-      expect(src).toMatch(/if \(!answer\.ok && answer\.reason === 'exists'\) toast\.info\(t\('git\.flow\.tagExists', \{ tag: finish\.tag \}\)\)/)
+      expect(src).toMatch(/if \(!answer\.ok && answer\.reason === 'exists'\) toast\.info\(t\(resuming \? 'git\.flow\.tagExistsResume' : 'git\.flow\.tagExists', \{ tag: finish\.tag \}\)\)/)
+    })
+
+    it('offers no 다시 시도 on a flow write git refused: a retry would find the repository moved or repeat the refusal', () => {
+      expect(src).toMatch(/write\(\(\) => window\.api\.gitPanel\.startFlow\(root, \{ kind, name \}\), \{ noRetryAfterRefusal: true \}\)/)
+      expect(src).toMatch(/write\(\(\) => window\.api\.gitPanel\.setupFlow\(root, cfg\), \{ noRetryAfterRefusal: true \}\)/)
+      expect(src).toMatch(/write\(\(\) => window\.api\.gitPanel\.forgetFlow\(root\), \{ noRetryAfterRefusal: true \}\)/)
+    })
+
+    it('reminds of a stopped finish after 계속 ends the merge, and after 중단, as the toast at the stop may be gone', () => {
+      expect(src).toMatch(/const answer = await write\(\(\) => window\.api\.gitPanel\.continueOperation\(root, kind\)\)\s+if \(answer\.ok\) void remindFlow\('git\.flow\.resumeNow'\)/)
+      expect(src).toMatch(/const answer = await write\(\(\) => window\.api\.gitPanel\.abortOperation\(root, kind\)\)\s+if \(answer\.ok\) void remindFlow\('git\.flow\.stillPending'\)/)
+      expect(src).toMatch(/if \(state\?\.config && state\.pending\) toast\.info\(t\(key, \{ branch: `\$\{state\.config\[state\.pending\.kind\]\}\$\{state\.pending\.name\}` \}\)\)/)
+    })
+
+    it('starts the setup from the settings git holds and tells it the remotes', () => {
+      expect(src).toMatch(/onSelect: \(\) => setDialog\(\{ kind: 'flowSetup', found: state\.found \}\)/)
+      expect(src).toMatch(/<GitFlowSetupDialog\s+branches=\{refs\?\.branches\.map\(\(b\) => b\.name\) \?\? \[\]\}\s+remotes=\{refs\?\.remotes \?\? \[\]\}\s+current=\{status\?\.branch \?\? null\}\s+found=\{dialog\.found\}/)
     })
 
     it('shows the flow writes as running', () => {

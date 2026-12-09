@@ -967,7 +967,7 @@ function RepoView({
     | { kind: 'stash' }
     | { kind: 'irebase'; base: string; moved: number }
     | { kind: 'remote' }
-    | { kind: 'flowSetup' }
+    | { kind: 'flowSetup'; found: Partial<GitFlowConfig> }
     | { kind: 'flowStart'; start: GitFlowKind; config: GitFlowConfig }
     | { kind: 'flowFinish'; finish: { kind: GitFlowKind; name: string }; config: GitFlowConfig }
     | null
@@ -1101,16 +1101,23 @@ function RepoView({
   // 이어가기 ask past the agent sessions; the finish dialog names them inside, its button being the one question.
   const startFlowNamed = async (kind: GitFlowKind, name: string): Promise<void> => {
     if (!(await askPastAgents(agents, t, 'git.agent.askCheckout'))) return
-    await write(() => window.api.gitPanel.startFlow(root, { kind, name }))
+    await write(() => window.api.gitPanel.startFlow(root, { kind, name }), { noRetryAfterRefusal: true })
   }
-  const runFinish = async (finish: GitFlowFinish): Promise<void> => {
-    const answer = await write(() => window.api.gitPanel.finishFlow(root, finish), { quiet: ['exists'] })
+  /** `resuming`: a finish that stopped before, whose earlier merges stay done when it stops again. A refused finish is
+   *  not tried again from the failure box: a retry would find the repository moved or repeat the refusal. */
+  const runFinish = async (finish: GitFlowFinish, resuming = false): Promise<void> => {
+    const answer = await write(() => window.api.gitPanel.finishFlow(root, finish), { quiet: ['exists'], noRetryAfterRefusal: true })
     if (!answer.ok && answer.reason === 'conflicts') toast.info(t('git.flow.stopped'))
-    if (!answer.ok && answer.reason === 'exists') toast.info(t('git.flow.tagExists', { tag: finish.tag }))
+    if (!answer.ok && answer.reason === 'exists') toast.info(t(resuming ? 'git.flow.tagExistsResume' : 'git.flow.tagExists', { tag: finish.tag }))
   }
   const resumeFlow = async (finish: GitFlowFinish): Promise<void> => {
     if (!(await askPastAgents(agents, t, 'git.agent.askCheckout'))) return
-    await runFinish(finish)
+    await runFinish(finish, true)
+  }
+  /** After 계속 or 중단 ends a merge, a finish that stopped on it is named again: the toast at the stop may be gone. */
+  const remindFlow = async (key: 'git.flow.resumeNow' | 'git.flow.stillPending'): Promise<void> => {
+    const state = await window.api.gitPanel.flow(root).catch(() => null)
+    if (state?.config && state.pending) toast.info(t(key, { branch: `${state.config[state.pending.kind]}${state.pending.name}` }))
   }
   const openFlowMenu = async (): Promise<void> => {
     const state = await window.api.gitPanel.flow(root).catch(() => null)
@@ -1126,7 +1133,7 @@ function RepoView({
         case 'separator':
           return 'separator'
         case 'setup':
-          return { label: t('git.flow.setup'), onSelect: () => setDialog({ kind: 'flowSetup' }) }
+          return { label: t('git.flow.setup'), onSelect: () => setDialog({ kind: 'flowSetup', found: state.found }) }
         case 'start':
           return { label: t(`git.flow.start.${e.kind}`), disabled: e.disabled === true, onSelect: () => cfg && setDialog({ kind: 'flowStart', start: e.kind, config: cfg }) }
         case 'finish':
@@ -1138,7 +1145,7 @@ function RepoView({
         case 'resume':
           return { label: t('git.flow.resume', { branch: cfg ? `${cfg[e.finish.kind]}${e.finish.name}` : e.finish.name }), disabled: e.disabled === true, onSelect: () => void resumeFlow(e.finish) }
         case 'forget':
-          return { label: t('git.flow.forget'), onSelect: () => void write(() => window.api.gitPanel.forgetFlow(root)) }
+          return { label: t('git.flow.forget'), onSelect: () => void write(() => window.api.gitPanel.forgetFlow(root), { noRetryAfterRefusal: true }) }
       }
     })
     setMenu({ x: flowAt.x, y: flowAt.y, items })
@@ -1263,13 +1270,16 @@ function RepoView({
     if (operation === null) return
     const kind = operation.kind
     if (kind === 'rebase' && !(await askPastAgents(agents, t, 'git.agent.askFiles'))) return
-    await write(() => window.api.gitPanel.continueOperation(root, kind))
+    const answer = await write(() => window.api.gitPanel.continueOperation(root, kind))
+    if (answer.ok) void remindFlow('git.flow.resumeNow')
   }
   const abortOp = async (): Promise<void> => {
     if (operation === null) return
     const kind = operation.kind
     const ok = await confirmModal({ title: t('git.op.abortTitle'), body: t(ABORT_BODY[kind]), ...filesFooter(), confirmLabel: t('git.op.abortConfirm'), cancelFocus: true })
-    if (ok) await write(() => window.api.gitPanel.abortOperation(root, kind))
+    if (!ok) return
+    const answer = await write(() => window.api.gitPanel.abortOperation(root, kind))
+    if (answer.ok) void remindFlow('git.flow.stillPending')
   }
   /** The bar's 건너뛰기, for the step it showed: main refuses it if the repository has moved on since. */
   const skipOp = async (): Promise<void> => {
@@ -1667,10 +1677,12 @@ function RepoView({
         {dialog?.kind === 'flowSetup' && (
           <GitFlowSetupDialog
             branches={refs?.branches.map((b) => b.name) ?? []}
+            remotes={refs?.remotes ?? []}
             current={status?.branch ?? null}
+            found={dialog.found}
             onSubmit={(cfg) => {
               setDialog(null)
-              void write(() => window.api.gitPanel.setupFlow(root, cfg))
+              void write(() => window.api.gitPanel.setupFlow(root, cfg), { noRetryAfterRefusal: true })
             }}
             onCancel={() => setDialog(null)}
           />

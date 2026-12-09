@@ -4347,7 +4347,7 @@ export const es: Catalog = {
   'git.flow.resume': 'Seguir terminando: {branch}',
   'git.flow.forget': 'Abandonar',
   'git.flow.setupTitle': 'Configurar Git-flow',
-  'git.flow.setupBody': 'Elige los nombres de rama que usa este repositorio. Se guardan en la configuración de git, y la rama de desarrollo se crea desde la rama de producción si no existe.',
+  'git.flow.setupBody': 'Elige los nombres de rama que usa este repositorio. Se guardan en la configuración de git.',
   'git.flow.field.production': 'Rama de producción',
   'git.flow.field.develop': 'Rama de desarrollo',
   'git.flow.field.feature': 'Prefijo de funcionalidad',
@@ -4373,5 +4373,13 @@ export const es: Catalog = {
   'git.flow.finishAgents': 'Esto cambia archivos del árbol de trabajo. ¿Seguir de todos modos?',
   'git.flow.finishConfirm': 'Terminar',
   'git.flow.stopped': 'La fusión se detuvo por conflictos. Resuélvelos, pulsa Continuar y luego termina con Seguir terminando en el menú de Git-flow.',
-  'git.flow.tagExists': 'La etiqueta {tag} ya está en otro commit, así que no se hizo nada. Vuelve a terminar con otro nombre de etiqueta.'
+  'git.flow.tagExists': 'La etiqueta {tag} ya está en otro commit, así que no se hizo nada. Vuelve a terminar con otro nombre de etiqueta.',
+  'git.flow.plan.track': 'No hay una rama local {branch}, así que se crea siguiendo a {remote}/{branch}.',
+  'git.flow.plan.fromProduction': 'No hay una rama local {branch}, así que se crea desde {production}.',
+  'git.flow.noProductionRemote': 'No hay ninguna rama con este nombre ni en local ni en {remote}.',
+  'git.flow.finishBody.untagged': 'Fusiona {branch} en {production} y en {develop}, sin etiqueta.',
+  'git.flow.tagExistsResume': 'La etiqueta {tag} ya está en otro commit, así que se detuvo. Las fusiones ya hechas se quedan. Mueve o borra esa etiqueta y sigue, o abandona.',
+  'git.flow.resumeNow': 'La fusión terminó. Acaba de terminar {branch} con Seguir terminando en el menú de Git-flow.',
+  'git.flow.stillPending': 'Terminar {branch} sigue detenido. Síguelo o abandónalo desde el menú de Git-flow.',
+  'git.write.dirty': 'Hay cambios sin confirmar en archivos con seguimiento, así que no se hizo nada. Confírmalos o guárdalos en un stash y vuelve a intentarlo.'
 }

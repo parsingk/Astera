@@ -6,7 +6,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { git } from '../../core/worktrees/git'
-import { flowTargets, parseFlowConfig } from '../../core/git/gitflow'
+import { flowRemote, flowSetupPlan, flowTargets, parseFlowConfig, readFlowKeys } from '../../core/git/gitflow'
 import type { GitFlowConfig, GitFlowFinish, GitFlowKind, GitFlowStart, GitFlowState, GitWriteReply } from '../../core/git/panelTypes'
 import { merge } from './operations'
 import { readOperation } from './reads'
@@ -19,11 +19,23 @@ const MOVED: GitWriteReply = { ok: false, reason: 'moved', output: '' }
 const failed = (output = ''): GitWriteReply => ({ ok: false, reason: 'failed', output })
 const KINDS: readonly GitFlowKind[] = ['feature', 'release', 'hotfix']
 
-async function readConfig(root: string, run: Run): Promise<GitFlowConfig | null | undefined> {
+/** The gitflow settings as git prints them: '' when none is set, undefined when git gave no answer. */
+async function configText(root: string, run: Run): Promise<string | undefined> {
   const r = await run(['config', '-z', '--get-regexp', '^gitflow\\.'], { cwd: root, ...READ })
   // git config answers 1 when no key matches
-  if (!r.ok) return r.exitCode === 1 ? null : undefined
-  return parseFlowConfig(r.stdout)
+  if (!r.ok) return r.exitCode === 1 ? '' : undefined
+  return r.stdout
+}
+
+async function readConfig(root: string, run: Run): Promise<GitFlowConfig | null | undefined> {
+  const text = await configText(root, run)
+  return text === undefined ? undefined : parseFlowConfig(text)
+}
+
+/** Branch names under refs/heads, or under refs/remotes/<remote>/ without it. */
+async function branchNames(root: string, prefix: string, run: Run): Promise<string[]> {
+  const r = await run(['for-each-ref', '--format=%(refname)', prefix], { cwd: root, ...READ })
+  return r.ok ? r.stdout.split('\n').filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length)) : []
 }
 
 async function markerPath(root: string, run: Run): Promise<string | null> {
@@ -63,21 +75,33 @@ const sameFinish = (a: GitFlowFinish, b: GitFlowFinish): boolean => a.kind === b
 /** The settings, and a finish that stopped part way; a marker whose branch is gone (deleted by hand, or by the last
  *  step) is not one to resume. Null when git gave no answer. */
 export async function readFlow(root: string, run: Run = git): Promise<GitFlowState | null> {
-  const config = await readConfig(root, run)
-  if (config === undefined) return null
+  const text = await configText(root, run)
+  if (text === undefined) return null
+  const config = parseFlowConfig(text)
   const m = config === null ? null : await readMarker(root, run)
   const pending = m !== null && config !== null && (await exists(root, `refs/heads/${config[m.kind]}${m.name}`, run)) ? m : null
-  return { config, pending }
+  return { config, pending, found: readFlowKeys(text) }
 }
 
-/** Writes the settings, the bugfix and support prefixes too unless set already, and makes the develop branch at the
- *  production branch when it does not exist (no switch: no working file changes). A production branch that does not
- *  exist is refused before anything is written. */
+/** Writes the settings, the bugfix and support prefixes too unless set already, and makes a missing production or
+ *  develop branch as the git-flow program does (flowSetupPlan): tracking the remote's branch of that name when the
+ *  remote has one, develop at the production branch otherwise. No switch: no working file changes. A production
+ *  branch found nowhere is refused before anything is written. */
 export async function setupFlow(root: string, cfg: GitFlowConfig, run: Run = git): Promise<GitWriteReply> {
   try {
-    if (!(await exists(root, `refs/heads/${cfg.production}`, run))) return failed()
-    if (!(await exists(root, `refs/heads/${cfg.develop}`, run))) {
-      const made = await write(root, ['branch', cfg.develop, `refs/heads/${cfg.production}`], run)
+    const remotes = await run(['remote'], { cwd: root, ...READ })
+    const remote = flowRemote(remotes.ok ? remotes.stdout.split('\n').filter(Boolean) : [])
+    const remoteBranches = remote === null ? [] : await branchNames(root, `refs/remotes/${remote}/`, run)
+    const plan = flowSetupPlan(cfg, await branchNames(root, 'refs/heads/', run), remote, remoteBranches)
+    if (plan.production === 'missing') return failed()
+    const make = async (branch: string, how: 'local' | 'track' | 'fromProduction' | 'missing'): Promise<GitWriteReply> =>
+      how === 'track'
+        ? write(root, ['branch', '--track', branch, `refs/remotes/${remote}/${branch}`], run)
+        : how === 'fromProduction'
+          ? write(root, ['branch', '--no-track', branch, `refs/heads/${cfg.production}`], run)
+          : OK
+    for (const [branch, how] of [[cfg.production, plan.production], [cfg.develop, plan.develop]] as const) {
+      const made = await make(branch, how)
       if (!made.ok) return made
     }
     const keys: [string, string][] = [
@@ -131,6 +155,11 @@ export async function finishFlow(root: string, req: GitFlowFinish, run: Run = gi
     const resuming = marked !== null && sameFinish(marked, req)
     if (!resuming && (await currentBranch(root, run)) !== branch) return MOVED
     if (!(await exists(root, `refs/heads/${branch}`, run))) return MOVED
+    // Uncommitted changes would ride from target to target and land nowhere they belong, as the git-flow program
+    // refuses; untracked files and submodules that moved stay where they are
+    const status = await run(['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=all'], { cwd: root, ...READ })
+    if (!status.ok) return failed(status.stderr.trim())
+    if (status.stdout.trim() !== '') return { ok: false, reason: 'dirty', output: '' }
     const tag = req.kind === 'feature' ? '' : req.tag
     const tagRef = `refs/tags/${tag}`
     if (tag !== '' && (await exists(root, tagRef, run)) && !(await holds(root, `${tagRef}^{commit}`, `refs/heads/${branch}`, run))) {

@@ -23,8 +23,30 @@ async function populated(dir: string): Promise<boolean> {
   )
 }
 
-/** Every submodule the index records, in index order, or null when git gave no answer. */
-export async function readSubmodules(root: string, run: Run = git): Promise<GitSubmodule[] | null> {
+type Gitlink = { path: string; commit: string; conflict: boolean }
+
+/** Each repository's index file, and the gitlinks read from it with the stamp the file had then: the panel reads the
+ *  submodules on every refresh, and listing a 100k-file index each time would cost more than the refresh itself. */
+const indexFiles = new Map<string, string>()
+const gitlinkCache = new Map<string, { stamp: string; rows: Gitlink[] }>()
+
+async function indexStamp(root: string, run: Run): Promise<string | null> {
+  let file = indexFiles.get(root)
+  if (file === undefined) {
+    const r = await run(['rev-parse', '--git-path', 'index'], { cwd: root, ...READ })
+    if (!r.ok || r.stdout.trim() === '') return null
+    file = path.resolve(root, r.stdout.trim())
+    indexFiles.set(root, file)
+  }
+  const st = await fs.stat(file).catch(() => null)
+  return st === null ? null : `${st.mtimeMs}:${st.size}:${st.ino}`
+}
+
+/** The gitlinks the index records, in index order, or null when git gave no answer. */
+async function readGitlinks(root: string, run: Run): Promise<Gitlink[] | null> {
+  const stamp = await indexStamp(root, run)
+  const cached = gitlinkCache.get(root)
+  if (stamp !== null && cached?.stamp === stamp) return cached.rows
   const r = await run(['ls-files', '-z', '--stage'], { cwd: root, ...READ })
   if (!r.ok) return null
   // "<mode> <hash> <stage>\t<path>": a conflicted gitlink has stages 1 to 3, and the panel shows ours (2)
@@ -40,6 +62,16 @@ export async function readSubmodules(root: string, run: Run = git): Promise<GitS
     else found.set(p, { commit: stage === '2' || had === undefined ? hash : had.commit, conflict: true })
   }
   const rows = [...found].map(([p, f]) => ({ path: p, ...f }))
+  if (stamp !== null) gitlinkCache.set(root, { stamp, rows })
+  return rows
+}
+
+/** Every submodule the index records, in index order, or null when git gave no answer. The index is listed again only
+ *  when its file changed; each populated submodule's HEAD is read every time, as a commit inside one changes nothing
+ *  in the outer index. */
+export async function readSubmodules(root: string, run: Run = git): Promise<GitSubmodule[] | null> {
+  const rows = await readGitlinks(root, run)
+  if (rows === null) return null
   const out: GitSubmodule[] = new Array(rows.length)
   let next = 0
   const worker = async (): Promise<void> => {

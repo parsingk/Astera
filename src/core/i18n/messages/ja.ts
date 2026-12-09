@@ -4293,7 +4293,7 @@ export const ja: Catalog = {
   'git.remote.badUrl': 'URL は一行で、ハイフンで始まらず、2048 文字以内にしてください。',
   'git.remote.renameTitle': 'リモートの名前を変更',
   'git.remote.renameBody': 'リモート {name} の名前を変更します。このリモートを追跡していたブランチも新しい名前に従います。',
-  'git.remote.removeTitle': 'リモートを削除しますか?',
+  'git.remote.removeTitle': 'リモートを削除しますか？',
   'git.remote.removeBody': 'リモート {name} とそのリモートブランチの記録がこのリポジトリから消えます。サーバーのリポジトリはそのままです。',
   'git.menu.fetchRemote': 'Fetch',
   'git.menu.renameRemote': '名前を変更…',
@@ -4317,7 +4317,7 @@ export const ja: Catalog = {
   'git.flow.resume': '完了を再開: {branch}',
   'git.flow.forget': 'やめる',
   'git.flow.setupTitle': 'Git-flow の設定',
-  'git.flow.setupBody': 'このリポジトリで使うブランチ名を決めます。git の設定に保存し、開発ブランチがなければ製品ブランチから作ります。',
+  'git.flow.setupBody': 'このリポジトリで使うブランチ名を決めます。git の設定に保存します。',
   'git.flow.field.production': '製品ブランチ',
   'git.flow.field.develop': '開発ブランチ',
   'git.flow.field.feature': '機能の接頭辞',
@@ -4343,5 +4343,13 @@ export const ja: Catalog = {
   'git.flow.finishAgents': 'この操作は作業ツリーのファイルを変更します。それでも進めますか？',
   'git.flow.finishConfirm': '完了',
   'git.flow.stopped': 'マージが競合で止まりました。競合を解決して続行を押したあと、Git-flow メニューの完了を再開で終えてください。',
-  'git.flow.tagExists': 'タグ {tag} はすでに別のコミットにあるため、何もしていません。別のタグ名でもう一度完了してください。'
+  'git.flow.tagExists': 'タグ {tag} はすでに別のコミットにあるため、何もしていません。別のタグ名でもう一度完了してください。',
+  'git.flow.plan.track': 'ローカルに {branch} ブランチがないため、{remote}/{branch} を追跡するブランチとして作ります。',
+  'git.flow.plan.fromProduction': 'ローカルに {branch} ブランチがないため、{production} ブランチから作ります。',
+  'git.flow.noProductionRemote': 'この名前のブランチはローカルにも {remote} にもありません。',
+  'git.flow.finishBody.untagged': '{branch} ブランチを {production} ブランチと {develop} ブランチにマージします。タグは付けません。',
+  'git.flow.tagExistsResume': 'タグ {tag} がすでに別のコミットにあるため止まりました。先に済んだマージはそのままです。そのタグを移すか削除してから再開するか、やめるを選んでください。',
+  'git.flow.resumeNow': 'マージが終わりました。Git-flow メニューの完了を再開で {branch} の完了を終えてください。',
+  'git.flow.stillPending': '{branch} の完了は止まったままです。Git-flow メニューから再開するか、やめてください。',
+  'git.write.dirty': '追跡しているファイルにコミットしていない変更があるため、何もしていません。コミットするか Stash してから、もう一度実行してください。'
 }

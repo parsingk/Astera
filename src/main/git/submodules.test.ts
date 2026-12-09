@@ -3,6 +3,7 @@
 // alone allows the file transport (git refuses a local path as a submodule URL since 2.38); the app never does.
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
+import { git } from '../../core/worktrees/git'
 import { gitSync, makeRepo } from '../../core/worktrees/testRepo'
 import { readSubmodules, updateSubmodule } from './submodules'
 
@@ -51,6 +52,25 @@ describe('readSubmodules', () => {
     expect(() => gitSync(main, ['merge', 'side'])).toThrow()
     const rows = await readSubmodules(main)
     expect(rows?.filter((r) => r.path === '한글')).toEqual([{ path: '한글', commit: gitSync(main, ['rev-parse', ':2:한글']), state: 'conflict' }])
+  })
+
+  it('reads the index again only when it changed, each submodule HEAD every time, so a refresh in a big repository stays cheap', async () => {
+    const { main } = await fixture()
+    const calls: string[][] = []
+    const counting = ((args: string[], o?: Parameters<typeof git>[1]) => {
+      calls.push(args)
+      return git(args, o)
+    }) as typeof git
+    const lsFiles = (): number => calls.filter((a) => a.includes('ls-files')).length
+    expect((await readSubmodules(main, counting))?.length).toBe(3)
+    expect((await readSubmodules(main, counting))?.length).toBe(3)
+    expect(lsFiles()).toBe(1)
+    gitSync(path.join(main, 'sub dir'), ['commit', '-q', '--allow-empty', '-m', 'moved'])
+    expect(byPath(await readSubmodules(main, counting))['sub dir']).toBe('changed')
+    expect(lsFiles()).toBe(1)
+    gitSync(main, ['rm', '-q', '--cached', '--', '한글'])
+    expect(byPath(await readSubmodules(main, counting))).toEqual({ 'a (b)': 'ok', 'sub dir': 'changed' })
+    expect(lsFiles()).toBe(2)
   })
 
   it('reads an empty list in a repository with no submodule', async () => {

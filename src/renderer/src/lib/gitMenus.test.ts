@@ -96,22 +96,22 @@ describe('flowMenu', () => {
     })
 
   it('offers only setup when git-flow is not set up', () => {
-    expect(shape(flowMenu({ config: null, pending: null }, 'main', false))).toEqual(['setup'])
+    expect(shape(flowMenu({ config: null, pending: null, found: {} }, 'main', false))).toEqual(['setup'])
   })
 
   it('offers a heading and the three starts, and on a flow branch a finish of it', () => {
-    expect(shape(flowMenu({ config: CFG, pending: null }, 'develop', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix'])
-    expect(shape(flowMenu({ config: CFG, pending: null }, 'feature/catalog-search', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'finish feature catalog-search'])
+    expect(shape(flowMenu({ config: CFG, pending: null, found: {} }, 'develop', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix'])
+    expect(shape(flowMenu({ config: CFG, pending: null, found: {} }, 'feature/catalog-search', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'finish feature catalog-search'])
   })
 
   it('offers to resume or drop a finish that stopped, while HEAD is on no flow branch', () => {
-    expect(shape(flowMenu({ config: CFG, pending: PENDING }, 'main', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'resume 1.6.0', 'forget'])
-    expect(shape(flowMenu({ config: CFG, pending: PENDING }, null, false))).toContain('resume 1.6.0')
-    expect(shape(flowMenu({ config: CFG, pending: PENDING }, 'hotfix/1.5.9', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'finish hotfix 1.5.9'])
+    expect(shape(flowMenu({ config: CFG, pending: PENDING, found: {} }, 'main', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'resume 1.6.0', 'forget'])
+    expect(shape(flowMenu({ config: CFG, pending: PENDING, found: {} }, null, false))).toContain('resume 1.6.0')
+    expect(shape(flowMenu({ config: CFG, pending: PENDING, found: {} }, 'hotfix/1.5.9', false))).toEqual(['heading', 'start feature', 'start release', 'start hotfix', 'separator', 'finish hotfix 1.5.9'])
   })
 
   it('keeps the starts, finishes and resume off while busy, and dropping on', () => {
-    expect(shape(flowMenu({ config: CFG, pending: null }, 'feature/x', true))).toEqual(['heading', 'start feature off', 'start release off', 'start hotfix off', 'separator', 'finish feature x off'])
-    expect(shape(flowMenu({ config: CFG, pending: PENDING }, 'main', true)).slice(-2)).toEqual(['resume 1.6.0 off', 'forget'])
+    expect(shape(flowMenu({ config: CFG, pending: null, found: {} }, 'feature/x', true))).toEqual(['heading', 'start feature off', 'start release off', 'start hotfix off', 'separator', 'finish feature x off'])
+    expect(shape(flowMenu({ config: CFG, pending: PENDING, found: {} }, 'main', true)).slice(-2)).toEqual(['resume 1.6.0 off', 'forget'])
   })
 })

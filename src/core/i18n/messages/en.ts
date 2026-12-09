@@ -4292,7 +4292,7 @@ export const en: Record<keyof typeof ko, string> = {
   'git.flow.resume': 'Resume finish: {branch}',
   'git.flow.forget': 'Give up',
   'git.flow.setupTitle': 'Set up Git-flow',
-  'git.flow.setupBody': 'Choose the branch names this repository uses. They are saved in the git settings, and the development branch is made from the production branch if it does not exist.',
+  'git.flow.setupBody': 'Choose the branch names this repository uses. They are saved in the git settings.',
   'git.flow.field.production': 'Production branch',
   'git.flow.field.develop': 'Development branch',
   'git.flow.field.feature': 'Feature prefix',
@@ -4318,5 +4318,13 @@ export const en: Record<keyof typeof ko, string> = {
   'git.flow.finishAgents': 'This changes files in the work tree. Go ahead anyway?',
   'git.flow.finishConfirm': 'Finish',
   'git.flow.stopped': 'The merge stopped on conflicts. Resolve them, press Continue, then end it with Resume finish in the Git-flow menu.',
-  'git.flow.tagExists': 'The tag {tag} is already on another commit, so nothing was done. Finish again with another tag name.'
+  'git.flow.tagExists': 'The tag {tag} is already on another commit, so nothing was done. Finish again with another tag name.',
+  'git.flow.plan.track': 'There is no local {branch} branch, so it is made to track {remote}/{branch}.',
+  'git.flow.plan.fromProduction': 'There is no local {branch} branch, so it is made from {production}.',
+  'git.flow.noProductionRemote': 'There is no branch with this name locally or on {remote}.',
+  'git.flow.finishBody.untagged': 'Merges {branch} into {production} and {develop}, with no tag.',
+  'git.flow.tagExistsResume': 'The tag {tag} is already on another commit, so the finish stopped. The merges done before stay. Move or delete that tag and resume, or give up.',
+  'git.flow.resumeNow': 'The merge is done. End finishing {branch} with Resume finish in the Git-flow menu.',
+  'git.flow.stillPending': 'Finishing {branch} is still stopped. Resume it or give up from the Git-flow menu.',
+  'git.write.dirty': 'Tracked files have uncommitted changes, so nothing was done. Commit or stash them, then try again.'
 }

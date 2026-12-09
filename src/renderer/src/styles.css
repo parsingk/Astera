@@ -4510,7 +4510,7 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-push-branch { font-family: var(--mono); white-space: nowrap; }
 .modal.git-tag-dialog { width: 460px; }
 .modal.git-remote-dialog { width: 420px; }
-.git-remote-url { font-family: var(--font-mono, monospace); }
+.git-remote-url { font-family: var(--mono); }
 /* G5e (board G5e 4): the Git-flow dialogs; setup sets its six names two to a row */
 .modal.git-flow-dialog { width: 440px; }
 .modal.git-flow-setup { width: 500px; }

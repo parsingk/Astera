@@ -4,26 +4,36 @@
 // name again; the dialogs keep their button off and say why.
 import { useRef, useState } from 'react'
 import { badRefName } from '../../../../core/git/refName'
-import type { GitFlowConfig, GitFlowFinish, GitFlowKind } from '../../../../core/git/panelTypes'
+import { flowRemote, flowSetupPlan, type GitFlowSetupPlan } from '../../../../core/git/gitflow'
+import type { GitFlowConfig, GitFlowFinish, GitFlowKind, GitRemoteGroup } from '../../../../core/git/panelTypes'
 import { backdropProps } from '../../lib/backdrop'
 import { useDialogFocus } from '../../lib/dialogFocus'
 import { useI18n } from '../../i18n/I18nProvider'
 
-/** The setup's first values: main if that branch exists, else master, else the current branch; the git-flow program's
- *  develop and prefixes. */
-export function flowSetupDefaults(branches: readonly string[], current: string | null): GitFlowConfig {
-  const production = branches.includes('main') ? 'main' : branches.includes('master') ? 'master' : (current ?? '')
-  return { production, develop: 'develop', feature: 'feature/', release: 'release/', hotfix: 'hotfix/', versionTag: 'v' }
+/** The setup's first values: the settings git holds already (a prefix left empty excepted, as the panel needs one);
+ *  else main if that branch is here or on the remote, else master, else the current branch, and the git-flow
+ *  program's develop and prefixes. `onRemote`: the remote's branch names, as flowRemote picks the remote. */
+export function flowSetupDefaults(local: readonly string[], current: string | null, onRemote: readonly string[], found: Partial<GitFlowConfig>): GitFlowConfig {
+  const has = (b: string): boolean => local.includes(b) || onRemote.includes(b)
+  return {
+    production: found.production || (has('main') ? 'main' : has('master') ? 'master' : (current ?? '')),
+    develop: found.develop || 'develop',
+    feature: found.feature || 'feature/',
+    release: found.release || 'release/',
+    hotfix: found.hotfix || 'hotfix/',
+    versionTag: found.versionTag ?? 'v'
+  }
 }
 
 /** A prefix that makes a name git takes once one follows it; the version tag prefix alone may be empty. */
 const badPrefix = (p: string, mayBeEmpty = false): boolean => (p === '' ? !mayBeEmpty : badRefName(`${p}x`))
 
-/** Whether 설정 is off: the production branch must exist, develop be a name git takes and another branch, and each
- *  prefix make a name. */
-export function flowSetupOff(cfg: GitFlowConfig, branches: readonly string[]): boolean {
+/** Whether 설정 is off: the production branch must be here or on the remote, develop be a name git takes and another
+ *  branch, and each prefix make a name. */
+export function flowSetupOff(cfg: GitFlowConfig, plan: GitFlowSetupPlan): boolean {
   return (
-    !branches.includes(cfg.production) ||
+    plan.production === 'missing' ||
+    badRefName(cfg.production) ||
     badRefName(cfg.develop) ||
     cfg.develop === cfg.production ||
     badPrefix(cfg.feature) ||
@@ -55,21 +65,36 @@ function fieldKeys(onCancel: () => void, submit: () => void) {
 
 export function GitFlowSetupDialog({
   branches,
+  remotes,
   current,
+  found,
   onSubmit,
   onCancel
 }: {
-  /** The local branches: the production branch must be one of them. */
+  /** The local branches. */
   branches: readonly string[]
+  /** The remotes and their fetched branches: a missing production or develop branch is made tracking the remote's. */
+  remotes: readonly GitRemoteGroup[]
   current: string | null
+  /** The settings git holds already, all or some. */
+  found: Partial<GitFlowConfig>
   onSubmit(cfg: GitFlowConfig): void
   onCancel(): void
 }): React.JSX.Element {
   const { t } = useI18n()
-  const [cfg, setCfg] = useState<GitFlowConfig>(() => flowSetupDefaults(branches, current))
+  const remote = flowRemote(remotes.map((r) => r.name))
+  const onRemote = remotes.find((r) => r.name === remote)?.branches.map((b) => b.name) ?? []
+  const [cfg, setCfg] = useState<GitFlowConfig>(() => flowSetupDefaults(branches, current, onRemote, found))
   const box = useRef<HTMLDivElement>(null)
   useDialogFocus(box, true, { first: (d) => d.querySelector<HTMLElement>('.confirm-input'), onClose: onCancel })
-  const off = flowSetupOff(cfg, branches)
+  const plan = flowSetupPlan(cfg, branches, remote, onRemote)
+  const off = flowSetupOff(cfg, plan)
+  const named = !badRefName(cfg.develop) && cfg.develop !== cfg.production
+  const lines = [
+    plan.production === 'track' ? t('git.flow.plan.track', { branch: cfg.production, remote: remote ?? '' }) : null,
+    plan.production !== 'missing' && named && plan.develop === 'track' ? t('git.flow.plan.track', { branch: cfg.develop, remote: remote ?? '' }) : null,
+    plan.production !== 'missing' && named && plan.develop === 'fromProduction' ? t('git.flow.plan.fromProduction', { branch: cfg.develop, production: cfg.production }) : null
+  ].filter((l): l is string => l !== null)
   const submit = (): void => {
     if (!off) onSubmit(cfg)
   }
@@ -88,7 +113,12 @@ export function GitFlowSetupDialog({
             </label>
           ))}
         </div>
-        {!branches.includes(cfg.production) && <span className="confirm-check">{t('git.flow.noProduction')}</span>}
+        {plan.production === 'missing' && <span className="confirm-check">{remote === null ? t('git.flow.noProduction') : t('git.flow.noProductionRemote', { remote })}</span>}
+        {lines.map((line, i) => (
+          <span key={i} className="modal-hint">
+            {line}
+          </span>
+        ))}
         <div className="row right">
           <button onClick={onCancel}>{t('common.cancel')}</button>
           <button className="primary" disabled={off} onClick={submit}>
@@ -161,8 +191,10 @@ export function GitFlowFinishDialog({
   const tagged = finish.kind !== 'feature'
   const [tag, setTag] = useState(`${config.versionTag}${finish.name}`)
   const [deleteBranch, setDeleteBranch] = useState(true)
+  const agents = agentLines !== undefined && agentLines !== ''
   const box = useRef<HTMLDivElement>(null)
-  useDialogFocus(box, true, { first: (d) => d.querySelector<HTMLElement>(tagged ? '.confirm-input' : '.row.right .primary'), onClose: onCancel })
+  // With agent sessions named inside, Enter keeps the files as they are, as the agent questions do
+  useDialogFocus(box, true, { first: (d) => d.querySelector<HTMLElement>(agents ? '.row.right button:first-child' : tagged ? '.confirm-input' : '.row.right .primary'), onClose: onCancel })
   const branch = `${config[finish.kind]}${finish.name}`
   const off = tagged && tag !== '' && badRefName(tag)
   const submit = (): void => {
@@ -176,7 +208,8 @@ export function GitFlowFinishDialog({
         <p className="confirm-text confirm-body">
           {finish.kind === 'feature'
             ? t('git.flow.finishBody.feature', { branch, develop: config.develop })
-            : t(`git.flow.finishBody.${finish.kind}`, { branch, production: config.production, develop: config.develop })}
+            : tag === '' ? t('git.flow.finishBody.untagged', { branch, production: config.production, develop: config.develop })
+              : t(`git.flow.finishBody.${finish.kind}`, { branch, production: config.production, develop: config.develop })}
         </p>
         {tagged && (
           <label className="field">
@@ -189,7 +222,7 @@ export function GitFlowFinishDialog({
           <input type="checkbox" checked={deleteBranch} onChange={(e) => setDeleteBranch(e.target.checked)} />
           {t('git.flow.deleteBranch')}
         </label>
-        {agentLines !== undefined && agentLines !== '' && (
+        {agents && agentLines !== undefined && (
           <div className="git-dialog-agents">
             {agentLines.split('\n').map((line, i) => (
               <span key={i} className="modal-hint">

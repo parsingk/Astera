@@ -49,4 +49,11 @@ describe('GitRemoteDialog', () => {
   it('sends the URL trimmed', () => {
     expect(SRC).toMatch(/onSubmit\(\{ name, url: url\.trim\(\) \}\)/)
   })
+
+  it('draws the URL in the app monospace font, and the ja remove question ends as every ja title does', async () => {
+    const css = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+    expect(css).toContain('.git-remote-url { font-family: var(--mono); }')
+    const { ja } = await import('../../../../core/i18n/messages/ja')
+    expect(ja['git.remote.removeTitle']?.endsWith('？')).toBe(true)
+  })
 })

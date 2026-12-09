@@ -71,6 +71,41 @@ describe('setupFlow', () => {
     expect(gitSync(r, ['config', 'gitflow.prefix.bugfix'])).toBe('fix-')
   })
 
+  it('makes a missing develop tracking the remote one, not at production, as the git-flow program does', async () => {
+    const r = await repo()
+    gitSync(r, ['branch', 'develop'])
+    gitSync(r, ['switch', '-q', 'develop'])
+    await write(r, 'd.txt', 'develop moved on\n')
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '-m', 'develop moves'])
+    gitSync(r, ['switch', '-q', 'main'])
+    const origin = `${r}-origin.git`
+    gitSync(path.dirname(r), ['clone', '-q', '--bare', r, origin])
+    gitSync(r, ['remote', 'add', 'origin', origin])
+    gitSync(r, ['fetch', '-q', 'origin'])
+    const remoteDevelop = gitSync(r, ['rev-parse', 'refs/remotes/origin/develop'])
+    gitSync(r, ['branch', '-q', '-D', 'develop'])
+    expect(await setupFlow(r, CFG)).toEqual({ ok: true })
+    expect(gitSync(r, ['rev-parse', 'refs/heads/develop'])).toBe(remoteDevelop)
+    expect(gitSync(r, ['rev-parse', '--abbrev-ref', 'develop@{upstream}'])).toBe('origin/develop')
+    expect(head(r)).toBe('main')
+  })
+
+  it('makes a production branch only the remote has tracking it, for a clone that checked out develop', async () => {
+    const r = await repo()
+    gitSync(r, ['branch', 'develop'])
+    const origin = `${r}-origin.git`
+    gitSync(path.dirname(r), ['clone', '-q', '--bare', r, origin])
+    gitSync(r, ['remote', 'add', 'origin', origin])
+    gitSync(r, ['fetch', '-q', 'origin'])
+    gitSync(r, ['switch', '-q', 'develop'])
+    gitSync(r, ['branch', '-q', '-D', 'main'])
+    expect(await setupFlow(r, CFG)).toEqual({ ok: true })
+    expect(gitSync(r, ['rev-parse', '--abbrev-ref', 'main@{upstream}'])).toBe('origin/main')
+    expect((await readFlow(r))?.config).toEqual(CFG)
+    expect(head(r)).toBe('develop')
+  })
+
   it('refuses a production branch that does not exist and writes nothing', async () => {
     const r = await repo()
     expect((await setupFlow(r, { ...CFG, production: 'trunk' })).ok).toBe(false)
@@ -162,6 +197,19 @@ describe('finishFlow', () => {
     expect((await readFlow(r))?.pending).toBeNull()
   })
 
+  it('refuses a finish while a tracked file has uncommitted changes, before the marker or any merge; an untracked file is no bar', async () => {
+    const r = await released()
+    await write(r, 'f.txt', 'an edit not committed\n')
+    expect(await finishFlow(r, RELEASE)).toEqual({ ok: false, reason: 'dirty', output: '' })
+    await expect(fs.stat(marker(r))).rejects.toThrow()
+    expect(ancestor(r, 'release/1.6.0', 'main')).toBe(false)
+    expect(head(r)).toBe('release/1.6.0')
+    gitSync(r, ['checkout', '--', 'f.txt'])
+    await write(r, 'scratch.txt', 'untracked\n')
+    expect(await finishFlow(r, RELEASE)).toEqual({ ok: true })
+    expect(head(r)).toBe('develop')
+  })
+
   it('refuses a finish from another branch when no marker names it', async () => {
     const r = await released()
     gitSync(r, ['switch', '-q', 'develop'])
@@ -188,7 +236,7 @@ describe('finishFlow', () => {
 describe('readFlow and forgetFlow', () => {
   it('reads no setup as config null, ignores a marker whose branch is gone, and forgets a marker', async () => {
     const r = await repo()
-    expect(await readFlow(r)).toEqual({ config: null, pending: null })
+    expect(await readFlow(r)).toEqual({ config: null, pending: null, found: {} })
     await setupFlow(r, CFG)
     await fs.writeFile(marker(r), JSON.stringify({ kind: 'feature', name: 'gone', tag: '', deleteBranch: true }))
     expect((await readFlow(r))?.pending).toBeNull()
@@ -197,5 +245,22 @@ describe('readFlow and forgetFlow', () => {
     expect((await readFlow(r))?.pending).toEqual({ kind: 'feature', name: 'here', tag: '', deleteBranch: true })
     expect(await forgetFlow(r)).toEqual({ ok: true })
     expect((await readFlow(r))?.pending).toBeNull()
+  })
+})
+
+describe('readFlow settings git holds twice or in part', () => {
+  it('takes the last value of a key, as git config --get does (a global prefix under a local one)', async () => {
+    const r = await repo()
+    await setupFlow(r, CFG)
+    gitSync(r, ['config', '--add', 'gitflow.prefix.feature', 'feat/'])
+    expect(gitSync(r, ['config', '--get', 'gitflow.prefix.feature'])).toBe('feat/')
+    expect((await readFlow(r))?.config?.feature).toBe('feat/')
+  })
+
+  it('gives the settings found when they are not all there, so setup starts from them', async () => {
+    const r = await repo()
+    gitSync(r, ['config', 'gitflow.branch.master', 'main'])
+    gitSync(r, ['config', 'gitflow.prefix.feature', 'feat-'])
+    expect(await readFlow(r)).toEqual({ config: null, pending: null, found: { production: 'main', feature: 'feat-' } })
   })
 })

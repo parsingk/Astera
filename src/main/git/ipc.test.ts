@@ -112,7 +112,7 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
   }
   const FLOW_CFG = { production: 'main', develop: 'develop', feature: 'feature/', release: 'release/', hotfix: 'hotfix/', versionTag: 'v' }
   const flow = {
-    readFlow: vi.fn(async () => ({ config: FLOW_CFG, pending: null })),
+    readFlow: vi.fn(async () => ({ config: FLOW_CFG, pending: null, found: FLOW_CFG })),
     setupFlow: vi.fn(async () => ok),
     startFlow: vi.fn(async () => ok),
     finishFlow: vi.fn(async () => ok),

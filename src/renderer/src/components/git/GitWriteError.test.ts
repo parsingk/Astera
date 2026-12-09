@@ -52,6 +52,10 @@ describe('GitWriteError', () => {
     expect(render('nothing')).toContain('git.write.nothing')
     expect(render('nothing')).not.toContain('git.write.retry')
   })
+  it('says uncommitted changes stopped a git-flow finish, with no retry', () => {
+    expect(render('dirty')).toContain('git.write.dirty')
+    expect(render('dirty')).not.toContain('git.write.retry')
+  })
   it('says a stash stopped on conflicts and was kept, with no retry', () => {
     expect(render('stashConflicts', 'CONFLICT (content): Merge conflict in a.txt')).toContain('git.write.stashConflicts')
     expect(render('stashConflicts')).not.toContain('git.write.retry')

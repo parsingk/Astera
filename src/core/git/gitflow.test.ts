@@ -1,7 +1,7 @@
 // Git-flow's settings and branches (git panel design §10): what git config holds, which kind a branch is, and where a
 // finish merges it.
 import { describe, it, expect } from 'vitest'
-import { flowBranchOf, flowTargets, parseFlowConfig } from './gitflow'
+import { flowBranchOf, flowRemote, flowSetupPlan, flowTargets, parseFlowConfig, readFlowKeys } from './gitflow'
 
 const NUL = String.fromCharCode(0)
 const config = (o: Record<string, string>): string => Object.entries(o).map(([k, v]) => `${k}\n${v}${NUL}`).join('')
@@ -39,6 +39,46 @@ describe('parseFlowConfig', () => {
       expect(parseFlowConfig(config({ ...FULL, [k]: '' })), `${k} empty`).toBeNull()
     }
     expect(parseFlowConfig('')).toBeNull()
+  })
+
+  it('takes the last value of a key, as git does when system, global and local config all set it', () => {
+    const twice = config(FULL) + config({ 'gitflow.prefix.feature': 'feat/', 'gitflow.branch.master': 'trunk' })
+    expect(parseFlowConfig(twice)).toEqual({ ...CFG, feature: 'feat/', production: 'trunk' })
+  })
+})
+
+describe('readFlowKeys', () => {
+  it('gives the settings git holds even when some are missing, so setup starts from them', () => {
+    expect(readFlowKeys(config({ 'gitflow.branch.main': 'trunk', 'gitflow.prefix.feature': 'feat-', 'gitflow.prefix.release': '' }))).toEqual({ production: 'trunk', feature: 'feat-', release: '' })
+    expect(readFlowKeys('')).toEqual({})
+  })
+})
+
+describe('flowRemote', () => {
+  it('takes origin when configured, else the only remote, else none', () => {
+    expect(flowRemote(['upstream', 'origin'])).toBe('origin')
+    expect(flowRemote(['upstream'])).toBe('upstream')
+    expect(flowRemote(['a', 'b'])).toBeNull()
+    expect(flowRemote([])).toBeNull()
+  })
+})
+
+describe('flowSetupPlan', () => {
+  const both = { production: 'main', develop: 'develop' }
+  it('uses local branches as they are', () => {
+    expect(flowSetupPlan(both, ['main', 'develop'], 'origin', ['main', 'develop'])).toEqual({ production: 'local', develop: 'local', remote: 'origin' })
+  })
+
+  it('makes a missing branch the remote has tracking it, as the git-flow program does', () => {
+    expect(flowSetupPlan(both, ['main'], 'origin', ['main', 'develop'])).toEqual({ production: 'local', develop: 'track', remote: 'origin' })
+    expect(flowSetupPlan(both, ['develop'], 'origin', ['main'])).toEqual({ production: 'track', develop: 'local', remote: 'origin' })
+  })
+
+  it('makes a missing develop at production, and finds no production nowhere', () => {
+    expect(flowSetupPlan(both, ['main'], 'origin', ['main'])).toEqual({ production: 'local', develop: 'fromProduction', remote: 'origin' })
+    expect(flowSetupPlan(both, ['main'], null, [])).toEqual({ production: 'local', develop: 'fromProduction', remote: null })
+    expect(flowSetupPlan(both, ['x'], 'origin', ['x']).production).toBe('missing')
+    expect(flowSetupPlan(both, ['x'], null, ['main']).production).toBe('missing')
   })
 })
 

@@ -210,7 +210,8 @@ export type GitWriteKind =
  *  left to commit (the change is already there), which only a skip or an abort ends; nothing: git saved no stash, as
  *  nothing it would take had changed; stashConflicts: a stash apply stopped with conflicted files and no operation in
  *  progress, the stash kept; stashKept: Stash 하고 전환 saved the changes in a stash, the switch failed, and they could
- *  not be put back (they wait in the stash list); failed: anything else, with git's output. */
+ *  not be put back (they wait in the stash list); dirty: tracked files have uncommitted changes, which a git-flow finish
+ *  would carry from branch to branch, so nothing was done; failed: anything else, with git's output. */
 export type GitWriteFailure =
   | 'locked'
   | 'identity'
@@ -228,6 +229,7 @@ export type GitWriteFailure =
   | 'nothing'
   | 'stashConflicts'
   | 'stashKept'
+  | 'dirty'
   | 'failed'
 export type GitWriteReply = { ok: true } | { ok: false; reason: GitWriteFailure; output: string }
 
@@ -329,10 +331,12 @@ export interface GitFlowFinish {
   deleteBranch: boolean
 }
 
-/** config: null when git-flow is not set up. pending: a finish that stopped part way (on conflicts), to resume. */
+/** config: null when git-flow is not set up. pending: a finish that stopped part way (on conflicts), to resume.
+ *  found: whichever settings git holds, all of them or some, so a setup starts from them. */
 export interface GitFlowState {
   config: GitFlowConfig | null
   pending: GitFlowFinish | null
+  found: Partial<GitFlowConfig>
 }
 
 /** A branch or tag on a remote, to delete there. */

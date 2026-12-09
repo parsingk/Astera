@@ -25,6 +25,8 @@ describe('readSubmodules (recorded)', () => {
     const run = async (args: string[], opts?: Opts): Promise<GitResult> => {
       calls.push({ args, opts })
       if (args.includes('ls-files')) return { ok: true, stdout: index, stderr: '' }
+      // The index file is not on disk here, so nothing is kept between reads
+      if (args.includes('--git-path')) return { ok: true, stdout: '.git/index\n', stderr: '' }
       running += 1
       most = Math.max(most, running)
       await new Promise((r) => setTimeout(r, 5))
@@ -32,8 +34,8 @@ describe('readSubmodules (recorded)', () => {
       return { ok: true, stdout: C + '\n', stderr: '' }
     }
     const rows = await readSubmodules(root, run)
-    expect(calls[0].args.slice(-3)).toEqual(['ls-files', '-z', '--stage'])
-    const heads = calls.filter((c) => c.args.includes('rev-parse'))
+    expect(calls.filter((c) => c.args.includes('ls-files')).map((c) => c.args.slice(-3))).toEqual([['ls-files', '-z', '--stage']])
+    const heads = calls.filter((c) => c.args.slice(-2).join(' ') === 'rev-parse HEAD')
     expect(heads.map((c) => c.args.slice(-2))).toEqual(paths.map(() => ['rev-parse', 'HEAD']))
     expect(heads.map((c) => c.opts?.cwd).sort()).toEqual(paths.map((p) => path.join(root, p)).sort())
     expect(most).toBeLessThanOrEqual(8)

@@ -4548,7 +4548,7 @@ export const ko = {
   'git.flow.resume': '마치기 이어가기: {branch}',
   'git.flow.forget': '그만두기',
   'git.flow.setupTitle': 'Git-flow 설정',
-  'git.flow.setupBody': '이 저장소에서 쓸 브랜치 이름을 정합니다. git 설정에 저장하고, 개발 브랜치가 없으면 제품 브랜치에서 만듭니다.',
+  'git.flow.setupBody': '이 저장소에서 쓸 브랜치 이름을 정합니다. git 설정에 저장합니다.',
   'git.flow.field.production': '제품 브랜치',
   'git.flow.field.develop': '개발 브랜치',
   'git.flow.field.feature': '기능 접두어',
@@ -4574,5 +4574,13 @@ export const ko = {
   'git.flow.finishAgents': '이 작업은 작업 트리의 파일을 바꿉니다. 그래도 진행할까요?',
   'git.flow.finishConfirm': '마치기',
   'git.flow.stopped': '병합이 충돌로 멈췄습니다. 충돌을 해결하고 계속을 누른 뒤, Git-flow 메뉴의 마치기 이어가기로 끝내세요.',
-  'git.flow.tagExists': '{tag} 태그가 이미 다른 커밋에 있어서 아무것도 하지 않았습니다. 다른 태그 이름으로 다시 마치세요.'
+  'git.flow.tagExists': '{tag} 태그가 이미 다른 커밋에 있어서 아무것도 하지 않았습니다. 다른 태그 이름으로 다시 마치세요.',
+  'git.flow.plan.track': '로컬에 {branch} 브랜치가 없어서 {remote}/{branch} 브랜치를 따라가게 만듭니다.',
+  'git.flow.plan.fromProduction': '로컬에 {branch} 브랜치가 없어서 {production} 브랜치에서 새로 만듭니다.',
+  'git.flow.noProductionRemote': '이 이름의 브랜치가 로컬에도 {remote} 에도 없습니다.',
+  'git.flow.finishBody.untagged': '{branch} 브랜치를 {production} 브랜치와 {develop} 브랜치에 병합합니다. 태그는 달지 않습니다.',
+  'git.flow.tagExistsResume': '{tag} 태그가 이미 다른 커밋에 있어서 멈췄습니다. 앞서 마친 병합은 그대로 있습니다. 그 태그를 옮기거나 지운 뒤 이어가거나, 그만두기를 고르세요.',
+  'git.flow.resumeNow': '병합을 마쳤습니다. Git-flow 메뉴의 마치기 이어가기로 {branch} 마치기를 끝내세요.',
+  'git.flow.stillPending': '{branch} 마치기는 멈춘 채 남아 있습니다. Git-flow 메뉴에서 이어가거나 그만두세요.',
+  'git.write.dirty': '추적하는 파일에 커밋하지 않은 변경이 있어서 아무것도 하지 않았습니다. 커밋하거나 Stash 한 뒤 다시 해 주세요.'
 } as const
