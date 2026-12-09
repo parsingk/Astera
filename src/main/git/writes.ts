@@ -26,8 +26,16 @@ const PATHS_CHARS_MAX = 24_000
 
 /** One git write; exported for the remote, branch and tag writes. `env`: laid over git's environment (a network call's
  *  prompts off). `signal`: only a fetch is given one; a cancelled run answers `cancelled`. */
-export async function write(root: string, args: string[], run: Run, o: { commit?: boolean; env?: Record<string, string>; signal?: AbortSignal } = {}): Promise<GitWriteReply> {
-  const r = await run([...QUOTEPATH_OFF, ...args], { ...writeOpts(root), ...(o.env ? { env: o.env } : {}), ...(o.signal ? { signal: o.signal } : {}) })
+/** `literalPathspecs: false` for git stash, which runs its own commands with pathspec magic (`:/`) that
+ *  --literal-pathspecs breaks: with it, a stash of untracked files leaves them in the work tree. Stash takes no path. */
+export async function write(
+  root: string,
+  args: string[],
+  run: Run,
+  o: { commit?: boolean; env?: Record<string, string>; signal?: AbortSignal; literalPathspecs?: false } = {}
+): Promise<GitWriteReply> {
+  const pre = o.literalPathspecs === false ? QUOTEPATH_OFF.filter((a) => a !== '--literal-pathspecs') : QUOTEPATH_OFF
+  const r = await run([...pre, ...args], { ...writeOpts(root), ...(o.env ? { env: o.env } : {}), ...(o.signal ? { signal: o.signal } : {}) })
   if (r.ok) return OK
   if (r.cancelled) return { ok: false, reason: 'cancelled', output: '' }
   return failure(root, r, run, o.commit === true)
