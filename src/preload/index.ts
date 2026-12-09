@@ -402,7 +402,11 @@ const api = {
     abortOperation: invoke('gitPanel.abortOperation'),
     skipOperation: invoke('gitPanel.skipOperation'),
     resolveSide: invoke('gitPanel.resolveSide'),
-    markResolved: invoke('gitPanel.markResolved')
+    markResolved: invoke('gitPanel.markResolved'),
+    stashSave: invoke('gitPanel.stashSave'),
+    applyStash: invoke('gitPanel.applyStash'),
+    dropStash: invoke('gitPanel.dropStash'),
+    stashSwitch: invoke('gitPanel.stashSwitch')
   },
   run: {
     list: invoke('run.list'),

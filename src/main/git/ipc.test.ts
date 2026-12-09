@@ -84,6 +84,12 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     resolveSide: vi.fn(async () => ok),
     markResolved: vi.fn(async () => ok),
   }
+  const stash = {
+    stashSave: vi.fn(async () => ok),
+    applyStash: vi.fn(async () => ok),
+    dropStash: vi.fn(async () => ok),
+    stashSwitch: vi.fn(async () => ok),
+  }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
   const deps: GitPanelIpcDeps = {
@@ -101,12 +107,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     remotes,
     refWrites,
     operations,
+    stash,
     trash: vi.fn(async () => {}),
     onWrite: (e) => void events.push(e),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, events, fetchSignals, releaseFetch }
+  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, events, fetchSignals, releaseFetch }
 }
 
 describe('Git panel IPC', () => {
@@ -538,5 +545,55 @@ describe('Git panel write IPC', () => {
     await call('gitPanel.deleteTag', root, 't')
     await new Promise((r) => setTimeout(r, 0))
     expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['fetch', 'pull', 'push', 'push', 'checkout', 'branch', 'branch', 'branch', 'tag', 'tag'])
+  })
+})
+
+describe('Git panel stash channels', () => {
+  const root = P('/repo')
+  const H = 'c'.repeat(40)
+  it('queues a stash save with its options checked', async () => {
+    const { call, stash, events } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.stashSave', root, { message: '', keepIndex: 'yes', untracked: false })).rejects.toThrow('gitPanel: keepIndex')
+    await expect(call('gitPanel.stashSave', root, { message: 'x'.repeat(64 * 1024 + 1), keepIndex: false, untracked: false })).rejects.toThrow('gitPanel: message')
+    await expect(call('gitPanel.stashSave', root, { message: 1, keepIndex: false, untracked: false })).rejects.toThrow('gitPanel: message')
+    expect(stash.stashSave).not.toHaveBeenCalled()
+    await call('gitPanel.stashSave', root, { message: '', keepIndex: true, untracked: false })
+    expect(stash.stashSave).toHaveBeenCalledWith(root, { message: '', keepIndex: true, untracked: false })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['stash'])
+  })
+
+  it('refuses a stash ref that is not stash@{n}', async () => {
+    const { call, stash } = setup({ allowed: ['/repo'] })
+    for (const ref of ['refs/heads/main', 'stash@{-1}', 'stash@{0}~1', 'stash@{01}', 'stash', '-x']) {
+      await expect(call('gitPanel.applyStash', root, { ref, hash: H, drop: false }), ref).rejects.toThrow('gitPanel: stash')
+      await expect(call('gitPanel.dropStash', root, { ref, hash: H }), ref).rejects.toThrow('gitPanel: stash')
+    }
+    expect(stash.applyStash).not.toHaveBeenCalled()
+    expect(stash.dropStash).not.toHaveBeenCalled()
+  })
+
+  it('queues apply as stashApply and drop as stashDrop', async () => {
+    const { call, stash, events } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.applyStash', root, { ref: 'stash@{1}', hash: H, drop: 'no' })).rejects.toThrow('gitPanel: drop')
+    await expect(call('gitPanel.applyStash', root, { ref: 'stash@{1}', hash: 'HEAD', drop: false })).rejects.toThrow('gitPanel: hash')
+    await call('gitPanel.applyStash', root, { ref: 'stash@{1}', hash: H, drop: true })
+    expect(stash.applyStash).toHaveBeenCalledWith(root, { ref: 'stash@{1}', hash: H, drop: true })
+    await call('gitPanel.dropStash', root, { ref: 'stash@{12}', hash: H })
+    expect(stash.dropStash).toHaveBeenCalledWith(root, { ref: 'stash@{12}', hash: H })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['stashApply', 'stashDrop'])
+  })
+
+  it('checks a stash switch as a checkout, with a message', async () => {
+    const { call, stash, events } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.stashSwitch', root, { checkout: { remote: 'nowhere', branch: 'x' }, message: 'm' })).rejects.toThrow('gitPanel: remote is not configured')
+    await expect(call('gitPanel.stashSwitch', root, { checkout: { branch: '-x' }, message: 'm' })).rejects.toThrow('is not a ref name git takes')
+    await expect(call('gitPanel.stashSwitch', root, { checkout: { branch: 'main' }, message: '  ' })).rejects.toThrow('gitPanel: message')
+    expect(stash.stashSwitch).not.toHaveBeenCalled()
+    await call('gitPanel.stashSwitch', root, { checkout: { remote: 'origin', branch: 'feat' }, message: 'before feat' })
+    expect(stash.stashSwitch).toHaveBeenCalledWith(root, { checkout: { remote: 'origin', branch: 'feat' }, message: 'before feat' })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['checkout'])
   })
 })

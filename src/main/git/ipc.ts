@@ -18,6 +18,8 @@ import {
   type GitRefTarget,
   type GitRemoteRef,
   type GitResetMode,
+  type GitStashSave,
+  type GitStashTarget,
   type GitTagCreate,
   type GitWriteEvent,
   type OpenedRepo,
@@ -29,6 +31,7 @@ import type * as Writes from './writes'
 import type * as Remotes from './remotes'
 import type * as RefWrites from './refWrites'
 import type * as Operations from './operations'
+import type * as Stash from './stash'
 import { createWriteQueue } from './writeQueue'
 
 export interface GitPanelIpcDeps {
@@ -42,6 +45,7 @@ export interface GitPanelIpcDeps {
   remotes: Pick<typeof Remotes, 'fetch' | 'pull' | 'push' | 'deleteRemoteRef'>
   refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
   operations: Pick<typeof Operations, 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'continueOperation' | 'abortOperation' | 'skipOperation' | 'resolveSide' | 'markResolved'>
+  stash: Pick<typeof Stash, 'stashSave' | 'applyStash' | 'dropStash' | 'stashSwitch'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -55,6 +59,8 @@ export interface GitPanelIpcDeps {
 type Handle = (channel: string, fn: (e: unknown, ...a: unknown[]) => unknown) => void
 
 const HASH = /^[0-9a-f]{4,64}$/
+/** stash@{n} as git stash list names it: nothing git could read as an option, a range or another ref. */
+const STASH_REF = /^stash@\{(0|[1-9][0-9]*)\}$/
 /** Paths in one write: a big change set staged by hand, well past any picked list the panel shows. */
 const PATHS_MAX = 5000
 /** The diff the person saw: a cut diff is at most DIFF_MAX_BYTES (1 MiB) of UTF-8, which is at most that many characters. */
@@ -138,6 +144,12 @@ function bool(v: unknown, what: string): boolean {
 function refName(v: unknown, what: string): string {
   if (typeof v !== 'string' || badRefName(v)) throw new Error(`gitPanel: ${what} is not a ref name git takes`)
   return v
+}
+
+function stashTarget(v: unknown): GitStashTarget {
+  const o = obj(v, 'stash')
+  if (typeof o.ref !== 'string' || !STASH_REF.test(o.ref)) throw new Error('gitPanel: stash must be stash@{n}')
+  return { ref: o.ref, hash: hash(o.hash) }
 }
 
 function commitHash(v: unknown): string {
@@ -411,11 +423,15 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     return queue.run(r, 'push', () => remotes.deleteRemoteRef(r, target))
   })
 
+  const checkoutRequest = async (root: string, v: unknown): Promise<GitCheckoutRequest> => {
+    const o = obj(v, 'checkout request')
+    const branch = refName(o.branch, 'branch')
+    return o.remote === undefined ? { branch } : { remote: await remoteOf(root, o.remote), branch }
+  }
+
   ipcMain.handle('gitPanel.checkout', async (_e, root, req) => {
     const r = await writeRoot(root)
-    const o = obj(req, 'checkout request')
-    const branch = refName(o.branch, 'branch')
-    const c: GitCheckoutRequest = o.remote === undefined ? { branch } : { remote: await remoteOf(r, o.remote), branch }
+    const c = await checkoutRequest(r, req)
     return queue.run(r, 'checkout', () => refWrites.checkout(r, c))
   })
 
@@ -537,6 +553,41 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const file = inside(r, o.path)
     const force = bool(o.force, 'force')
     return queue.run(r, 'resolve', () => operations.markResolved(r, { path: file, force }))
+  })
+
+  // Stash (design §8, §10)
+  const { stash } = deps
+  ipcMain.handle('gitPanel.stashSave', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'stash request')
+    if (typeof o.message !== 'string' || o.message.length > MESSAGE_MAX) throw new Error(`gitPanel: message must be text of at most ${MESSAGE_MAX} characters`)
+    const s: GitStashSave = { message: o.message, keepIndex: bool(o.keepIndex, 'keepIndex'), untracked: bool(o.untracked, 'untracked') }
+    return queue.run(r, 'stash', () => stash.stashSave(r, s))
+  })
+
+  ipcMain.handle('gitPanel.applyStash', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const t = stashTarget(req)
+    const drop = bool(obj(req, 'stash').drop, 'drop')
+    return queue.run(r, 'stashApply', () => stash.applyStash(r, { ...t, drop }))
+  })
+
+  ipcMain.handle('gitPanel.dropStash', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const t = stashTarget(req)
+    return queue.run(r, 'stashDrop', () => stash.dropStash(r, t))
+  })
+
+  /** Stash 하고 전환 runs as a checkout: that is what the person asked for, the stash only clears its way. */
+  ipcMain.handle('gitPanel.stashSwitch', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'stash switch request')
+    const checkout = await checkoutRequest(r, o.checkout)
+    if (typeof o.message !== 'string' || o.message.trim() === '' || o.message.length > MESSAGE_MAX) {
+      throw new Error(`gitPanel: message must be text, not blank, at most ${MESSAGE_MAX} characters`)
+    }
+    const message = o.message
+    return queue.run(r, 'checkout', () => stash.stashSwitch(r, { checkout, message }))
   })
 
   ipcMain.handle('gitPanel.watch', async (_e, root) => watcher.watch(await checkRoot(root)))

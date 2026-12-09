@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetLoss, GitResetMode, GitSidebarRefs, GitStashDetail, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetLoss, GitResetMode, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1951,6 +1951,15 @@ export interface CoreApi {
     resolveSide(root: string, req: { path: string; pick: 'mine' | 'other'; kind: GitOperationKind | null; force: boolean }): Promise<GitWriteReply>
     /** `markers` when the file still holds conflict markers, unless force. */
     markResolved(root: string, req: { path: string; force: boolean }): Promise<GitWriteReply>
+    /** `nothing` when git saved no stash (only untracked files changed and they were left out). */
+    stashSave(root: string, req: GitStashSave): Promise<GitWriteReply>
+    /** Apply, or pop when `drop`. `moved` when the ref now names another stash; `stashConflicts` when it stopped on
+     *  conflicts (git keeps the stash then, even for a pop). */
+    applyStash(root: string, req: GitStashTarget & { drop: boolean }): Promise<GitWriteReply>
+    /** Ask the person first. `moved` when the ref now names another stash. */
+    dropStash(root: string, req: GitStashTarget): Promise<GitWriteReply>
+    /** Stash every change, untracked files too, then the checkout; a checkout that still fails puts everything back. */
+    stashSwitch(root: string, req: { checkout: GitCheckoutRequest; message: string }): Promise<GitWriteReply>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only
