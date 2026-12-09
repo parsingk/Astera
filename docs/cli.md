@@ -978,6 +978,7 @@ astera agents  capabilities
 astera agents  list
 astera agents  inspect --agent <agentId|ext id>
 astera agents  doctor  --agent <agentId|ext id> [--probe]
+astera agents  eligible [--run <run id>] [--role <worker|reviewer|coordinator>]
 
 astera agent-profiles list
 astera agent-profiles show    --id <profileId|name>
@@ -1483,6 +1484,20 @@ with its reference and date. `--agent` takes an id from `agents list`, or a regi
 row the registration is under. A registered agent that matches no preset rests on the generic ACP contract tests only.
 An id nothing has is a 4. Like `list`, it starts nothing, and an agent session and MCP (`list_agents`) may read both.
 
+**`agents eligible [--run <id>] [--role worker|reviewer|coordinator]` says who may take which role, and why not.** It
+lists one entry per instance and role: each account of Claude Code or Codex (its `ref` is the account id) and each
+registration of an ACP agent (its `ref` is its `ext_` id), with `agentId`, `instance` (narrowed to that account or
+registration), `role`, `eligible`, `status` and the `reason` when it is not eligible. `ref` is the id to name that
+instance by. The `status` is the catalog's, unchanged: `supported` only with a real-account record, otherwise
+`unverified`. Without `--role` it lists `worker`, `reviewer` and `coordinator`; `interactive` is no collaboration role.
+An agent with no account or registration has nothing to reference and is left out. Given `--run` (a Run id, or a Job id
+for its latest Run), a Run whose Job runs in a sandbox rules every external agent out of the worker and reviewer roles,
+and a caller that is itself a sandboxed session cannot hand work to an external agent; without it nothing is
+sandboxed. Eligible entries come first, then the order of `agents list`, then worker, reviewer, coordinator, then `ref`.
+An unknown run is a 4, a `--role` that is none of the three a 2, and a worker session naming a Run it does not work on
+a 5. Nothing is started and whether a program is installed is not checked. The entries are under `data.eligible`. An
+agent session and MCP (`list_eligible_agents`) may read it.
+
 **`agents doctor --agent <agentId|ext id>` asks an ACP agent's program whether it is there and new enough**, afresh,
 with nothing remembered from an earlier start. It looks for the program the way a start finds it and, when it is
 there, runs it with its version flag and nothing else. Each registration of the agent is one entry of `checks`, with
@@ -1935,11 +1950,11 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-forty-five tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+forty-six tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles and the agents, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+and regenerate one, list the agent profiles and the agents and who may take which role, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
 Settings (CLI tab). The six Job tools that change something (`create_job`, `create_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and

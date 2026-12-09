@@ -11663,7 +11663,82 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
 
   it('without the Host’s agents, the three answer 409', async () => {
     const deps = makeDeps()
-    for (const cmd of ['agents-list', 'agents-inspect', 'agents-doctor']) expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, cmd, { agent: 'opencode' })).status, cmd).toBe(409)
+    for (const cmd of ['agents-list', 'agents-inspect', 'agents-doctor', 'agents-eligible']) expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, cmd, { agent: 'opencode' })).status, cmd).toBe(409)
+  })
+
+  // Universal agents Task 9: agents-eligible, who may take which role in a Run
+  describe('agents-eligible', () => {
+    type Row = { agentId: string; role: string; ref: string; eligible: boolean; status: string; reason?: string }
+    const withRuns = (s: ReturnType<typeof setup>, boxed: boolean, extra: Partial<OrchState> = {}) =>
+      s.deps.setState({
+        ...s.deps.getState(),
+        jobs: [{ id: 'jE', objective: 'o', cwd: 'D:/p', createdAt: NOW, ...(boxed ? { sandboxed: true } : {}) } as never],
+        runs: [
+          { id: 'rE', jobId: 'jE', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'coordE' } as never,
+          { id: 'rOther', jobId: 'jE', ordinal: 2, createdAt: NOW } as never
+        ],
+        ...extra
+      })
+
+    it('lists worker, reviewer and coordinator per account and registration, starting nothing, for any reader', async () => {
+      const s = setup({ registrations: [AGY, CUSTOM] })
+      for (const caller of [s.person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }]) {
+        const r = await s.as(caller, 'agents-eligible')
+        expect(r.status).toBe(200)
+        const rows = r.body as Row[]
+        expect(new Set(rows.map((x) => x.role))).toEqual(new Set(['worker', 'reviewer', 'coordinator']))
+        expect(rows.find((x) => x.agentId === 'codex' && x.role === 'worker')).toMatchObject({ ref: 'acc1', eligible: true, status: 'supported' })
+        expect(rows.find((x) => x.ref === 'ext_00c0ffee' && x.role === 'reviewer')).toMatchObject({ agentId: 'custom.ext_00c0ffee', eligible: true, status: 'unverified' })
+      }
+      noneStarted(s)
+    })
+
+    it('--role narrows to one role and an unknown or interactive role is 400', async () => {
+      const s = setup({ registrations: [AGY] })
+      const r = await s.as(s.person, 'agents-eligible', { role: 'coordinator' })
+      expect((r.body as Row[]).every((x) => x.role === 'coordinator')).toBe(true)
+      expect((r.body as Row[]).filter((x) => x.eligible).map((x) => x.agentId)).toEqual(['codex'])
+      for (const role of ['interactive', 'nope']) expect((await s.as(s.person, 'agents-eligible', { role })).status, role).toBe(400)
+    })
+
+    it('a Run of a sandboxed Job rules every external instance out with the sandbox reason, and an unknown Run is 404', async () => {
+      const s = setup({ registrations: [AGY, CUSTOM] })
+      await withRuns(s, true)
+      const r = await s.as(s.person, 'agents-eligible', { run: 'rE', role: 'worker' })
+      const rows = r.body as Row[]
+      const ext = rows.filter((x) => x.ref.startsWith('ext_'))
+      expect(ext).toHaveLength(2)
+      for (const x of ext) expect(x).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })
+      expect(rows[0].eligible).toBe(true)
+      expect((await s.as(s.person, 'agents-eligible', { run: 'rNope' })).status).toBe(404)
+      // Without --run the Job's sandbox is not in question
+      expect((await s.as(s.person, 'agents-eligible', { role: 'worker' })).body as Row[]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ ref: 'ext_00c0ffee', eligible: true })])
+      )
+    })
+
+    it('a sandboxed caller session cannot delegate work to an external agent', async () => {
+      const s = setup({ registrations: [CUSTOM] })
+      Object.assign(s.deps, { sessionSandboxed: (id: string) => id === 'boxed' })
+      const worker = async (sessionId: string) =>
+        ((await s.as({ sessionId, role: 'cli' }, 'agents-eligible', { role: 'worker' })).body as Row[]).find((x) => x.ref === 'ext_00c0ffee')
+      expect(await worker('boxed')).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })
+      expect(await worker('free')).toMatchObject({ eligible: true })
+    })
+
+    it("a worker session reads only a Run it works on; its own Run, a coordinator and a person are not refused", async () => {
+      const s = setup({ registrations: [CUSTOM] })
+      await withRuns(s, false, {
+        tasks: [{ id: 'tE', runId: 'rE', title: 't', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW } as never],
+        dispatches: [{ id: 'dE', taskId: 'tE', sessionId: 'workE', cwd: 'D:/p', startedAt: NOW } as never]
+      })
+      const refused = await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-eligible', { run: 'rOther' })
+      expect(refused.status).toBe(403)
+      expect(JSON.stringify(refused.body)).toContain('run rOther is not a Run this session works on')
+      expect((await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-eligible', { run: 'rE' })).status).toBe(200)
+      expect((await s.as({ sessionId: 'coordE', role: 'cli' }, 'agents-eligible', { run: 'rOther' })).status).toBe(200)
+      expect((await s.as(s.person, 'agents-eligible', { run: 'rOther' })).status).toBe(200)
+    })
   })
 })
 

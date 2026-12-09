@@ -20,7 +20,7 @@ const TOOLS = [
   'get_pr_status', 'get_ci', 'get_issue', 'create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run',
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
-  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents'
+  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
@@ -29,7 +29,7 @@ const TOOLS = [
 // list_agent_profiles answers this machine's few profiles whole (Agent Profiles design §6), list_plugin_tools the few tools
 // the running plugins offer (at most 20 a plugin, plugin agent tools design §1), list_agents the seven catalog agents and at
 // most ten registered ones (universal agents Task 6).
-const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools', 'list_agents'])
+const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools', 'list_agents', 'list_eligible_agents'])
 
 async function connected(link: HostLink) {
   const server = createMcpServer({ link, version: '1.4.1', log: () => {} })
@@ -783,7 +783,25 @@ describe('the MCP server', () => {
     const { tools } = await client.listTools()
     expect(tools.find((t) => t.name === 'list_agents')?.annotations?.readOnlyHint).toBe(true)
     // agents doctor starts a program: no tool sends it
-    expect(tools.map((t) => t.name).filter((n) => n.includes('agent') && !n.includes('profile'))).toEqual(['list_agents'])
+    expect(tools.map((t) => t.name).filter((n) => n.includes('agent') && !n.includes('profile'))).toEqual(['list_agents', 'list_eligible_agents'])
+  })
+
+  // Universal agents Task 9: who may take which role in a Run, read only
+  it('list_eligible_agents reads agents-eligible with the Run and role as the command names them, and is a read', async () => {
+    const entry = { agentId: 'claude', instance: { kind: 'account', provider: 'claude', accountIds: ['a1'] }, role: 'worker', eligible: true, status: 'supported', ref: 'a1' }
+    const { link, calls } = answering({ 'agents-eligible': { status: 200, body: [entry] } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'list_eligible_agents', arguments: { runId: 'run_1', role: 'worker' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(r.structuredContent).toEqual({ eligible: [entry] })
+    await client.callTool({ name: 'list_eligible_agents', arguments: {} })
+    expect(calls).toEqual([
+      { cmd: 'agents-eligible', args: { run: 'run_1', role: 'worker' }, request: undefined },
+      { cmd: 'agents-eligible', args: {}, request: undefined }
+    ])
+    expect((await client.callTool({ name: 'list_eligible_agents', arguments: { role: 'interactive' } })).isError).toBe(true)
+    const { tools } = await client.listTools()
+    expect(tools.find((t) => t.name === 'list_eligible_agents')?.annotations?.readOnlyHint).toBe(true)
   })
 
   it('list_agents names the command it sent in a refusal', async () => {
@@ -1483,9 +1501,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists forty-three tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists forty-four tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(43)
+    expect(tools).toHaveLength(44)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

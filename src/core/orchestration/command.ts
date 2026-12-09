@@ -166,7 +166,9 @@ export { JOB_SOURCE } from './commandSources'
 import { pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
 import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
-import type { AgentCommands } from '../agents/view'
+import type { AgentCommands, AgentRow } from '../agents/view'
+import { eligibleAgents } from '../agents/eligible'
+import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
 
 /** One row of `listAccounts`. Named only because the declaration below is a union and repeating the
@@ -5577,6 +5579,34 @@ export async function handleCommand(
         )
       if (!deps.agents) return conflict('the agents are answered by the Astera Host')
       return deps.agents.command({ cmd: routed, args, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+    }
+    case 'agents-eligible': {
+      // Who may take which role in a Run (universal agents Task 9). A read like agents-list: nothing is started.
+      const role = str(args.role)
+      const collab = ['worker', 'reviewer', 'coordinator']
+      if (role !== null && !collab.includes(role)) return bad(`--role must be one of ${collab.join(', ')}`)
+      const asked = str(args.run) ?? str(args.runId)
+      let runId: string | undefined
+      if (asked) {
+        // A Job id reads its latest Run, as the other run reads do
+        runId = resolveRunId(s, asked) ?? asked
+        if (!s.runs.some((r) => r.id === runId)) return notFound(`unknown run: ${asked}`)
+        const outOfScope = runScopeRefusal(s, caller, runId)
+        if (outOfScope) return outOfScope
+      }
+      if (!deps.agents) return conflict('the agents are answered by the Astera Host')
+      const listed = await deps.agents.command({ cmd: 'agents-list', args: {}, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+      if (listed.status !== 200) return listed
+      // A sandboxed session's work stays in its sandbox (OrchServerDeps.sessionSandboxed, the source the refusals use)
+      const callerSandboxed = await sandboxedCaller(deps, caller)
+      return okBody(
+        eligibleAgents(deps.getState(), {
+          ...(runId !== undefined ? { runId } : {}),
+          ...(role !== null ? { role: role as AgentRole } : {}),
+          rows: listed.body as AgentRow[],
+          callerSandboxed
+        })
+      )
     }
     // 공개 이름(phase C). 같은 목록이고, 공개 표면의 칸은 publicFor(packages/client/src/shape.ts)가 가린다.
     case 'accounts':

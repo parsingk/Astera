@@ -154,7 +154,7 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 | `questions` | `questions.list`, `questions.get`, `questions.answer` | `astera questions list`, `get`, `answer` |
 | `completion` | `completion.get` | MCP's `get_completion` |
 | `agentProfiles` | `agentProfiles.list`, `agentProfiles.get` | `astera agent-profiles list`, `show` |
-| `agents` | `agents.list`, `agents.inspect` | `astera agents list`, `inspect` |
+| `agents` | `agents.list`, `agents.inspect`, `agents.eligible` | `astera agents list`, `inspect`, `eligible` |
 | `events` | `events.list`, `events.cursor`, `events.subscribe` | no command ([Events](#events)) |
 
 Answers come in the public shapes the CLI prints with `--json`, typed: `Project`, `Job`, `Run`, `Task`, `Question`,
@@ -365,6 +365,13 @@ NOT_REGISTERED, which are reasons and not error codes. `agents.inspect(agentId)`
 `AgentDetail`: the same fields with every capability and the `evidence` records its statuses rest on. An unknown id is
 `NOT_FOUND`. Neither starts anything, and neither says whether a program is installed: `astera agents doctor` asks
 that, from a person's shell. A Host from before the agents answers both with `VERSION_MISMATCH`.
+
+`agents.eligible({ runId?, role? })` answers who may take which role in a Run, as `astera agents eligible` does: one
+`EligibleAgent` per account of Claude Code or Codex (its `ref` is the account id) or registration of an ACP agent (its
+`ref` is the `ext_` id) and role, with `agentId`, `instance`, `role` (`worker`, `reviewer` or `coordinator`),
+`eligible`, the catalog's `status` unchanged and the `reason` when it is not eligible. Eligible entries come first. With
+`runId`, a Run whose Job runs in a sandbox rules the external agents out of the roles a sandbox forbids them. Nothing
+is started.
 
 ```ts
 const { items } = await astera.agents.list()

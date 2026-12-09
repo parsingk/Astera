@@ -39,7 +39,7 @@ export const PLUGIN_SENSITIVE_COMMANDS: ReadonlySet<string> = new Set(['jobs-cre
  *  check in src/host/agentProfiles/commands.ts (the app and the CLI, and MCP only for the list) is what enforces it
  *  behind the gate. The agents reads (universal agents Task 6) are the same: no permission names them, so this gate is
  *  what keeps them from a plugin. */
-export const SDK_COMMANDS_CLOSED_TO_PLUGINS: ReadonlySet<string> = new Set(['agent-profiles-list', 'agent-profiles-get', 'agents-list', 'agents-inspect'])
+export const SDK_COMMANDS_CLOSED_TO_PLUGINS: ReadonlySet<string> = new Set(['agent-profiles-list', 'agent-profiles-get', 'agents-list', 'agents-inspect', 'agents-eligible'])
 
 /** Needs no permission: it reads only the receipts of the plugin that asks (receipts are kept per plugin). */
 const OPEN = new Set(['requests-show'])

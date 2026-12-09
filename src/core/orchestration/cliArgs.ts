@@ -142,8 +142,9 @@ export const NOUNS = {
   // `capabilities` is **answered in the CLI process** (Phase 5 A1): what each kind of worker can do, from the provider
   // contract (core/providers/capabilities.ts), no Host. `list`, `inspect` and `doctor` are **answered by the Host**
   // (universal agents Task 6, host/agents.ts): the catalog's agents with their accounts and registrations; doctor asks an
-  // agent's program its version, and its `--probe` is a person's.
-  agents: ['capabilities', 'list', 'inspect', 'doctor'],
+  // agent's program its version, and its `--probe` is a person's. `eligible` (Task 9) is the same Host's read of who may
+  // take which role in a Run.
+  agents: ['capabilities', 'list', 'inspect', 'doctor', 'eligible'],
   // **Answered by the Host** (Agent Profiles design §6), like `sessions`: its `agent-profiles-*` commands, which the CLI
   // reaches through cli/agentProfiles.ts (a name resolved to the id first, MCP server names to their ids). Changes are
   // refused to an agent's shell, as `ext sync` and the extension changes are. `audit` is the findings (lifecycle design

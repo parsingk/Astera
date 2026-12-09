@@ -13,6 +13,7 @@ import { publicEvent } from './shape.js'
 import type {
   Agent,
   AgentDetail,
+  EligibleAgent,
   AgentProfile,
   AnsweredQuestion,
   ConvergencePolicy,
@@ -160,6 +161,9 @@ export interface AgentsApi {
   list(options?: ReadOptions): Promise<ListResult<Agent>>
   /** One agent by its id from `list`, or a registration's `ext_` id, with every capability and its evidence. */
   inspect(agentId: string, options?: ReadOptions): Promise<AgentDetail>
+  /** Who may take which role (worker, reviewer or coordinator), and why not (universal agents Task 9): one entry per
+   *  account and registration and role, eligible ones first. `runId` brings in the Run's Job being sandboxed. */
+  eligible(input?: { runId?: string; role?: 'worker' | 'reviewer' | 'coordinator' }, options?: ReadOptions): Promise<ListResult<EligibleAgent>>
 }
 
 export interface CompletionApi {
@@ -434,6 +438,15 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
       const found = await body<unknown>('agents-inspect', { agent: need('agentId', agentId) }, readOptions(o))
       if (!isRecord(found)) throw unexpected('agents-inspect', 'something that is not an agent')
       return found as unknown as AgentDetail
+    },
+    eligible: async (input, o) => {
+      const listed = await body<unknown>(
+        'agents-eligible',
+        { ...(input?.runId !== undefined ? { run: need('runId', input.runId) } : {}), ...(input?.role !== undefined ? { role: input.role } : {}) },
+        readOptions(o)
+      )
+      if (!Array.isArray(listed)) throw unexpected('agents-eligible', 'something that is not a list of eligible agents')
+      return { items: listed as EligibleAgent[] }
     }
   }
 

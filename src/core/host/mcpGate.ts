@@ -42,7 +42,9 @@ export const MCP_READ_COMMANDS = [
   // list_agents (universal agents Task 6): the agents and their roles, and one with its evidence. Neither starts a
   // process; agents-doctor does, so it is not listed.
   'agents-list',
-  'agents-inspect'
+  'agents-inspect',
+  // list_eligible_agents (universal agents Task 9): who may take which role in a Run. A read; nothing is started.
+  'agents-eligible'
 ] as const
 
 export const MCP_CONTROL_COMMANDS = [

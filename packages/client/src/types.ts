@@ -413,6 +413,21 @@ export interface Agent {
   readonly notice?: string
 }
 
+/** One entry of `agents.eligible`: an agent instance and a role it may or may not take in a Run. */
+export interface EligibleAgent {
+  readonly agentId: string
+  /** The one instance this is for: an account instance holds only the account `ref` names. */
+  readonly instance: AgentInstance
+  readonly role: Exclude<AgentRole, 'interactive'>
+  readonly eligible: boolean
+  /** The catalog's status for the role, unchanged. */
+  readonly status: AgentAvailability
+  /** Why not, when it is not eligible. */
+  readonly reason?: string
+  /** The id to name this instance by: an account id, or an `ext_` id. */
+  readonly ref: string
+}
+
 /** One piece of proof: a contract test, or a run with a real account. */
 export interface AgentEvidence {
   readonly kind: 'contract' | 'real-account'

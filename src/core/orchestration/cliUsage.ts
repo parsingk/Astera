@@ -207,7 +207,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'mcp-serve': {
     summary: 'serve Astera to an MCP client over stdio',
     detail:
-      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-five tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
+      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-six tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
   },
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
@@ -903,6 +903,15 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     detail:
       'The row, then `capabilities` (each with its status, value and reason) and `evidence`: the records a status rests on, each a contract test or a run with a real account, with its reference and date. A registered agent that matches no preset rests on the generic ACP contract tests only. An id nothing has is 4. Nothing is started. An agent session may read it.',
     flags: [{ name: 'agent', value: '<agentId|ext id>', required: true, about: 'a catalog id, `custom.<ext id>` or a registration\'s `ext_` id (from `agents list`)' }]
+  },
+  'agents-eligible': {
+    summary: 'who may take which role in a Run, and why not',
+    detail:
+      "One entry per agent instance and role: an account of claude or codex (its `ref` is the account id) or a registered ACP agent (its `ref` is its `ext_` id), each with `agentId`, `instance`, `role`, `eligible`, `status` (the catalog's, unchanged: `supported` only with a real-account record, otherwise `unverified`) and the `reason` when not eligible. `ref` is the id to name that instance by: an account id or an `ext_` id. Without --role it lists worker, reviewer and coordinator; interactive is no collaboration role. Given --run, the Run's Job being sandboxed or the caller being a sandboxed session rules every external agent out of the roles a sandbox forbids it. Eligible entries come first, then in the order of `agents list`, then worker, reviewer, coordinator. An agent with no account or registration has nothing to reference and is left out. Nothing is started and whether a program is installed is not checked. A worker session may read only a Run it works on. An agent session may read it.",
+    flags: [
+      { name: 'run', value: '<run id>', about: 'the Run whose Job decides whether a sandbox rules external agents out' },
+      { name: 'role', value: '<worker|reviewer|coordinator>', about: 'only this role' }
+    ]
   },
   'agents-doctor': {
     summary: "whether an ACP agent's program is there and new enough, asked afresh",

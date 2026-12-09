@@ -1,4 +1,4 @@
-// The forty-five MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Task 6). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
+// The forty-six MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6 and 9). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
@@ -267,6 +267,20 @@ const LISTED_TOOLS: ToolDef[] = [
       agent: id.optional().describe('One agent, with its capabilities and evidence: an agentId from this list, or a registration\'s ext_ id.')
     },
     args: (i) => (i.agent !== undefined ? { agent: i.agent } : {})
+  },
+  // Universal agents Task 9: who may take which role in a Run, and why not. Nothing is started.
+  {
+    name: 'list_eligible_agents',
+    title: 'List eligible agents',
+    readOnly: true,
+    cmd: 'agents-eligible',
+    description:
+      'Who may take which role in a Run, and why not: one entry per agent instance and role (worker, reviewer, coordinator; interactive is no collaboration role). An account of Claude Code or Codex has its account id as ref, a registered ACP agent its ext_ id; ref is the id to name that instance by. Each entry has agentId, instance, role, eligible, status (the catalog\'s, unchanged: supported only where a run with a real account showed it, else unverified) and the reason when not eligible. With runId, a Run whose Job runs in a sandbox, or a caller that is a sandboxed session, rules the external agents out of the roles a sandbox forbids them. With role, only that role. Eligible entries come first, then in the order of list_agents. An agent with no account or registration is left out. Nothing is started and whether a program is installed is not checked. A worker session may name only a Run it works on. Needs MCP access "Read only" or "Read and control".',
+    inputSchema: {
+      runId: id.optional().describe('A Run from list_runs: its Job being sandboxed decides whether external agents are eligible.'),
+      role: z.enum(['worker', 'reviewer', 'coordinator']).optional().describe('Only this role. Without it: worker, reviewer and coordinator.')
+    },
+    args: (i) => ({ ...(i.runId !== undefined ? { run: i.runId } : {}), ...(i.role !== undefined ? { role: i.role } : {}) })
   },
   {
     name: 'list_accounts',

@@ -361,6 +361,7 @@ describe('astera.agents', () => {
   const DETAIL = { ...ROW, capabilities: { roles: {} }, evidence: [{ capability: 'role:worker', evidence: { kind: 'contract', ref: 'x', date: 'T' } }] }
   const answers = {
     'agents-list': () => ok([ROW]),
+    'agents-eligible': () => ok([{ agentId: 'opencode', instance: ROW.instances[0], role: 'worker', eligible: true, status: 'unverified', ref: 'ext_0a1b2c3d' }]),
     'agents-inspect': (a: Record<string, unknown>) => (a.agent === ROW.agentId ? ok(DETAIL) : { status: 404, body: { error: `unknown agent: ${String(a.agent)}` } })
   }
 
@@ -374,6 +375,20 @@ describe('astera.agents', () => {
       ['agents-inspect', { agent: 'google-antigravity' }, undefined],
       ['agents-inspect', { agent: 'nope' }, undefined]
     ])
+  })
+
+  it('asks who is eligible, sending the Run and role as the Host names them, and refuses a Host answer that is not a list', async () => {
+    const { host, astera } = await setup(answers)
+    const r = await astera.agents.eligible({ runId: 'run_1', role: 'worker' })
+    expect(r.items).toHaveLength(1)
+    expect(r.items[0]).toMatchObject({ ref: 'ext_0a1b2c3d', role: 'worker', eligible: true })
+    await astera.agents.eligible()
+    expect(sent(host)).toEqual([
+      ['agents-eligible', { run: 'run_1', role: 'worker' }, undefined],
+      ['agents-eligible', {}, undefined]
+    ])
+    const bad = await setup({ 'agents-eligible': () => ok({ nope: 1 }) })
+    expect((await rejection(bad.astera.agents.eligible())).code).toBe('FAILED')
   })
 
   it('refuses an empty agent id before sending anything, and a Host answer that is not a list or a row', async () => {
