@@ -24,7 +24,7 @@ import { providerOf } from '../../providers/meta'
 import type { Account } from '../../types'
 import { nameForRun, nameForTask } from '../../worktrees/naming'
 import { firesDue } from '../fire'
-import { NO_COORDINATOR_ANSWER, nudgeKey, planNudges, type NudgeMemo, unattendedQuestions, unreadUpwardMail } from '../inbox'
+import { NO_COORDINATOR_ANSWER, nudgeKey, nudgeTextOf, planNudges, type NudgeMemo, unattendedQuestions, unreadUpwardMail } from '../inbox'
 import {
   buildIntegrationSpec,
   integrationTaskFor,
@@ -1264,10 +1264,10 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // **영어다.** 코디네이터는 영어로 인계받았다(handover.ts) — 롤링이 워커의 재개 문구를
       // 앱의 UI 언어로 타이핑하다 같은 어긋남을 겪었고, 그 주석이 이유를 적어 두었다.
       // The nudge and its Enter go the way `sessions send` types into a session (core/sessions/sessionDriver.ts)
+      // A delegated Task's result among them is said, with the command that reads it (universal agents Task 15, nudgeTextOf)
       await ptyDriver({ write: (id, text) => c.typeInto(id, text), lastOutputAt: c.lastOutputAt?.bind(c) }).deliver(
         m.sessionId,
-        `Your Run has ${m.messageIds.length} unread message(s). Run \`astera check --json\`, ` +
-          'handle them, ack the batch, then go back to `astera check --wait`.'
+        nudgeTextOf(c.getState(), m.messageIds)
       )
       log(`coordinator nudged run=${m.runId} session=${m.sessionId} unread=${m.messageIds.length}`)
     }

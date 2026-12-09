@@ -780,6 +780,12 @@ A timeout you expected is `--resume`; an answer you lost is the key.
   every undelivered message. And **if an unacknowledged batch already exists, it is returned as-is
   regardless of `--types`** — you have to work through the backlog before the next `--types` filter
   means anything.
+- **A task handed out with `tasks delegate` tells you its outcome here.** When it reaches one, its Run gets one
+  `status` message with a `taskId` and no `dispatchId`, subject `task <taskId> revision <n>: <status>`: `succeeded`,
+  `failed`, `blocked`, `cancelled`, or `unknown` for a cancel not confirmed yet. The body is the task's title, a blocked
+  task's open question, and last the command to run for the whole result, `astera tasks result --task <taskId>
+  --revision <n>`. The message never carries the worker's own words. Each revision and status comes once; a later
+  change (an `unknown` cancel confirmed, a `blocked` task completed) comes as another message.
 - A timeout from `check --wait` (`data` = `{count:0, messages:[], timedOut:true}`) or an immediate
   `{count:0, messages:[]}` is **a checkpoint, not a worker failure.** Real coding work takes 15–60
   minutes. Keep waiting — just call `check --wait` again — unless you receive `worker_done` or

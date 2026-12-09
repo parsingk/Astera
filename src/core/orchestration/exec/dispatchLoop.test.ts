@@ -18,6 +18,7 @@ import { coordinatorReleaseOf } from './releaseDefer'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER } from '../../host/driver'
 import { COORDINATOR_START_WINDOW_MS, emptyState, type OrchState } from '../state'
+import { stampResultMessages } from '../inbox'
 import type { Dispatch, Job, Message, Task } from '../types'
 import type { Account } from '../../types'
 import type { AgentProfile } from '../../agentProfiles/types'
@@ -526,6 +527,43 @@ describe('createDispatchLoop', () => {
     h.ctx.sessionBusy = () => false
     await h.loop.nudge()
     expect(h.typed[0]).toMatch(/unread message/)
+    expect(h.typed[1]).toBe('\r')
+  })
+
+  // Universal agents Task 15: other mail keeps its nudge, word for word
+  it('nudges about other mail with the words it always had', async () => {
+    const h = rig({ coordinatorMail: true })
+    await h.loop.nudge()
+    expect(h.typed[0]).toBe(
+      'Your Run has 1 unread message(s). Run `astera check --json`, handle them, ack the batch, then go back to `astera check --wait`.'
+    )
+  })
+
+  // Universal agents Task 15: a delegated Task's result in the unread mail is said, with the command that reads it
+  it('a nudge for a delegated Task’s result says a delegated task has a result and names tasks result', async () => {
+    const h = rig({ coordinatorMail: true })
+    const s = h.state()
+    const at = new Date(NOW_MS - 120_000).toISOString()
+    const delegated = (status: Task['status']): Task[] =>
+      s.tasks.map((t) => (t.id === 'tsk_1' ? { ...t, status, delegation: { by: 'coord-1', at }, hostPlaced: true as const } : t))
+    const attempt: Dispatch = {
+      id: 'dsp_d',
+      taskId: 'tsk_1',
+      provider: 'claude',
+      accountId: 'accA',
+      sessionId: 'sess_d',
+      cwd: '/wt1',
+      specPath: '/specs/d.md',
+      startedAt: at,
+      workerState: 'ready',
+      retained: false
+    }
+    const before: OrchState = { ...s, messages: [], tasks: delegated('dispatched'), dispatches: [attempt] }
+    const after: OrchState = { ...before, tasks: delegated('completed'), dispatches: [{ ...attempt, outcome: 'succeeded', endedAt: at, workerState: 'stopped' }] }
+    h.setState(stampResultMessages(before, after, at))
+    await h.loop.nudge()
+    expect(h.typed[0]).toContain('A delegated task has a result')
+    expect(h.typed[0]).toContain('`astera tasks result`')
     expect(h.typed[1]).toBe('\r')
   })
 

@@ -1,7 +1,9 @@
 // 앱이 스스로 돌리는 Run 의 받은편지함 판정. 순수하고 부수 효과가 없다 — schedule.ts 의
 // slotsToFill 과 같은 이유로 그렇다(이 슬라이스에서 기계가 검사할 수 있는 유일한 부분이고,
 // 매다는 자리는 main 의 배선이라 테스트가 없다).
+import { collaborationResultOf } from './collabResult'
 import type { OrchState } from './state'
+import { RESULT_OUTCOMES, newId, resultKeyOf, type Dispatch, type JobRun, type Message, type ResultOutcome, type Task } from './types'
 
 /** 코디네이터가 없는 Run 에서 워커의 `ask` 에 돌려주는 답. **고정 문구다.**
  *
@@ -165,3 +167,145 @@ export function planNudges<T extends { runId: string; sessionId: string; message
 
 /** A nudge's memory is per Run and session (final review M4): one session named by two Runs kept overwriting one. */
 export const nudgeKey = (m: { runId: string; sessionId: string }): string => `${m.runId}\u0000${m.sessionId}`
+
+/** What the loop types into a sleeping coordinator for its unread `messageIds` (audit OR-2). Mail that holds a delegated
+ *  Task's result (universal agents Task 15) says so and names the command that reads it; any other mail keeps the words
+ *  it always had. English for the reason NO_COORDINATOR_ANSWER is: the coordinator was handed over in English. */
+export function nudgeTextOf(s: OrchState, messageIds: readonly string[]): string {
+  const n = messageIds.length
+  const ids = new Set(messageIds)
+  if (!s.messages.some((m) => ids.has(m.id) && isResultMessage(s, m)))
+    return `Your Run has ${n} unread message(s). Run \`astera check --json\`, handle them, ack the batch, then go back to \`astera check --wait\`.`
+  return (
+    `A delegated task has a result. Your Run has ${n} unread message(s). Run \`astera check --json\`, read each result ` +
+    'with the `astera tasks result` command its message ends with, handle the rest, ack the batch, then go back to ' +
+    '`astera check --wait`.'
+  )
+}
+
+// ---- A delegated Task's result, told to its coordinator (universal agents Task 15) ----
+//
+// **One place every terminal path passes through.** A Task reaches its outcome by a worker's report, a check, a review,
+// a Gate's answer, a cancel or its confirmation seen later, through a command or an app's put. Each of those lands at one
+// of the Host's two commit points, and the app's mirror stamps its own puts the same way (src/main/ipc.ts), so the
+// message is built there, from the state the commit makes, never by the paths themselves: a path added later is told
+// too. The stamp reads the state, not the step to it, so an outcome a commit made without it (the load's restart
+// cleanup) is told at the next commit.
+//
+// **Once per (task, revision, outcome).** The Task keeps what was told (Task.resultsDelivered); a commit keeps what the
+// state before it told even when the writer's copy lacks it (an app mirror that had not heard of it), so a repeated save,
+// a reload or a restart never tells it twice. A reading that changes later (an unconfirmed cancel confirmed, a blocked
+// Task completed after its question was answered) is another outcome and is told too.
+//
+// **The message is the Host's own words.** A `status` (the app telling an outcome it holds, as validation verdicts are),
+// with no Dispatch: the subject names the Task, its revision and the outcome, the body the Task's title on one line, a
+// blocked Task's open question, and last the command that reads the result. The worker's report is untrusted text and
+// never goes into it.
+
+/** The subject of a result message, and how isResultMessage reads one. */
+const resultSubjectOf = (taskId: string, revision: number, outcome: ResultOutcome): string =>
+  `task ${taskId} revision ${revision}: ${outcome}`
+const RESULT_SUBJECT = new RegExp(`^task (\\S+) revision ([1-9]\\d*): (${RESULT_OUTCOMES.join('|')})$`)
+/** The command a result message ends with, which reads the whole result. */
+const resultCommandOf = (taskId: string, revision: number): string => `astera tasks result --task ${taskId} --revision ${revision}`
+/** A title as a result message carries it: one line, at most this long. */
+const RESULT_TITLE_MAX = 200
+
+/** A Task's title on one line of at most RESULT_TITLE_MAX characters, never cut inside a surrogate pair. */
+function titleLine(title: string): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
+  let cut = flat.slice(0, RESULT_TITLE_MAX)
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
+  return cut.trim()
+}
+
+/** Whether Task `task` is where `tasks result` can read an outcome: otherwise it says running or unknown for it, unless
+ *  it carries a cancel. Asked first, so a running Task costs nothing more. */
+const mayHaveOutcome = (task: Task): boolean =>
+  task.status === 'completed' || task.status === 'failed' || task.status === 'blocked' || task.cancelled !== undefined
+
+/** What delegated Task `task`'s current revision came to, as `tasks result` reads it now (collaborationResultOf), or null
+ *  while it has nothing to tell: `succeeded`, `failed`, `blocked`, `cancelled`, and `unknown` for a cancel not confirmed
+ *  yet. Any other `unknown` is a Task still on its way (validating, reviewing, an attempt that ended unproven), and
+ *  `running` is running. `own` is the Task's Dispatches, all `tasks result` reads of the state besides the Task and Run. */
+function resultOutcomeOf(task: Task, run: JobRun, own: Dispatch[]): { revision: number; outcome: ResultOutcome } | null {
+  const only: OrchState = { jobs: [], runs: [run], tasks: [task], dispatches: own, messages: [], deliveries: [], gates: [], projects: [] }
+  const r = collaborationResultOf(only, task.id)
+  if (r === null) return null
+  if (r.status === 'running') return null
+  if (r.status === 'unknown' && !(task.cancelled !== undefined && !task.cancelled.confirmed)) return null
+  return { revision: r.revision, outcome: r.status }
+}
+
+/** The message that tells Task `task`'s coordinator what its `revision` came to. */
+function resultMessage(s: OrchState, task: Task, runId: string, revision: number, outcome: ResultOutcome, now: string): Message {
+  const title = titleLine(task.title)
+  const gate = outcome === 'blocked' ? s.gates.filter((g) => g.taskId === task.id && g.status === 'open').at(-1) : undefined
+  const lines = [...(title !== '' ? [title] : []), ...(gate ? [`open question: ${gate.id}`] : []), resultCommandOf(task.id, revision)]
+  return {
+    id: newId('msg'),
+    runId,
+    type: 'status',
+    taskId: task.id,
+    subject: resultSubjectOf(task.id, revision, outcome),
+    body: lines.join('\n'),
+    answered: false,
+    createdAt: now
+  }
+}
+
+/** `next` with a result message in its Run's inbox for each delegated Task whose current revision came to an outcome
+ *  not told yet, and each such Task's record of what was told (Task.resultsDelivered), what `prev` told kept. The same
+ *  state back when nothing moved. Pure and idempotent: a state it made comes back as it is. The Host runs every commit
+ *  through it, a command's and an accepted `state-put` alike (host/orch.ts), and main runs its own writes through it
+ *  before they go (its mirror's stamp). */
+export function stampResultMessages(prev: OrchState, next: OrchState, now: string): OrchState {
+  let prevTasks: Map<string, Task> | null = null
+  let runs: Map<string, JobRun> | null = null
+  let dispatches: Map<string, Dispatch[]> | null = null
+  let tasks: Task[] | null = null
+  const added: Message[] = []
+  for (let i = 0; i < next.tasks.length; i++) {
+    const task = next.tasks[i]
+    if (task.delegation === undefined || task.runId === undefined) continue
+    prevTasks ??= new Map(prev.tasks.map((t) => [t.id, t]))
+    // What the writer's copy says was told, and what the state before it said: a copy that lacks it tells nothing again
+    const keys = [...(task.resultsDelivered ?? [])]
+    for (const k of prevTasks.get(task.id)?.resultsDelivered ?? []) if (!keys.includes(k)) keys.push(k)
+    runs ??= new Map(next.runs.map((r) => [r.id, r]))
+    const run = runs.get(task.runId)
+    let reading: { revision: number; outcome: ResultOutcome } | null = null
+    if (run !== undefined && mayHaveOutcome(task)) {
+      if (dispatches === null) {
+        dispatches = new Map()
+        for (const d of next.dispatches) {
+          const l = dispatches.get(d.taskId)
+          if (l) l.push(d)
+          else dispatches.set(d.taskId, [d])
+        }
+      }
+      reading = resultOutcomeOf(task, run, dispatches.get(task.id) ?? [])
+    }
+    const key = reading !== null ? resultKeyOf(reading.revision, reading.outcome) : null
+    const fresh = key !== null && !keys.includes(key)
+    if (fresh) keys.push(key)
+    if (!fresh && keys.length === (task.resultsDelivered?.length ?? 0)) continue
+    tasks ??= [...next.tasks]
+    tasks[i] = { ...task, resultsDelivered: keys }
+    if (fresh && reading !== null) added.push(resultMessage(next, task, task.runId, reading.revision, reading.outcome, now))
+  }
+  if (tasks === null) return next
+  return { ...next, tasks, ...(added.length > 0 ? { messages: [...next.messages, ...added] } : {}) }
+}
+
+/** Whether `m` is a result message the Host told (stampResultMessages): a `status` with no Dispatch (a worker's always
+ *  names its own) whose subject names its Task, a delegated one, and a revision and outcome that Task's record says were
+ *  told. A status a session wrote in the same words is not, unless the Host told that very outcome too. */
+export function isResultMessage(s: OrchState, m: Message): boolean {
+  if (m.type !== 'status' || m.dispatchId !== undefined || m.taskId === undefined) return false
+  const hit = RESULT_SUBJECT.exec(m.subject)
+  if (hit === null || hit[1] !== m.taskId) return false
+  const task = s.tasks.find((t) => t.id === m.taskId)
+  return task?.delegation !== undefined && (task.resultsDelivered ?? []).includes(`${hit[2]}:${hit[3]}`)
+}

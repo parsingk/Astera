@@ -1281,6 +1281,26 @@ never comes from the report; `unknown` is not a success. `limitations` lists wha
 check output; no file contents are returned. A `--revision` above the task's is a 2, one with no attempt and an id
 nothing has are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
 
+**A delegated task tells its run's coordinator what it came to.** When a task handed out with `tasks delegate` reaches
+an outcome, its run's inbox gets one `status` message that names the task and no dispatch. The coordinator reads it with
+`check` like any other mail, a coordinator that was not running at the time included: the message is kept with the run,
+as all its mail is. Its subject is
+`task <taskId> revision <n>: <status>`, the status being what `tasks result` reads for that revision at that moment:
+`succeeded`, `failed`, `blocked`, `cancelled`, or `unknown` for a cancel not confirmed yet. Its body is the task's title
+on one line, for a blocked task its open question (`open question: <questionId>`), and last the command that reads the
+whole result:
+
+```json
+{"id":"msg_0a1b2c3d4e5f6a7b","runId":"run_9f8e","type":"status","taskId":"tsk_7","subject":"task tsk_7 revision 1: succeeded","body":"Fix the parser\nastera tasks result --task tsk_7 --revision 1","answered":false,"createdAt":"2026-12-10T09:30:00.000Z"}
+```
+
+Each revision and status is told once, across a restart too. A later change is told again: a cancel told `unknown` is
+told `cancelled` once its stop is seen, and a blocked task completed after its question is answered is told
+`succeeded`. A task that is still running, validating or being reviewed is told nothing yet, and neither is a task that
+was not delegated. The message never carries the worker's own words; `tasks result` returns them, marked untrusted. A
+coordinator Astera started is nudged about it as about any unread mail, with a line that says a delegated task has a
+result and names `astera tasks result`.
+
 **`tasks revise --task <taskId> --instruction <text>` sends a finished task back to its agent** with a change, as the
 task's next revision. A completed, failed or blocked task goes back to ready on revision 2, then 3, and so on: revision
 1 is the first, and a task takes at most 5 more (the sixth ask is a 6, `this Task has had 5 revisions`). The last

@@ -542,6 +542,10 @@ export interface Task {
    *  handleExit for `sessionId`, the external review's run for `dispatchId`. A cancel of the Task is not confirmed while
    *  any is listed. The Host's own record: kept back from the public DTO (TASK_HIDDEN). */
   reviewEndsUnseen?: { dispatchId: string; sessionId?: string }[]
+  /** The outcomes of this delegated Task its Run's inbox was told (universal agents Task 15, inbox.ts
+   *  stampResultMessages), each `<revision>:<outcome>` (resultKeyOf): kept so a repeated save, a reload or a Host restart
+   *  never tells one twice. The Host's own record: kept back from the public DTO (TASK_HIDDEN). */
+  resultsDelivered?: string[]
   /** The agent profile this Task's workers run as (Agent Profiles design §6), its real id. When the Task was made from
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each
    *  spawn, and one deleted since falls back to implicit there. */
@@ -946,6 +950,15 @@ export function newId(prefix: string): string {
 
 /** The revision a Task is on: absent means 1. */
 export const revisionOf = (t: Pick<Task, 'revision'>): number => t.revision ?? 1
+
+/** What a delegated Task's revision came to, as its result message names it (universal agents Task 15): the statuses
+ *  `tasks result` ends on, and `unknown` for a cancel not confirmed yet. */
+export const RESULT_OUTCOMES = ['succeeded', 'failed', 'blocked', 'cancelled', 'unknown'] as const
+export type ResultOutcome = (typeof RESULT_OUTCOMES)[number]
+/** One told outcome as Task.resultsDelivered keeps it. */
+export const resultKeyOf = (revision: number, outcome: ResultOutcome): string => `${revision}:${outcome}`
+const RESULT_KEY = new RegExp(`^[1-9]\\d*:(${RESULT_OUTCOMES.join('|')})$`)
+export const isResultKey = (v: unknown): v is string => typeof v === 'string' && RESULT_KEY.test(v)
 
 export const REPORT_MAX = 20_000
 /** A Dispatch's `report` is held to its last REPORT_MAX characters: the end of a report is where its verdict is. */

@@ -114,7 +114,9 @@ const TASK_HIDDEN = [
   // The Host placed it itself: its own record, not a script's to read or send
   'hostPlaced',
   // Removed review Dispatches whose process end was not seen (universal agents Task 14): what holds a cancel unconfirmed
-  'reviewEndsUnseen'
+  'reviewEndsUnseen',
+  // The outcomes already told to the coordinator (universal agents Task 15): the Host's own dedup record
+  'resultsDelivered'
 ] as const
 
 /** A question's fields kept back on purpose: who answered it, the Host's own record for its run report; and the chosen

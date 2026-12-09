@@ -93,6 +93,7 @@ import { createSourcesRoute } from './host/sourcesRoute'
 import { createHostGitHubRoute } from './host/hostGitHubRoute'
 import { createHostRoute } from './host/hostRoute'
 import { hostWritesFinding, stampFindings } from '../core/problems/findingStates'
+import { stampResultMessages } from '../core/orchestration/inbox'
 import { createTestResults, resultOfRun, type TestRunResult } from './testResults'
 import { readTestReport } from '../core/tests/read'
 import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
@@ -1358,10 +1359,15 @@ export function registerIpc(
    *  push. Constructed unconditionally, because the pushes arrive whether or not the Jobs feature is
    *  switched on in this app, and an empty mirror costs nothing. */
   // The Host's finding stamp run over main's own writes too (Phase 3 Part 1b): a repair asked here marks its findings at
-  // once, without waiting for the Host's next push
+  // once, without waiting for the Host's next push. So is its result stamp (universal agents Task 15): the Host does not
+  // push this app's put back, so a result message only the Host stamped would be missing here, and this app's next put
+  // would erase it. Stamped here, the put carries it and its record, and the Host tells it nothing more.
   const orchMirror = createMirrorStore({
     call: orchCall,
-    stamp: (prev, next) => stampFindings(prev, next, 'person', new Date().toISOString(), { fromApp: true })
+    stamp: (prev, next) => {
+      const now = new Date().toISOString()
+      return stampResultMessages(prev, stampFindings(prev, next, 'person', now, { fromApp: true }), now)
+    }
   })
   /** Refills the mirror from the Host after a handshake, so a commit pushed while the socket was down
    *  is not simply missed. Null until `bootOrch` has run — the first handshake needs no refill,

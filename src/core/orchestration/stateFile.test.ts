@@ -302,6 +302,20 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     }
   })
 
+  // Universal agents Task 15: the outcomes already told to a delegated Task's coordinator; a bad entry is lost alone, so
+  // a reload never tells a good one twice
+  it('resultsDelivered keeps its well-formed keys and drops the rest, and the field when none is left', async () => {
+    const s = await load((x) => {
+      x.tasks[0].resultsDelivered = ['1:succeeded', '2:unknown', '2:cancelled', '0:failed', '1:done', 'x', 3, '1:blocked ']
+    })
+    expect(s.tasks[0].resultsDelivered).toEqual(['1:succeeded', '2:unknown', '2:cancelled'])
+    for (const bad of [[], 'x', ['1:maybe'], 7]) {
+      const t = await load((x) => { x.tasks[0].resultsDelivered = bad })
+      expect(t.tasks[0]).not.toHaveProperty('resultsDelivered')
+      expect(t.tasks[0].id).toBe('tsk_a')
+    }
+  })
+
   it('delegation without key and a cancelled without reason are kept', async () => {
     const s = await load((x) => { x.tasks[0].delegation = { by: 'person', at: 'T' }; x.tasks[0].cancelled = { by: 'p', at: 'T', confirmed: false } })
     expect(s.tasks[0].delegation).toEqual({ by: 'person', at: 'T' })

@@ -73,6 +73,7 @@ import { justFinished, runRecordInputOf, stampRunEnds } from '../core/orchestrat
 import { stampFindings } from '../core/problems/findingStates'
 import { stampRunReports } from '../core/runReport/stamp'
 import { actorGroupOf, stampActedBy } from '../core/orchestration/actedBy'
+import { stampResultMessages } from '../core/orchestration/inbox'
 import type { WorkspaceManager } from './workspace/manager'
 import { DESKTOP_ACTOR, HOST_ACTOR, actorOf, type JournalActor } from '../core/continuity/actor'
 import { recordingGhRunner, recordingGitRunner, workOfSession, type UseCaller, type UseRecorder } from './credentials/recordUses'
@@ -898,9 +899,10 @@ export function createHostOrch(a: {
         const prev = store.get()
         // A Run this commit finishes is stamped with when (observe deferred minor b), and every later commit keeps it.
         // The findings a person acted on move with what the commit moved (Phase 3 Part 1b).
-        const next = stampRunReports(prev, stampRunEnds(prev, stampFindings(prev, stampActedBy(prev, sent, group), group, a.now()), a.now()), {
-          spent: a.spentTokens
-        })
+        const found = stampFindings(prev, stampActedBy(prev, sent, group), group, a.now())
+        // A delegated Task's outcome this commit reached is told to its Run's coordinator, once (universal agents Task 15)
+        const told = stampResultMessages(prev, found, a.now())
+        const next = stampRunReports(prev, stampRunEnds(prev, told, a.now()), { spent: a.spentTokens })
         // Reserved before the write, for `reserveVersion`'s reason and for one that is this path's
         // own: a `state-put` arriving while this commit is still writing would otherwise read the
         // pre-commit number, pass the check, and land a whole state that does not contain this
@@ -1147,7 +1149,10 @@ export function createHostOrch(a: {
     // The findings a person acted on move with what the put moved, from the Host's own records: the app changes them only
     // through the Host's commands, so a mirror that lacks or alters them changes nothing (Phase 3 Part 1b).
     const found = hadState ? stampFindings(prev, acted, 'person', a.now(), { fromApp: true }) : acted
-    const ended = stampRunEnds(prev, found, a.now(), { standsInForLoad: !hadState })
+    // A delegated Task's outcome the put reached is told to its coordinator once (universal agents Task 15): what the Host
+    // told before is kept over a mirror that lacks it, and a put that stands in for the load keeps what it carries.
+    const told = stampResultMessages(prev, found, a.now())
+    const ended = stampRunEnds(prev, told, a.now(), { standsInForLoad: !hadState })
     // The report of a Run this put finishes is built here, in the same commit; one the Host stored is kept over the mirror.
     const landed = stampRunReports(prev, ended, { spent: a.spentTokens, standsInForLoad: !hadState })
     // Taken here, not after the write lands — the whole of `reserveVersion`'s note.

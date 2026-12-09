@@ -23,7 +23,7 @@ import {
 } from './state'
 import { latestImplDispatch } from './convergence'
 import { isLifecycleTask } from './lifecycleTask'
-import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVIEW_INDEPENDENCE, capReport } from './types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
 /** Cutoff for discarding a finished Run. The same 30 days as SchedulerConfigStore's ENTRY_TTL_MS */
@@ -168,8 +168,8 @@ export function interruptedResumes(
 const isStr = (v: unknown): v is string => typeof v === 'string' && v !== ''
 const isRev = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min
 
-/** Narrows the delegation, revision, reviewer and cancel fields of one Task record in place. **Only the bad field is
- *  dropped, never the Task**: an old or damaged file must still load. */
+/** Narrows the delegation, revision, reviewer, cancel and told-result fields of one Task record in place. **Only the bad
+ *  field is dropped, never the Task**: an old or damaged file must still load. */
 function narrowTaskExtras(t: Record<string, unknown>): void {
   const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
   const c = t.acceptanceCriteria
@@ -214,6 +214,12 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
       : []
     if (kept.length > 0) t.reviewEndsUnseen = kept
     else delete t.reviewEndsUnseen
+  }
+  // The outcomes already told to a delegated Task's coordinator (universal agents Task 15): a bad key is lost alone
+  if (t.resultsDelivered !== undefined) {
+    const kept = Array.isArray(t.resultsDelivered) ? [...new Set(t.resultsDelivered.filter(isResultKey))] : []
+    if (kept.length > 0) t.resultsDelivered = kept
+    else delete t.resultsDelivered
   }
 }
 
