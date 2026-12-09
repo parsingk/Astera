@@ -532,7 +532,8 @@ export interface Task {
   reviewer?: { agentId: string } | { accountIds: string[] }
   /** The Task was cancelled (`tasks cancel`, universal agents Task 14): by whom (a session id or `'person'`), when, why,
    *  and whether its stop was confirmed: true only once the end of every process the cancel stopped was seen
-   *  (Dispatch.exitObserved), or at once when nothing of it was running. */
+   *  (Dispatch.exitObserved), or at once when nothing of it was running. Dropped when the Task leaves `failed` in any way
+   *  (state.ts leavingFailed): a Task set going again is no longer cancelled. */
   cancelled?: { by: string; at: string; reason?: string; confirmed: boolean }
   /** The agent profile this Task's workers run as (Agent Profiles design §6), its real id. When the Task was made from
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each

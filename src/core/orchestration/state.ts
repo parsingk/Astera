@@ -211,17 +211,28 @@ const gone = <T>(error: string): Res<T> => ({ ok: false, error, missing: true })
 const replace = <T extends { id: string }>(xs: T[], next: T): T[] =>
   xs.map((x) => (x.id === next.id ? next : x))
 
+/** Task `t` as it leaves `failed` for `to` (universal agents Task 14, rulings round C5): a cancel's record is its
+ *  failure's, so a Task set going again in any way is no longer cancelled, and `tasks result` reads what it comes to
+ *  next. `t` itself when it is not leaving `failed` or carries no record. moveTask asks it for every move in the table,
+ *  and task-update for its moves past the table. */
+export function leavingFailed(t: Task, to: Task['status']): Task {
+  if (t.status !== 'failed' || to === 'failed' || t.cancelled === undefined) return t
+  const { cancelled: _over, ...rest } = t
+  return rest
+}
+
 /** Move a Task's status. null if the transition is not allowed (the caller turns it into an error) */
 function moveTask(t: Task, to: Task['status'], now: string): Task | null {
   if (t.status === to) return t
   if (!canTransition(t.status, to)) return null
+  const left = leavingFailed(t, to)
   // A skipped round goes with its round (plugin Phase 5 C9; 5a final review C1): out of `validating`, it is over. So
   // does a lifecycle round handed to the Host (GitHub lifecycle G3a final review I1): the next round is handed fresh.
-  if (to !== 'validating' && (t.checkResume !== undefined || t.ciWait !== undefined)) {
-    const { checkResume: _over, ciWait: _handedOver, ...rest } = t
+  if (to !== 'validating' && (left.checkResume !== undefined || left.ciWait !== undefined)) {
+    const { checkResume: _over, ciWait: _handedOver, ...rest } = left
     return { ...rest, status: to, updatedAt: now }
   }
-  return { ...t, status: to, updatedAt: now }
+  return { ...left, status: to, updatedAt: now }
 }
 
 /** The Task's skipped round (plugin Phase 5 C9), when it is still the round of the Task's latest attempt; null

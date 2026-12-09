@@ -24,6 +24,9 @@ export type ContinuityEventType =
   | 'TASK_CHECK_FAILED'
   | 'TASK_COMPLETED'
   | 'TASK_FAILED'
+  /** `tasks cancel` failed the Task (universal agents Task 14): who, why and whether its stop was seen yet. In place of
+   *  TASK_FAILED, and never with a check verdict, since a cancel out of validating is no check's result. */
+  | 'TASK_CANCELLED'
   | 'TASK_REVIEW_STARTED'
   | 'TASK_REVIEW_PASSED'
   | 'TASK_REVIEW_CHANGES_REQUESTED'
@@ -91,6 +94,7 @@ const EVENT_TYPES: Record<ContinuityEventType, true> = {
   TASK_CHECK_FAILED: true,
   TASK_COMPLETED: true,
   TASK_FAILED: true,
+  TASK_CANCELLED: true,
   TASK_REVIEW_STARTED: true,
   TASK_REVIEW_PASSED: true,
   TASK_REVIEW_CHANGES_REQUESTED: true,
@@ -260,8 +264,11 @@ function taskTransitionEvents(
   from: TaskStatus,
   to: TaskStatus,
   gateKind: GateKind | undefined,
-  override: boolean
+  override: boolean,
+  cancelled: boolean
 ): ContinuityEventType[] {
+  // A cancel is its own fact (universal agents Task 14): no verdict was given, whatever the Task was waiting on
+  if (cancelled) return ['TASK_CANCELLED']
   const verdictGated = isVerdictGate(gateKind)
   const exhausted = gateKind === 'convergence-exhausted'
   const verdicts: ContinuityEventType[] = []
@@ -313,6 +320,15 @@ function taskEvents(prev: OrchState, next: OrchState, now: string, stamp: string
     const gateKind = openGate?.kind
     const verdictGated = isVerdictGate(gateKind)
     const exhausted = gateKind === 'convergence-exhausted'
+    // `tasks cancel` (universal agents Task 14): the Task reached failed with a record this write made. A record it
+    // already carried is not this move's, so a later failure of another kind is journaled as it always was.
+    const record = to === 'failed' ? task.cancelled : undefined
+    const cancelled = record !== undefined && before.get(task.id)?.cancelled?.at !== record.at
+    if (cancelled) {
+      payload.by = record.by
+      if (record.reason !== undefined) payload.reason = record.reason
+      payload.confirmed = record.confirmed
+    }
     if (to === 'blocked') payload.question = openGate?.question ?? null
     if (from === 'blocked') payload.resolution = latestGate(next.gates, task.id, 'resolved')?.resolution ?? null
     // Attach checks/issues only when *this* transition is the verdict that produced them — the same
@@ -320,7 +336,7 @@ function taskEvents(prev: OrchState, next: OrchState, now: string, stamp: string
     // interrupted by blockForValidation/blockForReview (no Gate kind — the check/review itself could
     // not run) on its second-or-later round would report the previous round's stale results as if
     // this transition had just produced them.
-    const validatingVerdict = from === 'validating' && (to !== 'blocked' || verdictGated)
+    const validatingVerdict = !cancelled && from === 'validating' && (to !== 'blocked' || verdictGated)
     const reviewingVerdict =
       from === 'reviewing' && (to === 'completed' || to === 'dispatched' || (to === 'blocked' && verdictGated))
     if (validatingVerdict && task.checks)
@@ -342,7 +358,7 @@ function taskEvents(prev: OrchState, next: OrchState, now: string, stamp: string
       if (task.checks)
         payload.checks = task.checks.map((c) => ({ configId: c.configId, status: c.status, exitCode: c.exitCode ?? null }))
     }
-    for (const type of taskTransitionEvents(from, to, gateKind, task.completionOverride !== undefined))
+    for (const type of taskTransitionEvents(from, to, gateKind, task.completionOverride !== undefined, cancelled))
       out.push(
         ev({ runId: runIdOf(task), taskId: task.id }, type, now, `${type}:${task.id}:${from}->${to}:${stamp}`, payload)
       )

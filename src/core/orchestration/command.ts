@@ -61,6 +61,7 @@ import {
   rootFromAstera,
   coordinatorStarting,
   workSandboxed,
+  leavingFailed,
   type OrchState,
   type RepairTarget,
   type Res
@@ -4486,7 +4487,8 @@ export async function handleCommand(
       // A lifecycle round handed to the Host is its validating stretch's alone, past the table too (G3a final review I1)
       const { ciWait: _handedOver, ...kept } = task
       const nextTask: Task = {
-        ...(status === 'validating' ? task : kept),
+        // A cancelled Task set going again is no longer cancelled (universal agents Task 14, rulings round C5)
+        ...leavingFailed(status === 'validating' ? task : kept, status),
         status,
         updatedAt: now,
         ...(override && reason ? { completionOverride: { reason, at: now } } : {}),
@@ -4805,7 +4807,10 @@ export async function handleCommand(
           ...latest,
           dispatches: latest.dispatches.filter((d) => d.id !== dispatchId),
           tasks: latest.tasks.map((t) =>
-            t.id === taskId ? { ...t, status: previousStatus, updatedAt: now } : t
+            // A cancelled Task's record comes back with its status: the start left nothing (universal agents Task 14)
+            t.id === taskId
+              ? { ...t, status: previousStatus, updatedAt: now, ...(previousStatus === 'failed' && task.cancelled !== undefined ? { cancelled: task.cancelled } : {}) }
+              : t
           )
         }
         if (leftNothingBehind(e)) await deps.setState(rolledBack, { rollsBack: true })

@@ -34,6 +34,7 @@ import { isQueueableReport } from './pendingReports'
 import { DEFAULT_BLOCKING_SEVERITY, checkConfigIdsOf } from './convergence'
 import { createCheckWaits } from './checkWaits'
 import { coordinatorReleaseOf } from './exec/releaseDefer'
+import { deriveEvents } from '../continuity/events'
 import type { ChatAnswerResult, ChatPrompt, ChatPromptList } from '../sessions/chatRead'
 import type { GhResult } from '../github/gh'
 import type { CommitSummary } from '../github/fill'
@@ -12750,6 +12751,56 @@ describe('tasks-cancel (task-cancel)', () => {
     expect(JSON.stringify(x.deps.getState())).toBe(before)
     expect(x.task()).toMatchObject({ status: 'failed', cancelled: { by: 'person' } })
     expect(x.task().result).toBeUndefined()
+  })
+
+  // Rulings round C2: a cancel journals a cancel, never a check verdict nobody gave, even out of validating
+  it('a cancel journals TASK_CANCELLED, and no check-failed, also when the Task was validating', async () => {
+    for (const status of ['validating', 'dispatched', 'pending'] as const) {
+      const checks: CheckResult[] = [{ configId: 'c1', name: 'build', status: 'failed', exitCode: 1, outputTail: 'x' }]
+      // A dispatched Task's worker is stopped and its end not seen within the wait: the row says unconfirmed
+      const x = setup(seeded({ status, ...(status === 'validating' ? { checks } : {}) }, status === 'dispatched' ? [attempt()] : []), { wait: 50 })
+      const before = x.deps.getState()
+      expect((await x.as(person, { task: 'tA', reason: 'not needed' })).status).toBe(200)
+      const rows = deriveEvents(before, x.deps.getState(), NOW).filter((e) => e.taskId === 'tA' && e.type.startsWith('TASK_'))
+      expect(rows.map((e) => e.type), status).toEqual(['TASK_CANCELLED'])
+      expect(rows[0].payload).toEqual({ from: status, to: 'failed', by: 'person', reason: 'not needed', confirmed: status !== 'dispatched' })
+    }
+  })
+
+  // Rulings round C5: the record is the failure's; a Task that leaves failed is no longer cancelled
+  it('a cancelled Task reopened with worker-start drops its record, and once it completes tasks result reads succeeded', async () => {
+    const x = setup(seeded({ status: 'ready' }))
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    expect(x.task().cancelled?.confirmed).toBe(true)
+    const started = await x.as(person, { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' }, 'worker-start')
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    expect(x.task().status).toBe('dispatched')
+    expect(x.task()).not.toHaveProperty('cancelled')
+    const d = x.deps.getState().dispatches.find((y) => y.taskId === 'tA' && !y.endedAt)!
+    const done = await x.as({ sessionId: d.sessionId, role: 'cli' }, { type: 'worker_done', taskId: 'tA', dispatchId: d.id, outcome: 'succeeded', subject: 'done', body: 'did A' }, 'send')
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect(x.task().status).toBe('completed')
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'succeeded' })
+  })
+
+  it('a cancelled Task set going again with task-update drops its record, and a start that rolls back keeps it', async () => {
+    const x = setup(seeded({ status: 'ready' }))
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    expect((await x.as(person, { id: 'tA', status: 'ready' }, 'task-update')).status).toBe(200)
+    expect(x.task()).toMatchObject({ status: 'ready' })
+    expect(x.task()).not.toHaveProperty('cancelled')
+    expect((await x.as(person, { id: 'tA', status: 'completed' }, 'task-update')).status).toBe(200)
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).not.toMatchObject({ status: 'cancelled' })
+    // A worker-start that fails and leaves nothing behind puts the Task back as it was, its record with it
+    const y = setup(seeded({ status: 'ready' }))
+    expect((await y.as(person, { task: 'tA' })).status).toBe(200)
+    const record = y.task().cancelled
+    y.deps.startWorker = async () => {
+      throw new Error('no app to start it')
+    }
+    const refused = await y.as(person, { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' }, 'worker-start')
+    expect(refused.status).not.toBe(200)
+    expect(y.task()).toMatchObject({ status: 'failed', cancelled: record })
   })
 
   it('a blocked Task is cancelled and its open question closed as superseded; one already answered stays as it was', async () => {

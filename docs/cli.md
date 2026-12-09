@@ -1364,7 +1364,8 @@ pending:
 ```
 
 `confirmed` is true only once the end of every process the cancel stopped was seen, or at once when nothing of the
-task was running (a pending, ready or blocked task). The answer waits a few seconds for that; when it says `false`,
+task was running (a pending, ready or blocked task, or a validating one, whose agent's work had ended: a check
+already running is not stopped, but its result does not count). The answer waits a few seconds for that; when it says `false`,
 the work may still be running, and an end seen later still confirms it. Until then `tasks result` says `unknown`, and
 `cancelled` once it is confirmed. A question left open on the task is closed, and a report that arrives after the
 cancel changes nothing. The run's outcome reads the cancelled task as any failed one. A second cancel answers the

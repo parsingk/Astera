@@ -299,6 +299,52 @@ describe('deriveEvents — dispatches', () => {
   })
 })
 
+// Universal agents Task 14, rulings round C2: `tasks cancel` is journaled as a cancel. Out of validating that is not a
+// check verdict, so no TASK_CHECK_FAILED and none of the round's checks; a move to failed without a new record is as before.
+describe('deriveEvents — a cancel', () => {
+  const checks = [{ configId: 'c1', name: 'T', status: 'failed' as const, exitCode: 1, outputTail: 'x' }]
+  const record = { by: 'coord_1', at: NOW, reason: 'not needed', confirmed: false }
+  const cancel = (from: Task['status'], over: Partial<Task> = {}) =>
+    deriveEvents(withRun(run(), [task({ status: from, ...over })]), withRun(run(), [task({ status: 'failed', ...over, cancelled: record, updatedAt: NOW })]), NOW).filter((e) =>
+      e.type.startsWith('TASK_')
+    )
+
+  it('a cancel is TASK_CANCELLED alone, with who, why and whether its stop was seen, from any status', () => {
+    for (const from of ['pending', 'ready', 'dispatched', 'reviewing', 'blocked'] as const) {
+      const ev = cancel(from)
+      expect(ev.map((e) => e.type), from).toEqual(['TASK_CANCELLED'])
+      expect(ev[0]).toMatchObject({ runId: 'run_1', taskId: 'tsk_1', at: NOW, payload: { from, to: 'failed', by: 'coord_1', reason: 'not needed', confirmed: false } })
+    }
+  })
+
+  it('out of validating it is no check verdict: no TASK_CHECK_FAILED, and the round’s checks are not carried', () => {
+    const ev = cancel('validating', { checks })
+    expect(ev.map((e) => e.type)).toEqual(['TASK_CANCELLED'])
+    expect(ev[0].payload).not.toHaveProperty('checks')
+  })
+
+  it('a move to failed without a new record is journaled as before, task-update’s included', () => {
+    const plain = deriveEvents(withRun(run(), [task({ status: 'validating' })]), withRun(run(), [task({ status: 'failed', checks })]), NOW)
+    expect(plain.map((e) => e.type)).toEqual(['TASK_CHECK_FAILED', 'TASK_FAILED'])
+    // A record the Task already carried before this write is not this move's
+    const stale = deriveEvents(
+      withRun(run(), [task({ status: 'blocked', cancelled: record })]),
+      withRun(run(), [task({ status: 'failed', cancelled: record })]),
+      NOW
+    )
+    expect(stale.map((e) => e.type)).toEqual(['TASK_FAILED'])
+  })
+
+  it('the confirmation coming later is no new row', () => {
+    const ev = deriveEvents(
+      withRun(run(), [task({ status: 'failed', cancelled: record })]),
+      withRun(run(), [task({ status: 'failed', cancelled: { ...record, confirmed: true } })]),
+      NOW
+    )
+    expect(ev).toEqual([])
+  })
+})
+
 describe('deriveEvents — convergence', () => {
   const checks = [{ configId: 'c1', name: 'T', status: 'failed' as const, exitCode: 1, outputTail: 'x' }]
   it('validating → dispatched 는 TASK_CHECK_FAILED + TASK_STARTED 이고 check 요약을 싣는다', () => {
@@ -494,6 +540,7 @@ describe('deriveEvents — keys (Host journal J6, P2)', () => {
 
   it('knows every event type by name, and nothing else', () => {
     expect(isContinuityEventType('GATE_RESOLVED')).toBe(true)
+    expect(isContinuityEventType('TASK_CANCELLED')).toBe(true)
     expect(isContinuityEventType('GITHUB_MERGE_READY')).toBe(true)
     expect(isContinuityEventType('GITHUB_MERGE_READY_INVALIDATED')).toBe(true)
     expect(isContinuityEventType('RECOVERY_FAILED')).toBe(true)
