@@ -57,6 +57,13 @@ describe('rowMenu', () => {
     expect(rowActions(rowMenu('c2', { head: 'h1', busy: false, compareWith: 'c2' }))).not.toContain('compare')
     expect(rowActions(rowMenu('c2', { head: 'h1', busy: false, compareWith: null }))).not.toContain('compare')
   })
+  it('offers 이후 커밋 대화형 리베이스 after reset on a commit below HEAD of a branch, when idle', () => {
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: false, branch: true }))).toEqual(['branchHere', 'tagHere', 'merge', 'rebase', 'cherryPick', 'revert', 'reset', 'interactiveRebase'])
+    expect(rowActions(rowMenu('h1', { head: 'h1', busy: false, branch: true }))).not.toContain('interactiveRebase')
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: false, branch: false }))).not.toContain('interactiveRebase')
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: true, branch: true }))).not.toContain('interactiveRebase')
+    expect(rowActions(rowMenu('c2', { head: 'h1', busy: false, branch: true, compareWith: 'c1' })).slice(-2)).toEqual(['interactiveRebase', 'compare'])
+  })
   it('gives a busy row only branch and tag', () => {
     expect(rowActions(rowMenu('c2', { head: 'h1', busy: true }))).toEqual(['branchHere', 'tagHere'])
     expect(rowActions(rowMenu('h1', { head: 'h1', busy: true }))).toEqual(['branchHere', 'tagHere'])

@@ -37,6 +37,7 @@ import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
 import { GitPullDialog } from './GitPullDialog'
 import { GitPushDialog } from './GitPushDialog'
 import { GitResetDialog, hardResetQuestion } from './GitResetDialog'
+import { GitRebaseDialog } from './GitRebaseDialog'
 import { GitStashDialog } from './GitStashDialog'
 import { GitTagDialog } from './GitTagDialog'
 import { GitSidebar } from './GitSidebar'
@@ -929,6 +930,7 @@ function RepoView({
     | { kind: 'tag'; at: { hash: string; label: string } }
     | { kind: 'reset'; hash: string }
     | { kind: 'stash' }
+    | { kind: 'irebase'; base: string }
     | null
   >(null)
   const openPull = async (): Promise<void> => {
@@ -1225,6 +1227,7 @@ function RepoView({
     cherryPick: 'git.menu.cherryPick',
     revert: 'git.menu.revert',
     reset: 'git.menu.reset',
+    interactiveRebase: 'git.menu.interactiveRebase',
     compare: 'git.menu.compare'
   }
   const runRow = (hash: string, action: GitRowEntry['action']): void => {
@@ -1236,9 +1239,10 @@ function RepoView({
     if (action === 'cherryPick') void cherryPickAt(hash)
     if (action === 'revert') void revertAt(hash)
     if (action === 'reset') setDialog({ kind: 'reset', hash })
+    if (action === 'interactiveRebase') setDialog({ kind: 'irebase', base: hash })
   }
   const openRowMenu = (hash: string, x: number, y: number, compareWith: string | null): void => {
-    const items = rowMenu(hash, { head: status?.head ?? null, busy: operation !== null || noCommit, compareWith }).flatMap((e): MenuItem[] => {
+    const items = rowMenu(hash, { head: status?.head ?? null, busy: operation !== null || noCommit, branch: (status?.branch ?? null) !== null, compareWith }).flatMap((e): MenuItem[] => {
       const item: MenuItem = {
         label: t(ROW_LABEL[e.action]),
         onSelect: () => (e.action === 'compare' && compareWith !== null ? setSel(compareOf(shownRows, compareWith, hash)) : runRow(hash, e.action))
@@ -1514,6 +1518,18 @@ function RepoView({
             onSubmit={(req) => {
               setDialog(null)
               void write(() => window.api.gitPanel.stashSave(root, req), { noRetryAfterRefusal: true })
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'irebase' && (
+          <GitRebaseDialog
+            root={root}
+            base={dialog.base}
+            agents={agents}
+            onSubmit={(req) => {
+              setDialog(null)
+              void write(() => window.api.gitPanel.interactiveRebase(root, req))
             }}
             onCancel={() => setDialog(null)}
           />

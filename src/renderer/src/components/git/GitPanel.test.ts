@@ -344,7 +344,7 @@ describe('GitPanel', () => {
 
     it('offers 두 커밋 비교에 추가 after a separator, comparing the rows shown', () => {
       const m = cut('const openRowMenu = ', '\n  }\n')
-      expect(m).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit, compareWith \}\)/)
+      expect(m).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit, [^}]*compareWith \}\)/)
       expect(m).toMatch(/e\.action === 'compare' \? \['separator', item\] : \[item\]/)
       expect(m).toMatch(/setSel\(compareOf\(shownRows, compareWith, hash\)\)/)
     })
@@ -459,6 +459,19 @@ describe('GitPanel', () => {
       expect(src).toMatch(/blameAt\('working', e\.path, e\.worktree === 'deleted' \|\| \(side === 'staged' \? e\.index === 'deleted' : e\.worktree === 'untracked'\)\)/)
       // Each doc comment sits on its own function
       expect(src).toMatch(/\/\*\* A file row's right-click menu \(design §10\): its diff, its history or its blame\. \*\/\n  const openFileMenu = /)
+    })
+  })
+
+  describe('interactive rebase (G5d)', () => {
+    it('offers it from a history row of a branch and opens the dialog on that commit', () => {
+      expect(src).toContain("interactiveRebase: 'git.menu.interactiveRebase'")
+      expect(src).toMatch(/if \(action === 'interactiveRebase'\) setDialog\(\{ kind: 'irebase', base: hash \}\)/)
+      expect(src).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit, branch: \(status\?\.branch \?\? null\) !== null, compareWith \}\)/)
+    })
+
+    it('draws the dialog with the folder agents and runs the rebase it makes as a write', () => {
+      expect(src).toMatch(/dialog\?\.kind === 'irebase' && \(\s*<GitRebaseDialog\s+root=\{root\}\s+base=\{dialog\.base\}\s+agents=\{agents\}/)
+      expect(src).toMatch(/void write\(\(\) => window\.api\.gitPanel\.interactiveRebase\(root, req\)\)/)
     })
   })
 })
