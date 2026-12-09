@@ -1,9 +1,9 @@
 // The Git panel's right column for the uncommitted row (git panel design §7): the staged files, the files not staged
 // and the conflicts, each opening its diff tab against the index or the work tree. An unstaged row stages or discards,
 // a staged row unstages; Ctrl and Shift pick several rows of one list, and a picked row's button acts on all of them.
-// Conflicted rows get their buttons with G4.
+// A conflicted row (§9) takes the person's side, the other side, opens in the editor, or is marked resolved as it is.
 import { useEffect, useState } from 'react'
-import { Minus, Plus, Undo2 } from 'lucide-react'
+import { Check, ChevronsLeft, ChevronsRight, FilePen, Minus, Plus, Undo2 } from 'lucide-react'
 import type { GitFileState, GitStatusEntry, GitStatusSummary } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import { unstagePaths, workingLists } from '../../lib/gitPanelModel'
@@ -33,6 +33,9 @@ export function WorkingChanges({
   onUnstage,
   onDiscard,
   onPicked,
+  onResolve,
+  onEdit,
+  canEdit,
   footer
 }: {
   status: GitStatusSummary
@@ -44,6 +47,12 @@ export function WorkingChanges({
   onDiscard: (entries: GitStatusEntry[]) => void
   /** The unstaged list's picks, which the toolbar's 버리기 starts checked. */
   onPicked?: (paths: ReadonlySet<string>) => void
+  /** Without it, conflicted rows have no buttons. mine and other: the person's side and the other, as GitPanel maps them
+   *  onto git's; done: the file as it is. */
+  onResolve?: (e: GitStatusEntry, how: 'mine' | 'other' | 'done') => void
+  /** 편집기로 열기, on a row whose path canEdit allows. */
+  onEdit?: (e: GitStatusEntry) => void
+  canEdit?: (path: string) => boolean
   footer?: React.ReactNode
 }): React.JSX.Element {
   const { t } = useI18n()
@@ -139,7 +148,27 @@ export function WorkingChanges({
         {conflicted.length > 0 && (
           <section className="git-working-group">
             {head('git.working.conflicted', conflicted.length)}
-            {conflicted.map((e) => row(e, 'working', 'conflicted'))}
+            {conflicted.map((e) =>
+              onResolve ? (
+                <FileRow
+                  key={`conflict:${e.path}`}
+                  letter="U"
+                  path={e.path}
+                  oldPath={e.oldPath}
+                  onOpen={() => onOpen(e, 'working')}
+                  actions={
+                    <span className="git-file-actions">
+                      {act('git.conflict.mine', <ChevronsLeft size={13} />, () => onResolve(e, 'mine'))}
+                      {act('git.conflict.other', <ChevronsRight size={13} />, () => onResolve(e, 'other'))}
+                      {onEdit && canEdit?.(e.path) === true && act('git.conflict.edit', <FilePen size={13} />, () => onEdit(e))}
+                      {act('git.conflict.done', <Check size={13} />, () => onResolve(e, 'done'))}
+                    </span>
+                  }
+                />
+              ) : (
+                row(e, 'working', 'conflicted')
+              )
+            )}
           </section>
         )}
         {status.total > status.entries.length && <p className="git-note">{moreFiles(status.total - status.entries.length, t)}</p>}

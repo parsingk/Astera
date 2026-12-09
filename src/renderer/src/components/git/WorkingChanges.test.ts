@@ -58,6 +58,45 @@ describe('WorkingChanges', () => {
     expect(render([])).toContain('git.working.none')
   })
 
+  it('gives a conflicted row 내 것으로, 저쪽 것으로 and 해결됨으로 표시', () => {
+    const other: GitStatusEntry = { path: 'src/d.ts', index: 'conflicted', worktree: 'conflicted' }
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingChanges, { status: summary([clash, other]), writing: false, onOpen: noop, onStage: noop, onUnstage: noop, onDiscard: noop, onResolve: noop })
+    )
+    for (const name of ['c.ts', 'd.ts']) {
+      const r = rowOf(html, name)
+      expect(r).toContain('git.conflict.mine')
+      expect(r).toContain('git.conflict.other')
+      expect(r).toContain('git.conflict.done')
+      expect(r).not.toContain('git.conflict.edit')
+    }
+    const busy = renderToStaticMarkup(
+      React.createElement(WorkingChanges, { status: summary([clash]), writing: true, onOpen: noop, onStage: noop, onUnstage: noop, onDiscard: noop, onResolve: noop })
+    )
+    for (const b of busy.match(/<button[^>]*class="git-act[^"]*"[^>]*>/g) ?? []) expect(b).toContain('disabled')
+  })
+
+  it('offers 편집기로 열기 only for a file the editor can open', () => {
+    const a: GitStatusEntry = { path: 'a.txt', index: 'conflicted', worktree: 'conflicted' }
+    const b: GitStatusEntry = { path: 'b.txt', index: 'conflicted', worktree: 'conflicted' }
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingChanges, {
+        status: summary([a, b]),
+        writing: false,
+        onOpen: noop,
+        onStage: noop,
+        onUnstage: noop,
+        onDiscard: noop,
+        onResolve: noop,
+        onEdit: noop,
+        canEdit: (p: string) => p === 'a.txt'
+      })
+    )
+    expect(html.match(/git\.conflict\.edit/g)?.length).toBe(2)
+    expect(rowOf(html, 'a.txt')).toContain('git.conflict.edit')
+    expect(rowOf(html, 'b.txt')).not.toContain('git.conflict.edit')
+  })
+
   it('never puts a button inside a button', () => {
     const html = render([staged, loose, clash])
     expect(html).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<button/s)
