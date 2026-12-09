@@ -15,10 +15,11 @@ export function writeFailure(r: { stdout: string; stderr: string }): GitWriteRep
 }
 
 /** A ref line of `git push --porcelain` the remote refused for lacking commits or a stale lease: flag '!', summary
- *  `[rejected]` with the reason non-fast-forward, fetch first or stale info (git prints all of it untranslated). Other
+ *  `[rejected]` with the reason non-fast-forward, fetch first, stale info or remote ref updated since checkout (the last
+ *  from --force-if-includes; git prints all of it untranslated). Other
  *  `[rejected]` reasons (a tag already there) and `[remote rejected]` (a hook, a protected branch) are not cured by a
  *  pull, so they are not one. */
-const PUSH_REJECTED = /^!\t[^\t]*\t\[rejected\] \((non-fast-forward|fetch first|stale info)\)/m
+const PUSH_REJECTED = /^!\t[^\t]*\t\[rejected\] \((non-fast-forward|fetch first|stale info|remote ref updated since checkout)\)/m
 
 /** A failed `git push --porcelain`: rejected when a ref line starts with '!' and its summary is `[rejected]` (the
  *  remote has commits this push lacks, or a lease went stale); otherwise as writeFailure. */

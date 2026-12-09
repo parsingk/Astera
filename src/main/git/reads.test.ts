@@ -91,6 +91,18 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     }
   })
 
+  it('readPullRebase takes branch.<name>.rebase of the current branch over pull.rebase, as git pull does', async () => {
+    const repo = await makeRepo('astera-gp-')
+    gitSync(repo, ['config', 'pull.rebase', 'false'])
+    gitSync(repo, ['config', 'branch.main.rebase', 'true'])
+    expect(await readPullRebase(repo)).toBe(true)
+    gitSync(repo, ['config', 'pull.rebase', 'true'])
+    gitSync(repo, ['config', 'branch.main.rebase', 'false'])
+    expect(await readPullRebase(repo)).toBe(false)
+    gitSync(repo, ['checkout', '-q', '-b', 'other'])
+    expect(await readPullRebase(repo)).toBe(true)
+  })
+
   it('reads all branches from an orphan branch, which has no commit of its own yet', async () => {
     const repo = await makeRepo('astera-gp-')
     gitSync(repo, ['checkout', '-q', '--orphan', 'fresh'])

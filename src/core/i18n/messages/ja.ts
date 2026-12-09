@@ -4108,5 +4108,6 @@ export const ja: Catalog = {
   'git.confirm.create': '作成',
   'git.confirm.rename': '名前を変更',
   'git.confirm.delete': '削除',
-  'git.commit.pushAfter': 'コミット後すぐに push'
+  'git.commit.pushAfter': 'コミット後すぐに push',
+  'git.commit.pushSkipped': '修正したコミットはすでにリモートにある可能性があるため、push しませんでした。リモートのものを置き換えるには、Push ダイアログで強制 push を選んでください。'
 }

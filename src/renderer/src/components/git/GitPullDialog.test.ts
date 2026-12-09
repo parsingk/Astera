@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import type { GitPullRequest, GitSidebarRefs } from '../../../../core/git/panelTypes'
 
 vi.mock('../../i18n/I18nProvider', () => ({
@@ -39,5 +41,13 @@ describe('GitPullDialog', () => {
     expect(confirmButton(html)).toContain('disabled')
     expect(html).toContain('git.pull.noBranch')
     expect(confirmButton(render({ remote: 'origin', branch: '', rebase: false }))).toContain('disabled')
+  })
+})
+
+describe('GitPullDialog keyboard', () => {
+  const SRC = readFileSync(fileURLToPath(new URL('./GitPullDialog.tsx', import.meta.url)), 'utf8')
+  it('keeps Tab inside, closes on Escape and gives the focus back, as the app dialogs do', () => {
+    expect(SRC).toMatch(/useDialogFocus\(box, true, \{/)
+    expect(SRC).toMatch(/<div ref=\{box\} className="modal [^"]*" role="dialog" aria-modal="true" tabIndex=\{-1\}/)
   })
 })

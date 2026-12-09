@@ -4339,5 +4339,6 @@ export const ko = {
   'git.confirm.create': '만들기',
   'git.confirm.rename': '이름 바꾸기',
   'git.confirm.delete': '삭제',
-  'git.commit.pushAfter': '커밋 후 바로 push'
+  'git.commit.pushAfter': '커밋 후 바로 push',
+  'git.commit.pushSkipped': '고친 커밋이 원격에 올라가 있을 수 있어 push 하지 않았습니다. 원격의 것을 바꾸려면 Push 창에서 강제 push 를 고르세요.'
 } as const

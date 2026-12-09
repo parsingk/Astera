@@ -1,8 +1,9 @@
 // The Git panel's new tag (git panel design §8): a name git takes, and a message that makes it an annotated tag; with no
 // message it is a lightweight one. On the selected commit or HEAD.
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { badRefName } from '../../../../core/git/refName'
 import { backdropProps } from '../../lib/backdrop'
+import { useDialogFocus } from '../../lib/dialogFocus'
 import { useI18n } from '../../i18n/I18nProvider'
 
 export function GitTagDialog({
@@ -18,6 +19,8 @@ export function GitTagDialog({
   const { t } = useI18n()
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  useDialogFocus(box, true, { first: (d) => d.querySelector<HTMLElement>('.confirm-input'), onClose: onCancel })
   const bad = name !== '' && badRefName(name)
   const off = name === '' || bad
   // A message of spaces alone would make an annotated tag with nothing in it
@@ -27,7 +30,7 @@ export function GitTagDialog({
 
   return (
     <div className="modal-backdrop" {...backdropProps(onCancel)}>
-      <div className="modal git-tag-dialog" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="modal git-tag-dialog" role="dialog" aria-modal="true" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <h2>{t('git.tag.createTitle')}</h2>
         <p className="confirm-text confirm-body">{t('git.tag.at', { label: at.label })}</p>
         <label className="field">
@@ -35,11 +38,16 @@ export function GitTagDialog({
           <input
             className="confirm-input"
             type="text"
-            autoFocus
             maxLength={255}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
+              // The name field closes on Escape, as the branch name question's does; the message keeps its own
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                onCancel()
+                return
+              }
               if (e.key !== 'Enter') return
               e.preventDefault()
               submit()

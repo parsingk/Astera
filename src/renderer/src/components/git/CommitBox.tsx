@@ -1,13 +1,16 @@
 // The commit box under the uncommitted lists (git panel design §7): the message (its first line the subject), 마지막
 // 커밋 수정 (amend: fills a blank box with the last message and warns when that commit is already on its upstream), and
 // 커밋. The message goes to `git commit -F` through main; hooks run as git runs them, and a refusal shows git's output.
-// 커밋 후 바로 push (G3, design §8) pushes the current branch once the commit went through.
+// 커밋 후 바로 push (G3, design §8) has the panel push the current branch once the commit went through, so the push's
+// refusal and its 다시 시도 stay when this box goes (the last staged file committed). An amended commit that may be on its
+// upstream is not pushed: the push would be refused, and replacing it there is the Push dialog's force push.
 import { useEffect, useRef, useState } from 'react'
 import type { GitAmendInfo, GitPushRequest, GitWriteReply } from '../../../../core/git/panelTypes'
 import { getDraft, setDraft } from '../../lib/commitDraft'
 import { confirmModal } from '../../lib/confirm'
 import { modKey } from '../../lib/platformKeys'
 import { thrownWrite } from '../../lib/gitWriteFailure'
+import { toast } from '../../lib/toast'
 import { useI18n } from '../../i18n/I18nProvider'
 import { GitWriteError } from './GitWriteError'
 
@@ -33,6 +36,13 @@ const savedPushAfter = (): boolean => {
   }
 }
 
+/** Where the push after a commit goes: nowhere when the box has no target, or when the commit amends one that is on its
+ *  upstream or that git could not say about (read at commit time). */
+export function pushAfterTarget(req: GitPushRequest | null, amend: boolean, info: GitAmendInfo | null): GitPushRequest | null {
+  if (req === null) return null
+  return amend && (info === null || info.pushed) ? null : req
+}
+
 /** The box after a commit: emptied, unless the person typed on while it ran (a slow hook). */
 export function messageAfterCommit(committed: string, now: string): string {
   return now === committed ? '' : now
@@ -45,6 +55,7 @@ export function CommitBox({
   running,
   focusAsk,
   pushAfter,
+  onPush,
   onWritten
 }: {
   root: string
@@ -58,6 +69,8 @@ export function CommitBox({
   focusAsk: number
   /** Where 커밋 후 바로 push sends the current branch; null on a detached HEAD or with no remote (the box is off). */
   pushAfter: GitPushRequest | null
+  /** The push after a commit, run as the panel's own write. */
+  onPush: (req: GitPushRequest) => Promise<void>
   /** After every commit, whatever git answered: the panel reads again (design §12). */
   onWritten: () => void
 }): React.JSX.Element {
@@ -103,15 +116,7 @@ export function CommitBox({
       () => undefined
     )
   }
-  /** The push after a commit. Refused, it shows in the box, and 다시 시도 pushes again: the commit is already made. */
-  const pushNow = async (req: GitPushRequest): Promise<void> => {
-    setCommitting(true)
-    const answer = await window.api.gitPanel.push(root, req).catch(thrownWrite)
-    setCommitting(false)
-    onWritten()
-    if (!answer.ok) setFailure({ reply: answer, again: () => void pushNow(req) })
-  }
-  const run = async (text: string, withAmend: boolean): Promise<void> => {
+  const run = async (text: string, withAmend: boolean, push: boolean): Promise<void> => {
     if (text.trim() === '') return
     setCommitting(true)
     setFailure(null)
@@ -120,13 +125,13 @@ export function CommitBox({
     onWritten()
     if (!answer.ok) {
       // 다시 시도 commits what the box holds then: the person may have fixed the message the hook refused
-      setFailure({ reply: answer, again: () => void run(messageRef.current, withAmend) })
+      setFailure({ reply: answer, again: () => void run(messageRef.current, withAmend, push) })
       return
     }
     write(messageAfterCommit(text, messageRef.current))
     setAmend(false)
     setInfo(null)
-    if (pushOn && pushAfter !== null) await pushNow(pushAfter)
+    if (push && pushAfter !== null) await onPush(pushAfter)
   }
   const busy = running || committing
   const ready = canCommit({ message, amend, staged, running: busy })
@@ -136,10 +141,11 @@ export function CommitBox({
     if (!ready || asking.current) return
     asking.current = true
     try {
+      let fresh: GitAmendInfo | null = null
       if (amend) {
         // Read again rather than trust what ticking the box read: that answer may not have come yet, may have failed,
         // or a push from a terminal may have come since
-        const fresh = await window.api.gitPanel.amendInfo(root).catch(() => null)
+        fresh = await window.api.gitPanel.amendInfo(root).catch(() => null)
         setInfo(fresh)
         const ask = amendQuestion(fresh)
         if (ask !== null) {
@@ -151,7 +157,10 @@ export function CommitBox({
           if (!ok) return
         }
       }
-      await run(messageRef.current, amend)
+      const push = pushOn && pushAfter !== null
+      const target = push ? pushAfterTarget(pushAfter, amend, fresh) : null
+      if (push && target === null) toast.info(t('git.commit.pushSkipped'))
+      await run(messageRef.current, amend, target !== null)
     } finally {
       asking.current = false
     }

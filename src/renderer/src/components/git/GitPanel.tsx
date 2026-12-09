@@ -104,6 +104,8 @@ export function GitPanel({
   const [info, setInfo] = useState<RepoInfo>(NO_INFO)
   /** The write main is running, by repository (`gitPanel:write`): from this panel or a diff tab. */
   const [writesNow, setWritesNow] = useState<RunningWrites>([])
+  /** A fetch this panel asked for, queued behind another write or running: 취소 stops it either way. */
+  const [fetchPending, setFetchPending] = useState(false)
   useEffect(() => window.api.on('gitPanel:write', (e) => setWritesNow((w) => nextRunning(w, e))), [])
 
   const loadOpened = useCallback((): void => {
@@ -174,17 +176,17 @@ export function GitPanel({
           <GitCommitHorizontal size={14} />
           {t('git.toolbar.commit')}
         </button>
-        <button type="button" className="git-tool" disabled={root === null || info.detached || info.remotes === 0} onClick={() => ask('pull')}>
+        <button type="button" className="git-tool" disabled={root === null || running !== null || info.detached || info.remotes === 0} onClick={() => ask('pull')}>
           <Download size={14} />
           {t('git.toolbar.pull')}
           {info.behind > 0 && <span className="git-tool-count">↓{info.behind}</span>}
         </button>
-        <button type="button" className="git-tool" disabled={root === null || info.remotes === 0} onClick={() => ask('push')}>
+        <button type="button" className="git-tool" disabled={root === null || running !== null || info.remotes === 0} onClick={() => ask('push')}>
           <Upload size={14} />
           {t('git.toolbar.push')}
           {info.ahead > 0 && <span className="git-tool-count">↑{info.ahead}</span>}
         </button>
-        <button type="button" className="git-tool" disabled={root === null || info.remotes === 0 || running === 'fetch'} onClick={() => ask('fetch')}>
+        <button type="button" className="git-tool" disabled={root === null || running !== null || info.remotes === 0} onClick={() => ask('fetch')}>
           <RefreshCw size={14} />
           {t('git.toolbar.fetch')}
         </button>
@@ -203,7 +205,7 @@ export function GitPanel({
         {running !== null && (
           <span className="git-toolbar-running">
             {t(RUNNING[running])}
-            {running === 'fetch' && root !== null && (
+            {(running === 'fetch' || fetchPending) && root !== null && (
               <button type="button" className="git-toolbar-cancel" onClick={() => void window.api.gitPanel.cancelFetch(root).catch(() => undefined)}>
                 {t('git.fetch.cancel')}
               </button>
@@ -213,7 +215,7 @@ export function GitPanel({
       </div>
       {root !== null && <GitAgentBar agents={agents} onOpen={onOpenSession} />}
       {root !== null ? (
-        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setInfo} agents={agents} running={running} />
+        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setInfo} agents={agents} running={running} onFetching={setFetchPending} />
       ) : target === null ? null : (
         <div className="git-empty">
           <p className="git-note">{t(target.kind === 'notRepo' ? 'git.empty.notRepo' : 'git.empty.noRepos')}</p>
@@ -240,7 +242,8 @@ function RepoView({
   asks,
   onStatus,
   agents,
-  running
+  running,
+  onFetching
 }: {
   root: string
   visible: boolean
@@ -253,6 +256,8 @@ function RepoView({
   agents: GitAgent[]
   /** The write main is running for this repository, from any tab. */
   running: GitWriteKind | null
+  /** Whether a fetch this view asked for is queued or running. */
+  onFetching: (on: boolean) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<GitStatusSummary | null>(null)
@@ -559,7 +564,12 @@ function RepoView({
     } catch {
       // the choice just is not remembered
     }
-    await write(() => window.api.gitPanel.fetch(root, { prune }))
+    onFetching(true)
+    try {
+      await write(() => window.api.gitPanel.fetch(root, { prune }))
+    } finally {
+      onFetching(false)
+    }
   }
   // Branches and tags (G3, design §8): from the toolbar (on the selected commit or HEAD), the sidebar and the graph's rows
   const remoteNames = refs?.remotes.map((r) => r.name) ?? []
@@ -708,7 +718,7 @@ function RepoView({
         onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
         onDiscard={(entries) => void discardFiles(entries)}
         onPicked={onPicked}
-        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onWritten={refresh} />}
+        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onPush={(req) => write(() => window.api.gitPanel.push(root, req))} onWritten={refresh} />}
       />
     )
   else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>

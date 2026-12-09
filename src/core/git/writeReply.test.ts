@@ -48,6 +48,7 @@ describe('writeFailure', () => {
     expect(pushFailure({ stdout: pushOut('[rejected] (fetch first)'), stderr: PUSH_ERR + 'hint: Updates were rejected because the remote contains work\n' })).toMatchObject({ ok: false, reason: 'rejected' })
     expect(pushFailure({ stdout: pushOut('[rejected] (non-fast-forward)'), stderr: PUSH_ERR })).toMatchObject({ reason: 'rejected' })
     expect(pushFailure({ stdout: pushOut('[rejected] (stale info)'), stderr: PUSH_ERR })).toMatchObject({ reason: 'rejected' })
+    expect(pushFailure({ stdout: pushOut('[rejected] (remote ref updated since checkout)'), stderr: PUSH_ERR })).toMatchObject({ reason: 'rejected' })
     const hook = pushFailure({ stdout: pushOut('[remote rejected] (pre-receive hook declined)'), stderr: 'remote: hook says no\n' + PUSH_ERR })
     expect(hook).toMatchObject({ ok: false, reason: 'failed' })
     if (!hook.ok) expect(hook.output).toContain('hook says no')

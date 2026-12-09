@@ -82,10 +82,13 @@ export async function readRemoteNames(root: string, run: Run = git): Promise<str
 /** Every spelling git reads as false. */
 const FALSE = new Set(['false', 'no', 'off', '0'])
 
-/** Whether Pull rebases by default: any `pull.rebase` value but unset or false in any spelling (true, merges,
- *  interactive). */
+/** Whether Pull rebases by default, as git pull decides: the current branch's `branch.<name>.rebase`, else `pull.rebase`;
+ *  any value but unset or false in any spelling (true, merges, interactive). */
 export async function readPullRebase(root: string, run: Run = git): Promise<boolean> {
-  const r = await run(['config', '--get', 'pull.rebase'], opts(root))
+  const head = await run(['symbolic-ref', '--short', '-q', 'HEAD'], opts(root))
+  const branch = head.ok ? head.stdout.trim() : ''
+  let r = branch !== '' ? await run(['config', '--get', `branch.${branch}.rebase`], opts(root)) : null
+  if (r === null || !r.ok || r.stdout.trim() === '') r = await run(['config', '--get', 'pull.rebase'], opts(root))
   const v = r.ok ? r.stdout.trim().toLowerCase() : ''
   return v !== '' && !FALSE.has(v)
 }

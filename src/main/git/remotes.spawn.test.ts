@@ -78,7 +78,7 @@ describe('the git the Git panel reaches remotes with', () => {
     expect(f.opts?.signal).toBe(signal)
     expect(p.args.slice(p.args.indexOf('pull'))).toEqual(['pull', '--no-edit', '--rebase', 'origin', 'refs/heads/main'])
     expect(p.opts?.signal).toBeUndefined()
-    expect(u.args.slice(u.args.indexOf('push'))).toEqual(['push', '--porcelain', '--force-with-lease', '--tags', 'origin', 'refs/heads/main:refs/heads/main'])
+    expect(u.args.slice(u.args.indexOf('push'))).toEqual(['push', '--porcelain', '--force-with-lease', '--force-if-includes', '--tags', 'origin', 'refs/heads/main:refs/heads/main'])
     expect(u.opts?.signal).toBeUndefined()
   })
 })

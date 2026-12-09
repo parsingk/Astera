@@ -1,13 +1,14 @@
 // The Git panel's Push (git panel design §8): which remote, which local branches (each showing the branch it lands on),
 // all tags or none, and force with a lease. A forced push asks once more, naming the branches it overwrites and the
 // agent sessions in the folder.
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { GitPushRequest, GitSidebarRefs } from '../../../../core/git/panelTypes'
 import type { GitAgent } from '../../lib/gitAgents'
 import { discardFooter } from '../../lib/gitAgents'
 import { pushDest } from '../../lib/gitRemoteModel'
 import { confirmModal } from '../../lib/confirm'
 import { backdropProps } from '../../lib/backdrop'
+import { useDialogFocus } from '../../lib/dialogFocus'
 import { useI18n } from '../../i18n/I18nProvider'
 import { Select } from '../Select'
 
@@ -31,6 +32,9 @@ export function GitPushDialog({
   const [tags, setTags] = useState(false)
   const [force, setForce] = useState(false)
   const [asking, setAsking] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  // While the force question is up its keys are its own (useDialogFocus waits for a confirm)
+  useDialogFocus(box, true, { first: () => null, onClose: onCancel })
   const toggle = (name: string, on: boolean): void =>
     setPicked((cur) => {
       const next = new Set(cur)
@@ -49,7 +53,7 @@ export function GitPushDialog({
       const ok = await confirmModal({
         title: t('git.push.forceTitle'),
         body: t('git.push.forceBody'),
-        code: branches.map((b) => `${b} → ${remote}/${pushDest(refs.branches.find((r) => r.name === b)!, remote, names)}`).join('\n'),
+        code: [...branches.map((b) => `${b} → ${remote}/${pushDest(refs.branches.find((r) => r.name === b)!, remote, names)}`), ...(tags ? [t('git.push.tags')] : [])].join('\n'),
         ...(footer !== undefined ? { footer } : {}),
         confirmLabel: t('git.push.forceConfirm'),
         cancelFocus: true
@@ -62,7 +66,7 @@ export function GitPushDialog({
 
   return (
     <div className="modal-backdrop" {...backdropProps(() => !asking && onCancel())}>
-      <div className="modal git-push-dialog" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="modal git-push-dialog" role="dialog" aria-modal="true" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <h2>{t('git.push.title')}</h2>
         <div className="field">
           <label>{t('git.pull.remote')}</label>

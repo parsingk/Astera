@@ -4083,5 +4083,6 @@ export const en: Record<keyof typeof ko, string> = {
   'git.confirm.create': 'Create',
   'git.confirm.rename': 'Rename',
   'git.confirm.delete': 'Delete',
-  'git.commit.pushAfter': 'Push right after the commit'
+  'git.commit.pushAfter': 'Push right after the commit',
+  'git.commit.pushSkipped': 'The amended commit may already be on the remote, so it was not pushed. To replace it there, choose force push in the Push dialog.'
 }

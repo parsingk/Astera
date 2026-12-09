@@ -140,14 +140,21 @@ describe('Git panel remote writes', { timeout: 90_000 }, () => {
     expect(tip(bare, 'main')).toBe(theirs)
   })
 
-  it('push with force-with-lease after a fetch replaces the remote branch', async () => {
+  it('a forced push after a fetch that brought someone else a commit is rejected until that commit is taken in, then replaces', async () => {
     const { repo, bare, other } = await pair()
     await write(other, 'b.txt', 'b\n')
     commitAll(other, 'other b')
     gitSync(other, ['push', '-q'])
     await write(repo, 'c.txt', 'c\n')
     commitAll(repo, 'mine c')
+    // The fetch moves the lease to their commit: force-with-lease alone would overwrite it unseen
     expect(await fetch(repo, { prune: false }, live())).toEqual({ ok: true })
+    expect(await push(repo, { remote: 'origin', branches: ['main'], tags: [], force: true })).toMatchObject({ ok: false, reason: 'rejected' })
+    expect(tip(bare, 'main')).toBe(tip(other, 'HEAD'))
+
+    gitSync(repo, ['rebase', '-q', 'origin/main'])
+    expect(await push(repo, { remote: 'origin', branches: ['main'], tags: [], force: false })).toEqual({ ok: true })
+    gitSync(repo, ['commit', '-q', '--amend', '-m', 'mine c, reworded'])
     expect(await push(repo, { remote: 'origin', branches: ['main'], tags: [], force: true })).toEqual({ ok: true })
     expect(tip(bare, 'main')).toBe(tip(repo, 'HEAD'))
   })

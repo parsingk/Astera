@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import type { GitBranchRow, GitSidebarRefs } from '../../../../core/git/panelTypes'
 
 vi.mock('../../i18n/I18nProvider', () => ({
@@ -45,5 +47,20 @@ describe('GitPushDialog', () => {
   it('keeps the confirm off with nothing checked', () => {
     expect(confirmButton(render([]))).toContain('disabled')
     expect(confirmButton(render(['main']))).not.toContain('disabled')
+  })
+})
+
+describe('GitPushDialog force question', () => {
+  const SOURCE = readFileSync(fileURLToPath(new URL('./GitPushDialog.tsx', import.meta.url)), 'utf8')
+  it('names the tags as well as the branches it overwrites', () => {
+    expect(SOURCE).toMatch(/\.\.\.\(tags \? \[t\('git\.push\.tags'\)\] : \[\]\)/)
+  })
+})
+
+describe('GitPushDialog keyboard', () => {
+  const SRC = readFileSync(fileURLToPath(new URL('./GitPushDialog.tsx', import.meta.url)), 'utf8')
+  it('keeps Tab inside, closes on Escape and gives the focus back, as the app dialogs do', () => {
+    expect(SRC).toMatch(/useDialogFocus\(box, true, \{/)
+    expect(SRC).toMatch(/<div ref=\{box\} className="modal [^"]*" role="dialog" aria-modal="true" tabIndex=\{-1\}/)
   })
 })

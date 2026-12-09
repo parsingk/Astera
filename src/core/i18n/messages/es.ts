@@ -4138,5 +4138,6 @@ export const es: Catalog = {
   'git.confirm.create': 'Crear',
   'git.confirm.rename': 'Cambiar nombre',
   'git.confirm.delete': 'Borrar',
-  'git.commit.pushAfter': 'Hacer push justo después del commit'
+  'git.commit.pushAfter': 'Hacer push justo después del commit',
+  'git.commit.pushSkipped': 'La confirmación corregida puede estar ya en el remoto, así que no se envió. Para reemplazarla allí, elige el envío forzado en el diálogo Push.'
 }

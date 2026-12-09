@@ -78,8 +78,10 @@ function destination(branch: string, up: { remote: string; ref: string } | undef
   return up !== undefined && up.remote === remote && up.ref.startsWith(HEADS) ? up.ref : HEADS + branch
 }
 
-/** The picked branches and tags in one `git push --porcelain`, forced only with a lease. A branch that had no upstream
- *  then tracks what it was pushed to; one already tracking another remote keeps its upstream. */
+/** The picked branches and tags in one `git push --porcelain`, forced only with a lease and `--force-if-includes`: any
+ *  fetch (the panel's, or Astera's own for a worktree) moves the lease to what the remote holds, so the lease alone would
+ *  overwrite commits fetched but never taken in. A branch that had no upstream then tracks what it was pushed to; one
+ *  already tracking another remote keeps its upstream. */
 export async function push(root: string, req: GitPushRequest, run: Run = git): Promise<GitWriteReply> {
   try {
     const env = await networkEnv(root, run)
@@ -87,7 +89,7 @@ export async function push(root: string, req: GitPushRequest, run: Run = git): P
     if (ups === null) return { ok: false, reason: 'failed', output: '' }
     const dest = new Map(req.branches.map((b) => [b, destination(b, ups.get(b), req.remote)]))
     const specs = [...req.branches.map((b) => `${HEADS}${b}:${dest.get(b)}`), ...(req.tags === 'all' ? [] : req.tags.map((t) => `refs/tags/${t}:refs/tags/${t}`))]
-    const args = ['push', '--porcelain', ...(req.force ? ['--force-with-lease'] : []), ...(req.tags === 'all' ? ['--tags'] : []), req.remote, ...specs]
+    const args = ['push', '--porcelain', ...(req.force ? ['--force-with-lease', '--force-if-includes'] : []), ...(req.tags === 'all' ? ['--tags'] : []), req.remote, ...specs]
     const r = await run([...QUOTEPATH_OFF, ...args], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS, env })
     if (!r.ok) return pushFailure(r)
     for (const b of req.branches) {

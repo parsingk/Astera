@@ -71,6 +71,23 @@ describe('GitPanel', () => {
     expect(src).toMatch(/running === 'fetch'[\s\S]{0,240}cancelFetch\(root\)[\s\S]{0,120}git\.fetch\.cancel/)
   })
 
+  it('keeps Pull, Push and Fetch off while any write runs', () => {
+    for (const k of ['pull', 'push', 'fetch']) {
+      const at = src.indexOf(`onClick={() => ask('${k}')}`)
+      expect(src.slice(src.lastIndexOf('<button', at), at), k).toContain('running !== null')
+    }
+  })
+
+  it('offers 취소 for a fetch this panel started, also while it waits behind another write', () => {
+    expect(src).toMatch(/\(running === 'fetch' \|\| fetchPending\) && root !== null && \(/)
+    const f = src.slice(src.indexOf('const askFetch = async'), src.indexOf('const askFetch = async') + 1200)
+    expect(f).toMatch(/onFetching\(true\)[\s\S]*await write\(\(\) => window\.api\.gitPanel\.fetch\(root, \{ prune \}\)\)[\s\S]*finally \{\s*onFetching\(false\)/)
+  })
+
+  it('pushes after a commit through its own write, so a refusal and 다시 시도 outlive the commit box', () => {
+    expect(src).toMatch(/onPush=\{\(req\) => write\(\(\) => window\.api\.gitPanel\.push\(root, req\)\)\}/)
+  })
+
   it('asks past the agent sessions before a checkout', () => {
     expect(src).toMatch(/if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askCheckout'\)\)\) return\s*await write\(\(\) => window\.api\.gitPanel\.checkout\(root, req\)\)/)
   })

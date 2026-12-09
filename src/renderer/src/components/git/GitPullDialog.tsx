@@ -1,11 +1,12 @@
 // The Git panel's Pull (git panel design §8): which remote, which of its branches, merged or rebased. Starts on the
 // current branch's upstream and the repository's pull.rebase. With agent sessions in the folder, it names them above the
 // buttons: a pull rewrites working files under them (§11.2).
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { GitPullRequest, GitSidebarRefs } from '../../../../core/git/panelTypes'
 import type { GitAgent } from '../../lib/gitAgents'
 import { discardFooter } from '../../lib/gitAgents'
 import { backdropProps } from '../../lib/backdrop'
+import { useDialogFocus } from '../../lib/dialogFocus'
 import { useI18n } from '../../i18n/I18nProvider'
 import { Select } from '../Select'
 
@@ -26,6 +27,8 @@ export function GitPullDialog({
   const [remote, setRemote] = useState(initial.remote)
   const [branch, setBranch] = useState(initial.branch)
   const [rebase, setRebase] = useState(initial.rebase)
+  const box = useRef<HTMLDivElement>(null)
+  useDialogFocus(box, true, { first: () => null, onClose: onCancel })
   const branches = remotes.find((r) => r.name === remote)?.branches ?? []
   const pickRemote = (r: string): void => {
     setRemote(r)
@@ -36,7 +39,7 @@ export function GitPullDialog({
 
   return (
     <div className="modal-backdrop" {...backdropProps(onCancel)}>
-      <div className="modal git-pull-dialog" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="modal git-pull-dialog" role="dialog" aria-modal="true" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <h2>{t('git.pull.title')}</h2>
         <div className="field">
           <label>{t('git.pull.remote')}</label>

@@ -15,7 +15,7 @@ vi.mock('../../i18n/I18nProvider', () => ({
 }))
 // The shortcut hint names the platform's key from window.api
 vi.stubGlobal('window', { api: { platform: 'win32' } })
-const { CommitBox, amendQuestion, canCommit, messageAfterCommit } = await import('./CommitBox')
+const { CommitBox, amendQuestion, canCommit, messageAfterCommit, pushAfterTarget } = await import('./CommitBox')
 const SOURCE = readFileSync(fileURLToPath(new URL('./CommitBox.tsx', import.meta.url)), 'utf8')
 
 describe('canCommit', () => {
@@ -36,7 +36,7 @@ describe('canCommit', () => {
 
 describe('CommitBox', () => {
   const render = (p: { root: string; staged: number; headless: boolean; running?: boolean; pushAfter?: GitPushRequest | null }): string =>
-    renderToStaticMarkup(React.createElement(CommitBox, { running: false, focusAsk: 0, onWritten: () => {}, pushAfter: null, ...p }))
+    renderToStaticMarkup(React.createElement(CommitBox, { running: false, focusAsk: 0, onWritten: () => {}, onPush: async () => {}, pushAfter: null, ...p }))
   const button = (html: string): string => html.match(/<button[^>]*class="primary git-commit-btn"[^>]*>/)?.[0] ?? ''
   const checkbox = (html: string): string => html.match(/<input[^>]*type="checkbox"[^>]*>/)?.[0] ?? ''
 
@@ -87,7 +87,7 @@ describe('CommitBox wiring', () => {
     expect(commit.slice(0, commit.indexOf('await run('))).toContain('await window.api.gitPanel.amendInfo(root)')
   })
   it('tries again with what the box holds now', () => {
-    expect(SOURCE).toContain('again: () => void run(messageRef.current, withAmend)')
+    expect(SOURCE).toContain('again: () => void run(messageRef.current, withAmend, push)')
   })
   it('reads the panel again after a refused commit too', () => {
     const run = SOURCE.slice(SOURCE.indexOf('const run = async'))
@@ -97,7 +97,7 @@ describe('CommitBox wiring', () => {
   it('names the platform key in the shortcut hint', () => {
     vi.stubGlobal('window', { api: { platform: 'darwin' } })
     try {
-      const html = renderToStaticMarkup(React.createElement(CommitBox, { root: '/k', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter: null, onWritten: () => {} }))
+      const html = renderToStaticMarkup(React.createElement(CommitBox, { root: '/k', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter: null, onWritten: () => {}, onPush: async () => {} }))
       expect(html).toContain('git.commit.shortcut{&quot;mod&quot;:&quot;Cmd&quot;}')
     } finally {
       vi.stubGlobal('window', { api: { platform: 'win32' } })
@@ -110,7 +110,7 @@ describe('CommitBox wiring', () => {
       return html.slice(html.lastIndexOf('<input', at), at)
     }
     const render = (pushAfter: GitPushRequest | null): string =>
-      renderToStaticMarkup(React.createElement(CommitBox, { root: '/p', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter, onWritten: () => {} }))
+      renderToStaticMarkup(React.createElement(CommitBox, { root: '/p', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter, onWritten: () => {}, onPush: async () => {} }))
     const off = render(null)
     expect(off).toContain('git.commit.pushAfter')
     expect(box(off)).toContain('disabled')
@@ -123,7 +123,7 @@ describe('CommitBox layout', () => {
   it('keeps the two options on a row of their own, above the hint and the button', () => {
     setDraft('/layout', 'feat: a')
     const html = renderToStaticMarkup(
-      React.createElement(CommitBox, { root: '/layout', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter: null, onWritten: () => {} })
+      React.createElement(CommitBox, { root: '/layout', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter: null, onWritten: () => {}, onPush: async () => {} })
     )
     const opts = html.indexOf('class="git-commit-opts"')
     const row = html.indexOf('class="git-commit-row"')
@@ -141,12 +141,25 @@ describe('CommitBox layout', () => {
 describe('CommitBox and the push after it', () => {
   const run = SOURCE.slice(SOURCE.indexOf('const run = async'), SOURCE.indexOf('const busy ='))
   it('pushes only after a commit that worked, when the box is on', () => {
-    expect(run).toMatch(/if \(!answer\.ok\) \{[\s\S]*?return\s*\}[\s\S]*if \(pushOn && pushAfter !== null\) await pushNow\(pushAfter\)/)
+    expect(run).toMatch(/if \(!answer\.ok\) \{[\s\S]*?return\s*\}[\s\S]*if \(push && pushAfter !== null\) await onPush\(pushAfter\)/)
   })
-  it('다시 시도 after a refused push pushes again, and does not commit again', () => {
-    const push = SOURCE.slice(SOURCE.indexOf('const pushNow = async'), SOURCE.indexOf('const run = async'))
-    expect(push).toMatch(/window\.api\.gitPanel\.push\(root, req\)\.catch\(thrownWrite\)/)
-    expect(push).toMatch(/again: \(\) => void pushNow\(req\)/)
-    expect(push).not.toContain('gitPanel.commit')
+  it('leaves the push, its refusal and its 다시 시도 to the panel, which outlives the box', () => {
+    expect(SOURCE).not.toContain('gitPanel.push')
+  })
+  it('decides at commit time, from what git says then, whether the amended commit may be pushed', () => {
+    const commit = SOURCE.slice(SOURCE.indexOf('const commit = async'))
+    expect(commit).toMatch(/pushAfterTarget\(pushAfter, amend, fresh\)/)
+    expect(commit).toMatch(/if \(push && target === null\) toast\.info\(t\('git\.commit\.pushSkipped'\)\)/)
+  })
+})
+
+describe('pushAfterTarget', () => {
+  const req = { remote: 'origin', branches: ['main'], tags: [] as string[], force: false }
+  it('pushes to the target unless the last commit, on its upstream or not known to be off it, is being amended', () => {
+    expect(pushAfterTarget(req, false, null)).toBe(req)
+    expect(pushAfterTarget(null, false, null)).toBeNull()
+    expect(pushAfterTarget(req, true, { message: 'm', upstream: 'origin/main', pushed: false })).toBe(req)
+    expect(pushAfterTarget(req, true, { message: 'm', upstream: 'origin/main', pushed: true })).toBeNull()
+    expect(pushAfterTarget(req, true, null)).toBeNull()
   })
 })
