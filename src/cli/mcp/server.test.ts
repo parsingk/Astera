@@ -11,6 +11,7 @@ import { ensureHostKey } from '../../core/host/hostKey'
 import { HOST_PROTOCOL } from '../../core/host/protocol'
 import { createMcpServer, serveMcp } from './server'
 import type { HostLink } from './hostLink'
+import { DELEGATION_KEY_MAX } from '../../core/orchestration/types'
 
 const TOOLS = [
   'list_projects', 'get_project', 'list_accounts', 'list_jobs', 'get_job', 'create_job', 'run_job',
@@ -828,8 +829,19 @@ describe('the MCP server', () => {
     for (const acceptance of [many, ['x'.repeat(501)]])
       expect((await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', acceptance } })).isError).toBe(true)
     expect(calls).toHaveLength(1)
+    // Fix round 1: two account ids in failover order, and a key as long as the Host takes, pass as they are; one longer
+    // than the Host takes is refused before anything is sent
+    const key = 'k'.repeat(DELEGATION_KEY_MAX)
+    const two = await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1,acc_2', reviewer: 'acc_3,acc_4', key } })
+    expect(two.isError, JSON.stringify(two.content)).toBeFalsy()
+    expect(calls[1]).toEqual({ cmd: 'tasks-delegate', args: { run: 'run_1', objective: 'o', agent: 'acc_1,acc_2', reviewer: 'acc_3,acc_4', key }, request: undefined })
+    expect((await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', key: `${key}k` } })).isError).toBe(true)
+    expect(calls).toHaveLength(2)
     const { tools } = await client.listTools()
-    expect(tools.find((t) => t.name === 'delegate_task')?.annotations?.readOnlyHint).toBe(false)
+    const tool = tools.find((t) => t.name === 'delegate_task')
+    expect(tool?.annotations?.readOnlyHint).toBe(false)
+    // A client that passes no session is told before it calls that it will be refused
+    expect(tool?.description).toContain('a client that passes no session')
   })
 
   it('list_agents names the command it sent in a refusal', async () => {

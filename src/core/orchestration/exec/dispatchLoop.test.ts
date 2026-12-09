@@ -1985,3 +1985,68 @@ describe('a conflict ahead of a Task an external agent works', () => {
     expect(q).toContain('계정이 없습니다')
   })
 })
+
+// task-delegate fix round 1, Important 1: a Run its coordinator made with run-create and drives from outside, with no
+// worktree, works where that coordinator's own worker-start lands ('current', the project folder). A delegated Task on
+// it is placed there too, through worker-start's own default, and the loop forks no Run worktree under the coordinator.
+describe('a delegated Task on a Run driven from outside with no worktree', () => {
+  const outside = (o: RigOpts = {}, job: Partial<Job> = {}) => {
+    const h = rig({ runWithoutWorktree: true, ...o })
+    const s = h.state()
+    h.setState({
+      ...s,
+      jobs: s.jobs.map((j) => ({ ...j, autoDispatch: undefined, ...job })),
+      runs: s.runs.map((r) => ({ ...r, externalCoordinatorSessionId: 'ext-coord' })),
+      tasks: s.tasks.map((t) => ({ ...t, hostPlaced: true }))
+    })
+    return h
+  }
+
+  it('starts in the current root through worker-start’s default, forks nothing, and a second waits for that folder', async () => {
+    const h = outside({ concurrency: 3 })
+    await h.loop.run()
+    await h.settle()
+    expect(h.forked).toEqual([])
+    expect(h.handled()).toEqual(['worker-start'])
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ taskId: 'tsk_1', worktree: 'current', runCwd: '/p' })
+    expect(h.state().runs[0].worktree).toBeUndefined()
+    // Two workers in one folder overwrite each other: the second waits for the first, as an external agent's Task does
+    expect(h.logs.some((l) => l.includes('task=tsk_2 waits') && l.includes('/p'))).toBe(true)
+  })
+
+  it('merges no dependency worktree into the project folder: the Run’s coordinator merges its own', async () => {
+    const h = outside()
+    const integrate = vi.fn(async () => ({ kind: 'clean' }) as never)
+    h.ctx.integrate = integrate
+    const s = h.state()
+    h.setState({
+      ...s,
+      tasks: [
+        task({ id: 'tsk_0', status: 'completed' }),
+        ...s.tasks.filter((t) => t.id !== 'tsk_1').map((t) => ({ ...t, deps: ['tsk_0'] }))
+      ],
+      dispatches: [
+        { id: 'dsp_0', taskId: 'tsk_0', provider: 'claude', accountId: 'accA', sessionId: 's-old', cwd: '/wt-coord', specPath: 'x', startedAt: NOW, endedAt: NOW, outcome: 'succeeded', workerState: 'ready', retained: false }
+      ]
+    })
+    await h.loop.run()
+    await h.settle()
+    expect(integrate).not.toHaveBeenCalled()
+    expect(h.forked).toEqual([])
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ taskId: 'tsk_2', worktree: 'current' })
+  })
+
+  it('a Run Astera hands a coordinator, or one the app drives, still gets its Run worktree first', async () => {
+    const handed = outside({}, { coordinatorAccountId: 'accA' })
+    await handed.loop.run()
+    await handed.settle()
+    expect(handed.forked).toHaveLength(1)
+    expect(handed.handled().slice(0, 2)).toEqual(['run-worktree-set', 'worker-start'])
+    const app = outside({}, { autoDispatch: true })
+    await app.loop.run()
+    await app.settle()
+    expect(app.forked).toHaveLength(1)
+    expect(app.startWorker.mock.calls[0][0].worktree).toBe('/wt-forked')
+  })
+})

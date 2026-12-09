@@ -803,6 +803,14 @@ export type ActorGroup = 'person' | 'coordinator' | 'astera' | 'unknown'
 
 /** Maximum messages in one Delivery batch */
 export const DELIVERY_MAX = 50
+/** A Task's acceptance criteria (Task.acceptanceCriteria): at most this many, each at most ACCEPTANCE_ITEM_MAX characters.
+ *  `tasks delegate`, its MCP tool and a load of orchestration.json hold them to it. */
+export const ACCEPTANCE_MAX = 20
+export const ACCEPTANCE_ITEM_MAX = 500
+/** A title made from the first line of a Task's spec, when none is given, is cut to this (task-create, tasks delegate). */
+export const DEFAULT_TITLE_MAX = 80
+/** A delegation key (Task.delegation.key) is at most this long, from the CLI, the SDK or MCP. */
+export const DELEGATION_KEY_MAX = 200
 /** Consecutive failure ceiling. On reaching it, the Task is left in the failed terminal state */
 export const FAILURE_LIMIT = 3
 

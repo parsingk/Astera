@@ -12,7 +12,8 @@
 import type { EligibleAgent } from '../agents/eligible'
 import { callerScopeOf } from './scope'
 import { createTask, type OrchState, type Res } from './state'
-import type { Task } from './types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DEFAULT_TITLE_MAX, DELEGATION_KEY_MAX, type Task } from './types'
+import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
 
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
@@ -20,13 +21,6 @@ const denied = (error: string): Reply => ({ status: 403, body: { error } })
 const notFound = (error: string): Reply => ({ status: 404, body: { error } })
 const conflict = (error: string): Reply => ({ status: 409, body: { error } })
 
-/** At most this many criteria, each at most ACCEPTANCE_ITEM_MAX characters (Task.acceptanceCriteria, as a load narrows it). */
-export const ACCEPTANCE_MAX = 20
-export const ACCEPTANCE_ITEM_MAX = 500
-/** A default title is the objective's first line cut here, as task-create cuts a spec's. */
-export const TITLE_MAX = 80
-export const KEY_MAX = 200
-const EXT_ID = /^ext_[0-9a-f]{8}$/
 
 /** Who works it, as `--agent` named it: an external agent, or accounts in failover order (still unchecked). */
 export type DelegateTarget = { externalAgentId: string } | { accounts: string }
@@ -54,7 +48,7 @@ export function delegationSpec(objective: string, acceptance: readonly string[] 
 /** An `--agent` or `--reviewer` value: an `ext_` id, or account ids separated by commas. */
 function targetOf(raw: string, flag: string): DelegateTarget | string {
   if (!raw.startsWith('ext_')) return { accounts: raw }
-  return EXT_ID.test(raw) ? { externalAgentId: raw } : `${flag} must be an external agent id (ext_ and 8 hex, from Settings, Agents) or account ids`
+  return EXTERNAL_AGENT_ID.test(raw) ? { externalAgentId: raw } : `${flag} must be an external agent id (ext_ and 8 hex, from Settings, Agents) or account ids`
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
@@ -95,10 +89,10 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
   if (!Array.isArray(deps) || !deps.every((d) => typeof d === 'string' && d !== '')) return no('--deps must be a JSON array of task ids')
   let key: string | undefined
   if (args.key !== undefined) {
-    if (typeof args.key !== 'string' || args.key === '' || args.key.length > KEY_MAX) return no(`--key must be a text of 1 to ${KEY_MAX} characters`)
+    if (typeof args.key !== 'string' || args.key === '' || args.key.length > DELEGATION_KEY_MAX) return no(`--key must be a text of 1 to ${DELEGATION_KEY_MAX} characters`)
     key = args.key
   }
-  const title = text(args.title) ?? objective.split('\n')[0].slice(0, TITLE_MAX)
+  const title = text(args.title) ?? objective.split('\n')[0].slice(0, DEFAULT_TITLE_MAX)
   return {
     ok: true,
     req: {

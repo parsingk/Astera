@@ -9,7 +9,7 @@
 // 두세 번 부르면 상태를 쓰는 모든 명령이 그만큼 느려진다(같은 이유로 그 루프는 슬롯이 없을 때 계정
 // 조회 앞에서 빠진다).
 import { isSamePath } from '../files/tree'
-import { jobOf, type OrchState } from './state'
+import { jobOf, rootFromAstera, type OrchState } from './state'
 import type { Dispatch, Job, JobRun, Task } from './types'
 
 /** 의존 하나가 남긴 워크트리 — 그 의존 Task 의 id 와 그것이 돌았던 폴더 */
@@ -73,6 +73,19 @@ function worktreeDeps(s: OrchState, taskId: string): WorktreeDep[] {
  *  그 실패는 "워커가 프로젝트 폴더에서 돈다"로 나타나 이 변경 전과 똑같이 보인다. */
 export function runRootOf(run: JobRun, job: Pick<Job, 'cwd'> | undefined): string {
   return run.worktree ?? job?.cwd ?? ''
+}
+
+/** Whether the dispatch loop places this Task in its Run's current root as it stands, forking no Run worktree for it
+ *  (task-delegate fix round 1): a delegated Task (`hostPlaced`) on a Run Astera gives no worktree (rootFromAstera: run-create's
+ *  Run, driven from outside) that has none. That Run's coordinator works there, as its own worker-start lands there by
+ *  default ('current'), so a Run worktree forked for the delegated Task would move the Run's root (runRootOf) under a
+ *  coordinator that is still going. The loop then mirrors that worker-start: no fork and no merge, which are that
+ *  coordinator's. A Run with a worktree keeps it, and a Run Astera gives one still gets it first. */
+export function worksInCurrentRoot(s: OrchState, taskId: string): boolean {
+  const task = s.tasks.find((t) => t.id === taskId)
+  if (task?.hostPlaced !== true) return false
+  const run = s.runs.find((r) => r.id === task.runId)
+  return run !== undefined && run.worktree === undefined && !rootFromAstera(jobOf(s, run), run)
 }
 
 /** 이 Run 의 Dispatch 가 쓴 워크트리 경로들, 중복 없이 — 만난 순서 그대로.

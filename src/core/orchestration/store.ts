@@ -23,7 +23,7 @@ import {
 } from './state'
 import { latestImplDispatch } from './convergence'
 import { isLifecycleTask } from './lifecycleTask'
-import { capReport } from './types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, capReport } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
 /** Cutoff for discarding a finished Run. The same 30 days as SchedulerConfigStore's ENTRY_TTL_MS */
@@ -173,7 +173,7 @@ const isRev = (v: unknown, min: number): v is number => typeof v === 'number' &&
 function narrowTaskExtras(t: Record<string, unknown>): void {
   const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
   const c = t.acceptanceCriteria
-  if (c !== undefined && !(Array.isArray(c) && c.length >= 1 && c.length <= 20 && c.every((x) => isStr(x) && x.length <= 500))) delete t.acceptanceCriteria
+  if (c !== undefined && !(Array.isArray(c) && c.length >= 1 && c.length <= ACCEPTANCE_MAX && c.every((x) => isStr(x) && x.length <= ACCEPTANCE_ITEM_MAX))) delete t.acceptanceCriteria
   if (t.delegation !== undefined) {
     const d = obj(t.delegation)
     if (!d || !isStr(d.by) || !isStr(d.at) || (d.key !== undefined && !isStr(d.key))) delete t.delegation

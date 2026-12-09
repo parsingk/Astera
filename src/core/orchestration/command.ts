@@ -58,6 +58,7 @@ import {
   recordDispatchGit,
   recordFindingAnchors,
   placedByApp,
+  rootFromAstera,
   coordinatorStarting,
   workSandboxed,
   type OrchState,
@@ -112,6 +113,7 @@ import {
   type Project,
   type Task,
   type TaskStatus,
+  DEFAULT_TITLE_MAX,
   EXTERNAL_REVIEW_SESSION_PREFIX
 } from './types'
 import { runRootOf, runWorktrees } from './integrate'
@@ -143,6 +145,7 @@ import { GITHUB_CI_CHECK, GITHUB_LIFECYCLE_DEFAULTS, LIFECYCLE_CHECKS_MAX, LIFEC
 import { lifecyclePreflight } from '../github/preflight'
 import type { GitHubLifecycleDefaults } from '../github/lifecycleDefaults'
 import { RepairNeeded } from '../settings/repairNeeded'
+import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
 import { findProfile, liveAccounts } from '../agentProfiles/store'
 import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
 import { archivedProfilesOfJob, profileIdsOfJob } from './archivedProfiles'
@@ -1851,7 +1854,7 @@ async function newTaskTarget(
   const externalAgentArg = a.externalAgent
   if (externalAgentArg !== null) {
     if (accountArg !== null || profileArg !== null) return no(bad(`${a.flags.externalAgent} works the Task instead of accounts: give one or the other`))
-    if (!/^ext_[0-9a-f]{8}$/.test(externalAgentArg)) return no(bad(`${a.flags.externalAgent} must be an external agent id (ext_ and 8 hex, from Settings, Agents)`))
+    if (!EXTERNAL_AGENT_ID.test(externalAgentArg)) return no(bad(`${a.flags.externalAgent} must be an external agent id (ext_ and 8 hex, from Settings, Agents)`))
     // The agent runs outside any sandbox with the person's rights (final review C2): a sandboxed session does not
     // hand work to it
     if (callerBoxed) return no(denied('a sandboxed session cannot hand a Task to an external agent: the agent runs outside any sandbox'))
@@ -4196,7 +4199,7 @@ export async function handleCommand(
             // **Job 을 지목하면 정의 Task 다.** 화면은 아직 돌지 않은 Job 에 Task 를 짜 넣고('실행'
             // 전), 코디네이터는 자기가 받은 회차에 붙인다. 두 id 는 접두사가 달라 섞이지 않는다.
             ...(latest.jobs.some((j) => j.id === runId) ? { jobId: runId } : { runId }),
-            title: str(args.title) ?? spec.split('\n')[0].slice(0, 80),
+            title: str(args.title) ?? spec.split('\n')[0].slice(0, DEFAULT_TITLE_MAX),
             spec,
             deps: Array.isArray(args.deps) ? (args.deps as string[]) : [],
             parentId: str(args.parent) ?? undefined,
@@ -4527,6 +4530,10 @@ export async function handleCommand(
       // An external agent works it, and only Astera starts one (final review I3): an account worker would override the choice
       if (task.externalAgentId !== undefined)
         return conflict(`task ${taskId} is worked by the external agent ${task.externalAgentId}, which Astera starts itself; it takes no worker-start`)
+      // A delegated Task is Astera's to place (`tasks delegate`, Task.hostPlaced): the dispatch loop starts its worker through
+      // this command, as the app or the Host, and nobody else does, or a coordinator's start would race the loop's for it
+      if (task.hostPlaced === true && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER)
+        return conflict(`task ${taskId} was delegated, and Astera starts its worker itself; it takes no worker-start`)
       if (task.status === 'blocked') return bad('task is blocked by an open gate')
       // openDispatch(state.ts) 도 이것을 거절한다 — 여기서 앞질러 보는 이유는 이 함수의 다른 앞선
       // 검사들과 같다: 코디네이터에게 더 뚜렷한 에러를 준다("전이 거절" 문구가 아니라). validating·
@@ -4609,11 +4616,7 @@ export async function handleCommand(
       // 없다(handover.ts 가 그렇게 말한다). 그때 이 거절이 그 사실을 **소리 내어** 말해 주므로
       // 코디네이터는 `--worktree new --name` 으로 갈 수 있다. 제대로 된 답은 인계 시점에 Run
       // 워크트리를 미리 만들어 두는 것이고, 그것은 별개 작업이다.
-      if (
-        str(args.worktree) === null &&
-        (placedByApp(runJob, run) || runJob?.coordinatorAccountId !== undefined) &&
-        !run.worktree
-      )
+      if (str(args.worktree) === null && rootFromAstera(runJob, run) && !run.worktree)
         return conflict(
           `run ${run.id} has no worktree yet, so there is nowhere to run a worker without writing ` +
             `into the project folder; pass --worktree new --name <name>`

@@ -11952,7 +11952,7 @@ describe('tasks-delegate (task-delegate)', () => {
     })
     const args = { run: 'rD', objective: 'nested', agent: EXT.id }
     const worker = await as({ sessionId: 'workW', role: 'cli' }, args)
-    expect(worker.status).toBe(403)
+    expect(worker).toEqual({ status: 403, body: { error: 'worker sessions cannot call tasks-delegate' } })
     const stranger = await as({ sessionId: 'sess-other', role: 'cli' }, args)
     expect(stranger).toEqual({ status: 403, body: { error: 'run rD is not a Run this session coordinates' } })
     // The Astera coordinator of one Run does not coordinate its other Run, and an MCP client that passed no session
@@ -12010,6 +12010,29 @@ describe('tasks-delegate (task-delegate)', () => {
     expect(JSON.stringify(again)).not.toContain('secret-key')
     const parsed = parseArgs(['tasks', 'delegate', '--run', 'rD', '--objective', 'o', '--agent', EXT.id, '--acceptance', 'a', '--acceptance', 'b', '--review'])
     expect(parsed).toMatchObject({ cmd: 'tasks-delegate', args: { run: 'rD', objective: 'o', agent: EXT.id, acceptance: ['a', 'b'], review: true } })
+  })
+
+  // Fix round 1, Important 2: worker-start already refuses a lifecycle Task and an external agent's; a delegated Task is
+  // Astera's to start too, so only the dispatch loop's own call (the app's or the Host's) may start its worker
+  it('a delegated Task takes no worker-start from its coordinator or a person; the dispatch loop’s own call starts it', async () => {
+    const { deps, as } = setup(runState({ external: 'sess-drv' }))
+    const made = await as({ sessionId: 'sess-drv', role: 'cli' }, { run: 'rD', objective: 'o', agent: 'acc1' })
+    const taskId = body(made).task.id
+    const start = { task: taskId, agent: 'claude', account: 'acc1' }
+    for (const caller of [{ sessionId: 'sess-drv', role: 'cli' as const }, person, { sessionId: '', role: 'mcp' as const }]) {
+      const r = await as(caller, start, 'worker-start')
+      expect(r, JSON.stringify(caller)).toEqual({
+        status: 409,
+        body: { error: `task ${taskId} was delegated, and Astera starts its worker itself; it takes no worker-start` }
+      })
+    }
+    expect(deps.getState().dispatches).toEqual([])
+    for (const loop of [HOST_CALLER, APP_CALLER]) {
+      const r = await as({ sessionId: loop }, start, 'worker-start')
+      expect(r.status, `${loop}: ${JSON.stringify(r.body)}`).toBe(200)
+      const latest = deps.getState()
+      await deps.setState({ ...latest, dispatches: [], tasks: latest.tasks.map((t) => (t.id === taskId ? { ...t, status: 'ready' as const } : t)) })
+    }
   })
 
   it('without the Host’s agents it is 409, and a Job id is no Run', async () => {

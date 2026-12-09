@@ -12,7 +12,7 @@ import { createDispatchLoop, type DispatchLoop, type DispatchLoopContext } from 
 import { createExternalWorks, type ExternalWorks } from './externalWork'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER, HOST_CALLER } from '../../host/driver'
-import { createJob, emptyState, startJobRun, type OrchState } from '../state'
+import { createJob, emptyState, recordExternalCoordinator, startJobRun, type OrchState } from '../state'
 import { snapshotFor } from '../view'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
 import { removeFixture, waitPidsGone } from '../../testFixtures'
@@ -51,8 +51,10 @@ afterEach(async () => {
 })
 
 /** `coordinator`: the Run is driven by a coordinator Astera started (that session id), which places its own Tasks, so
- *  only a delegated Task (`tasks delegate`, hostPlaced) is Astera's to place there (universal agents Task 10). */
-function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?: string } = {}) {
+ *  only a delegated Task (`tasks delegate`, hostPlaced) is Astera's to place there (universal agents Task 10).
+ *  `external`: the Run is the one that session made with run-create and drives from outside, with no worktree, as
+ *  run-create leaves it: createJob with no `--auto`, startJobRun, recordExternalCoordinator (task-delegate fix round 1). */
+function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?: string; external?: string } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extgate-'))
   dirs.push(dir)
   const project = path.join(dir, 'project')
@@ -63,14 +65,19 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?
 
   const job = createJob(emptyState(), { objective: 'write the file', cwd: project }, now())
   if (!job.ok) throw new Error(job.error)
-  const withAuto: OrchState = o.coordinator !== undefined ? job.state : { ...job.state, jobs: job.state.jobs.map((j) => ({ ...j, autoDispatch: true })) }
+  const driven = o.coordinator !== undefined || o.external !== undefined
+  const withAuto: OrchState = driven ? job.state : { ...job.state, jobs: job.state.jobs.map((j) => ({ ...j, autoDispatch: true })) }
   const run = startJobRun(withAuto, job.value.id, now())
   if (!run.ok) throw new Error(run.error)
+  const outside = o.external !== undefined ? recordExternalCoordinator(run.state, { runId: run.value.id, sessionId: o.external }) : null
+  if (outside && !outside.ok) throw new Error(outside.error)
   // A coordinator's Run has its worktree from the hand-over (handToCoordinator), and its session in the slot
   let state: OrchState =
     o.coordinator !== undefined
       ? { ...run.state, runs: run.state.runs.map((r) => (r.id === run.value.id ? { ...r, coordinatorSessionId: o.coordinator, worktree } : r)) }
-      : run.state
+      : outside?.ok
+        ? outside.state
+        : run.state
   const runId = run.value.id
 
   // eslint-disable-next-line prefer-const
@@ -165,7 +172,7 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?
   }
   /** `tasks delegate` from the Run's coordinator, as its shell sends it */
   const delegate = async (): Promise<string> => {
-    const r = await handleCommand(deps, { sessionId: o.coordinator ?? '', role: 'cli' }, 'tasks-delegate', {
+    const r = await handleCommand(deps, { sessionId: o.coordinator ?? o.external ?? '', role: 'cli' }, 'tasks-delegate', {
       run: runId,
       objective: 'write work.txt',
       acceptance: ['work.txt holds the word worked'],
@@ -261,5 +268,23 @@ describe('a delegated Task on a coordinator-driven Run', () => {
     expect(g.task(taskId)).toMatchObject({ hostPlaced: true, delegation: { by: 'coord-1', key: 'gate-1' } })
     // The run's coordinator is no worker here: nothing was started for it
     expect(g.state().runs.find((r) => r.id === g.runId)?.coordinatorSessionId).toBe('coord-1')
+  })
+
+  // Fix round 1, Important 1: a Run its coordinator made with run-create and has no worktree for works where that
+  // coordinator's own worker-start lands ('current': the project folder). The delegated Task works there too, and the
+  // loop forks no Run worktree under the coordinator, so the Run's root stays where it was.
+  it('on a run-create Run with no worktree, works in the Run’s current root, and no Run worktree is forked', async () => {
+    const g = gate({ permission: 'yolo', external: 'ext-coord' })
+    expect(g.state().runs.find((r) => r.id === g.runId)).toMatchObject({ externalCoordinatorSessionId: 'ext-coord' })
+    const taskId = await g.delegate()
+    await until(() => g.task(taskId).status === 'completed', 'the delegated Task to complete')
+    await g.works.idle()
+    expect(g.forked).toEqual([])
+    expect(g.dispatchOf(taskId)).toMatchObject({ cwd: g.project, outcome: 'succeeded', externalAgent: { id: AGENT.id } })
+    expect(fs.readFileSync(path.join(g.project, 'work.txt'), 'utf8')).toBe('worked')
+    expect(fs.existsSync(path.join(g.worktree, 'work.txt'))).toBe(false)
+    const run = g.state().runs.find((r) => r.id === g.runId)!
+    expect(run.worktree).toBeUndefined()
+    expect(run.externalCoordinatorSessionId).toBe('ext-coord')
   })
 })

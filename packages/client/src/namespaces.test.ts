@@ -385,6 +385,15 @@ describe('astera.tasks.delegate', () => {
     const bad = await setup({ 'tasks-delegate': () => ok({ nope: 1 }) })
     expect((await rejection(bad.astera.tasks.delegate({ runId: 'r', objective: 'o', agent: 'a' }))).code).toBe('FAILED')
   })
+
+  // A Host older than `tasks delegate` answers 501 to a command it does not know (setup's default): VERSION_MISMATCH, as
+  // sdk.md says, never NOT_FOUND
+  it('against a Host that does not know the command, rejects with VERSION_MISMATCH', async () => {
+    const { host, astera } = await setup({})
+    const e = await rejection(astera.tasks.delegate({ runId: 'run_1', objective: 'o', agent: 'acc_1' }))
+    expect(e.code).toBe('VERSION_MISMATCH')
+    expect(sent(host)).toEqual([['tasks-delegate', { run: 'run_1', objective: 'o', agent: 'acc_1' }, undefined]])
+  })
 })
 
 // Universal agents Task 6: the agents Astera knows and the roles each may take, read only

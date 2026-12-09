@@ -1246,8 +1246,11 @@ agent that may not take the role is a 2 with its reason, and an id nothing has i
 spec is the objective, then each `--acceptance` criterion (repeat the flag, up to 20, each at most 500 characters)
 under an `## Acceptance criteria` heading, and the criteria are kept on the task. Astera places the task itself,
 through the same loop and the same doors as any task it places, whoever drives the run: a run its coordinator drives
-takes a delegated task, even one an external agent works, and the coordinator does not start it. The answer is the
-task and who places it:
+takes a delegated task, even one an external agent works, and the coordinator does not start it: `worker-start` on a
+delegated task is a 6 for everyone but Astera's own loop. On a run made with `run-create` that has no worktree of its
+own, the task works in the run's folder, where that coordinator's own `worker-start` puts a worker by default, and
+Astera neither makes a worktree for the run nor merges the coordinator's worktrees there. A delegated task waits there
+while another worker works in that folder. The answer is the task and who places it:
 
 ```json
 {"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","acceptanceCriteria":["the parser test passes"],"delegation":{"by":"sess_coord","at":"2026-12-10T09:00:00.000Z"},"externalAgentId":"ext_0a1b2c3d"},"placedBy":"astera"}}

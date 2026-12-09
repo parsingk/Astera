@@ -13,7 +13,8 @@ export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: str
 export const MAX_EXTERNAL_REVIEWERS = 10
 const MAX_NAME_LENGTH = 40
 const MAX_ARGS = 20
-const ID_PATTERN = /^ext_[0-9a-f]{8}$/
+/** An external agent's id as Settings, Agents makes it: `ext_` and 8 hex. What reads one from a caller checks it with this. */
+export const EXTERNAL_AGENT_ID = /^ext_[0-9a-f]{8}$/
 const LINE_BREAK = /[\r\n]/
 
 export const EMPTY_REVIEWER_SETTINGS: ReviewerSettings = { reviewers: [], reviewBy: null }
@@ -60,7 +61,7 @@ export function isRelativeCommandPath(command: string): boolean {
 function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
   const o = raw as Record<string, unknown>
-  if (typeof o.id !== 'string' || !ID_PATTERN.test(o.id)) return null
+  if (typeof o.id !== 'string' || !EXTERNAL_AGENT_ID.test(o.id)) return null
   if (typeof o.name !== 'string' || typeof o.command !== 'string') return null
   const name = o.name.trim()
   const command = o.command.trim()

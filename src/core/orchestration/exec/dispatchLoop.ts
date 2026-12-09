@@ -32,6 +32,7 @@ import {
   pendingMerges,
   runRootOf,
   workingInRunRoot,
+  worksInCurrentRoot,
   worktreeDepsOf
 } from '../integrate'
 import { reapableChildRuns } from '../reap'
@@ -690,8 +691,13 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
    *  dependencies that ran in their own worktrees are merged in first, as for any Task; a conflict's integration Task runs on
    *  the accounts of the latest completed dependency that had any, and with none the conflict is put to a person. */
   const placeExternal = async (slot: Slot): Promise<SlotEnd> => {
-    const unmade = await ensureRunWorktree(slot)
-    if (unmade) return unmade
+    // A delegated Task on a Run driven from outside with no worktree works where that Run's coordinator works: no fork,
+    // and no merge of that coordinator's worktrees, as its own worker-start does neither (worksInCurrentRoot)
+    const inCurrentRoot = worksInCurrentRoot(c.getState(), slot.taskId)
+    if (!inCurrentRoot) {
+      const unmade = await ensureRunWorktree(slot)
+      if (unmade) return unmade
+    }
     const state = c.getState()
     const run = state.runs.find((r) => r.id === slot.runId)!
     const task = state.tasks.find((t) => t.id === slot.taskId)!
@@ -703,15 +709,17 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         why: `task ${slot.taskId} must run in a sandbox, and an external agent cannot be sandboxed`
       }
     const runRoot = runRootOf(run, jobOf(state, run))
-    // A conflict's integration Task runs on the accounts of the latest completed Task it folds in, as the lifecycle
-    // Task's does (startLifecycle); with none, integrateBefore puts the conflict to a person (final review M12)
-    const latestDone = task.deps
-      .map((id) => state.tasks.find((t) => t.id === id))
-      .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
-      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-      .at(-1)
-    const waiting = await integrateBefore(slot, state, task, runRoot, latestDone?.accountIds ?? [])
-    if (waiting) return waiting
+    if (!inCurrentRoot) {
+      // A conflict's integration Task runs on the accounts of the latest completed Task it folds in, as the lifecycle
+      // Task's does (startLifecycle); with none, integrateBefore puts the conflict to a person (final review M12)
+      const latestDone = task.deps
+        .map((id) => state.tasks.find((t) => t.id === id))
+        .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+        .at(-1)
+      const waiting = await integrateBefore(slot, state, task, runRoot, latestDone?.accountIds ?? [])
+      if (waiting) return waiting
+    }
     if (workingInRunRoot(c.getState(), slot.runId)) {
       log(`scheduler: task=${slot.taskId} waits — a worker is still working in ${runRoot}`)
       return { kind: 'wait', why: `an external agent works in ${runRoot} itself, and a worker is still working there` }
@@ -785,8 +793,13 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // 있는 Task 만 후보로 냈으므로 — schedule.ts). **이 루프의 동시성 논증은 모두 이
     // 전제(스냅숏이 아니라 슬롯마다 새로 읽는다) 위에 서 있다** — 여기를 "같은 스냅숏"
     // 이라고 잘못 적으면 다음에 이 루프의 레이스를 따지는 사람이 틀린 전제에서 시작한다.
-    const unmade = await ensureRunWorktree(slot)
-    if (unmade) return unmade
+    // A delegated Task on a Run driven from outside with no worktree goes where that Run's coordinator's own worker-start
+    // goes ('current'): no Run worktree is forked under the coordinator, and its worktrees are its to merge (worksInCurrentRoot)
+    const inCurrentRoot = worksInCurrentRoot(c.getState(), slot.taskId)
+    if (!inCurrentRoot) {
+      const unmade = await ensureRunWorktree(slot)
+      if (unmade) return unmade
+    }
     const state = c.getState()
     const run = state.runs.find((r) => r.id === slot.runId)!
     // Task 는 **워크트리 확보 블록 뒤에** 읽는다. 반드시 있는 것은 run 과 같은 이유이고
@@ -799,8 +812,18 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     const runRoot = runRootOf(run, jobOf(state, run))
 
     // **통합 단계 — worker-start 앞이다.** integrateBefore 의 주석에 이유가 있다.
-    const waiting = await integrateBefore(slot, state, task, runRoot, slot.accountIds)
-    if (waiting) return waiting
+    // Not in a current root a coordinator works in: what is merged there, and when, is that coordinator's (worksInCurrentRoot)
+    if (!inCurrentRoot) {
+      const waiting = await integrateBefore(slot, state, task, runRoot, slot.accountIds)
+      if (waiting) return waiting
+    }
+
+    // A delegated Task in the current root shares that folder with nobody, as an external agent's Task does (placeExternal):
+    // two workers in one folder overwrite each other's files and index.lock. The next state change looks again.
+    if (inCurrentRoot && workingInRunRoot(state, slot.runId)) {
+      log(`scheduler: task=${slot.taskId} waits — a worker is still working in ${runRoot}`)
+      return { kind: 'wait', why: `it works in ${runRoot} itself, and a worker is still working there` }
+    }
 
     // 통합 Task 는 동시 실행 손잡이와 상관없이 Run 뿌리에 놓이므로(아래 배치 예외), 그
     // 자리에 이미 도는 워커와 **겹치지 않게 한다.** 접합점이 둘이면 통합 Task 도 둘이
@@ -832,8 +855,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // `--worktree current` 를 직접 쓸 수 있다. 상세 창의 수동 띄우기 버튼은 셋째였는데
     // 이제 아무 배치도 보내지 않는다 — 그 결정은 worker-start 의 기본값이 Run 에게 묻는다
     // (server.ts).
-    const placement =
-      isIntegrationTask(task) || limit <= 1
+    // A delegated Task in the current root names no worktree: worker-start's own default places it, which on such a Run is
+    // 'current', exactly where its coordinator's worker-start with no --worktree lands
+    const placement = inCurrentRoot
+      ? {}
+      : isIntegrationTask(task) || limit <= 1
         ? { worktree: runRoot }
         : {
             // nameForTask 는 이미 slugify 를 거친 값(또는 그것이 던질 때의 Task id)을 낸다 —

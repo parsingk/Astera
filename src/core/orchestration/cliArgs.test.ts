@@ -55,6 +55,12 @@ describe('parseArgs', () => {
     expect(r.wantsStdin).toEqual(['spec'])
     // Security audit SEC-6: a pairing string off the command line, where other users of the machine can read it.
     expect(parseArgs(['runtimes', 'add', '--pair', '-'])).toMatchObject({ cmd: 'runtimes-add', wantsStdin: ['pair'] })
+    // `tasks delegate --objective -`, as its usage line says: run.ts's applyStdin fills it from standard input
+    expect(parseArgs(['tasks', 'delegate', '--run', 'r', '--objective', '-', '--agent', 'acc1'])).toMatchObject({
+      cmd: 'tasks-delegate',
+      wantsStdin: ['objective'],
+      args: { run: 'r', agent: 'acc1' }
+    })
   })
   // Remote governance design §10.2, ruling C4: the Runtime is --id, as `runtimes remove` takes it, and expect's ids are
   // comma lists

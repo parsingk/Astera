@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { LIST_LIMIT } from './lists'
 import { SESSION_TEXT_CAP } from './sessionText'
 import { LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_MAX } from '../../core/github/lifecycle'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX } from '../../core/orchestration/types'
 
 export const MCP_LIMITS = {
   objective: 20_000,
@@ -515,17 +516,22 @@ const LISTED_TOOLS: ToolDef[] = [
     readOnly: false,
     cmd: 'tasks-delegate',
     description:
-      "Hand a Task in a Run to any eligible agent, with the criteria its result must meet; Astera places it itself, whoever drives the Run, a Run its coordinator drives included. agent is who works it: account ids separated by commas (failover order) or an external agent's ext_ id, one that list_eligible_agents with role worker lists as eligible; one that is not is refused with its reason. The Task's spec is the objective, then each acceptance criterion under an Acceptance criteria heading. reviewer names who reviews it, checked against the reviewer role, and is kept on the Task. key makes a retry safe for good: the same key in the same Run with the same input answers the Task it made (deduplicated: true) and starts nothing, after a restart too; with other input it is refused. Answers { task, placedBy: 'astera' }. From inside an agent session only the Run's coordinator may delegate; a worker is refused. A sandboxed Job takes no external agent. Needs MCP access \"Read and control\".",
+      "Hand a Task in a Run to any eligible agent, with the criteria its result must meet; Astera places it itself, whoever drives the Run, a Run its coordinator drives included. agent is who works it: account ids separated by commas (failover order) or an external agent's ext_ id, one that list_eligible_agents with role worker lists as eligible; one that is not is refused with its reason. The Task's spec is the objective, then each acceptance criterion under an Acceptance criteria heading. reviewer names who reviews it, checked against the reviewer role, and is kept on the Task. key makes a retry safe for good: the same key in the same Run with the same input answers the Task it made (deduplicated: true) and starts nothing, after a restart too; with other input it is refused. Answers { task, placedBy: 'astera' }. A sandboxed Job takes no external agent. Only the Run's coordinator may call this tool: the server sends the Astera session it serves (ASTERA_SESSION), and the Host checks that this session coordinates the Run. A worker is refused, and so is a client that passes no session (an MCP client started outside an Astera session, or one on the HTTP entrance); a person delegates with `astera tasks delegate` from their own shell, or the SDK, instead. Needs MCP access \"Read and control\".",
     inputSchema: {
       runId: id.describe('The Run the Task goes to, from list_runs.'),
       objective: z.string().min(1).max(MCP_LIMITS.spec).describe('The work, in full: the worker reads it, then the criteria.'),
       agent: id.describe("Who works it: account ids separated by commas, or an external agent's ext_ id (from list_eligible_agents, role worker)."),
-      acceptance: z.array(z.string().min(1).max(500)).min(1).max(20).optional().describe('What the result must meet: 1 to 20 criteria of at most 500 characters.'),
+      acceptance: z
+        .array(z.string().min(1).max(ACCEPTANCE_ITEM_MAX))
+        .min(1)
+        .max(ACCEPTANCE_MAX)
+        .optional()
+        .describe(`What the result must meet: 1 to ${ACCEPTANCE_MAX} criteria of at most ${ACCEPTANCE_ITEM_MAX} characters.`),
       title: z.string().min(1).max(MCP_LIMITS.title).optional().describe("A short name (default: the objective's first line)."),
       deps: z.array(id).optional().describe('The ids of the Tasks this one waits for.'),
       review: z.boolean().optional().describe('Have the result reviewed before the Task counts as done.'),
       reviewer: id.optional().describe("Who reviews it: account ids separated by commas, or an external agent's ext_ id (from list_eligible_agents, role reviewer)."),
-      key: id.optional().describe('Unique in the Run: a retry with the same key and input never makes a second Task.'),
+      key: z.string().min(1).max(DELEGATION_KEY_MAX).optional().describe('Unique in the Run: a retry with the same key and input never makes a second Task.'),
       requestId
     },
     args: (i) => ({
