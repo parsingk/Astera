@@ -6750,6 +6750,7 @@ export default function App(): React.JSX.Element {
                       onRoot={setGitPanelRoot}
                       agents={gitPanelRoot === null ? [] : agentsInFolder(gitPanelRoot, sessions, accounts, busy)}
                       onOpenSession={(id) => selectWorkbenchTab(sessionTab(id))}
+                      onOpenFile={openFile}
                     />,
                     gitHostEl(),
                     'git-panel'

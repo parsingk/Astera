@@ -16,4 +16,8 @@ describe('App and the Git panel', () => {
     expect(app).toMatch(/visible=\{gitTabShown\}/)
     expect(app).toMatch(/const gitTabShown = runPanelOpen && bottomTabShown === 'git'/)
   })
+
+  it('opens a conflicted file in the editor through openFile', () => {
+    expect(app).toMatch(/<GitPanel[\s\S]{0,700}onOpenFile=\{openFile\}/)
+  })
 })

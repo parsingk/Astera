@@ -50,8 +50,8 @@ describe('GitPanel', () => {
     expect(tab.slice(at, tab.indexOf(NL, at))).toContain('cancelFocus: true')
   })
 
-  it('orders the toolbar 커밋, Pull, Push, Fetch, 브랜치, 버리기, 태그', () => {
-    const keys = ['git.toolbar.commit', 'git.toolbar.pull', 'git.toolbar.push', 'git.toolbar.fetch', 'git.toolbar.branch', 'git.toolbar.discard', 'git.toolbar.tag']
+  it('orders the toolbar 커밋, Pull, Push, Fetch, 브랜치, 병합, 버리기, 태그', () => {
+    const keys = ['git.toolbar.commit', 'git.toolbar.pull', 'git.toolbar.push', 'git.toolbar.fetch', 'git.toolbar.branch', 'git.toolbar.merge', 'git.toolbar.discard', 'git.toolbar.tag']
     const at = keys.map((k) => src.indexOf(`{t('${k}')}`))
     expect(at.every((i) => i > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
@@ -102,5 +102,68 @@ describe('GitPanel', () => {
     const del = src.slice(src.indexOf('const deleteOnRemote'), src.indexOf('const deleteOnRemote') + 700)
     expect(del).toMatch(/code: `\$\{remote\}\/\$\{name\}`/)
     expect(del).toContain('cancelFocus: true')
+  })
+
+  // G4 (design §9): merge, rebase, cherry-pick, revert and reset, the operation bar and the conflict buttons
+  const between = (from: string, to: string): string => {
+    const at = src.indexOf(from)
+    return src.slice(at, src.indexOf(to, at + from.length))
+  }
+
+  it('keeps 병합 off while an operation is in progress, before the first commit and while a write runs', () => {
+    const at = src.indexOf("onClick={() => ask('merge')}")
+    const tag = src.slice(src.lastIndexOf('<button', at), at)
+    for (const word of ['running !== null', 'info.noCommit', 'info.operation']) expect(tag, word).toContain(word)
+  })
+
+  it('reads the operation with status and refs on every load and refresh', () => {
+    const all = /Promise\.all\(\[\s*window\.api\.gitPanel\.status\(root\)[^\]]*window\.api\.gitPanel\.refs\(root\)[^\]]*window\.api\.gitPanel\.operation\(root\)/
+    expect(between('const load = (): void =>', 'const loadMore')).toMatch(all)
+    expect(between('const refresh = useCallback', '}, [root])')).toMatch(all)
+  })
+
+  it('opens the conflict list when a write stops on conflicts', () => {
+    expect(between('const write = async', 'const unstagedCount')).toMatch(/!answer\.ok && answer\.reason === 'conflicts'\) setSel\(\{ kind: 'working' \}\)/)
+  })
+
+  it('asks before marking a file with markers resolved, then sends force', () => {
+    const done = between('const markDone = ', 'const resolveFile')
+    expect(done).toMatch(/first\.reason !== 'markers'\) return first/)
+    expect(done).toMatch(/cancelFocus: true[\s\S]*markResolved\(root, \{ path: e\.path, force: true \}\)/)
+    expect(done).toMatch(/\? window\.api\.gitPanel\.markResolved\(root, \{ path: e\.path, force: true \}\) : CANCELLED/)
+    expect(src).toContain("const CANCELLED: GitWriteReply = { ok: false, reason: 'cancelled', output: '' }")
+  })
+
+  it('asks past the agent sessions before continuing a rebase', () => {
+    expect(between('const continueOp = ', 'const abortOp')).toMatch(/askPastAgents\(agents, t, 'git\.agent\.askFiles'\)[\s\S]*continueOperation\(root, /)
+  })
+
+  it('asks before an abort or a skip with Enter keeping things as they are', () => {
+    const abort = between('const abortOp = ', 'const skipOp')
+    expect(abort).toMatch(/cancelFocus: true[\s\S]*abortOperation\(root, /)
+    const skip = between('const skipOp = ', 'const markDone')
+    expect(skip).toMatch(/cancelFocus: true[\s\S]*skipOperation\(root, /)
+  })
+
+  it('asks again before a hard reset, listing the files and the commits that leave', () => {
+    const reset = between('const resetTo = ', 'const startMerge')
+    expect(reset).toMatch(/mode === 'hard'/)
+    expect(reset).toContain('window.api.gitPanel.leaving(')
+    expect(reset).toContain('cancelFocus: true')
+    expect(reset).toMatch(/window\.api\.gitPanel\.reset\(root, \{ hash, mode \}\)/)
+  })
+
+  it('maps 내 것으로 and 저쪽 것으로 through gitSide', () => {
+    expect(src).toMatch(/resolveSide\(root, \{ path: e\.path, side: gitSide\(operation, how\) \}\)/)
+  })
+
+  it('offers 편집기로 열기 only inside the open project', () => {
+    expect(src).toMatch(/canEdit=\{\(p\) => projectRoot !== null && inFolder\(projectRoot, absPath\(root, p\)\)\}/)
+    expect(src).toMatch(/onEdit=\{\(e\) => onOpenFile\(absPath\(root, e\.path\)\)\}/)
+  })
+
+  it('offers merge and rebase in the menus only when nothing is in progress', () => {
+    expect(src).toMatch(/sideMenu\(item, remoteNames, \{ busy: operation !== null \|\| noCommit \}\)/)
+    expect(src).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit \}\)/)
   })
 })

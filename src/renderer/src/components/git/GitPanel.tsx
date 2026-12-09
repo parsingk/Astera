@@ -2,20 +2,23 @@
 // history graph and the right column (the selected commit, or the uncommitted changes). The toolbar's 커밋 and 버리기
 // and the uncommitted lists' buttons write (G2, design §7), one write at a time, and the status reads again after each.
 // Pull, Push and Fetch reach the remotes, and branches and tags are made, checked out and deleted from the toolbar, the
-// sidebar and the graph's rows (G3, design §8).
+// sidebar and the graph's rows (G3, design §8). Merge, rebase, cherry-pick, revert and reset start from the toolbar's
+// 병합 and the menus; one that stops part way shows a bar to continue, skip or abort it, and its conflicted files get
+// buttons in the uncommitted view (G4, design §9).
 // The panel reports the repository it shows through `onRoot`; App watches it (one watcher for the panel and the status
 // bar).
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Download, GitBranch, GitCommitHorizontal, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitDiffTarget, type GitPullRequest, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { Download, GitBranch, GitCommitHorizontal, GitMerge, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
+import { GIT_LOG_MAX_COUNT, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitDiffTarget, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import { badRefName } from '../../../../core/git/refName'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
 import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
 import { thrownWrite } from '../../lib/gitWriteFailure'
-import { askPastAgents, discardFooter, type GitAgent } from '../../lib/gitAgents'
+import { askPastAgents, discardFooter, inFolder, type GitAgent } from '../../lib/gitAgents'
+import { absPath, gitSide, mergeTargetOf, targetLabel } from '../../lib/gitOperations'
 import { defaultRemote, pullDefaults, pushAfterCommit, upstreamRemote } from '../../lib/gitRemoteModel'
-import { sideMenu, type GitMenuEntry, type GitSideItem } from '../../lib/gitMenus'
+import { rowMenu, sideMenu, type GitMenuEntry, type GitRowEntry, type GitSideItem } from '../../lib/gitMenus'
 import { confirmModal, confirmModalWithChoices, confirmModalWithInput } from '../../lib/confirm'
 import { onFileChanges } from '../../lib/fileChanges'
 import { toast } from '../../lib/toast'
@@ -25,9 +28,11 @@ import { CommitBox } from './CommitBox'
 import { GitAgentBar } from './GitAgentBar'
 import { CommitDetails } from './CommitDetails'
 import { GitGraph } from './GitGraph'
+import { GitOperationBar } from './GitOperationBar'
 import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
 import { GitPullDialog } from './GitPullDialog'
 import { GitPushDialog } from './GitPushDialog'
+import { GitResetDialog } from './GitResetDialog'
 import { GitTagDialog } from './GitTagDialog'
 import { GitSidebar } from './GitSidebar'
 import { GitWriteError } from './GitWriteError'
@@ -50,10 +55,11 @@ const savedPrune = (): boolean => {
     return false
   }
 }
-/** What the toolbar knows of the shown repository: the counts beside Pull and Push, and when its buttons are off. */
-type RepoInfo = { unstaged: number; ahead: number; behind: number; remotes: number; detached: boolean; noCommit: boolean }
-const NO_INFO: RepoInfo = { unstaged: 0, ahead: 0, behind: 0, remotes: 0, detached: true, noCommit: true }
-type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number; branch: number; tag: number }
+/** What the toolbar knows of the shown repository: the counts beside Pull and Push, and when its buttons are off.
+ *  operation: a merge, rebase, cherry-pick or revert is stopped part way (병합 is off). */
+type RepoInfo = { unstaged: number; ahead: number; behind: number; remotes: number; detached: boolean; noCommit: boolean; operation: boolean }
+const NO_INFO: RepoInfo = { unstaged: 0, ahead: 0, behind: 0, remotes: 0, detached: true, noCommit: true, operation: false }
+type Asks = { commit: number; discard: number; pull: number; push: number; fetch: number; branch: number; merge: number; tag: number }
 /** A burst of work tree events reads once. */
 const REFRESH_DELAY = 200
 const RUNNING: Record<GitWriteKind, MessageKey> = {
@@ -77,6 +83,13 @@ const RUNNING: Record<GitWriteKind, MessageKey> = {
   abort: 'git.write.running.abort',
   skip: 'git.write.running.skip'
 }
+const ABORT_BODY: Record<GitOperationKind, MessageKey> = {
+  merge: 'git.op.abortBody.merge',
+  rebase: 'git.op.abortBody.rebase',
+  cherryPick: 'git.op.abortBody.cherryPick',
+  revert: 'git.op.abortBody.revert'
+}
+const CANCELLED: GitWriteReply = { ok: false, reason: 'cancelled', output: '' }
 
 /** What says HEAD or a ref moved, so the history must be read again. */
 const refsKey = (s: GitStatusSummary, r: GitSidebarRefs): string =>
@@ -89,7 +102,8 @@ export function GitPanel({
   onOpenDiff,
   onRoot,
   agents,
-  onOpenSession
+  onOpenSession,
+  onOpenFile
 }: {
   projectRoot: string | null
   projectRepo: ProjectRepo
@@ -101,6 +115,8 @@ export function GitPanel({
   /** The agent sessions working in the shown repository's folder (git panel design §11.2). */
   agents: GitAgent[]
   onOpenSession: (id: string) => void
+  /** A conflicted file in the project, in the editor. */
+  onOpenFile: (absPath: string) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [opened, setOpened] = useState<OpenedRepo[] | null>(null)
@@ -108,7 +124,7 @@ export function GitPanel({
   const projectTop = projectRepo !== null && 'root' in projectRepo ? projectRepo.root : null
   const [chosen, setChosen] = useState<{ root: string; source: 'project' | 'opened' } | null>(null)
   /** The toolbar's buttons reach the repository view as counters: a new value is a new press. */
-  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0, branch: 0, tag: 0 })
+  const [asks, setAsks] = useState<Asks>({ commit: 0, discard: 0, pull: 0, push: 0, fetch: 0, branch: 0, merge: 0, tag: 0 })
   const ask = (k: keyof Asks): void => setAsks((a) => ({ ...a, [k]: a[k] + 1 }))
   const [info, setInfo] = useState<RepoInfo>(NO_INFO)
   /** The write main is running, by repository (`gitPanel:write`): from this panel or a diff tab. */
@@ -203,6 +219,10 @@ export function GitPanel({
           <GitBranch size={14} />
           {t('git.toolbar.branch')}
         </button>
+        <button type="button" className="git-tool" disabled={root === null || running !== null || info.noCommit || info.operation} onClick={() => ask('merge')}>
+          <GitMerge size={14} />
+          {t('git.toolbar.merge')}
+        </button>
         <button type="button" className="git-tool" disabled={root === null || info.unstaged === 0} onClick={() => ask('discard')}>
           <Undo2 size={14} />
           {t('git.toolbar.discard')}
@@ -224,7 +244,19 @@ export function GitPanel({
       </div>
       {root !== null && <GitAgentBar agents={agents} onOpen={onOpenSession} />}
       {root !== null ? (
-        <RepoView key={root} root={root} visible={visible} onOpenDiff={onOpenDiff} asks={asks} onStatus={setInfo} agents={agents} running={running} onFetching={setFetchPending} />
+        <RepoView
+          key={root}
+          root={root}
+          projectRoot={projectRoot}
+          visible={visible}
+          onOpenDiff={onOpenDiff}
+          onOpenFile={onOpenFile}
+          asks={asks}
+          onStatus={setInfo}
+          agents={agents}
+          running={running}
+          onFetching={setFetchPending}
+        />
       ) : target === null ? null : (
         <div className="git-empty">
           <p className="git-note">{t(target.kind === 'notRepo' ? 'git.empty.notRepo' : 'git.empty.noRepos')}</p>
@@ -246,8 +278,10 @@ type Failed = Extract<GitWriteReply, { ok: false }>
 /** One repository's sidebar, graph and right column. Keyed by root, so a switch starts from nothing. */
 function RepoView({
   root,
+  projectRoot,
   visible,
   onOpenDiff,
+  onOpenFile,
   asks,
   onStatus,
   agents,
@@ -255,11 +289,15 @@ function RepoView({
   onFetching
 }: {
   root: string
+  /** The open project: a conflicted file inside it opens in the editor. */
+  projectRoot: string | null
   visible: boolean
   onOpenDiff: (t: GitDiffTarget) => void
+  onOpenFile: (absPath: string) => void
   asks: Asks
   /** Unstaged files (버리기 is off at none), ahead and behind (beside Push and Pull), remotes (Pull, Push and Fetch are
-   *  off at none), a detached HEAD (Pull is off) and no commit yet (브랜치 and 태그 are off). */
+   *  off at none), a detached HEAD (Pull is off), no commit yet (브랜치, 병합 and 태그 are off) and an operation stopped part
+   *  way (병합 is off). */
   onStatus: (info: RepoInfo) => void
   /** The agent sessions working in this folder, named by a discard, pull or forced push question. */
   agents: GitAgent[]
@@ -277,6 +315,8 @@ function RepoView({
   const [detail, setDetail] = useState<Detail | null>(null)
   const [failed, setFailed] = useState(false)
   const [reveal, setReveal] = useState<{ index: number; n: number } | null>(null)
+  /** A merge, rebase, cherry-pick or revert stopped part way, read with the status (G4, design §9). */
+  const [operation, setOperation] = useState<GitOperation | null>(null)
   const visibleRef = useRef(visible)
   visibleRef.current = visible
 
@@ -332,8 +372,13 @@ function RepoView({
     setFailed(false)
     put({ ...emptyHistory(), loading: true })
     enqueue(async (g) => {
-      const [s, r] = await Promise.all([window.api.gitPanel.status(root).catch(() => null), window.api.gitPanel.refs(root).catch(() => null)])
+      const [s, r, o] = await Promise.all([
+        window.api.gitPanel.status(root).catch(() => null),
+        window.api.gitPanel.refs(root).catch(() => null),
+        window.api.gitPanel.operation(root).catch(() => null)
+      ])
       if (g !== gen.current) return
+      setOperation(o)
       // The history needs neither: a status that times out on a huge work tree still leaves the graph to read, and the
       // next refresh asks again (a null key never matches)
       setStatus(s)
@@ -374,8 +419,13 @@ function RepoView({
     refreshWaiting.current = true
     enqueue(async (g) => {
       refreshWaiting.current = false
-      const [s, r] = await Promise.all([window.api.gitPanel.status(root).catch(() => null), window.api.gitPanel.refs(root).catch(() => null)])
+      const [s, r, o] = await Promise.all([
+        window.api.gitPanel.status(root).catch(() => null),
+        window.api.gitPanel.refs(root).catch(() => null),
+        window.api.gitPanel.operation(root).catch(() => null)
+      ])
       if (g !== gen.current || s === null || r === null) return
+      setOperation(o)
       setStatus(s)
       setRefs(r)
       const key = refsKey(s, r)
@@ -493,6 +543,8 @@ function RepoView({
       const answer = await job().catch(thrownWrite)
       // A fetch the person stopped is what they asked for, not a failure
       if (!answer.ok && answer.reason !== 'cancelled') setWriteFailure({ reply: answer, again: () => void write(job) })
+      // A merge, rebase, cherry-pick, revert or pull stopped on conflicts: the list where they are resolved
+      if (!answer.ok && answer.reason === 'conflicts') setSel({ kind: 'working' })
     } finally {
       setWriting(false)
       refresh()
@@ -504,9 +556,10 @@ function RepoView({
   const remoteCount = refs?.remotes.length ?? 0
   const detached = status === null || status.branch === null
   const noCommit = status === null || status.head === null
+  const inOperation = operation !== null
   useEffect(
-    () => onStatus({ unstaged: unstagedCount, ahead, behind, remotes: remoteCount, detached, noCommit }),
-    [unstagedCount, ahead, behind, remoteCount, detached, noCommit, onStatus]
+    () => onStatus({ unstaged: unstagedCount, ahead, behind, remotes: remoteCount, detached, noCommit, operation: inOperation }),
+    [unstagedCount, ahead, behind, remoteCount, detached, noCommit, inOperation, onStatus]
   )
   /** The unstaged list's picks, which the toolbar's 버리기 starts checked. */
   const unstagedPicked = useRef<ReadonlySet<string>>(new Set())
@@ -545,7 +598,11 @@ function RepoView({
   }
   // Pull, Push and Fetch (G3, design §8)
   const [dialog, setDialog] = useState<
-    { kind: 'pull'; initial: GitPullRequest } | { kind: 'push'; initial: { remote: string; branches: string[] } } | { kind: 'tag'; at: { hash: string; label: string } } | null
+    | { kind: 'pull'; initial: GitPullRequest }
+    | { kind: 'push'; initial: { remote: string; branches: string[] } }
+    | { kind: 'tag'; at: { hash: string; label: string } }
+    | { kind: 'reset'; hash: string }
+    | null
   >(null)
   const openPull = async (): Promise<void> => {
     if (!status || !refs) return
@@ -640,6 +697,107 @@ function RepoView({
     const remote = upstreamRemote(row.upstream, remoteNames) ?? defaultRemote(status, remoteNames)
     if (remote !== null) setDialog({ kind: 'push', initial: { remote, branches: [row.name] } })
   }
+  // Merge, rebase, cherry-pick, revert and reset (G4, design §9): one question each, naming the agent sessions in the
+  // folder in its footer. One that stops on conflicts opens the conflict list (write, above).
+  /** The current branch, as the questions name it. */
+  const here = status?.branch ?? 'HEAD'
+  /** The agent sessions in the folder and what the write does to the work tree, for a question's footer. */
+  const filesFooter = (): { footer?: string } => {
+    const lines = discardFooter(agents, t)
+    return lines !== undefined ? { footer: `${lines}\n${t('git.agent.askFiles')}` } : {}
+  }
+  const subjectOf = (hash: string): string => hist.rows.find((r) => r.hash === hash)?.subject ?? ''
+  const commitLine = (hash: string): string => `${hash.slice(0, 8)} ${subjectOf(hash)}`.trim()
+  /** What a history row merges or rebases onto: a branch on it, or the commit. */
+  const rowTarget = (hash: string): GitRefTarget => {
+    const row = hist.rows.find((r) => r.hash === hash)
+    return row ? mergeTargetOf(row, status?.branch ?? null, remoteNames) : { commit: hash }
+  }
+  /** After the reset dialog. A hard reset asks again, naming the files whose changes go and how many commits leave the
+   *  branch; with neither, nothing is lost and it does not ask. Enter keeps everything. */
+  const resetTo = async (hash: string, mode: GitResetMode): Promise<void> => {
+    if (mode === 'hard') {
+      const files = (status?.entries ?? []).filter((e) => e.worktree !== 'untracked').map((e) => e.path)
+      const leaving = await window.api.gitPanel.leaving(root, hash).catch(() => null)
+      const body = [files.length > 0 ? t('git.reset.hardFiles') : '', leaving !== null && leaving > 0 ? t('git.reset.hardCommits', { count: leaving, target: here }) : '']
+        .filter((line) => line !== '')
+        .join(' ')
+      if (body !== '') {
+        const ok = await confirmModal({
+          title: t(files.length > 0 ? 'git.reset.hardTitle' : 'git.reset.title'),
+          body,
+          ...(files.length > 0 ? { code: files.join('\n') } : {}),
+          ...filesFooter(),
+          confirmLabel: t('git.confirm.reset'),
+          cancelFocus: true
+        })
+        if (!ok) return
+      }
+    }
+    await write(() => window.api.gitPanel.reset(root, { hash, mode }))
+  }
+  const startMerge = async (target: GitRefTarget): Promise<void> => {
+    const answer = await confirmModalWithChoices({
+      title: t('git.merge.title'),
+      body: t('git.merge.body', { target: here, source: targetLabel(target) }),
+      choices: [{ id: 'noFf', label: t('git.merge.noFf') }],
+      ...filesFooter(),
+      confirmLabel: t('git.confirm.merge')
+    })
+    if (answer.ok) await write(() => window.api.gitPanel.merge(root, { target, noFf: answer.checked.includes('noFf') }))
+  }
+  const startRebase = async (target: GitRefTarget): Promise<void> => {
+    const ok = await confirmModal({ title: t('git.rebase.title'), body: t('git.rebase.body', { target: here, onto: targetLabel(target) }), ...filesFooter(), confirmLabel: t('git.confirm.rebase') })
+    if (ok) await write(() => window.api.gitPanel.rebase(root, target))
+  }
+  const cherryPickAt = async (hash: string): Promise<void> => {
+    const ok = await confirmModal({ title: t('git.cherryPick.title'), body: t('git.cherryPick.body', { target: here }), code: commitLine(hash), ...filesFooter(), confirmLabel: t('git.confirm.cherryPick') })
+    if (ok) await write(() => window.api.gitPanel.cherryPick(root, hash))
+  }
+  const revertAt = async (hash: string): Promise<void> => {
+    const ok = await confirmModal({ title: t('git.revert.title'), body: t('git.revert.body', { target: here }), code: commitLine(hash), ...filesFooter(), confirmLabel: t('git.confirm.revert') })
+    if (ok) await write(() => window.api.gitPanel.revert(root, hash))
+  }
+  /** The toolbar's 병합: what the selected row offers. With no commit picked, or HEAD's own row, it asks for a pick. */
+  const mergeSelected = (): void => {
+    if (sel?.kind !== 'commit' || sel.hash === status?.head) {
+      toast.info(t('git.merge.pick'))
+      return
+    }
+    void startMerge(rowTarget(sel.hash))
+  }
+  /** The bar's 계속. A rebase replays the commits left, which rewrites working files: it asks past the agent sessions. */
+  const continueOp = async (): Promise<void> => {
+    if (operation === null) return
+    const kind = operation.kind
+    if (kind === 'rebase' && !(await askPastAgents(agents, t, 'git.agent.askFiles'))) return
+    await write(() => window.api.gitPanel.continueOperation(root, kind))
+  }
+  const abortOp = async (): Promise<void> => {
+    if (operation === null) return
+    const kind = operation.kind
+    const ok = await confirmModal({ title: t('git.op.abortTitle'), body: t(ABORT_BODY[kind]), ...filesFooter(), confirmLabel: t('git.op.abortConfirm'), cancelFocus: true })
+    if (ok) await write(() => window.api.gitPanel.abortOperation(root, kind))
+  }
+  const skipOp = async (): Promise<void> => {
+    if (operation === null || operation.kind === 'merge') return
+    const kind = operation.kind
+    const ok = await confirmModal({ title: t('git.op.skipTitle'), body: t('git.op.skipBody'), ...filesFooter(), confirmLabel: t('git.op.skipConfirm'), cancelFocus: true })
+    if (ok) await write(() => window.api.gitPanel.skipOperation(root, kind))
+  }
+  /** 해결됨으로 표시, as one write: a file that still holds conflict markers asks first, and Enter keeps it conflicted. */
+  const markDone = (e: GitStatusEntry): Promise<void> =>
+    write(async (): Promise<GitWriteReply> => {
+      const first = await window.api.gitPanel.markResolved(root, { path: e.path, force: false })
+      if (first.ok || first.reason !== 'markers') return first
+      const ok = await confirmModal({ title: t('git.conflict.markersTitle'), body: t('git.conflict.markersBody'), code: e.path, confirmLabel: t('git.conflict.done'), cancelFocus: true })
+      return ok ? window.api.gitPanel.markResolved(root, { path: e.path, force: true }) : CANCELLED
+    })
+  /** A conflicted row's buttons: 내 것으로 and 저쪽 것으로 through git's sides (swapped during a rebase), or 해결됨으로 표시. */
+  const resolveFile = (e: GitStatusEntry, how: 'mine' | 'other' | 'done'): void => {
+    if (how === 'done') void markDone(e)
+    else void write(() => window.api.gitPanel.resolveSide(root, { path: e.path, side: gitSide(operation, how) }))
+  }
   const activate = (item: GitSideItem): void => {
     if (item.kind === 'branch' && !item.row.current) void checkoutRef({ branch: item.row.name })
     if (item.kind === 'remoteBranch' && remoteNames.includes(item.remote)) void checkoutRef({ remote: item.remote, branch: item.name })
@@ -658,11 +816,15 @@ function RepoView({
     const remote = e.remote ?? ''
     if (item.kind === 'branch') {
       if (e.action === 'checkout') void checkoutRef({ branch: item.row.name })
+      if (e.action === 'merge') void startMerge({ branch: item.row.name })
+      if (e.action === 'rebase') void startRebase({ branch: item.row.name })
       if (e.action === 'push') openPushFor(item.row)
       if (e.action === 'rename') void renameBranchRow(item.row)
       if (e.action === 'delete') void deleteBranchRow(item.row)
     } else if (item.kind === 'remoteBranch') {
       if (e.action === 'checkout') void checkoutRef({ remote: item.remote, branch: item.name })
+      if (e.action === 'merge') void startMerge({ remote: item.remote, branch: item.name })
+      if (e.action === 'rebase') void startRebase({ remote: item.remote, branch: item.name })
       if (e.action === 'deleteRemote') void deleteOnRemote(remote, 'branch', item.name)
     } else {
       if (e.action === 'pushTag') void write(() => window.api.gitPanel.push(root, { remote, branches: [], tags: [item.name], force: false }))
@@ -672,21 +834,33 @@ function RepoView({
   }
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const openSideMenu = (item: GitSideItem, x: number, y: number): void => {
-    const items = sideMenu(item, remoteNames, { busy: true }).map(
+    const items = sideMenu(item, remoteNames, { busy: operation !== null || noCommit }).map(
       (e): MenuItem => ({ label: t(MENU_LABEL[e.action], e.remote !== undefined ? { remote: e.remote } : undefined), onSelect: () => runEntry(item, e), danger: e.action === 'delete' || e.action === 'deleteRemote' })
     )
     if (items.length > 0) setMenu({ x, y, items })
   }
-  const openRowMenu = (hash: string, x: number, y: number): void => {
+  const ROW_LABEL: Record<GitRowEntry['action'], MessageKey> = {
+    branchHere: 'git.menu.branchHere',
+    tagHere: 'git.menu.tagHere',
+    merge: 'git.menu.merge',
+    rebase: 'git.menu.rebase',
+    cherryPick: 'git.menu.cherryPick',
+    revert: 'git.menu.revert',
+    reset: 'git.menu.reset'
+  }
+  const runRow = (hash: string, action: GitRowEntry['action']): void => {
     const start = hash === status?.head ? 'HEAD' : hash
-    setMenu({
-      x,
-      y,
-      items: [
-        { label: t('git.menu.branchHere'), onSelect: () => void createBranchAt(start) },
-        { label: t('git.menu.tagHere'), onSelect: () => openTag(start) }
-      ]
-    })
+    if (action === 'branchHere') void createBranchAt(start)
+    if (action === 'tagHere') openTag(start)
+    if (action === 'merge') void startMerge(rowTarget(hash))
+    if (action === 'rebase') void startRebase(rowTarget(hash))
+    if (action === 'cherryPick') void cherryPickAt(hash)
+    if (action === 'revert') void revertAt(hash)
+    if (action === 'reset') setDialog({ kind: 'reset', hash })
+  }
+  const openRowMenu = (hash: string, x: number, y: number): void => {
+    const items = rowMenu(hash, { head: status?.head ?? null, busy: operation !== null || noCommit }).map((e): MenuItem => ({ label: t(ROW_LABEL[e.action]), onSelect: () => runRow(hash, e.action) }))
+    setMenu({ x, y, items })
   }
   const [focusAsk, setFocusAsk] = useState(0)
   const seenAsks = useRef(asks)
@@ -703,6 +877,7 @@ function RepoView({
     if (asks.push !== was.push) openPush()
     if (asks.fetch !== was.fetch) void askFetch()
     if (asks.branch !== was.branch) void createBranchAt(startPoint())
+    if (asks.merge !== was.merge) mergeSelected()
     if (asks.tag !== was.tag) openTag(startPoint())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asks])
@@ -729,6 +904,9 @@ function RepoView({
         onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
         onDiscard={(entries) => void discardFiles(entries)}
         onPicked={onPicked}
+        onResolve={resolveFile}
+        onEdit={(e) => onOpenFile(absPath(root, e.path))}
+        canEdit={(p) => projectRoot !== null && inFolder(projectRoot, absPath(root, p))}
         footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onPush={(req) => write(() => window.api.gitPanel.push(root, req))} onWritten={refresh} />}
       />
     )
@@ -745,76 +923,100 @@ function RepoView({
     )
 
   return (
-    <div className="git-main">
-      <ResizableColumn edge="right" storageKey="astera.git.sidebarW" def={190} min={140} max={360} label={t('git.resizeSidebar')} className="git-side-col">
-        <GitSidebar
+    <>
+      {operation !== null && (
+        <GitOperationBar
+          operation={operation}
+          conflicts={status ? workingLists(status).conflicted.length : 0}
+          writing={writing || running !== null}
+          onContinue={() => void continueOp()}
+          onAbort={() => void abortOp()}
+          onSkip={() => void skipOp()}
+        />
+      )}
+      <div className="git-main">
+        <ResizableColumn edge="right" storageKey="astera.git.sidebarW" def={190} min={140} max={360} label={t('git.resizeSidebar')} className="git-side-col">
+          <GitSidebar
+            statusTotal={total}
+            refs={refs}
+            view={sel?.kind === 'working' ? 'working' : 'history'}
+            onFileStatus={() => setSel({ kind: 'working' })}
+            onHistory={() => undefined}
+            onTip={selectTip}
+            onActivate={activate}
+            onMenu={openSideMenu}
+          />
+        </ResizableColumn>
+        <GitGraph
+          rows={hist.rows}
+          graph={hist.graph}
+          head={status?.head ?? null}
           statusTotal={total}
-          refs={refs}
-          view={sel?.kind === 'working' ? 'working' : 'history'}
-          onFileStatus={() => setSel({ kind: 'working' })}
-          onHistory={() => undefined}
-          onTip={selectTip}
-          onActivate={activate}
-          onMenu={openSideMenu}
+          selected={sel}
+          onSelect={setSel}
+          loading={hist.loading}
+          more={hist.more}
+          onNearEnd={loadMore}
+          reveal={reveal}
+          shown={visible}
+          scope={scope}
+          onScope={chooseScope}
+          onRowMenu={openRowMenu}
         />
-      </ResizableColumn>
-      <GitGraph
-        rows={hist.rows}
-        graph={hist.graph}
-        head={status?.head ?? null}
-        statusTotal={total}
-        selected={sel}
-        onSelect={setSel}
-        loading={hist.loading}
-        more={hist.more}
-        onNearEnd={loadMore}
-        reveal={reveal}
-        shown={visible}
-        scope={scope}
-        onScope={chooseScope}
-        onRowMenu={openRowMenu}
-      />
-      <ResizableColumn edge="left" storageKey="astera.git.detailW" def={330} min={240} max={560} label={t('git.resizeDetail')} className="git-detail-col">
-        <section className="git-right" aria-label={t('git.details.label')}>
-          {writeFailure && <GitWriteError reply={writeFailure.reply} onRetry={writeFailure.again} onDismiss={() => setWriteFailure(null)} />}
-          {right}
-        </section>
-      </ResizableColumn>
-      {dialog?.kind === 'pull' && refs && (
-        <GitPullDialog
-          remotes={refs.remotes}
-          initial={dialog.initial}
-          agents={agents}
-          onSubmit={(req) => {
-            setDialog(null)
-            void write(() => window.api.gitPanel.pull(root, req))
-          }}
-          onCancel={() => setDialog(null)}
-        />
-      )}
-      {dialog?.kind === 'push' && refs && (
-        <GitPushDialog
-          refs={refs}
-          initial={dialog.initial}
-          agents={agents}
-          onSubmit={(req) => {
-            setDialog(null)
-            void write(() => window.api.gitPanel.push(root, req))
-          }}
-          onCancel={() => setDialog(null)}
-        />
-      )}
-      {dialog?.kind === 'tag' && (
-        <GitTagDialog
-          at={dialog.at}
-          onSubmit={(tag) => {
-            setDialog(null)
-            void write(() => window.api.gitPanel.createTag(root, { name: tag.name, at: dialog.at.hash, message: tag.message }))
-          }}
-          onCancel={() => setDialog(null)}
-        />
-      )}
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-    </div>
+        <ResizableColumn edge="left" storageKey="astera.git.detailW" def={330} min={240} max={560} label={t('git.resizeDetail')} className="git-detail-col">
+          <section className="git-right" aria-label={t('git.details.label')}>
+            {writeFailure && <GitWriteError reply={writeFailure.reply} onRetry={writeFailure.again} onDismiss={() => setWriteFailure(null)} />}
+            {right}
+          </section>
+        </ResizableColumn>
+        {dialog?.kind === 'pull' && refs && (
+          <GitPullDialog
+            remotes={refs.remotes}
+            initial={dialog.initial}
+            agents={agents}
+            onSubmit={(req) => {
+              setDialog(null)
+              void write(() => window.api.gitPanel.pull(root, req))
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'push' && refs && (
+          <GitPushDialog
+            refs={refs}
+            initial={dialog.initial}
+            agents={agents}
+            onSubmit={(req) => {
+              setDialog(null)
+              void write(() => window.api.gitPanel.push(root, req))
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'tag' && (
+          <GitTagDialog
+            at={dialog.at}
+            onSubmit={(tag) => {
+              setDialog(null)
+              void write(() => window.api.gitPanel.createTag(root, { name: tag.name, at: dialog.at.hash, message: tag.message }))
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'reset' && (
+          <GitResetDialog
+            target={here}
+            commit={{ hash: dialog.hash, subject: subjectOf(dialog.hash) }}
+            agentLines={discardFooter(agents, t)}
+            onSubmit={(mode) => {
+              setDialog(null)
+              void resetTo(dialog.hash, mode)
+            }}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+        {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      </div>
+    </>
   )
 }
