@@ -76,6 +76,14 @@ describe('WorkingChanges', () => {
     for (const b of busy.match(/<button[^>]*class="git-act[^"]*"[^>]*>/g) ?? []) expect(b).toContain('disabled')
   })
 
+  it('lists the conflicts first, above the staged and unstaged files, so a stop shows them without scrolling', () => {
+    const html = render([staged, loose, clash])
+    const conflicts = html.indexOf('git.working.conflicted')
+    expect(conflicts).toBeGreaterThan(-1)
+    expect(conflicts).toBeLessThan(html.indexOf('git.working.staged'))
+    expect(conflicts).toBeLessThan(html.indexOf('git.working.unstaged'))
+  })
+
   it('offers 편집기로 열기 only for a file the editor can open', () => {
     const a: GitStatusEntry = { path: 'a.txt', index: 'conflicted', worktree: 'conflicted' }
     const b: GitStatusEntry = { path: 'b.txt', index: 'conflicted', worktree: 'conflicted' }

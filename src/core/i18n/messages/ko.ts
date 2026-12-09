@@ -4364,7 +4364,7 @@ export const ko = {
   'git.op.cherryPick': '체리픽하는 중입니다',
   'git.op.revert': '커밋을 되돌리는 중입니다',
   'git.op.conflicts': '충돌 {count}개',
-  'git.op.noConflicts': '충돌을 모두 풀었습니다. 계속을 누르세요.',
+  'git.op.noConflicts': '충돌 난 파일이 없습니다. 계속을 누르세요.',
   'git.op.rebaseSides': '리베이스 중에는 다시 얹는 내 커밋이 내 것, 그 아래 브랜치가 저쪽 것입니다.',
   'git.op.continue': '계속',
   'git.op.skip': '건너뛰기',
@@ -4408,5 +4408,12 @@ export const ko = {
   'git.op.skipConfirm': '건너뛰기',
   'git.conflict.markersTitle': '충돌 표시가 남아 있습니다',
   'git.conflict.markersBody': '이 파일에 아직 <<<<<<< 와 >>>>>>> 줄이 있습니다. 그래도 해결됨으로 표시할까요?',
-  'git.agent.askFiles': '이 작업은 작업 트리의 파일을 바꿉니다. 그래도 진행할까요?'
+  'git.agent.askFiles': '이 작업은 작업 트리의 파일을 바꿉니다. 그래도 진행할까요?',
+  'git.op.empty': '커밋할 변경이 남지 않았습니다. 건너뛰기나 중단을 누르세요.',
+  'git.op.rebaseStepDetached': '리베이스하는 중입니다 ({step}/{total})',
+  'git.write.edited': '이 파일은 손으로 고친 것으로 보여서 어느 쪽도 고르지 않았습니다.',
+  'git.write.empty': '커밋할 변경이 남지 않아서 멈췄습니다. 위의 건너뛰기로 이 커밋을 빼거나 중단을 누르세요.',
+  'git.conflict.editedTitle': '고친 내용을 버릴까요?',
+  'git.conflict.editedBody': '이 파일에는 충돌 표시가 없고 양쪽 어느 쪽 내용과도 다릅니다. 손으로 고친 것으로 보입니다. 한쪽을 고르면 고친 내용이 사라지고 되찾을 수 없습니다.',
+  'git.reset.hardUntracked': '추적하지 않는 파일도 이 커밋에 같은 이름의 파일이 있으면 그 내용으로 덮어씁니다.'
 } as const

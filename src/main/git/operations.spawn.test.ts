@@ -35,7 +35,7 @@ describe('the git the Git panel merges, rebases and resets with', () => {
     ] as const) {
       const r = recorder()
       await go(r)
-      expect(writeOf(r.calls, word).opts?.env).toMatchObject({ GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: ':' })
+      expect(writeOf(r.calls, word).opts?.env).toMatchObject({ GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: ':', GIT_TERMINAL_PROMPT: '0' })
     }
     const m = recorder()
     await merge('C:/repo', { target: { branch: 'feature' }, noFf: true }, m.run)
@@ -77,7 +77,7 @@ describe('the git the Git panel merges, rebases and resets with', () => {
     expect(cont.args.slice(-2)).toEqual(['rebase', '--continue'])
     expect(cont.opts?.env).toMatchObject({ GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: ':' })
     const s = await stopped('rebase')
-    expect(await skipOperation('C:/repo', 'rebase', s.run)).toEqual({ ok: true })
+    expect(await skipOperation('C:/repo', { kind: 'rebase', step: null, commit: null }, s.run)).toEqual({ ok: true })
     expect(writeOf(s.calls, '--skip').opts?.env).toMatchObject({ GIT_EDITOR: ':' })
   })
 })

@@ -1,19 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import type { GitCommitRow, GitRefChip } from '../../../core/git/panelTypes'
-import { absPath, gitSide, mergeTargetOf, targetLabel } from './gitOperations'
+import { absPath, mergeTargetOf, targetLabel } from './gitOperations'
 
 const row = (refs: GitRefChip[]): GitCommitRow => ({ hash: 'abcdef1234567890', parents: ['p'], author: 'a', email: 'e', time: 0, subject: 's', refs })
 
 describe('gitOperations', () => {
-  it('maps mine to ours and other to theirs, swapped during a rebase', () => {
-    expect(gitSide({ kind: 'merge' }, 'mine')).toBe('ours')
-    expect(gitSide({ kind: 'merge' }, 'other')).toBe('theirs')
-    expect(gitSide({ kind: 'cherryPick' }, 'mine')).toBe('ours')
-    expect(gitSide({ kind: 'rebase', branch: 'feature', step: 1, total: 2 }, 'mine')).toBe('theirs')
-    expect(gitSide({ kind: 'rebase', branch: null, step: null, total: null }, 'other')).toBe('ours')
-    expect(gitSide(null, 'mine')).toBe('ours')
-  })
-
   it('merges a local branch chip that is not the current branch first', () => {
     const r = row([{ kind: 'head', name: 'HEAD' }, { kind: 'branch', name: 'main', current: true }, { kind: 'remote', name: 'origin/topic' }, { kind: 'branch', name: 'topic' }])
     expect(mergeTargetOf(r, 'main', ['origin'])).toEqual({ branch: 'topic' })

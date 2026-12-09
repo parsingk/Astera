@@ -39,7 +39,7 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     readRemoteNames: vi.fn(async () => ['origin', 'mirror']),
     readPullRebase: vi.fn(async () => true),
     readOperation: vi.fn(async () => ({ kind: 'merge' as const })),
-    readLeaving: vi.fn(async () => 2),
+    readLeaving: vi.fn(async () => ({ commits: 2, untracked: [] })),
   }
   const ok = { ok: true } as const
   const writes = {
@@ -440,7 +440,7 @@ describe('Git panel write IPC', () => {
     await expect(call('gitPanel.leaving', root, 'HEAD~1')).rejects.toThrow()
     await expect(call('gitPanel.leaving', root, '--all')).rejects.toThrow()
     expect(reads.readLeaving).not.toHaveBeenCalled()
-    expect(await call('gitPanel.leaving', root, 'a'.repeat(40))).toBe(2)
+    expect(await call('gitPanel.leaving', root, 'a'.repeat(40))).toEqual({ commits: 2, untracked: [] })
     expect(await call('gitPanel.operation', root)).toEqual({ kind: 'merge' })
   })
 
@@ -474,26 +474,32 @@ describe('Git panel write IPC', () => {
 
   it('refuses a skip of a merge, an unknown kind and a path outside the work tree', async () => {
     const { call, operations, events } = setup({ allowed: ['/repo'] })
-    await expect(call('gitPanel.skipOperation', root, 'merge')).rejects.toThrow()
+    const H = 'a'.repeat(40)
+    for (const stop of ['cherryPick', { kind: 'merge', step: null, commit: null }, { kind: 'rebase', step: 'two', commit: null }, { kind: 'cherryPick', step: null, commit: 'HEAD' }, { kind: 'rebase', step: 1.5, commit: null }]) {
+      await expect(call('gitPanel.skipOperation', root, stop)).rejects.toThrow()
+    }
     for (const kind of ['bisect', '', null]) {
       await expect(call('gitPanel.continueOperation', root, kind)).rejects.toThrow()
       await expect(call('gitPanel.abortOperation', root, kind)).rejects.toThrow()
     }
     for (const p of ['../x.txt', P('/elsewhere/x.txt'), '']) {
-      await expect(call('gitPanel.resolveSide', root, { path: p, side: 'ours' })).rejects.toThrow()
+      await expect(call('gitPanel.resolveSide', root, { path: p, pick: 'mine', kind: 'merge', force: false })).rejects.toThrow()
       await expect(call('gitPanel.markResolved', root, { path: p, force: false })).rejects.toThrow()
     }
-    await expect(call('gitPanel.resolveSide', root, { path: 'a.txt', side: 'mine' })).rejects.toThrow()
+    await expect(call('gitPanel.resolveSide', root, { path: 'a.txt', pick: 'ours', kind: 'merge', force: false })).rejects.toThrow()
+    await expect(call('gitPanel.resolveSide', root, { path: 'a.txt', pick: 'mine', kind: 'bisect', force: false })).rejects.toThrow()
+    await expect(call('gitPanel.resolveSide', root, { path: 'a.txt', pick: 'mine', kind: 'merge', force: 'yes' })).rejects.toThrow()
     await expect(call('gitPanel.markResolved', root, { path: 'a.txt', force: 'yes' })).rejects.toThrow()
     noCall(operations)
     expect(events).toEqual([])
     await call('gitPanel.continueOperation', root, 'rebase')
     await call('gitPanel.abortOperation', root, 'merge')
-    await call('gitPanel.skipOperation', root, 'cherryPick')
-    await call('gitPanel.resolveSide', root, { path: 'a.txt', side: 'theirs' })
+    await call('gitPanel.skipOperation', root, { kind: 'cherryPick', step: null, commit: H })
+    await call('gitPanel.resolveSide', root, { path: 'a.txt', pick: 'other', kind: null, force: true })
     await call('gitPanel.markResolved', root, { path: 'a.txt', force: true })
     await new Promise((r) => setTimeout(r, 0))
-    expect(operations.resolveSide).toHaveBeenCalledWith(root, { path: 'a.txt', side: 'theirs' })
+    expect(operations.skipOperation).toHaveBeenCalledWith(root, { kind: 'cherryPick', step: null, commit: H })
+    expect(operations.resolveSide).toHaveBeenCalledWith(root, { path: 'a.txt', pick: 'other', kind: null, force: true })
     expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['continue', 'abort', 'skip', 'resolve', 'resolve'])
   })
 

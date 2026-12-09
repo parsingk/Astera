@@ -156,8 +156,11 @@ export type GitWriteKind =
  *  went stale); exists: a local branch of that name tracks something else; cancelled: the person stopped a fetch (the
  *  panel shows nothing); conflicts: the write stopped with conflicted files and the operation is in progress; moved: the
  *  repository is not in the state the panel showed, so nothing was done; markers: the file still holds conflict
- *  markers (send again with force to mark it anyway); failed: anything else, with git's output. */
-export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'unreachable' | 'rejected' | 'exists' | 'cancelled' | 'conflicts' | 'moved' | 'markers' | 'failed'
+ *  markers (send again with force to mark it anyway); edited: the conflicted file was changed by hand, so taking a side
+ *  would throw that away (send again with force to take it anyway); empty: a cherry-pick or revert stopped with nothing
+ *  left to commit (the change is already there), which only a skip or an abort ends; failed: anything else, with git's
+ *  output. */
+export type GitWriteFailure = 'locked' | 'identity' | 'stale' | 'split' | 'unreachable' | 'rejected' | 'exists' | 'cancelled' | 'conflicts' | 'moved' | 'markers' | 'edited' | 'empty' | 'failed'
 export type GitWriteReply = { ok: true } | { ok: false; reason: GitWriteFailure; output: string }
 
 /** Picked rows of the diff the person saw (`shown`, as the diff tab got it), by the diff's line index. main reads the
@@ -223,9 +226,22 @@ export interface GitRemoteRef {
 }
 
 /** A merge, rebase, cherry-pick or revert stopped part way (design §9): from MERGE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD
- *  and the rebase folders. A rebase names the branch it rewrites (null for a detached HEAD) and its step of total. */
+ *  and the rebase folders. A rebase names the branch it rewrites (null for a detached HEAD) and its step of total. A
+ *  cherry-pick or revert names the commit it applies (null when unreadable) and whether nothing is left to commit
+ *  (`empty`: the index matches HEAD, so git cannot continue; only a skip or an abort ends it). */
 export type GitOperationKind = 'merge' | 'rebase' | 'cherryPick' | 'revert'
-export type GitOperation = { kind: 'merge' | 'cherryPick' | 'revert' } | { kind: 'rebase'; branch: string | null; step: number | null; total: number | null }
+export type GitOperation =
+  | { kind: 'merge' }
+  | { kind: 'cherryPick' | 'revert'; commit: string | null; empty: boolean }
+  | { kind: 'rebase'; branch: string | null; step: number | null; total: number | null }
+
+/** Where a stopped rebase, cherry-pick or revert stands, as the panel showed it: a skip sent with it is refused when the
+ *  repository has moved on (a rebase at another step, a pick of another commit). */
+export type GitOperationStop = { kind: Exclude<GitOperationKind, 'merge'>; step: number | null; commit: string | null }
+
+/** What a hard reset to a commit loses besides the uncommitted changes the status lists: how many commits leave the
+ *  branch, and the untracked or ignored files the commit holds a file of the same name for, which it writes over. */
+export type GitResetLoss = { commits: number; untracked: string[] }
 
 /** A branch, a remote branch on a configured remote, or a commit: what a merge or rebase takes. */
 export type GitRefTarget = { branch: string } | { remote: string; branch: string } | { commit: string }

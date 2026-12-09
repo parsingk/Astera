@@ -48,8 +48,20 @@ async function failure(root: string, r: { stdout: string; stderr: string }, run:
  *  `conflicts`, asked of `ls-files -u`, which no language changes; any other reply stays as it is. */
 export async function withConflicts(root: string, reply: GitWriteReply, run: Run): Promise<GitWriteReply> {
   if (reply.ok || reply.reason !== 'failed') return reply
+  return (await hasUnmerged(root, run)) ? { ...reply, reason: 'conflicts' } : reply
+}
+
+async function hasUnmerged(root: string, run: Run): Promise<boolean> {
   const r = await run(['ls-files', '-u', '-z'], writeOpts(root))
-  return r.ok && r.stdout !== '' ? { ...reply, reason: 'conflicts' } : reply
+  return r.ok && r.stdout !== ''
+}
+
+/** A merge, rebase, cherry-pick, revert or pull, which may stop on conflicts: `conflicts` only when the conflicted files
+ *  came from it. One git refuses because files were conflicted already stays `failed`, with git's words. */
+export async function startStopping(root: string, run: Run, start: () => Promise<GitWriteReply>): Promise<GitWriteReply> {
+  const before = await hasUnmerged(root, run)
+  const reply = await start()
+  return before ? reply : withConflicts(root, reply, run)
 }
 
 async function lockHeld(root: string, run: Run): Promise<boolean> {

@@ -97,9 +97,11 @@ describe('the git the Git panel reads with', () => {
     expect(r.calls[0]).toEqual(['rev-parse', '--git-path', 'MERGE_HEAD', '--git-path', 'CHERRY_PICK_HEAD', '--git-path', 'REVERT_HEAD', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply'])
   })
 
-  it('counts the commits leaving the branch with rev-list', async () => {
+  it('counts the commits leaving the branch with rev-list, and lists what the commit has and the index lacks', async () => {
     const r = recorder('3' + String.fromCharCode(10))
-    expect(await readLeaving('C:/repo', HASH, r.run)).toBe(3)
+    expect(await readLeaving('C:/repo', HASH, r.run)).toEqual({ commits: 3, untracked: [] })
     expect(r.calls[0]).toEqual(['rev-list', '--count', `${HASH}..HEAD`])
+    expect(r.calls[1]).toEqual(expect.arrayContaining(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', HASH, '--']))
+    expect(r.calls[1].slice(-2)).toEqual([HASH, '--'])
   })
 })

@@ -4121,7 +4121,7 @@ export const ja: Catalog = {
   'git.write.running.skip': 'スキップしています…',
   'git.write.conflicts': '競合で止まりました。競合の一覧でファイルごとに選んでから、上の続行を押してください。',
   'git.write.moved': 'その間にリポジトリの状態が変わったため、何もしませんでした。読み直した画面を見てから、もう一度行ってください。',
-  'git.write.markers': 'このファイルにはまだ競合の印が残っています。',
+  'git.write.markers': 'このファイルにはまだ競合マーカーが残っています。',
   'git.menu.merge': '現在のブランチにマージ…',
   'git.menu.rebase': '現在のブランチをこの上にリベース…',
   'git.menu.cherryPick': 'チェリーピック…',
@@ -4133,7 +4133,7 @@ export const ja: Catalog = {
   'git.op.cherryPick': 'チェリーピック中です',
   'git.op.revert': 'コミットを取り消し中です',
   'git.op.conflicts': '競合 {count} 件',
-  'git.op.noConflicts': '競合はすべて解決しました。続行を押してください。',
+  'git.op.noConflicts': '競合しているファイルはありません。続行を押してください。',
   'git.op.rebaseSides': 'リベース中は、載せ直している自分のコミットが自分側、その下のブランチが相手側です。',
   'git.op.continue': '続行',
   'git.op.skip': 'スキップ',
@@ -4177,5 +4177,12 @@ export const ja: Catalog = {
   'git.op.skipConfirm': 'スキップ',
   'git.conflict.markersTitle': '競合マーカーが残っています',
   'git.conflict.markersBody': 'このファイルにはまだ <<<<<<< と >>>>>>> の行があります。それでも解決済みにしますか？',
-  'git.agent.askFiles': 'この操作は作業ツリーのファイルを変えます。それでも進めますか？'
+  'git.agent.askFiles': 'この操作は作業ツリーのファイルを変えます。それでも進めますか？',
+  'git.op.empty': 'コミットする変更が残っていません。スキップか中止を押してください。',
+  'git.op.rebaseStepDetached': 'リベース中です ({step}/{total})',
+  'git.write.edited': 'このファイルは手で直したように見えるため、どちらの側も選びませんでした。',
+  'git.write.empty': 'コミットする変更が残らなかったため止まりました。上のスキップでこのコミットを外すか、中止を押してください。',
+  'git.conflict.editedTitle': '直した内容を破棄しますか？',
+  'git.conflict.editedBody': 'このファイルには競合マーカーがなく、どちらの側の内容とも違います。手で直したように見えます。片方を選ぶと直した内容は消え、取り戻せません。',
+  'git.reset.hardUntracked': '追跡していないファイルも、このコミットに同じ名前のファイルがあればその内容で上書きします。'
 }

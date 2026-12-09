@@ -12,6 +12,7 @@ import {
   type GitDiffTarget,
   type GitLinesRequest,
   type GitOperationKind,
+  type GitOperationStop,
   type GitPullRequest,
   type GitPushRequest,
   type GitRefTarget,
@@ -151,6 +152,17 @@ const OPERATION_KINDS: readonly GitOperationKind[] = ['merge', 'rebase', 'cherry
 function operationKind(v: unknown): GitOperationKind {
   if (OPERATION_KINDS.includes(v as GitOperationKind)) return v as GitOperationKind
   throw new Error('gitPanel: kind must be merge, rebase, cherryPick or revert')
+}
+
+/** Where a skipped rebase, cherry-pick or revert stood as the panel showed it: a rebase step (a whole number or null)
+ *  and the picked commit (a hash or null). */
+function operationStop(v: unknown): GitOperationStop {
+  const o = obj(v, 'skip request')
+  const kind = operationKind(o.kind)
+  if (kind === 'merge') throw new Error('gitPanel: a merge has no step to skip')
+  if (o.step !== null && !Number.isInteger(o.step)) throw new Error('gitPanel: step must be a whole number or null')
+  if (o.commit !== null && !(typeof o.commit === 'string' && HASH.test(o.commit))) throw new Error('gitPanel: commit must be a hash or null')
+  return { kind, step: o.step as number | null, commit: o.commit as string | null }
 }
 
 /** Where a new branch or tag starts: HEAD or a commit hash, never a name git could read another way. */
@@ -497,20 +509,21 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     return queue.run(r, 'abort', () => operations.abortOperation(r, k))
   })
 
-  ipcMain.handle('gitPanel.skipOperation', async (_e, root, kind) => {
+  ipcMain.handle('gitPanel.skipOperation', async (_e, root, shown) => {
     const r = await writeRoot(root)
-    const k = operationKind(kind)
-    if (k === 'merge') throw new Error('gitPanel: a merge has no step to skip')
-    return queue.run(r, 'skip', () => operations.skipOperation(r, k))
+    const stop = operationStop(shown)
+    return queue.run(r, 'skip', () => operations.skipOperation(r, stop))
   })
 
   ipcMain.handle('gitPanel.resolveSide', async (_e, root, req) => {
     const r = await writeRoot(root)
     const o = obj(req, 'resolve request')
     const file = inside(r, o.path)
-    if (o.side !== 'ours' && o.side !== 'theirs') throw new Error('gitPanel: side must be ours or theirs')
-    const side = o.side
-    return queue.run(r, 'resolve', () => operations.resolveSide(r, { path: file, side }))
+    if (o.pick !== 'mine' && o.pick !== 'other') throw new Error('gitPanel: pick must be mine or other')
+    const pick = o.pick
+    const kind = o.kind === null ? null : operationKind(o.kind)
+    const force = bool(o.force, 'force')
+    return queue.run(r, 'resolve', () => operations.resolveSide(r, { path: file, pick, kind, force }))
   })
 
   ipcMain.handle('gitPanel.markResolved', async (_e, root, req) => {

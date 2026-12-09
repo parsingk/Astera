@@ -17,12 +17,15 @@ const button = (html: string, label: string): string => {
   return at < 0 ? '' : html.slice(html.lastIndexOf('<button', at), at + 1)
 }
 
+const PICK: GitOperation = { kind: 'cherryPick', commit: 'a'.repeat(40), empty: false }
+
 describe('GitOperationBar', () => {
   it('names a rebase with its branch and step, and says which side is mine', () => {
     const html = render({ kind: 'rebase', branch: 'feature', step: 2, total: 5 })
     expect(html).toContain('git.op.rebaseStep{&quot;branch&quot;:&quot;feature&quot;,&quot;step&quot;:2,&quot;total&quot;:5}')
     expect(html).toContain('git.op.rebaseSides')
     expect(render({ kind: 'rebase', branch: null, step: null, total: null })).toContain('git.op.rebase<')
+    expect(render({ kind: 'rebase', branch: null, step: 2, total: 5 })).toContain('git.op.rebaseStepDetached{&quot;step&quot;:2,&quot;total&quot;:5}')
     expect(render({ kind: 'merge' })).not.toContain('git.op.rebaseSides')
     expect(render({ kind: 'merge' })).toContain('git.op.merge')
   })
@@ -39,13 +42,21 @@ describe('GitOperationBar', () => {
 
   it('offers 건너뛰기 for a rebase, cherry-pick or revert, never for a merge', () => {
     expect(render({ kind: 'merge' })).not.toContain('git.op.skip')
-    for (const op of [{ kind: 'rebase', branch: 'f', step: 1, total: 1 }, { kind: 'cherryPick' }, { kind: 'revert' }] as GitOperation[]) {
+    for (const op of [{ kind: 'rebase', branch: 'f', step: 1, total: 1 }, PICK, { ...PICK, kind: 'revert' }] as GitOperation[]) {
       expect(button(render(op), 'git.op.skip')).not.toBe('')
     }
   })
 
+  it('says a pick left with nothing to commit can only be skipped or aborted, with 계속 off', () => {
+    const html = render({ ...PICK, empty: true }, 0)
+    expect(html).toContain('git.op.empty')
+    expect(html).not.toContain('git.op.noConflicts')
+    expect(button(html, 'git.op.continue')).toContain('disabled')
+    expect(button(html, 'git.op.skip')).not.toContain('disabled')
+  })
+
   it('turns every button off while a write runs', () => {
-    const html = render({ kind: 'cherryPick' }, 0, true)
+    const html = render(PICK, 0, true)
     const buttons = html.match(/<button[^>]*>/g) ?? []
     expect(buttons).toHaveLength(3)
     for (const b of buttons) expect(b).toContain('disabled')

@@ -62,8 +62,8 @@ export function GitPullDialog({
         </div>
         {footer !== undefined && (
           <div className="git-dialog-agents">
-            {footer.split('\n').map((line) => (
-              <span key={line} className="modal-hint">
+            {footer.split('\n').map((line, i) => (
+              <span key={i} className="modal-hint">
                 {line}
               </span>
             ))}

@@ -42,6 +42,12 @@ describe('GitWriteError', () => {
     expect(render('markers')).toContain('git.write.markers')
     expect(render('markers')).not.toContain('git.write.retry')
   })
+  it('says a hand edit or an empty pick, offering no retry', () => {
+    expect(render('edited')).toContain('git.write.edited')
+    expect(render('edited')).not.toContain('git.write.retry')
+    expect(render('empty', 'The previous cherry-pick is now empty')).toContain('git.write.empty')
+    expect(render('empty')).not.toContain('git.write.retry')
+  })
   it('offers a retry for a lock or a refusal only, and always a close', () => {
     expect(render('locked')).toContain('git.write.retry')
     expect(render('failed')).toContain('git.write.retry')

@@ -7,7 +7,7 @@ import { git, GIT_WRITE_TIMEOUT_MS } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF } from '../../core/git/changes'
 import { pushFailure } from '../../core/git/writeReply'
 import type { GitPullRequest, GitPushRequest, GitRemoteRef, GitWriteReply } from '../../core/git/panelTypes'
-import { thrown, withConflicts, write, type Run } from './writes'
+import { startStopping, thrown, write, type Run } from './writes'
 
 const OK: GitWriteReply = { ok: true }
 const NUL = String.fromCharCode(0)
@@ -52,11 +52,12 @@ export async function fetch(root: string, o: { prune: boolean }, signal: AbortSi
 
 /** A remote's branch into the current branch, merged or rebased. `--no-edit`: a merge commit takes git's message, as no
  *  editor can open here. The branch goes as its full ref: git would take a tag of the same name first. A pull that stops
- *  on conflicts answers `conflicts`. */
+ *  on conflicts answers `conflicts`; one git refuses because files were conflicted already stays `failed`. */
 export async function pull(root: string, req: GitPullRequest, run: Run = git): Promise<GitWriteReply> {
   try {
     const mode = req.rebase ? '--rebase' : '--no-rebase'
-    return await withConflicts(root, await write(root, ['pull', '--no-edit', mode, req.remote, HEADS + req.branch], run, { env: await networkEnv(root, run) }), run)
+    const env = await networkEnv(root, run)
+    return await startStopping(root, run, () => write(root, ['pull', '--no-edit', mode, req.remote, HEADS + req.branch], run, { env }))
   } catch (e) {
     return thrown(e)
   }

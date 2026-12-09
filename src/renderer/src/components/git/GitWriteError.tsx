@@ -19,6 +19,8 @@ const REASON: Record<Failed['reason'], MessageKey> = {
   conflicts: 'git.write.conflicts',
   moved: 'git.write.moved',
   markers: 'git.write.markers',
+  edited: 'git.write.edited',
+  empty: 'git.write.empty',
   stale: 'git.lines.stale'
 }
 

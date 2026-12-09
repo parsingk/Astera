@@ -1,12 +1,6 @@
-// What the Git panel's merge, rebase and conflict controls mean in git's terms (git panel design §9). Pure.
-import type { GitCommitRow, GitOperation, GitRefTarget } from '../../../core/git/panelTypes'
-
-/** git's side for the person's pick: swapped during a rebase, where git's "ours" is the branch being rebased onto and
- *  "theirs" the person's own commit being replayed. */
-export function gitSide(op: GitOperation | null, pick: 'mine' | 'other'): 'ours' | 'theirs' {
-  const mine = op?.kind === 'rebase' ? 'theirs' : 'ours'
-  return pick === 'mine' ? mine : mine === 'ours' ? 'theirs' : 'ours'
-}
+// What the Git panel's merge, rebase and conflict controls mean in git's terms (git panel design §9). Pure. Which git
+// side a pick of 내 것으로 or 저쪽 것으로 takes is decided in main (core/git/operation.ts gitSide).
+import type { GitCommitRow, GitRefTarget } from '../../../core/git/panelTypes'
 
 /** What the toolbar's 병합 merges for a selected row: a local branch on it that is not the current one, else a branch of
  *  a configured remote on it (the longest remote name that fits, as a remote's name may hold a slash), else the hash. */

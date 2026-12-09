@@ -16,12 +16,15 @@ import type {
   GitDiffTarget,
   GitLogPage,
   GitOperation,
+  GitResetLoss,
   GitSidebarRefs,
   GitStatusSummary,
   GitWorkTree,
 } from '../../core/git/panelTypes'
 
 type Run = typeof git
+
+const NUL = String.fromCharCode(0)
 
 const READ_TIMEOUT_MS = 30_000
 const opts = (cwd: string): { cwd: string; timeoutMs: number; trim: false } => ({ cwd, timeoutMs: READ_TIMEOUT_MS, trim: false })
@@ -113,14 +116,30 @@ export async function readOperation(root: string, run: Run = git): Promise<GitOp
   } else if (await exists(path.join(rebaseApply, 'rebasing'))) {
     rebase = { headName: await text(path.join(rebaseApply, 'head-name')), step: await text(path.join(rebaseApply, 'next')), total: await text(path.join(rebaseApply, 'last')) }
   }
-  return operationFrom({ mergeHead: await exists(mergeHead), cherryPickHead: await exists(cherryPickHead), revertHead: await exists(revertHead), rebase })
+  const files: GitOperationFiles = { mergeHead: await exists(mergeHead), cherryPickHead: await exists(cherryPickHead), revertHead: await exists(revertHead), rebase }
+  if (!files.rebase && !files.mergeHead && (files.cherryPickHead || files.revertHead)) {
+    // The commit being applied, and whether anything is left to commit: an index that matches HEAD (no conflicted file
+    // either, which diff counts as a difference) leaves git nothing to continue with
+    files.head = await text(files.cherryPickHead ? cherryPickHead : revertHead)
+    files.empty = (await run([...NO_INDEX_WRITE, 'diff', '--cached', '--quiet', 'HEAD', '--'], opts(root))).ok
+  }
+  return operationFrom(files)
 }
 
-/** How many commits HEAD has that `hash` lacks: what a reset to `hash` takes off the branch. */
-export async function readLeaving(root: string, hash: string, run: Run = git): Promise<number | null> {
-  const r = await run(['rev-list', '--count', `${hash}..HEAD`], opts(root))
-  const n = r.ok ? Number(r.stdout.trim()) : NaN
-  return Number.isInteger(n) ? n : null
+/** What a hard reset to `hash` loses besides the uncommitted changes: how many commits HEAD has that `hash` lacks, and
+ *  the files `hash` holds that the index does not but the work tree does (untracked or ignored), which the reset writes
+ *  over. */
+export async function readLeaving(root: string, hash: string, run: Run = git): Promise<GitResetLoss | null> {
+  const [count, missing] = await Promise.all([
+    run(['rev-list', '--count', `${hash}..HEAD`], opts(root)),
+    // From the commit to the index: a file the commit has and the index lacks shows as deleted
+    run([...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', hash, '--'], opts(root))
+  ])
+  const n = count.ok ? Number(count.stdout.trim()) : NaN
+  if (!Number.isInteger(n) || !missing.ok) return null
+  const names = missing.stdout.split(NUL).filter((p) => p !== '')
+  const present = await Promise.all(names.map((p) => fs.lstat(path.join(root, p)).then(() => true, () => false)))
+  return { commits: n, untracked: names.filter((_, i) => present[i]) }
 }
 
 /** A commit's detail and its files against its first parent (a root commit against the empty tree). */

@@ -11,12 +11,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, GitBranch, GitCommitHorizontal, GitMerge, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
 import { GIT_LOG_MAX_COUNT, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitDiffTarget, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
+import { stopOf } from '../../../../core/git/operation'
 import { badRefName } from '../../../../core/git/refName'
 import type { ProjectRepo } from '../../hooks/useProjectRepo'
 import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
 import { thrownWrite } from '../../lib/gitWriteFailure'
 import { askPastAgents, discardFooter, inFolder, type GitAgent } from '../../lib/gitAgents'
-import { absPath, gitSide, mergeTargetOf, targetLabel } from '../../lib/gitOperations'
+import { absPath, mergeTargetOf, targetLabel } from '../../lib/gitOperations'
 import { defaultRemote, pullDefaults, pushAfterCommit, upstreamRemote } from '../../lib/gitRemoteModel'
 import { rowMenu, sideMenu, type GitMenuEntry, type GitRowEntry, type GitSideItem } from '../../lib/gitMenus'
 import { confirmModal, confirmModalWithChoices, confirmModalWithInput } from '../../lib/confirm'
@@ -32,7 +33,7 @@ import { GitOperationBar } from './GitOperationBar'
 import { GitPicker, GitPickerMenu, sameRoot } from './GitPicker'
 import { GitPullDialog } from './GitPullDialog'
 import { GitPushDialog } from './GitPushDialog'
-import { GitResetDialog } from './GitResetDialog'
+import { GitResetDialog, hardResetQuestion } from './GitResetDialog'
 import { GitTagDialog } from './GitTagDialog'
 import { GitSidebar } from './GitSidebar'
 import { GitWriteError } from './GitWriteError'
@@ -201,7 +202,7 @@ export function GitPanel({
           <GitCommitHorizontal size={14} />
           {t('git.toolbar.commit')}
         </button>
-        <button type="button" className="git-tool" disabled={root === null || running !== null || info.detached || info.remotes === 0} onClick={() => ask('pull')}>
+        <button type="button" className="git-tool" disabled={root === null || running !== null || info.detached || info.remotes === 0 || info.operation} onClick={() => ask('pull')}>
           <Download size={14} />
           {t('git.toolbar.pull')}
           {info.behind > 0 && <span className="git-tool-count">↓{info.behind}</span>}
@@ -701,10 +702,11 @@ function RepoView({
   // folder in its footer. One that stops on conflicts opens the conflict list (write, above).
   /** The current branch, as the questions name it. */
   const here = status?.branch ?? 'HEAD'
-  /** The agent sessions in the folder and what the write does to the work tree, for a question's footer. */
-  const filesFooter = (): { footer?: string } => {
+  /** The agent sessions in the folder and what the write does to the work tree, for a question's footer. With sessions
+   *  named, Enter cancels, as askPastAgents does. */
+  const filesFooter = (): { footer?: string; cancelFocus?: boolean } => {
     const lines = discardFooter(agents, t)
-    return lines !== undefined ? { footer: `${lines}\n${t('git.agent.askFiles')}` } : {}
+    return lines !== undefined ? { footer: `${lines}\n${t('git.agent.askFiles')}`, cancelFocus: true } : {}
   }
   const subjectOf = (hash: string): string => hist.rows.find((r) => r.hash === hash)?.subject ?? ''
   const commitLine = (hash: string): string => `${hash.slice(0, 8)} ${subjectOf(hash)}`.trim()
@@ -713,25 +715,15 @@ function RepoView({
     const row = hist.rows.find((r) => r.hash === hash)
     return row ? mergeTargetOf(row, status?.branch ?? null, remoteNames) : { commit: hash }
   }
-  /** After the reset dialog. A hard reset asks again, naming the files whose changes go and how many commits leave the
-   *  branch; with neither, nothing is lost and it asks only past the agent sessions, as it still rewrites working files
-   *  (design §11.2). Enter keeps everything. */
+  /** After the reset dialog. A hard reset asks again, naming the files whose changes go (untracked ones the commit writes
+   *  over among them) and how many commits leave the branch; with none, nothing is lost and it asks only past the agent
+   *  sessions, as it still rewrites working files (design §11.2). Enter keeps everything. */
   const resetTo = async (hash: string, mode: GitResetMode): Promise<void> => {
     if (mode === 'hard') {
-      const files = (status?.entries ?? []).filter((e) => e.worktree !== 'untracked').map((e) => e.path)
-      const leaving = await window.api.gitPanel.leaving(root, hash).catch(() => null)
-      const body = [files.length > 0 ? t('git.reset.hardFiles') : '', leaving !== null && leaving > 0 ? t('git.reset.hardCommits', { count: leaving, target: here }) : '']
-        .filter((line) => line !== '')
-        .join(' ')
-      if (body !== '') {
-        const ok = await confirmModal({
-          title: t(files.length > 0 ? 'git.reset.hardTitle' : 'git.reset.title'),
-          body,
-          ...(files.length > 0 ? { code: files.join('\n') } : {}),
-          ...filesFooter(),
-          confirmLabel: t('git.confirm.reset'),
-          cancelFocus: true
-        })
+      const loss = await window.api.gitPanel.leaving(root, hash).catch(() => null)
+      const question = hardResetQuestion(status, loss, here, t)
+      if (question !== null) {
+        const ok = await confirmModal({ ...question, ...filesFooter(), confirmLabel: t('git.confirm.reset'), cancelFocus: true })
         if (!ok) return
       } else if (!(await askPastAgents(agents, t, 'git.agent.askFiles'))) return
     }
@@ -780,11 +772,12 @@ function RepoView({
     const ok = await confirmModal({ title: t('git.op.abortTitle'), body: t(ABORT_BODY[kind]), ...filesFooter(), confirmLabel: t('git.op.abortConfirm'), cancelFocus: true })
     if (ok) await write(() => window.api.gitPanel.abortOperation(root, kind))
   }
+  /** The bar's 건너뛰기, for the step it showed: main refuses it if the repository has moved on since. */
   const skipOp = async (): Promise<void> => {
-    if (operation === null || operation.kind === 'merge') return
-    const kind = operation.kind
+    const stop = stopOf(operation)
+    if (stop === null) return
     const ok = await confirmModal({ title: t('git.op.skipTitle'), body: t('git.op.skipBody'), ...filesFooter(), confirmLabel: t('git.op.skipConfirm'), cancelFocus: true })
-    if (ok) await write(() => window.api.gitPanel.skipOperation(root, kind))
+    if (ok) await write(() => window.api.gitPanel.skipOperation(root, stop))
   }
   /** 해결됨으로 표시, as one write: a file that still holds conflict markers asks first, and Enter keeps it conflicted. */
   const markDone = (e: GitStatusEntry): Promise<void> =>
@@ -794,10 +787,19 @@ function RepoView({
       const ok = await confirmModal({ title: t('git.conflict.markersTitle'), body: t('git.conflict.markersBody'), code: e.path, confirmLabel: t('git.conflict.done'), cancelFocus: true })
       return ok ? window.api.gitPanel.markResolved(root, { path: e.path, force: true }) : CANCELLED
     })
-  /** A conflicted row's buttons: 내 것으로 and 저쪽 것으로 through git's sides (swapped during a rebase), or 해결됨으로 표시. */
+  /** 내 것으로 or 저쪽 것으로, as one write, with the operation the panel shows (main maps the pick to git's side and
+   *  refuses if another is in progress). A file changed by hand asks first, and Enter keeps it. */
+  const takeSide = (e: GitStatusEntry, pick: 'mine' | 'other'): Promise<void> =>
+    write(async (): Promise<GitWriteReply> => {
+      const kind = operation?.kind ?? null
+      const first = await window.api.gitPanel.resolveSide(root, { path: e.path, pick, kind, force: false })
+      if (first.ok || first.reason !== 'edited') return first
+      const ok = await confirmModal({ title: t('git.conflict.editedTitle'), body: t('git.conflict.editedBody'), code: e.path, confirmLabel: t(pick === 'mine' ? 'git.conflict.mine' : 'git.conflict.other'), cancelFocus: true })
+      return ok ? window.api.gitPanel.resolveSide(root, { path: e.path, pick, kind, force: true }) : CANCELLED
+    })
+  /** A conflicted row's buttons: 내 것으로, 저쪽 것으로 or 해결됨으로 표시. */
   const resolveFile = (e: GitStatusEntry, how: 'mine' | 'other' | 'done'): void => {
-    if (how === 'done') void markDone(e)
-    else void write(() => window.api.gitPanel.resolveSide(root, { path: e.path, side: gitSide(operation, how) }))
+    void (how === 'done' ? markDone(e) : takeSide(e, how))
   }
   const activate = (item: GitSideItem): void => {
     if (item.kind === 'branch' && !item.row.current) void checkoutRef({ branch: item.row.name })

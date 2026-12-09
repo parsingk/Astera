@@ -1,5 +1,5 @@
-// The Git panel's right column for the uncommitted row (git panel design §7): the staged files, the files not staged
-// and the conflicts, each opening its diff tab against the index or the work tree. An unstaged row stages or discards,
+// The Git panel's right column for the uncommitted row (git panel design §7): the conflicts first (a stop lands here),
+// then the staged files and the files not staged, each opening its diff tab against the index or the work tree. An unstaged row stages or discards,
 // a staged row unstages; Ctrl and Shift pick several rows of one list, and a picked row's button acts on all of them.
 // A conflicted row (§9) takes the person's side, the other side, opens in the editor, or is marked resolved as it is.
 import { useEffect, useState } from 'react'
@@ -108,6 +108,32 @@ export function WorkingChanges({
     <div className="git-details">
       <div className="git-files">
         {status.entries.length === 0 && <p className="git-note">{t('git.working.none')}</p>}
+        {conflicted.length > 0 && (
+          <section className="git-working-group">
+            {head('git.working.conflicted', conflicted.length)}
+            {conflicted.map((e) =>
+              onResolve ? (
+                <FileRow
+                  key={`conflict:${e.path}`}
+                  letter="U"
+                  path={e.path}
+                  oldPath={e.oldPath}
+                  onOpen={() => onOpen(e, 'working')}
+                  actions={
+                    <span className="git-file-actions">
+                      {act('git.conflict.mine', <ChevronsLeft size={13} />, () => onResolve(e, 'mine'))}
+                      {act('git.conflict.other', <ChevronsRight size={13} />, () => onResolve(e, 'other'))}
+                      {onEdit && canEdit?.(e.path) === true && act('git.conflict.edit', <FilePen size={13} />, () => onEdit(e))}
+                      {act('git.conflict.done', <Check size={13} />, () => onResolve(e, 'done'))}
+                    </span>
+                  }
+                />
+              ) : (
+                row(e, 'working', 'conflicted')
+              )
+            )}
+          </section>
+        )}
         {staged.length > 0 && (
           <section className="git-working-group">
             {head('git.working.staged', staged.length, { label: 'git.working.unstageAll', run: () => onUnstage('all') })}
@@ -142,32 +168,6 @@ export function WorkingChanges({
                   act('git.file.discard', <Undo2 size={13} />, () => onDiscard(targets(unstagedLive, e)))
                 ]
               })
-            )}
-          </section>
-        )}
-        {conflicted.length > 0 && (
-          <section className="git-working-group">
-            {head('git.working.conflicted', conflicted.length)}
-            {conflicted.map((e) =>
-              onResolve ? (
-                <FileRow
-                  key={`conflict:${e.path}`}
-                  letter="U"
-                  path={e.path}
-                  oldPath={e.oldPath}
-                  onOpen={() => onOpen(e, 'working')}
-                  actions={
-                    <span className="git-file-actions">
-                      {act('git.conflict.mine', <ChevronsLeft size={13} />, () => onResolve(e, 'mine'))}
-                      {act('git.conflict.other', <ChevronsRight size={13} />, () => onResolve(e, 'other'))}
-                      {onEdit && canEdit?.(e.path) === true && act('git.conflict.edit', <FilePen size={13} />, () => onEdit(e))}
-                      {act('git.conflict.done', <Check size={13} />, () => onResolve(e, 'done'))}
-                    </span>
-                  }
-                />
-              ) : (
-                row(e, 'working', 'conflicted')
-              )
             )}
           </section>
         )}

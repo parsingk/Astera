@@ -116,6 +116,11 @@ describe('GitPanel', () => {
     for (const word of ['running !== null', 'info.noCommit', 'info.operation']) expect(tag, word).toContain(word)
   })
 
+  it('keeps Pull off while an operation is in progress, as git would only refuse it', () => {
+    const at = src.indexOf("onClick={() => ask('pull')}")
+    expect(src.slice(src.lastIndexOf('<button', at), at)).toContain('info.operation')
+  })
+
   it('reads the operation with status and refs on every load and refresh', () => {
     const all = /Promise\.all\(\[\s*window\.api\.gitPanel\.status\(root\)[^\]]*window\.api\.gitPanel\.refs\(root\)[^\]]*window\.api\.gitPanel\.operation\(root\)/
     expect(between('const load = (): void =>', 'const loadMore')).toMatch(all)
@@ -145,10 +150,21 @@ describe('GitPanel', () => {
     expect(skip).toMatch(/cancelFocus: true[\s\S]*skipOperation\(root, /)
   })
 
+  it('skips only the step the bar showed', () => {
+    const skip = between('const skipOp = ', 'const markDone')
+    expect(skip).toMatch(/const stop = stopOf\(operation\)/)
+    expect(skip).toMatch(/skipOperation\(root, stop\)/)
+  })
+
+  it('puts focus on Cancel in every question that names agent sessions in the folder', () => {
+    expect(between('const filesFooter = ', 'const subjectOf')).toMatch(/\{ footer: `\$\{lines\}\\n\$\{t\('git\.agent\.askFiles'\)\}`, cancelFocus: true \}/)
+  })
+
   it('asks again before a hard reset, listing the files and the commits that leave', () => {
     const reset = between('const resetTo = ', 'const startMerge')
     expect(reset).toMatch(/mode === 'hard'/)
     expect(reset).toContain('window.api.gitPanel.leaving(')
+    expect(reset).toMatch(/hardResetQuestion\(status, loss, here, t\)/)
     expect(reset).toContain('cancelFocus: true')
     expect(reset).toMatch(/window\.api\.gitPanel\.reset\(root, \{ hash, mode \}\)/)
   })
@@ -158,8 +174,18 @@ describe('GitPanel', () => {
     expect(reset).toMatch(/else if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askFiles'\)\)\) return/)
   })
 
-  it('maps 내 것으로 and 저쪽 것으로 through gitSide', () => {
-    expect(src).toMatch(/resolveSide\(root, \{ path: e\.path, side: gitSide\(operation, how\) \}\)/)
+  it('sends 내 것으로 and 저쪽 것으로 with the operation shown, for main to map to git sides', () => {
+    const take = between('const takeSide = ', 'const resolveFile')
+    expect(take).toMatch(/const kind = operation\?\.kind \?\? null/)
+    expect(take).toMatch(/resolveSide\(root, \{ path: e\.path, pick, kind, force: false \}\)/)
+    expect(src).not.toMatch(/gitSide\(/)
+  })
+
+  it('asks before a side writes over a file changed by hand, with Enter keeping it, then sends force', () => {
+    const take = between('const takeSide = ', 'const resolveFile')
+    expect(take).toMatch(/first\.reason !== 'edited'\) return first/)
+    expect(take).toMatch(/title: t\('git\.conflict\.editedTitle'\), body: t\('git\.conflict\.editedBody'\), code: e\.path/)
+    expect(take).toMatch(/cancelFocus: true[\s\S]*\? window\.api\.gitPanel\.resolveSide\(root, \{ path: e\.path, pick, kind, force: true \}\) : CANCELLED/)
   })
 
   it('offers 편집기로 열기 only inside the open project', () => {

@@ -3,18 +3,20 @@
 // Names reach here checked against badRefName, remotes against `git remote`, commits as hex hashes and paths as inside
 // the work tree (ipc.ts). No editor is ever started: merges and reverts pass --no-edit, and every call that
 // could open one runs with GIT_EDITOR and GIT_SEQUENCE_EDITOR set to ':', which git reads as "start none". A write that
-// stops on conflicts answers `conflicts`. None throws.
+// stops on conflicts answers `conflicts`, and a cherry-pick or revert left with nothing to commit `empty`. None throws.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { git } from '../../core/worktrees/git'
 import { QUOTEPATH_OFF } from '../../core/git/changes'
-import type { GitOperationKind, GitRefTarget, GitResetMode, GitWriteReply } from '../../core/git/panelTypes'
+import { gitSide, sameStop } from '../../core/git/operation'
+import type { GitOperationKind, GitOperationStop, GitRefTarget, GitResetMode, GitWriteReply } from '../../core/git/panelTypes'
 import { readOperation } from './reads'
-import { thrown, withConflicts, write, type Run } from './writes'
+import { startStopping, thrown, withConflicts, write, type Run } from './writes'
 
 const NUL = String.fromCharCode(0)
 
-export const NO_EDITOR: Record<string, string> = { GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: ':' }
+/** No editor, and no prompt on a terminal there is none of (a filter fetching what a merge checks out may ask). */
+export const NO_EDITOR: Record<string, string> = { GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: ':', GIT_TERMINAL_PROMPT: '0' }
 
 const READ = { timeoutMs: 30_000 }
 
@@ -39,11 +41,19 @@ async function mainline(root: string, hash: string, run: Run): Promise<string[]>
   return r.ok && r.stdout.trim().split(' ').length > 2 ? ['-m', '1'] : []
 }
 
+/** A refused cherry-pick or revert that left one in progress with nothing to commit (its change is already there):
+ *  `empty`, as git cannot continue it and only a skip or an abort ends it; any other reply stays as it is. */
+async function withEmpty(root: string, reply: GitWriteReply, run: Run): Promise<GitWriteReply> {
+  if (reply.ok || reply.reason !== 'failed') return reply
+  const op = await readOperation(root, run)
+  return op !== null && (op.kind === 'cherryPick' || op.kind === 'revert') && op.empty ? { ...reply, reason: 'empty' } : reply
+}
+
 /** The target into the current branch; `noFf` makes a merge commit even when a fast-forward would do. */
 export async function merge(root: string, req: { target: GitRefTarget; noFf: boolean }, run: Run = git): Promise<GitWriteReply> {
   try {
     const name = await mergeName(root, req.target, run)
-    return await withConflicts(root, await write(root, ['merge', '--no-edit', ...(req.noFf ? ['--no-ff'] : []), name], run, { env: NO_EDITOR }), run)
+    return await startStopping(root, run, () => write(root, ['merge', '--no-edit', ...(req.noFf ? ['--no-ff'] : []), name], run, { env: NO_EDITOR }))
   } catch (e) {
     return thrown(e)
   }
@@ -52,7 +62,7 @@ export async function merge(root: string, req: { target: GitRefTarget; noFf: boo
 /** The current branch's commits replayed onto the target. */
 export async function rebase(root: string, target: GitRefTarget, run: Run = git): Promise<GitWriteReply> {
   try {
-    return await withConflicts(root, await write(root, ['rebase', fullRef(target)], run, { env: NO_EDITOR }), run)
+    return await startStopping(root, run, () => write(root, ['rebase', fullRef(target)], run, { env: NO_EDITOR }))
   } catch (e) {
     return thrown(e)
   }
@@ -62,7 +72,8 @@ export async function rebase(root: string, target: GitRefTarget, run: Run = git)
 export async function cherryPick(root: string, hash: string, run: Run = git): Promise<GitWriteReply> {
   try {
     const m = await mainline(root, hash, run)
-    return await withConflicts(root, await write(root, ['cherry-pick', ...m, hash], run, { env: NO_EDITOR, commit: true }), run)
+    const reply = await startStopping(root, run, () => write(root, ['cherry-pick', ...m, hash], run, { env: NO_EDITOR, commit: true }))
+    return await withEmpty(root, reply, run)
   } catch (e) {
     return thrown(e)
   }
@@ -72,7 +83,8 @@ export async function cherryPick(root: string, hash: string, run: Run = git): Pr
 export async function revert(root: string, hash: string, run: Run = git): Promise<GitWriteReply> {
   try {
     const m = await mainline(root, hash, run)
-    return await withConflicts(root, await write(root, ['revert', '--no-edit', ...m, hash], run, { env: NO_EDITOR, commit: true }), run)
+    const reply = await startStopping(root, run, () => write(root, ['revert', '--no-edit', ...m, hash], run, { env: NO_EDITOR, commit: true }))
+    return await withEmpty(root, reply, run)
   } catch (e) {
     return thrown(e)
   }
@@ -99,11 +111,18 @@ async function inProgress(root: string, kind: GitOperationKind, run: Run): Promi
   return (await readOperation(root, run))?.kind === kind
 }
 
-/** Which sides of a conflicted file git holds (stage 2 is ours, 3 theirs); null when the file is not conflicted. */
-async function stagesOf(root: string, file: string, run: Run): Promise<Set<string> | null> {
+/** The sides git holds of a conflicted file, stage to blob (1 the base, 2 ours, 3 theirs); null when that file is not
+ *  conflicted. Only entries for exactly this path count: ls-files would also match the files of a folder of the name. */
+async function stagesOf(root: string, file: string, run: Run): Promise<Map<string, string> | null> {
   const r = await run([...QUOTEPATH_OFF, 'ls-files', '-u', '-z', '--', file], { cwd: root, ...READ })
   if (!r.ok) return null
-  const stages = new Set(r.stdout.split(NUL).filter((l) => l !== '').map((l) => l.split('\t')[0].split(' ')[2]))
+  const stages = new Map<string, string>()
+  for (const entry of r.stdout.split(NUL)) {
+    const tab = entry.indexOf('\t')
+    if (tab < 0 || entry.slice(tab + 1) !== file) continue
+    const [, blob, stage] = entry.slice(0, tab).split(' ')
+    stages.set(stage, blob)
+  }
   return stages.size > 0 ? stages : null
 }
 
@@ -113,7 +132,7 @@ export async function continueOperation(root: string, kind: GitOperationKind, ru
   try {
     if (!(await inProgress(root, kind, run))) return MOVED
     const args = kind === 'merge' ? ['commit', '--no-edit', '--cleanup=strip'] : [COMMAND[kind], '--continue']
-    return await withConflicts(root, await write(root, args, run, { env: NO_EDITOR, commit: true }), run)
+    return await withEmpty(root, await withConflicts(root, await write(root, args, run, { env: NO_EDITOR, commit: true }), run), run)
   } catch (e) {
     return thrown(e)
   }
@@ -129,25 +148,13 @@ export async function abortOperation(root: string, kind: GitOperationKind, run: 
   }
 }
 
-/** Drops the step being applied and goes on with the next. Not for a merge (ipc refuses it). */
-export async function skipOperation(root: string, kind: Exclude<GitOperationKind, 'merge'>, run: Run = git): Promise<GitWriteReply> {
+/** Drops the step being applied and goes on with the next. `moved` unless the repository stands where the panel showed
+ *  it (the same rebase step, the same picked commit): a skip drops a commit, so never one the person did not see. Not
+ *  for a merge (ipc refuses it). */
+export async function skipOperation(root: string, shown: GitOperationStop, run: Run = git): Promise<GitWriteReply> {
   try {
-    if (!(await inProgress(root, kind, run))) return MOVED
-    return await withConflicts(root, await write(root, [COMMAND[kind], '--skip'], run, { env: NO_EDITOR, commit: true }), run)
-  } catch (e) {
-    return thrown(e)
-  }
-}
-
-/** One side of a conflicted file, as git names it, marked resolved; a side that deleted the file removes it. `moved`
- *  when the file is no longer conflicted: `checkout --ours` would then throw its working edits away. */
-export async function resolveSide(root: string, req: { path: string; side: 'ours' | 'theirs' }, run: Run = git): Promise<GitWriteReply> {
-  try {
-    const stages = await stagesOf(root, req.path, run)
-    if (stages === null) return MOVED
-    if (!stages.has(req.side === 'ours' ? '2' : '3')) return await write(root, ['rm', '--quiet', '--', req.path], run)
-    const taken = await write(root, ['checkout', `--${req.side}`, '--', req.path], run)
-    return taken.ok ? await write(root, ['add', '--', req.path], run) : taken
+    if (!sameStop(await readOperation(root, run), shown)) return MOVED
+    return await withEmpty(root, await withConflicts(root, await write(root, [COMMAND[shown.kind], '--skip'], run, { env: NO_EDITOR, commit: true }), run), run)
   } catch (e) {
     return thrown(e)
   }
@@ -161,6 +168,43 @@ async function hasMarkers(abs: string): Promise<boolean> {
   if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return false
   const text = bytes.toString('utf8')
   return /^<{7}(?: |$)/m.test(text) && /^>{7}(?: |$)/m.test(text)
+}
+
+/** Whether a conflicted file was changed by hand: it is there, holds no conflict markers, and is neither side as git
+ *  holds it (hash-object reads it as `git add` would, through the repository's filters). Taking a side would lose it. */
+async function editedByHand(root: string, file: string, stages: Map<string, string>, run: Run): Promise<boolean> {
+  const abs = path.resolve(root, file)
+  const stat = await fs.stat(abs).catch(() => null)
+  if (stat === null || !stat.isFile() || (await hasMarkers(abs))) return false
+  const r = await run(['hash-object', '--', file], { cwd: root, ...READ })
+  // Unreadable: ask rather than lose it
+  if (!r.ok) return true
+  const blob = r.stdout.trim()
+  return blob !== stages.get('2') && blob !== stages.get('3')
+}
+
+/** The person's pick of a conflicted file, 내 것으로 or 저쪽 것으로, marked resolved; a side that deleted the file removes
+ *  it. main maps the pick to git's side for what is in progress (swapped during a rebase). `moved` when the operation
+ *  is not the one the panel showed (`kind`, null for none), or the file is no longer conflicted: `checkout --ours` would
+ *  then throw its working edits away. Unless `force`, a file changed by hand answers `edited`. */
+export async function resolveSide(
+  root: string,
+  req: { path: string; pick: 'mine' | 'other'; kind: GitOperationKind | null; force: boolean },
+  run: Run = git
+): Promise<GitWriteReply> {
+  try {
+    const op = await readOperation(root, run)
+    if ((op?.kind ?? null) !== req.kind) return MOVED
+    const stages = await stagesOf(root, req.path, run)
+    if (stages === null) return MOVED
+    if (!req.force && (await editedByHand(root, req.path, stages, run))) return { ok: false, reason: 'edited', output: '' }
+    const side = gitSide(op, req.pick)
+    if (!stages.has(side === 'ours' ? '2' : '3')) return await write(root, ['rm', '--quiet', '--', req.path], run)
+    const taken = await write(root, ['checkout', `--${side}`, '--', req.path], run)
+    return taken.ok ? await write(root, ['add', '--', req.path], run) : taken
+  } catch (e) {
+    return thrown(e)
+  }
 }
 
 /** The file as it is in the work tree, marked resolved (a deleted file records its deletion). Unless `force`, a file

@@ -24,3 +24,14 @@ describe('the catalog’s unavailable line', () => {
     }
   })
 })
+
+// Git panel G4 final review: undoing the last commit with a hard reset does not say "1 commits leave main"
+describe('the hard reset question', () => {
+  it('puts no count before a plural noun, in any language that has it', () => {
+    for (const lang of LANGS) {
+      const text = (CATALOGS[lang].messages as Record<string, string | undefined>)['git.reset.hardCommits']
+      expect(text, lang).toContain('{count}')
+      expect(text, lang).not.toMatch(/\{count\} commits/)
+    }
+  })
+})

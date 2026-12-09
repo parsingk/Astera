@@ -375,7 +375,15 @@ describe('Git panel operation reads', { timeout: 30_000 }, () => {
   it('reads a cherry-pick stopped on a conflict', async () => {
     const repo = await conflictRepo()
     stops(repo, ['cherry-pick', 'feature'])
-    expect(await readOperation(repo)).toEqual({ kind: 'cherryPick' })
+    expect(await readOperation(repo)).toEqual({ kind: 'cherryPick', commit: gitSync(repo, ['rev-parse', 'feature']), empty: false })
+  })
+
+  it('reads a cherry-pick left with nothing to commit as empty', async () => {
+    const repo = await conflictRepo()
+    stops(repo, ['cherry-pick', 'feature'])
+    gitSync(repo, ['checkout', '--ours', '--', 'a.txt'])
+    gitSync(repo, ['add', '--', 'a.txt'])
+    expect(await readOperation(repo)).toMatchObject({ kind: 'cherryPick', empty: true })
   })
 
   it('reads the operation of a linked worktree there and not in the main one', async () => {
@@ -394,8 +402,20 @@ describe('Git panel operation reads', { timeout: 30_000 }, () => {
     commit(repo, 'one')
     await write(repo, 'a.txt', '2\n')
     commit(repo, 'two')
-    expect(await readLeaving(repo, base)).toBe(2)
-    expect(await readLeaving(repo, head(repo))).toBe(0)
+    expect(await readLeaving(repo, base)).toEqual({ commits: 2, untracked: [] })
+    expect(await readLeaving(repo, head(repo))).toEqual({ commits: 0, untracked: [] })
+  })
+
+  it('lists the untracked files a hard reset would write over', async () => {
+    const repo = await makeRepo('astera-gp-op-')
+    await write(repo, 'x.txt', 'tracked\n')
+    commit(repo, 'add x')
+    const target = head(repo)
+    gitSync(repo, ['rm', '-q', 'x.txt'])
+    commit(repo, 'remove x')
+    await write(repo, 'x.txt', 'mine, untracked\n')
+    await write(repo, 'y.txt', 'untracked, not in the target\n')
+    expect(await readLeaving(repo, target)).toEqual({ commits: 1, untracked: ['x.txt'] })
   })
 })
 

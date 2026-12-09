@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetMode, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetLoss, GitResetMode, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1926,8 +1926,9 @@ export interface CoreApi {
     // Merge, rebase, cherry-pick, revert, reset and conflicts (design §9).
     /** The merge, rebase, cherry-pick or revert stopped part way; null when none is. */
     operation(root: string): Promise<GitOperation | null>
-    /** How many commits a reset to `hash` takes off the current branch. */
-    leaving(root: string, hash: string): Promise<number | null>
+    /** What a hard reset to `hash` loses besides uncommitted changes: the commits it takes off the current branch, and
+     *  the untracked files it writes over. */
+    leaving(root: string, hash: string): Promise<GitResetLoss | null>
     /** The target into the current branch; `conflicts` when it stops on them. noFf: a merge commit even when it could fast-forward. */
     merge(root: string, req: { target: GitRefTarget; noFf: boolean }): Promise<GitWriteReply>
     /** The current branch replayed onto the target; `conflicts` when it stops on them. */
@@ -1940,10 +1941,12 @@ export interface CoreApi {
     continueOperation(root: string, kind: GitOperationKind): Promise<GitWriteReply>
     /** Ask the person first. */
     abortOperation(root: string, kind: GitOperationKind): Promise<GitWriteReply>
-    /** Not for a merge. Ask the person first. */
-    skipOperation(root: string, kind: Exclude<GitOperationKind, 'merge'>): Promise<GitWriteReply>
-    /** git's side (`theirs` is the replayed commit during a rebase); `moved` when the file is no longer conflicted. */
-    resolveSide(root: string, req: { path: string; side: 'ours' | 'theirs' }): Promise<GitWriteReply>
+    /** Not for a merge. Ask the person first. `moved` when the repository stands elsewhere than `shown` (stopOf). */
+    skipOperation(root: string, shown: GitOperationStop): Promise<GitWriteReply>
+    /** The person's pick for what the panel shows in progress (`kind`, null for none; main maps it to git's side);
+     *  `moved` when that changed or the file is no longer conflicted; `edited` when the file was changed by hand,
+     *  unless force. */
+    resolveSide(root: string, req: { path: string; pick: 'mine' | 'other'; kind: GitOperationKind | null; force: boolean }): Promise<GitWriteReply>
     /** `markers` when the file still holds conflict markers, unless force. */
     markResolved(root: string, req: { path: string; force: boolean }): Promise<GitWriteReply>
   }

@@ -4108,7 +4108,7 @@ export const en: Record<keyof typeof ko, string> = {
   'git.op.cherryPick': 'Cherry-picking',
   'git.op.revert': 'Reverting a commit',
   'git.op.conflicts': '{count} conflicted',
-  'git.op.noConflicts': 'Every conflict is resolved. Press Continue.',
+  'git.op.noConflicts': 'No file is conflicted. Press Continue.',
   'git.op.rebaseSides': 'During a rebase, mine is your commit being replayed and the other is the branch under it.',
   'git.op.continue': 'Continue',
   'git.op.skip': 'Skip',
@@ -4140,7 +4140,7 @@ export const en: Record<keyof typeof ko, string> = {
   'git.confirm.revert': 'Revert',
   'git.reset.hardTitle': 'Throw away uncommitted changes?',
   'git.reset.hardFiles': 'The uncommitted changes in the files below are thrown away. They cannot be got back.',
-  'git.reset.hardCommits': '{count} commits leave {target}. They can be got back only through the reflog.',
+  'git.reset.hardCommits': 'Commits leaving {target}: {count}. They can be got back only through the reflog.',
   'git.op.abortTitle': 'Abort?',
   'git.op.abortBody.merge': 'Goes back to where things were before the merge. Conflicts already resolved are lost too.',
   'git.op.abortBody.rebase': 'Goes back to where things were before the rebase. The commits replayed so far and the conflicts resolved are lost.',
@@ -4152,5 +4152,12 @@ export const en: Record<keyof typeof ko, string> = {
   'git.op.skipConfirm': 'Skip',
   'git.conflict.markersTitle': 'Conflict markers are left',
   'git.conflict.markersBody': 'This file still has <<<<<<< and >>>>>>> lines. Mark it resolved anyway?',
-  'git.agent.askFiles': 'This changes files in the work tree. Go ahead anyway?'
+  'git.agent.askFiles': 'This changes files in the work tree. Go ahead anyway?',
+  'git.op.empty': 'Nothing is left to commit. Press Skip or Abort.',
+  'git.op.rebaseStepDetached': 'Rebasing ({step}/{total})',
+  'git.write.edited': 'This file looks edited by hand, so no side was taken.',
+  'git.write.empty': 'Stopped with nothing left to commit. Press Skip above to leave this commit out, or Abort.',
+  'git.conflict.editedTitle': 'Throw away your edits?',
+  'git.conflict.editedBody': 'This file has no conflict markers and matches neither side. It looks edited by hand. Taking a side throws your edits away, and they cannot be got back.',
+  'git.reset.hardUntracked': 'An untracked file is written over too when this commit has a file of the same name.'
 }

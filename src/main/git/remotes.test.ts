@@ -95,6 +95,9 @@ describe('Git panel remote writes', { timeout: 90_000 }, () => {
     const r = await pull(repo, { remote: 'origin', branch: 'main', rebase: false })
     expect(r).toMatchObject({ ok: false, reason: 'conflicts' })
     expect(gitSync(repo, ['status', '--porcelain'])).toContain('UU f.txt')
+    // Pulled again while that merge is still conflicted: git refuses, which is not a new stop
+    const again = await pull(repo, { remote: 'origin', branch: 'main', rebase: false })
+    expect(again).toMatchObject({ ok: false, reason: 'failed' })
   })
 
   it('push of a new branch sets its upstream; a branch tracking another remote keeps it', async () => {
