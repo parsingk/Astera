@@ -67,6 +67,7 @@ describe('planRevision', () => {
       completionOverride: { reason: 'forced', at: NOW },
       completionOverrideBy: 'person',
       convergenceStartedAt: NOW,
+      suspiciousFiles: ['src/a.test.ts'],
       policySnapshot: { key: 'policy-1', capturedAt: NOW },
       hostPlaced: true,
       consecutiveFailures: 0
@@ -82,7 +83,7 @@ describe('planRevision', () => {
       consecutiveFailures: 0,
       updatedAt: LATER
     })
-    for (const gone of ['checks', 'checkHistory', 'reviewIssues', 'lastFailure', 'checkResume', 'reviewFileToolsOnly', 'completionOverride', 'completionOverrideBy', 'convergenceStartedAt'])
+    for (const gone of ['checks', 'checkHistory', 'reviewIssues', 'lastFailure', 'checkResume', 'reviewFileToolsOnly', 'completionOverride', 'completionOverrideBy', 'convergenceStartedAt', 'suspiciousFiles'])
       expect(t, gone).not.toHaveProperty(gone)
     expect(taskOf(next, b).status).toBe('pending')
     // The next attempt is on revision 2, and the first one stays on revision 1
@@ -187,6 +188,61 @@ describe('planRevision', () => {
     const seen: string[] = []
     planned(planRevision(rooted, a, 'x', 'person', LATER, { folderExists: (p) => (seen.push(p), true) }))
     expect(seen).toEqual(['D:/wt/run'])
+  })
+
+  // Fix round 1, Important 1: a revision nobody would place would sit at ready in a Run that reads as running
+  describe('who places the next attempt', () => {
+    const waits = (taskId: string, runId: string) =>
+      `task ${taskId} would wait for a driver: run ${runId}'s coordinator is not running; restart it from the Jobs list, then revise`
+    const gone = () => false
+    const up = () => true
+    /** seeded()'s Run and Job changed by `run` and `job`. */
+    const driven = (run: Partial<OrchState['runs'][number]>, job: Partial<OrchState['jobs'][number]> = {}) => {
+      const x = seeded()
+      return { ...x, s: { ...x.s, runs: x.s.runs.map((r) => ({ ...r, ...run })), jobs: x.s.jobs.map((j) => ({ ...j, ...job })) } }
+    }
+
+    it('refuses a Task the coordinator places, in a Run whose Astera-started coordinator ended or is being stopped, whatever its status', () => {
+      // The exit release emptied the slot
+      const ended = driven({}, { coordinatorAccountId: 'accC' })
+      for (const status of ['completed', 'failed', 'blocked'] as const)
+        expect(planRevision(withTask(ended.s, ended.a, { status }), ended.a, 'x', 'person', LATER, { sessionAlive: up }), status).toEqual({
+          ok: false,
+          status: 409,
+          error: waits(ended.a, ended.runId)
+        })
+      // Still in its slot, but not running any more, or on its way out
+      const dead = driven({ coordinatorSessionId: 'coord' }, { coordinatorAccountId: 'accC' })
+      expect(planRevision(dead.s, dead.a, 'x', 'person', LATER, { sessionAlive: gone })).toEqual({ ok: false, status: 409, error: waits(dead.a, dead.runId) })
+      const stopping = driven({ coordinatorSessionId: 'coord', coordinatorStopPending: NOW }, { coordinatorAccountId: 'accC' })
+      expect(planRevision(stopping.s, stopping.a, 'x', 'person', LATER, { sessionAlive: up })).toEqual({ ok: false, status: 409, error: waits(stopping.a, stopping.runId) })
+    })
+
+    it('refuses in a run-create Run whose outside session is gone, and in one nobody drives', () => {
+      const outside = driven({ externalCoordinatorSessionId: 'drv' })
+      const asked: string[] = []
+      const r = planRevision(outside.s, outside.a, 'x', 'person', LATER, { sessionAlive: (id) => (asked.push(id), false) })
+      expect(r).toEqual({ ok: false, status: 409, error: waits(outside.a, outside.runId) })
+      expect(asked).toEqual(['drv'])
+      const nobody = seeded()
+      expect(planRevision(nobody.s, nobody.a, 'x', 'person', LATER, { sessionAlive: up })).toEqual({ ok: false, status: 409, error: waits(nobody.a, nobody.runId) })
+    })
+
+    it('takes it while the driver runs or is being started, for a Task Astera places, and in a Run Astera drives', () => {
+      const alive = driven({ coordinatorSessionId: 'coord' }, { coordinatorAccountId: 'accC' })
+      expect(planRevision(alive.s, alive.a, 'x', 'person', LATER, { sessionAlive: (id) => id === 'coord' })).toMatchObject({ ok: true })
+      const outside = driven({ externalCoordinatorSessionId: 'drv' })
+      expect(planRevision(outside.s, outside.a, 'x', 'person', LATER, { sessionAlive: (id) => id === 'drv' })).toMatchObject({ ok: true })
+      // A start of its coordinator in flight: the coordinator it starts places it
+      const starting = driven({ coordinatorStartingAt: LATER }, { coordinatorAccountId: 'accC' })
+      expect(planRevision(starting.s, starting.a, 'x', 'person', LATER, { sessionAlive: gone })).toMatchObject({ ok: true })
+      // A delegated Task: Astera places it whoever drives the Run, and whether anyone does
+      const nobody = seeded()
+      expect(planRevision(withTask(nobody.s, nobody.a, { hostPlaced: true }), nobody.a, 'x', 'person', LATER, { sessionAlive: gone })).toMatchObject({ ok: true })
+      // A Run Astera drives: the Job's autoDispatch, or the Run's own
+      for (const auto of [driven({}, { autoDispatch: true }), driven({ autoDispatch: true })])
+        expect(planRevision(auto.s, auto.a, 'x', 'person', LATER, { sessionAlive: gone })).toMatchObject({ ok: true })
+    })
   })
 
   it('reopens a run-create Run whose one delegated Task completed: its end comes undone at the commit and the next attempt is placed', () => {

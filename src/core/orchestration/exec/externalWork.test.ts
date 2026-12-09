@@ -10,6 +10,7 @@ import { allowOptionOf, buildExternalWorkSpec, createExternalWorks, optionForAns
 import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER, HOST_CALLER } from '../../host/driver'
 import { createJob, createTask, emptyState, startJobRun, type OrchState } from '../state'
+import { outcomeOf } from '../running'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
 import { removeFixture, waitPidsGone } from '../../testFixtures'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
@@ -387,9 +388,10 @@ describe('external agent work — a revision', () => {
     const first = await r.start()
     await until(() => r.task().status === 'completed', 'the first revision to complete')
     await r.works.idle()
-    // A second Task keeps the Run running, so the finished one can be revised
-    const other = unwrap<{ id: string }>(createTask(r.state(), { runId: r.task().runId!, title: 'Later', spec: 'later', deps: [r.taskId], externalAgentId: AGENT.id }, NOW) as never)
-    r.set(other.state)
+    // Its one Task done, the Run has ended: a revision runs it again (fix round 1). A delegated Task, which Astera places
+    // whoever drives the Run, so the revision has someone to place it
+    expect(outcomeOf(r.state(), r.task().runId!)).toBe('completed')
+    r.set({ ...r.state(), tasks: r.state().tasks.map((t) => (t.id === r.taskId ? { ...t, hostPlaced: true as const } : t)) })
     const revised = await handleCommand(r.deps, { sessionId: '', role: 'cli' }, 'tasks-revise', { task: r.taskId, instruction: 'Write it again, in capitals.' })
     expect(revised.status, JSON.stringify(revised.body)).toBe(200)
     const second = await r.start()

@@ -173,9 +173,12 @@ export interface TasksApi {
    *  `revision`. Inside an agent session a worker may read only a Task of a Run it works on. */
   result(taskId: string, input?: { readonly revision?: number }, options?: ReadOptions): Promise<CollaborationResult>
   /** Sends a completed, failed or blocked Task back to its agent with `instruction`, as its next revision (universal
-   *  agents Task 12): at most five after the first, only while its Run has not ended and no Task built on it has started.
-   *  Its last checks and review are cleared, so the revision is checked afresh. With `key` a retry answers the revision it
-   *  made. Inside an agent session only the Run's coordinator may; a worker is refused. */
+   *  agents Task 12): at most five after the first. A Run that has ended runs again. Refused while a lifecycle Task
+   *  carries the Run, an attempt is open, a Task built on it has started, its folder is gone, or nobody would place the
+   *  next attempt (a Task Astera does not place, in a Run whose coordinator is not running); a completed Task is refused
+   *  too once its Run was merged or carried through GitHub. Its last checks and review are cleared, so the revision is
+   *  checked afresh with a budget of its own. With `key` a retry answers the revision it made. Inside an agent session
+   *  only the Run's coordinator may; a worker is refused. */
   revise(taskId: string, input: { readonly instruction: string; readonly key?: string }, options?: WriteOptions): Promise<RevisedTask>
 }
 

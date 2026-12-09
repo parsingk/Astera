@@ -9,14 +9,16 @@
 // (runRecord.ts stampRunEnds), so an ended Run is no bar: what cannot be undone is a merge into the project folder
 // (`run-merge`, JobRun.mergedAt) and a carry through GitHub. A failed or blocked Task is revised as tasks-repair repairs
 // one, after its Run's end too, while no lifecycle Task carries the Run; a completed Task only while its Run has been
-// neither merged nor carried to GitHub. For every one, no Task built on it, down the whole chain, has started, and the
-// folder its next attempt works in (the Run's root) is still there. **The key makes a retry safe**: kept on the request
-// it made, so a revise sent again after a lost answer answers that revision and changes nothing.
+// neither merged nor carried to GitHub. For every one, no Task built on it, down the whole chain, has started, the
+// folder its next attempt works in (the Run's root) is still there, and someone will place that attempt (fix round 1,
+// Important 1): Astera, for a Task it places (`tasks delegate`) or a Run it drives, or else the Run's driver, alive. A
+// revision nobody would place would sit at ready in a Run that reads as running. **The key makes a retry safe**: kept
+// on the request it made, so a revise sent again after a lost answer answers that revision and changes nothing.
 //
 // **A revision starts a fresh convergence budget** (C4), as a new Task would: the round's fields and the time budget's
 // clock are cleared here, and the repair and review-round counts read the current revision's Dispatches alone
 // (convergence.ts ofCurrentRevision).
-import { jobOf, type OrchState } from './state'
+import { coordinatorStarting, jobOf, placedByApp, type OrchState } from './state'
 import { attemptsOf } from './collabResult'
 import { delegatorRefusal } from './delegate'
 import { runRootOf } from './integrate'
@@ -62,7 +64,10 @@ const ROUND_FIELDS = [
   'reviewFileToolsOnly',
   'completionOverride',
   'completionOverrideBy',
-  'convergenceStartedAt'
+  'convergenceStartedAt',
+  // The files the last round's validation found suspicious (exec/validation.ts writes it only when there are some):
+  // revision 2's reviewer and completion record read its own round's, or none (fix round 1, Minor 3)
+  'suspiciousFiles'
 ] as const satisfies readonly (keyof Task)[]
 
 /** Whether Run `run`'s work has gone to GitHub: a lifecycle Task of it was made (it carries the Run, or carried it), or
@@ -76,17 +81,31 @@ function carriedToGitHub(s: OrchState, run: JobRun): boolean {
   return gs.binding !== undefined || gs.pr !== undefined || (gs.prCandidates?.length ?? 0) > 0 || gs.headSha !== undefined || gs.lastPushedSha !== undefined
 }
 
+/** Whether the next attempt of Task `task` in Run `run` would wait for a driver that is not there (fix round 1,
+ *  Important 1). Astera places a Task it was handed (`hostPlaced`) and every Task of a Run it drives (`autoDispatch`,
+ *  schedule.ts slotsToFill); any other Task waits for the Run's driver: the coordinator Astera started (its slot, or a
+ *  start of it in flight), or the session that drives the Run from outside (run-create's, `check --run`'s). A
+ *  coordinator whose stop is pending is on its way out, so it counts as gone. `alive` is the Host's session registry. */
+function waitsForDriver(s: OrchState, task: Task, run: JobRun, now: string, alive: (sessionId: string) => boolean): boolean {
+  if (task.hostPlaced === true || placedByApp(jobOf(s, run), run)) return false
+  if (coordinatorStarting(run, Date.parse(now))) return false
+  const drivers = [run.coordinatorStopPending === undefined ? run.coordinatorSessionId : undefined, run.externalCoordinatorSessionId]
+  return !drivers.some((id) => id !== undefined && alive(id))
+}
+
 /** The state with Task `taskId` on its next revision, or the refusal. `by` is the caller's session id or `'person'`;
  *  who may ask is the caller's check (reviseTask), as delegate.ts's is. `key` rides on the request. `folderExists`
  *  answers for the folder the next attempt works in, as tasks-repair's does for its last attempt's (the command passes
- *  the disk's answer); without it the folder is taken to be there. Pure. */
+ *  the disk's answer); without it the folder is taken to be there. `sessionAlive` answers whether a session is running,
+ *  from the Host's session registry (the command passes it); without it nobody's liveness is asked, and the Run's driver is
+ *  taken to be there. Pure. */
 export function planRevision(
   s: OrchState,
   taskId: string,
   instruction: string,
   by: string,
   now: string,
-  o: { key?: string; folderExists?: (path: string) => boolean } = {}
+  o: { key?: string; folderExists?: (path: string) => boolean; sessionAlive?: (sessionId: string) => boolean } = {}
 ): { ok: true; next: OrchState } | Refusal {
   const key = o.key
   const asked = instruction.trim()
@@ -124,6 +143,8 @@ export function planRevision(
   // or the project folder a run-create Run works in), and every worktree a placement forks is forked from it
   const root = runRootOf(run, jobOf(s, run))
   if (o.folderExists !== undefined && !o.folderExists(root)) return refuse(409, `the folder its next attempt works in is gone: ${root}`)
+  if (o.sessionAlive !== undefined && waitsForDriver(s, task, run, now, o.sessionAlive))
+    return refuse(409, `task ${taskId} would wait for a driver: run ${run.id}'s coordinator is not running; restart it from the Jobs list, then revise`)
 
   const revision = revisionOf(task) + 1
   // tasks-repair's move: the Task to ready and every Task built on it that was ready back to pending, so none is placed on
@@ -184,14 +205,16 @@ export function reviewRevisionOf(task: Task): ReviewRevision | undefined {
   return { revision, requests, ...(task.acceptanceCriteria !== undefined && task.acceptanceCriteria.length > 0 ? { acceptanceCriteria: task.acceptanceCriteria } : {}) }
 }
 
-/** What the command layer lends `tasks revise`: the state, the time, who calls, whether a folder is there, and its
- *  commit. */
+/** What the command layer lends `tasks revise`: the state, the time, who calls, whether a folder is there, which
+ *  sessions run, and its commit. */
 export interface RevisePorts {
   /** The state now. Nothing awaits between the read and the commit, so nothing lands between them. */
   state(): OrchState
   now: string
   caller: { sessionId: string; agent: boolean }
   folderExists(path: string): boolean
+  /** Whether a session is running, by the Host's session registry, read before `state()`. */
+  sessionAlive(sessionId: string): boolean
   commit(next: OrchState): Promise<void>
 }
 
@@ -227,7 +250,8 @@ export async function reviseTask(io: RevisePorts, args: Record<string, unknown>)
   }
   const plan = planRevision(s, taskId, instruction, io.caller.agent ? io.caller.sessionId : 'person', io.now, {
     ...(typeof key === 'string' ? { key } : {}),
-    folderExists: io.folderExists
+    folderExists: io.folderExists,
+    sessionAlive: io.sessionAlive
   })
   if (!plan.ok) return { status: plan.status, body: { error: plan.error } }
   await io.commit(plan.next)

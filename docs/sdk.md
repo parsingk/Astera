@@ -343,9 +343,11 @@ carries the instruction and the previous attempt's report, quoted as that agent'
 `RevisedTask`: `{ task, revision }`. `key` makes a retry safe for good: the same key on the same Task with the same
 instruction answers the revision it made with `deduplicated: true` and changes nothing, after the Host restarts too;
 with another instruction it is `CONFLICT`. A Run that has ended runs again. It is `CONFLICT` too while a lifecycle
-Task carries the Run through GitHub, an attempt is still open, a Task built on it has started, or the folder its next
-attempt works in is gone, and for a completed Task once its Run was merged or carried through GitHub. From inside an agent session only the Run's coordinator
-may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers `VERSION_MISMATCH`.
+Task carries the Run through GitHub, an attempt is still open, a Task built on it has started, the folder its next
+attempt works in is gone, or nobody would place the next attempt (a Task Astera does not place, in a Run it does not
+drive, whose coordinator is not running), and for a completed Task once its Run was merged or carried through GitHub.
+From inside an agent session only the Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before
+it answers `VERSION_MISMATCH`.
 
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved
 one to, counted once), and `coordinatorTokens`, what the coordinator Astera started for the Run spent, apart from them;

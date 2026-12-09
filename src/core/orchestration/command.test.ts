@@ -4941,6 +4941,24 @@ describe('run-merge', () => {
     expect(none.deps.getState().runs[0]).not.toHaveProperty('mergedAt')
   })
 
+  // Fix round 1, Minor 4: the merge is done in git, so a stamp that cannot be committed does not turn it into an error
+  it('answers the merge when its stamp cannot be committed, and logs it', async () => {
+    const { deps, runId } = await withFinishedWorktree()
+    const before = await call(deps, 'run-merge', { run: runId })
+    const again = await withFinishedWorktree()
+    const logs: string[] = []
+    Object.assign(again.deps, {
+      setState: async () => {
+        throw new Error('disk full')
+      },
+      log: (m: string) => logs.push(m)
+    })
+    const r = await call(again.deps, 'run-merge', { run: again.runId })
+    expect(r).toEqual(before)
+    expect(again.deps.getState().runs[0]).not.toHaveProperty('mergedAt')
+    expect(logs).toContainEqual(`run-merge: run ${again.runId} was merged, but its merge could not be recorded: disk full`)
+  })
+
   it('합쳐도 Run 은 남는다 — 이 명령은 지우지 않는다', async () => {
     const { deps, runId } = await withFinishedWorktree()
     await call(deps, 'run-merge', { run: runId })
@@ -12110,10 +12128,11 @@ describe('tasks-revise (task-revise)', () => {
   type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
   const person: Caller = { sessionId: '', role: 'cli' }
   /** A Run driven as `drive` says, with Task A completed after one attempt on session `wA`, and Task B built on it. Its
-   *  Job's folder is the test's own, so the next attempt has a folder to work in. */
+   *  Job's folder is the test's own, so the next attempt has a folder to work in. With no driver named, Astera drives
+   *  the Run (autoDispatch), so someone places the next attempt. */
   const seeded = (drive: { coordinator?: string; external?: string } = {}, a: Partial<Task> = {}): OrchState => ({
     ...emptyState(),
-    jobs: [{ id: 'jV', objective: 'o', cwd: dir, createdAt: NOW }],
+    jobs: [{ id: 'jV', objective: 'o', cwd: dir, createdAt: NOW, ...(drive.coordinator || drive.external ? {} : { autoDispatch: true }) }],
     runs: [
       {
         id: 'rV',
@@ -12208,6 +12227,66 @@ describe('tasks-revise (task-revise)', () => {
     const five = Array.from({ length: 5 }, (_, i) => ({ revision: i + 2, instruction: `change ${i + 2}`, by: 'person', at: NOW }))
     const capped = setup(seeded({}, { revision: 6, revisionRequests: five }))
     expect(await capped.as(person, { task: 'tA', instruction: 'once more' })).toEqual({ status: 409, body: { error: 'this Task has had 5 revisions' } })
+  })
+
+  // Fix round 1, Important 1: a revision nobody would place is refused; the Host's session registry says who runs
+  describe('who places the next attempt', () => {
+    const session = (id: string, alive: boolean): HostSession => ({ id, kind: 'terminal', title: null, accountId: null, cwd: null, alive, state: 'unknown' })
+    const withSessions = (initial: OrchState, sessions: HostSession[] | (() => Promise<HostSession[]>)) => {
+      const x = setup(initial)
+      const logs: string[] = []
+      Object.assign(x.deps, { listSessions: typeof sessions === 'function' ? sessions : async () => sessions, log: (m: string) => logs.push(m) })
+      return { ...x, logs }
+    }
+    const waits = 'task tA would wait for a driver: run rV\'s coordinator is not running; restart it from the Jobs list, then revise'
+    /** seeded() driven by the coordinator Astera started on account accC, in slot `coordinator` (none: its exit emptied it). */
+    const coordinated = (coordinator?: string): OrchState => {
+      const s = seeded(coordinator ? { coordinator } : { external: 'unused' })
+      return {
+        ...s,
+        jobs: s.jobs.map((j) => ({ ...j, coordinatorAccountId: 'accC' })),
+        runs: s.runs.map((r) => {
+          const { externalCoordinatorSessionId: _no, ...rest } = r
+          return rest
+        })
+      }
+    }
+
+    it('refuses a Task its coordinator places once that coordinator ended, and while its stop is pending', async () => {
+      const ended = withSessions(coordinated(), [])
+      expect(await ended.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(ended.task().revision).toBeUndefined()
+      const exited = withSessions(coordinated('coordV'), [session('coordV', false)])
+      expect(await exited.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      const stopping = coordinated('coordV')
+      const pending = withSessions({ ...stopping, runs: stopping.runs.map((r) => (r.id === 'rV' ? { ...r, coordinatorStopPending: NOW } : r)) }, [session('coordV', true)])
+      expect(await pending.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+    })
+
+    it('refuses in a run-create Run whose outside session is gone, a failed Task too', async () => {
+      const gone = withSessions(seeded({ external: 'sess-drv' }, { status: 'failed' }), [session('sess-drv', false)])
+      expect(await gone.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+    })
+
+    it('takes it while the coordinator runs, for a delegated Task whatever the driver, and in a Run Astera drives', async () => {
+      const alive = withSessions(coordinated('coordV'), [session('coordV', true)])
+      expect((await alive.as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
+      // Its coordinator asks itself
+      const own = withSessions(coordinated('coordV'), [session('coordV', true)])
+      expect((await own.as({ sessionId: 'coordV', role: 'mcp' }, { task: 'tA', instruction: 'x' })).status).toBe(200)
+      const delegated = withSessions(coordinated(), [])
+      await delegated.deps.setState({ ...delegated.deps.getState(), tasks: delegated.deps.getState().tasks.map((t) => (t.id === 'tA' ? { ...t, hostPlaced: true as const } : t)) })
+      expect((await delegated.as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
+      expect((await withSessions(seeded(), []).as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
+    })
+
+    it('a session list that cannot be read takes nobody to be gone, and says so in the log', async () => {
+      const blind = withSessions(coordinated('coordV'), async () => {
+        throw new Error('registry down')
+      })
+      expect((await blind.as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
+      expect(blind.logs.some((m) => m.includes('registry down'))).toBe(true)
+    })
   })
 
   // The controller's rulings round, C3: tasks-repair's folder-gone check, for the folder the next attempt works in
