@@ -4373,6 +4373,10 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-side-item.nested { padding-left: 32px; }
 .git-side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-side-count { color: var(--warn); }
+.git-side-chip { margin-left: auto; flex: none; font-size: 10.5px; }
+.git-side-chip.uninitialized { color: var(--warn); }
+.git-side-chip.changed { color: var(--accent); }
+.git-side-chip.conflict { color: var(--danger); }
 .git-side-ahead { color: var(--ok); font-weight: 400; }
 .git-side-behind { color: var(--warn); font-weight: 400; }
 .git-side-caret { flex: none; width: 10px; color: var(--text-faint); font-size: 10px; }

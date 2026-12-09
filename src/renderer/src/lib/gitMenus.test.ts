@@ -19,6 +19,14 @@ describe('sideMenu', () => {
     expect(actions(sideMenu(remote, ['origin'], IDLE))).toEqual(['fetchRemote', 'renameRemote', 'removeRemote'])
     expect(actions(sideMenu(remote, ['origin'], BUSY))).toEqual(['fetchRemote', 'renameRemote', 'removeRemote'])
   })
+  it('a submodule offers update, open and copy; open is off with no checkout, update off on a conflict', () => {
+    const sub = (state: 'ok' | 'uninitialized' | 'changed' | 'conflict') => ({ kind: 'submodule' as const, sub: { path: 'sub dir', commit: 'c'.repeat(40), state } })
+    const shape = (es: { action: string; disabled?: boolean }[]) => es.map((e) => `${e.action}${e.disabled ? ' off' : ''}`)
+    expect(shape(sideMenu(sub('ok'), [], IDLE))).toEqual(['updateSubmodule', 'openSubmodule', 'copySubmodulePath'])
+    expect(shape(sideMenu(sub('changed'), [], BUSY))).toEqual(['updateSubmodule', 'openSubmodule', 'copySubmodulePath'])
+    expect(shape(sideMenu(sub('uninitialized'), [], IDLE))).toEqual(['updateSubmodule', 'openSubmodule off', 'copySubmodulePath'])
+    expect(shape(sideMenu(sub('conflict'), [], IDLE))).toEqual(['updateSubmodule off', 'openSubmodule', 'copySubmodulePath'])
+  })
   it('offers push and rename on the current branch', () => {
     expect(actions(sideMenu({ kind: 'branch', row: row({}) }, ['origin'], IDLE))).toEqual(['push', 'rename'])
   })

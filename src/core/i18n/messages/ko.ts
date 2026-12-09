@@ -4528,5 +4528,12 @@ export const ko = {
   'git.remote.removeBody': '이 저장소에서 원격 {name} 의 설정과 원격 브랜치 기록이 사라집니다. 서버의 저장소는 그대로입니다.',
   'git.menu.fetchRemote': 'Fetch',
   'git.menu.renameRemote': '이름 바꾸기…',
-  'git.menu.removeRemote': '삭제…'
+  'git.menu.removeRemote': '삭제…',
+  'git.sidebar.submodules': '서브모듈',
+  'git.submodule.state.uninitialized': '초기화 안 됨',
+  'git.submodule.state.changed': '커밋 다름',
+  'git.submodule.state.conflict': '충돌',
+  'git.menu.updateSubmodule': '초기화와 업데이트',
+  'git.menu.openSubmodule': '저장소로 열기',
+  'git.menu.copySubmodulePath': '경로 복사'
 } as const

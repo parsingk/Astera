@@ -4297,5 +4297,12 @@ export const ja: Catalog = {
   'git.remote.removeBody': 'リモート {name} とそのリモートブランチの記録がこのリポジトリから消えます。サーバーのリポジトリはそのままです。',
   'git.menu.fetchRemote': 'Fetch',
   'git.menu.renameRemote': '名前を変更…',
-  'git.menu.removeRemote': '削除…'
+  'git.menu.removeRemote': '削除…',
+  'git.sidebar.submodules': 'サブモジュール',
+  'git.submodule.state.uninitialized': '未初期化',
+  'git.submodule.state.changed': 'コミットが違う',
+  'git.submodule.state.conflict': '競合',
+  'git.menu.updateSubmodule': '初期化と更新',
+  'git.menu.openSubmodule': 'リポジトリとして開く',
+  'git.menu.copySubmodulePath': 'パスをコピー'
 }

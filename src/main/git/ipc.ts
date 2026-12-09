@@ -22,6 +22,7 @@ import {
   type GitRebaseStep,
   type GitRefTarget,
   type GitRemoteAdd,
+  type GitSubmodule,
   type GitRemoteRef,
   type GitResetMode,
   type GitSearchRequest,
@@ -41,6 +42,7 @@ import type * as Operations from './operations'
 import type * as Stash from './stash'
 import type * as History from './history'
 import type * as Rebase from './interactiveRebase'
+import type * as Submodules from './submodules'
 import { createWriteQueue } from './writeQueue'
 
 export interface GitPanelIpcDeps {
@@ -57,6 +59,7 @@ export interface GitPanelIpcDeps {
   stash: Pick<typeof Stash, 'stashSave' | 'applyStash' | 'dropStash' | 'stashSwitch'>
   history: Pick<typeof History, 'searchCommits' | 'readFileHistory' | 'readCompare' | 'readBlame'>
   rebase: Pick<typeof Rebase, 'readRebasePlan' | 'interactiveRebase'>
+  submodules: Pick<typeof Submodules, 'readSubmodules' | 'updateSubmodule'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -537,6 +540,35 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const r = await writeRoot(root)
     const n = await remoteOf(r, name)
     return queue.run(r, 'remote', () => remotes.removeRemote(r, n))
+  })
+
+  // Submodules (design §10): only a path the index records now, as git lists it, reaches git
+  const submoduleOf = async (root: string, v: unknown): Promise<GitSubmodule> => {
+    const p = str(v, 'submodule path')
+    const sub = (await deps.submodules.readSubmodules(root))?.find((s) => s.path === p)
+    if (!sub) throw new Error('gitPanel: not a submodule of this repository')
+    return sub
+  }
+
+  ipcMain.handle('gitPanel.submodules', async (_e, root) => deps.submodules.readSubmodules(await checkRoot(root)))
+
+  ipcMain.handle('gitPanel.updateSubmodule', async (_e, root, p) => {
+    const r = await writeRoot(root)
+    const sub = await submoduleOf(r, p)
+    return queue.run(r, 'submodule', () => deps.submodules.updateSubmodule(r, sub.path))
+  })
+
+  /** 저장소로 열기: the submodule joins the opened repositories, so the panel can switch to it. Null when it has no
+   *  checkout, or its folder answers as another repository (git sees no work tree of its own there). */
+  ipcMain.handle('gitPanel.openSubmodule', async (_e, root, p) => {
+    const r = await checkRoot(root)
+    const sub = await submoduleOf(r, p)
+    if (sub.state === 'uninitialized') return null
+    const dir = path.join(r, sub.path)
+    const top = await reads.repoTop(dir)
+    if (!top || !isSamePath(top, dir)) return null
+    await opened.add(top)
+    return { root: top }
   })
 
   const checkoutRequest = async (root: string, v: unknown): Promise<GitCheckoutRequest> => {

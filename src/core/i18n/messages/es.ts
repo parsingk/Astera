@@ -4327,5 +4327,12 @@ export const es: Catalog = {
   'git.remote.removeBody': 'El remoto {name} y sus ramas remotas salen de este repositorio. El repositorio del servidor queda como está.',
   'git.menu.fetchRemote': 'Fetch',
   'git.menu.renameRemote': 'Cambiar nombre…',
-  'git.menu.removeRemote': 'Quitar…'
+  'git.menu.removeRemote': 'Quitar…',
+  'git.sidebar.submodules': 'Submódulos',
+  'git.submodule.state.uninitialized': 'Sin inicializar',
+  'git.submodule.state.changed': 'Otro commit',
+  'git.submodule.state.conflict': 'Conflicto',
+  'git.menu.updateSubmodule': 'Inicializar y actualizar',
+  'git.menu.openSubmodule': 'Abrir como repositorio',
+  'git.menu.copySubmodulePath': 'Copiar ruta'
 }

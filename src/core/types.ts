@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteAdd, GitRemoteRef, GitResetLoss, GitResetMode, GitSearchReply, GitSearchRequest, GitFileHistory, GitCompare, GitBlame, GitRebasePlan, GitRebaseRequest, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteAdd, GitRemoteRef, GitResetLoss, GitResetMode, GitSearchReply, GitSearchRequest, GitFileHistory, GitCompare, GitBlame, GitRebasePlan, GitRebaseRequest, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitSubmodule, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1980,6 +1980,12 @@ export interface CoreApi {
     rebasePlan(root: string, req: { base: string }): Promise<GitRebasePlan | null>
     /** The interactive rebase the dialog made; `moved` when HEAD, the branch or the commits changed since. */
     interactiveRebase(root: string, req: GitRebaseRequest): Promise<GitWriteReply>
+    /** The submodules the index records, with each one's state (design §10); null when git gave no answer. */
+    submodules(root: string): Promise<GitSubmodule[] | null>
+    /** 초기화와 업데이트 of one submodule the list holds. */
+    updateSubmodule(root: string, path: string): Promise<GitWriteReply>
+    /** Adds a checked out submodule to the opened repositories; null when it has none. */
+    openSubmodule(root: string, path: string): Promise<{ root: string } | null>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only

@@ -9,7 +9,7 @@
 // bar).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Download, GitBranch, GitCommitHorizontal, GitMerge, History, RefreshCw, Tag, Undo2, Upload } from 'lucide-react'
-import { GIT_LOG_MAX_COUNT, GIT_SEARCH_MAX, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitBlameTarget, type GitCommitRow, type GitCompare, type GitDiffTarget, type GitFileHistory, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
+import { GIT_LOG_MAX_COUNT, GIT_SEARCH_MAX, type GitBranchRow, type GitCheckoutRequest, type GitCommitDetail, type GitBlameTarget, type GitCommitRow, type GitCompare, type GitDiffTarget, type GitFileHistory, type GitOperation, type GitOperationKind, type GitPullRequest, type GitRefTarget, type GitResetMode, type GitSidebarRefs, type GitStash, type GitStashDetail, type GitStatusEntry, type GitStatusSummary, type GitSubmodule, type GitWorkTree, type GitWriteKind, type GitWriteReply, type OpenedRepo } from '../../../../core/git/panelTypes'
 import type { MessageKey } from '../../../../core/i18n'
 import { stopOf } from '../../../../core/git/operation'
 import { badRefName } from '../../../../core/git/refName'
@@ -318,6 +318,7 @@ export function GitPanel({
           onOpenBlame={onOpenBlame}
           ask={panelAsk !== null && sameRoot(panelAsk.root, root) ? panelAsk : null}
           onAskDone={onAskDone}
+          onOpenRepo={(r) => void choose(r, 'opened')}
         />
       ) : target === null ? null : (
         <div className="git-empty">
@@ -354,7 +355,8 @@ function RepoView({
   onClearSearch,
   onOpenBlame,
   ask,
-  onAskDone
+  onAskDone,
+  onOpenRepo
 }: {
   root: string
   /** The open project: a conflicted file inside it opens in the editor. */
@@ -381,10 +383,14 @@ function RepoView({
   /** A blame tab's ask for this repository, answered once with onAskDone. */
   ask: GitPanelAsk | null
   onAskDone: (n: number) => void
+  /** Switches the panel to a repository just added to the opened list (a submodule's 저장소로 열기). */
+  onOpenRepo: (root: string) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<GitStatusSummary | null>(null)
   const [refs, setRefs] = useState<GitSidebarRefs | null>(null)
+  /** Read with the refs (G5e); the sidebar shows the section only when there are some. */
+  const [submodules, setSubmodules] = useState<GitSubmodule[]>([])
   const refsRef = useRef(refs)
   refsRef.current = refs
   const [hist, setHist] = useState<HistoryState>(emptyHistory)
@@ -469,13 +475,15 @@ function RepoView({
     setFailed(false)
     put({ ...emptyHistory(), loading: true })
     enqueue(async (g) => {
-      const [s, r, o] = await Promise.all([
+      const [s, r, o, subs] = await Promise.all([
         window.api.gitPanel.status(root).catch(() => null),
         window.api.gitPanel.refs(root).catch(() => null),
-        window.api.gitPanel.operation(root).catch(() => null)
+        window.api.gitPanel.operation(root).catch(() => null),
+        window.api.gitPanel.submodules(root).catch(() => null)
       ])
       if (g !== gen.current) return
       setOperation(o)
+      setSubmodules(subs ?? [])
       // The history needs neither: a status that times out on a huge work tree still leaves the graph to read, and the
       // next refresh asks again (a null key never matches)
       setStatus(s)
@@ -531,13 +539,16 @@ function RepoView({
     refreshWaiting.current = true
     enqueue(async (g) => {
       refreshWaiting.current = false
-      const [s, r, o] = await Promise.all([
+      const [s, r, o, subs] = await Promise.all([
         window.api.gitPanel.status(root).catch(() => null),
         window.api.gitPanel.refs(root).catch(() => null),
-        window.api.gitPanel.operation(root).catch(() => null)
+        window.api.gitPanel.operation(root).catch(() => null),
+        window.api.gitPanel.submodules(root).catch(() => null)
       ])
       if (g !== gen.current || s === null || r === null) return
       setOperation(o)
+      // A list git did not answer for this time keeps the one shown
+      if (subs !== null) setSubmodules(subs)
       setStatus(s)
       setRefs(r)
       // Stashes are not in the history, so a list that moved changes no key: the selection follows it here
@@ -1057,6 +1068,16 @@ function RepoView({
     })
     if (ok) await write(() => window.api.gitPanel.removeRemote(root, name))
   }
+  // Submodules (G5e, design §10): 초기화와 업데이트 rewrites the submodule's working files, so it asks past the agent
+  // sessions; 저장소로 열기 switches the panel to it as an opened repository
+  const updateSubmoduleRow = async (s: GitSubmodule): Promise<void> => {
+    if (!(await askPastAgents(agents, t, 'git.agent.askFiles'))) return
+    await write(() => window.api.gitPanel.updateSubmodule(root, s.path))
+  }
+  const openSubmoduleRow = async (s: GitSubmodule): Promise<void> => {
+    const opened = await window.api.gitPanel.openSubmodule(root, s.path).catch(() => null)
+    if (opened !== null) onOpenRepo(opened.root)
+  }
   const deleteOnRemote = async (remote: string, kind: 'branch' | 'tag', name: string): Promise<void> => {
     const ok = await confirmModal({ title: t('git.remote.deleteTitle'), body: t('git.remote.deleteBody'), code: `${remote}/${name}`, confirmLabel: t('git.confirm.delete'), cancelFocus: true })
     if (ok) await write(() => window.api.gitPanel.deleteRemoteRef(root, { remote, kind, name }))
@@ -1232,7 +1253,10 @@ function RepoView({
     dropStash: 'git.menu.dropStash',
     fetchRemote: 'git.menu.fetchRemote',
     renameRemote: 'git.menu.renameRemote',
-    removeRemote: 'git.menu.removeRemote'
+    removeRemote: 'git.menu.removeRemote',
+    updateSubmodule: 'git.menu.updateSubmodule',
+    openSubmodule: 'git.menu.openSubmodule',
+    copySubmodulePath: 'git.menu.copySubmodulePath'
   }
   const runEntry = (item: GitSideItem, e: GitMenuEntry): void => {
     const remote = e.remote ?? ''
@@ -1243,6 +1267,10 @@ function RepoView({
       if (e.action === 'push') openPushFor(item.row)
       if (e.action === 'rename') void renameBranchRow(item.row)
       if (e.action === 'delete') void deleteBranchRow(item.row)
+    } else if (item.kind === 'submodule') {
+      if (e.action === 'updateSubmodule') void updateSubmoduleRow(item.sub)
+      if (e.action === 'openSubmodule') void openSubmoduleRow(item.sub)
+      if (e.action === 'copySubmodulePath') window.api.clipboard.writeText(item.sub.path)
     } else if (item.kind === 'remote') {
       if (e.action === 'fetchRemote') void fetchOne(item.name)
       if (e.action === 'renameRemote') void renameRemoteNamed(item.name)
@@ -1267,11 +1295,14 @@ function RepoView({
       (e): MenuItem => ({
         label: t(MENU_LABEL[e.action], e.remote !== undefined ? { remote: e.remote } : undefined),
         onSelect: () => runEntry(item, e),
+        disabled: e.disabled === true,
         danger: e.action === 'delete' || e.action === 'deleteRemote' || e.action === 'dropStash' || e.action === 'removeRemote'
       })
     )
     // A remote's Fetch apart from what changes the remote itself, as board G5e 1 draws it
     if (item.kind === 'remote') items.splice(1, 0, 'separator')
+    // A submodule's path apart from what acts on the submodule, as board G5e 2 draws it
+    if (item.kind === 'submodule') items.splice(2, 0, 'separator')
     if (items.length > 0) setMenu({ x, y, items })
   }
   const ROW_LABEL: Record<GitRowEntry['action'], MessageKey> = {
@@ -1486,6 +1517,8 @@ function RepoView({
             onActivate={activate}
             onMenu={openSideMenu}
             onAddRemote={() => setDialog({ kind: 'remote' })}
+            submodules={submodules}
+            onOpenSubmodule={(s) => void openSubmoduleRow(s)}
           />
         </ResizableColumn>
         <GitGraph

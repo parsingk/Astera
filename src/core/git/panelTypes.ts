@@ -292,6 +292,15 @@ export interface GitRemoteAdd {
   url: string
 }
 
+/** A submodule as the index records it (design §10, board G5e 2): its path as git lists it, the commit recorded (ours,
+ *  for a conflict), and its state. uninitialized: its folder holds no checkout (.git). changed: checked out at another
+ *  commit than the one recorded. conflict: the index holds it in more than one stage. */
+export interface GitSubmodule {
+  path: string
+  commit: string
+  state: 'ok' | 'uninitialized' | 'changed' | 'conflict'
+}
+
 /** A branch or tag on a remote, to delete there. */
 export interface GitRemoteRef {
   remote: string

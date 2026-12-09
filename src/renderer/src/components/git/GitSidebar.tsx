@@ -2,9 +2,10 @@
 // branches, tags folded under their count, each remote folded with its branches, and the stashes. A branch, tag or
 // remote branch selects its tip in the graph; G3 (design §8) adds a double click to check a branch out and a right
 // click for its menu. A stash (design §10) shows its changes on the right, applies on a double click and has a menu.
+// G5e adds a + to add a remote, a remote's menu, and the submodules with a chip for each one's state.
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
-import type { GitSidebarRefs, GitStash } from '../../../../core/git/panelTypes'
+import type { GitSidebarRefs, GitStash, GitSubmodule } from '../../../../core/git/panelTypes'
 import type { GitSideItem } from '../../lib/gitMenus'
 import { useI18n } from '../../i18n/I18nProvider'
 
@@ -19,7 +20,9 @@ export function GitSidebar({
   onStash,
   onActivate,
   onMenu,
-  onAddRemote
+  onAddRemote,
+  submodules,
+  onOpenSubmodule
 }: {
   statusTotal: number
   refs: GitSidebarRefs | null
@@ -38,6 +41,10 @@ export function GitSidebar({
   onMenu: (item: GitSideItem, x: number, y: number) => void
   /** The + on the 원격 heading (design §10). */
   onAddRemote: () => void
+  /** The submodules the index records; the section shows only when there are some (design §10, board G5e 2). */
+  submodules: GitSubmodule[]
+  /** A double click on a submodule with a checkout: opens it in the panel. */
+  onOpenSubmodule: (s: GitSubmodule) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const menu = (e: React.MouseEvent, item: GitSideItem): void => {
@@ -148,6 +155,23 @@ export function GitSidebar({
           onContextMenu={(e) => menu(e, { kind: 'stash', stash: s })}
         >
           <span className="git-side-name">{s.message}</span>
+        </button>
+      ))}
+
+      {submodules.length > 0 && <div className="git-side-head">{t('git.sidebar.submodules')}</div>}
+      {submodules.map((s) => (
+        <button
+          type="button"
+          key={s.path}
+          className="git-side-item"
+          title={s.path}
+          onDoubleClick={() => {
+            if (s.state !== 'uninitialized') onOpenSubmodule(s)
+          }}
+          onContextMenu={(e) => menu(e, { kind: 'submodule', sub: s })}
+        >
+          <span className="git-side-name">{s.path}</span>
+          {s.state !== 'ok' && <span className={`git-side-chip ${s.state}`}>{t(`git.submodule.state.${s.state}`)}</span>}
         </button>
       ))}
     </nav>

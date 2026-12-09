@@ -4272,5 +4272,12 @@ export const en: Record<keyof typeof ko, string> = {
   'git.remote.removeBody': 'The remote {name} and its remote branches leave this repository. The repository on the server stays as it is.',
   'git.menu.fetchRemote': 'Fetch',
   'git.menu.renameRemote': 'Rename…',
-  'git.menu.removeRemote': 'Remove…'
+  'git.menu.removeRemote': 'Remove…',
+  'git.sidebar.submodules': 'Submodules',
+  'git.submodule.state.uninitialized': 'Not initialized',
+  'git.submodule.state.changed': 'Other commit',
+  'git.submodule.state.conflict': 'Conflict',
+  'git.menu.updateSubmodule': 'Initialize and update',
+  'git.menu.openSubmodule': 'Open as repository',
+  'git.menu.copySubmodulePath': 'Copy path'
 }

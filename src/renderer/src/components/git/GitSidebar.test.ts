@@ -37,7 +37,9 @@ const html = renderToStaticMarkup(
     onTip: noop,
     onActivate: noop,
     onMenu: noop,
-    onAddRemote: noop
+    onAddRemote: noop,
+    submodules: [],
+    onOpenSubmodule: noop
   })
 )
 
@@ -92,5 +94,44 @@ describe('GitSidebar', () => {
     expect(html).toContain('aria-label="git.remote.add"')
     expect(src).toMatch(/onClick=\{onAddRemote\}/)
     expect(src).toMatch(/onContextMenu=\{\(e\) => menu\(e, \{ kind: 'remote', name: r\.name \}\)\}/)
+  })
+
+  it('draws no 서브모듈 heading when the repository has none', () => {
+    expect(html).not.toContain('git.sidebar.submodules')
+  })
+
+  it('lists each submodule with a chip for its state, a menu on right click and opens one with a checkout on double click', () => {
+    const C = 'c'.repeat(40)
+    const withSubs = renderToStaticMarkup(
+      React.createElement(GitSidebar, {
+        statusTotal: 0,
+        refs: { branches: [], remotes: [], tags: [], stashes: [] },
+        view: 'history',
+        selectedStash: null,
+        onStash: noop,
+        onFileStatus: noop,
+        onHistory: noop,
+        onTip: noop,
+        onActivate: noop,
+        onMenu: noop,
+        onAddRemote: noop,
+        submodules: [
+          { path: 'packages/sdk', commit: C, state: 'uninitialized' },
+          { path: 'vendor/icons', commit: C, state: 'changed' },
+          { path: 'a (b)', commit: C, state: 'conflict' },
+          { path: 'docs/site', commit: C, state: 'ok' }
+        ],
+        onOpenSubmodule: noop
+      })
+    )
+    expect(withSubs).toContain('git.sidebar.submodules')
+    for (const p of ['packages/sdk', 'vendor/icons', 'a (b)', 'docs/site']) expect(withSubs).toContain(p)
+    expect(withSubs).toContain('git-side-chip uninitialized">git.submodule.state.uninitialized')
+    expect(withSubs).toContain('git-side-chip changed">git.submodule.state.changed')
+    expect(withSubs).toContain('git-side-chip conflict">git.submodule.state.conflict')
+    expect(withSubs).not.toContain('git.submodule.state.ok')
+    const src = readFileSync(path.join(__dirname, 'GitSidebar.tsx'), 'utf8')
+    expect(src).toMatch(/onContextMenu=\{\(e\) => menu\(e, \{ kind: 'submodule', sub: s \}\)\}/)
+    expect(src).toMatch(/onDoubleClick=\{\(\) => \{\s*if \(s\.state !== 'uninitialized'\) onOpenSubmodule\(s\)\s*\}\}/)
   })
 })

@@ -337,6 +337,7 @@ import * as gitPanelOperations from './git/operations'
 import * as gitPanelStash from './git/stash'
 import * as gitPanelHistory from './git/history'
 import * as gitPanelRebase from './git/interactiveRebase'
+import * as gitPanelSubmodules from './git/submodules'
 import { createKubeService } from './kube/service'
 import { createRealKubeDeps, kubeEnv, kubectlDisplayPath } from './kube/runtime'
 import { createClusterReads } from './kube/cluster'
@@ -6236,6 +6237,7 @@ export function registerIpc(
     stash: gitPanelStash,
     history: gitPanelHistory,
     rebase: gitPanelRebase,
+    submodules: gitPanelSubmodules,
     trash: (p) => shell.trashItem(p),
     onWrite: (e) => send('gitPanel:write', e),
     // Only "git could not be started" means it is missing; any answer from git, even a failure, means it is there.

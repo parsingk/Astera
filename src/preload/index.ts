@@ -415,7 +415,10 @@ const api = {
     compare: invoke('gitPanel.compare'),
     blame: invoke('gitPanel.blame'),
     rebasePlan: invoke('gitPanel.rebasePlan'),
-    interactiveRebase: invoke('gitPanel.interactiveRebase')
+    interactiveRebase: invoke('gitPanel.interactiveRebase'),
+    submodules: invoke('gitPanel.submodules'),
+    updateSubmodule: invoke('gitPanel.updateSubmodule'),
+    openSubmodule: invoke('gitPanel.openSubmodule')
   },
   run: {
     list: invoke('run.list'),

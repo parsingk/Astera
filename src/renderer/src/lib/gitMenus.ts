@@ -1,6 +1,7 @@
-// The Git panel's right-click menus (git panel design §8, §9): what each branch, remote branch, tag and history row offers.
+// The Git panel's right-click menus (git panel design §8 to §10): what each branch, remote, remote branch, tag, stash,
+// submodule and history row offers.
 // Pure: GitPanel turns each entry into a menu item and its question.
-import type { GitBranchRow, GitStash } from '../../../core/git/panelTypes'
+import type { GitBranchRow, GitStash, GitSubmodule } from '../../../core/git/panelTypes'
 
 export type GitSideItem =
   | { kind: 'branch'; row: GitBranchRow }
@@ -8,9 +9,28 @@ export type GitSideItem =
   | { kind: 'remoteBranch'; remote: string; name: string }
   | { kind: 'tag'; name: string }
   | { kind: 'stash'; stash: GitStash }
+  | { kind: 'submodule'; sub: GitSubmodule }
 export type GitMenuEntry = {
-  action: 'checkout' | 'merge' | 'rebase' | 'push' | 'rename' | 'delete' | 'deleteRemote' | 'pushTag' | 'applyStash' | 'dropStash' | 'fetchRemote' | 'renameRemote' | 'removeRemote'
+  action:
+    | 'checkout'
+    | 'merge'
+    | 'rebase'
+    | 'push'
+    | 'rename'
+    | 'delete'
+    | 'deleteRemote'
+    | 'pushTag'
+    | 'applyStash'
+    | 'dropStash'
+    | 'fetchRemote'
+    | 'renameRemote'
+    | 'removeRemote'
+    | 'updateSubmodule'
+    | 'openSubmodule'
+    | 'copySubmodulePath'
   remote?: string
+  /** Shown but not offered: the entry says what exists, and why it does nothing now is the row's chip. */
+  disabled?: boolean
 }
 export type GitRowEntry = { action: 'branchHere' | 'tagHere' | 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' | 'interactiveRebase' | 'compare' }
 /** busy: an operation is in progress or there is no commit yet, so nothing that moves HEAD is offered. */
@@ -36,6 +56,13 @@ export function sideMenu(item: GitSideItem, remotes: readonly string[], ctx: Men
     case 'stash':
       // Applying rewrites working files, so not during an operation; dropping touches only the list
       return ctx.busy ? [{ action: 'dropStash' }] : [{ action: 'applyStash' }, { action: 'dropStash' }]
+    case 'submodule':
+      // git skips an unmerged submodule and says nothing went wrong; one with no checkout has nothing to open
+      return [
+        { action: 'updateSubmodule', ...(item.sub.state === 'conflict' ? { disabled: true } : {}) },
+        { action: 'openSubmodule', ...(item.sub.state === 'uninitialized' ? { disabled: true } : {}) },
+        { action: 'copySubmodulePath' }
+      ]
   }
 }
 

@@ -509,4 +509,26 @@ describe('GitPanel', () => {
       expect(src).toMatch(/if \(ok\) await write\(\(\) => window\.api\.gitPanel\.removeRemote\(root, name\)\)/)
     })
   })
+
+  describe('submodules (G5e)', () => {
+    it('reads the submodules with the refs and hands them to the sidebar', () => {
+      expect(src).toMatch(/window\.api\.gitPanel\.submodules\(root\)/)
+      expect(src).toMatch(/submodules=\{submodules\}\s+onOpenSubmodule=\{\(s\) => void openSubmoduleRow\(s\)\}/)
+    })
+
+    it('updates one after asking past the agent sessions, as a write', () => {
+      expect(src).toMatch(/const updateSubmoduleRow = async \(s: GitSubmodule\): Promise<void> => \{\s+if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askFiles'\)\)\) return\s+await write\(\(\) => window\.api\.gitPanel\.updateSubmodule\(root, s\.path\)\)/)
+    })
+
+    it('opens one through the outer panel, as an opened repository', () => {
+      expect(src).toMatch(/const opened = await window\.api\.gitPanel\.openSubmodule\(root, s\.path\)\.catch\(\(\) => null\)\s+if \(opened !== null\) onOpenRepo\(opened\.root\)/)
+      expect(src).toMatch(/onOpenRepo=\{\(r\) => void choose\(r, 'opened'\)\}/)
+    })
+
+    it('labels the menu, keeps a disabled entry off and copies the path as git lists it', () => {
+      for (const [k, v] of [['updateSubmodule', 'git.menu.updateSubmodule'], ['openSubmodule', 'git.menu.openSubmodule'], ['copySubmodulePath', 'git.menu.copySubmodulePath']]) expect(src).toContain(`${k}: '${v}'`)
+      expect(src).toMatch(/disabled: e\.disabled === true/)
+      expect(src).toMatch(/if \(e\.action === 'copySubmodulePath'\) window\.api\.clipboard\.writeText\(item\.sub\.path\)/)
+    })
+  })
 })

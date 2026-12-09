@@ -103,6 +103,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     readRebasePlan: vi.fn(async () => null),
     interactiveRebase: vi.fn(async () => ok),
   }
+  const submodules = {
+    readSubmodules: vi.fn(async () => [
+      { path: 'sub dir', commit: 'c'.repeat(40), state: 'ok' as const },
+      { path: 'a (b)', commit: 'c'.repeat(40), state: 'uninitialized' as const },
+    ]),
+    updateSubmodule: vi.fn(async () => ok),
+  }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
   const deps: GitPanelIpcDeps = {
@@ -123,12 +130,13 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     stash,
     history,
     rebase,
+    submodules,
     trash: vi.fn(async () => {}),
     onWrite: (e) => void events.push(e),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, history, rebase, events, fetchSignals, releaseFetch }
+  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, history, rebase, submodules, events, fetchSignals, releaseFetch }
 }
 
 describe('Git panel IPC', () => {
@@ -751,5 +759,32 @@ describe('Git panel search, file history and compare channels', () => {
     expect(history.readBlame).toHaveBeenCalledWith(root, { rev: 'working', path: 'src/a.ts' })
     await call('gitPanel.blame', root, { rev: A, path: 'src/a.ts' })
     expect(history.readBlame).toHaveBeenCalledWith(root, { rev: A, path: 'src/a.ts' })
+  })
+
+  it('reads the submodules, and updates only one the list holds, queued as a submodule write', async () => {
+    const { call, submodules, events } = setup({ allowed: ['/repo'] })
+    expect(await call('gitPanel.submodules', root)).toHaveLength(2)
+    await expect(call('gitPanel.updateSubmodule', root, 'other')).rejects.toThrow()
+    await expect(call('gitPanel.updateSubmodule', root, 7)).rejects.toThrow()
+    expect(submodules.updateSubmodule).not.toHaveBeenCalled()
+    expect(await call('gitPanel.updateSubmodule', root, 'a (b)')).toEqual({ ok: true })
+    expect(submodules.updateSubmodule).toHaveBeenCalledWith(root, 'a (b)')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['submodule'])
+  })
+
+  it('opens a populated submodule as an opened repository, answers null for an uninitialized one, refuses one not listed', async () => {
+    const { call, store } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.openSubmodule', root, '../x')).rejects.toThrow()
+    expect(await call('gitPanel.openSubmodule', root, 'a (b)')).toBeNull()
+    expect(store.add).not.toHaveBeenCalled()
+    expect(await call('gitPanel.openSubmodule', root, 'sub dir')).toEqual({ root: path.join(root, 'sub dir') })
+    expect(store.add).toHaveBeenCalledWith(path.join(root, 'sub dir'))
+  })
+
+  it('does not open a submodule whose folder answers as the outer repository', async () => {
+    const { call, store } = setup({ allowed: ['/repo'], top: { [path.join(P('/repo'), 'sub dir')]: P('/repo') } })
+    expect(await call('gitPanel.openSubmodule', root, 'sub dir')).toBeNull()
+    expect(store.add).not.toHaveBeenCalled()
   })
 })
