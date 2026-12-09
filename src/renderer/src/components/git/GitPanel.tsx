@@ -714,7 +714,8 @@ function RepoView({
     return row ? mergeTargetOf(row, status?.branch ?? null, remoteNames) : { commit: hash }
   }
   /** After the reset dialog. A hard reset asks again, naming the files whose changes go and how many commits leave the
-   *  branch; with neither, nothing is lost and it does not ask. Enter keeps everything. */
+   *  branch; with neither, nothing is lost and it asks only past the agent sessions, as it still rewrites working files
+   *  (design §11.2). Enter keeps everything. */
   const resetTo = async (hash: string, mode: GitResetMode): Promise<void> => {
     if (mode === 'hard') {
       const files = (status?.entries ?? []).filter((e) => e.worktree !== 'untracked').map((e) => e.path)
@@ -732,7 +733,7 @@ function RepoView({
           cancelFocus: true
         })
         if (!ok) return
-      }
+      } else if (!(await askPastAgents(agents, t, 'git.agent.askFiles'))) return
     }
     await write(() => window.api.gitPanel.reset(root, { hash, mode }))
   }

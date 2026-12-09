@@ -153,6 +153,11 @@ describe('GitPanel', () => {
     expect(reset).toMatch(/window\.api\.gitPanel\.reset\(root, \{ hash, mode \}\)/)
   })
 
+  it('asks past the agent sessions before a hard reset that loses nothing but still rewrites working files', () => {
+    const reset = between('const resetTo = ', 'const startMerge')
+    expect(reset).toMatch(/else if \(!\(await askPastAgents\(agents, t, 'git\.agent\.askFiles'\)\)\) return/)
+  })
+
   it('maps 내 것으로 and 저쪽 것으로 through gitSide', () => {
     expect(src).toMatch(/resolveSide\(root, \{ path: e\.path, side: gitSide\(operation, how\) \}\)/)
   })
