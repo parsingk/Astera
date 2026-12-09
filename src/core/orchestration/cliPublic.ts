@@ -112,7 +112,9 @@ const TASK_HIDDEN = [
   // Where each review finding was made (Phase 3 Part 4): the Host's own record, read by the diff and Problems
   'findingAnchors',
   // The Host placed it itself: its own record, not a script's to read or send
-  'hostPlaced'
+  'hostPlaced',
+  // Removed review Dispatches whose process end was not seen (universal agents Task 14): what holds a cancel unconfirmed
+  'reviewEndsUnseen'
 ] as const
 
 /** A question's fields kept back on purpose: who answered it, the Host's own record for its run report; and the chosen

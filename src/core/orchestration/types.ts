@@ -535,6 +535,13 @@ export interface Task {
    *  (Dispatch.exitObserved), or at once when nothing of it was running. Dropped when the Task leaves `failed` in any way
    *  (state.ts leavingFailed): a Task set going again is no longer cancelled. */
   cancelled?: { by: string; at: string; reason?: string; confirmed: boolean }
+  /** Review Dispatches of this Task removed while the process behind each may still be running (universal agents Task 14,
+   *  fix round 3): a failed external review's, removed as its Gate opens before its end was seen (reviewGate.gateDispatch),
+   *  and an open review a review start's Gate removed with a session or an external run behind it (reviewGate.gate). Each
+   *  is dropped once that process is seen to end, as Dispatch.exitObserved is marked (cancelTask.ts observeStopEnd):
+   *  handleExit for `sessionId`, the external review's run for `dispatchId`. A cancel of the Task is not confirmed while
+   *  any is listed. The Host's own record: kept back from the public DTO (TASK_HIDDEN). */
+  reviewEndsUnseen?: { dispatchId: string; sessionId?: string }[]
   /** The agent profile this Task's workers run as (Agent Profiles design §6), its real id. When the Task was made from
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each
    *  spawn, and one deleted since falls back to implicit there. */

@@ -31,7 +31,7 @@ import { reviewRevisionOf } from '../revise'
 import { buildReviewSpecFile, knowledgeIn, specFileName } from './coordinator'
 import { promptText, weakeningFindings } from '../../github/weakening'
 import type { RunGitHubState } from '../../github/lifecycle'
-import { createReviewGate } from './reviewGate'
+import { createReviewGate, withUnseenEnds } from './reviewGate'
 import { createExternalReviews, EXTERNAL_DIFF_MAX_BYTES, type ExternalReviews } from './externalReview'
 import { startedSandboxKind, workRanSandboxed } from './checkSandbox'
 import type { StartedWorker } from '../command'
@@ -142,7 +142,9 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
     getState: () => c.getState(),
     setState: (next) => c.setState(next),
     now: () => c.now(),
-    log: (m) => c.log(m)
+    log: (m) => c.log(m),
+    // Read when a Gate removes an open external review Dispatch, after both are made (universal agents Task 14)
+    externalLive: (id) => externalReviews?.inFlight().has(id) ?? false
   })
   const externalReviews = c.external
     ? createExternalReviews({
@@ -169,6 +171,9 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
     const gate = (reason: string): Promise<void> => reviewGate.gate({ taskId, reason })
     // The Task's own reviewer, as this start read it: named in every Gate on it (fix round 1, minor 1)
     let chosenRef: string | undefined
+    /** The session this start started, once startWorker returned it: a failure after it leaves that session running, and
+     *  the Gate keeps its end as unseen (universal agents Task 14, fix round 3) */
+    let startedSession: { dispatchId: string; sessionId: string } | undefined
     try {
       const st = c.getState()
       const task = st.tasks.find((t) => t.id === taskId)
@@ -454,23 +459,32 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
           `failed to start ${chosenRef !== undefined ? `the chosen reviewer ${chosenRef}` : 'the reviewer'}: ${e instanceof Error ? e.message : String(e)}`
         ))
       }
+      startedSession = { dispatchId: opened.value.id, sessionId: started.sessionId }
       // 실제 세션 id 와 spec 경로로 Dispatch 를 메운다. **여기서도 최신 상태를 다시 읽는다** —
       // 코디네이터를 기다리는 동안 그 Dispatch 에 다른 변경이 내려앉았을 수 있고, 넘겨줄 것은
       // 이 세 필드뿐이다(worker-start 의 같은 주석 참고).
       const latest = c.getState()
-      await c.setState({
+      const filled: OrchState = {
         ...latest,
         dispatches: latest.dispatches.map((d) =>
           d.id === opened.value.id
             ? { ...d, sessionId: started.sessionId, cwd: started.cwd, specPath: started.specPath, ...startedSandboxKind(latest, started) }
             : d
         )
-      })
+      }
+      // A Gate removed the Dispatch while the session started: the session runs on with nothing to stop or watch it by,
+      // so its end is kept as unseen on the Task (universal agents Task 14, fix round 3)
+      const gone = !latest.dispatches.some((d) => d.id === opened.value.id)
+      await c.setState(gone ? withUnseenEnds(filled, taskId, [startedSession]) : filled)
       c.log(
         `review started task=${taskId} provider=${picked.provider} dispatch=${opened.value.id}`
       )
     } catch (err) {
-      await gate(chosenRef !== undefined ? `the review by the chosen reviewer ${chosenRef} could not start: ${String(err)}` : String(err))
+      await reviewGate.gate({
+        taskId,
+        reason: chosenRef !== undefined ? `the review by the chosen reviewer ${chosenRef} could not start: ${String(err)}` : String(err),
+        ...(startedSession !== undefined ? { started: startedSession } : {})
+      })
     }
   }
   const startReview = ({ taskId }: { taskId: string }): Promise<void> => begin(taskId, 0)

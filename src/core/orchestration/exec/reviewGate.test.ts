@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createReviewGate } from './reviewGate'
+import { observeStopEnd } from '../cancelTask'
 import { emptyState, type OrchState } from '../state'
 import type { Dispatch, Task } from '../types'
 
@@ -42,7 +43,8 @@ const reviewUnderWay = (): OrchState => ({
 })
 
 const rig = (
-  initial: OrchState
+  initial: OrchState,
+  externalLive?: (id: string) => boolean
 ): {
   gate: ReturnType<typeof createReviewGate>
   state: () => OrchState
@@ -56,7 +58,8 @@ const rig = (
       state = next
     },
     now: () => NOW,
-    log
+    log,
+    ...(externalLive ? { externalLive } : {})
   })
   return { gate, state: () => state, log }
 }
@@ -208,5 +211,62 @@ describe('createReviewGate.gateDispatch', () => {
     expect(r.state()).toBe(newer)
     expect(r.state().dispatches.some((d) => d.id === 'dsp_rev2')).toBe(true)
     expect(r.state().tasks[0].status).toBe('reviewing')
+  })
+})
+
+// Universal agents Task 14, fix round 3: a review Dispatch is removed, not closed, so the end of a process that may still run
+// behind it is kept on its Task (Task.reviewEndsUnseen) until it is seen; a cancel is not confirmed before that
+describe('createReviewGate — the end of a removed review', () => {
+  const withReview = (over: Partial<Dispatch>): OrchState => {
+    const s = reviewUnderWay()
+    return { ...s, dispatches: s.dispatches.map((d) => (d.id === 'dsp_rev' ? { ...d, ...over } : d)) }
+  }
+
+  it('gateDispatch keeps the end unseen unless the run saw it, and the end seen later drops it', async () => {
+    const unseen = rig(reviewUnderWay())
+    expect(await unseen.gate.gateDispatch({ taskId: 'tsk_1', dispatchId: 'dsp_rev', reason: 'the reviewer died', endSeen: false })).toBe(true)
+    expect(unseen.state().tasks[0].reviewEndsUnseen).toEqual([{ dispatchId: 'dsp_rev' }])
+    // What the run's endSeen commits once it sees the exit
+    const seenLater = observeStopEnd(unseen.state(), (d) => d.id === 'dsp_rev')!
+    expect(seenLater.tasks[0]).not.toHaveProperty('reviewEndsUnseen')
+    expect(observeStopEnd(seenLater, (d) => d.id === 'dsp_rev')).toBeNull()
+    const seen = rig(reviewUnderWay())
+    expect(await seen.gate.gateDispatch({ taskId: 'tsk_1', dispatchId: 'dsp_rev', reason: 'the reviewer died', endSeen: true })).toBe(true)
+    expect(seen.state().tasks[0]).not.toHaveProperty('reviewEndsUnseen')
+    // The rest is as it was: the Dispatch gone, the Task blocked with the same question
+    expect([unseen.state().dispatches, unseen.state().gates.map((g) => g.question)]).toEqual([seen.state().dispatches, seen.state().gates.map((g) => g.question)])
+  })
+
+  it('gate keeps the end of a started account review session, until handleExit sees that session end', async () => {
+    const r = rig(reviewUnderWay())
+    await r.gate.gate({ taskId: 'tsk_1', reason: 'x' })
+    expect(r.state().dispatches.map((d) => d.id)).toEqual(['dsp_impl'])
+    expect(r.state().tasks[0]).toMatchObject({ status: 'blocked', reviewEndsUnseen: [{ dispatchId: 'dsp_rev', sessionId: 'sess_dsp_rev' }] })
+    // What handleExit commits for that session's exit
+    expect(observeStopEnd(r.state(), (d) => d.sessionId === 'sess_dsp_rev')!.tasks[0]).not.toHaveProperty('reviewEndsUnseen')
+  })
+
+  it('gate keeps nothing for a start that returned no session, and the session it names when the start had one', async () => {
+    const none = rig(withReview({ sessionId: 'pending:0a0b0c0d' }))
+    await none.gate.gate({ taskId: 'tsk_1', reason: 'x' })
+    expect(none.state().tasks[0]).not.toHaveProperty('reviewEndsUnseen')
+    const named = rig(withReview({ sessionId: 'pending:0a0b0c0d' }))
+    await named.gate.gate({ taskId: 'tsk_1', reason: 'x', started: { dispatchId: 'dsp_rev', sessionId: 's-review' } })
+    expect(named.state().tasks[0].reviewEndsUnseen).toEqual([{ dispatchId: 'dsp_rev', sessionId: 's-review' }])
+    // A session whose Dispatch another Gate removed first
+    const s = reviewUnderWay()
+    const gone = rig({ ...s, dispatches: s.dispatches.filter((d) => d.id !== 'dsp_rev') })
+    await gone.gate.gate({ taskId: 'tsk_1', reason: 'x', started: { dispatchId: 'dsp_rev', sessionId: 's-review' } })
+    expect(gone.state().tasks[0].reviewEndsUnseen).toEqual([{ dispatchId: 'dsp_rev', sessionId: 's-review' }])
+  })
+
+  it('gate keeps the end of an external review only while this process runs it', async () => {
+    const ext = { externalReviewer: { id: 'ext_a', name: 'A' }, sessionId: 'acp:0a0b0c0d' }
+    const running = rig(withReview(ext), (id) => id === 'dsp_rev')
+    await running.gate.gate({ taskId: 'tsk_1', reason: 'x' })
+    expect(running.state().tasks[0].reviewEndsUnseen).toEqual([{ dispatchId: 'dsp_rev' }])
+    const none = rig(withReview(ext), () => false)
+    await none.gate.gate({ taskId: 'tsk_1', reason: 'x' })
+    expect(none.state().tasks[0]).not.toHaveProperty('reviewEndsUnseen')
   })
 })

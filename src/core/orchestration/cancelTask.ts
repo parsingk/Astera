@@ -12,7 +12,9 @@
 // without its end being seen (abandoned, or `outcome_unknown`; fix round 1, the controller's ruling): its process may
 // still run, so the cancel waits on it too and stays unconfirmed until that end is observed. An external agent's or
 // reviewer's run that closes its own Dispatch records the mark itself (fix round 2): true when it saw the process end or
-// started none, so a cancel of a Task blocked on that failure is confirmed at once, and false otherwise. The answer waits up to the
+// started none, so a cancel of a Task blocked on that failure is confirmed at once, and false otherwise. A review
+// Dispatch removed rather than closed (a failed external review's, or one a review start's Gate removed) leaves its
+// unseen end on the Task instead (Task.reviewEndsUnseen, fix round 3), which a cancel waits on the same way. The answer waits up to the
 // stop and kill graces the code already has; an end seen after the answer still confirms the cancel through the normal
 // commit (`observeStopEnd`), and `tasks result` reads `cancelled` from then on, `unknown` before.
 import { delegatorRefusal } from './delegate'
@@ -36,26 +38,41 @@ const RELEASE_ROUNDS = 3
 
 const isOpen = (d: Dispatch): boolean => !d.outcome && !d.endedAt
 
-/** The Dispatches Task `task`'s cancel waits on: every one of the Task that carries `exitObserved`, which only a cancel
- *  sets. That is each attempt it closed, and an attempt it found closed with its end unseen (unseenEnd). A stop an earlier
- *  cancel of the Task made and never saw end counts as well: its process may still be running the Task's work. */
+/** The Dispatches Task `task`'s cancel waits on: every one of the Task that carries `exitObserved`. A cancel sets it on
+ *  each attempt it closes and on an attempt it found closed with its end unseen (unseenEnd); an external agent's or
+ *  reviewer's run sets it on the Dispatch it closes itself. A stop an earlier cancel made, or a close whose end was not
+ *  seen, counts as well: its process may still be running the Task's work. */
 export function stoppedByCancel(s: OrchState, task: Task): Dispatch[] {
   if (task.cancelled === undefined) return []
   return s.dispatches.filter((d) => d.taskId === task.id && d.exitObserved !== undefined)
 }
 
-/** Whether the end of every process Task `task`'s cancel stopped was seen; true when it stopped none. */
-export const cancelSeen = (s: OrchState, task: Task): boolean => stoppedByCancel(s, task).every((d) => d.exitObserved === true)
+/** Whether the end of every process Task `task`'s cancel waits on was seen: its Dispatches (stoppedByCancel) and its
+ *  removed review Dispatches (Task.reviewEndsUnseen). True when it waits on none. */
+export const cancelSeen = (s: OrchState, task: Task): boolean =>
+  stoppedByCancel(s, task).every((d) => d.exitObserved === true) && (task.reviewEndsUnseen?.length ?? 0) === 0
 
-/** The end of the processes behind the Dispatches `pick` chooses, seen: each one a cancel closed and whose end was not
- *  seen yet is marked seen, and a cancel whose every stop is now seen is confirmed. Null when nothing changes, so a caller
- *  commits only what moved. The two callers are what sees a process end: handleExit for an account worker's session, and
- *  the external agent's and reviewer's runs for their process. Pure. */
-export function observeStopEnd(s: OrchState, pick: (d: Dispatch) => boolean): OrchState | null {
+/** The end of the processes behind what `pick` chooses, seen: each Dispatch marked `exitObserved: false` is marked seen,
+ *  each removed review Dispatch a Task lists (Task.reviewEndsUnseen, read as its `dispatchId` and `sessionId`) is dropped
+ *  from the list, and a cancel whose every stop is now seen is confirmed. Null when nothing changes, so a caller commits
+ *  only what moved. The two callers are what sees a process end: handleExit for an account worker's session, and the
+ *  external agent's and reviewer's runs for their process. Pure. */
+export function observeStopEnd(s: OrchState, pick: (d: { id: string; sessionId?: string }) => boolean): OrchState | null {
   const seen = new Set(s.dispatches.filter((d) => d.exitObserved === false && pick(d)).map((d) => d.id))
-  if (seen.size === 0) return null
-  const marked: OrchState = { ...s, dispatches: s.dispatches.map((d) => (seen.has(d.id) ? { ...d, exitObserved: true } : d)) }
-  const tasks = new Set(s.dispatches.filter((d) => seen.has(d.id)).map((d) => d.taskId))
+  const cleared = new Set<string>()
+  const listed = s.tasks.map((t) => {
+    const ends = t.reviewEndsUnseen
+    if (ends === undefined) return t
+    const left = ends.filter((e) => !pick({ id: e.dispatchId, ...(e.sessionId !== undefined ? { sessionId: e.sessionId } : {}) }))
+    if (left.length === ends.length) return t
+    cleared.add(t.id)
+    if (left.length > 0) return { ...t, reviewEndsUnseen: left }
+    const { reviewEndsUnseen: _gone, ...rest } = t
+    return rest
+  })
+  if (seen.size === 0 && cleared.size === 0) return null
+  const marked: OrchState = { ...s, tasks: listed, dispatches: s.dispatches.map((d) => (seen.has(d.id) ? { ...d, exitObserved: true } : d)) }
+  const tasks = new Set([...s.dispatches.filter((d) => seen.has(d.id)).map((d) => d.taskId), ...cleared])
   return {
     ...marked,
     // The record's flag only: `updatedAt` is left as it was, since nothing of the Task's work changed, and a finished
@@ -110,7 +127,7 @@ export function planCancel(
         ? { ...d, exitObserved: false }
         : d
   )
-  const seen = dispatches.every((d) => d.taskId !== taskId || d.exitObserved !== false)
+  const seen = dispatches.every((d) => d.taskId !== taskId || d.exitObserved !== false) && (task.reviewEndsUnseen?.length ?? 0) === 0
   const record: CancelRecord = { by, at: now, ...(reason !== undefined ? { reason } : {}), confirmed: seen }
   let messages = s.messages
   for (const id of open) messages = settlePendingQuestions(messages, id)

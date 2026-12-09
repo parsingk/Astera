@@ -239,7 +239,9 @@ export function createExternalReviews(c: {
       }
       log(`failed: ${reason}`)
       // The Dispatch and its spec go; the transcript stays, and the Gate says where (final fix wave C1)
-      const gated = await c.reviewGate.gateDispatch({ taskId, dispatchId: d.id, reason: `${reason} Transcript: ${logFile}` })
+      // Whether the reviewer's end was seen, or none was started: removed unseen, its end is kept on the Task (fix round 3)
+      const endSeen = hasExited === undefined || hasExited()
+      const gated = await c.reviewGate.gateDispatch({ taskId, dispatchId: d.id, reason: `${reason} Transcript: ${logFile}`, endSeen })
       if (!gated) c.log(`external review of task=${taskId} dispatch=${d.id} failed after its Dispatch was closed: ${reason}`)
     }
     const reasonOf = (e: unknown): string => {

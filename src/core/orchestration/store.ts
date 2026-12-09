@@ -203,6 +203,18 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
     const x = obj(t.cancelled)
     if (!x || typeof x.by !== 'string' || typeof x.at !== 'string' || typeof x.confirmed !== 'boolean' || (x.reason !== undefined && typeof x.reason !== 'string')) delete t.cancelled
   }
+  // Removed review Dispatches whose process end was not seen (universal agents Task 14, fix round 3): a bad entry is lost
+  if (t.reviewEndsUnseen !== undefined) {
+    const kept = Array.isArray(t.reviewEndsUnseen)
+      ? t.reviewEndsUnseen.flatMap((e) => {
+          const o = obj(e)
+          if (!o || !isStr(o.dispatchId) || (o.sessionId !== undefined && !isStr(o.sessionId))) return []
+          return [{ dispatchId: o.dispatchId, ...(o.sessionId !== undefined ? { sessionId: o.sessionId } : {}) }]
+        })
+      : []
+    if (kept.length > 0) t.reviewEndsUnseen = kept
+    else delete t.reviewEndsUnseen
+  }
 }
 
 /** Narrows a Dispatch record's `revision`, `report` and `independence` in place. */

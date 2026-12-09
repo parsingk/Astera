@@ -290,6 +290,18 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     expect(s.dispatches[0].report).toBe('y'.repeat(20_000))
   })
 
+  // Universal agents Task 14, fix round 3: the ends of removed review Dispatches not seen yet; a bad entry is lost alone
+  it('reviewEndsUnseen keeps its good entries and drops the rest, and the field when none is left', async () => {
+    const s = await load((x) => {
+      x.tasks[0].reviewEndsUnseen = [{ dispatchId: 'dsp_r1', sessionId: 's1' }, { dispatchId: 'dsp_r2' }, { dispatchId: 5 }, { dispatchId: 'dsp_r3', sessionId: 7 }, 'x']
+    })
+    expect(s.tasks[0].reviewEndsUnseen).toEqual([{ dispatchId: 'dsp_r1', sessionId: 's1' }, { dispatchId: 'dsp_r2' }])
+    for (const bad of [[], 'x', [{ sessionId: 's' }]]) {
+      const t = await load((x) => { x.tasks[0].reviewEndsUnseen = bad })
+      expect(t.tasks[0]).not.toHaveProperty('reviewEndsUnseen')
+    }
+  })
+
   it('delegation without key and a cancelled without reason are kept', async () => {
     const s = await load((x) => { x.tasks[0].delegation = { by: 'person', at: 'T' }; x.tasks[0].cancelled = { by: 'p', at: 'T', confirmed: false } })
     expect(s.tasks[0].delegation).toEqual({ by: 'person', at: 'T' })

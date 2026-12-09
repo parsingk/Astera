@@ -12881,6 +12881,24 @@ describe('tasks-cancel (task-cancel)', () => {
     expect(y.task().cancelled?.confirmed).toBe(true)
   })
 
+  // Fix round 3: a review Dispatch removed with its process end unseen (Task.reviewEndsUnseen) holds the cancel unconfirmed
+  it('a removed review whose end was not seen holds the cancel unconfirmed until its session ends, and no answer shows the record', async () => {
+    const x = setup(seeded({ status: 'blocked', reviewEndsUnseen: [{ dispatchId: 'dR1', sessionId: 'wR' }] }, [attempt({ endedAt: NOW, outcome: 'succeeded', workerState: 'stopped' })]), { wait: 50 })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).cancelled.confirmed).toBe(false)
+    expect(body(r).task.reviewEndsUnseen).toEqual([{ dispatchId: 'dR1', sessionId: 'wR' }])
+    expect(publicFor('tasks-cancel', r.body)).not.toHaveProperty('task.reviewEndsUnseen')
+    expect((publicFor('tasks-list', [x.task()]) as Record<string, unknown>[])[0]).not.toHaveProperty('reviewEndsUnseen')
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'unknown' })
+    await handleExit(x.deps, { sessionId: 'elsewhere', exitCode: 0 })
+    expect(x.task().cancelled?.confirmed).toBe(false)
+    await handleExit(x.deps, { sessionId: 'wR', exitCode: 0 })
+    expect(x.task()).not.toHaveProperty('reviewEndsUnseen')
+    expect(x.task().cancelled?.confirmed).toBe(true)
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'cancelled' })
+  })
+
   // Fix round 1, minor 3: an attempt that opens while the last ones are being released is released too, or refused
   it('an attempt opened while the cancel releases the last one is released too; one opening every time is refused', async () => {
     const second = attempt({ id: 'dA2', sessionId: 'wA2', startedAt: '2026-12-31T00:00:00.000Z' })

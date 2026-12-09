@@ -12,6 +12,7 @@ import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER } from '../../host/driver'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../state'
 import { planCancel } from '../cancelTask'
+import { repairCountOf, reviewRoundOf } from '../convergence'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
 import { removeFixture, waitPidsGone } from '../../testFixtures'
 import { resolveAgentCommand } from '../../acp/spawn'
@@ -117,6 +118,9 @@ interface RigOpts {
   extraReviewers?: ExternalReviewer[]
   /** How the folder's HEAD is read (ReviewContext.headOf) */
   headOf?: ReviewContext['headOf']
+  /** How the reviewer's exit reaches the driver: this many ms late, or as a kill that could not be delivered (the process
+   *  runs on; nodeProcFactory reports it with endNotSeen) */
+  exitReport?: 'kill-error' | number
 }
 
 function rig(o: RigOpts = {}) {
@@ -181,7 +185,9 @@ function rig(o: RigOpts = {}) {
     startRepair: (a: { dispatchId: string }) => void repairs.push(a.dispatchId),
     startReview: () => {},
     startValidation: () => {},
-    lang: () => 'en' as const
+    lang: () => 'en' as const,
+    // How long `tasks cancel` waits for its stop to be seen
+    cancelWaitMs: 100
   } as unknown as OrchServerDeps
 
   const trees = o.trees ?? ['same']
@@ -216,7 +222,20 @@ function rig(o: RigOpts = {}) {
         kills.push(proc.pid)
         kill()
       }
-      return proc
+      const late = o.exitReport
+      if (late === undefined) return proc
+      let heard: (e: { exitCode: number; stderrTail?: string; endNotSeen?: true }) => void = () => {}
+      if (late !== 'kill-error') proc.onExit((e) => void setTimeout(() => heard(e), late))
+      return {
+        get pid() {
+          return proc.pid
+        },
+        onLine: (cb) => proc.onLine(cb),
+        write: (line, by) => proc.write(line, by),
+        onExit: (cb) => void (heard = cb),
+        // A kill that could not be delivered: the end is reported as not seen, and the real exit never
+        kill: () => (late === 'kill-error' ? void setImmediate(() => heard({ exitCode: 1, endNotSeen: true })) : proc.kill())
+      }
     },
     env: o.env ?? (() => ({ PATH: process.env.PATH, ASTERA_HOST_PIPE: 'p', KEEP_ME: '1' })),
     platform: process.platform,
@@ -265,6 +284,7 @@ function rig(o: RigOpts = {}) {
   const start = createReviewStarter(ctx)
   const h = {
     start,
+    deps,
     taskId,
     implCwd,
     specsDir,
@@ -1113,5 +1133,78 @@ describe('createReviewStarter with an external reviewer', () => {
       expect(h.gateText()).toContain('ext_deadbeef')
       expect(h.review()).toBeUndefined()
     })
+  })
+})
+
+// Universal agents Task 14, fix round 3: a failed external review's Dispatch is removed as its Gate opens, and a cancel of
+// the blocked Task waits on the reviewer's end all the same (Task.reviewEndsUnseen); nothing else about the failure changes
+describe('a failed external review and a cancel of its Task', () => {
+  const person = { sessionId: '', role: 'cli' as const }
+  type Answer = { cancelled: { confirmed: boolean } }
+  const cancel = (h: ReturnType<typeof rig>) => handleCommand(h.deps, person, 'tasks-cancel', { task: h.taskId })
+  const result = async (h: ReturnType<typeof rig>) => (await handleCommand(h.deps, person, 'tasks-result', { task: h.taskId })).body
+  const without = (s: OrchState): OrchState => ({ ...s, tasks: s.tasks.map(({ reviewEndsUnseen: _gone, ...t }) => t) })
+
+  it('a reviewer whose end was not seen keeps the cancel unconfirmed, and tasks result says unknown', async () => {
+    const h = rig({ mode: 'no-verdict-twice', message: 'I am not sure yet.', exitReport: 'kill-error' })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    const id = h.history.flatMap((s) => s.dispatches).find((x) => x.review)!.id
+    expect(h.state().dispatches.some((x) => x.review)).toBe(false)
+    expect(h.task().reviewEndsUnseen).toEqual([{ dispatchId: id }])
+    const answered = await cancel(h)
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200)
+    expect((answered.body as Answer).cancelled.confirmed).toBe(false)
+    await sleep(300)
+    expect(h.task().cancelled?.confirmed).toBe(false)
+    expect(await result(h)).toMatchObject({ status: 'unknown' })
+  })
+
+  it('the reviewer’s end seen after the cancel confirms it, and tasks result reads cancelled', async () => {
+    const h = rig({ mode: 'no-verdict-twice', message: 'I am not sure yet.', exitReport: 1_500 })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.task().reviewEndsUnseen).toHaveLength(1)
+    expect((((await cancel(h)).body) as Answer).cancelled.confirmed).toBe(false)
+    await until(() => h.task().cancelled?.confirmed === true, 'the late exit to confirm the cancel')
+    expect(h.task()).not.toHaveProperty('reviewEndsUnseen')
+    expect(await result(h)).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('a reviewer whose exit was seen before the Gate leaves nothing unseen: the cancel is confirmed at once', async () => {
+    const h = rig({ mode: 'exit-mid-turn' })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.task()).not.toHaveProperty('reviewEndsUnseen')
+    expect((((await cancel(h)).body) as Answer).cancelled.confirmed).toBe(true)
+    expect(await result(h)).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('changes nothing else: the Dispatches, the review rounds and repairs, the Gate, tasks result, and the retry its answer makes', async () => {
+    const h = rig({ mode: 'no-verdict-twice', message: 'I am not sure yet.', exitReport: 'kill-error' })
+    const before = h.state()
+    await h.run()
+    const failed = h.state()
+    expect(failed.tasks.find((t) => t.id === h.taskId)?.reviewEndsUnseen).toHaveLength(1)
+    // The review Dispatch is gone as it always was, and counts no round
+    expect(failed.dispatches).toEqual(before.dispatches)
+    expect([reviewRoundOf(failed, h.taskId), repairCountOf(failed, h.taskId)]).toEqual([reviewRoundOf(before, h.taskId), repairCountOf(before, h.taskId)])
+    const gate = failed.gates.find((g) => g.taskId === h.taskId && g.status === 'open')!
+    expect(gate.question).toMatch(/^검토를 실행할 수 없습니다: the external reviewer Fake Agent ended without a readable verdict: /)
+    // tasks result reads the same with the record and without it
+    const withRecord = await result(h)
+    h.setState(without(failed))
+    expect(withRecord).toEqual(await result(h))
+    // The Gate answered: the same answer and the same state, the record apart, as with no record
+    h.setState(failed)
+    const answeredWith = await handleCommand(h.deps, { sessionId: APP_CALLER }, 'gate-resolve', { id: gate.id, resolution: 'retry' })
+    const afterWith = h.state()
+    h.setState(without(failed))
+    const answeredWithout = await handleCommand(h.deps, { sessionId: APP_CALLER }, 'gate-resolve', { id: gate.id, resolution: 'retry' })
+    expect(answeredWith).toEqual(answeredWithout)
+    expect(answeredWith.status).toBe(200)
+    expect(without(afterWith)).toEqual(h.state())
+    // The record stays through the retry: the reviewer may still run
+    expect(afterWith.tasks.find((t) => t.id === h.taskId)?.reviewEndsUnseen).toHaveLength(1)
   })
 })

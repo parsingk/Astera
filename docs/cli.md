@@ -1367,8 +1367,9 @@ pending:
 task was running (a pending, ready or blocked task, or a validating one, whose agent's work had ended: a check
 already running is not stopped, but its result does not count). The answer waits a few seconds for that; when it says `false`,
 the work may still be running, and an end seen later still confirms it. A task whose latest attempt was abandoned
-(`worker-abandon`) or lost is not confirmed until that attempt's end is seen; an external agent's failure that put the
-task to a person counts as seen when its run saw the agent end or started none. Until then `tasks result` says `unknown`, and
+(`worker-abandon`) or lost is not confirmed until that attempt's end is seen. The same holds for a failure of an
+external agent's work or of an external review that put the task to a person: it counts as seen only when its run saw
+the agent end or started none. Until then `tasks result` says `unknown`, and
 `cancelled` once it is confirmed. A question left open on the task is closed, and a report that arrives after the
 cancel changes nothing. With Job Continuity on, the run's journal records the cancel as one row, with `confirmed` as
 it was when the cancel was made; a confirmation that comes later writes no row of its own. The run's outcome reads the

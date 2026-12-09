@@ -72,6 +72,10 @@ interface RigOpts {
   /** Changes the state once, while the start reads the accounts' sign-ins: a change that lands between the start's first
    *  read and its open */
   duringLogin?: (s: OrchState) => OrchState
+  /** The commit that fills the review Dispatch with its session fails (universal agents Task 14, fix round 3) */
+  fillFails?: boolean
+  /** The review Dispatch is removed while the reviewer's session starts, as another start's Gate removes it */
+  removedWhileStarting?: boolean
 }
 
 type StartArgs = Parameters<ReviewContext['startWorker']>[0]
@@ -154,12 +158,14 @@ function rig(o: RigOpts) {
     committed = state.dispatches.some((x) => x.id === a.dispatchId)
     specFileContent = a.specFileContent
     if (o.startFails !== undefined) throw new Error(o.startFails)
+    if (o.removedWhileStarting) state = { ...state, dispatches: state.dispatches.filter((x) => x.id !== a.dispatchId) }
     return { sessionId: 's-review', cwd: a.runCwd, specPath: path.join(specsDir, 'x.md'), ...(o.reviewerSandboxKind ? { sandboxKind: o.reviewerSandboxKind } : {}) }
   })
 
   const ctx: ReviewContext = {
     getState: () => state,
     setState: async (next) => {
+      if (o.fillFails && next.dispatches.some((x) => x.review && x.sessionId === 's-review')) throw new Error('disk full')
       history.push(next)
       state = next
     },
@@ -443,6 +449,26 @@ describe('createReviewStarter', () => {
     await h.start({ taskId: h.taskId })
     expect(h.task().status).toBe('blocked')
     expect(h.state().dispatches.filter((d) => d.review && !d.endedAt)).toHaveLength(0)
+    // No session was started: no end is waited on (universal agents Task 14, fix round 3)
+    expect(h.task()).not.toHaveProperty('reviewEndsUnseen')
+  })
+
+  // Universal agents Task 14, fix round 3: a session left running behind a removed review Dispatch is waited on by a cancel
+  it('a review whose session started and whose Dispatch could not be filled keeps that session as an end not seen', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], fillFails: true })
+    await h.start({ taskId: h.taskId })
+    expect(h.task().status).toBe('blocked')
+    expect(h.state().dispatches.some((d) => d.review)).toBe(false)
+    const id = h.startWorker.mock.calls[0][0].dispatchId
+    expect(h.task().reviewEndsUnseen).toEqual([{ dispatchId: id, sessionId: 's-review' }])
+  })
+
+  it('a review whose Dispatch was removed while its session started keeps that session as an end not seen', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], removedWhileStarting: true })
+    await h.start({ taskId: h.taskId })
+    const id = h.startWorker.mock.calls[0][0].dispatchId
+    expect(h.state().dispatches.some((d) => d.id === id)).toBe(false)
+    expect(h.task().reviewEndsUnseen).toEqual([{ dispatchId: id, sessionId: 's-review' }])
   })
 })
 
