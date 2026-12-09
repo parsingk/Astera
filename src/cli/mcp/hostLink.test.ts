@@ -90,6 +90,15 @@ describe('openHostLink', () => {
     expect(f.sent[1]).not.toHaveProperty('token')
   })
 
+  // Universal agents Task 12: request_revision says whose call it is, as delegate_task does
+  it('sends the session and the workload token with tasks-revise', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    void link.call('tasks-revise', { task: 'tsk_1', instruction: 'x' }, 'req-1')
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-revise', session: 'ses-a', token: 'tok-1', request: 'req-1' })
+  })
+
   it('refuses a Host without the mcp feature', async () => {
     const f = fakeConn(['orch'])
     const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {} })

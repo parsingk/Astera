@@ -17,6 +17,7 @@ import {
   type Task
 } from '../types'
 import { capAsked } from '../taskRepair'
+import { revisionSectionOf } from '../revise'
 import type { KnowledgeFiles } from '../../knowledge/detect'
 import { buildSpecFile, lifecycleRepairPrompt, repairWorkerPrompt } from './coordinator'
 import type { OrchServerDeps } from '../command'
@@ -81,6 +82,8 @@ function repairSpec(s: OrchState, task: Task, d: Dispatch, run: { cwd: string },
   const repairs = repairCountOf(s, task.id)
   // A lifecycle Task's own words describe Astera's carrying: its repair is asked to satisfy the Run's (G3c1 final review I1)
   const brief = isLifecycleTask(task) ? lifecycleBriefOf(s, task) : { title: task.title, spec: task.spec }
+  // A repair of a revision past the first is still asked to make that revision's change (universal agents Task 12)
+  const revision = revisionSectionOf(s, task)
   return buildSpecFile({
     title: brief.title,
     spec: brief.spec,
@@ -89,6 +92,7 @@ function repairSpec(s: OrchState, task: Task, d: Dispatch, run: { cwd: string },
     // startWorker 가 cwd !== runCwd 로 같은 판정을 한다 — 여기서는 파일을 통째로 넘기므로 직접 정한다
     committing: !isSamePath(d.cwd, run.cwd),
     knowledge,
+    ...(revision ? { revision } : {}),
     repair: {
       reason: d.repair!,
       repair: repairs,

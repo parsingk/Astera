@@ -12087,3 +12087,159 @@ describe('tasks-result (task-result)', () => {
     expect(refused).toEqual({ status: 403, body: { error: 'task tA is not in a Run this session works on' } })
   })
 })
+
+// Universal agents Task 12: `tasks revise` (the plan's task-revise) sends a finished Task back to its agent with an
+// instruction, as a new revision of the same Task, at most five times.
+describe('tasks-revise (task-revise)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  /** A Run driven as `drive` says, with Task A completed after one attempt on session `wA`, and Task B built on it. */
+  const seeded = (drive: { coordinator?: string; external?: string } = {}, a: Partial<Task> = {}): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jV', objective: 'o', cwd: 'D:/p', createdAt: NOW }],
+    runs: [
+      {
+        id: 'rV',
+        jobId: 'jV',
+        ordinal: 1,
+        createdAt: NOW,
+        ...(drive.coordinator ? { coordinatorSessionId: drive.coordinator } : {}),
+        ...(drive.external ? { externalCoordinatorSessionId: drive.external } : {})
+      },
+      { id: 'rOther', jobId: 'jV', ordinal: 2, createdAt: NOW }
+    ],
+    tasks: [
+      { id: 'tA', runId: 'rV', title: 'A', spec: 'do A', deps: [], accountIds: ['acc1'], status: 'completed', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW, checks: [{ configId: 'c1', name: 'Tests', status: 'passed', exitCode: 0 }], ...a },
+      { id: 'tB', runId: 'rV', title: 'B', spec: 'do B', deps: ['tA'], accountIds: ['acc1'], status: 'ready', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+    ],
+    dispatches: [
+      { id: 'dA1', taskId: 'tA', provider: 'codex', accountId: 'acc1', sessionId: 'wA', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW, report: 'I did A.' }
+    ]
+  })
+  const setup = (initial: OrchState) => {
+    const deps = makeDeps(initial)
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'tasks-revise') => handleCommand(deps, caller, cmd, args)
+    return { deps, as, task: (id = 'tA') => deps.getState().tasks.find((t) => t.id === id)! }
+  }
+  const body = (r: { body: unknown }) => r.body as { task: Task; revision: number; deduplicated?: boolean }
+
+  it('a person sends a completed Task back: 200 with the Task on revision 2, ready, its round cleared and B pending again', async () => {
+    const { as, task } = setup(seeded())
+    const r = await as(person, { task: 'tA', instruction: 'Rename the flag to --verbose.' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).revision).toBe(2)
+    expect(body(r).task).toMatchObject({ id: 'tA', status: 'ready', revision: 2, revisionRequests: [{ revision: 2, instruction: 'Rename the flag to --verbose.', by: 'person', at: NOW }] })
+    expect(task()).not.toHaveProperty('checks')
+    expect(task('tB').status).toBe('pending')
+    // The public shape is tasks list's
+    const shaped = publicFor('tasks-revise', r.body) as { task: Record<string, unknown>; revision: number }
+    expect(shaped.revision).toBe(2)
+    expect(shaped.task.id).toBe('tA')
+  })
+
+  it('a worker is refused, and an agent that does not coordinate the Run; its coordinator, its driver from outside, a person and the app may', async () => {
+    const s = seeded({ coordinator: 'coordV' })
+    const args = { task: 'tA', instruction: 'x' }
+    const { as, task } = setup(s)
+    expect(await as({ sessionId: 'wA', role: 'cli' }, args)).toEqual({ status: 403, body: { error: 'worker sessions cannot call tasks-revise' } })
+    expect(await as({ sessionId: 'stranger', role: 'cli' }, args)).toEqual({ status: 403, body: { error: 'run rV is not a Run this session coordinates' } })
+    // An MCP client that passed no session coordinates nothing
+    expect((await as({ sessionId: '', role: 'mcp' }, args)).status).toBe(403)
+    expect(task().revision).toBeUndefined()
+    const byCoordinator = await as({ sessionId: 'coordV', role: 'mcp' }, args)
+    expect(byCoordinator.status, JSON.stringify(byCoordinator.body)).toBe(200)
+    expect(task().revisionRequests?.[0].by).toBe('coordV')
+    const outside = setup(seeded({ external: 'sess-drv' }))
+    expect((await outside.as({ sessionId: 'sess-drv', role: 'cli' }, args)).status).toBe(200)
+    for (const caller of [person, { sessionId: APP_CALLER }, { sessionId: '', role: 'app' as const }]) {
+      const x = setup(seeded())
+      expect((await x.as(caller, args)).status, JSON.stringify(caller)).toBe(200)
+    }
+  })
+
+  it('the same key and instruction answer the revision it made and change nothing, after a reload too; another instruction is 409', async () => {
+    const file = path.join(dir, 'orchestration.json')
+    const first = new OrchestrationStore(file)
+    await first.load()
+    await first.save(seeded())
+    const over = (store: OrchestrationStore) => Object.assign(makeDeps(), { getState: () => store.get(), setState: (n: OrchState) => store.save(n) })
+    const args = { task: 'tA', instruction: 'Do it smaller.', key: 'k-rev' }
+    expect((await handleCommand(over(first), person, 'tasks-revise', args)).status).toBe(200)
+    // The retry lands after the new attempt began: nothing moves
+    await first.save({ ...first.get(), tasks: first.get().tasks.map((t) => (t.id === 'tA' ? { ...t, status: 'dispatched' as const } : t)) })
+    const before = JSON.stringify(first.get())
+    const again = await handleCommand(over(first), person, 'tasks-revise', args)
+    expect(again.status).toBe(200)
+    expect(body(again)).toMatchObject({ deduplicated: true, revision: 2, task: { id: 'tA', revision: 2 } })
+    expect(JSON.stringify(first.get())).toBe(before)
+    const reread = new OrchestrationStore(file)
+    await reread.load()
+    expect(reread.get().tasks[0].revisionRequests).toEqual([{ revision: 2, instruction: 'Do it smaller.', by: 'person', at: NOW, key: 'k-rev' }])
+    expect(body(await handleCommand(over(reread), person, 'tasks-revise', args))).toMatchObject({ deduplicated: true, revision: 2 })
+    expect(await handleCommand(over(reread), person, 'tasks-revise', { ...args, instruction: 'Something else.' })).toEqual({
+      status: 409,
+      body: { error: 'the key k-rev was used for a different revision of this Task' }
+    })
+    // The key stays on the Host: no publish carries it
+    expect(JSON.stringify(publicFor('tasks-revise', again.body))).not.toContain('k-rev')
+    expect(JSON.stringify(publicFor('tasks-list', reread.get().tasks))).not.toContain('k-rev')
+  })
+
+  it('refuses while a Task built on it has started, and the sixth revision', async () => {
+    const started = setup({ ...seeded(), tasks: seeded().tasks.map((t) => (t.id === 'tB' ? { ...t, status: 'dispatched' as const } : t)) })
+    expect(await started.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: 'task tB (B) already started on its result' } })
+    const five = Array.from({ length: 5 }, (_, i) => ({ revision: i + 2, instruction: `change ${i + 2}`, by: 'person', at: NOW }))
+    const capped = setup(seeded({}, { revision: 6, revisionRequests: five }))
+    expect(await capped.as(person, { task: 'tA', instruction: 'once more' })).toEqual({ status: 409, body: { error: 'this Task has had 5 revisions' } })
+  })
+
+  it('answers 404 for an unknown Task and 400 for what it lacks', async () => {
+    const { as } = setup(seeded())
+    expect(await as(person, { task: 'nope', instruction: 'x' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
+    for (const args of [{ instruction: 'x' }, { task: 'tA' }, { task: 'tA', instruction: '  ' }, { task: 'tA', instruction: 'x', key: '' }, { task: 'tA', instruction: 'x', key: 'k'.repeat(201) }])
+      expect((await as(person, args)).status, JSON.stringify(args)).toBe(400)
+  })
+
+  it('a sandboxed session cannot set going a Task outside its sandbox', async () => {
+    const { deps, as, task } = setup(seeded({ coordinator: 'boxed' }))
+    Object.assign(deps, { sessionSandboxed: (id: string) => id === 'boxed' })
+    const r = await as({ sessionId: 'boxed', role: 'cli' }, { task: 'tA', instruction: 'x' })
+    expect(r).toEqual({ status: 403, body: { error: 'SANDBOX_UNAVAILABLE: outside-sandbox task tA' } })
+    expect(task().revision).toBeUndefined()
+  })
+
+  it('the next attempt is revision 2, and its brief has the revision request with the instruction and the last report', async () => {
+    const box = { state: seeded() }
+    const coordinator = new OrchCoordinator({
+      spawnSession: async () => ({ id: 'w2' }),
+      writeToSession: () => {},
+      isBusy: () => null,
+      isAlive: () => true,
+      killSession: () => {},
+      createWorktree: async (a) => ({ path: path.join(dir, 'wt-' + a.name) }),
+      accountProvider: () => 'codex',
+      specsDir,
+      log: () => {}
+    })
+    const deps = Object.assign(makeDeps(), {
+      getState: () => box.state,
+      setState: async (n: OrchState) => void (box.state = n),
+      startWorker: (a: Parameters<OrchServerDeps['startWorker']>[0]) => coordinator.startWorker({ ...a, rollAccountIds: [a.accountId] })
+    })
+    box.state = { ...box.state, jobs: box.state.jobs.map((j) => ({ ...j, cwd: dir })) }
+    expect((await handleCommand(deps, person, 'tasks-revise', { task: 'tA', instruction: 'Rename the flag to --verbose.' })).status).toBe(200)
+    const started = await handleCommand(deps, { sessionId: APP_CALLER }, 'worker-start', { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    const d = box.state.dispatches.find((x) => x.id === (started.body as { dispatchId: string }).dispatchId)!
+    expect(d.revision).toBe(2)
+    const brief = await fs.readFile(d.specPath, 'utf8')
+    expect(brief).toContain('## Revision request')
+    expect(brief).toContain('Rename the flag to --verbose.')
+    expect(brief).toContain('> I did A.')
+  })
+
+  it('the CLI reads `tasks revise` and its flags', () => {
+    expect(parseArgs(['tasks', 'revise', '--task', 'tA', '--instruction', 'x', '--key', 'k'])).toMatchObject({ cmd: 'tasks-revise', args: { task: 'tA', instruction: 'x', key: 'k' } })
+    expect(parseArgs(['tasks', 'revise', '--task', 'tA', '--instruction', '-'])).toMatchObject({ cmd: 'tasks-revise', wantsStdin: ['instruction'] })
+  })
+})

@@ -367,4 +367,39 @@ describe('external work helpers', () => {
     expect(inTree).toContain('begin that message with FAILED:')
     expect(buildExternalWorkSpec({ title: 'T', spec: 'S', committing: false })).not.toContain('Commit obligation')
   })
+
+  // Universal agents Task 12: the same section an account worker's brief carries
+  it('a revision’s brief carries the revision request, the previous report quoted as the agent’s own words', () => {
+    const out = buildExternalWorkSpec({ title: 'T', spec: 'the task', committing: false, revision: { revision: 3, instruction: 'Now the docs.', report: 'did the code', cut: false } })
+    expect(out).toContain('## Revision request')
+    expect(out).toContain('revision 3')
+    expect(out).toContain('Now the docs.')
+    expect(out).toContain('> did the code')
+    expect(out.indexOf('the task')).toBeLessThan(out.indexOf('## Revision request'))
+    expect(out.indexOf('## Revision request')).toBeLessThan(out.indexOf('## How this task ends'))
+    expect(buildExternalWorkSpec({ title: 'T', spec: 'S', committing: false })).not.toContain('Revision request')
+  })
+})
+
+describe('external agent work — a revision', () => {
+  it('sends a finished Task back to the same agent: the new attempt is revision 2 and its brief has the instruction and the last report', async () => {
+    const r = rig({ permission: 'yolo' })
+    const first = await r.start()
+    await until(() => r.task().status === 'completed', 'the first revision to complete')
+    await r.works.idle()
+    // A second Task keeps the Run running, so the finished one can be revised
+    const other = unwrap<{ id: string }>(createTask(r.state(), { runId: r.task().runId!, title: 'Later', spec: 'later', deps: [r.taskId], externalAgentId: AGENT.id }, NOW) as never)
+    r.set(other.state)
+    const revised = await handleCommand(r.deps, { sessionId: '', role: 'cli' }, 'tasks-revise', { task: r.taskId, instruction: 'Write it again, in capitals.' })
+    expect(revised.status, JSON.stringify(revised.body)).toBe(200)
+    const second = await r.start()
+    expect(second).not.toBe(first)
+    await until(() => r.task().status === 'completed', 'the second revision to complete')
+    await r.works.idle()
+    expect(r.dispatch(second)).toMatchObject({ revision: 2, externalAgent: { id: AGENT.id } })
+    const brief = fs.readFileSync(r.dispatch(second).specPath, 'utf8')
+    expect(brief).toContain('## Revision request')
+    expect(brief).toContain('Write it again, in capitals.')
+    expect(brief).toContain(`> ${r.dispatch(first).report!.split('\n')[0]}`)
+  })
 })

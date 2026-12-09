@@ -379,6 +379,14 @@ export interface DelegatedTask {
   readonly deduplicated?: true
 }
 
+/** What `tasks.revise` answers: the Task on its new revision and that revision, with `deduplicated: true` when its key
+ *  had made that revision before (nothing changed then). */
+export interface RevisedTask {
+  readonly task: Task
+  readonly revision: number
+  readonly deduplicated?: true
+}
+
 /** What an agent profile asks of a session's permission prompts: `inherit` follows Astera's own setting, `bypass` runs
  *  without them and `ask` shows them. */
 export type AgentProfilePermission = 'inherit' | 'bypass' | 'ask'

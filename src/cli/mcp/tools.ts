@@ -1,11 +1,11 @@
-// The forty-eight MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10 and 11). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
+// The forty-nine MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11 and 12). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
 import { LIST_LIMIT } from './lists'
 import { SESSION_TEXT_CAP } from './sessionText'
 import { LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_MAX } from '../../core/github/lifecycle'
-import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX } from '../../core/orchestration/types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVISION_INSTRUCTION_MAX } from '../../core/orchestration/types'
 
 export const MCP_LIMITS = {
   objective: 20_000,
@@ -555,6 +555,23 @@ const LISTED_TOOLS: ToolDef[] = [
       ...(i.reviewer !== undefined ? { reviewer: i.reviewer } : {}),
       ...(i.key !== undefined ? { key: i.key } : {})
     })
+  },
+  // Universal agents Task 12: a finished Task back to its agent, as a new revision. Sent with the session the server
+  // serves (hostLink.ts), as delegate_task is, so the Host knows whether that session coordinates the Task's Run.
+  {
+    name: 'request_revision',
+    title: 'Ask for a revision of a Task',
+    readOnly: false,
+    cmd: 'tasks-revise',
+    description:
+      "Send a completed, failed or blocked Task back to its agent with an instruction, as the Task's next revision: revision 1 is the first, and a Task takes at most 5 more. Its last checks, check history and review are cleared, so the new revision is checked and reviewed afresh; the Tasks waiting on it go back to pending until it completes again, and whoever places it now places it again. The next worker's brief has a Revision request section with the instruction and the previous attempt's report, quoted as that agent's own words. Refused while the Run has ended or is carried through GitHub, an attempt of the Task is still open, or a Task built on it has started. key makes a retry safe for good: the same key on the same Task with the same instruction answers the revision it made (deduplicated: true) and changes nothing, after a restart too; with another instruction it is refused. Answers { task, revision }. Only the Run's coordinator may call this tool: the server sends the Astera session it serves (ASTERA_SESSION), and the Host checks that this session coordinates the Task's Run. A worker is refused, and so is a client that passes no session (an MCP client started outside an Astera session, or one on the HTTP entrance); a person asks with `astera tasks revise` from their own shell, or the SDK, instead. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      taskId: id.describe('The Task to send back, from list_tasks.'),
+      instruction: z.string().min(1).max(REVISION_INSTRUCTION_MAX).describe('What to change, in full: the worker reads it after the task.'),
+      key: z.string().min(1).max(DELEGATION_KEY_MAX).optional().describe('Unique on the Task: a retry with the same key and instruction never makes a second revision.'),
+      requestId
+    },
+    args: (i) => ({ task: i.taskId, instruction: i.instruction, ...(i.key !== undefined ? { key: i.key } : {}) })
   },
   {
     name: 'list_run_configs',

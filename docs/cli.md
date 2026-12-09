@@ -958,6 +958,7 @@ astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
 astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review]
 astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
+astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
 astera tasks   dispatch --id <taskId>
 astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
 astera tasks   findings --task <taskId>
@@ -1277,6 +1278,31 @@ never comes from the report; `unknown` is not a success. `limitations` lists wha
 `no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
 check output; no file contents are returned. A `--revision` above the task's is a 2, one with no attempt and an id
 nothing has are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
+
+**`tasks revise --task <taskId> --instruction <text>` sends a finished task back to its agent** with a change, as the
+task's next revision. A completed, failed or blocked task goes back to ready on revision 2, then 3, and so on: revision
+1 is the first, and a task takes at most 5 more (the sixth ask is a 6, `this Task has had 5 revisions`). The last
+round's checks, check history, review issues and failure are cleared, so the new revision is checked and reviewed
+afresh and nothing the last revision passed counts for it; the completion policy it was checked under stays. A question
+left open on the task is closed, and its failures are cleared so it can be placed again. The tasks waiting on it go
+back to pending until it completes again. Whoever places it now places it again: Astera for a task it places (`tasks
+delegate`), the run's driver otherwise. The next worker's brief has a `## Revision request` section with the revision,
+the instruction and the report of the previous revision's last attempt, its last 4000 characters quoted line by line as
+that agent's own words: data for the worker to read, not instructions. Its next attempt is recorded on the new
+revision, which is what `tasks result --revision <n>` reads. It is a 6 while the run has ended or is carried through
+GitHub, an attempt of the task is still open, or a task built on it, down the whole chain, has started (`task <id>
+(<title>) already started on its result`, as `tasks repair` says it). The answer is the task and its revision:
+
+```json
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","revision":2,"revisionRequests":[{"revision":2,"instruction":"Keep the old flag as an alias.","by":"person","at":"2026-12-10T10:00:00.000Z"}]},"revision":2}}
+```
+
+`--key` makes a retry safe for good: the key is kept on the revision it made, so the same key on the same task with the
+same instruction answers that revision with `deduplicated: true` and changes nothing, even after Astera restarts,
+while the same key with another instruction is a 6 (`the key <key> was used for a different revision of this Task`).
+The key is not printed back. A person may revise any task. From inside an agent session it is refused with 5 unless
+that session coordinates the task's run, recognised as `tasks delegate` recognises it, and a worker session is refused
+with 5. From inside a sandboxed session, a task whose worker would not start in the sandbox is refused with 5.
 
 **`tasks dispatch --id <taskId>` places one ready task now**, for a person or a script. The Host
 places it the way its own loop places a task: the task's first account (logged in, of the right
@@ -1991,12 +2017,12 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-forty-eight tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+forty-nine tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
-Settings (CLI tab). The seven Job tools that change something (`create_job`, `create_task`, `delegate_task`, `run_job`, `stop_run`,
+and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to and ask for a revision, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+Settings (CLI tab). The eight Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and
 `regenerate_work_record`. See [MCP](mcp.md).

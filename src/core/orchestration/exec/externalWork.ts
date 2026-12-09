@@ -19,7 +19,8 @@ import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
 import { endedUnproven, gateOrFail, type OrchState } from '../state'
 import type { Dispatch } from '../types'
-import { specFileName } from './coordinator'
+import { revisionSection, specFileName } from './coordinator'
+import { revisionSectionOf, type RevisionSection } from '../revise'
 import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX } from './externalReview'
 import type { ExternalReviewDeps } from './review'
 
@@ -77,10 +78,11 @@ const errorText = (body: unknown): string => {
   return typeof e === 'string' ? e : JSON.stringify(body)
 }
 
-/** What the external agent reads: the Task, the commit obligation when it works in a worktree, and how its work ends. In
+/** What the external agent reads: the Task, a revision's request on a revision past the first (universal agents Task 12,
+ *  the worker brief's own section), the commit obligation when it works in a worktree, and how its work ends. In
  *  English, as the worker brief is (buildSpecFile): an agent reads it. It has no `astera` command to report with, so its
  *  turn's end is the report. */
-export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean }): string {
+export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean; revision?: RevisionSection }): string {
   const commit = a.committing
     ? `
 ---
@@ -98,7 +100,7 @@ Commit before you end your turn.
   return `# ${a.title}
 
 ${a.spec}
-${commit}
+${a.revision ? revisionSection(a.revision, 'assembled by Astera, do not delete') : ''}${commit}
 ---
 ## How this task ends (assembled by Astera, do not delete)
 
@@ -353,7 +355,13 @@ export function createExternalWorks(c: {
       const run0 = task ? s0.runs.find((r) => r.id === task.runId) : undefined
       const job = run0 ? s0.jobs.find((j) => j.id === run0.jobId) : undefined
       if (!task) return
-      const prompt = buildExternalWorkSpec({ title: task.title, spec: task.spec, committing: !isSamePath(d.cwd, job?.cwd ?? '') })
+      const revision = revisionSectionOf(s0, task)
+      const prompt = buildExternalWorkSpec({
+        title: task.title,
+        spec: task.spec,
+        committing: !isSamePath(d.cwd, job?.cwd ?? ''),
+        ...(revision ? { revision } : {})
+      })
       await ext.writeFile(specPath, prompt)
       if (dropped()) return
       const s1 = c.getState()

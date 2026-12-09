@@ -106,6 +106,14 @@ function pickTask(obj: object): Record<string, unknown> {
     delete rest.key
     task.delegation = rest
   }
+  // A revision's key stays on the Host too (universal agents Task 12)
+  if (Array.isArray(task.revisionRequests))
+    task.revisionRequests = task.revisionRequests.map((r: unknown) => {
+      if (r === null || typeof r !== 'object') return r
+      const rest = { ...(r as Record<string, unknown>) }
+      delete rest.key
+      return rest
+    })
   return task
 }
 
@@ -268,6 +276,15 @@ function shapeDelegated(body: unknown): unknown {
   return out
 }
 
+/** `tasks revise`: the Task on its new revision, shaped as `tasks list` shapes one, the revision, and that the key was
+ *  used before (universal agents Task 12). */
+function shapeRevised(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
+  const out = pick(['task', 'revision', 'deduplicated'], body)
+  if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
+  return out
+}
+
 /** `events-poll`: the page of events, the cursor to read on from, and whether events before it were lost. */
 function shapeEventPage(body: unknown): unknown {
   if (body === null || typeof body !== 'object') return body
@@ -283,6 +300,7 @@ export function publicFor(cmd: string, body: unknown): unknown {
   if (cmd === 'runs-completion') return shapeCompletion(body)
   if (cmd === 'events-poll') return shapeEventPage(body)
   if (cmd === 'tasks-delegate') return shapeDelegated(body)
+  if (cmd === 'tasks-revise') return shapeRevised(body)
   if (AGENT_PROFILE_COMMANDS.has(cmd)) return shapeAgentProfiles(body)
   // Own keys only: a command named like an Object.prototype key ('constructor') is not in the table
   const fields = Object.hasOwn(SHAPE, cmd) ? SHAPE[cmd] : undefined

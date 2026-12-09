@@ -238,6 +238,16 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     expect(s.tasks[0].revisionRequests).toEqual([good])
   })
 
+  // Universal agents Task 12: a revision's idempotency key rides on its request; a bad one is dropped, its request kept
+  it('a revision request keeps a good key, and loses only a bad one', async () => {
+    const good = { revision: 2, instruction: 'i', by: 'b', at: 'T' }
+    const keyed = { ...good, revision: 3, key: 'k'.repeat(200) }
+    const s = await load((x) => {
+      x.tasks[0].revisionRequests = [keyed, { ...good, revision: 4, key: '' }, { ...good, revision: 5, key: 7 }, { ...good, revision: 6, key: 'k'.repeat(201) }]
+    })
+    expect(s.tasks[0].revisionRequests).toEqual([keyed, { ...good, revision: 4 }, { ...good, revision: 5 }, { ...good, revision: 6 }])
+  })
+
   it('a report over 20 000 characters is cut to its last 20 000', async () => {
     const long = 'x'.repeat(5) + 'y'.repeat(20_000)
     const s = await load((x) => { x.dispatches[0].report = long })

@@ -179,6 +179,15 @@ describe('publicFor', () => {
     })
   })
 
+  // Universal agents Task 12: a revision's key stays on the Host, wherever a Task is published
+  it('a Task publishes its revision requests without their keys, and tasks revise its Task beside the revision', () => {
+    const task = { id: 't1', revision: 2, revisionRequests: [{ revision: 2, instruction: 'i', by: 'person', at: 'T', key: 'k' }], hostPlaced: true, secret: 1 }
+    const shown = { id: 't1', revision: 2, revisionRequests: [{ revision: 2, instruction: 'i', by: 'person', at: 'T' }] }
+    expect(publicFor('tasks-list', [task])).toEqual([shown])
+    expect(publicFor('tasks-revise', { task, revision: 2, other: 1 })).toEqual({ task: shown, revision: 2 })
+    expect(publicFor('tasks-revise', { task, revision: 2, deduplicated: true })).toEqual({ task: shown, revision: 2, deduplicated: true })
+  })
+
   it('a task event publishes its delegation without the key', () => {
     const e = { id: 'ev_0123456789ab_3', type: 'task.started', sequence: 3, occurredAt: 'T', payload: { id: 't1', delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true } }
     const out = publicFor('events-poll', { events: [e], cursor: 'c', gap: false }) as { events: { payload: unknown }[] }

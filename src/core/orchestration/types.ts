@@ -519,8 +519,9 @@ export interface Task {
   delegation?: { by: string; key?: string; at: string }
   /** The revision the Task is on; absent means 1 (`revisionOf`). */
   revision?: number
-  /** Each ask for a revision (revision 2 and up), with who asked and when. */
-  revisionRequests?: { revision: number; instruction: string; by: string; at: string }[]
+  /** Each ask for a revision (revision 2 and up), with who asked and when. `key` is the caller's idempotency key
+   *  (universal agents Task 12, `tasks revise --key`), kept back from the public DTO as delegation's is. */
+  revisionRequests?: { revision: number; instruction: string; by: string; at: string; key?: string }[]
   /** The Host placed this Task itself (not the app); kept back from the public DTO (TASK_HIDDEN). */
   hostPlaced?: true
   /** Who reviews this Task: one agent, or the accounts to pick from. */
@@ -809,8 +810,16 @@ export const ACCEPTANCE_MAX = 20
 export const ACCEPTANCE_ITEM_MAX = 500
 /** A title made from the first line of a Task's spec, when none is given, is cut to this (task-create, tasks delegate). */
 export const DEFAULT_TITLE_MAX = 80
-/** A delegation key (Task.delegation.key) is at most this long, from the CLI, the SDK or MCP. */
+/** A delegation key (Task.delegation.key) is at most this long, from the CLI, the SDK or MCP. A revision's key
+ *  (`tasks revise --key`) is held to the same bound. */
 export const DELEGATION_KEY_MAX = 200
+/** `tasks revise` (universal agents Task 12, revise.ts): a Task is revised at most MAX_REVISIONS times (revisions 2 to
+ *  6), with an instruction of at most REVISION_INSTRUCTION_MAX characters, and its brief quotes the previous attempt's
+ *  report to its last REVISION_REPORT_MAX characters. Here rather than in revise.ts so MCP's tool bounds read them
+ *  without the state machine. */
+export const MAX_REVISIONS = 5
+export const REVISION_INSTRUCTION_MAX = 20_000
+export const REVISION_REPORT_MAX = 4_000
 /** Consecutive failure ceiling. On reaching it, the Task is left in the failed terminal state */
 export const FAILURE_LIMIT = 3
 

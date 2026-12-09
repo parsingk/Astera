@@ -1156,6 +1156,12 @@ export function humanFor(
       return `${fields(task)}
 ${data.deduplicated === true ? 'delegated before with this key: nothing was started' : 'Astera places it'}`
     }
+    // Universal agents Task 12: the Task, then the revision it is on now, or that its key made it before
+    case 'tasks-revise': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      return `${fields(task)}
+${data.deduplicated === true ? `revised before with this key: still revision ${String(data.revision)}, nothing changed` : `sent back as revision ${String(data.revision)}`}`
+    }
     case 'projects-find':
     case 'runs-get':
     case 'questions-get':
@@ -1286,8 +1292,8 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
     const id = (v as { id?: unknown }).id
     if (typeof id === 'string') ids.push(id)
   }
-  // The Task it made or found again (universal agents Task 10)
-  if (cmd === 'tasks-delegate') {
+  // The Task it made or found again (universal agents Task 10), or sent back (Task 12)
+  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise') {
     take(data.task)
     return ids.join('\n')
   }

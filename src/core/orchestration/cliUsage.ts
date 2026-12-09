@@ -207,7 +207,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'mcp-serve': {
     summary: 'serve Astera to an MCP client over stdio',
     detail:
-      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-eight tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent and read what it came to, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
+      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-nine tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to and ask for a revision, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
   },
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
@@ -787,6 +787,16 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [
       { name: 'task', value: '<taskId>', required: true, about: 'the task (from `tasks list`)' },
       { name: 'revision', value: '<n>', about: "a revision of the task; default its current one" }
+    ]
+  },
+  'tasks-revise': {
+    summary: 'send a finished task back to its agent with a change, as a new revision',
+    detail:
+      "A completed, failed or blocked task goes back to ready on its next revision: revision 1 is the first, and a task takes at most 5 more (6 after that, `this Task has had 5 revisions`). Its last checks, check history, review issues and failure are cleared, so the new revision is checked and reviewed afresh, and a question left open on it is closed. The tasks waiting on it go back to pending until it completes again. Whoever places it now places it again: Astera for a task it places (`tasks delegate`), the run's driver otherwise. The next worker's brief has a `## Revision request` section with the instruction and the previous attempt's report, quoted as that agent's own words. Refused with 6 when the run has ended or is carried through GitHub, an attempt of the task is still open, or a task built on it has started. Returns `{ task, revision }`. With --key a retry is safe: the same key on the same task with the same instruction answers the revision it made with `deduplicated: true` and changes nothing, after a restart too, and the same key with another instruction is refused with 6. A person may revise any task; from inside an agent session, only a task of a run that session coordinates (5 otherwise), and a worker session is refused with 5. From inside a sandboxed session, a task whose worker would not start in the sandbox is refused with 5. An id nothing has is 4.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task to send back (from `tasks list`)' },
+      { name: 'instruction', value: '<text|->', required: true, about: 'what to change, in full, at most 20000 characters (a value of `-` reads it from stdin)' },
+      { name: 'key', value: '<text>', about: 'an idempotency key, unique on the task: a retry with it never makes a second revision' }
     ]
   },
   'tasks-delegate': {

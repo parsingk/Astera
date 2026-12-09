@@ -173,6 +173,7 @@ import { startedSandboxKind } from './exec/checkSandbox'
 import type { AgentCommands, AgentRow } from '../agents/view'
 import { eligibleAgents } from '../agents/eligible'
 import { delegateTask } from './delegate'
+import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
 import { collaborationResultOf } from './collabResult'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
@@ -354,6 +355,9 @@ export interface OrchServerDeps {
      *  asks for it (Task K fix rounds 1 and 2, the controller's rulings after E2); a worker, and a reviewer of a
      *  sandboxed session's work, never do (C3 refuses). */
     sandboxDenyOnly?: true
+    /** A revised Task's request (universal agents Task 12, revise.ts revisionSectionOf), forwarded to
+     *  OrchCoordinator.startWorker for the brief it writes. worker-start sets it on a revision past the first. */
+    revision?: RevisionSection
   }): Promise<StartedWorker>
   releaseWorker(a: { dispatchId: string }): Promise<void>
   /** 그 세션의 롤링 체인을 버린다 — **세션은 죽이지 않는다**(releaseWorker 와 그 점이 다르다).
@@ -1150,7 +1154,9 @@ const COORDINATOR_ONLY = new Set([
   // A worker placing another Task is nested orchestration, refused for worker-start's reason.
   'tasks-dispatch',
   // A worker handing work on is nested orchestration too, as its task-create is (universal agents Task 10).
-  'tasks-delegate'
+  'tasks-delegate',
+  // A worker sending a Task back to be done again is too (universal agents Task 12).
+  'tasks-revise'
 ])
 
 /** Session-task commands answer to the work-unit tracking toggle, not the orchestration one. They
@@ -1521,6 +1527,7 @@ const HANDS_WORK: ReadonlySet<string> = new Set([
   'runs-reconverge',
   'tasks-dispatch',
   'task-update',
+  'tasks-revise',
   'gate-resolve',
   'worker-start',
   'reply',
@@ -1594,6 +1601,9 @@ function outsideSandboxTarget(
     }
     case 'tasks-dispatch':
       return ofTask(s.tasks.find((t) => t.id === str(args.id)))
+    // Back to ready, where it is placed again
+    case 'tasks-revise':
+      return ofTask(s.tasks.find((t) => t.id === str(args.task ?? args.taskId ?? args.id)))
     case 'task-update': {
       // `--convergence off` stops the Task's repairs, and the two stopping statuses stop the Task
       const status = str(args.status)
@@ -2011,6 +2021,9 @@ function startingProfileIds(s: OrchState, caller: { sessionId: string }, cmd: st
     // fresh round (lifecycleToStart)
     case 'task-update':
       return args.status === 'ready' || args.status === 'pending' ? ofTask(str(args.id)) : []
+    // A revision goes back to ready, its failures cleared, as task-update's re-arm does
+    case 'tasks-revise':
+      return ofTask(str(args.task ?? args.taskId ?? args.id))
     // An answer that opens a new attempt restarts the Task (the person's decisions, sixth to eighth follow-ups), asked
     // about the profile its worker or repair runs as (workerProfileOf): on the exhausted Gate any answer but mark-failed
     // (retry-once opens a repair Dispatch, repairOnce; any other text unblocks the Task to ready, where the loop places it
@@ -4688,6 +4701,7 @@ export async function handleCommand(
       await deps.setState(opened.state)
       const dispatchId = opened.value.id
       const previousStatus = task.status // value to restore on rollback — the status before openDispatch moved it
+      const revisionNow = revisionSectionOf(opened.state, task)
 
       let started: StartedWorker
       try {
@@ -4710,7 +4724,10 @@ export async function handleCommand(
           ...(opened.value.agentProfileId !== undefined ? { agentProfileId: opened.value.agentProfileId } : {}),
           // A sandboxed caller's worker starts in the sandbox (final fix pass, C3); the Task's or Job's own mark is the
           // wiring's (startWorkerWithChain)
-          ...(callerBoxed ? { sandbox: true as const } : {})
+          ...(callerBoxed ? { sandbox: true as const } : {}),
+          // A revision past the first: its brief says what changes and quotes what the last one said (universal agents
+          // Task 12)
+          ...(revisionNow ? { revision: revisionNow } : {})
         })
       } catch (e) {
         // Failure rollback — this is the server's transaction handling, not a pure-layer transition
@@ -5677,6 +5694,11 @@ export async function handleCommand(
       if (!deps.agents) return conflict('the agents are answered by the Astera Host')
       return deps.agents.command({ cmd: routed, args, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
     }
+    case 'tasks-revise':
+      // A finished Task back to its agent with an instruction, as a bounded new revision (universal agents Task 12, the
+      // plan's task-revise). revise.ts has the command; the state machine, the dispatch loop and the placement are the
+      // ones every Task has.
+      return reviseTask({ state: () => deps.getState(), now, caller: { sessionId: caller.sessionId, agent: agentCaller(caller) }, commit: (n) => deps.setState(n) }, args)
     case 'tasks-result': {
       // What a Task came to, the worker's words apart from the Host's own evidence (universal agents Task 11). A read.
       const id = str(args.task) ?? str(args.taskId) ?? str(args.id)

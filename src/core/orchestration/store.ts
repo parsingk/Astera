@@ -23,7 +23,7 @@ import {
 } from './state'
 import { latestImplDispatch } from './convergence'
 import { isLifecycleTask } from './lifecycleTask'
-import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, capReport } from './types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, capReport } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
 /** Cutoff for discarding a finished Run. The same 30 days as SchedulerConfigStore's ENTRY_TTL_MS */
@@ -183,7 +183,10 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
     const kept = Array.isArray(t.revisionRequests)
       ? t.revisionRequests.filter((r) => {
           const o = obj(r)
-          return !!o && isRev(o.revision, 2) && isStr(o.instruction) && isStr(o.by) && isStr(o.at)
+          if (!o || !isRev(o.revision, 2) || !isStr(o.instruction) || !isStr(o.by) || !isStr(o.at)) return false
+          // A bad key loses only the key: the request is still the revision it asked for
+          if (o.key !== undefined && !(isStr(o.key) && o.key.length <= DELEGATION_KEY_MAX)) delete o.key
+          return true
         })
       : []
     if (kept.length > 0) t.revisionRequests = kept

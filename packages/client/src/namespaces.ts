@@ -14,6 +14,7 @@ import type {
   Agent,
   AgentDetail,
   DelegatedTask,
+  RevisedTask,
   EligibleAgent,
   CollaborationResult,
   AgentProfile,
@@ -171,6 +172,11 @@ export interface TasksApi {
    *  `observed` itself, with `limitations` where something is not recorded. The last attempt of the current revision, or of
    *  `revision`. Inside an agent session a worker may read only a Task of a Run it works on. */
   result(taskId: string, input?: { readonly revision?: number }, options?: ReadOptions): Promise<CollaborationResult>
+  /** Sends a completed, failed or blocked Task back to its agent with `instruction`, as its next revision (universal
+   *  agents Task 12): at most five after the first, only while its Run has not ended and no Task built on it has started.
+   *  Its last checks and review are cleared, so the revision is checked afresh. With `key` a retry answers the revision it
+   *  made. Inside an agent session only the Run's coordinator may; a worker is refused. */
+  revise(taskId: string, input: { readonly instruction: string; readonly key?: string }, options?: WriteOptions): Promise<RevisedTask>
 }
 
 export interface QuestionsApi {
@@ -458,6 +464,16 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
       const made = await body<unknown>('tasks-delegate', args, callOptions(o))
       if (!isRecord(made) || !isRecord(made.task)) throw unexpected('tasks-delegate', 'something that is not a delegated Task')
       return made as unknown as DelegatedTask
+    },
+    revise: async (taskId, input, o) => {
+      const task = need('taskId', taskId)
+      const asked: Record<string, unknown> = isRecord(input) ? input : {}
+      const instruction = need('instruction', asked.instruction)
+      if (asked.key !== undefined) need('key', asked.key)
+      const args = { task, instruction, ...(asked.key !== undefined ? { key: asked.key } : {}) }
+      const made = await body<unknown>('tasks-revise', args, callOptions(o))
+      if (!isRecord(made) || !isRecord(made.task) || typeof made.revision !== 'number') throw unexpected('tasks-revise', 'something that is not a revised Task')
+      return made as unknown as RevisedTask
     }
   }
 

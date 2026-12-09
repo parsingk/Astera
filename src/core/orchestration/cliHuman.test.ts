@@ -508,6 +508,13 @@ describe('humanFor', () => {
     expect(quietFor({ task: { id: 't1' }, placedBy: 'astera' }, 'tasks-delegate')).toBe('t1')
   })
 
+  // Universal agents Task 12: the Task, then the revision it is on now or that its key made it before
+  it('tasks revise prints its Task, then the revision it was sent back as or that its key made it before', () => {
+    expect(humanFor('tasks-revise', { task: { id: 't1', status: 'ready' }, revision: 2 })).toBe(['id      t1', 'status  ready', 'sent back as revision 2'].join('\n'))
+    expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, deduplicated: true })).toBe(['id  t1', 'revised before with this key: still revision 2, nothing changed'].join('\n'))
+    expect(quietFor({ task: { id: 't1' }, revision: 2 }, 'tasks-revise')).toBe('t1')
+  })
+
   // One row per Task, and the failure under it: the summary is what a person reads the command for.
   it('runs checks 는 Task 마다 한 줄, 실패의 요약은 그 아래 줄이다', () => {
     expect(

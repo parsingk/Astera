@@ -682,3 +682,36 @@ describe('astera.tasks.result', () => {
     expect((await rejection(bad.astera.tasks.result('tsk_1'))).code).toBe('FAILED')
   })
 })
+
+// Universal agents Task 12: a finished Task back to its agent, as `astera tasks revise` sends it
+describe('astera.tasks.revise', () => {
+  const TASK = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'ready', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T', revision: 2 }
+  const answers = {
+    'tasks-revise': (a: Record<string, unknown>) =>
+      ok({ task: { ...TASK, revisionRequests: [{ revision: 2, instruction: a.instruction, by: 'person', at: 'T', ...(a.key ? { key: a.key } : {}) }] }, revision: 2, ...(a.key === 'k-again' ? { deduplicated: true } : {}) })
+  }
+
+  it('sends the Task, the instruction and the key as the Host names them, and answers the public shape', async () => {
+    const { host, astera } = await setup(answers)
+    const made = await astera.tasks.revise('tsk_1', { instruction: 'smaller', key: 'k-1' }, { requestId: 'req-1' })
+    expect(made).toEqual({ task: { ...TASK, revisionRequests: [{ revision: 2, instruction: 'smaller', by: 'person', at: 'T' }] }, revision: 2 })
+    expect(await astera.tasks.revise('tsk_1', { instruction: 'smaller', key: 'k-again' })).toMatchObject({ revision: 2, deduplicated: true })
+    expect(sent(host)).toEqual([
+      ['tasks-revise', { task: 'tsk_1', instruction: 'smaller', key: 'k-1' }, 'req-1'],
+      ['tasks-revise', { task: 'tsk_1', instruction: 'smaller', key: 'k-again' }, undefined]
+    ])
+  })
+
+  it('refuses an empty Task id, instruction or key before sending, and an answer of another shape', async () => {
+    const { host, astera } = await setup(answers)
+    expect((await rejection(astera.tasks.revise('', { instruction: 'x' }))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.revise('tsk_1', { instruction: '' }))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.revise('tsk_1', { instruction: 'x', key: '' }))).code).toBe('INVALID_ARGUMENTS')
+    expect((await rejection(astera.tasks.revise('tsk_1', undefined as never))).code).toBe('INVALID_ARGUMENTS')
+    expect(sent(host)).toEqual([])
+    const bad = await setup({ 'tasks-revise': () => ok({ nope: 1 }) })
+    expect((await rejection(bad.astera.tasks.revise('tsk_1', { instruction: 'x' }))).code).toBe('FAILED')
+    const old = await setup({})
+    expect((await rejection(old.astera.tasks.revise('tsk_1', { instruction: 'x' }))).code).toBe('VERSION_MISMATCH')
+  })
+})

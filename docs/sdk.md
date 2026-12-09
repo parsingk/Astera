@@ -150,7 +150,7 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 | `projects` | `projects.list`, `projects.get` | `astera projects list`, `get` |
 | `jobs` | `jobs.list`, `jobs.get`, `jobs.create`, `jobs.run`, `jobs.wait` | `astera jobs list`, `get`, `create`, `run`, `wait` |
 | `runs` | `runs.list`, `runs.get`, `runs.wait`, `runs.follow`, `runs.stop`, `runs.resume` | `astera runs list`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate`, `tasks.result` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate`, `result` |
+| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate`, `tasks.result`, `tasks.revise` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate`, `result`, `revise` |
 | `questions` | `questions.list`, `questions.get`, `questions.answer` | `astera questions list`, `get`, `answer` |
 | `completion` | `completion.get` | MCP's `get_completion` |
 | `agentProfiles` | `agentProfiles.list`, `agentProfiles.get` | `astera agent-profiles list`, `show` |
@@ -333,6 +333,17 @@ recorded: the git range of the attempt, the checks and the review. `status` is A
 comes from the report; `unknown` is not a success. `limitations` lists what is not recorded and `refs` names the commands
 that read the diff and the check output. A `revision` above the Task's is `INVALID_ARGUMENTS`, one with no attempt
 `NOT_FOUND`. An Astera from before it answers `VERSION_MISMATCH`.
+
+`tasks.revise(taskId, { instruction, key? })` sends a completed, failed or blocked Task back to its agent with
+`instruction`, as `astera tasks revise` does: the Task goes back to ready on its next revision, at most five after the
+first (the sixth is `CONFLICT`). Its last checks, check history and review are cleared, so the revision is checked and
+reviewed afresh, and the Tasks waiting on it go back to pending until it completes again. The next worker's brief
+carries the instruction and the previous attempt's report, quoted as that agent's own words. It answers a
+`RevisedTask`: `{ task, revision }`. `key` makes a retry safe for good: the same key on the same Task with the same
+instruction answers the revision it made with `deduplicated: true` and changes nothing, after the Host restarts too;
+with another instruction it is `CONFLICT`. It is `CONFLICT` too while the Run has ended or is carried through GitHub,
+an attempt is still open, or a Task built on it has started. From inside an agent session only the Run's coordinator
+may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers `VERSION_MISMATCH`.
 
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved
 one to, counted once), and `coordinatorTokens`, what the coordinator Astera started for the Run spent, apart from them;

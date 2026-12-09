@@ -30,8 +30,9 @@ export function capAsked(asked: readonly AskedFinding[]): AskedFinding[] {
   })
 }
 
-/** Every Task built on `taskId`, down the whole chain (an integration Task included: its deps are the Tasks it merges). */
-function builtOn(s: OrchState, taskId: string): OrchState['tasks'] {
+/** Every Task built on `taskId`, down the whole chain (an integration Task included: its deps are the Tasks it merges).
+ *  `tasks revise` asks the same of a Task it sends back (revise.ts). */
+export function builtOn(s: OrchState, taskId: string): OrchState['tasks'] {
   const found = new Map<string, OrchState['tasks'][number]>()
   let frontier = [taskId]
   while (frontier.length > 0) {

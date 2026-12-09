@@ -59,6 +59,8 @@ export const MCP_CONTROL_COMMANDS = [
   'tasks-add',
   // delegate_task (universal agents Task 10): a Task for any eligible agent, which Astera places
   'tasks-delegate',
+  // request_revision (universal agents Task 12): a finished Task back to its agent, as a new revision
+  'tasks-revise',
   // regenerate_work_record (E1 §5): a new write-up of one How It Works record, by the Host.
   'understanding-regenerate'
 ] as const
