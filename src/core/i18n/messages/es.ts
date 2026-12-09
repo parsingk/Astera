@@ -4268,5 +4268,16 @@ export const es: Catalog = {
   'git.history.close': 'Cerrar',
   'git.fileMenu.diff': 'Abrir diff',
   'git.fileMenu.history': 'Historial del archivo',
-  'git.search.contentFailed': 'La búsqueda en el contenido no terminó'
+  'git.search.contentFailed': 'La búsqueda en el contenido no terminó',
+  'git.blame.tab': 'Blame',
+  'git.blame.atWorking': 'Árbol de trabajo',
+  'git.blame.atCommit': 'En {hash}',
+  'git.blame.commits': '{count} commits',
+  'git.blame.history': 'Historial del archivo',
+  'git.blame.uncommitted': 'Sin commit',
+  'git.blame.reading': 'Leyendo el blame',
+  'git.blame.failed': 'No se pudo leer el blame',
+  'git.blame.tooBig': 'El archivo supera 1 MiB, así que no se muestra su blame',
+  'git.blame.binary': 'Un archivo binario no tiene blame que mostrar',
+  'git.fileMenu.blame': 'Blame'
 }

@@ -1,7 +1,7 @@
 // The Git panel's state that is not drawing (git panel design §2 to §4): which rows of the graph are in view, history
 // pages laid out one after another, the selection kept across a reload, and which repository the panel opens on.
 import { layoutGraph, type GraphRow, type LaneState } from '../../../core/git/graph'
-import type { GitCommitRow, GitLogPage, GitStash, GitStatusEntry, GitStatusSummary, GitWriteEvent, GitWriteKind, OpenedRepo } from '../../../core/git/panelTypes'
+import type { GitBlameLine, GitCommitRow, GitLogPage, GitStash, GitStatusEntry, GitStatusSummary, GitWriteEvent, GitWriteKind, OpenedRepo } from '../../../core/git/panelTypes'
 import type { FileChangeBatch } from '../../../core/files/changeBatch'
 import { foldPathCase } from '../../../core/files/paths'
 import type { ProjectRepo } from '../hooks/useProjectRepo'
@@ -9,10 +9,11 @@ import type { ProjectRepo } from '../hooks/useProjectRepo'
 /** One row of the graph table, in px. */
 export const GIT_ROW_H = 26
 
-/** The rows to draw for a scroll position: those in view and `overscan` more on each side. */
-export function visibleRange(scrollTop: number, viewportH: number, total: number, overscan = 10): { start: number; end: number } {
-  const first = Math.floor(Math.max(0, scrollTop) / GIT_ROW_H)
-  const count = Math.ceil(Math.max(0, viewportH) / GIT_ROW_H)
+/** The rows to draw for a scroll position: those in view and `overscan` more on each side. rowH: the graph's row unless
+ *  another list (the blame tab's) draws shorter ones. */
+export function visibleRange(scrollTop: number, viewportH: number, total: number, overscan = 10, rowH = GIT_ROW_H): { start: number; end: number } {
+  const first = Math.floor(Math.max(0, scrollTop) / rowH)
+  const count = Math.ceil(Math.max(0, viewportH) / rowH)
   return { start: Math.min(total, Math.max(0, first - overscan)), end: Math.min(total, first + count + overscan) }
 }
 
@@ -174,4 +175,10 @@ export function commitDate(time: number, now: number): string {
   const d = new Date(time * 1000)
   if (d.getFullYear() === new Date(now).getFullYear()) return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
+/** A blame's lines with where each run of lines from one commit starts: the tab writes the commit, author and date
+ *  there only (design §10). Lines not committed yet make runs of their own. */
+export function blameRows(lines: readonly GitBlameLine[]): { hash: string | null; text: string; first: boolean }[] {
+  return lines.map((l, i) => ({ hash: l.hash, text: l.text, first: i === 0 || lines[i - 1].hash !== l.hash }))
 }

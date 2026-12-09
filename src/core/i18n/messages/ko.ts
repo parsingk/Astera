@@ -4469,5 +4469,16 @@ export const ko = {
   'git.history.close': '닫기',
   'git.fileMenu.diff': 'diff 열기',
   'git.fileMenu.history': '파일 기록',
-  'git.search.contentFailed': '내용 검색은 끝나지 못했습니다'
+  'git.search.contentFailed': '내용 검색은 끝나지 못했습니다',
+  'git.blame.tab': 'Blame',
+  'git.blame.atWorking': '작업 트리 기준',
+  'git.blame.atCommit': '{hash} 기준',
+  'git.blame.commits': '커밋 {count}개',
+  'git.blame.history': '파일 기록',
+  'git.blame.uncommitted': '커밋 안 됨',
+  'git.blame.reading': 'blame 읽는 중',
+  'git.blame.failed': 'blame 을 읽지 못했습니다',
+  'git.blame.tooBig': '파일이 1 MiB 보다 커서 blame 을 보이지 않습니다',
+  'git.blame.binary': '이진 파일이라 blame 을 보이지 않습니다',
+  'git.fileMenu.blame': 'Blame'
 } as const

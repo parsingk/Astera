@@ -4213,5 +4213,16 @@ export const en: Record<keyof typeof ko, string> = {
   'git.history.close': 'Close',
   'git.fileMenu.diff': 'Open diff',
   'git.fileMenu.history': 'File history',
-  'git.search.contentFailed': 'The content search did not finish'
+  'git.search.contentFailed': 'The content search did not finish',
+  'git.blame.tab': 'Blame',
+  'git.blame.atWorking': 'Work tree',
+  'git.blame.atCommit': 'At {hash}',
+  'git.blame.commits': '{count} commits',
+  'git.blame.history': 'File history',
+  'git.blame.uncommitted': 'Not committed',
+  'git.blame.reading': 'Reading the blame',
+  'git.blame.failed': 'Could not read the blame',
+  'git.blame.tooBig': 'The file is larger than 1 MiB, so its blame is not shown',
+  'git.blame.binary': 'A binary file has no blame to show',
+  'git.fileMenu.blame': 'Blame'
 }

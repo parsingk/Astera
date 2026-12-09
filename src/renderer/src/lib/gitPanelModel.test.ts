@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow, GitStatusEntry, GitStatusSummary } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, clickSelection, compareOf, dotsGraph, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, stashAfterReload, stashOnlyUntracked, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
+import { GIT_ROW_H, blameRows, clickSelection, compareOf, dotsGraph, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, stashAfterReload, stashOnlyUntracked, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -213,5 +213,30 @@ describe('dotsGraph', () => {
       { lane: 0, color: 0, up: [], down: [], width: 1 },
       { lane: 0, color: 0, up: [], down: [], width: 1 },
     ])
+  })
+})
+
+describe('blameRows', () => {
+  it('marks the first line of each run from one commit, not committed lines counting as one', () => {
+    const A = 'a'.repeat(40)
+    const B = 'b'.repeat(40)
+    const rows = blameRows([
+      { hash: A, text: 'x' },
+      { hash: A, text: 'y' },
+      { hash: null, text: 'z' },
+      { hash: null, text: 'w' },
+      { hash: B, text: 'v' },
+      { hash: A, text: 'u' }
+    ])
+    expect(rows.map((r) => r.first)).toEqual([true, false, true, false, true, true])
+    expect(rows[2]).toEqual({ hash: null, text: 'z', first: true })
+  })
+})
+
+describe('visibleRange with a row height', () => {
+  it('counts rows of the height given', () => {
+    expect(visibleRange(0, 100, 50, 0, 20)).toEqual({ start: 0, end: 5 })
+    expect(visibleRange(200, 100, 50, 0, 20)).toEqual({ start: 10, end: 15 })
+    expect(visibleRange(0, 2 * GIT_ROW_H, 50, 0)).toEqual({ start: 0, end: 2 })
   })
 })

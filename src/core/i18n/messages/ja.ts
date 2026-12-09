@@ -4238,5 +4238,16 @@ export const ja: Catalog = {
   'git.history.close': '閉じる',
   'git.fileMenu.diff': 'diff を開く',
   'git.fileMenu.history': 'ファイル履歴',
-  'git.search.contentFailed': '内容の検索は終わりませんでした'
+  'git.search.contentFailed': '内容の検索は終わりませんでした',
+  'git.blame.tab': 'Blame',
+  'git.blame.atWorking': '作業ツリー基準',
+  'git.blame.atCommit': '{hash} 基準',
+  'git.blame.commits': 'コミット {count} 件',
+  'git.blame.history': 'ファイル履歴',
+  'git.blame.uncommitted': '未コミット',
+  'git.blame.reading': 'blame を読み込み中',
+  'git.blame.failed': 'blame を読めませんでした',
+  'git.blame.tooBig': 'ファイルが 1 MiB より大きいため blame を表示しません',
+  'git.blame.binary': 'バイナリファイルのため blame を表示しません',
+  'git.fileMenu.blame': 'Blame'
 }
