@@ -421,4 +421,18 @@ describe('openAcpSession as a worker', () => {
     const { s } = await openWorker('approve', async () => null)
     expect(s.capabilities).toEqual({ loadSession: false })
   })
+
+  it('exposes the handshake facts of the initialize answer', async () => {
+    const { proc } = scripted((m) =>
+      m.method === 'initialize'
+        ? { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { fork: {} }, mcpCapabilities: { http: true } }, agentInfo: { name: 'a' }, authMethods: [{ id: 'k' }] }
+        : { sessionId: 's9' }
+    )
+    const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
+    expect(s.capabilities).toEqual({ loadSession: true })
+    expect(s.handshake.sessionCapabilities.fork).toBe(true)
+    expect(s.handshake.mcp).toEqual({ stdio: true, http: true, sse: false })
+    expect(s.handshake.authMethods).toEqual([{ id: 'k' }])
+    s.close()
+  })
 })

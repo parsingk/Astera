@@ -3,6 +3,7 @@
 // speaks only the methods it needs. See ./permission.ts for the permission policy and ./jsonRpc.ts for
 // the framing.
 import type { ProcLike } from '../sessions/proc'
+import { parseInitialize, type HandshakeFacts } from './handshake'
 import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout } from './jsonRpc'
 import { decidePermission, WRITE_KINDS } from './permission'
 
@@ -47,6 +48,8 @@ export interface AcpSession {
   agent: { name?: string; title?: string; version?: string }
   /** What the agent said it can do in `initialize` (Phase 5 A1): `loadSession` is resuming a session. */
   capabilities: { loadSession: boolean }
+  /** Everything else the agent declared in `initialize`: session capabilities, MCP transports, prompt content, sign-in methods. */
+  handshake: HandshakeFacts
   prompt(text: string): Promise<AcpTurn>
   /** Asks the agent to end the turn in flight (`session/cancel`, a notification) and resolves when that turn ends or after
    *  CANCEL_WAIT_MS, whichever is first. Resolves at once with no turn in flight or once the session is over. Never
@@ -217,7 +220,8 @@ export async function openAcpSession(a: {
     }
     const info = obj(init.agentInfo)
     const agent = { name: str(info?.name), title: str(info?.title), version: str(info?.version) }
-    const capabilities = { loadSession: obj(init.agentCapabilities)?.loadSession === true }
+    const handshake = parseInitialize(init)
+    const capabilities = { loadSession: handshake.loadSession }
 
     let created: Record<string, unknown> | undefined
     try {
@@ -245,6 +249,7 @@ export async function openAcpSession(a: {
     return {
       agent,
       capabilities,
+      handshake,
       async prompt(text) {
         const collected = { parts: [] as string[], size: 0, last: [] as string[], lastSize: 0 }
         turnText = collected
