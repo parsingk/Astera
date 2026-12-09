@@ -85,7 +85,7 @@ describe('GitPanel', () => {
   })
 
   it('pushes after a commit through its own write, so a refusal and 다시 시도 outlive the commit box', () => {
-    expect(src).toMatch(/onPush=\{\(req\) => write\(\(\) => window\.api\.gitPanel\.push\(root, req\)\)\}/)
+    expect(src).toMatch(/onPush=\{async \(req\) => \{ await write\(\(\) => window\.api\.gitPanel\.push\(root, req\)\) \}\}/)
   })
 
   it('asks past the agent sessions before a checkout', () => {
@@ -465,13 +465,20 @@ describe('GitPanel', () => {
   describe('interactive rebase (G5d)', () => {
     it('offers it from a history row of a branch and opens the dialog on that commit', () => {
       expect(src).toContain("interactiveRebase: 'git.menu.interactiveRebase'")
-      expect(src).toMatch(/if \(action === 'interactiveRebase'\) setDialog\(\{ kind: 'irebase', base: hash \}\)/)
+      expect(src).toMatch(/if \(action === 'interactiveRebase'\) setDialog\(\{ kind: 'irebase', base: hash, moved: 0 \}\)/)
       expect(src).toMatch(/rowMenu\(hash, \{ head: status\?\.head \?\? null, busy: operation !== null \|\| noCommit, branch: \(status\?\.branch \?\? null\) !== null, compareWith \}\)/)
     })
 
     it('draws the dialog with the folder agents and runs the rebase it makes as a write', () => {
       expect(src).toMatch(/dialog\?\.kind === 'irebase' && \(\s*<GitRebaseDialog\s+root=\{root\}\s+base=\{dialog\.base\}\s+agents=\{agents\}/)
-      expect(src).toMatch(/void write\(\(\) => window\.api\.gitPanel\.interactiveRebase\(root, req\)\)/)
+      expect(src).toMatch(/const answer = await write\(\(\) => window\.api\.gitPanel\.interactiveRebase\(root, req\), \{ quietMoved: true \}\)/)
+    })
+
+    it('keeps the dialog open while git runs, and after a moved answer, so the person loses no edit', () => {
+      expect(src).toMatch(/moved=\{dialog\.moved\}\s+busy=\{writing\}/)
+      expect(src).toMatch(/setDialog\(\(d\) => \(d\?\.kind !== 'irebase' \? d : !answer\.ok && answer\.reason === 'moved' \? \{ \.\.\.d, moved: d\.moved \+ 1 \} : null\)\)/)
+      expect(src).toMatch(/if \(!answer\.ok && answer\.reason !== 'cancelled' && !\(o\.quietMoved && answer\.reason === 'moved'\)\)/)
+      expect(src).toMatch(/return answer\n  \}/)
     })
   })
 })

@@ -859,13 +859,16 @@ function RepoView({
    *  refusal git gives the same way the second time (a stash write: what was in the way still is), so 다시 시도 is
    *  offered only for a lock or a repository that could not be reached. */
   const [writeFailure, setWriteFailure] = useState<{ reply: Failed; again?: () => void; switchTo?: GitCheckoutRequest } | null>(null)
-  const write = async (job: () => Promise<GitWriteReply>, o: { switchTo?: GitCheckoutRequest; noRetryAfterRefusal?: true } = {}): Promise<void> => {
+  /** Runs a write and shows how it failed; the answer goes back to a caller that acts on it. `quietMoved`: the caller
+   *  says `moved` itself (the rebase dialog stays open), so no failure box. */
+  const write = async (job: () => Promise<GitWriteReply>, o: { switchTo?: GitCheckoutRequest; noRetryAfterRefusal?: true; quietMoved?: true } = {}): Promise<GitWriteReply> => {
     setWriting(true)
     setWriteFailure(null)
+    let answer: GitWriteReply = { ok: false, reason: 'failed', output: '' }
     try {
-      const answer = await job().catch(thrownWrite)
+      answer = await job().catch(thrownWrite)
       // A fetch the person stopped is what they asked for, not a failure
-      if (!answer.ok && answer.reason !== 'cancelled') {
+      if (!answer.ok && answer.reason !== 'cancelled' && !(o.quietMoved && answer.reason === 'moved')) {
         setWriteFailure({
           reply: answer,
           ...(o.noRetryAfterRefusal && answer.reason === 'failed' ? {} : { again: () => void write(job, o) }),
@@ -878,6 +881,7 @@ function RepoView({
       setWriting(false)
       refresh()
     }
+    return answer
   }
   const unstagedCount = status ? workingLists(status).unstaged.length : 0
   const ahead = status?.ahead ?? 0
@@ -933,7 +937,7 @@ function RepoView({
     | { kind: 'tag'; at: { hash: string; label: string } }
     | { kind: 'reset'; hash: string }
     | { kind: 'stash' }
-    | { kind: 'irebase'; base: string }
+    | { kind: 'irebase'; base: string; moved: number }
     | null
   >(null)
   const openPull = async (): Promise<void> => {
@@ -1154,7 +1158,7 @@ function RepoView({
     if (ok) await write(() => window.api.gitPanel.skipOperation(root, stop))
   }
   /** 해결됨으로 표시, as one write: a file that still holds conflict markers asks first, and Enter keeps it conflicted. */
-  const markDone = (e: GitStatusEntry): Promise<void> =>
+  const markDone = (e: GitStatusEntry): Promise<GitWriteReply> =>
     write(async (): Promise<GitWriteReply> => {
       const first = await window.api.gitPanel.markResolved(root, { path: e.path, force: false })
       if (first.ok || first.reason !== 'markers') return first
@@ -1163,7 +1167,7 @@ function RepoView({
     })
   /** 내 것으로 or 저쪽 것으로, as one write, with the operation the panel shows (main maps the pick to git's side and
    *  refuses if another is in progress). A file changed by hand asks first, and Enter keeps it. */
-  const takeSide = (e: GitStatusEntry, pick: 'mine' | 'other'): Promise<void> =>
+  const takeSide = (e: GitStatusEntry, pick: 'mine' | 'other'): Promise<GitWriteReply> =>
     write(async (): Promise<GitWriteReply> => {
       const kind = operation?.kind ?? null
       const first = await window.api.gitPanel.resolveSide(root, { path: e.path, pick, kind, force: false })
@@ -1242,7 +1246,7 @@ function RepoView({
     if (action === 'cherryPick') void cherryPickAt(hash)
     if (action === 'revert') void revertAt(hash)
     if (action === 'reset') setDialog({ kind: 'reset', hash })
-    if (action === 'interactiveRebase') setDialog({ kind: 'irebase', base: hash })
+    if (action === 'interactiveRebase') setDialog({ kind: 'irebase', base: hash, moved: 0 })
   }
   const openRowMenu = (hash: string, x: number, y: number, compareWith: string | null): void => {
     const items = rowMenu(hash, { head: status?.head ?? null, busy: operation !== null || noCommit, branch: (status?.branch ?? null) !== null, compareWith }).flatMap((e): MenuItem[] => {
@@ -1317,7 +1321,7 @@ function RepoView({
         onResolve={resolveFile}
         onEdit={(e) => onOpenFile(absPath(root, e.path))}
         canEdit={(p) => projectRoot !== null && inFolder(projectRoot, absPath(root, p))}
-        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onPush={(req) => write(() => window.api.gitPanel.push(root, req))} onWritten={refresh} />}
+        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onPush={async (req) => { await write(() => window.api.gitPanel.push(root, req)) }} onWritten={refresh} />}
       />
     )
   else if (sel?.kind === 'stash') {
@@ -1530,9 +1534,12 @@ function RepoView({
             root={root}
             base={dialog.base}
             agents={agents}
-            onSubmit={(req) => {
-              setDialog(null)
-              void write(() => window.api.gitPanel.interactiveRebase(root, req))
+            moved={dialog.moved}
+            busy={writing}
+            onSubmit={async (req) => {
+              // The dialog stays while git runs: refused as moved, it reads the commits again and keeps the person's rows
+              const answer = await write(() => window.api.gitPanel.interactiveRebase(root, req), { quietMoved: true })
+              setDialog((d) => (d?.kind !== 'irebase' ? d : !answer.ok && answer.reason === 'moved' ? { ...d, moved: d.moved + 1 } : null))
             }}
             onCancel={() => setDialog(null)}
           />

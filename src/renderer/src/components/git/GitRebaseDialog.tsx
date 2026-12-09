@@ -12,7 +12,7 @@ import type { GitAgent } from '../../lib/gitAgents'
 import { discardFooter } from '../../lib/gitAgents'
 import { backdropProps } from '../../lib/backdrop'
 import { useDialogFocus } from '../../lib/dialogFocus'
-import { canFold, changedPushed, initialRows, moveRow, rebaseSteps, type RebaseRefusal, type RebaseRow } from '../../lib/gitRebaseRows'
+import { canFold, changedPushed, initialRows, mergeRows, moveRow, rebaseSteps, type RebaseRefusal, type RebaseRow } from '../../lib/gitRebaseRows'
 import { useI18n } from '../../i18n/I18nProvider'
 import { ContextMenu, type MenuItem } from '../ContextMenu'
 
@@ -65,7 +65,8 @@ export function RebaseList({
             end()
           }}
           onKeyDown={(e) => {
-            if (!(e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown'))) return
+            // The action menu open over the row takes its own arrow keys first
+            if (e.defaultPrevented || !(e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown'))) return
             const to = e.key === 'ArrowUp' ? i - 1 : i + 1
             e.preventDefault()
             if (to >= 0 && to < rows.length) onMove(i, to)
@@ -119,6 +120,8 @@ export function GitRebaseDialog({
   root,
   base,
   agents,
+  moved,
+  busy,
   onSubmit,
   onCancel
 }: {
@@ -126,13 +129,17 @@ export function GitRebaseDialog({
   /** The commit chosen in the history: the commits above it are rebased onto it. */
   base: string
   agents: GitAgent[]
+  /** How many starts main refused as moved: each reads the commits again, keeping the person's rows that still apply. */
+  moved: number
+  /** The rebase is running: 리베이스 시작 waits. */
+  busy: boolean
   onSubmit(req: GitRebaseRequest): void
   onCancel(): void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [read, setRead] = useState<Read>({ kind: 'loading' })
   const [rows, setRows] = useState<RebaseRow[]>([])
-  const [menu, setMenu] = useState<{ x: number; y: number; i: number } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; hash: string } | null>(null)
   const box = useRef<HTMLDivElement>(null)
   useDialogFocus(box, true, { first: (d) => d.querySelector<HTMLElement>('.git-rebase-action'), onClose: onCancel })
 
@@ -143,7 +150,7 @@ export function GitRebaseDialog({
       if (!live) return
       setRead(plan ? { kind: 'plan', plan } : { kind: 'failed' })
       if (plan?.kind === 'ready') {
-        setRows(initialRows(plan.commits))
+        setRows((prev) => (moved > 0 ? mergeRows(prev, plan.commits) : initialRows(plan.commits)))
         // The list mounts with the plan: the first action button takes the focus the dialog gave itself
         requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('.git-rebase-action')?.focus())
       }
@@ -151,7 +158,7 @@ export function GitRebaseDialog({
     return () => {
       live = false
     }
-  }, [root, base])
+  }, [root, base, moved])
 
   const plan = read.kind === 'plan' && read.plan.kind === 'ready' ? read.plan : null
   const check = plan !== null ? rebaseSteps(plan.commits, rows) : null
@@ -176,6 +183,9 @@ export function GitRebaseDialog({
       onSelect: () => setAction(i, a)
     }))
 
+  /** The row the open menu is for, found by its commit: rows move, and a read after a move may drop it. */
+  const menuAt = menu === null ? -1 : rows.findIndex((r) => r.hash === menu.hash)
+
   let note: string | null = null
   if (read.kind === 'loading') note = t('git.irebase.reading')
   else if (read.kind === 'failed') note = t('git.irebase.failed')
@@ -193,11 +203,12 @@ export function GitRebaseDialog({
         {plan !== null ? (
           <>
             <p className="confirm-text confirm-body">{t('git.irebase.body', { branch: plan.branch, count: plan.commits.length, base: plan.base.slice(0, 8) })}</p>
+            {moved > 0 && <p className="git-rebase-refusal">{t('git.irebase.moved')}</p>}
             <RebaseList
               rows={rows}
               onActionMenu={(i, anchor) => {
                 const at = anchor.getBoundingClientRect()
-                setMenu({ x: at.left, y: at.bottom + 2, i })
+                setMenu({ x: at.left, y: at.bottom + 2, hash: rows[i].hash })
               }}
               onMove={move}
               onMessage={(i, text) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, message: text } : r)))}
@@ -224,12 +235,12 @@ export function GitRebaseDialog({
         )}
         <div className="row right">
           <button onClick={onCancel}>{t('common.cancel')}</button>
-          <button className="primary" disabled={check === null || !check.ok} onClick={() => check?.ok && plan && onSubmit({ base: plan.base, head: plan.head, branch: plan.branch, steps: check.steps })}>
+          <button className="primary" disabled={busy || check === null || !check.ok} onClick={() => check?.ok && plan && onSubmit({ base: plan.base, head: plan.head, branch: plan.branch, steps: check.steps })}>
             {t('git.irebase.start')}
           </button>
         </div>
       </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.i)} onClose={() => setMenu(null)} />}
+      {menu && menuAt >= 0 && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menuAt)} onClose={() => setMenu(null)} />}
     </div>
   )
 }

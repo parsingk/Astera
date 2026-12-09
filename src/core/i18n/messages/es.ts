@@ -4310,5 +4310,6 @@ export const es: Catalog = {
   'git.menu.interactiveRebase': 'Rebase interactivo de los commits posteriores…',
   'git.write.running.remote': 'Cambiando los remotos…',
   'git.write.running.submodule': 'Actualizando el submódulo…',
-  'git.write.running.flow': 'Ejecutando Git-flow…'
+  'git.write.running.flow': 'Ejecutando Git-flow…',
+  'git.irebase.moved': 'El repositorio cambió, así que no se hizo el rebase. Se volvieron a leer los commits y tus cambios siguen en los que quedan.'
 }

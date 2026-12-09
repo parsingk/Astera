@@ -13,6 +13,12 @@ describe('operationFrom', () => {
     })
   })
 
+  it('counts only the commits in a rebase step, not the exec, update-ref and label lines git also numbers', () => {
+    const done = `pick a1 one\nexec git rev-parse HEAD >'/g/1.head'\npick b2 two\n`
+    const todo = `exec test x = y || git commit --amend\n# a comment\n\nfixup c3 three\nupdate-ref refs/heads/side\nd d4 four\nlabel onto\n`
+    expect(operationFrom({ ...NONE, rebase: { headName: 'refs/heads/main', step: '3', total: '7', done, todo } })).toEqual({ kind: 'rebase', branch: 'main', step: 2, total: 4 })
+  })
+
   it('gives a rebase of a detached HEAD no branch, and unreadable steps as null', () => {
     expect(operationFrom({ ...NONE, rebase: { headName: 'detached HEAD', step: null, total: 'x' } })).toEqual({ kind: 'rebase', branch: null, step: null, total: null })
   })

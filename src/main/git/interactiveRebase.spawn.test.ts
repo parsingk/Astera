@@ -107,13 +107,14 @@ describe('interactiveRebase', () => {
     const f = fake(undefined, { gitDir: g })
     expect(await interactiveRebase('C:/repo', req, f.run)).toEqual({ ok: true })
     const rb = f.calls.find((c) => c.args.includes('rebase'))!
-    expect(rb.args.slice(-5)).toEqual(['-c', 'rebase.missingCommitsCheck=error', 'rebase', '-i', BASE])
+    expect(rb.args.slice(-6)).toEqual(['-c', 'rebase.missingCommitsCheck=error', 'rebase', '-i', '--reschedule-failed-exec', BASE])
     // git's sh reads the paths: forward slashes on Windows too
     const sh = g.replace(/\\/g, '/')
     expect(rb.opts?.env).toMatchObject({ GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: `cp '${sh}/astera-rebase/todo'` })
     const dir = path.join(g, 'astera-rebase')
     expect(await fs.readFile(path.join(dir, 'todo'), 'utf8')).toBe(
-      `pick ${A}\npick ${C}\npick ${B}\nexec git commit --amend --allow-empty --cleanup=whitespace -F '${sh}/astera-rebase/1.msg'\n`
+      `pick ${A}\npick ${C}\nexec git rev-parse HEAD >'${sh}/astera-rebase/1.head'\npick ${B}\n` +
+        `exec test "$(git rev-parse HEAD)" = "$(cat '${sh}/astera-rebase/1.head')" || git commit --amend --allow-empty --cleanup=whitespace -F '${sh}/astera-rebase/1.msg'\n`
     )
     expect(await fs.readFile(path.join(dir, '1.msg'), 'utf8')).toBe('new b\n')
   })

@@ -4280,5 +4280,6 @@ export const ja: Catalog = {
   'git.menu.interactiveRebase': '以降のコミットを対話的リベース…',
   'git.write.running.remote': 'リモート設定を変更しています…',
   'git.write.running.submodule': 'サブモジュールを更新しています…',
-  'git.write.running.flow': 'Git-flow を実行しています…'
+  'git.write.running.flow': 'Git-flow を実行しています…',
+  'git.irebase.moved': 'リポジトリが変わったためリベースしていません。コミットを読み直し、残っているコミットには変更をそのまま残しました。'
 }

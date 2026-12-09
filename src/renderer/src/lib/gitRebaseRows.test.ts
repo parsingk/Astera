@@ -2,7 +2,7 @@
 // 리베이스 시작, and the pushed commits they would rewrite counted for the warning.
 import { describe, it, expect } from 'vitest'
 import type { GitRebaseCommit } from '../../../core/git/panelTypes'
-import { canFold, changedPushed, initialRows, moveRow, rebaseSteps, type RebaseRow } from './gitRebaseRows'
+import { canFold, changedPushed, initialRows, mergeRows, moveRow, rebaseSteps, type RebaseRow } from './gitRebaseRows'
 
 const commit = (hash: string, pushed = false, message = `msg ${hash}\n`): GitRebaseCommit => ({ hash, author: 'Kim', time: 1, message, pushed })
 const commits = [commit('a', true), commit('b', true), commit('c'), commit('d')]
@@ -75,4 +75,17 @@ describe('changedPushed', () => {
     expect(changedPushed(commits, moveRow(rows(), 1, 0))).toBe(2)
     expect(changedPushed(commits, set(rows(), 1, { action: 'reword', message: 'msg b' }))).toBe(0)
   })
+
+describe('mergeRows', () => {
+  it('keeps the person order, actions and messages for the commits still there, and adds the new ones as kept at the end', () => {
+    const prev = set(moveRow(rows(), 2, 0), 1, { action: 'reword', message: 'new a' })
+    const now = [commit('a', true), commit('c'), commit('d'), commit('e')]
+    expect(mergeRows(prev, now)).toEqual([
+      { hash: 'c', action: 'pick', message: 'msg c' },
+      { hash: 'a', action: 'reword', message: 'new a' },
+      { hash: 'd', action: 'pick', message: 'msg d' },
+      { hash: 'e', action: 'pick', message: 'msg e' }
+    ])
+  })
+})
 })

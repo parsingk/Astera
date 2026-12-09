@@ -528,6 +528,7 @@ describe('Git panel write IPC', () => {
       { ...good, steps: [{ hash: H('a'), action: 'reword', message: '  ' }] },
       { ...good, steps: [{ hash: H('a'), action: 'reword' }] },
       { ...good, steps: [{ hash: H('a'), action: 'reword', message: 'x'.repeat(64 * 1024 + 1) }] },
+      { ...good, steps: [{ hash: H('a'), action: 'reword', message: 'a' + String.fromCharCode(0) + 'b' }] },
       { ...good, steps: [{ hash: H('a'), action: 'pick' }, { hash: H('a'), action: 'drop' }] },
       { ...good, steps: [{ hash: H('a'), action: 'drop' }, { hash: H('b'), action: 'drop' }] },
       { ...good, steps: [{ hash: H('a'), action: 'drop' }, { hash: H('b'), action: 'squash' }] },

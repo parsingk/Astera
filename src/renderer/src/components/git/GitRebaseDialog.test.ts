@@ -74,7 +74,7 @@ describe('GitRebaseDialog', () => {
 
   it('starts only with steps git takes, saying why not under the list', () => {
     for (const k of ['emptyMessage', 'orphanFold', 'allDropped']) expect(src).toContain(`'git.irebase.${k}'`)
-    expect(src).toMatch(/disabled=\{check === null \|\| !check\.ok\}/)
+    expect(src).toMatch(/disabled=\{busy \|\| check === null \|\| !check\.ok\}/)
     expect(src).toMatch(/onSubmit\(\{ base: plan\.base, head: plan\.head, branch: plan\.branch, steps: check\.steps \}\)/)
   })
 
@@ -84,5 +84,18 @@ describe('GitRebaseDialog', () => {
     const css = readFileSync(path.join(__dirname, '../../styles.css'), 'utf8')
     for (const c of ['.git-rebase-dialog {', '.git-rebase-list {', '.git-rebase-row {', '.git-rebase-row.drop', '.git-rebase-row.over {', '.git-rebase-action {', '.git-rebase-edit {', '.git-rebase-warn {'])
       expect(css, c).toContain(c)
+  })
+
+  it('keeps the action menu on the commit it opened for, and leaves a key the menu took alone', () => {
+    expect(src).toMatch(/setMenu\(\{ x: at\.left, y: at\.bottom \+ 2, hash: rows\[i\]\.hash \}\)/)
+    expect(src).toMatch(/const menuAt = menu === null \? -1 : rows\.findIndex\(\(r\) => r\.hash === menu\.hash\)/)
+    expect(src).toMatch(/menu && menuAt >= 0 && <ContextMenu x=\{menu\.x\} y=\{menu\.y\} items=\{menuItems\(menuAt\)\}/)
+    expect(src).toMatch(/if \(e\.defaultPrevented \|\| !\(e\.altKey/)
+  })
+
+  it('after the repository moved, reads the commits again and keeps what the person changed on the ones still there', () => {
+    expect(src).toMatch(/\[root, base, moved\]/)
+    expect(src).toMatch(/setRows\(\(prev\) => \(moved > 0 \? mergeRows\(prev, plan\.commits\) : initialRows\(plan\.commits\)\)\)/)
+    expect(src).toContain("moved > 0 && <p className=\"git-rebase-refusal\">{t('git.irebase.moved')}</p>")
   })
 })

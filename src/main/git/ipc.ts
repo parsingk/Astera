@@ -219,8 +219,9 @@ function rebaseRequest(v: unknown): GitRebaseRequest {
     if ((action === 'squash' || action === 'fixup') && !kept) throw new Error('gitPanel: a squash or fixup needs a kept commit before it')
     if (action !== 'drop') kept = true
     if (action !== 'reword') return { hash: h, action }
-    if (typeof st.message !== 'string' || st.message.trim() === '' || Buffer.byteLength(st.message, 'utf8') > GIT_REWORD_MAX_BYTES) {
-      throw new Error(`gitPanel: a reword message must be text, not blank, at most ${GIT_REWORD_MAX_BYTES} bytes`)
+    // A NUL ends the message where git reads it (-F), and git refuses the amend
+    if (typeof st.message !== 'string' || st.message.trim() === '' || st.message.includes(String.fromCharCode(0)) || Buffer.byteLength(st.message, 'utf8') > GIT_REWORD_MAX_BYTES) {
+      throw new Error(`gitPanel: a reword message must be text with no NUL, not blank, at most ${GIT_REWORD_MAX_BYTES} bytes`)
     }
     return { hash: h, action, message: st.message }
   })

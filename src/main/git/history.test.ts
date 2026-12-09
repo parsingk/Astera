@@ -225,4 +225,15 @@ describe('readBlame', { timeout: 60_000 }, () => {
     await write(r, '.git-blame-ignore-revs', '')
     expect((await readBlame(r, { rev: 'working', path: 'a.txt' }))?.kind).toBe('lines')
   })
+
+  it('keeps each doc comment on its own function', async () => {
+    const src = await fs.readFile(path.join(__dirname, 'history.ts'), 'utf8')
+    const before = (decl: string): string => {
+      const at = src.indexOf(decl)
+      return src.slice(src.lastIndexOf('/**', at), at)
+    }
+    expect(before('export async function readBlame(')).toContain('Every line of the file')
+    expect(before('async function missingIgnoreRevs(')).toContain('blame.ignoreRevsFile')
+    expect(before('async function missingIgnoreRevs(')).not.toContain('Every line of the file')
+  })
 })

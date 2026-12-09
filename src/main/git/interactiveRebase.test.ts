@@ -1,12 +1,14 @@
 // The Git panel's interactive rebase against real git on temp repositories (design §10): the plan it reads, a todo that
-// reorders, rewords, squashes, fixes up and drops, the refusals that keep a moved repository as it is, and a stop on
-// conflicts that 계속 finishes with the reworded message.
+// reorders, rewords, squashes, fixes up and drops, the refusals that keep a moved repository as it is, a stop on
+// conflicts that 계속 finishes with the reworded message, a skipped or emptied pick that leaves the commit before it
+// alone, a hook that stops the amend, and rebase.updateRefs.
 import { describe, it, expect } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { addOrigin, gitSync, makeRepo } from '../../core/worktrees/testRepo'
 import type { GitRebasePlan, GitRebaseStep } from '../../core/git/panelTypes'
-import { continueOperation } from './operations'
+import { stopOf } from '../../core/git/operation'
+import { continueOperation, skipOperation } from './operations'
 import { readOperation } from './reads'
 import { interactiveRebase, readRebasePlan } from './interactiveRebase'
 
@@ -166,6 +168,104 @@ describe('interactiveRebase', { timeout: 60_000 }, () => {
     gitSync(r, ['add', 'f.txt'])
     expect(await continueOperation(r, 'rebase')).toEqual({ ok: true })
     expect(messages(r, base)).toEqual(['two renamed', 'one'])
+  })
+
+  /** base (f=0), one (f=1), two (f=2): two replayed on base first conflicts. */
+  async function conflicting(): Promise<{ r: string; base: string; one: string; two: string }> {
+    const r = await makeRepo('astera-irb-')
+    gitSync(r, ['config', 'core.autocrlf', 'false'])
+    await write(r, 'f.txt', '0\n')
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '-m', 'base'])
+    const base = gitSync(r, ['rev-parse', 'HEAD'])
+    await write(r, 'f.txt', '1\n')
+    gitSync(r, ['commit', '-qam', 'one'])
+    const one = gitSync(r, ['rev-parse', 'HEAD'])
+    await write(r, 'f.txt', '2\n')
+    gitSync(r, ['commit', '-qam', 'two'])
+    const two = gitSync(r, ['rev-parse', 'HEAD'])
+    return { r, base, one, two }
+  }
+
+  it('a reworded first row skipped on conflicts leaves the base as it was', async () => {
+    const { r, base, one, two } = await conflicting()
+    const steps: GitRebaseStep[] = [
+      { hash: two, action: 'reword', message: 'two renamed' },
+      { hash: one, action: 'pick' }
+    ]
+    expect(await interactiveRebase(r, { base, head: two, branch: 'main', steps })).toMatchObject({ ok: false, reason: 'conflicts' })
+    const shown = stopOf(await readOperation(r))!
+    expect(await skipOperation(r, shown)).toEqual({ ok: true })
+    expect(gitSync(r, ['rev-parse', 'HEAD~1'])).toBe(base)
+    expect(messages(r, base)).toEqual(['one'])
+  })
+
+  it('a reworded row resolved to nothing and continued leaves the commit before it as it was', async () => {
+    const { r, base, one, two } = await conflicting()
+    const steps: GitRebaseStep[] = [
+      { hash: two, action: 'reword', message: 'two renamed' },
+      { hash: one, action: 'pick' }
+    ]
+    expect(await interactiveRebase(r, { base, head: two, branch: 'main', steps })).toMatchObject({ ok: false, reason: 'conflicts' })
+    await write(r, 'f.txt', '0\n')
+    gitSync(r, ['add', 'f.txt'])
+    await continueOperation(r, 'rebase')
+    expect(gitSync(r, ['log', '-1', '--format=%B', base])).toBe('base')
+    expect(gitSync(r, ['rev-list', '--count', `${base}..HEAD`])).toBe('1')
+    expect(messages(r, base)).toEqual(['one'])
+  })
+
+  it('a squash keeps message lines that start with #, its own and the reworded ones', async () => {
+    const { r, base } = await repo([])
+    await write(r, 'x.txt', 'x\n')
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '-m', '#7 fix the thing'])
+    const x = gitSync(r, ['rev-parse', 'HEAD'])
+    await write(r, 'y.txt', 'y\n')
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '-m', '#8 and this'])
+    const y = gitSync(r, ['rev-parse', 'HEAD'])
+    await write(r, 'z.txt', 'z\n')
+    gitSync(r, ['add', '-A'])
+    gitSync(r, ['commit', '-q', '-m', 'zed'])
+    const z = gitSync(r, ['rev-parse', 'HEAD'])
+    const steps: GitRebaseStep[] = [
+      { hash: x, action: 'pick' },
+      { hash: y, action: 'squash' },
+      { hash: z, action: 'reword', message: '#42 title\n\nbody' }
+    ]
+    expect(await interactiveRebase(r, { base, head: z, branch: 'main', steps })).toEqual({ ok: true })
+    expect(messages(r, base)).toEqual(['#7 fix the thing\n\n#8 and this', '#42 title\n\nbody'])
+  })
+
+  it('a reword a failing hook stopped takes its message on 계속', async () => {
+    const { r, base, hashes: h } = await repo(['a', 'b'])
+    const hooks = path.join(gitSync(r, ['rev-parse', '--absolute-git-dir']), 'hooks')
+    await fs.mkdir(hooks, { recursive: true })
+    await fs.writeFile(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const steps: GitRebaseStep[] = [
+      { hash: h.a, action: 'pick' },
+      { hash: h.b, action: 'reword', message: 'new b' }
+    ]
+    expect((await interactiveRebase(r, { base, head: h.b, branch: 'main', steps })).ok).toBe(false)
+    expect(await readOperation(r)).toMatchObject({ kind: 'rebase' })
+    await fs.rm(path.join(hooks, 'pre-commit'))
+    expect(await continueOperation(r, 'rebase')).toEqual({ ok: true })
+    expect(messages(r, base)).toEqual(['msg a', 'new b'])
+  })
+
+  it('moves a branch inside the range when rebase.updateRefs is set, and leaves it otherwise', async () => {
+    for (const updateRefs of [true, false]) {
+      const { r, base, hashes: h } = await repo(['a', 'b'])
+      gitSync(r, ['branch', 'side', h.a])
+      if (updateRefs) gitSync(r, ['config', 'rebase.updateRefs', 'true'])
+      const steps: GitRebaseStep[] = [
+        { hash: h.a, action: 'reword', message: 'renamed a' },
+        { hash: h.b, action: 'pick' }
+      ]
+      expect(await interactiveRebase(r, { base, head: h.b, branch: 'main', steps })).toEqual({ ok: true })
+      expect(gitSync(r, ['log', '-1', '--format=%B', 'side']), String(updateRefs)).toBe(updateRefs ? 'renamed a' : 'msg a')
+    }
   })
 
   it('leaves no rebase behind when git refuses to start (a changed tracked file)', async () => {

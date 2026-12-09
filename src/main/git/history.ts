@@ -128,9 +128,6 @@ async function sizeOf(root: string, rev: string | 'working', file: string, run: 
   return Number.isFinite(n) ? n : null
 }
 
-/** Every line of the file and the commit that last changed it, at a commit or in the work tree (lines not committed
- *  yet as null). A file over maxBytes is not blamed, and one with a NUL byte is binary. Null when the revision has no
- *  such file or git gave no answer. */
 /** A blame.ignoreRevsFile setting naming a file that is missing, as set: git then refuses every blame, and no setting
  *  on the command line clears it (measured on git 2.45). Asked of the setting and the file, not of git's words, which a
  *  git in another language says otherwise. A relative path is the work tree's, `~/` the home folder's. */
@@ -144,6 +141,9 @@ async function missingIgnoreRevs(root: string, run: Run): Promise<string | null>
   return null
 }
 
+/** Every line of the file and the commit that last changed it, at a commit or in the work tree (lines not committed
+ *  yet as null). A file over maxBytes is not blamed, and one with a NUL byte is binary. Null when the revision has no
+ *  such file or git gave no answer. */
 export async function readBlame(
   root: string,
   t: { rev: string | 'working'; path: string },

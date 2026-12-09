@@ -4511,5 +4511,6 @@ export const ko = {
   'git.menu.interactiveRebase': '이후 커밋 대화형 리베이스…',
   'git.write.running.remote': '원격 설정을 바꾸는 중…',
   'git.write.running.submodule': '서브모듈을 업데이트하는 중…',
-  'git.write.running.flow': 'Git-flow 작업 중…'
+  'git.write.running.flow': 'Git-flow 작업 중…',
+  'git.irebase.moved': '저장소가 바뀌어 리베이스하지 않았습니다. 커밋 목록을 다시 읽었고, 남아 있는 커밋에는 고친 내용을 그대로 두었습니다.'
 } as const

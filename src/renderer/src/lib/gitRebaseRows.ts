@@ -61,3 +61,12 @@ export function changedPushed(commits: readonly GitRebaseCommit[], rows: readonl
   const from = unchangedPrefix(commits, rows)
   return commits.filter((c, i) => c.pushed && i >= from).length
 }
+
+/** The rows after the commits were read again (the repository moved under the dialog): the person's rows for the
+ *  commits still there, in their order with their actions and messages, then the commits new to the list, kept. */
+export function mergeRows(prev: readonly RebaseRow[], commits: readonly GitRebaseCommit[]): RebaseRow[] {
+  const now = new Set(commits.map((c) => c.hash))
+  const kept = prev.filter((r) => now.has(r.hash))
+  const had = new Set(kept.map((r) => r.hash))
+  return [...kept, ...initialRows(commits.filter((c) => !had.has(c.hash)))]
+}

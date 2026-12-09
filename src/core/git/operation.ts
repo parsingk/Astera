@@ -8,7 +8,8 @@ export interface GitOperationFiles {
   mergeHead: boolean
   cherryPickHead: boolean
   revertHead: boolean
-  rebase: { headName: string | null; step: string | null; total: string | null } | null
+  /** done and todo: rebase-merge's done and git-rebase-todo lists, when read. */
+  rebase: { headName: string | null; step: string | null; total: string | null; done?: string | null; todo?: string | null } | null
   /** CHERRY_PICK_HEAD's or REVERT_HEAD's text, as read. */
   head?: string | null
   /** The index matches HEAD: nothing is left to commit. */
@@ -23,11 +24,22 @@ const whole = (s: string | null): number | null => {
   return /^\d+$/.test(t) ? Number(t) : null
 }
 
-/** A rebase first: a rebase stopped on a merge or a pick may leave the other files too. */
+/** The todo commands that apply a commit; exec, update-ref, label, reset and break lines apply none. */
+const COMMIT_COMMANDS = new Set(['pick', 'p', 'reword', 'r', 'edit', 'e', 'squash', 's', 'fixup', 'f', 'drop', 'd', 'merge', 'm'])
+const commitLines = (list: string): number => list.split('\n').filter((l) => COMMIT_COMMANDS.has(l.trim().split(' ')[0])).length
+
+/** A rebase first: a rebase stopped on a merge or a pick may leave the other files too. Its step counts the commits
+ *  done and to do when both lists are read (git's own numbers count the panel's exec lines too), else git's numbers. */
 export function operationFrom(f: GitOperationFiles): GitOperation | null {
   if (f.rebase) {
     const head = f.rebase.headName?.trim() ?? ''
-    return { kind: 'rebase', branch: head.startsWith(HEADS) ? head.slice(HEADS.length) : null, step: whole(f.rebase.step), total: whole(f.rebase.total) }
+    const branch = head.startsWith(HEADS) ? head.slice(HEADS.length) : null
+    const { done, todo } = f.rebase
+    if (typeof done === 'string' && typeof todo === 'string') {
+      const step = commitLines(done)
+      return { kind: 'rebase', branch, step, total: step + commitLines(todo) }
+    }
+    return { kind: 'rebase', branch, step: whole(f.rebase.step), total: whole(f.rebase.total) }
   }
   if (f.mergeHead) return { kind: 'merge' }
   const picked = { commit: HASH.test(f.head?.trim() ?? '') ? (f.head ?? '').trim() : null, empty: f.empty === true }

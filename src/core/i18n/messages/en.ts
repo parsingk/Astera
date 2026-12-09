@@ -4251,9 +4251,10 @@ export const en: Record<keyof typeof ko, string> = {
   'git.irebase.pushedRemote': '{count} commits already on a remote branch change. Pushing them again needs a force push.',
   'git.irebase.emptyMessage': 'An edited message is empty',
   'git.irebase.orphanFold': 'A row melds into nothing: no kept commit above it',
-  'git.irebase.allDropped': 'Every commit cannot be dropped. Use reset to throw them all away',
+  'git.irebase.allDropped': 'Not every commit can be dropped. Use reset to throw them all away',
   'git.menu.interactiveRebase': 'Interactive rebase of later commits…',
   'git.write.running.remote': 'Changing the remotes…',
   'git.write.running.submodule': 'Updating the submodule…',
-  'git.write.running.flow': 'Running Git-flow…'
+  'git.write.running.flow': 'Running Git-flow…',
+  'git.irebase.moved': 'The repository changed, so nothing was rebased. The commits were read again, and your changes stay on the ones still here.'
 }

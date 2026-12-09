@@ -132,7 +132,13 @@ export async function readOperation(root: string, run: Run = git): Promise<GitOp
   const text = (p: string): Promise<string | null> => fs.readFile(p, 'utf8').catch(() => null)
   let rebase: GitOperationFiles['rebase'] = null
   if (await exists(rebaseMerge)) {
-    rebase = { headName: await text(path.join(rebaseMerge, 'head-name')), step: await text(path.join(rebaseMerge, 'msgnum')), total: await text(path.join(rebaseMerge, 'end')) }
+    rebase = {
+      headName: await text(path.join(rebaseMerge, 'head-name')),
+      step: await text(path.join(rebaseMerge, 'msgnum')),
+      total: await text(path.join(rebaseMerge, 'end')),
+      done: await text(path.join(rebaseMerge, 'done')),
+      todo: await text(path.join(rebaseMerge, 'git-rebase-todo'))
+    }
   } else if (await exists(path.join(rebaseApply, 'rebasing'))) {
     rebase = { headName: await text(path.join(rebaseApply, 'head-name')), step: await text(path.join(rebaseApply, 'next')), total: await text(path.join(rebaseApply, 'last')) }
   }
