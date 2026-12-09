@@ -55,4 +55,9 @@ describe('CompareDetails', () => {
     const src = readFileSync(path.join(__dirname, 'CompareDetails.tsx'), 'utf8')
     expect(src).toMatch(/onMenu=\{onFileMenu \? \(x, y\) => onFileMenu\(f, x, y\) : undefined\}/)
   })
+
+  it('names Cmd beside Ctrl in its hint, as a Mac takes a Ctrl click for the context menu', async () => {
+    const { CATALOGS, LANGS } = await import('../../../../core/i18n')
+    for (const lang of LANGS) expect(CATALOGS[lang].messages['git.compare.hint'], lang).toContain('Cmd')
+  })
 })

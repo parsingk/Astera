@@ -226,8 +226,12 @@ export function GitGraph({
     if (!body) return
     body.scrollTop = scrollToShow(index, body.scrollTop, body.clientHeight, mode)
   }
+  // Each reveal once: the panel hands back an old one when a search or file history closes, and its index may have moved
+  const revealed = useRef<number | null>(null)
   useEffect(() => {
-    if (reveal) show(offset + reveal.index, 'center')
+    if (!reveal || reveal.n === revealed.current) return
+    revealed.current = reveal.n
+    show(offset + reveal.index, 'center')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.n])
 

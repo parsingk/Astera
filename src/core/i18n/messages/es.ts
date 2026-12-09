@@ -4247,7 +4247,7 @@ export const es: Catalog = {
   'git.menu.compare': 'Añadir a la comparación',
   'git.compare.title': 'Comparar dos commits',
   'git.compare.summary': 'Cambios del más antiguo al más nuevo · {count} archivos',
-  'git.compare.hint': 'Ctrl y clic en un commit compara dos commits · clic en un archivo abre su pestaña diff',
+  'git.compare.hint': 'Ctrl (Cmd en Mac) y clic en un commit compara dos commits · clic en un archivo abre su pestaña diff',
   'git.search.placeholder': 'Buscar commits (mensaje, autor, hash)',
   'git.search.label': 'Buscar commits',
   'git.search.clearBox': 'Borrar el texto de búsqueda',
@@ -4267,5 +4267,6 @@ export const es: Catalog = {
   'git.history.failed': 'No se pudo leer el historial del archivo',
   'git.history.close': 'Cerrar',
   'git.fileMenu.diff': 'Abrir diff',
-  'git.fileMenu.history': 'Historial del archivo'
+  'git.fileMenu.history': 'Historial del archivo',
+  'git.search.contentFailed': 'La búsqueda en el contenido no terminó'
 }

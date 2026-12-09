@@ -4448,7 +4448,7 @@ export const ko = {
   'git.menu.compare': '두 커밋 비교에 추가',
   'git.compare.title': '두 커밋 비교',
   'git.compare.summary': '오래된 쪽에서 새 쪽으로 바뀐 것 · 파일 {count}개',
-  'git.compare.hint': 'Ctrl 을 누른 채 커밋을 누르면 두 커밋을 비교합니다 · 파일을 누르면 diff 탭',
+  'git.compare.hint': 'Ctrl (Mac 은 Cmd) 을 누른 채 커밋을 누르면 두 커밋을 비교합니다 · 파일을 누르면 diff 탭',
   'git.search.placeholder': '커밋 검색 (메시지, 작성자, 해시)',
   'git.search.label': '커밋 검색',
   'git.search.clearBox': '검색어 지우기',
@@ -4468,5 +4468,6 @@ export const ko = {
   'git.history.failed': '파일 기록을 읽지 못했습니다',
   'git.history.close': '닫기',
   'git.fileMenu.diff': 'diff 열기',
-  'git.fileMenu.history': '파일 기록'
+  'git.fileMenu.history': '파일 기록',
+  'git.search.contentFailed': '내용 검색은 끝나지 못했습니다'
 } as const

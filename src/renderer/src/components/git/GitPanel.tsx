@@ -594,7 +594,8 @@ function RepoView({
 
   // Search (G5b, design §10): a moment after the last key, in the scope shown; an older answer never lands over a newer
   const q = search.text.trim()
-  const [found, setFound] = useState<{ rows: GitCommitRow[]; capped: boolean; reading: boolean; failed: boolean } | null>(null)
+  /** text: what the rows shown matched, which a newer search still reading has not replaced. */
+  const [found, setFound] = useState<{ text: string; rows: GitCommitRow[]; capped: boolean; reading: boolean; failed: boolean; contentFailed: boolean } | null>(null)
   const searchGen = useRef(0)
   // Typing a search closes a file history: the graph shows one list at a time
   useEffect(() => {
@@ -606,14 +607,19 @@ function RepoView({
       setFound(null)
       return
     }
-    setFound((cur) => ({ rows: cur?.rows ?? [], capped: cur?.capped ?? false, reading: true, failed: false }))
+    setFound((cur) => ({ text: cur?.text ?? q, rows: cur?.rows ?? [], capped: cur?.capped ?? false, reading: true, failed: false, contentFailed: false }))
     const timer = setTimeout(() => {
       void window.api.gitPanel.search(root, { text: q, content: search.content, scope }).then(
         (r) => {
-          if (my === searchGen.current) setFound(r ? { rows: r.rows, capped: r.capped, reading: false, failed: false } : { rows: [], capped: false, reading: false, failed: true })
+          if (my === searchGen.current)
+            setFound(
+              r
+                ? { text: q, rows: r.rows, capped: r.capped, reading: false, failed: false, contentFailed: r.contentFailed === true }
+                : { text: q, rows: [], capped: false, reading: false, failed: true, contentFailed: false }
+            )
         },
         () => {
-          if (my === searchGen.current) setFound({ rows: [], capped: false, reading: false, failed: true })
+          if (my === searchGen.current) setFound({ text: q, rows: [], capped: false, reading: false, failed: true, contentFailed: false })
         }
       )
     }, SEARCH_DELAY)
@@ -673,6 +679,8 @@ function RepoView({
   // What the graph lists: a search's matches, a file's commits, or the history
   const listed: { kind: 'search' | 'history'; rows: GitCommitRow[] } | null =
     q !== '' && found !== null ? { kind: 'search', rows: found.rows } : fileHist !== null ? { kind: 'history', rows: fileHist.reply?.rows ?? [] } : null
+  /** A search typed or a file history asked for, though its answer may still be on the way. */
+  const listing = q !== '' || historyOf !== null
   const shownRows = listed?.rows ?? hist.rows
   shownRef.current = listed?.rows ?? []
   const listedCount = listed?.rows.length ?? 0
@@ -703,8 +711,12 @@ function RepoView({
     setSel({ kind: 'commit', hash })
     setReveal((cur) => ({ index, n: (cur?.n ?? 0) + 1 }))
   }
-  /** Back to the history from a search or a file history, so a commit they do not list can show. */
-  const leaveList = (): void => {
+  /** Set when the one leaving a list seeks a commit itself, so the selection is not sought after it (below). */
+  const leaveSeeks = useRef(false)
+  /** Back to the history from a search or a file history, so a commit they do not list can show. seeks: the caller
+   *  brings its own commit into view. */
+  const leaveList = (seeks = false): void => {
+    if (listing) leaveSeeks.current = seeks
     onClearSearch()
     setHistoryOf(null)
   }
@@ -715,20 +727,36 @@ function RepoView({
       setSel({ kind: 'commit', hash })
       return
     }
-    leaveList()
+    leaveList(true)
     enqueue((g) => seek(g, hash))
   }
-  /** A branch, tag or remote branch from the sidebar: in the current branch's scope a tip it has not shown switches the
-   *  history to all branches first. */
+  /** A branch, tag or remote branch from the sidebar, kept in a search or file history that lists it as a parent is: in
+   *  the current branch's scope a tip it has not shown switches the history to all branches first. */
   const selectTip = (hash: string): void => {
-    leaveList()
+    if (listed !== null && listed.rows.some((r) => r.hash === hash)) {
+      setSel({ kind: 'commit', hash })
+      return
+    }
+    leaveList(true)
     if (scopeForTip(scopeRef.current, histRef.current.rows, hash) === scopeRef.current) {
-      selectCommit(hash)
+      enqueue((g) => seek(g, hash))
       return
     }
     pendingTip.current = hash
     chooseScope('all')
   }
+  // Back from a list (its clear or close button, or emptying the box): the commit picked in it is read into the history
+  // and scrolled to, with a new reveal
+  const wasListing = useRef(listing)
+  useEffect(() => {
+    if (wasListing.current && !listing && !leaveSeeks.current && sel?.kind === 'commit') {
+      const hash = sel.hash
+      enqueue((g) => seek(g, hash))
+    }
+    if (!listing) leaveSeeks.current = false
+    wasListing.current = listing
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listing])
 
   const chooseScope = (s: 'all' | 'current'): void => {
     setScope(s)
@@ -1148,7 +1176,7 @@ function RepoView({
       y,
       items: [
         { label: t('git.fileMenu.diff'), onSelect: () => onOpenDiff(target) },
-        { label: t('git.fileMenu.history'), onSelect: () => openHistory(target.path) }
+        { label: t('git.fileMenu.history'), disabled: noCommit, onSelect: () => openHistory(target.path) }
       ]
     })
   }
@@ -1253,13 +1281,14 @@ function RepoView({
   if (listed?.kind === 'search' && found)
     bar = (
       <div className="git-result-bar" role="status">
-        <span>{found.reading && found.rows.length === 0 ? t('git.search.readingFor', { text: q }) : t('git.search.found', { text: q, count: listed.rows.length })}</span>
+        <span>{found.reading && found.rows.length === 0 ? t('git.search.readingFor', { text: q }) : t('git.search.found', { text: found.text, count: listed.rows.length })}</span>
         <span className="git-faint">
           {t(search.content ? 'git.search.whereContent' : 'git.search.where')} · {t(scope === 'all' ? 'git.graph.scope.all' : 'git.graph.scope.current')}
         </span>
         {found.capped && <span className="git-faint">{t('git.search.capped', { count: GIT_SEARCH_MAX })}</span>}
         {found.reading && found.rows.length > 0 && <span className="git-faint">{t('git.search.reading')}</span>}
         {found.failed && <span className="git-result-failed">{t('git.search.failed')}</span>}
+        {found.contentFailed && <span className="git-result-failed">{t('git.search.contentFailed')}</span>}
         <span className="git-spacer" />
         <button type="button" className="git-result-close" onClick={onClearSearch}>
           {t('git.search.clear')}
@@ -1332,7 +1361,7 @@ function RepoView({
           onScope={chooseScope}
           onRowMenu={openRowMenu}
           plain={listed !== null}
-          highlight={listed?.kind === 'search' ? q : undefined}
+          highlight={listed?.kind === 'search' ? found?.text : undefined}
           notes={listed?.kind === 'history' ? notes : undefined}
           bar={bar}
         />

@@ -319,10 +319,8 @@ describe('GitPanel', () => {
 
     it('draws a search or a file history as plain rows with its bar, matches marked and renames noted', () => {
       expect(src).toMatch(/plain=\{listed !== null\}/)
-      expect(src).toMatch(/highlight=\{listed\?\.kind === 'search' \? q : undefined\}/)
       expect(src).toMatch(/t\('git\.history\.renamed', \{ from: renamedFrom\(p\) \}\)/)
-      expect(src).toMatch(/t\('git\.search\.found', \{ text: q, count: listed\.rows\.length \}\)/)
-      expect(src).toContain("t('git.search.clear')")
+            expect(src).toContain("t('git.search.clear')")
       expect(src).toContain("t('git.history.close')")
       expect(src).toMatch(/mark=\{historyOf !== null \? fileHist\?\.reply\?\.paths\[detail\.hash\]\?\.path : undefined\}/)
     })
@@ -351,12 +349,33 @@ describe('GitPanel', () => {
       expect(m).toMatch(/setSel\(compareOf\(shownRows, compareWith, hash\)\)/)
     })
 
-    it('closes a search or a file history to show a parent or a sidebar tip it does not list', () => {
-      const sc = cut('const selectCommit = ', '\n  }\n')
-      expect(sc).toMatch(/listed\.rows\.some\(\(r\) => r\.hash === hash\)\) \{\s*setSel\(\{ kind: 'commit', hash \}\)\s*return\s*\}/)
-      expect(sc).toContain('leaveList()')
-      expect(cut('const selectTip = ', '\n  }\n')).toContain('leaveList()')
-      expect(cut('const leaveList = ', '\n  }\n')).toMatch(/onClearSearch\(\)[\s\S]*setHistoryOf\(null\)/)
+    it('keeps a search or a file history for a parent or a sidebar tip it lists, and otherwise leaves it and seeks', () => {
+      for (const fn of ['const selectCommit = ', 'const selectTip = ']) {
+        const body = cut(fn, '\n  }\n')
+        expect(body, fn).toMatch(/listed\.rows\.some\(\(r\) => r\.hash === hash\)\) \{\s*setSel\(\{ kind: 'commit', hash \}\)\s*return\s*\}/)
+        expect(body, fn).toContain('leaveList(true)')
+        expect(body, fn).toContain('enqueue((g) => seek(g, hash))')
+      }
+      const leave = cut('const leaveList = ', '\n  }\n')
+      expect(leave).toMatch(/if \(listing\) leaveSeeks\.current = seeks/)
+      expect(leave).toMatch(/onClearSearch\(\)[\s\S]*setHistoryOf\(null\)/)
+    })
+
+    it('brings the selected commit into the history when a search or a file history closes', () => {
+      const back = cut('// Back from a list', '\n  }, [listing])')
+      expect(back).toMatch(/if \(wasListing\.current && !listing && !leaveSeeks\.current && sel\?\.kind === 'commit'\) \{\s*const hash = sel\.hash\s*enqueue\(\(g\) => seek\(g, hash\)\)/)
+      expect(back).toContain('if (!listing) leaveSeeks.current = false')
+      expect(src).toMatch(/const listing = q !== '' \|\| historyOf !== null/)
+    })
+
+    it('labels the rows shown with the text they matched while a newer search reads, and says when content was not searched', () => {
+      expect(src).toMatch(/t\('git\.search\.found', \{ text: found\.text, count: listed\.rows\.length \}\)/)
+      expect(src).toMatch(/highlight=\{listed\?\.kind === 'search' \? found\?\.text : undefined\}/)
+      expect(src).toMatch(/found\.contentFailed && <span className="git-result-failed">\{t\('git\.search\.contentFailed'\)\}<\/span>/)
+    })
+
+    it('offers no file history in a repository with no commit yet', () => {
+      expect(cut('const openFileMenu = ', '\n  }\n')).toMatch(/label: t\('git\.fileMenu\.history'\), disabled: noCommit,/)
     })
 
     it('keeps a compare across reads while both commits are there', () => {

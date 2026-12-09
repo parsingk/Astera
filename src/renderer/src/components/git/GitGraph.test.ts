@@ -197,4 +197,9 @@ describe('GitGraph search, file history and compare', () => {
     expect(css).toMatch(/\.git-hit \{[^}]*background/)
     expect(css).toMatch(/\.git-chip\.note \{/)
   })
+
+  it('scrolls to a reveal once: one that comes back after a list closes is not shown again', () => {
+    const src = readFileSync(path.join(__dirname, 'GitGraph.tsx'), 'utf8')
+    expect(src).toMatch(/if \(!reveal \|\| reveal\.n === revealed\.current\) return\s*revealed\.current = reveal\.n\s*show\(offset \+ reveal\.index, 'center'\)/)
+  })
 })

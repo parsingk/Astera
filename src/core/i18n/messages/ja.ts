@@ -4217,7 +4217,7 @@ export const ja: Catalog = {
   'git.menu.compare': '2 つのコミットの比較に追加',
   'git.compare.title': '2 つのコミットの比較',
   'git.compare.summary': '古い方から新しい方への変更 · ファイル {count} 個',
-  'git.compare.hint': 'Ctrl を押しながらコミットをクリックすると 2 つのコミットを比較します · ファイルをクリックすると diff タブ',
+  'git.compare.hint': 'Ctrl (Mac は Cmd) を押しながらコミットをクリックすると 2 つのコミットを比較します · ファイルをクリックすると diff タブ',
   'git.search.placeholder': 'コミットを検索 (メッセージ、作成者、ハッシュ)',
   'git.search.label': 'コミットを検索',
   'git.search.clearBox': '検索語を消す',
@@ -4237,5 +4237,6 @@ export const ja: Catalog = {
   'git.history.failed': 'ファイル履歴を読めませんでした',
   'git.history.close': '閉じる',
   'git.fileMenu.diff': 'diff を開く',
-  'git.fileMenu.history': 'ファイル履歴'
+  'git.fileMenu.history': 'ファイル履歴',
+  'git.search.contentFailed': '内容の検索は終わりませんでした'
 }

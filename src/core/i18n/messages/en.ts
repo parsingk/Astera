@@ -4192,7 +4192,7 @@ export const en: Record<keyof typeof ko, string> = {
   'git.menu.compare': 'Add to compare',
   'git.compare.title': 'Two commits compared',
   'git.compare.summary': 'Changed from the older to the newer · {count} files',
-  'git.compare.hint': 'Ctrl-click a commit to compare two commits · click a file for its diff tab',
+  'git.compare.hint': 'Click a commit with Ctrl (Cmd on a Mac) to compare two commits · click a file for its diff tab',
   'git.search.placeholder': 'Search commits (message, author, hash)',
   'git.search.label': 'Search commits',
   'git.search.clearBox': 'Clear the search text',
@@ -4212,5 +4212,6 @@ export const en: Record<keyof typeof ko, string> = {
   'git.history.failed': 'Could not read the file history',
   'git.history.close': 'Close',
   'git.fileMenu.diff': 'Open diff',
-  'git.fileMenu.history': 'File history'
+  'git.fileMenu.history': 'File history',
+  'git.search.contentFailed': 'The content search did not finish'
 }
