@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, tempDir, addOrigin } from '../../core/worktrees/testRepo'
-import { repoTop, readStatus, readLogPage, readRefs, readCommitDetail, readDiff, addedFileDiff, readWorkTrees, readAmendInfo, readPullRebase, readOperation, readLeaving } from './reads'
+import { repoTop, readStatus, readLogPage, readRefs, readCommitDetail, readStashDetail, readDiff, addedFileDiff, readWorkTrees, readAmendInfo, readPullRebase, readOperation, readLeaving } from './reads'
 
 const CR = String.fromCharCode(13)
 const LF = String.fromCharCode(10)
@@ -284,6 +284,46 @@ describe('Git panel reads', { timeout: 30_000 }, () => {
     expect(refs.remotes).toEqual([{ name: 'origin', branches: [{ name: 'main', tip: head(repo) }] }])
     expect(refs.tags).toEqual([{ name: 'v1', tip: head(repo) }])
     expect(refs.stashes).toEqual([{ ref: 'stash@{0}', hash: gitSync(repo, ['rev-parse', 'stash@{0}']), message: 'On main: keep this' }])
+  })
+
+  it('reads a stash with its tracked changes and its untracked files apart', async () => {
+    const repo = await makeRepo('astera-gp-')
+    await write(repo, 'a.txt', 'one\n')
+    commit(repo, 'a')
+    await write(repo, 'a.txt', 'two\n')
+    await write(repo, 'new.txt', 'new\n')
+    gitSync(repo, ['stash', 'push', '-u', '-m', 'keep'])
+    const hash = gitSync(repo, ['rev-parse', 'stash@{0}'])
+    const d = (await readStashDetail(repo, hash))!
+    expect(d.hash).toBe(hash)
+    expect(d.base).toBe(head(repo))
+    expect(d.message).toBe('On main: keep')
+    expect(d.files.map((f) => [f.path, f.status])).toEqual([['a.txt', 'modified']])
+    expect(d.total).toBe(1)
+    expect(d.untracked!.commit).toBe(gitSync(repo, ['rev-parse', 'stash@{0}^3']))
+    expect(d.untracked!.files.map((f) => [f.path, f.status])).toEqual([['new.txt', 'added']])
+    const diff = await readDiff({ root: repo, side: { commit: d.untracked!.commit }, path: 'new.txt' })
+    expect(diff!.diff).toContain('+new')
+    const tracked = await readDiff({ root: repo, side: { commit: hash }, path: 'a.txt' })
+    expect(tracked!.diff).toContain('+two')
+  })
+
+  it('a stash saved without untracked files has none', async () => {
+    const repo = await makeRepo('astera-gp-')
+    await write(repo, 'a.txt', 'one\n')
+    commit(repo, 'a')
+    await write(repo, 'a.txt', 'two\n')
+    gitSync(repo, ['stash', 'push', '-m', 'keep'])
+    const d = (await readStashDetail(repo, gitSync(repo, ['rev-parse', 'stash@{0}'])))!
+    expect(d.untracked).toBeNull()
+    expect(d.files.map((f) => f.path)).toEqual(['a.txt'])
+  })
+
+  it('answers null for a commit that is not a stash', async () => {
+    const repo = await makeRepo('astera-gp-')
+    await write(repo, 'a.txt', 'one\n')
+    commit(repo, 'a')
+    expect(await readStashDetail(repo, head(repo))).toBeNull()
   })
 
   it('reads work while index.lock exists', async () => {

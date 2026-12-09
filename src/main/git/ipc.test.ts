@@ -30,6 +30,7 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     readLogPage: vi.fn(async () => ({ rows: [], more: false })),
     readRefs: vi.fn(async () => ({ branches: [], remotes: [], tags: [], stashes: [] })),
     readCommitDetail: vi.fn(async () => null),
+    readStashDetail: vi.fn(async () => null),
     readDiff: vi.fn(async () => ({ diff: '', truncated: false, binary: false })),
     readWorkTrees: vi.fn(async (root: string) => [
       { path: P(root), branch: 'main', main: true },
@@ -433,6 +434,15 @@ describe('Git panel write IPC', () => {
     const { call, reads } = setup({ allowed: ['/repo'] })
     expect(await call('gitPanel.pullRebase', root)).toBe(true)
     expect(reads.readPullRebase).toHaveBeenCalledWith(root)
+  })
+
+  it('reads a stash detail by hash only', async () => {
+    const { call, reads } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.stashDetail', root, 'stash@{0}')).rejects.toThrow()
+    await expect(call('gitPanel.stashDetail', root, '--all')).rejects.toThrow()
+    expect(reads.readStashDetail).not.toHaveBeenCalled()
+    await call('gitPanel.stashDetail', root, 'b'.repeat(40))
+    expect(reads.readStashDetail).toHaveBeenCalledWith(root, 'b'.repeat(40))
   })
 
   it('refuses a leaving count for anything but a hash', async () => {

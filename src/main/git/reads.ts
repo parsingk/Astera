@@ -18,6 +18,7 @@ import type {
   GitOperation,
   GitResetLoss,
   GitSidebarRefs,
+  GitStashDetail,
   GitStatusSummary,
   GitWorkTree,
 } from '../../core/git/panelTypes'
@@ -154,6 +155,33 @@ export async function readCommitDetail(root: string, hash: string, run: Run = gi
   const files = await readChanges(root, d.parents[0] ?? emptyTreeFor(d.hash), d.hash, run)
   if (!files) return null
   return { ...d, files, total: totalOf(files) }
+}
+
+/** A stash (design §10): its tracked changes against the commit it was made on (the first parent), and the untracked
+ *  files it took, which git keeps in a third parent with no history (so against the empty tree). null for a commit with
+ *  fewer than two parents, which no stash is. */
+export async function readStashDetail(root: string, hash: string, run: Run = git): Promise<GitStashDetail | null> {
+  const r = await run(
+    [...UTF8_LOG, '-c', 'log.showSignature=false', 'show', '-s', '-z', '--no-color', `--format=${DETAIL_FORMAT}`, '--end-of-options', hash, '--'],
+    opts(root),
+  )
+  if (!r.ok) return null
+  const d = parseCommitDetail(r.stdout)
+  if (!d || d.parents.length < 2) return null
+  const files = await readChanges(root, d.parents[0], d.hash, run)
+  if (!files) return null
+  const third = d.parents[2]
+  const untrackedFiles = third === undefined ? null : await readChanges(root, emptyTreeFor(third), third, run)
+  if (third !== undefined && !untrackedFiles) return null
+  return {
+    hash: d.hash,
+    base: d.parents[0],
+    message: d.message.split('\n')[0],
+    time: d.time,
+    files,
+    total: totalOf(files),
+    untracked: third === undefined || !untrackedFiles ? null : { commit: third, files: untrackedFiles, total: totalOf(untrackedFiles) },
+  }
 }
 
 const withBinary = (r: { diff: string; truncated: boolean }): GitDiffReply => ({ ...r, binary: /^Binary files .* differ$/m.test(r.diff) })

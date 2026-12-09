@@ -369,6 +369,7 @@ const api = {
     log: invoke('gitPanel.log'),
     refs: invoke('gitPanel.refs'),
     detail: invoke('gitPanel.detail'),
+    stashDetail: invoke('gitPanel.stashDetail'),
     diff: invoke('gitPanel.diff'),
     watch: invoke('gitPanel.watch'),
     unwatch: invoke('gitPanel.unwatch'),

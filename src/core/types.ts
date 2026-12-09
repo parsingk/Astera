@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetLoss, GitResetMode, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteRef, GitResetLoss, GitResetMode, GitSidebarRefs, GitStashDetail, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1886,6 +1886,8 @@ export interface CoreApi {
     log(root: string, page: { skip: number; scope: 'all' | 'current'; count?: number }): Promise<GitLogPage | null>
     refs(root: string): Promise<GitSidebarRefs | null>
     detail(root: string, hash: string): Promise<GitCommitDetail | null>
+    /** A stash by its commit hash; null when that commit is not a stash. */
+    stashDetail(root: string, hash: string): Promise<GitStashDetail | null>
     diff(target: GitDiffTarget): Promise<GitDiffReply | null>
     /** Start or replace watching a work tree: emits 'gitPanel:changed'. */
     watch(root: string): Promise<void>

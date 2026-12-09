@@ -37,7 +37,7 @@ export interface GitPanelIpcDeps {
   /** main's folder dialog; null when the person cancels. */
   pickFolder(): Promise<string | null>
   watcher: { watch(root: string): Promise<void>; unwatch(): Promise<void> }
-  reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readDiff' | 'readWorkTrees' | 'readAmendInfo' | 'readRemoteNames' | 'readPullRebase' | 'readOperation' | 'readLeaving'>
+  reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readStashDetail' | 'readDiff' | 'readWorkTrees' | 'readAmendInfo' | 'readRemoteNames' | 'readPullRebase' | 'readOperation' | 'readLeaving'>
   writes: Pick<typeof Writes, 'stage' | 'unstage' | 'discard' | 'applyLines' | 'commit'>
   remotes: Pick<typeof Remotes, 'fetch' | 'pull' | 'push' | 'deleteRemoteRef'>
   refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
@@ -284,6 +284,11 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
   ipcMain.handle('gitPanel.detail', async (_e, root, h) => {
     const r = await checkRoot(root)
     return reads.readCommitDetail(r, hash(h))
+  })
+
+  ipcMain.handle('gitPanel.stashDetail', async (_e, root, h) => {
+    const r = await checkRoot(root)
+    return reads.readStashDetail(r, hash(h))
   })
 
   ipcMain.handle('gitPanel.diff', async (_e, target) => {

@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import type { GitResult } from '../../core/worktrees/git'
 import { logArgs } from '../../core/git/log'
-import { readStatus, readLogPage, readRefs, readCommitDetail, readDiff, readAmendInfo, readOperation, readLeaving } from './reads'
+import { readStatus, readLogPage, readRefs, readCommitDetail, readStashDetail, readDiff, readAmendInfo, readOperation, readLeaving } from './reads'
 
 function recorder(stdout = ''): { run: (args: string[]) => Promise<GitResult>; calls: string[][] } {
   const calls: string[][] = []
@@ -56,6 +56,15 @@ describe('the git the Git panel reads with', () => {
   it('reads a commit with the hash after --end-of-options', async () => {
     const r = recorder()
     await readCommitDetail('C:/repo', HASH, r.run)
+    const show = r.calls.find((c) => c.includes('show'))!
+    expect(show.slice(0, 4)).toEqual(['-c', 'i18n.logOutputEncoding=UTF-8', '-c', 'log.showSignature=false'])
+    expect(show).toContain('--no-color')
+    expect(show.indexOf('--end-of-options')).toBe(show.indexOf(HASH) - 1)
+  })
+
+  it('reads a stash in UTF-8 without a signature or colour', async () => {
+    const r = recorder()
+    await readStashDetail('C:/repo', HASH, r.run)
     const show = r.calls.find((c) => c.includes('show'))!
     expect(show.slice(0, 4)).toEqual(['-c', 'i18n.logOutputEncoding=UTF-8', '-c', 'log.showSignature=false'])
     expect(show).toContain('--no-color')
