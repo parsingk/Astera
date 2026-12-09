@@ -1,6 +1,6 @@
 // The built-in agents and what each can do, mirroring docs/universal-agents/provider-capability-baseline.json. Every
 // status goes through statusFrom, so nothing is supported without a real-account record.
-import { EVIDENCE, statusFrom } from './evidence'
+import { ACP_CONTRACT, EVIDENCE, statusFrom } from './evidence'
 import type { AgentCapabilities, Capability, CatalogEntry, Role } from './types'
 import { ROLES } from './types'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
@@ -8,7 +8,9 @@ import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 type Key = keyof AgentCapabilities | `role:${Role}`
 
 function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value?: T, reason?: string): Capability<T> {
-  const records = EVIDENCE.filter(r => r.agentId === agentId && r.capability === key).map(r => r.evidence)
+  const own = EVIDENCE.filter(r => r.agentId === agentId && r.capability === key).map(r => r.evidence)
+  // A registered custom agent has no records of its own; the generic ACP contract tests cover it like any ACP agent.
+  const records = agentId.startsWith('custom.') ? ACP_CONTRACT.filter(r => r.capability === key).map(r => r.evidence) : own
   const c = statusFrom(implemented, records) as Capability<T>
   if (value !== undefined) c.value = value
   if (!implemented && reason) c.reason = reason
@@ -130,6 +132,17 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     interactiveReason: 'no ACP conversation session',
   }),
 ]
+
+const CUSTOM_REASON = 'registered by the person; no preset and no ACP conversation session'
+
+/** The catalog-shaped entry of a registered agent that matches no preset (`custom.<ext id>`); takes the ext id or the catalogIdOf result. */
+export function customEntry(agentId: string, name: string): CatalogEntry {
+  const id = agentId.startsWith('custom.') ? agentId : `custom.${agentId}`
+  return {
+    schemaVersion: 1, id, name, kind: 'acp', adapterVersion: '1', publisher: 'custom', source: 'custom', stage: 'preview',
+    installPolicy: 'user-managed', capabilities: acpCaps(id, CUSTOM_REASON), modelProviderHints: [],
+  }
+}
 
 export function catalogEntry(id: string): CatalogEntry | undefined {
   return BUILTIN_CATALOG.find(e => e.id === id)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_CATALOG, catalogEntry, catalogIdOf } from './catalog'
+import { BUILTIN_CATALOG, catalogEntry, catalogIdOf, customEntry } from './catalog'
 import { statusFrom } from './evidence'
 import { ROLES, type Capability } from './types'
 
@@ -112,5 +112,20 @@ describe('statusFrom', () => {
     expect(statusFrom(true, [])).toEqual({ status: 'unverified', reason: 'not run' })
     expect(statusFrom(true, [contract])).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     expect(statusFrom(true, [contract, realRec]).status).toBe('supported')
+  })
+})
+
+describe('customEntry', () => {
+  it('is a preview custom ACP entry built like the others, with generic contract evidence', () => {
+    const e = customEntry('ext_0123abcd', 'Mine')
+    expect(e).toMatchObject({ id: 'custom.ext_0123abcd', name: 'Mine', kind: 'acp', source: 'custom', stage: 'preview' })
+    expect(e.presetKey).toBeUndefined()
+    expect(e.upstream).toBeUndefined()
+    expect(e.capabilities.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+    expect(e.capabilities.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+    expect(e.capabilities.roles.coordinator.status).toBe('unsupported')
+    expect(e.capabilities.roles.interactive.status).toBe('unsupported')
+    expect(e.capabilities.roles.coordinator.reason).toBe(catalogEntry('opencode')!.capabilities.roles.coordinator.reason)
+    expect(customEntry('custom.ext_0123abcd', 'Mine').id).toBe('custom.ext_0123abcd')
   })
 })

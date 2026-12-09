@@ -29,6 +29,13 @@ const NATIVE_FEATURES: [Cap, string][] = [
   ['filesystemIsolation', "the CLI's own sandbox (sandbox design 6, shipped)"],
 ]
 
+/** What the generic fake ACP agent's contract tests show for any ACP agent; a registered custom agent shares it. */
+export const ACP_CONTRACT: readonly { capability: Cap; evidence: Evidence }[] = [
+  { capability: 'role:worker', evidence: contract('src/core/orchestration/exec/externalWork.test.ts') },
+  { capability: 'role:reviewer', evidence: contract('src/core/orchestration/exec/externalReview.test.ts') },
+  { capability: 'cancel', evidence: contract('src/core/acp/client.test.ts') },
+]
+
 export const EVIDENCE: readonly EvidenceRecord[] = [
   { agentId: 'claude', capability: 'role:interactive', evidence: real('existing terminal and chat sessions') },
   { agentId: 'claude', capability: 'role:coordinator', evidence: real('coordinator.ts, astera-orchestration skill, external coordinator design 2026-10-13') },
@@ -40,11 +47,7 @@ export const EVIDENCE: readonly EvidenceRecord[] = [
   { agentId: 'codex', capability: 'role:reviewer', evidence: real('exec/review.ts') },
   ...NATIVE.flatMap(agentId => NATIVE_FEATURES.map(([capability, ref]) => ({ agentId, capability, evidence: real(ref) }))),
   { agentId: 'claude', capability: 'usage', evidence: real('src/core/usage (usage meter, shipped)') },
-  ...ACP_IDS.flatMap(agentId => [
-    { agentId, capability: 'role:worker' as Cap, evidence: contract('src/core/orchestration/exec/externalWork.test.ts') },
-    { agentId, capability: 'role:reviewer' as Cap, evidence: contract('src/core/orchestration/exec/externalReview.test.ts') },
-    { agentId, capability: 'cancel' as Cap, evidence: contract('src/core/acp/client.test.ts') },
-  ]),
+  ...ACP_IDS.flatMap(agentId => ACP_CONTRACT.map(r => ({ agentId, ...r }))),
   // A real OpenCode cancelled mid turn; it never ran a Task with a real model, so nothing real on worker or reviewer.
   { agentId: 'opencode', capability: 'cancel', evidence: { kind: 'real-account', ref: 'OpenCode 1.19.6 real cancel mid turn', date: '2026-12-07', version: '1.19.6', platform: 'win32' } },
 ]
