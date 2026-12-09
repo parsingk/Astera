@@ -4338,5 +4338,6 @@ export const ko = {
   'git.tag.deleteBody': '이 컴퓨터의 태그를 지웁니다. 원격에 push 한 태그는 그대로 남습니다.',
   'git.confirm.create': '만들기',
   'git.confirm.rename': '이름 바꾸기',
-  'git.confirm.delete': '삭제'
+  'git.confirm.delete': '삭제',
+  'git.commit.pushAfter': '커밋 후 바로 push'
 } as const

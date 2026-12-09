@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { setDraft } from '../../lib/commitDraft'
+import type { GitPushRequest } from '../../../../core/git/panelTypes'
 
 vi.mock('../../i18n/I18nProvider', () => ({
   useI18n: () => ({
@@ -34,8 +35,8 @@ describe('canCommit', () => {
 })
 
 describe('CommitBox', () => {
-  const render = (p: { root: string; staged: number; headless: boolean; running?: boolean }): string =>
-    renderToStaticMarkup(React.createElement(CommitBox, { running: false, focusAsk: 0, onWritten: () => {}, ...p }))
+  const render = (p: { root: string; staged: number; headless: boolean; running?: boolean; pushAfter?: GitPushRequest | null }): string =>
+    renderToStaticMarkup(React.createElement(CommitBox, { running: false, focusAsk: 0, onWritten: () => {}, pushAfter: null, ...p }))
   const button = (html: string): string => html.match(/<button[^>]*class="primary git-commit-btn"[^>]*>/)?.[0] ?? ''
   const checkbox = (html: string): string => html.match(/<input[^>]*type="checkbox"[^>]*>/)?.[0] ?? ''
 
@@ -96,10 +97,37 @@ describe('CommitBox wiring', () => {
   it('names the platform key in the shortcut hint', () => {
     vi.stubGlobal('window', { api: { platform: 'darwin' } })
     try {
-      const html = renderToStaticMarkup(React.createElement(CommitBox, { root: '/k', staged: 1, headless: false, running: false, focusAsk: 0, onWritten: () => {} }))
+      const html = renderToStaticMarkup(React.createElement(CommitBox, { root: '/k', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter: null, onWritten: () => {} }))
       expect(html).toContain('git.commit.shortcut{&quot;mod&quot;:&quot;Cmd&quot;}')
     } finally {
       vi.stubGlobal('window', { api: { platform: 'win32' } })
     }
+  })
+
+  it('shows 커밋 후 바로 push, disabled with no push target', () => {
+    const box = (html: string): string => {
+      const at = html.indexOf('git.commit.pushAfter')
+      return html.slice(html.lastIndexOf('<input', at), at)
+    }
+    const render = (pushAfter: GitPushRequest | null): string =>
+      renderToStaticMarkup(React.createElement(CommitBox, { root: '/p', staged: 1, headless: false, running: false, focusAsk: 0, pushAfter, onWritten: () => {} }))
+    const off = render(null)
+    expect(off).toContain('git.commit.pushAfter')
+    expect(box(off)).toContain('disabled')
+    const on = render({ remote: 'origin', branches: ['main'], tags: [], force: false })
+    expect(box(on)).not.toContain('disabled')
+  })
+})
+
+describe('CommitBox and the push after it', () => {
+  const run = SOURCE.slice(SOURCE.indexOf('const run = async'), SOURCE.indexOf('const busy ='))
+  it('pushes only after a commit that worked, when the box is on', () => {
+    expect(run).toMatch(/if \(!answer\.ok\) \{[\s\S]*?return\s*\}[\s\S]*if \(pushOn && pushAfter !== null\) await pushNow\(pushAfter\)/)
+  })
+  it('다시 시도 after a refused push pushes again, and does not commit again', () => {
+    const push = SOURCE.slice(SOURCE.indexOf('const pushNow = async'), SOURCE.indexOf('const run = async'))
+    expect(push).toMatch(/window\.api\.gitPanel\.push\(root, req\)\.catch\(thrownWrite\)/)
+    expect(push).toMatch(/again: \(\) => void pushNow\(req\)/)
+    expect(push).not.toContain('gitPanel.commit')
   })
 })

@@ -4107,5 +4107,6 @@ export const ja: Catalog = {
   'git.tag.deleteBody': 'このコンピューターのタグを削除します。リモートに push したタグはそのまま残ります。',
   'git.confirm.create': '作成',
   'git.confirm.rename': '名前を変更',
-  'git.confirm.delete': '削除'
+  'git.confirm.delete': '削除',
+  'git.commit.pushAfter': 'コミット後すぐに push'
 }

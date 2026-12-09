@@ -4082,5 +4082,6 @@ export const en: Record<keyof typeof ko, string> = {
   'git.tag.deleteBody': 'Deletes the tag on this computer. A tag already pushed stays on the remote.',
   'git.confirm.create': 'Create',
   'git.confirm.rename': 'Rename',
-  'git.confirm.delete': 'Delete'
+  'git.confirm.delete': 'Delete',
+  'git.commit.pushAfter': 'Push right after the commit'
 }

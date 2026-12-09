@@ -4137,5 +4137,6 @@ export const es: Catalog = {
   'git.tag.deleteBody': 'Borra la etiqueta en este equipo. Una etiqueta ya enviada con push sigue en el remoto.',
   'git.confirm.create': 'Crear',
   'git.confirm.rename': 'Cambiar nombre',
-  'git.confirm.delete': 'Borrar'
+  'git.confirm.delete': 'Borrar',
+  'git.commit.pushAfter': 'Hacer push justo después del commit'
 }

@@ -1,8 +1,9 @@
 // The commit box under the uncommitted lists (git panel design §7): the message (its first line the subject), 마지막
 // 커밋 수정 (amend: fills a blank box with the last message and warns when that commit is already on its upstream), and
 // 커밋. The message goes to `git commit -F` through main; hooks run as git runs them, and a refusal shows git's output.
+// 커밋 후 바로 push (G3, design §8) pushes the current branch once the commit went through.
 import { useEffect, useRef, useState } from 'react'
-import type { GitAmendInfo, GitWriteReply } from '../../../../core/git/panelTypes'
+import type { GitAmendInfo, GitPushRequest, GitWriteReply } from '../../../../core/git/panelTypes'
 import { getDraft, setDraft } from '../../lib/commitDraft'
 import { confirmModal } from '../../lib/confirm'
 import { modKey } from '../../lib/platformKeys'
@@ -23,6 +24,15 @@ export function amendQuestion(info: GitAmendInfo | null): { upstream: string } |
   return info.pushed ? { upstream: info.upstream ?? '' } : null
 }
 
+const PUSH_AFTER_KEY = 'astera.git.pushAfterCommit'
+const savedPushAfter = (): boolean => {
+  try {
+    return localStorage.getItem(PUSH_AFTER_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
 /** The box after a commit: emptied, unless the person typed on while it ran (a slow hook). */
 export function messageAfterCommit(committed: string, now: string): string {
   return now === committed ? '' : now
@@ -34,6 +44,7 @@ export function CommitBox({
   headless,
   running,
   focusAsk,
+  pushAfter,
   onWritten
 }: {
   root: string
@@ -45,6 +56,8 @@ export function CommitBox({
   running: boolean
   /** A new value focuses the message box (the toolbar's 커밋). */
   focusAsk: number
+  /** Where 커밋 후 바로 push sends the current branch; null on a detached HEAD or with no remote (the box is off). */
+  pushAfter: GitPushRequest | null
   /** After every commit, whatever git answered: the panel reads again (design §12). */
   onWritten: () => void
 }): React.JSX.Element {
@@ -55,6 +68,15 @@ export function CommitBox({
   const [amend, setAmend] = useState(false)
   const [info, setInfo] = useState<GitAmendInfo | null>(null)
   const [committing, setCommitting] = useState(false)
+  const [pushOn, setPushOn] = useState(savedPushAfter)
+  const togglePush = (on: boolean): void => {
+    setPushOn(on)
+    try {
+      localStorage.setItem(PUSH_AFTER_KEY, String(on))
+    } catch {
+      // the choice just is not remembered
+    }
+  }
   const [failure, setFailure] = useState<{ reply: Failed; again: () => void } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
 
@@ -81,6 +103,14 @@ export function CommitBox({
       () => undefined
     )
   }
+  /** The push after a commit. Refused, it shows in the box, and 다시 시도 pushes again: the commit is already made. */
+  const pushNow = async (req: GitPushRequest): Promise<void> => {
+    setCommitting(true)
+    const answer = await window.api.gitPanel.push(root, req).catch(thrownWrite)
+    setCommitting(false)
+    onWritten()
+    if (!answer.ok) setFailure({ reply: answer, again: () => void pushNow(req) })
+  }
   const run = async (text: string, withAmend: boolean): Promise<void> => {
     if (text.trim() === '') return
     setCommitting(true)
@@ -96,6 +126,7 @@ export function CommitBox({
     write(messageAfterCommit(text, messageRef.current))
     setAmend(false)
     setInfo(null)
+    if (pushOn && pushAfter !== null) await pushNow(pushAfter)
   }
   const busy = running || committing
   const ready = canCommit({ message, amend, staged, running: busy })
@@ -148,6 +179,10 @@ export function CommitBox({
         <label className="git-commit-amend">
           <input type="checkbox" checked={amend} disabled={headless || busy} onChange={(e) => toggleAmend(e.target.checked)} />
           {t('git.commit.amend')}
+        </label>
+        <label className="git-commit-amend">
+          <input type="checkbox" checked={pushOn && pushAfter !== null} disabled={pushAfter === null || busy} onChange={(e) => togglePush(e.target.checked)} />
+          {t('git.commit.pushAfter')}
         </label>
         <span className="git-spacer" />
         <span className="git-commit-hint">{t('git.commit.shortcut', { mod: modKey() })}</span>

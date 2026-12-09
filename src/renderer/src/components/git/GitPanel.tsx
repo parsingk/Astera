@@ -14,7 +14,7 @@ import type { ProjectRepo } from '../../hooks/useProjectRepo'
 import { appendPage, batchTouches, emptyHistory, initialTarget, nextRunning, runningIn, scopeForTip, selectionAfterReload, workingLists, type GitSelection, type HistoryState, type PanelTarget, type RunningWrites } from '../../lib/gitPanelModel'
 import { thrownWrite } from '../../lib/gitWriteFailure'
 import { askPastAgents, discardFooter, type GitAgent } from '../../lib/gitAgents'
-import { defaultRemote, pullDefaults, upstreamRemote } from '../../lib/gitRemoteModel'
+import { defaultRemote, pullDefaults, pushAfterCommit, upstreamRemote } from '../../lib/gitRemoteModel'
 import { sideMenu, type GitMenuEntry, type GitSideItem } from '../../lib/gitMenus'
 import { confirmModal, confirmModalWithChoices, confirmModalWithInput } from '../../lib/confirm'
 import { onFileChanges } from '../../lib/fileChanges'
@@ -708,7 +708,7 @@ function RepoView({
         onUnstage={(paths) => void write(() => window.api.gitPanel.unstage(root, paths))}
         onDiscard={(entries) => void discardFiles(entries)}
         onPicked={onPicked}
-        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} onWritten={refresh} />}
+        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onWritten={refresh} />}
       />
     )
   else if (detail?.value === 'loading') right = <p className="git-note">{t('git.details.loading')}</p>
