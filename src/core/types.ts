@@ -47,7 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
-import type { GitAmendInfo, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitSidebarRefs, GitStatusSummary, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitPullRequest, GitPushRequest, GitRemoteRef, GitSidebarRefs, GitStatusSummary, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -1900,6 +1900,29 @@ export interface CoreApi {
     commit(root: string, req: { message: string; amend: boolean }): Promise<GitWriteReply>
     /** null before the first commit. */
     amendInfo(root: string): Promise<GitAmendInfo | null>
+    // Remotes, branches and tags (design §8). A remote is one `git remote` lists; names are ones git takes.
+    /** Every remote; the only write that can be cancelled. */
+    fetch(root: string, o: { prune: boolean }): Promise<GitWriteReply>
+    /** Stops the root's running and waiting fetches; each answers `cancelled`. */
+    cancelFetch(root: string): Promise<void>
+    /** Whether Pull rebases by default (`pull.rebase`). */
+    pullRebase(root: string): Promise<boolean>
+    pull(root: string, req: GitPullRequest): Promise<GitWriteReply>
+    /** `rejected` when the remote has commits this push lacks, or a lease went stale. */
+    push(root: string, req: GitPushRequest): Promise<GitWriteReply>
+    /** Ask the person first. */
+    deleteRemoteRef(root: string, ref: GitRemoteRef): Promise<GitWriteReply>
+    /** `exists` when a local branch of that name tracks something else. */
+    checkout(root: string, req: GitCheckoutRequest): Promise<GitWriteReply>
+    /** start: HEAD or a commit hash. */
+    createBranch(root: string, req: GitBranchCreate): Promise<GitWriteReply>
+    renameBranch(root: string, req: { from: string; to: string }): Promise<GitWriteReply>
+    /** force for a branch git calls not merged. Ask the person first. */
+    deleteBranch(root: string, req: { name: string; force: boolean }): Promise<GitWriteReply>
+    /** message '' makes a lightweight tag. */
+    createTag(root: string, req: GitTagCreate): Promise<GitWriteReply>
+    /** The local tag only. Ask the person first. */
+    deleteTag(root: string, name: string): Promise<GitWriteReply>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only

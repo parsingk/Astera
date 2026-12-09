@@ -8,7 +8,7 @@ const ipc = readFileSync(path.resolve(__dirname, 'ipc.ts'), 'utf8')
 const preload = readFileSync(path.resolve(__dirname, '../preload/index.ts'), 'utf8')
 const types = readFileSync(path.resolve(__dirname, '../core/types.ts'), 'utf8')
 
-const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget', 'use', 'status', 'log', 'refs', 'detail', 'diff', 'watch', 'unwatch', 'stage', 'unstage', 'discard', 'applyLines', 'commit', 'amendInfo']
+const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget', 'use', 'status', 'log', 'refs', 'detail', 'diff', 'watch', 'unwatch', 'stage', 'unstage', 'discard', 'applyLines', 'commit', 'amendInfo', 'fetch', 'cancelFetch', 'pullRebase', 'pull', 'push', 'deleteRemoteRef', 'checkout', 'createBranch', 'renameBranch', 'deleteBranch', 'createTag', 'deleteTag']
 
 describe('Git panel wiring', () => {
   it('registers the handlers with their own watcher, which dies with the document', () => {
@@ -23,6 +23,10 @@ describe('Git panel wiring', () => {
   it('gives the writes, the system trash and the running-write event', () => {
     expect(ipc).toContain("import * as gitPanelWrites from './git/writes'")
     expect(ipc).toContain('writes: gitPanelWrites,')
+    expect(ipc).toContain("import * as gitPanelRemotes from './git/remotes'")
+    expect(ipc).toContain("import * as gitPanelRefWrites from './git/refWrites'")
+    expect(ipc).toContain('remotes: gitPanelRemotes,')
+    expect(ipc).toContain('refWrites: gitPanelRefWrites,')
     expect(ipc).toContain('trash: (p) => shell.trashItem(p),')
     expect(ipc).toContain("onWrite: (e) => send('gitPanel:write', e)")
     expect(preload).toContain("'gitPanel:write',")

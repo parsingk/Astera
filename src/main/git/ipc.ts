@@ -3,11 +3,27 @@
  *  `git worktree list`). That widens what this panel runs git on, and nothing else: every other handler keeps the path
  *  guard as it is. Only main's folder dialog adds an opened repository; no channel takes a path to add. */
 import path from 'node:path'
-import { isPathWithin, isSamePath } from '../../core/files/tree'
-import { GIT_LOG_MAX_COUNT, type GitDiffSide, type GitDiffTarget, type GitLinesRequest, type GitWriteEvent, type OpenedRepo } from '../../core/git/panelTypes'
+import { comparablePath, isPathWithin, isSamePath } from '../../core/files/tree'
+import {
+  GIT_LOG_MAX_COUNT,
+  type GitBranchCreate,
+  type GitCheckoutRequest,
+  type GitDiffSide,
+  type GitDiffTarget,
+  type GitLinesRequest,
+  type GitPullRequest,
+  type GitPushRequest,
+  type GitRemoteRef,
+  type GitTagCreate,
+  type GitWriteEvent,
+  type OpenedRepo,
+} from '../../core/git/panelTypes'
+import { badRefName } from '../../core/git/refName'
 import type { OpenedReposStore } from './openedRepos'
 import type * as Reads from './reads'
 import type * as Writes from './writes'
+import type * as Remotes from './remotes'
+import type * as RefWrites from './refWrites'
 import { createWriteQueue } from './writeQueue'
 
 export interface GitPanelIpcDeps {
@@ -16,8 +32,10 @@ export interface GitPanelIpcDeps {
   /** main's folder dialog; null when the person cancels. */
   pickFolder(): Promise<string | null>
   watcher: { watch(root: string): Promise<void>; unwatch(): Promise<void> }
-  reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readDiff' | 'readWorkTrees' | 'readAmendInfo'>
+  reads: Pick<typeof Reads, 'repoTop' | 'readStatus' | 'readLogPage' | 'readRefs' | 'readCommitDetail' | 'readDiff' | 'readWorkTrees' | 'readAmendInfo' | 'readRemoteNames' | 'readPullRebase'>
   writes: Pick<typeof Writes, 'stage' | 'unstage' | 'discard' | 'applyLines' | 'commit'>
+  remotes: Pick<typeof Remotes, 'fetch' | 'pull' | 'push' | 'deleteRemoteRef'>
+  refWrites: Pick<typeof RefWrites, 'checkout' | 'createBranch' | 'renameBranch' | 'deleteBranch' | 'createTag' | 'deleteTag'>
   /** The system trash, for an untracked file the person discards. */
   trash(abs: string): Promise<void>
   /** A write started or a repository's writes ended: sent to the renderer as 'gitPanel:write'. */
@@ -37,6 +55,8 @@ const PATHS_MAX = 5000
 const SHOWN_MAX = 2 * 1024 * 1024
 const ROWS_MAX = 100_000
 const MESSAGE_MAX = 64 * 1024
+/** Branches, or tag names, in one push. */
+const PUSH_REFS_MAX = 100
 
 function str(v: unknown, what: string): string {
   if (typeof v !== 'string' || v === '') throw new Error(`gitPanel: ${what} must be a non-empty string`)
@@ -96,6 +116,50 @@ function commitRequest(v: unknown): { message: string; amend: boolean } {
   }
   if (typeof r.amend !== 'boolean') throw new Error('gitPanel: amend must be true or false')
   return { message: r.message, amend: r.amend }
+}
+
+function obj(v: unknown, what: string): Record<string, unknown> {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error(`gitPanel: ${what} must be an object`)
+  return v as Record<string, unknown>
+}
+
+function bool(v: unknown, what: string): boolean {
+  if (typeof v !== 'boolean') throw new Error(`gitPanel: ${what} must be true or false`)
+  return v
+}
+
+/** A branch or tag name git takes, which no git command reads as an option or a refspec. */
+function refName(v: unknown, what: string): string {
+  if (typeof v !== 'string' || badRefName(v)) throw new Error(`gitPanel: ${what} is not a ref name git takes`)
+  return v
+}
+
+/** Where a new branch or tag starts: HEAD or a commit hash, never a name git could read another way. */
+function startPoint(v: unknown): string {
+  if (v === 'HEAD' || (typeof v === 'string' && HASH.test(v))) return v
+  throw new Error('gitPanel: start must be HEAD or a hash')
+}
+
+function tagMessage(v: unknown): string {
+  if (typeof v !== 'string' || v.length > MESSAGE_MAX) throw new Error(`gitPanel: message must be text of at most ${MESSAGE_MAX} characters`)
+  return v
+}
+
+function refList(v: unknown, what: string): string[] {
+  if (!Array.isArray(v) || v.length > PUSH_REFS_MAX) throw new Error(`gitPanel: push ${what} must be 0 to ${PUSH_REFS_MAX} names`)
+  return v.map((n) => refName(n, what))
+}
+
+/** The push shape: some branches, all tags or some, forced or not, and something to push. Names are checked here; the
+ *  remote by the caller, against the repository's remotes. */
+function pushShape(v: unknown): GitPushRequest {
+  const r = obj(v, 'push request')
+  if (typeof r.force !== 'boolean') throw new Error('gitPanel: push force must be true or false')
+  if (r.tags !== 'all' && !Array.isArray(r.tags)) throw new Error(`gitPanel: push tags must be 'all' or a list`)
+  const branches = refList(r.branches, 'branch')
+  const tags = r.tags === 'all' ? 'all' : refList(r.tags, 'tag')
+  if (branches.length === 0 && tags !== 'all' && tags.length === 0) throw new Error('gitPanel: push needs a branch or a tag')
+  return { remote: str(r.remote, 'remote'), branches, tags, force: r.force }
 }
 
 export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelIpcDeps): void {
@@ -242,6 +306,110 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     const r = await writeRoot(root)
     const c = commitRequest(req)
     return queue.run(r, 'commit', () => writes.commit(r, c))
+  })
+
+  // Remotes, branches and tags (design §8). A remote must be one `git remote` lists: never a URL or a path from the
+  // renderer, so git reaches only what the person configured. Names pass badRefName, start points are HEAD or a hash.
+  const { remotes, refWrites } = deps
+  const remoteOf = async (root: string, v: unknown): Promise<string> => {
+    const name = str(v, 'remote')
+    const names = await reads.readRemoteNames(root)
+    if (names === null || !names.includes(name)) throw new Error('gitPanel: remote is not configured')
+    return name
+  }
+  /** Each root's fetches, queued or running: the only write the person can stop (it moves no working file). */
+  const fetching = new Map<string, Set<AbortController>>()
+
+  ipcMain.handle('gitPanel.fetch', async (_e, root, o) => {
+    const r = await writeRoot(root)
+    const prune = bool(obj(o, 'fetch options').prune, 'prune')
+    const key = comparablePath(r)
+    const stop = new AbortController()
+    const set = fetching.get(key) ?? new Set<AbortController>()
+    fetching.set(key, set)
+    set.add(stop)
+    try {
+      return await queue.run(r, 'fetch', () => remotes.fetch(r, { prune }, stop.signal))
+    } finally {
+      set.delete(stop)
+      if (set.size === 0 && fetching.get(key) === set) fetching.delete(key)
+    }
+  })
+
+  ipcMain.handle('gitPanel.cancelFetch', async (_e, root) => {
+    const r = await writeRoot(root)
+    for (const stop of fetching.get(comparablePath(r)) ?? []) stop.abort()
+  })
+
+  ipcMain.handle('gitPanel.pullRebase', async (_e, root) => reads.readPullRebase(await checkRoot(root)))
+
+  ipcMain.handle('gitPanel.pull', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'pull request')
+    const branch = refName(o.branch, 'branch')
+    const rebase = bool(o.rebase, 'rebase')
+    const p: GitPullRequest = { remote: await remoteOf(r, o.remote), branch, rebase }
+    return queue.run(r, 'pull', () => remotes.pull(r, p))
+  })
+
+  ipcMain.handle('gitPanel.push', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const shape = pushShape(req)
+    const p: GitPushRequest = { ...shape, remote: await remoteOf(r, shape.remote) }
+    return queue.run(r, 'push', () => remotes.push(r, p))
+  })
+
+  ipcMain.handle('gitPanel.deleteRemoteRef', async (_e, root, ref) => {
+    const r = await writeRoot(root)
+    const o = obj(ref, 'remote ref')
+    if (o.kind !== 'branch' && o.kind !== 'tag') throw new Error('gitPanel: kind must be branch or tag')
+    const name = refName(o.name, o.kind)
+    const target: GitRemoteRef = { remote: await remoteOf(r, o.remote), kind: o.kind, name }
+    return queue.run(r, 'push', () => remotes.deleteRemoteRef(r, target))
+  })
+
+  ipcMain.handle('gitPanel.checkout', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'checkout request')
+    const branch = refName(o.branch, 'branch')
+    const c: GitCheckoutRequest = o.remote === undefined ? { branch } : { remote: await remoteOf(r, o.remote), branch }
+    return queue.run(r, 'checkout', () => refWrites.checkout(r, c))
+  })
+
+  ipcMain.handle('gitPanel.createBranch', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'branch request')
+    const b: GitBranchCreate = { name: refName(o.name, 'branch'), start: startPoint(o.start), switch: bool(o.switch, 'switch') }
+    return queue.run(r, 'branch', () => refWrites.createBranch(r, b))
+  })
+
+  ipcMain.handle('gitPanel.renameBranch', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'rename request')
+    const from = refName(o.from, 'branch')
+    const to = refName(o.to, 'branch')
+    return queue.run(r, 'branch', () => refWrites.renameBranch(r, from, to))
+  })
+
+  ipcMain.handle('gitPanel.deleteBranch', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'delete request')
+    const name = refName(o.name, 'branch')
+    const force = bool(o.force, 'force')
+    return queue.run(r, 'branch', () => refWrites.deleteBranch(r, name, force))
+  })
+
+  ipcMain.handle('gitPanel.createTag', async (_e, root, req) => {
+    const r = await writeRoot(root)
+    const o = obj(req, 'tag request')
+    const t: GitTagCreate = { name: refName(o.name, 'tag'), at: startPoint(o.at), message: tagMessage(o.message) }
+    return queue.run(r, 'tag', () => refWrites.createTag(r, t))
+  })
+
+  ipcMain.handle('gitPanel.deleteTag', async (_e, root, name) => {
+    const r = await writeRoot(root)
+    const n = refName(name, 'tag')
+    return queue.run(r, 'tag', () => refWrites.deleteTag(r, n))
   })
 
   ipcMain.handle('gitPanel.watch', async (_e, root) => watcher.watch(await checkRoot(root)))

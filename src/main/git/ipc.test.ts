@@ -7,7 +7,7 @@ import { registerGitPanelIpc, type GitPanelIpcDeps } from './ipc'
 
 const P = (p: string): string => path.resolve(p)
 
-function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, string | null>; picked?: string | null } = {}) {
+function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, string | null>; picked?: string | null; holdFetch?: boolean } = {}) {
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>()
   const allowed = (o.allowed ?? []).map(P)
   const opened = (o.opened ?? []).map(P)
@@ -36,6 +36,8 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
       { path: P('/elsewhere/wt'), branch: 'side', main: false },
     ]),
     readAmendInfo: vi.fn(async () => ({ message: 'm', upstream: null, pushed: false })),
+    readRemoteNames: vi.fn(async () => ['origin', 'mirror']),
+    readPullRebase: vi.fn(async () => true),
   }
   const ok = { ok: true } as const
   const writes = {
@@ -44,6 +46,28 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     discard: vi.fn(async () => ok),
     applyLines: vi.fn(async () => ok),
     commit: vi.fn(async () => ok),
+  }
+  /** Each fetch's signal, kept so a test can see it aborted; a fetch waits until the test lets it go. */
+  const fetchSignals: AbortSignal[] = []
+  let releaseFetch: () => void = () => {}
+  const fetchGate = new Promise<void>((r) => (releaseFetch = r))
+  const remotes = {
+    fetch: vi.fn(async (_root: string, _o: { prune: boolean }, signal: AbortSignal) => {
+      fetchSignals.push(signal)
+      if (o.holdFetch) await fetchGate
+      return signal.aborted ? ({ ok: false, reason: 'cancelled', output: '' } as const) : ok
+    }),
+    pull: vi.fn(async () => ok),
+    push: vi.fn(async () => ok),
+    deleteRemoteRef: vi.fn(async () => ok),
+  }
+  const refWrites = {
+    checkout: vi.fn(async () => ok),
+    createBranch: vi.fn(async () => ok),
+    renameBranch: vi.fn(async () => ok),
+    deleteBranch: vi.fn(async () => ok),
+    createTag: vi.fn(async () => ok),
+    deleteTag: vi.fn(async () => ok),
   }
   const events: GitWriteEvent[] = []
   const watcher = { watch: vi.fn(async () => {}), unwatch: vi.fn(async () => {}) }
@@ -59,12 +83,14 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     gitInstalled: vi.fn(async () => true),
     presence: vi.fn(async (p: string) => (p === P('/gone') ? 'missing' : p === P('/nas') ? 'unreachable' : 'present')),
     writes,
+    remotes,
+    refWrites,
     trash: vi.fn(async () => {}),
     onWrite: (e) => void events.push(e),
   }
   registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers, writes, events }
+  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, events, fetchSignals, releaseFetch }
 }
 
 describe('Git panel IPC', () => {
@@ -300,5 +326,113 @@ describe('Git panel write IPC', () => {
     const { call, reads } = setup({ allowed: ['/repo'] })
     expect(await call('gitPanel.amendInfo', root)).toEqual({ message: 'm', upstream: null, pushed: false })
     expect(reads.readAmendInfo).toHaveBeenCalledWith(root)
+  })
+
+  const H = 'a'.repeat(40)
+  const noCall = (fakes: Record<string, { mock: { calls: unknown[] } }>): void => {
+    for (const [name, f] of Object.entries(fakes)) expect(f.mock.calls, name).toEqual([])
+  }
+
+  it('a remote that is not configured is refused before anything is queued', async () => {
+    const { call, remotes, refWrites, events } = setup({ allowed: ['/repo'] })
+    for (const remote of ['https://x/y.git', '../other', '--upload-pack=x']) {
+      await expect(call('gitPanel.pull', root, { remote, branch: 'main', rebase: false })).rejects.toThrow('gitPanel: remote is not configured')
+      await expect(call('gitPanel.push', root, { remote, branches: ['main'], tags: [], force: false })).rejects.toThrow('gitPanel: remote is not configured')
+      await expect(call('gitPanel.deleteRemoteRef', root, { remote, kind: 'branch', name: 'x' })).rejects.toThrow('gitPanel: remote is not configured')
+      await expect(call('gitPanel.checkout', root, { remote, branch: 'x' })).rejects.toThrow('gitPanel: remote is not configured')
+    }
+    noCall({ ...remotes, ...refWrites })
+    expect(events).toEqual([])
+    await call('gitPanel.pull', root, { remote: 'mirror', branch: 'main', rebase: true })
+    expect(remotes.pull).toHaveBeenCalledWith(root, { remote: 'mirror', branch: 'main', rebase: true })
+  })
+
+  it('a ref name git would refuse or read as an option is refused', async () => {
+    const { call, remotes, refWrites } = setup({ allowed: ['/repo'] })
+    for (const bad of ['-x', 'a:b', 'a*', 'a b']) {
+      const tries: [string, ...unknown[]][] = [
+        ['gitPanel.createBranch', { name: bad, start: 'HEAD', switch: false }],
+        ['gitPanel.renameBranch', { from: bad, to: 'ok' }],
+        ['gitPanel.renameBranch', { from: 'ok', to: bad }],
+        ['gitPanel.deleteBranch', { name: bad, force: false }],
+        ['gitPanel.checkout', { branch: bad }],
+        ['gitPanel.checkout', { remote: 'origin', branch: bad }],
+        ['gitPanel.createTag', { name: bad, at: 'HEAD', message: '' }],
+        ['gitPanel.deleteTag', bad],
+        ['gitPanel.pull', { remote: 'origin', branch: bad, rebase: false }],
+        ['gitPanel.push', { remote: 'origin', branches: [bad], tags: [], force: false }],
+        ['gitPanel.push', { remote: 'origin', branches: [], tags: [bad], force: false }],
+        ['gitPanel.deleteRemoteRef', { remote: 'origin', kind: 'tag', name: bad }],
+      ]
+      for (const [channel, arg] of tries) await expect(call(channel, root, arg), `${channel} ${bad}`).rejects.toThrow('is not a ref name git takes')
+    }
+    noCall({ ...remotes, ...refWrites })
+  })
+
+  it('a start point must be HEAD or a hash', async () => {
+    const { call, refWrites } = setup({ allowed: ['/repo'] })
+    for (const start of ['main', '--orphan', 'HEAD~1', '']) {
+      await expect(call('gitPanel.createBranch', root, { name: 'b', start, switch: true })).rejects.toThrow('gitPanel: start')
+      await expect(call('gitPanel.createTag', root, { name: 't', at: start, message: '' })).rejects.toThrow('gitPanel: start')
+    }
+    noCall(refWrites)
+    await call('gitPanel.createBranch', root, { name: 'b', start: 'HEAD', switch: true })
+    await call('gitPanel.createTag', root, { name: 't', at: H, message: '한글\n둘째' })
+    expect(refWrites.createBranch).toHaveBeenCalledWith(root, { name: 'b', start: 'HEAD', switch: true })
+    expect(refWrites.createTag).toHaveBeenCalledWith(root, { name: 't', at: H, message: '한글\n둘째' })
+    await expect(call('gitPanel.createTag', root, { name: 't', at: H, message: 'x'.repeat(64 * 1024 + 1) })).rejects.toThrow('gitPanel: message')
+  })
+
+  it('a push request needs a branch or a tag', async () => {
+    const { call, remotes } = setup({ allowed: ['/repo'] })
+    await expect(call('gitPanel.push', root, { remote: 'origin', branches: [], tags: [], force: false })).rejects.toThrow('gitPanel: push')
+    await expect(call('gitPanel.push', root, { remote: 'origin', branches: Array(101).fill('b'), tags: [], force: false })).rejects.toThrow('gitPanel: push')
+    await expect(call('gitPanel.push', root, { remote: 'origin', branches: ['main'], tags: [], force: 'yes' })).rejects.toThrow('gitPanel: push')
+    await expect(call('gitPanel.push', root, { remote: 'origin', branches: ['main'], tags: 'some', force: false })).rejects.toThrow('gitPanel: push')
+    noCall(remotes)
+    await call('gitPanel.push', root, { remote: 'origin', branches: [], tags: 'all', force: false })
+    expect(remotes.push).toHaveBeenCalledWith(root, { remote: 'origin', branches: [], tags: 'all', force: false })
+  })
+
+  it('cancelFetch aborts a running fetch and leaves other writes unsignalled', async () => {
+    const { call, remotes, fetchSignals, releaseFetch } = setup({ allowed: ['/repo'], holdFetch: true })
+    const running = call('gitPanel.fetch', root, { prune: true })
+    await new Promise((r) => setTimeout(r, 0))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetchSignals).toHaveLength(1)
+    expect(fetchSignals[0].aborted).toBe(false)
+    await call('gitPanel.cancelFetch', root)
+    expect(fetchSignals[0].aborted).toBe(true)
+    releaseFetch()
+    expect(await running).toEqual({ ok: false, reason: 'cancelled', output: '' })
+    expect(remotes.fetch).toHaveBeenCalledWith(root, { prune: true }, fetchSignals[0])
+    await call('gitPanel.pull', root, { remote: 'origin', branch: 'main', rebase: false })
+    expect(remotes.pull.mock.calls[0]).toHaveLength(2)
+    // A fetch after the cancel gets a fresh signal
+    releaseFetch()
+    await call('gitPanel.fetch', root, { prune: false })
+    expect(fetchSignals[1].aborted).toBe(false)
+  })
+
+  it('pullRebase answers through reads.readPullRebase', async () => {
+    const { call, reads } = setup({ allowed: ['/repo'] })
+    expect(await call('gitPanel.pullRebase', root)).toBe(true)
+    expect(reads.readPullRebase).toHaveBeenCalledWith(root)
+  })
+
+  it('each new write runs in the queue under its kind', async () => {
+    const { call, events } = setup({ allowed: ['/repo'] })
+    await call('gitPanel.fetch', root, { prune: false })
+    await call('gitPanel.pull', root, { remote: 'origin', branch: 'main', rebase: false })
+    await call('gitPanel.push', root, { remote: 'origin', branches: ['main'], tags: [], force: false })
+    await call('gitPanel.deleteRemoteRef', root, { remote: 'origin', kind: 'branch', name: 'x' })
+    await call('gitPanel.checkout', root, { branch: 'main' })
+    await call('gitPanel.createBranch', root, { name: 'b', start: 'HEAD', switch: false })
+    await call('gitPanel.renameBranch', root, { from: 'b', to: 'c' })
+    await call('gitPanel.deleteBranch', root, { name: 'c', force: true })
+    await call('gitPanel.createTag', root, { name: 't', at: 'HEAD', message: '' })
+    await call('gitPanel.deleteTag', root, 't')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.filter((e) => e.kind !== null).map((e) => e.kind)).toEqual(['fetch', 'pull', 'push', 'push', 'checkout', 'branch', 'branch', 'branch', 'tag', 'tag'])
   })
 })

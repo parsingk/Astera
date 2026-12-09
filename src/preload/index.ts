@@ -377,7 +377,19 @@ const api = {
     discard: invoke('gitPanel.discard'),
     applyLines: invoke('gitPanel.applyLines'),
     commit: invoke('gitPanel.commit'),
-    amendInfo: invoke('gitPanel.amendInfo')
+    amendInfo: invoke('gitPanel.amendInfo'),
+    fetch: invoke('gitPanel.fetch'),
+    cancelFetch: invoke('gitPanel.cancelFetch'),
+    pullRebase: invoke('gitPanel.pullRebase'),
+    pull: invoke('gitPanel.pull'),
+    push: invoke('gitPanel.push'),
+    deleteRemoteRef: invoke('gitPanel.deleteRemoteRef'),
+    checkout: invoke('gitPanel.checkout'),
+    createBranch: invoke('gitPanel.createBranch'),
+    renameBranch: invoke('gitPanel.renameBranch'),
+    deleteBranch: invoke('gitPanel.deleteBranch'),
+    createTag: invoke('gitPanel.createTag'),
+    deleteTag: invoke('gitPanel.deleteTag')
   },
   run: {
     list: invoke('run.list'),
