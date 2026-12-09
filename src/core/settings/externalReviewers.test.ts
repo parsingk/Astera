@@ -125,7 +125,9 @@ describe('helpers', () => {
     expect(REVIEWER_PRESETS).toEqual([
       { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
       { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
-      { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
+      { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
+      { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
+      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
     ])
   })
   it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {
@@ -135,6 +137,8 @@ describe('helpers', () => {
     expect(of([entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })]).reviewers[0].preset).toBe('opencode')
     expect(of([entry({ preset: 'cursor' })]).reviewers[0]).not.toHaveProperty('preset')
     expect(of([entry({ preset: 3 })]).reviewers[0]).not.toHaveProperty('preset')
+    expect(of([entry({ name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' })]).reviewers[0].preset).toBe('deepseek-harness')
+    expect(of([entry({ name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' })]).reviewers[0].preset).toBe('antigravity')
   })
 })
 
@@ -148,6 +152,14 @@ describe('presetOf', () => {
     expect(presetOf({ command: '/usr/local/bin/opencode', args: ['acp', '--port', '0'] })).toBe('opencode')
     expect(presetOf({ command: 'OpenCode.exe', args: ['acp'] })).toBe('opencode')
     expect(presetOf({ command: 'gemini', args: ['--acp'] })).toBe('gemini')
+  })
+  it('recognises Antigravity and DeepSeek Harness by program and every preset argument', () => {
+    expect(presetOf({ command: 'agy', args: ['acp'] })).toBe('antigravity')
+    expect(presetOf({ command: 'C:\\Users\\x\\AppData\\Local\\agy\\bin\\agy.exe', args: ['acp'] })).toBe('antigravity')
+    expect(presetOf({ command: 'dsh', args: ['--profile', 'acp'] })).toBe('deepseek-harness')
+    expect(presetOf({ command: 'dsh', args: ['--profile', 'acp', '--verbose'] })).toBe('deepseek-harness')
+    expect(presetOf({ command: 'dsh', args: ['web'] })).toBeNull()
+    expect(presetOf({ command: 'dsh', args: ['--profile'] })).toBeNull()
   })
   it('does not take a stored key over a command that is another program', () => {
     expect(presetOf({ command: 'gemini', args: ['--acp'], preset: 'opencode' })).toBe('gemini')

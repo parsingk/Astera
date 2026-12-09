@@ -4,7 +4,7 @@
 // Node-free (the renderer's settings pane and AppApi in types.ts use it): the Host's file read is in
 // externalReviewersFile.ts.
 
-export type PresetKey = 'gemini' | 'copilot' | 'opencode'
+export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness'
 /** `preset`: the preset the agent was added from (batch C 9), absent on a custom agent and on one saved before the key was
  *  kept; presetOf reads it. */
 export interface ExternalReviewer { id: string; name: string; command: string; args: string[]; preset?: PresetKey }
@@ -28,7 +28,10 @@ export interface ReviewerPreset { key: PresetKey; name: string; command: string;
 export const REVIEWER_PRESETS: readonly ReviewerPreset[] = [
   { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
   { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
-  { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
+  { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
+  // No minimum version for either: not measured yet (agy --version prints the bare version, 1.5.27 measured).
+  { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
+  { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
 ]
 
 const PRESET_KEYS: ReadonlySet<string> = new Set(REVIEWER_PRESETS.map((p) => p.key))
@@ -38,12 +41,12 @@ const programOf = (command: string): string =>
   (command.split(/[\\/]/).pop() ?? '').replace(/\.(exe|cmd|bat|com|ps1)$/i, '').toLowerCase()
 
 /** The preset an agent is: the stored key while its command is still that preset's program, else the preset whose program
- *  and first argument its command line starts with (a record saved before the key was kept), else null. */
+ *  and arguments its command line starts with (a record saved before the key was kept), else null. */
 export function presetOf(r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): PresetKey | null {
   const program = programOf(r.command)
   const stored = REVIEWER_PRESETS.find((p) => p.key === r.preset)
   if (stored !== undefined && stored.command === program) return stored.key
-  return REVIEWER_PRESETS.find((p) => p.command === program && r.args[0] === p.args[0])?.key ?? null
+  return REVIEWER_PRESETS.find((p) => p.command === program && p.args.every((a, i) => r.args[i] === a))?.key ?? null
 }
 
 /** A command that names a path relative to where it runs (`./agent`, `bin\agent`): the agent runs in the reviewed folder,

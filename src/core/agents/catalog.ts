@@ -3,6 +3,7 @@
 import { EVIDENCE, statusFrom } from './evidence'
 import type { AgentCapabilities, Capability, CatalogEntry, Role } from './types'
 import { ROLES } from './types'
+import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 
 type Key = keyof AgentCapabilities | `role:${Role}`
 
@@ -96,13 +97,13 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     stage: 'stable', provider: 'codex', installPolicy: 'user-managed', capabilities: nativeCaps('codex', false), modelProviderHints: ['openai'],
   },
   acp({
-    id: 'google-antigravity', name: 'Google Antigravity', publisher: 'Google', stage: 'stable',
+    id: 'google-antigravity', name: 'Google Antigravity', publisher: 'Google', stage: 'stable', presetKey: 'antigravity',
     launch: { command: 'agy', args: ['acp'], transport: 'stdio' },
     upstream: { docs: 'https://antigravity.google/docs/cli/acp/', registryId: 'antigravity-acp' },
     interactiveReason: NO_PRESET, modelProviderHints: ['google'],
   }),
   acp({
-    id: 'deepseek-harness', name: 'DeepSeek Harness', publisher: 'DeepSeek', stage: 'preview',
+    id: 'deepseek-harness', name: 'DeepSeek Harness', publisher: 'DeepSeek', stage: 'preview', presetKey: 'deepseek-harness',
     notice: 'Developer preview (npm @deepseek-ai/dsh 0.2.2-rc.5).',
     launch: { command: 'dsh', args: ['--profile', 'acp'], transport: 'stdio' },
     upstream: { docs: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md' },
@@ -132,4 +133,14 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
 
 export function catalogEntry(id: string): CatalogEntry | undefined {
   return BUILTIN_CATALOG.find(e => e.id === id)
+}
+
+const CATALOG_ID_OF_PRESET: Readonly<Record<string, string>> = Object.fromEntries(
+  BUILTIN_CATALOG.flatMap(e => (e.presetKey ? [[e.presetKey, e.id]] : []))
+)
+
+/** The catalog id of a registered agent: its preset's entry, else `custom.<ext id>`. */
+export function catalogIdOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'preset'>): string {
+  const key = presetOf(r)
+  return (key !== null ? CATALOG_ID_OF_PRESET[key] : undefined) ?? `custom.${r.id}`
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_CATALOG, catalogEntry } from './catalog'
+import { BUILTIN_CATALOG, catalogEntry, catalogIdOf } from './catalog'
 import { statusFrom } from './evidence'
 import { ROLES, type Capability } from './types'
 
@@ -52,8 +52,20 @@ describe('built-in agent catalog', () => {
     expect(catalogEntry('gemini-cli')!.presetKey).toBe('gemini')
     expect(catalogEntry('github-copilot-cli')!.presetKey).toBe('copilot')
     expect(catalogEntry('opencode')!.presetKey).toBe('opencode')
-    expect(catalogEntry('google-antigravity')!.presetKey).toBeUndefined()
-    expect(catalogEntry('deepseek-harness')!.presetKey).toBeUndefined()
+    expect(catalogEntry('google-antigravity')!.presetKey).toBe('antigravity')
+    expect(catalogEntry('deepseek-harness')!.presetKey).toBe('deepseek-harness')
+  })
+
+  it('catalogIdOf maps a preset key to its catalog id and anything else to custom.<ext id>', () => {
+    const r = (command: string, args: string[], preset?: 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness') =>
+      ({ id: 'ext_0123abcd', command, args, ...(preset ? { preset } : {}) })
+    expect(catalogIdOf(r('gemini', ['--acp'], 'gemini'))).toBe('gemini-cli')
+    expect(catalogIdOf(r('copilot', ['--acp'], 'copilot'))).toBe('github-copilot-cli')
+    expect(catalogIdOf(r('opencode', ['acp'], 'opencode'))).toBe('opencode')
+    expect(catalogIdOf(r('agy', ['acp']))).toBe('google-antigravity')
+    expect(catalogIdOf(r('dsh', ['--profile', 'acp']))).toBe('deepseek-harness')
+    expect(catalogIdOf(r('my-agent', ['x']))).toBe('custom.ext_0123abcd')
+    for (const e of BUILTIN_CATALOG) if (e.presetKey) expect(catalogEntry(e.id)).toBeDefined()
   })
 })
 
