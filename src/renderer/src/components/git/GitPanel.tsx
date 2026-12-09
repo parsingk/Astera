@@ -816,7 +816,9 @@ function RepoView({
     rename: 'git.menu.rename',
     delete: 'git.menu.delete',
     pushTag: 'git.menu.pushTag',
-    deleteRemote: 'git.menu.deleteRemote'
+    deleteRemote: 'git.menu.deleteRemote',
+    applyStash: 'git.menu.applyStash',
+    dropStash: 'git.menu.dropStash'
   }
   const runEntry = (item: GitSideItem, e: GitMenuEntry): void => {
     const remote = e.remote ?? ''
@@ -832,7 +834,7 @@ function RepoView({
       if (e.action === 'merge') void startMerge({ remote: item.remote, branch: item.name })
       if (e.action === 'rebase') void startRebase({ remote: item.remote, branch: item.name })
       if (e.action === 'deleteRemote') void deleteOnRemote(remote, 'branch', item.name)
-    } else {
+    } else if (item.kind === 'tag') {
       if (e.action === 'pushTag') void write(() => window.api.gitPanel.push(root, { remote, branches: [], tags: [item.name], force: false }))
       if (e.action === 'delete') void deleteTagNamed(item.name)
       if (e.action === 'deleteRemote') void deleteOnRemote(remote, 'tag', item.name)
@@ -945,10 +947,12 @@ function RepoView({
           <GitSidebar
             statusTotal={total}
             refs={refs}
-            view={sel?.kind === 'working' ? 'working' : 'history'}
+            view={sel?.kind === 'working' ? 'working' : sel?.kind === 'stash' ? 'stash' : 'history'}
+            selectedStash={sel?.kind === 'stash' ? sel.hash : null}
             onFileStatus={() => setSel({ kind: 'working' })}
             onHistory={() => undefined}
             onTip={selectTip}
+            onStash={(s) => setSel({ kind: 'stash', ref: s.ref, hash: s.hash })}
             onActivate={activate}
             onMenu={openSideMenu}
           />

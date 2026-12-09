@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { layoutGraph } from '../../../core/git/graph'
 import type { GitCommitRow, GitStatusEntry, GitStatusSummary } from '../../../core/git/panelTypes'
-import { GIT_ROW_H, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
+import { GIT_ROW_H, graphColumnWidth, appendPage, commitDate, emptyHistory, batchTouches, initialTarget, scopeForTip, runningIn, nextRunning, scrollToShow, selectionAfterReload, stashAfterReload, stashOnlyUntracked, unstagePaths, visibleRange, workingLane, workingLists } from './gitPanelModel'
 
 const row = (hash: string, parents: string[]): GitCommitRow => ({ hash, parents, author: 'a', email: 'a@x', time: 0, subject: hash, refs: [] })
 
@@ -153,5 +153,33 @@ describe('nextRunning and runningIn', () => {
     expect(runningIn(s, 'C:/b', 'win32')).toBe(null)
     s = nextRunning(s, { root: 'c:/A', kind: null }, 'win32')
     expect(runningIn(s, 'C:/a', 'win32')).toBe(null)
+  })
+})
+
+describe('stashAfterReload', () => {
+  const H1 = '1'.repeat(40)
+  const H2 = '2'.repeat(40)
+  it('keeps a stash selection by hash and takes its new ref', () => {
+    const list = [{ ref: 'stash@{0}', hash: H2, message: 'b' }, { ref: 'stash@{1}', hash: H1, message: 'a' }]
+    expect(stashAfterReload(list, { kind: 'stash', ref: 'stash@{0}', hash: H1 })).toEqual({ kind: 'stash', ref: 'stash@{1}', hash: H1 })
+  })
+  it('says gone for a stash selection whose stash was dropped', () => {
+    expect(stashAfterReload([{ ref: 'stash@{0}', hash: H2, message: 'b' }], { kind: 'stash', ref: 'stash@{0}', hash: H1 })).toBe('gone')
+  })
+  it('leaves a commit or working selection as it is', () => {
+    expect(stashAfterReload([], { kind: 'commit', hash: H1 })).toEqual({ kind: 'commit', hash: H1 })
+    expect(stashAfterReload([], { kind: 'working' })).toEqual({ kind: 'working' })
+    expect(stashAfterReload([], null)).toBe(null)
+  })
+})
+
+describe('stashOnlyUntracked', () => {
+  const summary = (entries: GitStatusEntry[], total = entries.length): GitStatusSummary => ({ branch: 'main', head: 'abc', upstream: null, ahead: null, behind: null, entries, total })
+  const loose = (p: string): GitStatusEntry => ({ path: p, index: null, worktree: 'untracked' })
+  it('tells only untracked changes from a cut list or a tracked change', () => {
+    expect(stashOnlyUntracked(summary([loose('a'), loose('b')]))).toBe(true)
+    expect(stashOnlyUntracked(summary([loose('a'), { path: 'c', index: null, worktree: 'modified' }]))).toBe(false)
+    expect(stashOnlyUntracked(summary([loose('a')], 2))).toBe(false)
+    expect(stashOnlyUntracked(summary([]))).toBe(false)
   })
 })

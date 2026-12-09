@@ -1,9 +1,9 @@
 // The Git panel's sidebar (git panel design §3, board 1), read only in G1: the workspace (file status and history),
 // branches, tags folded under their count, each remote folded with its branches, and the stashes. A branch, tag or
 // remote branch selects its tip in the graph; G3 (design §8) adds a double click to check a branch out and a right
-// click for its menu.
+// click for its menu. A stash (design §10) shows its changes on the right, applies on a double click and has a menu.
 import { useState } from 'react'
-import type { GitSidebarRefs } from '../../../../core/git/panelTypes'
+import type { GitSidebarRefs, GitStash } from '../../../../core/git/panelTypes'
 import type { GitSideItem } from '../../lib/gitMenus'
 import { useI18n } from '../../i18n/I18nProvider'
 
@@ -11,20 +11,26 @@ export function GitSidebar({
   statusTotal,
   refs,
   view,
+  selectedStash,
   onFileStatus,
   onHistory,
   onTip,
+  onStash,
   onActivate,
   onMenu
 }: {
   statusTotal: number
   refs: GitSidebarRefs | null
-  /** Which workspace entry reads as chosen: the uncommitted row is selected, or the history. */
-  view: 'working' | 'history'
+  /** Which entry reads as chosen: the uncommitted row is selected, the history, or a stash (selectedStash). */
+  view: 'working' | 'history' | 'stash'
+  /** The selected stash's hash: stash@{n} shifts, the hash does not. */
+  selectedStash: string | null
   onFileStatus: () => void
   onHistory: () => void
   onTip: (hash: string) => void
-  /** A double click: checks a branch or remote branch out (the current branch does nothing). */
+  /** A click on a stash: shows it in the right column (design §10). */
+  onStash: (s: GitStash) => void
+  /** A double click: checks a branch or remote branch out (the current branch does nothing), applies a stash. */
   onActivate: (item: GitSideItem) => void
   /** A right click, at the pointer. */
   onMenu: (item: GitSideItem, x: number, y: number) => void
@@ -116,9 +122,17 @@ export function GitSidebar({
 
       <div className="git-side-head">{t('git.sidebar.stashes')}</div>
       {refs?.stashes.map((s) => (
-        <div key={s.ref} className="git-side-item static" title={`${s.ref}: ${s.message}`}>
+        <button
+          type="button"
+          key={s.hash}
+          className={view === 'stash' && s.hash === selectedStash ? 'git-side-item on' : 'git-side-item'}
+          title={`${s.ref}: ${s.message}`}
+          onClick={() => onStash(s)}
+          onDoubleClick={() => onActivate({ kind: 'stash', stash: s })}
+          onContextMenu={(e) => menu(e, { kind: 'stash', stash: s })}
+        >
           <span className="git-side-name">{s.message}</span>
-        </div>
+        </button>
       ))}
     </nav>
   )

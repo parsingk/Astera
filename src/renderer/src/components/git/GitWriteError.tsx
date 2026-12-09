@@ -26,7 +26,18 @@ const REASON: Record<Failed['reason'], MessageKey> = {
   stale: 'git.lines.stale'
 }
 
-export function GitWriteError({ reply, onRetry, onDismiss }: { reply: Failed; onRetry?: () => void; onDismiss: () => void }): React.JSX.Element {
+/** onStashSwitch: a checkout git refused while there were changes; offered for a refusal (failed) only. */
+export function GitWriteError({
+  reply,
+  onRetry,
+  onStashSwitch,
+  onDismiss
+}: {
+  reply: Failed
+  onRetry?: () => void
+  onStashSwitch?: () => void
+  onDismiss: () => void
+}): React.JSX.Element {
   const { t } = useI18n()
   const retry = onRetry !== undefined && (reply.reason === 'locked' || reply.reason === 'unreachable' || reply.reason === 'failed')
   return (
@@ -42,6 +53,11 @@ export function GitWriteError({ reply, onRetry, onDismiss }: { reply: Failed; on
         {retry && (
           <button type="button" onClick={onRetry}>
             {t('git.write.retry')}
+          </button>
+        )}
+        {onStashSwitch !== undefined && reply.reason === 'failed' && (
+          <button type="button" className="primary" onClick={onStashSwitch}>
+            {t('git.stash.switch')}
           </button>
         )}
         <button type="button" onClick={onDismiss}>

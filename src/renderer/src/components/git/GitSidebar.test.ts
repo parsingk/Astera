@@ -24,9 +24,14 @@ const html = renderToStaticMarkup(
       ],
       remotes: [{ name: 'origin', branches: [{ name: 'main', tip: 'c'.repeat(40) }] }, { name: 'mirror', branches: [] }],
       tags: [{ name: 'v1.0', tip: 'd'.repeat(40) }],
-      stashes: [{ ref: 'stash@{0}', hash: 'c'.repeat(40), message: 'WIP on main: experiment' }]
+      stashes: [
+        { ref: 'stash@{0}', hash: 'c'.repeat(40), message: 'WIP on main: experiment' },
+        { ref: 'stash@{1}', hash: 'e'.repeat(40), message: 'On main: older' }
+      ]
     },
-    view: 'history',
+    view: 'stash',
+    selectedStash: 'e'.repeat(40),
+    onStash: noop,
     onFileStatus: noop,
     onHistory: noop,
     onTip: noop,
@@ -53,6 +58,15 @@ describe('GitSidebar', () => {
     // One tag reads in the singular ("1 tag", not "1 tags")
     expect(html).toContain('git.sidebar.tagCountOne')
     expect(html).toContain('WIP on main: experiment')
+  })
+
+  it('lists each stash as a button and marks the selected one', () => {
+    const rows = html.match(/<button[^>]*title="stash@\{\d\}: [^"]*"[^>]*>/g) ?? []
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).not.toContain('git-side-item on')
+    expect(rows[1]).toContain('class="git-side-item on"')
+    // With a stash chosen, neither workspace entry reads as chosen
+    expect(html).not.toMatch(/class="git-side-item on"[^>]*>git\.sidebar\.(fileStatus|history)/)
   })
 
   it('has no search entry in G1', () => {

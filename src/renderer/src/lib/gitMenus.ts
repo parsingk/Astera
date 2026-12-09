@@ -1,9 +1,9 @@
 // The Git panel's right-click menus (git panel design §8, §9): what each branch, remote branch, tag and history row offers.
 // Pure: GitPanel turns each entry into a menu item and its question.
-import type { GitBranchRow } from '../../../core/git/panelTypes'
+import type { GitBranchRow, GitStash } from '../../../core/git/panelTypes'
 
-export type GitSideItem = { kind: 'branch'; row: GitBranchRow } | { kind: 'remoteBranch'; remote: string; name: string } | { kind: 'tag'; name: string }
-export type GitMenuEntry = { action: 'checkout' | 'merge' | 'rebase' | 'push' | 'rename' | 'delete' | 'deleteRemote' | 'pushTag'; remote?: string }
+export type GitSideItem = { kind: 'branch'; row: GitBranchRow } | { kind: 'remoteBranch'; remote: string; name: string } | { kind: 'tag'; name: string } | { kind: 'stash'; stash: GitStash }
+export type GitMenuEntry = { action: 'checkout' | 'merge' | 'rebase' | 'push' | 'rename' | 'delete' | 'deleteRemote' | 'pushTag' | 'applyStash' | 'dropStash'; remote?: string }
 export type GitRowEntry = { action: 'branchHere' | 'tagHere' | 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'reset' }
 /** busy: an operation is in progress or there is no commit yet, so nothing that moves HEAD is offered. */
 type MenuContext = { busy: boolean }
@@ -22,6 +22,9 @@ export function sideMenu(item: GitSideItem, remotes: readonly string[], ctx: Men
       return remotes.includes(item.remote) ? [{ action: 'checkout' }, ...into, { action: 'deleteRemote', remote: item.remote }] : []
     case 'tag':
       return [...remotes.map((remote): GitMenuEntry => ({ action: 'pushTag', remote })), { action: 'delete' }, ...remotes.map((remote): GitMenuEntry => ({ action: 'deleteRemote', remote }))]
+    case 'stash':
+      // Applying rewrites working files, so not during an operation; dropping touches only the list
+      return ctx.busy ? [{ action: 'dropStash' }] : [{ action: 'applyStash' }, { action: 'dropStash' }]
   }
 }
 

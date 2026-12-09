@@ -9,6 +9,11 @@ const IDLE = { busy: false }
 const BUSY = { busy: true }
 
 describe('sideMenu', () => {
+  it('a stash offers apply and delete, and only delete while busy', () => {
+    const stash = { kind: 'stash' as const, stash: { ref: 'stash@{0}', hash: 'c'.repeat(40), message: 'm' } }
+    expect(actions(sideMenu(stash, ['origin'], IDLE))).toEqual(['applyStash', 'dropStash'])
+    expect(actions(sideMenu(stash, ['origin'], BUSY))).toEqual(['dropStash'])
+  })
   it('offers push and rename on the current branch', () => {
     expect(actions(sideMenu({ kind: 'branch', row: row({}) }, ['origin'], IDLE))).toEqual(['push', 'rename'])
   })

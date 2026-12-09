@@ -64,4 +64,14 @@ describe('GitWriteError', () => {
     expect(render('locked', '', false)).not.toContain('git.write.retry')
     for (const r of ['locked', 'identity', 'split', 'failed'] as const) expect(render(r)).toContain('git.write.dismiss')
   })
+  it('offers Stash 하고 전환 on a refused checkout when given the action', () => {
+    const html = renderToStaticMarkup(React.createElement(GitWriteError, { reply: { ok: false, reason: 'failed', output: 'error: Your local changes' }, onRetry: () => {}, onStashSwitch: () => {}, onDismiss: () => {} }))
+    expect(html).toContain('git.stash.switch')
+    expect(html.indexOf('git.write.retry')).toBeLessThan(html.indexOf('git.stash.switch'))
+    expect(html.indexOf('git.stash.switch')).toBeLessThan(html.indexOf('git.write.dismiss'))
+  })
+  it('offers no Stash 하고 전환 for another reason or without the action', () => {
+    expect(renderToStaticMarkup(React.createElement(GitWriteError, { reply: { ok: false, reason: 'locked', output: '' }, onStashSwitch: () => {}, onDismiss: () => {} }))).not.toContain('git.stash.switch')
+    expect(render('failed', 'error: Your local changes')).not.toContain('git.stash.switch')
+  })
 })

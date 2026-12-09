@@ -19,14 +19,14 @@ const noop = (): void => {}
 const commits = (n: number): GitCommitRow[] =>
   Array.from({ length: n }, (_, i) => ({ hash: `h${i}`.padEnd(40, '0'), parents: i + 1 < n ? [`h${i + 1}`.padEnd(40, '0')] : [], author: 'parsingk', email: 'p@x', time: 1_700_000_000 - i * 60, subject: `subject ${i}`, refs: [] }))
 
-const render = (rows: GitCommitRow[], statusTotal: number): string =>
+const render = (rows: GitCommitRow[], statusTotal: number, selected: import('../../lib/gitPanelModel').GitSelection | null = null): string =>
   renderToStaticMarkup(
     React.createElement(GitGraph, {
       rows,
       graph: layoutGraph(rows).rows,
       head: rows[0]?.hash ?? null,
       statusTotal,
-      selected: null,
+      selected,
       onSelect: noop,
       loading: false,
       more: false,
@@ -40,6 +40,12 @@ const render = (rows: GitCommitRow[], statusTotal: number): string =>
   )
 
 describe('GitGraph', () => {
+  it('marks no row for a stash selection', () => {
+    const rows = commits(3)
+    expect(render(rows, 1, { kind: 'commit', hash: rows[1].hash })).toContain('aria-selected="true"')
+    expect(render(rows, 1, { kind: 'stash', ref: 'stash@{0}', hash: rows[1].hash })).not.toContain('aria-selected="true"')
+  })
+
   it('leads with the uncommitted row when the work tree has changes', () => {
     const html = render(commits(3), 3)
     const at = html.indexOf('git.graph.uncommitted{&quot;count&quot;:3}')

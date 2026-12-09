@@ -4365,8 +4365,6 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-side-item.on { background: var(--elevated); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .git-side-item.current { color: var(--text); font-weight: 600; }
 .git-side-item.nested { padding-left: 32px; }
-.git-side-item.static { cursor: default; }
-.git-side-item.static:hover { background: none; color: var(--text-dim); }
 .git-side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-side-count { color: var(--warn); }
 .git-side-ahead { color: var(--ok); font-weight: 400; }
@@ -4422,6 +4420,10 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-message { color: var(--text); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow-y: auto; }
 .git-files-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 12px 2px; font-size: 11px; color: var(--text-faint); font-family: var(--sans); }
 .git-files-head .git-add, .git-files-head .git-del { font-family: var(--mono); }
+/* A stash (design §10): its ref is not a link, its 적용 and 삭제 sit in a row, and the untracked files it took have their own heading */
+.git-stash-ref { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.git-stash-actions { display: flex; gap: 6px; padding: 6px 0 0; }
+.git-files-sub { display: flex; align-items: center; gap: 6px; padding: 8px 12px 2px; font-size: 11px; color: var(--text-faint); font-family: var(--sans); }
 .git-files { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 0 4px; }
 .git-file-row { display: flex; align-items: center; }
 .git-file-row:hover { background: var(--surface-hover); }
@@ -4451,7 +4453,7 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 /* G3 (design §8): the counts beside Pull and Push, the running fetch's 취소, and the Pull and Push dialogs */
 .git-tool-count { color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
 .git-toolbar-cancel { padding: 1px 8px; font-size: 11.5px; }
-.modal.git-pull-dialog label.check-small, .modal.git-push-dialog label.check-small { align-self: flex-start; }
+.modal.git-pull-dialog label.check-small, .modal.git-push-dialog label.check-small, .modal.git-stash-dialog label.check-small { align-self: flex-start; }
 .git-dialog-agents { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); }
 .git-dialog-agents .modal-hint { color: var(--warn-ink); }
 .modal.git-push-dialog { width: 520px; }

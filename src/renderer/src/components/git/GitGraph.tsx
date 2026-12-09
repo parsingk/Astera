@@ -183,7 +183,7 @@ export function GitGraph({
   }, [reveal?.n])
 
   const selectedIndex =
-    selected === null ? -1 : selected.kind === 'working' ? (offset > 0 ? 0 : -1) : (() => {
+    selected === null || selected.kind === 'stash' ? -1 : selected.kind === 'working' ? (offset > 0 ? 0 : -1) : (() => {
       const i = rows.findIndex((r) => r.hash === selected.hash)
       return i < 0 ? -1 : offset + i
     })()

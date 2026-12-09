@@ -1,7 +1,7 @@
 // The Git panel's state that is not drawing (git panel design §2 to §4): which rows of the graph are in view, history
 // pages laid out one after another, the selection kept across a reload, and which repository the panel opens on.
 import { layoutGraph, type GraphRow, type LaneState } from '../../../core/git/graph'
-import type { GitCommitRow, GitLogPage, GitStatusEntry, GitStatusSummary, GitWriteEvent, GitWriteKind, OpenedRepo } from '../../../core/git/panelTypes'
+import type { GitCommitRow, GitLogPage, GitStash, GitStatusEntry, GitStatusSummary, GitWriteEvent, GitWriteKind, OpenedRepo } from '../../../core/git/panelTypes'
 import type { FileChangeBatch } from '../../../core/files/changeBatch'
 import { foldPathCase } from '../../../core/files/paths'
 import type { ProjectRepo } from '../hooks/useProjectRepo'
@@ -48,8 +48,25 @@ export function selectionAfterReload(rows: GitCommitRow[], prev: string | null):
   return prev !== null && rows.some((r) => r.hash === prev) ? prev : null
 }
 
-/** What the graph has selected: the uncommitted row or a commit. */
-export type GitSelection = { kind: 'working' } | { kind: 'commit'; hash: string }
+/** What the panel has selected: the uncommitted row, a commit, or a stash in the sidebar (design §10), which marks no
+ *  graph row. */
+export type GitSelection = { kind: 'working' } | { kind: 'commit'; hash: string } | { kind: 'stash'; ref: string; hash: string }
+
+/** A stash selection after the stashes were read again: stash@{n} shifts as stashes are saved and dropped, so it is
+ *  kept by its hash and takes the ref that hash has now; 'gone' when the stash is no longer listed. Any other selection
+ *  comes back as it is. */
+export function stashAfterReload(stashes: readonly GitStash[], sel: GitSelection | null): GitSelection | null | 'gone' {
+  if (sel?.kind !== 'stash') return sel
+  const now = stashes.find((s) => s.hash === sel.hash)
+  if (!now) return 'gone'
+  return now.ref === sel.ref ? sel : { kind: 'stash', ref: now.ref, hash: sel.hash }
+}
+
+/** Every changed file is untracked, counted from a list that was not cut: a stash then saves nothing unless it takes
+ *  untracked files. */
+export function stashOnlyUntracked(s: GitStatusSummary): boolean {
+  return s.total > 0 && s.entries.length === s.total && s.entries.every((e) => e.index === null && e.worktree === 'untracked')
+}
 
 /** The uncommitted lists (design §7): a partly staged file is in both, a conflicted one only among the conflicts. */
 export function workingLists(s: GitStatusSummary): { staged: GitStatusEntry[]; unstaged: GitStatusEntry[]; conflicted: GitStatusEntry[] } {
