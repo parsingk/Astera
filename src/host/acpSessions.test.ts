@@ -1212,3 +1212,520 @@ describe('permissions through the approval cards', () => {
     expect(m.record(id)!.lifecycle).toBe('ready')
   })
 })
+
+// S5 Task 10: native resume (session/resume, else session/load) only with the binding the session was started with, and
+// a checkpoint restart (a new session briefed from the journal) when it may not be resumed.
+describe('resume and checkpoint restart', () => {
+  const RESUMING = { sessionCapabilities: { resume: true } }
+  const OPTIONS = [
+    { optionId: 'allow-1', kind: 'allow_once', name: 'Allow' },
+    { optionId: 'reject-1', kind: 'reject_once', name: 'Reject' }
+  ]
+  const PERM = { toolCall: { toolCallId: 't9', title: 'Edit b.txt', kind: 'edit' }, options: OPTIONS }
+  const answersTo = (r: Rec, id: string): unknown[] => r.filter((x) => x.dir === 'answer' && x.msg.id === id).map((x) => (x.msg.result as { outcome: unknown }).outcome)
+  /** The fake's scenario rewritten in place: the next agent process it starts reads the new one. */
+  const rewrite = (f: { args: string[] }, s: FakeScenario): void => fs.writeFileSync(f.args[1], JSON.stringify(s))
+  /** The session's agent ends on its own between turns: disconnected, as a crash or a closed laptop leaves it. */
+  async function lose(m: AcpSessionManager, spawns: Array<{ proc: ProcLike }>, id: string): Promise<void> {
+    process.kill(spawns.at(-1)!.proc.pid)
+    await until(() => m.record(id)!.lifecycle === 'disconnected')
+  }
+  const turnsOf = async (m: AcpSessionManager, id: string): Promise<Array<[string, string]>> =>
+    (await m.conversation(id))!.turns.map((t) => [t.role, t.parts.map((p) => (p.kind === 'text' ? p.text : `[${p.kind}]`)).join('')])
+  const refusal = async (p: Promise<unknown>): Promise<Error & { code?: string; field?: string; agent?: string }> => (await errorOf(p)) as Error & { field?: string }
+  const MISMATCH = (field: string): string =>
+    `the session was started with another ${field}; native resume is refused. Use sessions resume --checkpoint for a new session from this one's record`
+
+  it('resume uses session/resume when offered and comes back ready at generation 2', async () => {
+    // UA-21
+    const { reg, rec } = registered({ ...RESUMING, loadSession: true, turns: [[{ update: text('reply') }, { stop: 'end_turn' }]] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd, title: 'Kept' }, { callerBoxed: false })
+    await m.send(id, 'first')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    const told: AcpSessionSignal[] = []
+    m.subscribe((sid, sig) => sid === id && told.push(sig))
+    await lose(m, spawns, id)
+    const before = ins(rec()).length
+
+    const row = await m.resume(id, { checkpoint: false }, { callerBoxed: false })
+    expect(row).toMatchObject({ id, lifecycle: 'ready', alive: true, title: 'Kept' })
+    expect(row.restartOf).toBeUndefined()
+    expect(spawns).toHaveLength(2)
+    const second = ins(rec()).slice(before)
+    expect(second.map((x) => x.method)).toEqual(['initialize', 'session/resume'])
+    expect(second[1].params).toEqual({ sessionId: 'p1', cwd, mcpServers: [] })
+    expect(m.record(id)).toMatchObject({ lifecycle: 'ready', generation: 2, binding: { providerSessionId: 'p1', agentName: 'fake-v1', agentVersion: '1.0.0' } })
+    expect(await onDisk(id)).toMatchObject({ lifecycle: 'ready', generation: 2 })
+    expect(m.facts(id)).toMatchObject({ lifecycle: 'ready', resume: true, load: true })
+    expect(states(id).slice(-2)).toEqual(['disconnected>recovering', 'recovering>ready'])
+    expect(told.map((x) => (x.type === 'ended' ? 'ended' : x.status))).toEqual(['ended', 'idle'])
+
+    // The recovering state is the old generation's last line; the new one's lines number from 1 again
+    const all = journal(id)
+    expect(all.find((e) => e.kind === 'session.state' && (e.payload as { to: string }).to === 'recovering')!.generation).toBe(1)
+    const gen2 = all.filter((e) => e.generation === 2)
+    expect(gen2.map((e) => e.sequence)).toEqual(gen2.map((_, i) => i + 1))
+    expect(gen2.map((e) => e.kind)).toEqual(['session.started', 'transport.reconnected', 'session.state', 'session.ready'])
+    expect(ofKind(id, 'transport.reconnected')).toEqual([{ generation: 2, via: 'session/resume' }])
+    expect(ofKind<{ generation: number }>(id, 'session.started').map((p) => p.generation)).toEqual([1, 2])
+    expect(new Set(all.map((e) => e.eventId)).size).toBe(all.length)
+
+    // The conversation goes on in the same session
+    await m.send(id, 'second')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 2)
+    expect(promptsOf(rec())).toEqual(['first', 'second'])
+    expect(await turnsOf(m, id)).toEqual([
+      ['user', 'first'],
+      ['assistant', 'reply'],
+      ['user', 'second'],
+      ['assistant', 'reply']
+    ])
+  })
+
+  it('a session a Host restart left disconnected is resumed by the next Host, its journal going on at generation 2', async () => {
+    // The usual way back: the Host that ran the agent is gone, the next one maps the record and resumes it on request
+    const { reg, rec } = registered({ ...RESUMING, turns: [[{ update: text('reply') }, { stop: 'end_turn' }]] })
+    const first = managerOf([reg])
+    const { id } = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await first.m.send(id, 'first')
+    await until(() => first.m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    await first.m.dispose()
+    const next = managerOf([reg])
+    await next.m.start()
+    expect(next.m.record(id)!.lifecycle).toBe('disconnected')
+
+    expect(await next.m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready', alive: true })
+    expect(next.spawns).toHaveLength(1)
+    const all = journal(id)
+    expect(new Set(all.map((e) => e.eventId)).size).toBe(all.length)
+    const gen2 = all.filter((e) => e.generation === 2)
+    expect(gen2.map((e) => e.sequence)).toEqual(gen2.map((_, i) => i + 1))
+    expect(states(id).slice(-3)).toEqual(['ready>disconnected', 'disconnected>recovering', 'recovering>ready'])
+    expect(await turnsOf(next.m, id)).toEqual([
+      ['user', 'first'],
+      ['assistant', 'reply']
+    ])
+    await next.m.send(id, 'second')
+    await until(() => next.m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 2)
+    expect(promptsOf(rec())).toEqual(['first', 'second'])
+  })
+
+  it('resume from unknown reconciles through recovering', async () => {
+    // Unknown→Recovering (the plan's ruling edge): a cancel that did not land, then the person's resume
+    const { reg, rec } = registered({ ...RESUMING, turns: [[{ update: text('ignoring you') }, { waitCancel: true, ignore: true }, { sleepMs: 60_000 }]] })
+    const { m, spawns } = managerOf([reg], { timeouts: { cancelMs: 300 } })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'long task')
+    await until(() => ofKind(id, 'message.delta').length >= 2)
+    expect(await m.cancel(id)).toEqual({ outcome: 'unconfirmed' })
+    expect(m.record(id)!.lifecycle).toBe('unknown')
+    const before = ins(rec()).length
+
+    expect(await m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready', alive: true })
+    expect(spawns).toHaveLength(2)
+    expect(ins(rec()).slice(before).map((x) => x.method)).toEqual(['initialize', 'session/resume'])
+    expect(states(id).slice(-2)).toEqual(['unknown>recovering', 'recovering>ready'])
+    expect(m.record(id)!.generation).toBe(2)
+    // Nothing is sent again: the interrupted prompt stays the only one
+    expect(promptsOf(rec())).toEqual(['long task'])
+  })
+
+  it('resume falls back to session/load; the replay is journaled replayed and opens no card', async () => {
+    // UA-21: the load's permission is answered cancelled by the connection, the history goes to the journal alone
+    const history = [
+      { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'first' } },
+      text('one'),
+      { sessionUpdate: 'tool_call', toolCallId: 'old-1', title: 'Edit old.txt', kind: 'edit', status: 'completed', locations: [{ path: path.join(cwd, 'old.txt') }] }
+    ]
+    const { reg, rec } = registered({ loadSession: true, loadPermission: true, history, turns: [[{ update: text('one') }, { stop: 'end_turn' }]] })
+    const { m, spawns } = managerOf([reg], { permissionMode: async () => 'manual' })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'first')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    await lose(m, spawns, id)
+    const told: AcpSessionSignal[] = []
+    m.subscribe((sid, sig) => sid === id && told.push(sig))
+    const before = ins(rec()).length
+    vi.mocked(openAcpConnection).mockClear()
+
+    expect(await m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready' })
+    expect(ins(rec()).slice(before).map((x) => x.method)).toEqual(['initialize', 'session/load'])
+    // A replay of any length has its own deadline, longer than an open's (carried from Task 3)
+    expect(vi.mocked(openAcpConnection).mock.calls[0][0].timeouts?.openMs).toBeGreaterThan(60_000)
+    expect(answersTo(rec(), 'load-perm')).toEqual([{ outcome: 'cancelled' }])
+    expect(m.gate.open(id)).toEqual([])
+    expect(told.some((x) => x.type === 'status' && x.status === 'waiting')).toBe(false)
+    expect(kinds(id)).not.toContain('permission.requested')
+    expect(ofKind(id, 'transport.reconnected')).toEqual([{ generation: 2, via: 'session/load' }])
+
+    // The history is in the journal, marked replayed, after the new generation's start and before it reads ready
+    const gen2 = journal(id).filter((e) => e.generation === 2)
+    const replayed = gen2.filter((e) => e.replayed === true)
+    expect(replayed.map((e) => e.kind)).toEqual(['message.delta', 'message.delta', 'tool.requested'])
+    expect(gen2.indexOf(replayed[0])).toBeGreaterThan(gen2.findIndex((e) => e.kind === 'session.started'))
+    expect(gen2.indexOf(replayed[2])).toBeLessThan(gen2.findIndex((e) => e.kind === 'transport.reconnected'))
+    // ... and nowhere else: the conversation holds each turn once, and no tool of the replay
+    expect(await turnsOf(m, id)).toEqual([
+      ['user', 'first'],
+      ['assistant', 'one']
+    ])
+    expect(m.facts(id)).toMatchObject({ resume: false, load: true })
+  })
+
+  it('without resume or load, resume answers UNSUPPORTED_CAPABILITY naming --checkpoint', async () => {
+    // UA-22: refused before anything is spawned or written
+    const { reg } = registered({ turns: [] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    await until(() => states(id).at(-1) === 'ready>disconnected')
+    const lines = journal(id).length
+
+    const e = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e.code).toBe('UNSUPPORTED_CAPABILITY')
+    expect(e.message).toBe("the agent offers neither session/resume nor session/load: use sessions resume --checkpoint for a new session from this one's record")
+    expect(spawns).toHaveLength(1)
+    expect(m.record(id)).toMatchObject({ lifecycle: 'disconnected', generation: 1 })
+    expect(journal(id)).toHaveLength(lines)
+  })
+
+  it('--checkpoint starts a new session restartOf the old one with the briefing as its first prompt', async () => {
+    // UA-22: a new id, briefed from the old one's journal; the old one is closed and never reads as resumed
+    const { f, reg, rec } = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
+    const { m } = managerOf([reg])
+    const old = await m.create({ agentId: AGENT_ID, cwd, title: 'Parser work', createdBy: 'controller:c1', unattended: 'deny-after-60s' }, { callerBoxed: false })
+    await m.send(old.id, 'fix the parser')
+    await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+    expect(m.record(old.id)!.uncertain).toBe(true)
+    rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
+
+    const row = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+    expect(row.id).toMatch(/^acp_[0-9a-f]{12}$/)
+    expect(row.id).not.toBe(old.id)
+    expect(row).toMatchObject({ restartOf: old.id, title: 'Parser work', agent: old.agent, cwd })
+    expect(m.record(row.id)).toMatchObject({ restartOf: old.id, createdBy: 'controller:c1', unattended: 'deny-after-60s', generation: 1 })
+
+    // The briefing is the only prompt the new session is sent; the interrupted prompt is not sent again on its own
+    const prompts = promptsOf(rec())
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toBe('fix the parser')
+    expect(prompts[1]).toContain('You are continuing an existing Astera session.')
+    expect(prompts[1]).toContain('- fix the parser')
+    expect(prompts[1]).toContain(`Working directory: ${cwd}`)
+    await until(() => m.record(row.id)!.lifecycle === 'ready' && ofKind(row.id, 'turn.finished').length === 1)
+    expect(ofKind(row.id, 'checkpoint.created')).toEqual([{ basis: 'journal', from: old.id, turns: 2 }])
+    const k = kinds(row.id)
+    expect(k.indexOf('checkpoint.created')).toBeGreaterThan(k.indexOf('session.ready'))
+    expect(k.indexOf('checkpoint.created')).toBeLessThan(k.indexOf('turn.started'))
+    expect((await turnsOf(m, row.id)).map(([role]) => role)).toEqual(['user', 'assistant'])
+
+    // The old one: closed through the table, its journal never reconnected, its row not a restart of anything
+    expect(m.record(old.id)).toMatchObject({ lifecycle: 'closed', generation: 1 })
+    expect(states(old.id).slice(-2)).toEqual(['disconnected>closing', 'closing>closed'])
+    expect(ofKind(old.id, 'session.closed')[0]).toMatchObject({ reason: 'checkpoint' })
+    expect(kinds(old.id)).not.toContain('transport.reconnected')
+    expect(m.rows().find((r) => r.id === old.id)).toMatchObject({ lifecycle: 'closed', alive: false })
+    expect(m.rows().find((r) => r.id === old.id)!.restartOf).toBeUndefined()
+
+    // A closed session is restarted again from its record: a second new session, the old one left as it is
+    rewrite(f, { turns: [[{ stop: 'end_turn' }]] })
+    const again = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+    expect(again.id).not.toBe(row.id)
+    expect(again.restartOf).toBe(old.id)
+    expect(m.record(old.id)!.lifecycle).toBe('closed')
+    expect(ofKind(old.id, 'session.closed')).toHaveLength(1)
+  })
+
+  it('a generation that drops loadSession and close updates the record, the facts and the stop path', async () => {
+    // UA-06
+    const { f, reg, rec } = registered({ loadSession: true, sessionCapabilities: { resume: true, close: true }, turns: [] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(m.facts(id)).toMatchObject({ resume: true, load: true })
+    expect(m.record(id)!.capabilities).toMatchObject({ loadSession: true, sessionCapabilities: { resume: true, close: true } })
+    await lose(m, spawns, id)
+    rewrite(f, { ...RESUMING, turns: [] })
+
+    await m.resume(id, { checkpoint: false }, { callerBoxed: false })
+    expect(m.record(id)!.capabilities).toMatchObject({ loadSession: false, sessionCapabilities: { resume: true, close: false } })
+    expect((await onDisk(id))!.capabilities).toMatchObject({ loadSession: false, sessionCapabilities: { close: false } })
+    expect(m.facts(id)).toMatchObject({ resume: true, load: false })
+    const before = ins(rec()).length
+    expect(await m.stop(id)).toEqual({ via: 'kill' })
+    expect(ins(rec()).slice(before).map((x) => x.method)).not.toContain('session/close')
+    await until(() => !pidAlive(spawns[1].proc.pid))
+  })
+
+  it('resume with another local runtime id is refused as runtime', async () => {
+    // UA-23: before anything is spawned, the lifecycle and the generation as they were
+    const { reg } = registered({ ...RESUMING, turns: [] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    fs.writeFileSync(path.join(profilePaths(profileDir).acpSessions, 'runtime-id'), 'loc_ffffffffffffffff')
+
+    const e = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e.code).toBe('BINDING_MISMATCH')
+    expect(e.field).toBe('runtime')
+    expect(e.message).toBe(MISMATCH('runtime'))
+    expect(spawns).toHaveLength(1)
+    expect(m.record(id)).toMatchObject({ lifecycle: 'disconnected', generation: 1 })
+    expect(states(id)).not.toContain('disconnected>recovering')
+  })
+
+  it('resume after the registration was removed is refused as instance', async () => {
+    // UA-23
+    const { reg } = registered({ ...RESUMING, turns: [] })
+    let agents = [reg]
+    const { m, spawns } = managerOf([], { agents: async () => agents })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    agents = []
+
+    const e = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'BINDING_MISMATCH', field: 'instance', message: MISMATCH('instance') })
+    expect(spawns).toHaveLength(1)
+    expect(m.record(id)!.lifecycle).toBe('disconnected')
+    // A checkpoint restart needs the registration too: an agent nobody registers now is not started, and nothing is closed
+    const c = await refusal(m.resume(id, { checkpoint: true }, { callerBoxed: false }))
+    expect(c.code).toBe('NOT_FOUND')
+    expect(m.record(id)!.lifecycle).toBe('disconnected')
+    expect(m.rows()).toHaveLength(1)
+  })
+
+  it("resume after the registration's args changed is refused naming args, and the row keeps its first name", async () => {
+    // Review Focus 3: the person edits the agent in Settings after the session started
+    const { reg } = registered({ ...RESUMING, turns: [] })
+    let agents = [reg]
+    const { m, spawns } = managerOf([], { agents: async () => agents })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    agents = [{ ...reg, name: 'Renamed Agent', args: [...reg.args, '--verbose'] }]
+
+    const e = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'BINDING_MISMATCH', field: 'args', message: MISMATCH('args') })
+    expect(spawns).toHaveLength(1)
+    expect(m.rows()[0].agent).toMatchObject({ instanceId: AGENT_ID, name: 'Fake Agent' })
+    expect(m.record(id)!.binding.args).toEqual(reg.args)
+    // Another command is named as such
+    agents = [{ ...reg, command: `${reg.command}.old` }]
+    expect((await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))).field).toBe('command')
+  })
+
+  it('an agent that answers initialize with another name or version is refused before session/resume', async () => {
+    // UA-23, spec 4.5: checked as the connection's checkHandshake, so the agent is asked nothing past initialize
+    const { f, reg, rec } = registered({ ...RESUMING, turns: [] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    rewrite(f, { ...RESUMING, agentInfo: { name: 'fake-v1', version: '2.0.0' }, turns: [] })
+    const before = ins(rec()).length
+
+    const e = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'BINDING_MISMATCH', field: 'agent-version', message: MISMATCH('agent-version') })
+    expect(ins(rec()).slice(before).map((x) => x.method)).toEqual(['initialize'])
+    expect(spawns).toHaveLength(2)
+    await until(() => !pidAlive(spawns[1].proc.pid))
+    // It got as far as a process: recovering, then unknown with the error, never ready
+    expect(m.record(id)).toMatchObject({ lifecycle: 'unknown', generation: 2 })
+    expect(m.rows()[0].alive).toBe(false)
+    expect(states(id).slice(-2)).toEqual(['disconnected>recovering', 'recovering>unknown'])
+    expect(ofKind(id, 'error').at(-1)).toMatchObject({ code: 'BINDING_MISMATCH', field: 'agent-version', message: MISMATCH('agent-version') })
+    expect(ofKind<{ generation: number }>(id, 'session.started').map((p) => p.generation)).toEqual([1])
+    expect(m.record(id)!.binding).toMatchObject({ agentName: 'fake-v1', agentVersion: '1.0.0' })
+    expect(m.record(id)!.capabilities!.agent).toEqual({ name: 'fake-v1', version: '1.0.0' })
+
+    // Another name, from unknown
+    rewrite(f, { ...RESUMING, agentInfo: { name: 'someone-else', version: '1.0.0' }, turns: [] })
+    const n = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(n.field).toBe('agent-name')
+    expect(m.record(id)).toMatchObject({ lifecycle: 'unknown', generation: 3 })
+    await until(() => !pidAlive(spawns[2].proc.pid))
+  })
+
+  it('resume and --checkpoint under Enforce spawn nothing', async () => {
+    // UA-18: ACP is no sandbox, for a resume and a restart as for a start; a sandboxed caller likewise
+    const { reg } = registered({ ...RESUMING, turns: [] })
+    let mode: 'compatibility' | 'enforce' = 'compatibility'
+    const { m, spawns } = managerOf([reg], { policyMode: async () => mode })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    mode = 'enforce'
+
+    expect((await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))).message).toBe('ENFORCE_UNAVAILABLE: acp-agent')
+    expect((await refusal(m.resume(id, { checkpoint: true }, { callerBoxed: false }))).message).toBe('ENFORCE_UNAVAILABLE: acp-agent')
+    mode = 'compatibility'
+    expect((await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: true }))).message).toBe('SANDBOX_UNAVAILABLE: acp-agent')
+    expect((await refusal(m.resume(id, { checkpoint: true }, { callerBoxed: true }))).message).toBe('SANDBOX_UNAVAILABLE: acp-agent')
+
+    expect(spawns).toHaveLength(1)
+    expect(m.rows()).toHaveLength(1)
+    expect(m.record(id)).toMatchObject({ lifecycle: 'disconnected', generation: 1 })
+  })
+
+  it('resume from ready or running answers 409 naming the lifecycle', async () => {
+    const { reg } = registered({ ...RESUMING, turns: [[{ update: text('slow') }, { sleepMs: 400 }, { stop: 'end_turn' }]] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+
+    const ready = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(ready.code).toBe('BUSY')
+    expect(ready.message).toContain(`session ${id} is ready`)
+    await m.send(id, 'go')
+    const running = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(running.message).toContain(`session ${id} is running`)
+    const restart = await refusal(m.resume(id, { checkpoint: true }, { callerBoxed: false }))
+    expect(restart.code).toBe('BUSY')
+    expect(restart.message).toContain(`session ${id} is running`)
+    expect((await errorOf(m.resume('acp_ffffffffffff', { checkpoint: false }, { callerBoxed: false }))).code).toBe('NOT_FOUND')
+
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    expect(spawns).toHaveLength(1)
+    expect(m.rows()).toHaveLength(1)
+    expect(m.record(id)!.generation).toBe(1)
+  })
+
+  it('a permission request while recovering is refused by the policy, opens no card and does not hang', async () => {
+    // Carried from Task 8: a request read with the resume's answer reaches the gate while the session recovers
+    const heard: Array<{ id?: number | string; result?: unknown }> = []
+    const a = scriptedAgent({
+      on: (msg, say, exit) => {
+        if (msg.method === undefined && msg.id !== undefined) heard.push(msg as { id: number; result: unknown })
+        if (msg.method === 'initialize') {
+          setImmediate(() =>
+            say({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } }, agentInfo: { name: 'scripted', version: '0.1.0' } } })
+          )
+          return true
+        }
+        if (msg.method === 'session/prompt') {
+          setImmediate(() => exit({ exitCode: 1 }))
+          return true
+        }
+        if (msg.method === 'session/resume') {
+          // The answer and a request in one read
+          setImmediate(() => {
+            say({ id: msg.id, result: {} })
+            say({ id: 904, method: 'session/request_permission', params: { sessionId: 's1', ...PERM } })
+          })
+          return true
+        }
+        return undefined
+      }
+    })
+    const seen: string[] = []
+    let m: AcpSessionManager | null = null
+    let id = ''
+    const made = managerOf([a.reg], {
+      spawn: a.factory,
+      permissionMode: async () => {
+        seen.push(m!.record(id)!.lifecycle)
+        return 'manual'
+      }
+    })
+    m = made.m
+    id = (await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })).id
+    await m.send(id, 'go')
+    await until(() => m!.record(id)!.lifecycle === 'disconnected')
+
+    expect(await m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready' })
+    await until(() => heard.some((h) => h.id === 904))
+    expect(seen).toEqual(['recovering'])
+    expect(heard.find((h) => h.id === 904)!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'reject-1' } })
+    expect(m.gate.open(id)).toEqual([])
+    await until(() => ofKind(id, 'permission.resolved').length === 1)
+    expect(ofKind(id, 'permission.resolved')[0]).toMatchObject({ outcome: 'selected', optionId: 'reject-1', by: 'policy' })
+    expect(states(id)).not.toContain('running>awaitingApproval')
+    expect(m.record(id)!.lifecycle).toBe('ready')
+  })
+
+  it('a stop during a resume wins: the new agent is ended, the session closed', async () => {
+    // Carried from Task 7: no orphan process, and the stop is never undone by the resume finishing
+    const a = scriptedAgent({
+      pid: 4245,
+      killMs: 100,
+      on: (msg, say, exit) => {
+        if (msg.method === 'initialize') {
+          setImmediate(() =>
+            say({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } }, agentInfo: { name: 'scripted', version: '0.1.0' } } })
+          )
+          return true
+        }
+        if (msg.method === 'session/prompt') {
+          setImmediate(() => exit({ exitCode: 1 }))
+          return true
+        }
+        // The resume is never answered
+        return msg.method === 'session/resume' ? true : undefined
+      }
+    })
+    const { m, spawns } = managerOf([a.reg], { spawn: a.factory })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'go')
+    await until(() => m.record(id)!.lifecycle === 'disconnected')
+    const resuming = m.resume(id, { checkpoint: false }, { callerBoxed: false }).then(
+      () => null,
+      (e: unknown) => e as Error & { code?: string }
+    )
+    await until(() => spawns.length === 2 && m.record(id)!.lifecycle === 'recovering')
+
+    expect(await m.stop(id)).toEqual({ via: 'kill' })
+    const e = await resuming
+    expect(e).toBeInstanceOf(Error)
+    expect(e!.code).toBe('CANCELED')
+    expect(a.procs[1].killed).toBe(true)
+    expect(a.procs[1].exitedAt).not.toBeNull()
+    expect(m.record(id)!.lifecycle).toBe('closed')
+    expect(states(id).slice(-4)).toEqual(['disconnected>recovering', 'recovering>unknown', 'unknown>closing', 'closing>closed'])
+    // A closed session is not resumed again
+    expect((await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))).code).toBe('BUSY')
+    expect(spawns).toHaveLength(2)
+  })
+
+  it('a resume the Host disposes under spawns nothing', async () => {
+    // Carried from Task 7: no spawn after dispose
+    const a = scriptedAgent({
+      on: (msg, say, exit) => {
+        if (msg.method === 'initialize') {
+          setImmediate(() =>
+            say({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } }, agentInfo: { name: 'scripted', version: '0.1.0' } } })
+          )
+          return true
+        }
+        if (msg.method !== 'session/prompt') return undefined
+        setImmediate(() => exit({ exitCode: 1 }))
+        return true
+      }
+    })
+    let asked = false
+    let hold: Promise<void> | null = null
+    let release: () => void = () => {}
+    const { m, spawns } = managerOf([a.reg], {
+      spawn: a.factory,
+      agents: async () => {
+        if (hold) {
+          asked = true
+          await hold
+        }
+        return [a.reg]
+      }
+    })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'go')
+    await until(() => m.record(id)!.lifecycle === 'disconnected')
+    hold = new Promise<void>((r) => (release = r))
+    const resuming = m.resume(id, { checkpoint: false }, { callerBoxed: false }).then(
+      () => null,
+      (e: unknown) => e as Error & { code?: string }
+    )
+    await until(() => asked)
+    const disposing = m.dispose()
+    release()
+    await disposing
+    const e = await resuming
+    expect(e).toBeInstanceOf(Error)
+    expect(e!.code).toBe('CANCELED')
+    expect(spawns).toHaveLength(1)
+    expect((await onDisk(id))?.lifecycle).toBe('disconnected')
+  })
+})

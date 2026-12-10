@@ -15,14 +15,16 @@
 //   when it writes the chat, else by the Runtime's own app (review I2), which is the usual case under N17.
 // - An ACP agent session (S5 Task 9, `acp_` ids): the four above answer it from the Host's ACP session manager and its
 //   permission gate, and `sessions-cancel { id }` (its turn) and `sessions-option { id, config, value }` (one of its config
-//   options) are changes of it alone. The CLI's `sessions stop` ends only an ACP session; another id from a caller that is
-//   not a controller is refused. An agent caller reaches only the ACP sessions it started (ADR-UA-11, preflight finding
-//   33), and an answer is a person's (answerRefusal) whoever asks.
+//   options) are changes of it alone, and so is `sessions-resume { id, checkpoint? }` (S5 Task 10: the session again, or
+//   with --checkpoint a new one briefed from its record; a sandboxed caller is refused there, as at a start). The CLI's
+//   `sessions stop` ends only an ACP session; another id from a caller that is not a controller is refused. An agent
+//   caller reaches only the ACP sessions it started (ADR-UA-11, preflight finding 33), and an answer is a person's
+//   (answerRefusal) whoever asks.
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSessions } from './sessions'
 import type { HostChats } from './hostChats'
-import { acpScopeRefusal, agentCaller, answerRefusal, outsideSandbox, promptRefusal, type HostSession, type RuleCaller } from '../core/orchestration/command'
+import { acpScopeRefusal, acpStartRefusal, agentCaller, answerRefusal, outsideSandbox, promptRefusal, type HostSession, type RuleCaller } from '../core/orchestration/command'
 import type { AcpSessionManager } from './acpSessions'
 import type { AcpPermissionGate } from './acpPermissions'
 import type { AcpConfigOption } from '../core/acp/connection'
@@ -48,7 +50,9 @@ export const REMOTE_SESSION_CHANGES: ReadonlySet<string> = new Set([
   'sessions-answer',
   // S5 Task 9: an ACP agent session's turn cancelled, and one of its config options set
   'sessions-cancel',
-  'sessions-option'
+  'sessions-option',
+  // S5 Task 10: an ACP agent session resumed, or restarted from its record
+  'sessions-resume'
 ])
 
 /** Who asks, from orch.ts: the agent rules' caller (its session dropped for a controller and a plugin there) and whether
@@ -59,7 +63,7 @@ export interface RemoteSessionCaller {
 }
 
 /** The Host's ACP session manager as these reads and changes use it (host/acpSessions.ts). */
-export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts' | 'turnOf' | 'conversation' | 'cancel' | 'stop' | 'setOption'> & {
+export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts' | 'turnOf' | 'conversation' | 'cancel' | 'stop' | 'setOption' | 'resume'> & {
   record(id: string): { createdBy?: string; configOptions?: AcpConfigOption[] } | undefined
   gate: Pick<AcpPermissionGate, 'open' | 'answer'>
 }
@@ -310,6 +314,23 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           throw e
         }
       }
+      if (cmd === 'sessions-resume') {
+        if (args.checkpoint !== undefined && typeof args.checkpoint !== 'boolean') return bad('sessions-resume takes --checkpoint as a switch, with no value')
+        try {
+          // The manager refuses a sandboxed caller, as a start does: ACP is no sandbox (UA-18)
+          const row = await acp.resume(id, { checkpoint: args.checkpoint === true }, { callerBoxed: caller?.boxed === true })
+          marked()
+          return { status: 200, body: row }
+        } catch (e) {
+          // A refusal keeps its code: the binding's field, a resume the agent cannot do, the lifecycle; the spawn path's
+          // own (Enforce, the sandbox, the registration, the folder, the agent's start) are a start's
+          const code = codeOf(e)
+          if (code === 'BINDING_MISMATCH') return { status: 409, body: { error: messageOf(e), code, field: (e as { field?: unknown }).field } }
+          if (code === 'UNSUPPORTED_CAPABILITY') return { status: 409, body: { error: messageOf(e), code } }
+          if (code === 'BUSY') return { status: 409, body: { error: messageOf(e) } }
+          return acpStartRefusal(e)
+        }
+      }
       if (cmd === 'sessions-stop') {
         const r = await acp.stop(id)
         if (r.via === 'already-closed') return ended(id)
@@ -370,7 +391,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const refused = !caller ? null : (cmd === 'sessions-answer' ? answerRefusal(caller) : null) ?? acpScopeRefusal(acp, caller, args.id)
       return refused ?? acpChanges(acp, cmd, args.id, args, marked, from)
     }
-    if (cmd === 'sessions-cancel' || cmd === 'sessions-option') {
+    if (cmd === 'sessions-cancel' || cmd === 'sessions-option' || cmd === 'sessions-resume') {
       if (!(await find(args.id))) return notFound(args.id)
       return bad(`${cmd} is for an agent session started with --agent; ${args.id} is not one`)
     }

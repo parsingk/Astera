@@ -1518,10 +1518,10 @@ export function acpScopeRefusal(acp: Pick<AcpSessionsPort, 'has' | 'record'>, ca
 }
 
 /** What `sessions create --agent` answers when the Host's ACP session manager refused or the agent did not start (S5
- *  Task 9). Enforce and a sandboxed caller are 409 with their code (ACP is no sandbox, UA-18); an unknown registration
- *  is 404; a start failure is 424 with the agent's error code and name, and a sign-in is said as what to do (the app
- *  words the code itself). */
-function acpStartRefusal(e: unknown): Reply {
+ *  Task 9), and `sessions resume` for the same refusals (Task 10, host/remoteSessions.ts). Enforce and a sandboxed caller
+ *  are 409 with their code (ACP is no sandbox, UA-18); an unknown registration is 404; a start failure is 424 with the
+ *  agent's error code and name, and a sign-in is said as what to do (the app words the code itself). */
+export function acpStartRefusal(e: unknown): Reply {
   const message = e instanceof Error ? e.message : String(e)
   const code = (e as { code?: unknown } | null)?.code
   const agent = (e as { agent?: unknown } | null)?.agent

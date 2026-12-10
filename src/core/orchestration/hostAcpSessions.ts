@@ -9,6 +9,8 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
   switch (cmd) {
     case 'sessions-cancel':
     case 'sessions-option':
+    // S5 Task 10: an agent session's own command too; the Host answers an id that is no agent session 400
+    case 'sessions-resume':
       return true
     case 'sessions-create':
       return args.agent !== undefined

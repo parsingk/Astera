@@ -344,7 +344,13 @@ describe('공개 표면 — 두 낱말 명령', () => {
     expect(parseArgs(['sessions', 'stop', '--id', 'acp_0123456789ab'])).toMatchObject({ cmd: 'sessions-stop', args: { id: 'acp_0123456789ab' } })
     // Flags only: the id is never a loose word
     expect(parseArgs(['sessions', 'stop', 'acp_0123456789ab'])).toEqual({ error: 'unexpected argument: acp_0123456789ab' })
-    expect(parseArgs(['sessions'])).toEqual({ error: 'sessions needs one of: list, read, send, create, cancel, option, stop' })
+    expect(parseArgs(['sessions'])).toEqual({ error: 'sessions needs one of: list, read, send, create, cancel, option, stop, resume' })
+    // S5 Task 10: resume, natively or from the record with --checkpoint (a switch)
+    expect(parseArgs(['sessions', 'resume', '--id', 'acp_0123456789ab'])).toMatchObject({ cmd: 'sessions-resume', args: { id: 'acp_0123456789ab' } })
+    expect(parseArgs(['sessions', 'resume', '--id', 'acp_0123456789ab', '--checkpoint'])).toMatchObject({
+      cmd: 'sessions-resume',
+      args: { id: 'acp_0123456789ab', checkpoint: true }
+    })
   })
 
   // 코디네이터 전용 명령은 한 낱말 그대로다 — 개명이 가이드 재작성만 사고 아무것도 주지 않는다

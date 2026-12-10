@@ -83,7 +83,7 @@ describe('mcpRefusal', () => {
 
   it('an ACP agent session’s cancel, option and stop are not MCP’s (S5 Task 9: MCP is unchanged)', () => {
     for (const sessions of [false, true])
-      for (const cmd of ['sessions-cancel', 'sessions-option', 'sessions-stop'])
+      for (const cmd of ['sessions-cancel', 'sessions-option', 'sessions-stop', 'sessions-resume'])
         expect(mcpRefusal(cmd, 'control', sessions, false)?.status).toBe(403)
   })
 

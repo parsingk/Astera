@@ -1244,6 +1244,15 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       "Cancels its turn if one runs, asks the agent to close the session when it offers that, and ends its process; `via` says which (session/close or kill). The session stays listed as closed, with its journal. A session already closed is 6. A terminal or chat session started on an account is 2: end it in the app. From inside another agent session it is refused with 5. With --request-id a retry is not stopped twice.",
     flags: [ID('<sessionId>', 'the agent session to end (from `sessions list --acp`)')]
   },
+  'sessions-resume': {
+    summary: 'bring back an agent session started with --agent that lost its agent',
+    detail:
+      "Resumes a disconnected or unknown session in place: its agent is started again and asked for the same conversation (session/resume, else session/load, whose replay is recorded and never run again), and the row answered is the same session, ready. Only with what it was started with: the same registered agent, command and args, this machine, the same folder, and an agent that names the same name and version; anything else is 6 with `code` BINDING_MISMATCH and the `field` that differs. An agent that offers neither way back is 6 with UNSUPPORTED_CAPABILITY. With --checkpoint the session is closed instead (when it is not) and a new one is started with the same agent and folder, `restartOf` it, whose first and only prompt is a briefing made from the old one's record; that works from failed and closed too, and the row answered is the new session's. A session that is running or ready is 6. Under Enforce, or from inside a sandboxed session, nothing is started and it is 6. From inside another agent session it is refused with 5.",
+    flags: [
+      ID('<sessionId>', 'the agent session (from `sessions list --acp`)'),
+      { name: 'checkpoint', about: "start a new session from this one's record instead of resuming it" }
+    ]
+  },
   'chats-pending': {
     summary: 'the permission prompts and questions chat sessions are waiting on',
     detail:

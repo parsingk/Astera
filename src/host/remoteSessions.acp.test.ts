@@ -16,10 +16,12 @@ import { emptyState } from '../core/orchestration/state'
 import type { HostSession } from '../core/orchestration/command'
 import type { ControllerPrincipal, OrchCaller } from '../core/host/orchProtocol'
 import type { AcpConfigOption } from '../core/acp/connection'
+import { BindingRefused, UNSUPPORTED_RESUME } from './acpResume'
 
 const NOW = '2026-12-10T00:00:00.000Z'
 const ACP = 'acp_0123456789ab'
 const THEIRS = 'acp_ba9876543210'
+const RESTARTED = 'acp_fedcba987654'
 
 let dir: string
 beforeEach(async () => {
@@ -58,6 +60,7 @@ const stubManager = (o: { stopVia?: 'session/close' | 'kill' | 'already-closed' 
     cancel: vi.fn(async () => ({ outcome: 'confirmed' as const })),
     stop: vi.fn(async () => ({ via: o.stopVia ?? ('session/close' as const) })),
     setOption: vi.fn(async () => options),
+    resume: vi.fn(async (id: string): Promise<HostSession> => row(id)),
     gate: {
       open: vi.fn(() => [card]),
       answer: vi.fn(() => ({ answered: true as const }))
@@ -65,7 +68,7 @@ const stubManager = (o: { stopVia?: 'session/close' | 'kill' | 'already-closed' 
   }
 }
 
-const rig = (o: { stopVia?: 'session/close' | 'kill' | 'already-closed' } = {}) => {
+const rig = (o: { stopVia?: 'session/close' | 'kill' | 'already-closed'; sandboxed?: string } = {}) => {
   const killed: string[] = []
   const pty = { pid: 1, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => void killed.push('pty-1'), pause: () => {}, resume: () => {} }
   const ptys = new PtyRegistry({ spawn: () => pty as unknown as RegistryPty, log: () => {}, bootId: 'b' })
@@ -97,7 +100,8 @@ const rig = (o: { stopVia?: 'session/close' | 'kill' | 'already-closed' } = {}) 
     onState: () => {},
     log: () => {},
     sessions: { ...sessions, sendChat: async () => {}, serial: (_id, run) => run() },
-    remoteSessions: remote
+    remoteSessions: remote,
+    ...(o.sandboxed !== undefined ? { sessionSandboxed: (id: string) => id === o.sandboxed } : {})
   })
   const controller = (clientId: string, kind: ControllerPrincipal['kind']): OrchCaller =>
     ({ role: 'controller', principal: { clientId, name: 'laptop', permission: 'full-control', kind, surface: 'desktop' }, toOthers: () => {} }) as OrchCaller
@@ -208,5 +212,69 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
     // Its own, and a person's controller, are answered
     expect((await h.call('sessions-facts', { id: ACP }, mine)).status).toBe(200)
     expect((await h.call('sessions-facts', { id: THEIRS }, h.controller('c3', 'person'))).status).toBe(200)
+  })
+})
+
+// S5 Task 10: `sessions-resume { id, checkpoint? }` resumes an ACP session natively, or with --checkpoint starts a new one
+// briefed from its record; a change answered here, held to the agent rules and the caller's sandbox like the others.
+describe('sessions-resume through remoteSessions (S5 Task 10)', () => {
+  it('sessions-resume answers through change() and a paired controller may send it', async () => {
+    expect(REMOTE_SESSION_CHANGES.has('sessions-resume')).toBe(true)
+    const h = rig()
+    let marks = 0
+    const marked = () => void (marks += 1)
+    expect(await h.remote.change('sessions-resume', { id: ACP }, marked)).toEqual({ status: 200, body: row(ACP) })
+    expect(h.acp.resume).toHaveBeenLastCalledWith(ACP, { checkpoint: false }, { callerBoxed: false })
+    // --checkpoint answers the new session's row
+    h.acp.resume.mockResolvedValueOnce({ ...row(RESTARTED), restartOf: ACP })
+    expect(await h.remote.change('sessions-resume', { id: ACP, checkpoint: true }, marked)).toEqual({ status: 200, body: { ...row(RESTARTED), restartOf: ACP } })
+    expect(h.acp.resume).toHaveBeenLastCalledWith(ACP, { checkpoint: true }, { callerBoxed: false })
+    expect(marks).toBe(2)
+
+    // --checkpoint is a switch; and an id that is no agent session is said as such
+    const flag = (await h.remote.change('sessions-resume', { id: ACP, checkpoint: 'yes' }, marked))!
+    expect(flag.status).toBe(400)
+    expect(error(flag)).toContain('--checkpoint')
+    const other = (await h.remote.change('sessions-resume', { id: 'ses-1' }, marked))!
+    expect(other).toEqual({ status: 400, body: { error: 'sessions-resume is for an agent session started with --agent; ses-1 is not one' } })
+    expect((await h.remote.change('sessions-resume', { id: 'acp_000000000000' }, marked))!.status).toBe(404)
+
+    // Each refusal keeps its code: the binding's field, a resume the agent cannot do, the lifecycle, the policy
+    const refusals: Array<[unknown, number, Record<string, unknown>]> = [
+      [new BindingRefused('args'), 409, { error: new BindingRefused('args').message, code: 'BINDING_MISMATCH', field: 'args' }],
+      [Object.assign(new Error(UNSUPPORTED_RESUME), { code: 'UNSUPPORTED_CAPABILITY' }), 409, { error: UNSUPPORTED_RESUME, code: 'UNSUPPORTED_CAPABILITY' }],
+      [Object.assign(new Error(`session ${ACP} is ready: only a disconnected or unknown session is resumed`), { code: 'BUSY' }), 409, { error: `session ${ACP} is ready: only a disconnected or unknown session is resumed` }],
+      [new Error('ENFORCE_UNAVAILABLE: acp-agent'), 409, { error: 'ENFORCE_UNAVAILABLE: acp-agent', code: 'ENFORCE_UNAVAILABLE' }],
+      [new Error('SANDBOX_UNAVAILABLE: acp-agent'), 409, { error: 'SANDBOX_UNAVAILABLE: acp-agent', code: 'SANDBOX_UNAVAILABLE' }],
+      [Object.assign(new Error('no agent is registered as ext_0000abcd'), { code: 'NOT_FOUND' }), 404, { error: 'no agent is registered as ext_0000abcd' }],
+      [Object.assign(new Error('the agent did not offer session/resume'), { code: 'UNSUPPORTED_CAPABILITY', agent: 'Gemini' }), 409, { error: 'the agent did not offer session/resume', code: 'UNSUPPORTED_CAPABILITY' }],
+      [Object.assign(new Error('Gemini 0.1 is too old'), { code: 'UNSUPPORTED_VERSION', agent: 'Gemini' }), 424, { error: 'Gemini 0.1 is too old', code: 'UNSUPPORTED_VERSION', agent: 'Gemini' }],
+      [Object.assign(new Error('the Host is shutting down'), { code: 'CANCELED' }), 409, { error: 'the Host is shutting down', code: 'CANCELED' }]
+    ]
+    for (const [e, status, body] of refusals) {
+      h.acp.resume.mockRejectedValueOnce(e)
+      expect(await h.remote.change('sessions-resume', { id: ACP }, marked), String(body.error)).toEqual({ status, body })
+    }
+    expect(marks).toBe(2)
+
+    // Through the Host's command entry: a person's controller may send it, an agent controller only for its own session
+    expect((await h.call('sessions-resume', { id: ACP }, h.controller('c1', 'person'))).status).toBe(200)
+    expect((await h.call('sessions-resume', { id: ACP, checkpoint: true }, h.controller('c1', 'agent'))).status).toBe(200)
+    const theirs = await h.call('sessions-resume', { id: THEIRS }, h.controller('c1', 'agent'))
+    expect(theirs.status).toBe(403)
+    expect(error(theirs)).toContain(THEIRS)
+    expect(h.acp.resume).not.toHaveBeenCalledWith(THEIRS, expect.anything(), expect.anything())
+  })
+
+  it('sessions-resume from a sandboxed session is passed on as boxed, so the manager refuses it', async () => {
+    // UA-18: orch.ts gives every remote change its caller's sandbox (remoteCallerOf)
+    const h = rig({ sandboxed: 'ses-1' })
+    // The session ses-1's shell started it, so the agent rules let it through to the manager
+    const base = h.acp.record
+    h.acp.record = (id: string) => (id === ACP ? { ...base(id)!, createdBy: 'ses-1' } : base(id))
+    await h.call('sessions-resume', { id: ACP, checkpoint: true }, h.cli, 'ses-1')
+    expect(h.acp.resume).toHaveBeenLastCalledWith(ACP, { checkpoint: true }, { callerBoxed: true })
+    await h.call('sessions-resume', { id: ACP }, h.cli, '')
+    expect(h.acp.resume).toHaveBeenLastCalledWith(ACP, { checkpoint: false }, { callerBoxed: false })
   })
 })

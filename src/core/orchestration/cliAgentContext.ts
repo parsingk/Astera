@@ -730,7 +730,9 @@ const NOT_SWITCHED = [
   // remote session changes (src/host/remoteSessions.ts) before the switch, as a controller's are
   'sessions-cancel',
   'sessions-option',
-  'sessions-stop'
+  'sessions-stop',
+  // S5 Task 10: an ACP agent session resumed or restarted from its record, a remote session change too
+  'sessions-resume'
 ] as const satisfies readonly AgentCommand[]
 
 /**

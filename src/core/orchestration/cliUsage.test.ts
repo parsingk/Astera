@@ -498,6 +498,20 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     for (const cmd of ['sessions-cancel', 'sessions-option', 'sessions-stop'] as const) expect(OPERANDS[cmd], cmd).toBeUndefined()
     expect((USAGE['sessions-option'].flags ?? []).filter((f) => f.required).map((f) => f.name)).toEqual(['id', 'config', 'value'])
   })
+
+  // S5 Task 10: an ACP agent session resumed natively, or restarted from its record with --checkpoint
+  it('sessions resume takes the session by --id and --checkpoint as a switch', () => {
+    expect(check('sessions resume --id acp_0123456789ab')).toBeNull()
+    expect(check('sessions resume --id acp_0123456789ab --checkpoint')).toBeNull()
+    expect(check('sessions resume --id acp_0123456789ab --force')).toMatch(/does not take --force/)
+    expect(OPERANDS['sessions-resume']).toBeUndefined()
+    const flags = USAGE['sessions-resume'].flags ?? []
+    expect(flags.map((f) => [f.name, f.required === true, f.value ?? null])).toEqual([
+      ['id', true, '<sessionId>'],
+      ['checkpoint', false, null]
+    ])
+    expect(USAGE['sessions-resume'].detail).toContain('--checkpoint')
+  })
 })
 
 // 문서·가이드·스킬이 가르치는 줄이 전부 이 파서와 위의 검사를 지난다. 에이전트와 사람은 이 줄들을

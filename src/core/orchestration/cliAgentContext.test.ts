@@ -225,7 +225,9 @@ const NOT_SWITCHED = [
   // remote session changes (src/host/remoteSessions.ts) before the switch
   'sessions-cancel',
   'sessions-option',
-  'sessions-stop'
+  'sessions-stop',
+  // S5 Task 10: an ACP agent session resumed or restarted from its record, a remote session change too
+  'sessions-resume'
 ]
 
 describe('agent-context — 명령 집합은 handleCommand 가 실제로 가르는 것이다', () => {

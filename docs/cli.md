@@ -1023,6 +1023,7 @@ astera sessions create [--account <accountId>] [--agent-profile <id|name>] [--ag
 astera sessions cancel --id <sessionId>
 astera sessions option --id <sessionId> --config <id> --value <value>
 astera sessions stop   --id <sessionId>
+astera sessions resume --id <sessionId> [--checkpoint]
 
 astera chats pending   [--session <sessionId>]
 astera chats answer    --id <promptId> [--allow | --deny] [--session <sessionId>]
@@ -2475,6 +2476,8 @@ astera sessions send --id acp_0123456789ab --text "now run the tests" --wait
 astera sessions cancel --id acp_0123456789ab
 astera sessions option --id acp_0123456789ab --config mode --value code
 astera sessions stop --id acp_0123456789ab
+astera sessions resume --id acp_0123456789ab
+astera sessions resume --id acp_0123456789ab --checkpoint
 ```
 
 - `--account`, `--agent-profile`, `--roll-accounts` and `--kind terminal` are a 2 beside it, and so is an
@@ -2494,8 +2497,25 @@ astera sessions stop --id acp_0123456789ab
   it does not offer is a 2 naming what it offers. **`sessions stop`** ends the session (`via` is
   `session/close` or `kill`) and keeps it listed as `closed`. A terminal or chat session on an account is a
   2 for all three: end it in Astera.
+- **`sessions resume`** brings back a session that lost its agent (`disconnected`, or `unknown` after a
+  cancel that did not land): the agent is started again and asked for the same conversation, by
+  `session/resume` or else `session/load`, and the row it answers is the same session, `ready`. What a
+  `session/load` replays is kept in the session's record and nothing in it is run or asked again. It
+  resumes only what the session was started with: the same registered agent with the same command and
+  args, this machine, the same folder, and an agent that names the same name and version. Anything else
+  is a 6 with `code` `BINDING_MISMATCH` and the `field` that differs (`instance`, `command`, `args`,
+  `runtime`, `cwd`, `agent-name` or `agent-version`), and an agent that offers neither way back is a 6
+  with `UNSUPPORTED_CAPABILITY`. A refusal found before the agent is started changes nothing; a resume
+  that fails once it was started leaves the session `unknown`. A session that is `ready` or running is
+  a 6 naming its lifecycle.
+- **`sessions resume --checkpoint`** does not resume: it closes the session (when it is not closed) and
+  starts a new one with the same agent and folder, `restartOf` the old one, whose only prompt is a
+  briefing made from the old one's record (what was asked, the files it edited, the folder's git state
+  and its last turns). The interrupted prompt is not sent again on its own. It works from `failed` and
+  `closed` too, answers the new session's row, and is refused as a start is (Enforce, a sandboxed
+  session, an agent nobody registers now).
 - **From inside an agent session, the agent sessions it started are its own**: it lists, reads, sends to,
-  cancels and stops those, and any other agent session is a 5 naming its id.
+  cancels, resumes and stops those, and any other agent session is a 5 naming its id.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

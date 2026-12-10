@@ -9,6 +9,10 @@ const ACP = 'acp_0123456789ab'
 const ROUTED: [string, Record<string, unknown>, boolean][] = [
   ['sessions-cancel', { id: ACP }, true],
   ['sessions-option', { id: ACP, config: 'mode', value: 'ask' }, true],
+  // S5 Task 10: an agent session's own command, as cancel and option are; the Host answers another id 400
+  ['sessions-resume', { id: ACP }, true],
+  ['sessions-resume', { id: ACP, checkpoint: true }, true],
+  ['sessions-resume', { id: 'sess_1' }, true],
   ['sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' }, true],
   ['sessions-create', { account: 'acc_c', cwd: 'D:/p' }, false],
   ['sessions-list', { acp: true }, true],
