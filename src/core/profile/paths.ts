@@ -95,6 +95,8 @@ export interface ProfilePaths {
   /** When this release first ran on the profile (lifecycle plan ruling 2): `{ version, since }`, the start of every
    *  history it began recording. */
   findingsHistory: string
+  /** The ACP conversation sessions' folder: `registry.json`, the local `runtime-id` and one journal per session. */
+  acpSessions: string
 }
 
 export function profilePaths(profileDir: string): ProfilePaths {
@@ -110,6 +112,7 @@ export function profilePaths(profileDir: string): ProfilePaths {
     extensionUses: path.join(profileDir, 'extension-uses'),
     enforceEvents: path.join(profileDir, 'enforce'),
     findingsIgnored: path.join(profileDir, 'findings-ignored.json'),
-    findingsHistory: path.join(profileDir, 'findings-history.json')
+    findingsHistory: path.join(profileDir, 'findings-history.json'),
+    acpSessions: path.join(profileDir, 'acp-sessions')
   }
 }

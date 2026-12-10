@@ -2,7 +2,7 @@
 // was given, so a dev profile and the installed one never share it.
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
-import { extensionPaths } from './paths'
+import { extensionPaths, profilePaths } from './paths'
 
 describe('extensionPaths', () => {
   it('puts every extension path under the profile', () => {
@@ -30,5 +30,12 @@ describe('extensionPaths', () => {
     const prod = Object.values(extensionPaths(path.join('C:', 'r', 'astera')))
     const dev = Object.values(extensionPaths(path.join('C:', 'r', 'astera-dev')))
     for (const d of dev) for (const p of prod) expect(d.startsWith(p + path.sep) || d === p).toBe(false)
+  })
+})
+
+describe('profilePaths', () => {
+  it('keeps the ACP session registry folder under the profile', () => {
+    const p = path.join('C:', 'r', 'astera')
+    expect(profilePaths(p).acpSessions).toBe(path.join(p, 'acp-sessions'))
   })
 })
