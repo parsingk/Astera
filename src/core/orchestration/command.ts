@@ -2206,7 +2206,9 @@ const checkNamesOf = (v: unknown): string[] | null => {
 async function changedPathsOf(deps: OrchServerDeps, s: OrchState, task: Task, revision: number | undefined): Promise<ChangedPathsReading | undefined> {
   const last = reportedAttemptOf(s, task.id, revision)
   if (last === undefined || task.runId === undefined) return undefined
-  const range = last.git?.base !== undefined && last.git.head !== undefined && last.endedAt !== undefined ? last.git : undefined
+  // Its range is only read once it has ended: until then it is not that none was recorded
+  if (last.endedAt === undefined) return { unavailable: 'changed paths are unknown: the attempt has not ended yet' }
+  const range = last.git?.base !== undefined && last.git.head !== undefined ? last.git : undefined
   if (range === undefined) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
   const one = attemptRanges(s, task.runId, last.id)
   if (one === null || one.parts.length === 0) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
@@ -4808,6 +4810,11 @@ export async function handleCommand(
           return denied(
             `terminal ${terminal} is a session of ${prevRunId ? `run ${prevRunId}` : 'no known run'}, ` +
               `not of run ${run.id}. --terminal reuses only a session of the same run; start a fresh worker instead`
+          )
+        // An external agent's attempt (acp:...) has no terminal: said so here, not as the provider mismatch its placeholder would be
+        if (prev.externalAgent !== undefined || prev.externalReviewer !== undefined || prev.sessionId.startsWith('acp:'))
+          return conflict(
+            `terminal ${terminal} is the session of the external agent ${(prev.externalAgent ?? prev.externalReviewer)?.name || (prev.externalAgent ?? prev.externalReviewer)?.id || 'an external agent'}, not a terminal; an external agent's attempt cannot be reused with --terminal, start a fresh worker instead`
           )
         terminalCwd = prev.cwd
         terminalProvider = prev.provider

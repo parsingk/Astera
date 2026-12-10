@@ -2372,6 +2372,26 @@ describe('handleCommand — worker-start × OrchCoordinator 통합 배선', () =
     expect(deps.getState().tasks.find((t) => t.id === mine)!.status).toBe(before)
   })
 
+  // Universal agents Task 21c: an external agent's attempt has no terminal to type into
+  it('--terminal naming an external agent’s session is refused early, saying so, and types nothing', async () => {
+    const writes: string[] = []
+    const deps = makeWiredDeps({ writeToSession: (id) => void writes.push(id) })
+    const first = await seedTask(deps)
+    await finishOnce(deps, first)
+    const s2 = deps.getState()
+    const template = s2.dispatches.find((d) => d.taskId === first)!
+    await deps.setState({ ...s2, dispatches: [...s2.dispatches, { ...template, id: 'dsp_ext1', sessionId: 'acp:work-1', provider: 'claude', accountId: '', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }] })
+    const next = await call(deps, 'task-create', { account: 'acc1', runId: runOf(deps, first), title: 'n', spec: 's' })
+    writes.length = 0
+    const r = await call(deps, 'worker-start', { taskId: (next.body as { id: string }).id, agent: 'codex', account: 'acc1', worktree: 'current', terminal: 'acp:work-1' })
+    expect(r.status).toBe(409)
+    const msg = JSON.stringify(r.body)
+    expect(msg).toContain('external agent')
+    expect(msg).toContain('Antigravity')
+    expect(msg).not.toContain('terminal is claude')
+    expect(writes).toHaveLength(0)
+  })
+
   it('어느 Dispatch 도 쓰지 않은 세션은 지금처럼 404 다', async () => {
     const deps = makeWiredDeps()
     const taskId = await seedTask(deps)
@@ -12356,6 +12376,14 @@ describe('tasks-result (task-result)', () => {
       const unrecorded = await readOver(state(), async () => [file('never.ts')])
       expect(unrecorded.observed.changedPaths).toEqual([])
       expect(unrecorded.limitations).toContain('changed paths are unknown: the attempt recorded no commit range; see refs.diff')
+    })
+
+    it('says the attempt has not ended yet when it is still running, not that it recorded no range (Task 21c)', async () => {
+      const running = { ...state(), dispatches: state().dispatches.map((d) => (d.id === 'dA2' ? { ...d, outcome: undefined, endedAt: undefined, git: { base: 'b2', head: 'h2' } } : d)) } as OrchState
+      const body = await readOver(running, async () => [file('never.ts')])
+      expect(body.observed.changedPaths).toEqual([])
+      expect(body.limitations).toContain('changed paths are unknown: the attempt has not ended yet; see refs.diff')
+      expect(body.limitations.join(' ')).not.toContain('recorded no commit range')
     })
 
     it('says when git listed more paths than are shown', async () => {
