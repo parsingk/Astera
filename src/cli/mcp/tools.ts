@@ -743,7 +743,7 @@ const LISTED_TOOLS: ToolDef[] = [
     title: 'Get task output',
     readOnly: true,
     cmd: 'tasks-output',
-    description: `What the latest worker of a Task printed, counted from the end: skip skipLines newest lines and return the next lines older ones, oldest first; more: true says older lines remain. Anything that looks like a secret is redacted. Worker output exists only while the process that started the worker runs, and only its last 64 KB: after Astera restarts, recorded: false says there is none. Needs MCP access "Read only" or "Read and control".`,
+    description: `What the latest worker of a Task printed, counted from the end: skip skipLines newest lines and return the next lines older ones, oldest first; more: true says older lines remain. Anything that looks like a secret is redacted. An account worker's output exists only while the process that started the worker runs, and only its last 64 KB: after Astera restarts, recorded: false says there is none. An external agent's attempt is read from its turn log, also its last 64 KB, which Astera keeps on disk and which stays after a restart. Needs MCP access "Read only" or "Read and control".`,
     inputSchema: {
       taskId: id,
       skipLines: z.number().int().min(0).optional().describe('Newest lines to skip (default 0).'),

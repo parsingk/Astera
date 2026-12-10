@@ -29,6 +29,7 @@ import { runningRunCount } from '../core/orchestration/running'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { transcriptFileOf } from '../core/orchestration/exec/externalReview'
+import { readExternalLogTail } from '../core/orchestration/exec/externalLogTail'
 import { coordinatorReleaseOf } from '../core/orchestration/exec/releaseDefer'
 import type { ControllerKind, OrchCall, OrchCaller } from '../core/host/orchProtocol'
 import { mcpRefusal } from '../core/host/mcpGate'
@@ -966,12 +967,8 @@ export function createHostOrch(a: {
       // An external agent's turn log is a file this Host's driver writes in its own profile (exec/externalWork.ts), so
       // `tasks-output` reads it here, with no app. A log that is not there is null; any other failure throws.
       readExternalLog: async ({ taskId, dispatchId }) => {
-        try {
-          return await readFile(transcriptFileOf(path.join(a.profileDir, 'orch', 'specs'), taskId, dispatchId), 'utf8')
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
-          throw e
-        }
+        // Its last 64 KB, as a terminal's tail is (universal agents Task 21c), never the whole file
+        return await readExternalLogTail(transcriptFileOf(path.join(a.profileDir, 'orch', 'specs'), taskId, dispatchId))
       },
       ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
       ...(a.jobSources ? { jobSources: a.jobSources } : {}),
