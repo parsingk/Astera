@@ -33,14 +33,18 @@ describe('built-in agent catalog', () => {
     }
   })
 
-  it('the only supported ACP capabilities are the two real-account records: Antigravity as worker (PoC-A) and OpenCode cancel', () => {
+  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A) and in a conversation session (S5 real run), and OpenCode cancel', () => {
     const supported: string[] = []
     for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
       const { roles, ...rest } = e.capabilities
       for (const [k, c] of [...Object.entries(roles), ...Object.entries(rest)] as [string, Capability<unknown>][])
         if (c.status === 'supported') supported.push(`${e.id} ${k}`)
     }
-    expect(supported.sort()).toEqual(['google-antigravity worker', 'opencode cancel'])
+    expect(supported.sort()).toEqual([
+      'google-antigravity configOptions', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity resume',
+      'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity toolCalls', 'google-antigravity worker',
+      'opencode cancel',
+    ])
   })
 
   it('launch commands are argument arrays from the spec', () => {
@@ -92,18 +96,37 @@ describe('catalog reasons and keys', () => {
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }
   })
-  it("an ACP agent's interactive role is unverified with contract tests only", () => {
-    for (const id of ['google-antigravity', 'opencode']) {
+  const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
+  const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
+  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's", () => {
+    for (const id of ['opencode']) {
       expect(catalogEntry(id)!.capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
   })
-  it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents', () => {
-    for (const c of [...ACP.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+  it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents but Antigravity', () => {
+    for (const c of [...NOT_ANTIGRAVITY.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+      expect(c.roles.interactive.status).toBe('unverified')
       expect(c.structuredChat).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.configOptions).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.resume).toMatchObject({ status: 'unverified', reason: 'contract tests only', value: 'native' })
+      for (const k of ['streaming', 'toolCalls', 'permission'] as const) expect(c[k].status).not.toBe('supported')
     }
+  })
+  it("Antigravity's conversation-session capabilities are supported on the 2026-12-10 real-account run", () => {
+    const c = catalogEntry('google-antigravity')!.capabilities
+    for (const cap of [c.roles.interactive, c.structuredChat, c.streaming, c.toolCalls, c.permission, c.configOptions, c.resume]) {
+      expect(cap.status).toBe('supported')
+      expect(cap.evidence).toContainEqual(expect.objectContaining({
+        kind: 'real-account', ref: S5_REF, date: '2026-12-10', version: '1.5.27', platform: 'win32',
+      }))
+    }
+    expect(c.resume.value).toBe('native')
+  })
+  it("Antigravity's cancel and reviewer role stay unverified: the run did not exercise them", () => {
+    const c = catalogEntry('google-antigravity')!.capabilities
+    expect(c.cancel.status).toBe('unverified')
+    expect(c.roles.reviewer.status).toBe('unverified')
   })
   it('only OpenCode has a real cancel record', () => {
     expect(catalogEntry('opencode')!.capabilities.cancel.status).toBe('supported')

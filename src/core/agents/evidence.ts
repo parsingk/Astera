@@ -1,5 +1,5 @@
 // The evidence records the catalog's statuses come from (provider-capability-baseline.json, measured 2026-12-09). Only
-// real-account records make a status supported; of the ACP agents only Antigravity's worker role has one (PoC-A), so every other work role stays unverified.
+// real-account records make a status supported; of the ACP agents only Antigravity has any (its worker role from PoC-A, and seven conversation-session capabilities from the S5 real run), so every other ACP status stays unverified.
 import type { AgentCapabilities, Capability, Evidence, Role } from './types'
 
 export interface EvidenceRecord {
@@ -82,6 +82,9 @@ export type CollaborationRecord =
   | (CollaborationRun & { kind: 'contract'; version?: Readonly<Record<string, string>> })
   | (CollaborationRun & { kind: 'real-account'; version: Readonly<Record<string, string>> })
 
+/** The S5 real-account run of Antigravity's conversation session: one record per capability it showed. */
+const s5Run = (note: string): Evidence => ({ kind: 'real-account', ref: 'S5 real run 2026-12-10, acp_d3fdebad10f8', date: '2026-12-10', version: '1.5.27', platform: 'win32', note })
+
 const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'claude', capability: 'role:interactive', evidence: real('existing terminal and chat sessions') },
   { agentId: 'claude', capability: 'role:coordinator', evidence: real('coordinator.ts, astera-orchestration skill, external coordinator design 2026-10-13') },
@@ -97,7 +100,19 @@ const RECORDS: readonly EvidenceRecord[] = [
   // A real OpenCode cancelled mid turn; it never ran a Task with a real model, so nothing real on worker or reviewer.
   { agentId: 'opencode', capability: 'cancel', evidence: { kind: 'real-account', ref: 'OpenCode 1.19.6 real cancel mid turn', date: '2026-12-07', version: '1.19.6', platform: 'win32' } },
   // Antigravity worked two delegated attempts with its own sign-in (PoC-A). It was not run as a reviewer, and its cancel was not exercised.
+  // The S5 real run (2026-12-10) held a conversation with it in an Astera agent session: edit and execute turns, a permission
+  // request answered from the app's card in manual mode, config options, and a resume after its process was killed. Its cancel,
+  // reviewer role and fork were not exercised by it.
   { agentId: 'google-antigravity', capability: 'role:worker', evidence: { kind: 'real-account', ref: 'PoC-A 2026-12-10, dsp_43156e482407d995, dsp_4323c04284700ee0', date: '2026-12-10', version: '1.5.27', platform: 'win32', note: 'permissions were answered in yolo mode' } },
+  ...([
+    ['role:interactive', 'a person held a conversation with it in an Astera agent session (edit and command turns, then end)'],
+    ['structuredChat', 'turns, messages and tool cards showed in the conversation view'],
+    ['streaming', 'message.delta events were in the journal'],
+    ['toolCalls', 'tool.requested and tool.result for an edit, and an execute call, showed as tool cards'],
+    ['permission', 'manual mode; a person allowed an execute request from the app card (a real session/request_permission)'],
+    ['configOptions', 'thought_level set high, low, high; a bad value was refused naming the offered values'],
+    ['resume', 'agy process killed; the same provider session reopened (reason resumed) and recalled the earlier turn'],
+  ] as [Cap, string][]).map(([capability, note]): EvidenceRecord => ({ agentId: 'google-antigravity', capability, evidence: s5Run(note) })),
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'
