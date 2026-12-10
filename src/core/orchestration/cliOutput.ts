@@ -43,7 +43,7 @@ export interface CliError {
  *  later `jobs run` whose coordinator did not start: the run it left behind, host S4+S5 Task 15; and the
  *  Run a `check --ack` of no such batch was checked against, for its `check --run <runId>` step), and
  *  `reason` (a refusal that says why in a word: an agent profile's `agent-profile-bypass-refused`, `in-use`,
- *  `name-taken`, …). Undefined rather than an empty object so a failure that names none prints `details: {}`
+ *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9). Undefined rather than an empty object so a failure that names none prints `details: {}`
  *  exactly as it did before.
  *  Here rather than in run.ts because `astera mcp serve` builds the same details (cli/mcp/server.ts). */
 export function refusalDetailsOf(body: unknown): Record<string, unknown> | undefined {
@@ -55,6 +55,14 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
   }
   // PE-E part 1: an install a person cancelled, which has no next step to take
   if ((body as Record<string, unknown>).cancelled === true) out.cancelled = true
+  // S5 Task 9: an ACP agent that did not start (`sessions create --agent`, a 424) names the agent and its own code, so a
+  // script tells AUTH_REQUIRED from a crash without reading the sentence. Only a body that names an agent: no other
+  // refusal's `code` becomes a detail
+  const { agent, code } = body as Record<string, unknown>
+  if (typeof agent === 'string' && agent !== '' && typeof code === 'string' && code !== '') {
+    out.agent = agent
+    out.code = code
+  }
   return Object.keys(out).length > 0 ? out : undefined
 }
 

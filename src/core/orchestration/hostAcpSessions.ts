@@ -28,3 +28,8 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
       return false
   }
 }
+
+/** How long the app waits for the Host to answer `sessions-create --agent`: an agent's initialize (120 s) and its
+ *  session/new (60 s, core/acp/connection.ts), with a minute for the Host. Every other ACP command keeps the app's
+ *  default deadline. */
+export const ACP_START_ROUTE_MS = 4 * 60_000

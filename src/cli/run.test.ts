@@ -516,6 +516,18 @@ describe('refusalDetailsOf — 요청을 이름 댄 거절만 그 id 를 싣는�
     expect(refusalDetailsOf({ error: 'x', cancelled: 'yes' })).toBeUndefined()
   })
 
+  // S5 Task 9 fix round 1: an ACP agent that did not start (424) names the agent and its code, so a script tells
+  // AUTH_REQUIRED from a crash without reading the sentence; a body without `agent` gains nothing
+  it('carries an ACP start failure’s agent and its code, and nothing else’s code', () => {
+    expect(refusalDetailsOf({ error: 'Gemini needs you to sign in.', code: 'AUTH_REQUIRED', agent: 'Gemini' })).toEqual({
+      agent: 'Gemini',
+      code: 'AUTH_REQUIRED'
+    })
+    expect(refusalDetailsOf({ error: 'the agent exited', code: 'PROVIDER_CRASH', agent: 'Gemini' })).toEqual({ agent: 'Gemini', code: 'PROVIDER_CRASH' })
+    expect(refusalDetailsOf({ error: 'ENFORCE_UNAVAILABLE: acp-agent', code: 'ENFORCE_UNAVAILABLE' })).toBeUndefined()
+    expect(refusalDetailsOf({ error: 'x', code: 'AUTH_REQUIRED', agent: '' })).toBeUndefined()
+  })
+
   it('없거나 모양이 아니면 아무것도 올리지 않는다 — 없던 details 를 만들지 않는다', () => {
     expect(refusalDetailsOf({ error: 'unknown job: job_x' })).toBeUndefined()
     expect(refusalDetailsOf({ requestId: '' })).toBeUndefined()

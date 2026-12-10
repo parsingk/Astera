@@ -100,7 +100,7 @@ import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
 import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
-import { needsHostAcpSessions } from '../core/orchestration/hostAcpSessions'
+import { ACP_START_ROUTE_MS, needsHostAcpSessions } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { createAppCompletionChecks } from './host/pluginChecksRoute'
@@ -5159,13 +5159,16 @@ export function registerIpc(
     notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
   })
   // The ACP agent sessions (S5 Task 9, `needsHostAcpSessions`): the Host holds them, and this process's copy of the
-  // command layer knows none. Waits as long as an agent's start may take (its initialize and session/new, 120 s and
-  // 60 s in core/acp/connection.ts), with room for the Host to answer.
-  const hostAcpSessions = createHostRoute({
+  // command layer knows none. A start (`sessions-create --agent`) waits as long as an agent's start may take (its
+  // initialize and session/new, 120 s and 60 s in core/acp/connection.ts), with room for the Host to answer; every other
+  // command keeps the default deadline.
+  const ACP_NOT_RUNNING = 'The Astera Host is not running, and it holds the agent sessions. Start it and try again.'
+  const hostAcpStart = createHostRoute({
     call: (m) => orchCall(m),
-    timeoutMs: 4 * 60_000,
-    notRunning: 'The Astera Host is not running, and it holds the agent sessions. Start it and try again.'
+    timeoutMs: ACP_START_ROUTE_MS,
+    notRunning: ACP_NOT_RUNNING
   })
+  const hostAcpSessions = createHostRoute({ call: (m) => orchCall(m), notRunning: ACP_NOT_RUNNING })
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       await assertAllowedPath(projectPath)
       // The server is not up — a boot that failed, or one still in flight. Not 'orchestration is
@@ -5197,7 +5200,7 @@ export function registerIpc(
       // After the ownership check, which holds for the Host's commands as for this process's own
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
       if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
-      if (needsHostAcpSessions(cmd, args ?? {})) return hostAcpSessions(cmd, args ?? {})
+      if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
       if (hostWritesFinding(cmd)) return hostFindings(cmd, args ?? {})
       try {

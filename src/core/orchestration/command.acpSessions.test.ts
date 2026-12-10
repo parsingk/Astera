@@ -167,6 +167,16 @@ describe('sessions create --agent', () => {
     expect(error(m)).toContain('CWD_MISSING')
   })
 
+  it('an MCP client is refused --agent at the Host with 403 (the S5 ruling: MCP reaches no ACP session)', async () => {
+    const acp = stubAcp()
+    // In a registered project, so the folder rule lets it by and the ruling is what refuses it
+    const state = { ...emptyState(), projects: [{ id: 'proj_1', path: 'D:/p', name: 'p', addedAt: NOW }] } as OrchState
+    const r = await handleCommand(makeDeps(acp, {}, state), { sessionId: '', role: 'mcp' }, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' })
+    expect(r.status).toBe(403)
+    expect(error(r)).toMatch(/MCP clients do not start agent sessions/)
+    expect(acp.create).not.toHaveBeenCalled()
+  })
+
   it('a Host without ACP sessions refuses --agent with 409 and starts nothing else', async () => {
     const deps = makeDeps(stubAcp(), { acpSessions: undefined })
     const r = await handleCommand(deps, shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' })

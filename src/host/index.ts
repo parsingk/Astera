@@ -830,20 +830,19 @@ async function main(): Promise<void> {
   })
   const acp = acpSessions
   // Plugin Phase 3 (N2, N3): a session waiting on a person, stopped at a limit or moved to another account, recorded in
-  // the public event log. Only with the rolling: without a spawner there is no hook tap and no chain to hear. An ACP
-  // session's signals come from its manager (S5 Task 9), and its row from the manager when the registries do not hold it.
-  sessionEvents = rollingWiring
-    ? createHostSessionEvents({
-        record: (drafts) => eventLog.recorded(drafts),
-        sessionById: async (id) => (await hostSessions.sessionById?.(id)) ?? acp.rows().find((r) => r.id === id) ?? null,
-        registry,
-        procs,
-        chats: rollingWiring.chats,
-        rolling: rollingWiring.rolling,
-        acp,
-        log: (m) => log.write(`session events: ${m}`)
-      })
-    : null
+  // the public event log. On every Host, since every Host holds ACP sessions (S5 Task 9): their signals come from the
+  // manager, and their rows from it when the registries do not hold them. The chats and the chains are the rolling's,
+  // so without a spawner (no hook tap, no chain to hear) only the ACP sessions and the registries are heard.
+  sessionEvents = createHostSessionEvents({
+    record: (drafts) => eventLog.recorded(drafts),
+    sessionById: async (id) => (await hostSessions.sessionById?.(id)) ?? acp.rows().find((r) => r.id === id) ?? null,
+    registry,
+    procs,
+    chats: rollingWiring?.chats ?? null,
+    rolling: rollingWiring?.rolling ?? null,
+    acp,
+    log: (m) => log.write(`session events: ${m}`)
+  })
   const projectRoots = createHostProjectRoots({ profileDir, repoPaths: () => worktrees.repoPaths() })
 
   // The agent app workspace (agent workspace design): answered here whether or not an app is open (W2).

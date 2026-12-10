@@ -181,7 +181,7 @@ export const HOST_FEATURE_TASK_REVIEWER = 'task-reviewer'
 /** ACP agent sessions (S5 Task 9): this Host holds multi-turn conversations with registered ACP agents (`acp_` ids) and
  *  answers `sessions create --agent`, `sessions cancel`, `sessions option` and `sessions stop`, and the sessions and
  *  chats commands of an `acp_` id. Announced by every Host, like `task-reviewer`: its own process factory starts them. A
- *  client checks for it first: an older Host refuses `--agent` as an unknown account. */
+ *  client checks for it first: an older Host ignores `--agent` and answers `--account is required`. */
 export const HOST_FEATURE_ACP_SESSIONS = 'acp-sessions'
 /** Host-owned recovery (remote runtime design §2.6, DC-3): this Host decides and carries out the recovery of lost
  *  workers itself, while it drives, writes the Job Journal and no attached app keeps HOST_YIELD_RECOVERY. An app in

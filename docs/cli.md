@@ -2483,8 +2483,8 @@ astera sessions stop --id acp_0123456789ab
 - **ACP is no sandbox**, so it is refused with 6 under Enforce (`ENFORCE_UNAVAILABLE: acp-agent`) and from
   inside a sandboxed session (`SANDBOX_UNAVAILABLE: acp-agent`).
 - An agent that needs you to sign in is a 1 that says so: run its command in a terminal, sign in, then try
-  again. Any other start that failed is a 1 too, with the agent's code in the answer, and the session stays
-  listed as `failed`.
+  again. Any other start that failed is a 1 too, and the session stays listed as `failed`. Either way the
+  error's `details` holds the agent's name (`agent`) and its own `code`, such as `AUTH_REQUIRED`.
 - It takes one prompt at a time: a `sessions send` while its `lifecycle` is not `ready` is a 6 naming the
   lifecycle, and nothing is sent or queued. Its permission prompts are approval cards in Astera, listed by
   `chats pending` and answered by `chats answer` (allow once, or deny).

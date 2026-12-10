@@ -6416,6 +6416,8 @@ export async function handleCommand(
         if (args.kind === 'terminal') return bad('--kind terminal is not for an agent session: --agent starts a conversation (a chat session)')
         const agentKind = enumFilter('kind', args.kind, ['chat'] as const)
         if ('error' in agentKind) return bad(agentKind.error)
+        // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
+        if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
         if (!deps.acpSessions) return conflict('agent sessions are started by the Astera Host, and this caller is not one')
         if (args.cwd === undefined) return bad('--cwd is required: the folder the session starts in')
         const askedCwd = str(args.cwd)
