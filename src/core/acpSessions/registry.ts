@@ -7,7 +7,7 @@ import type { HandshakeFacts } from '../acp/handshake'
 import type { AcpConfigOption } from '../acp/connection'
 import { profilePaths } from '../profile/paths'
 import { renameRetrying } from '../renameRetry'
-import { keepDamaged, readStoreFile, StoreUnread } from '../storeFile'
+import { hasKeptCopy, keepDamaged, readStoreFile, StoreUnread } from '../storeFile'
 import { oneAtATime, writeThroughTmp } from '../accounts/fileQueue'
 import type { AcpLifecycle } from './lifecycle'
 
@@ -57,12 +57,17 @@ async function readRegistryFile(file: string): Promise<AcpSessionRecord[]> {
     const sessions = (JSON.parse(r.text) as { sessions?: unknown } | null)?.sessions
     if (!Array.isArray(sessions)) throw new Error('no sessions list')
     const kept = sessions.filter(hasId)
-    if (kept.length !== sessions.length) await keepDamaged(file, r.text) // an entry dropped is data kept, not lost
+    if (kept.length !== sessions.length) await keepOnce(file, r.text) // an entry dropped is data kept, not lost
     return kept
   } catch {
-    await keepDamaged(file, r.text)
+    await keepOnce(file, r.text)
     return []
   }
+}
+
+/** Keeps the text as a .bak unless an identical copy is already there, so repeated reads leave one. */
+async function keepOnce(file: string, text: string): Promise<void> {
+  if (!(await hasKeptCopy(file, text))) await keepDamaged(file, text)
 }
 
 async function writeRegistryFile(file: string, records: readonly AcpSessionRecord[]): Promise<void> {
@@ -114,21 +119,41 @@ export async function localRuntimeId(profileDir: string): Promise<string> {
   await fs.mkdir(dirPath, { recursive: true })
   const id = `loc_${randomBytes(8).toString('hex')}`
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  await fs.writeFile(tmp, id, 'utf8')
   try {
+    await fs.writeFile(tmp, id, 'utf8')
     if (first.text !== null) {
       await keepDamaged(file, first.text)
       await renameRetrying(tmp, file)
       console.warn(`[acp-sessions] ${file} was damaged; a new local runtime id ${id} replaces it`)
       return id
     }
+    let made: boolean
     try {
       await fs.link(tmp, file)
+      made = true
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-      const won = await read() // a concurrent maker's complete file
-      if (won.id) return won.id
-      throw e
+      const code = (e as NodeJS.ErrnoException).code
+      if (code === 'EEXIST') {
+        made = false
+      } else if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EXDEV' || code === 'ENOSYS') {
+        // no hard links here (exFAT, FAT32, some shares): create the file itself, exclusively
+        try {
+          await fs.writeFile(file, id, { encoding: 'utf8', flag: 'wx' })
+          made = true
+        } catch (e2) {
+          if ((e2 as NodeJS.ErrnoException).code !== 'EEXIST') throw e2
+          made = false
+        }
+      } else throw e
+    }
+    if (!made) {
+      // another maker's file: its content may still be arriving, so read again a few times before judging it
+      for (let i = 0; i < 5; i++) {
+        const won = await read()
+        if (won.id) return won.id
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      throw new Error(`${file} exists but holds no local runtime id`)
     }
     const hadRecords = await readStoreFile(registryFile(profileDir))
     if (hadRecords.kind !== 'missing') console.warn(`[acp-sessions] the local runtime id was missing; ${id} is new, so earlier sessions read as another runtime`)

@@ -109,5 +109,28 @@ describe('acp registry', () => {
       const ids = await Promise.all([localRuntimeId(dir), localRuntimeId(dir), localRuntimeId(dir)])
       expect(new Set(ids).size).toBe(1)
     })
+    it.each(['EPERM', 'ENOTSUP'])('still makes a stable id when hard links fail with %s', async (code) => {
+      const link = vi.spyOn(fs, 'link').mockRejectedValue(Object.assign(new Error('no links'), { code }))
+      const id = await localRuntimeId(dir)
+      expect(id).toMatch(/^loc_[0-9a-f]{16}$/)
+      expect(await localRuntimeId(dir)).toBe(id)
+      link.mockRestore()
+    })
+    it('leaves no .tmp when writing the temp file fails', async () => {
+      const w = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (f) => {
+        await fs.appendFile(f as string, 'x')
+        throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+      })
+      await expect(localRuntimeId(dir)).rejects.toThrow('full')
+      w.mockRestore()
+      expect((await fs.readdir(profilePaths(dir).acpSessions)).filter((n) => n.endsWith('.tmp'))).toEqual([])
+    })
+  })
+  it('two reads of a registry that drops an entry leave one .bak', async () => {
+    await fs.mkdir(profilePaths(dir).acpSessions, { recursive: true })
+    await fs.writeFile(file(), JSON.stringify({ schemaVersion: 1, sessions: [rec('acp_aaaaaaaaaaaa'), { title: 'no id' }] }))
+    await readAcpRegistry(dir)
+    await readAcpRegistry(dir)
+    expect((await fs.readdir(profilePaths(dir).acpSessions)).filter((n) => n.includes('.bak'))).toHaveLength(1)
   })
 })
