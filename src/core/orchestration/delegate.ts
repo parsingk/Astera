@@ -14,7 +14,7 @@ import { callerScopeOf } from './scope'
 import { createTask, type OrchState, type Res } from './state'
 import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DEFAULT_TITLE_MAX, DELEGATION_KEY_MAX, type Task } from './types'
 import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
-import { GITHUB_CI_CHECK } from '../github/lifecycle'
+import { parseCheckIds } from './pluginChecks'
 
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
@@ -79,12 +79,9 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
   }
   let validate: string[] | undefined
   if (args.validate !== undefined) {
-    const raw = text(args.validate)
-    if (raw === null) return no('--validate needs a value: run configuration ids (from `run-configs list`) or plugin:<id> checks')
-    const ids = raw.split(',').map((x) => x.trim())
-    if (ids.some((x) => x === '')) return no('--validate must not contain an empty entry')
-    if (ids.includes(GITHUB_CI_CHECK)) return no("github:ci is the GitHub lifecycle's own check; Astera adds it")
-    validate = ids
+    const parsed = parseCheckIds(args.validate)
+    if (!parsed.ok) return no(parsed.error)
+    validate = parsed.ids
   }
   const agent = text(args.agent)
   if (agent === null) return no('--agent is required: an account id (several separated by commas) or an external agent id, from `agents eligible --role worker`')

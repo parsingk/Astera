@@ -143,7 +143,7 @@ import { ISSUE_JOB_ASSOCIATIONS, readIssue } from '../github/issue'
 import { GITHUB_SOURCE_ID, issueContext } from '../github/issueSource'
 import { fillFromCommits, type CommitSummary } from '../github/fill'
 import type { PrCreateDeps, PrCreateRequest, PrCreateResult } from '../github/prCreate'
-import { GITHUB_CI_CHECK, GITHUB_LIFECYCLE_DEFAULTS, LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_MAX, type GitHubLifecyclePolicy } from '../github/lifecycle'
+import { GITHUB_LIFECYCLE_DEFAULTS, LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_MAX, type GitHubLifecyclePolicy } from '../github/lifecycle'
 import { lifecyclePreflight } from '../github/preflight'
 import type { GitHubLifecycleDefaults } from '../github/lifecycleDefaults'
 import { RepairNeeded } from '../settings/repairNeeded'
@@ -168,7 +168,7 @@ import { UNREADABLE, recordDetail, recordSummary, recordsFor, type StoreShape } 
 import { JOB_SOURCE, SOURCE_COMMANDS, capturedIssue, createFromContext, sourcesCommand, type JobSourcesDeps } from './commandSources'
 import { PLUGIN_TOOL_COMMANDS, pluginToolsCommand, type PluginToolsDeps } from './commandPluginTools'
 export { JOB_SOURCE } from './commandSources'
-import { pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
+import { parseCheckIds, pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
 import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
 import type { AgentCommands, AgentRow } from '../agents/view'
@@ -3085,12 +3085,9 @@ export async function handleCommand(
       if (job !== null && !s.jobs.some((j) => j.id === job)) return notFound(`unknown job: ${job}`)
       if (run !== null && !s.runs.some((r) => r.id === run)) return notFound(`unknown run: ${run}`)
       if (args.validate !== undefined) {
-        const validate = str(args.validate)
-        if (validate === null) return bad('--validate needs a value: run configuration ids')
-        const ids = validate.split(',').map((x) => x.trim())
-        if (ids.some((x) => x === '')) return bad('--validate must not contain an empty entry')
-        // Refused before the configurations are looked up, as task-create refuses it (G3a final review M5)
-        if (ids.includes(GITHUB_CI_CHECK)) return bad("github:ci is the GitHub lifecycle's own check; Astera adds it")
+        const parsed = parseCheckIds(args.validate)
+        if (!parsed.ok) return bad(parsed.error)
+        const ids = parsed.ids
         const owner = job !== null ? s.jobs.find((j) => j.id === job) : jobOf(s, s.runs.find((r) => r.id === run)!)
         if (!owner) return notFound(`unknown job for run: ${String(run)}`)
         const refused = await checksRefusal(deps, owner, ids)
@@ -4290,10 +4287,9 @@ export async function handleCommand(
       const validateArg = str(args.validate)
       let validateIds: string[] | undefined
       if (validateArg !== null) {
-        const parts = validateArg.split(',').map((x) => x.trim())
-        if (parts.some((x) => x === '')) return bad('--validate must not contain an empty entry')
-        if (parts.includes(GITHUB_CI_CHECK)) return bad("github:ci is the GitHub lifecycle's own check; Astera adds it")
-        validateIds = parts
+        const parsed = parseCheckIds(validateArg)
+        if (!parsed.ok) return bad(parsed.error)
+        validateIds = parsed.ids
       }
       // **getState is read again here, not the entry snapshot `s`.** `listAccounts` above is now
       // awaited (it may be answered across a socket), and this command commits after it — building
