@@ -67,6 +67,10 @@ describe('lifecycle table', () => {
     expect(all).toBe(28)
     expect(LIFECYCLE_EDGES.closed).toEqual([])
   })
+  it('has exactly the spec and ruling edges', () => {
+    const table = Object.entries(LIFECYCLE_EDGES).flatMap(([a, bs]) => bs.map((b) => `${a}>${b}`))
+    expect(new Set(table)).toEqual(new Set([...SPEC_EDGES, ...RULING_EDGES].map(([a, b]) => `${a}>${b}`)))
+  })
   it.each(SPEC_EDGES)('allows the spec edge %s → %s', (a, b) => expect(nextLifecycle(a, b)).toBe(b))
   it.each(RULING_EDGES)('allows the ruling edge %s → %s', (a, b) => expect(nextLifecycle(a, b)).toBe(b))
   it.each(PLAN_PATHS)('walks %s', (p) => {

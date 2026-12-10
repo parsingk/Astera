@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readAcpRegistry, writeAcpRegistry, localRuntimeId, newAcpSessionId, type AcpSessionRecord } from './registry'
+import { readAcpRegistry, writeAcpRegistry, updateAcpRegistry, localRuntimeId, newAcpSessionId, type AcpSessionRecord } from './registry'
 import { isAcpSessionId } from './ids'
 import { profilePaths } from '../profile/paths'
+import { StoreUnread } from '../storeFile'
 
 let dir: string
 beforeEach(async () => {
@@ -61,5 +62,52 @@ describe('acp registry', () => {
   })
   it('newAcpSessionId matches the id shape', () => {
     expect(isAcpSessionId(newAcpSessionId())).toBe(true)
+  })
+  it('two concurrent updates both land', async () => {
+    await Promise.all([
+      updateAcpRegistry(dir, (r) => [...r, rec('acp_aaaaaaaaaaaa')]),
+      updateAcpRegistry(dir, (r) => [...r, rec('acp_bbbbbbbbbbbb')])
+    ])
+    expect((await readAcpRegistry(dir)).map((r) => r.id).sort()).toEqual(['acp_aaaaaaaaaaaa', 'acp_bbbbbbbbbbbb'])
+  })
+  it('an entry without an id is dropped, and the original text is kept as .bak', async () => {
+    await fs.mkdir(profilePaths(dir).acpSessions, { recursive: true })
+    const text = JSON.stringify({ schemaVersion: 1, sessions: [rec('acp_aaaaaaaaaaaa'), { title: 'no id' }] })
+    await fs.writeFile(file(), text)
+    expect((await readAcpRegistry(dir)).map((r) => r.id)).toEqual(['acp_aaaaaaaaaaaa'])
+    expect(await fs.readFile(file() + '.bak', 'utf8')).toBe(text)
+  })
+  describe('localRuntimeId damage', () => {
+    const idFile = () => path.join(profilePaths(dir).acpSessions, 'runtime-id')
+    it('a deleted file makes a new id and says so once records exist', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const a = await localRuntimeId(dir)
+      await writeAcpRegistry(dir, [rec('acp_aaaaaaaaaaaa')])
+      await fs.rm(idFile())
+      const b = await localRuntimeId(dir)
+      expect(b).toMatch(/^loc_[0-9a-f]{16}$/)
+      expect(b).not.toBe(a)
+      expect(warn).toHaveBeenCalledTimes(1)
+      warn.mockRestore()
+    })
+    it('a corrupt file is kept as .bak and replaced, with a log', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await fs.mkdir(profilePaths(dir).acpSessions, { recursive: true })
+      await fs.writeFile(idFile(), 'garbage')
+      const id = await localRuntimeId(dir)
+      expect(id).toMatch(/^loc_[0-9a-f]{16}$/)
+      expect(await fs.readFile(idFile() + '.bak', 'utf8')).toBe('garbage')
+      expect(await fs.readFile(idFile(), 'utf8')).toBe(id)
+      expect(warn).toHaveBeenCalledTimes(1)
+      warn.mockRestore()
+    })
+    it('an unreadable file throws StoreUnread and is not replaced', async () => {
+      await fs.mkdir(idFile(), { recursive: true }) // a folder: EISDIR on read
+      await expect(localRuntimeId(dir)).rejects.toBeInstanceOf(StoreUnread)
+    })
+    it('concurrent first calls agree', async () => {
+      const ids = await Promise.all([localRuntimeId(dir), localRuntimeId(dir), localRuntimeId(dir)])
+      expect(new Set(ids).size).toBe(1)
+    })
   })
 })
