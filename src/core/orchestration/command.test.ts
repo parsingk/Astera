@@ -11604,7 +11604,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
     const body = r.body as { agentId: string; instances: unknown[]; capabilities: { roles: { worker: { status: string } } }; evidence: unknown[] }
     expect(body.agentId).toBe('google-antigravity')
     expect(body.instances).toHaveLength(1)
-    expect(body.capabilities.roles.worker.status).toBe('unverified')
+    expect(body.capabilities.roles.worker.status).toBe('supported')
     expect(body.evidence.length).toBeGreaterThan(0)
     expect((await s.as(s.person, 'agents-inspect', { agent: 'ext_0a1b2c3d' })).body).toMatchObject({ agentId: 'google-antigravity' })
     noneStarted(s)
@@ -11813,13 +11813,14 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         expect(pair(m, 'google-antigravity', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: /) })
         expect(pair(m, 'codex', 'custom.ext_00c0ffee')).toMatchObject({ status: 'eligible', verified: 'contract' })
         // codex coordinates codex, google-antigravity and the custom agent; the contract suite drove all three (the ACP
-        // ones with the fake ACP agent, recorded as the class `acp`), and none has run with real accounts
+        // ones with the fake ACP agent, recorded as the class `acp`); the one real-account run (PoC-A) was coordinated by
+        // claude, which this setup has no account for
         expect(m.counts).toEqual({ eligiblePairs: 3, contractPassed: 3, realPassed: 0, unverified: 0 })
         expect(m.triples).toHaveLength(3 * 3)
         // Each role over the eligible agents, from their role evidence
         expect(m.roles).toEqual({
           coordinator: { eligible: 1, realAccount: 1, contract: 0, unverified: 0 },
-          worker: { eligible: 3, realAccount: 1, contract: 2, unverified: 0 },
+          worker: { eligible: 3, realAccount: 2, contract: 2, unverified: 0 },
           reviewer: { eligible: 3, realAccount: 1, contract: 2, unverified: 0 }
         })
       }

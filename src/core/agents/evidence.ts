@@ -92,6 +92,8 @@ const RECORDS: readonly EvidenceRecord[] = [
   ...ACP_IDS.flatMap(agentId => ACP_CONTRACT.map(r => ({ agentId, ...r }))),
   // A real OpenCode cancelled mid turn; it never ran a Task with a real model, so nothing real on worker or reviewer.
   { agentId: 'opencode', capability: 'cancel', evidence: { kind: 'real-account', ref: 'OpenCode 1.19.6 real cancel mid turn', date: '2026-12-07', version: '1.19.6', platform: 'win32' } },
+  // Antigravity worked two delegated attempts with its own sign-in (PoC-A). It was not run as a reviewer, and its cancel was not exercised.
+  { agentId: 'google-antigravity', capability: 'role:worker', evidence: { kind: 'real-account', ref: 'PoC-A 2026-12-10, dsp_43156e482407d995, dsp_4323c04284700ee0', date: '2026-12-10', version: '1.5.27', platform: 'win32' } },
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'
@@ -120,7 +122,19 @@ const COLLABORATIONS: readonly CollaborationRecord[] = [
   driven('claude', 'codex', ACP_CLASS),
   driven('codex', 'claude', 'codex'),
   driven('codex', 'codex', 'claude'),
-  driven('codex', ACP_CLASS, 'claude')
+  driven('codex', ACP_CLASS, 'claude'),
+  // The first run with real accounts: Claude delegated to Antigravity, read both revisions, revised once, and Codex reviewed the revision.
+  {
+    kind: 'real-account',
+    coordinator: 'claude',
+    worker: 'google-antigravity',
+    reviewer: 'codex',
+    ref: 'PoC-A 2026-12-10, run_548ca9398c113e94',
+    date: '2026-12-10',
+    platform: 'win32',
+    version: { claude: '2.1.341', 'google-antigravity': '1.5.27', codex: '0.172.0' },
+    note: 'scratch Host at 8f599031; Claude delegated tsk_d0e339396d408b12 to agy acp, read revisions 1 and 2 with tasks result, revised once; agy committed both in the project folder (seed:npm:test exit 0 each); Codex reviewed revision 2, cross-agent, approved'
+  }
 ]
 
 /** The per-agent records, with the collaboration records beside them as `collaborations`. */

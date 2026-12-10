@@ -56,7 +56,8 @@ describe('agents capabilities --json: the per-agent role matrix beside the table
     expect(printed.data.agents.map((a) => a.agentId)).toEqual(['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli'])
     expect(printed.data.agents[0].instances).toEqual([{ kind: 'account', provider: 'claude', accountIds: ['acc_c'] }])
     expect(printed.data.agents[0].roles.coordinator).toEqual({ role: 'coordinator', eligible: true, status: 'supported' })
-    expect(printed.data.agents[2].roles.worker).toEqual({ role: 'worker', eligible: true, status: 'unverified' })
+    // Antigravity's worker role is the one ACP role a real-account record (PoC-A) supports
+    expect(printed.data.agents[2].roles.worker).toEqual({ role: 'worker', eligible: true, status: 'supported' })
   })
 
   it('is the whole catalog with no instances on a profile with no files', async () => {

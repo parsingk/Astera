@@ -29,7 +29,7 @@ describe('agentRows', () => {
     const claude = r.find((x) => x.agentId === 'claude')!
     expect(claude.roles.worker.status).toBe('supported')
     const agy = r.find((x) => x.agentId === 'google-antigravity')!
-    expect(agy.roles.worker.status).toBe('unverified')
+    expect(agy.roles.worker.status).toBe('supported')
     expect(agy.roles.coordinator.status).toBe('unsupported')
   })
 
@@ -54,7 +54,7 @@ describe('agentRows', () => {
     const r = rows([], [{ id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'] }])
     const agy = r.find((x) => x.agentId === 'google-antigravity')!
     expect(agy.instances).toEqual([{ kind: 'external', id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }])
-    expect(agy.roles.worker).toEqual({ role: 'worker', eligible: true, status: 'unverified' })
+    expect(agy.roles.worker).toEqual({ role: 'worker', eligible: true, status: 'supported' })
     expect(agy.roles.reviewer).toEqual({ role: 'reviewer', eligible: true, status: 'unverified' })
     expect(agy.roles.coordinator.eligible).toBe(false)
     expect(r.filter((x) => x.agentId.startsWith('custom.'))).toEqual([])

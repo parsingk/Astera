@@ -27,9 +27,20 @@ describe('built-in agent catalog', () => {
       for (const c of [...Object.values(roles), ...Object.values(rest)] as Capability<unknown>[]) {
         if (c.status === 'supported') expect(c.evidence?.some(ev => ev.kind === 'real-account')).toBe(true)
       }
-      expect(roles.worker.status).toBe('unverified')
+      // Only Antigravity's worker role has a real-account record (PoC-A 2026-12-10); every other ACP worker is unverified
+      expect(roles.worker.status).toBe(e.id === 'google-antigravity' ? 'supported' : 'unverified')
       expect(roles.coordinator.status).toBe('unsupported')
     }
+  })
+
+  it('the only supported ACP capabilities are the two real-account records: Antigravity as worker (PoC-A) and OpenCode cancel', () => {
+    const supported: string[] = []
+    for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
+      const { roles, ...rest } = e.capabilities
+      for (const [k, c] of [...Object.entries(roles), ...Object.entries(rest)] as [string, Capability<unknown>][])
+        if (c.status === 'supported') supported.push(`${e.id} ${k}`)
+    }
+    expect(supported.sort()).toEqual(['google-antigravity worker', 'opencode cancel'])
   })
 
   it('launch commands are argument arrays from the spec', () => {
@@ -74,7 +85,8 @@ describe('catalog reasons and keys', () => {
   it('ACP worker and reviewer are unverified because only contract tests ran', () => {
     for (const id of ACP) {
       const c = catalogEntry(id)!.capabilities
-      expect(c.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      if (id === 'google-antigravity') expect(c.roles.worker.status).toBe('supported')
+      else expect(c.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.roles.coordinator.reason).toContain('mcpServers: []')
       expect(c.roles.interactive.status).toBe('unsupported')
