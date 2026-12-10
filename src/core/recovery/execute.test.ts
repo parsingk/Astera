@@ -86,6 +86,30 @@ describe('executeRecovery', () => {
     expect(spec).not.toContain('## Project knowledge')
   })
 
+  // Task 21a: a delegated Task's worker commits in the project folder too, on a recovery restart as on its first start
+  it('restarts a delegated Task’s worker marked delegated, and a Task that was not delegated unmarked', async () => {
+    const del = deps({}, task({ delegation: { by: 'ses_a', at: NOW } }))
+    await executeRecovery({ attempt: attempt(), decision: decision(), state: del.state, now: NOW }, del.d as never)
+    expect(del.started[0]).toMatchObject({ delegated: true })
+    const plain = deps()
+    await executeRecovery({ attempt: attempt(), decision: decision(), state: plain.state, now: NOW }, plain.d as never)
+    expect((plain.started[0] as { delegated?: true }).delegated).toBeUndefined()
+  })
+
+  it('a recovered repair of a delegated Task in the project folder carries the commit obligation; not delegated, or in a worktree, as before', async () => {
+    const checks = [{ configId: 'c1', name: 'Tests', status: 'failed' as const, exitCode: 1 }]
+    const specOf = async (t: Task, cwd: string): Promise<string> => {
+      const h = deps({}, t)
+      await executeRecovery({ attempt: attempt({ repair: 'check-failure', cwd }), decision: decision(), state: h.state, now: NOW }, h.d as never)
+      return (h.started[0] as { specFileContent: string }).specFileContent
+    }
+    const delegated = await specOf(task({ checks, delegation: { by: 'ses_a', at: NOW } }), 'D:/p')
+    expect(delegated).toContain('## Commit obligation')
+    expect(delegated).toContain('project folder itself')
+    expect(await specOf(task({ checks }), 'D:/p')).not.toContain('## Commit obligation')
+    expect(await specOf(task({ checks, delegation: { by: 'ses_a', at: NOW } }), 'D:/wt')).toContain('git worktree')
+  })
+
   // GitHub lifecycle G3c1: a lost lifecycle repair is rebuilt with what GitHub said, as performRepair writes it
   it('a recovered lifecycle repair carries the GitHub block', async () => {
     const h = deps({}, task({ kind: 'lifecycle', checks: [{ configId: 'github:ci', name: 'GitHub CI', status: 'failed', summary: 'test (test): x' }] }))

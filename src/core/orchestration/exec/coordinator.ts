@@ -602,7 +602,7 @@ commit it here: the app and the reviewer read the commit you make, so an uncommi
 each revision of this task is read as the commit you leave. Stage only the files this task changed.
 
   git add <the files you changed>
-  git commit -m "<one-line summary of the change>"
+  git commit -m "<one-line summary of the change>" -- <the files you changed>
 
 Commit before you report below.
 `

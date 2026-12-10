@@ -8,12 +8,11 @@ import { formatResumeSection } from '../orchestration/resumeSection'
 import { policyOf, repairCountOf } from '../orchestration/convergence'
 import { FAILURE_LIMIT } from '../orchestration/types'
 import { isLifecycleTask, latestOrdinaryWork, lifecycleBriefOf, lifecycleRepairFacts } from '../orchestration/lifecycleTask'
-import { isSamePath } from '../files/tree'
 import { t, type Lang } from '../i18n'
 import type { LostAttempt, RecoveryDecision } from './types'
 import type { Provider } from '../providers/meta'
 import type { KnowledgeFiles } from '../knowledge/detect'
-import { buildSpecFile } from '../orchestration/exec/coordinator'
+import { buildSpecFile, commitDuty } from '../orchestration/exec/coordinator'
 import { revisionSectionOf, type RevisionSection } from '../orchestration/revise'
 import { startedSandboxKind } from '../orchestration/exec/checkSandbox'
 import type { StartedWorker } from '../orchestration/command'
@@ -46,6 +45,8 @@ export interface ExecuteDeps {
     /** A revised Task's request, for the brief a plain redispatch's coordinator writes (universal agents Task 12;
      *  startWorker's). A repair's file carries it already. */
     revision?: RevisionSection
+    /** The Task was made by `tasks delegate`: its worker commits in the project folder too (commitDuty; startWorker's). */
+    delegated?: true
   }): Promise<StartedWorker>
   /** Not injected = recheck cannot start a check; the Task still moves to `validating` and waits. */
   startValidation?(a: { taskId: string; cwd: string }): void
@@ -176,7 +177,7 @@ async function startAttempt(a: ExecuteInput, deps: ExecuteDeps): Promise<Execute
       spec: brief.spec,
       taskId: task.id,
       dispatchId,
-      committing: !isSamePath(attempt.cwd, jobOf(state, run)?.cwd ?? ''),
+      ...commitDuty(task.delegation !== undefined, attempt.cwd, jobOf(state, run)?.cwd ?? ''),
       knowledge,
       ...(revision ? { revision } : {}),
       repair: {
@@ -234,7 +235,8 @@ async function startAttempt(a: ExecuteInput, deps: ExecuteDeps): Promise<Execute
       // The new Dispatch's, as worker-start reads it: the Task's, or borrowed with those accounts (workerProfileOf)
       ...(opened.value.agentProfileId !== undefined ? { agentProfileId: opened.value.agentProfileId } : {}),
       // A revision past the first says what changes, in a plain redispatch's brief as in worker-start's (Task 12)
-      ...(revision && !specFileContent ? { revision } : {})
+      ...(revision && !specFileContent ? { revision } : {}),
+      ...(task.delegation !== undefined ? { delegated: true as const } : {})
     })
   } catch (e) {
     // A worker that could not be (re)started must not leave an orphaned open Dispatch behind, and
