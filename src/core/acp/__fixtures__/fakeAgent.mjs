@@ -3,6 +3,7 @@
 // otherwise the mode's own default, so later tasks can reuse it. `--retry-message <text>` is the message of every turn after
 // the first in 'no-verdict-then-verdict'; `--record <file>` appends each received prompt text to <file>, one JSON string per line;
 // `--echo-env <NAME>` also appends `env <NAME>=<value>` there, once, when the first prompt arrives.
+// `--usage-update` sends a usage_update (500 of 1000, USD 0.42) as each turn begins, before the mode's own behaviour.
 // `--error-message <text>` replaces the error text of 'auth-required' and 'new-session-error'; `--title <text>` the tool
 // call's title in 'edits-without-asking'; `--stop-reason <text>` the stop reason of 'stop-reason'. A session/cancel is
 // recorded as `cancel <sessionId>` in the `--record` file.
@@ -128,6 +129,8 @@ async function contractTurn(id, text) {
 
 async function runPrompt(id, text) {
   prompts++
+  if (argv.includes('--usage-update'))
+    await new Promise((resolve) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'usage_update', used: 500, size: 1000, cost: { amount: 0.42, currency: 'USD' } } } }) + '\n', resolve))
   switch (mode) {
     case 'approve':
       return message === undefined ? contractTurn(id, text) : finish(id, message)

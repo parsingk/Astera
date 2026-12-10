@@ -815,6 +815,18 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.handled).toEqual([])
   })
 
+  it('a review closed under a running turn keeps the usage its agent had reported (Task 21c, fix round 1)', async () => {
+    const h = rig({ mode: 'hang-prompt', agentArgs: ['--usage-update'] })
+    await h.start({ taskId: h.taskId })
+    await until(() => h.prompts().length === 1, 'the agent to be mid-turn')
+    await until(() => h.acpLines.some((l) => l.line.includes('usage_update')), 'the usage to arrive')
+    const pid = h.pid()
+    h.setState({ ...h.state(), dispatches: h.state().dispatches.map((d) => (d.review ? { ...d, endedAt: NOW, outcome: 'failed' as const, workerState: 'stopped' as const, closedBy: 'stop' as const } : d)) })
+    await Promise.race([h.start.externalIdle(), sleep(20_000).then(() => Promise.reject(new Error('not idle')))])
+    await gone(pid)
+    expect(h.review()!.externalUsage).toEqual({ agentId: REVIEWER.id, context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
+  })
+
   // Universal agents Task 14: a review Dispatch `tasks cancel` closed is reported back once its process is seen to end
   it('a review Dispatch a cancel closed is marked seen once its process ends, which confirms the cancel', async () => {
     const h = rig({ mode: 'hang-prompt' })

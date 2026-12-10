@@ -237,6 +237,13 @@ describe('openAcpSession over a scripted process', () => {
       expect(turn.usage).toEqual({ tokens: { input: 10, output: 4, total: 14, thought: 2, cachedRead: 6 } })
     })
 
+    it('lastTurnUsage keeps what a turn reported when it never answered (the process exits mid-turn)', async () => {
+      const { s } = await open('exit-mid-turn', ['--usage-update'])
+      expect(s.lastTurnUsage()).toBeUndefined()
+      await failureOf(s.prompt('x'))
+      expect(s.lastTurnUsage()).toEqual({ context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
+    })
+
     it('records nothing, not zeros, when the agent reported no usage or a malformed one', async () => {
       expect(await turnWith([])).not.toHaveProperty('usage')
       const bad = await turnWith([{ sessionUpdate: 'usage_update', used: 'many', size: -1, cost: { amount: 'x' } }], { stopReason: 'end_turn', usage: { inputTokens: -3 } })

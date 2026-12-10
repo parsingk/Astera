@@ -271,6 +271,25 @@ describe('external agent work', () => {
     await until(() => r.task().status === 'completed', 'the Task to complete')
   })
 
+  // Universal agents Task 21c, fix round 1: a turn that never answered still used what the agent reported before it ended
+  it('a timed-out turn keeps the usage the agent had reported, and the Run counts it', async () => {
+    const r = rig({ mode: 'hang-prompt', timeoutMs: 300, agentArgs: ['--usage-update'] })
+    const id = await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    await r.works.idle()
+    expect(r.dispatch(id).externalUsage).toEqual({ agentId: AGENT.id, context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
+    const run = await handleCommand(r.deps, { sessionId: '', role: 'cli' as const }, 'runs-get', { id: r.state().runs[0].id })
+    expect((run.body as { externalUsage: unknown }).externalUsage).toEqual([{ agentId: AGENT.id, attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
+  })
+
+  it('a crashed agent keeps the usage it had reported', async () => {
+    const r = rig({ mode: 'exit-mid-turn', agentArgs: ['--usage-update'] })
+    const id = await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    await r.works.idle()
+    expect(r.dispatch(id).externalUsage).toEqual({ agentId: AGENT.id, context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
+  })
+
   it('a crash ends the Dispatch unproven and puts the Task to a person, who answers to have it worked again', async () => {
     const r = rig({ mode: 'exit-mid-turn' })
     const id = await r.start()
@@ -812,6 +831,15 @@ describe('external agent work — a cancel', () => {
     expect(r.state().messages.some((m) => m.type === 'worker_done' && m.dispatchId === id)).toBe(false)
     const result = await handleCommand(r.deps, person, 'tasks-result', { task: r.taskId })
     expect(result.body).toMatchObject({ status: 'cancelled', taskStatus: 'failed' })
+  })
+
+  it('a cancelled attempt keeps the usage the agent had reported, written onto the Dispatch the cancel closed', async () => {
+    const r = rig({ mode: 'hang-prompt', agentArgs: ['--usage-update'], exitReport: 'never', cancelWaitMs: 1_500 })
+    const id = await r.start()
+    await until(() => r.transcript.some((l) => l.includes('usage_update')), 'the usage to arrive')
+    await cancel(r)
+    await r.works.idle()
+    expect(r.dispatch(id)).toMatchObject({ closedBy: 'stop', externalUsage: { agentId: AGENT.id, context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } } })
   })
 
   it('an agent that ignores the cancel, and a kill whose exit is never reported: not confirmed, and tasks result says unknown', async () => {

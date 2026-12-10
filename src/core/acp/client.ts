@@ -55,6 +55,9 @@ export interface AcpSession {
   /** Everything else the agent declared in `initialize`: session capabilities, MCP transports, prompt content, sign-in methods. */
   handshake: HandshakeFacts
   prompt(text: string): Promise<AcpTurn>
+  /** What the latest turn reported about its usage so far, kept whether that turn answered or not (a timeout, a crash or a cancel
+   *  rejects `prompt`): the usage of the turn that last ran, undefined when it reported none. */
+  lastTurnUsage(): AcpUsage | undefined
   /** Asks the agent to end the turn in flight (`session/cancel`, a notification) and resolves when that turn ends or after
    *  CANCEL_WAIT_MS, whichever is first. Resolves at once with no turn in flight or once the session is over. Never
    *  rejects, and kills nothing: the caller closes after it. */
@@ -171,6 +174,9 @@ export async function openAcpSession(a: {
   /** The message being collected, or null while no prompt is in flight; `size` is the characters held in `parts`. */
   /** The last usage_update of the turn in flight (ACP reports it cumulatively, so the last one stands for the turn). */
   let turnUsage: Pick<AcpUsage, 'context' | 'cost'> | null = null
+  /** What the latest turn reported so far, kept after the turn ends however it ends (a timeout, a crash, a cancel), for
+   *  `lastTurnUsage`: the usage of a turn that never answered is the most that turn cost. */
+  let lastUsage: AcpUsage | undefined
   let turnText: { parts: string[]; size: number; last: string[]; lastSize: number } | null = null
   /** Settles when the prompt in flight ends, however it ends; null while none is. */
   let turnEnd: Promise<void> | null = null
@@ -259,7 +265,10 @@ export async function openAcpSession(a: {
         const next: Pick<AcpUsage, 'context' | 'cost'> = {}
         if (used !== undefined && size !== undefined && size > 0) next.context = { used, size }
         if (cost) next.cost = cost
-        if (next.context || next.cost) turnUsage = { ...turnUsage, ...next }
+        if (next.context || next.cost) {
+          turnUsage = { ...turnUsage, ...next }
+          lastUsage = { ...lastUsage, ...next }
+        }
       }
       log('session/update usage_update')
     } else log(`session/update ${(kind ?? 'unknown').slice(0, 60)}`)
@@ -334,12 +343,14 @@ export async function openAcpSession(a: {
         const collected = { parts: [] as string[], size: 0, last: [] as string[], lastSize: 0 }
         turnText = collected
         turnUsage = {}
+        lastUsage = undefined
         let settle: () => void = () => {}
         turnEnd = new Promise<void>((r) => (settle = r))
         try {
           const r = obj(await call('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }))
           const tokens = tokensOf(r?.usage)
           const reported: AcpUsage = { ...(tokens ? { tokens } : {}), ...turnUsage }
+          lastUsage = Object.keys(reported).length > 0 ? reported : undefined
           return {
             stopReason: str(r?.stopReason) ?? 'unknown',
             text: collected.parts.join('').slice(-TURN_TEXT_MAX),
@@ -356,6 +367,7 @@ export async function openAcpSession(a: {
           settle()
         }
       },
+      lastTurnUsage: () => (lastUsage === undefined ? undefined : { ...lastUsage }),
       async cancel() {
         const inFlight = turnEnd
         if (ended || inFlight === null) return

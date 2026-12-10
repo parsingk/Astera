@@ -190,6 +190,8 @@ export function createExternalReviews(c: {
     /** The agent's message is kept in the transcript: once the Dispatch is gone nothing else shows what it said. */
     /** What the reviewer reported about its usage over its turns (a retry for the verdict is a second one). */
     let usage: AcpUsage | undefined
+    /** A turn is in flight (not yet merged into `usage`): its usage so far is the session's `lastTurnUsage`. */
+    let turnOpen = false
     const logTurn = (turn: { stopReason: string; text: string }): void => {
       const cut = turn.text.length > TRANSCRIPT_MESSAGE_MAX
       log(`turn ended: ${turn.stopReason}`)
@@ -345,7 +347,9 @@ export function createExternalReviews(c: {
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 
+      turnOpen = true
       let turn = await session.prompt(prompt)
+      turnOpen = false
       checkpoint()
       logTurn(turn)
       usage = mergeUsage(usage, turn.usage)
@@ -358,7 +362,9 @@ export function createExternalReviews(c: {
         else if (attempt === 1) return await fail(`the external reviewer ${name} ended without a readable verdict: ${agentWords(parsed.error)}`)
         else {
           log(`no readable verdict (${parsed.error}); asking once more`)
+          turnOpen = true
           turn = await session.prompt(VERDICT_RETRY_PROMPT)
+          turnOpen = false
           checkpoint()
           logTurn(turn)
           usage = mergeUsage(usage, turn.usage)
@@ -422,6 +428,12 @@ export function createExternalReviews(c: {
       await fail(reasonOf(e))
     } finally {
       stop()
+      // A turn that never answered (a timeout, a crash, a cancel that closed the Dispatch first) still used what it reported.
+      // Written onto the record when one is left: a review that failed into a question has its Dispatch removed.
+      if (!disposed) {
+        const used = turnOpen ? mergeUsage(usage, session?.lastTurnUsage()) : usage
+        await recordExternalUsage(c, d.id, reviewer.id, used, { closed: true }).catch((e) => c.log(`external review dispatch=${d.id}: its usage could not be recorded: ${String(e)}`))
+      }
       void endSeen(d.id, exited)
     }
   }

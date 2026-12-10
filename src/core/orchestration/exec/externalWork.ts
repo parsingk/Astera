@@ -289,9 +289,13 @@ export function createExternalWorks(c: {
       if (!x || x.outcome || x.endedAt) return void c.log(`external work of task=${taskId} dispatch=${d.id} failed after its Dispatch was closed: ${reason}`)
       // Whether the end was seen: a cancel of the blocked Task reads it (cancelTask.ts), and endSeen marks a false one
       const ended = hasExited === undefined || hasExited()
+      // What the agent had reported before it failed (a timeout, a crash) is kept in the same commit that closes the Dispatch
+      const used = session?.lastTurnUsage()
       const closed: OrchState = {
         ...s,
-        dispatches: s.dispatches.map((y) => (y.id === d.id ? { ...endedUnproven(y, c.now()), exitObserved: ended } : y))
+        dispatches: s.dispatches.map((y) =>
+          y.id === d.id ? { ...endedUnproven(y, c.now()), exitObserved: ended, ...(used !== undefined ? { externalUsage: { agentId, ...used } } : {}) } : y
+        )
       }
       // A Gate that cannot be opened marks the Task failed instead (final review M7)
       await c.setState(
@@ -527,6 +531,9 @@ export function createExternalWorks(c: {
       await fail(reasonOf(e))
     } finally {
       stop()
+      // A turn that never answered (a cancel closes the Dispatch first) still used what it reported: written onto the closed record
+      if (!disposed)
+        await recordExternalUsage(c, d.id, agentId, session?.lastTurnUsage(), { closed: true }).catch((e) => c.log(`external work dispatch=${d.id}: its usage could not be recorded: ${String(e)}`))
       void endSeen(d.id, exited)
     }
   }
