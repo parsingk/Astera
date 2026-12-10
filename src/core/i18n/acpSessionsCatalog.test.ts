@@ -36,7 +36,8 @@ const KEYS = [
   'acp.session.busy',
   'acp.session.failed',
   'acp.session.folderUnknown',
-  'acp.session.unreadable'
+  'acp.session.unreadable',
+  'chat.answer.failed'
 ]
 
 // Each placeholder a key's words must keep, in every language
@@ -47,7 +48,8 @@ const PLACEHOLDERS: Record<string, string[]> = {
   'acp.session.bindingMismatch': ['{agent}', '{field}'],
   'acp.session.cannotResume': ['{agent}'],
   'acp.session.busy': ['{state}'],
-  'acp.session.failed': ['{status}']
+  'acp.session.failed': ['{status}'],
+  'chat.answer.failed': ['{message}']
 }
 
 describe('the ACP agent sessions’ words', () => {
@@ -71,6 +73,16 @@ describe('the ACP agent sessions’ words', () => {
     expect(en['acp.session.trimmed']).toBe('Earlier conversation was trimmed from this record.')
     expect(en['acp.session.incomplete']).toBe('Part of this conversation could not be saved.')
     expect(en['session.spawn.enforce.acpAgent']).toBe('Enforce mode needs OS isolation, which an external agent session does not have.')
+  })
+
+  // Fix round 1, minor 4: End session promises only what stays true. A closed session is not offered to reopen, so the
+  // restart from its record is this tab's, while it is open; nothing says "later"
+  it('says of an end only what stays true', () => {
+    const en = CATALOGS.en.messages as Record<string, string>
+    expect(en['acp.session.endBody']).toBe(
+      'The agent stops and this conversation ends. Its record stays, and Restart from record in this tab can start a new conversation from it.'
+    )
+    for (const lang of LANGS) expect((CATALOGS[lang].messages as Record<string, string>)['acp.session.endBody'], lang).not.toMatch(/later|나중에|あとで|más tarde/)
   })
 
   // What a person reads in a tab's header must not read as a promise the app does not keep: MCP reaches no ACP session

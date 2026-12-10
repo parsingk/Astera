@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "../ui/button";
 import { useI18n } from "../../i18n/I18nProvider";
 import { toast } from "../../lib/toast";
+import { answerFailedMessage } from "../../lib/remoteSessions";
 import type { MessageKey } from "../../../../core/i18n";
 import { PROVIDER_META, type Provider } from "../../../../core/providers/meta";
 import type { ApprovalDecision, ChatAnswer, ChatRequest } from "../../../../core/chat/types";
@@ -37,8 +38,6 @@ const DECISION_LABEL: Record<ApprovalDecision, MessageKey> = {
   decline: "chat.approval.decline"
 };
 
-const errorMessageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
 /**
  * The chat pane's one banner slot while the CLI is waiting on an answer only a person can give: an
  * AskUserQuestion form, drawn through the same QuestionCard the terminal sessions use, or a
@@ -67,7 +66,7 @@ function QuestionRequestCard({
   who: string;
   send: AnswerFn;
 }): ReactNode {
-  const { t } = useI18n();
+  const { t, tm } = useI18n();
   const key = `${sessionId}|${request.id}`;
   const [draft, setDraft] = useState<{ key: string; answers: Answer[] }>(() => ({
     key,
@@ -100,7 +99,7 @@ function QuestionRequestCard({
       await send(request.id, { kind: "question", answers });
     } catch (err) {
       setSubmitting(false);
-      toast.error(t("chat.notice.error", { message: errorMessageOf(err) }));
+      toast.error(tm(answerFailedMessage(err)) ?? "");
     }
   };
 
@@ -130,7 +129,7 @@ function ApprovalRequestCard({
   who: string;
   send: AnswerFn;
 }): ReactNode {
-  const { t } = useI18n();
+  const { t, tm } = useI18n();
   const [busy, setBusy] = useState(false);
 
   const decide = async (decision: ApprovalDecision): Promise<void> => {
@@ -139,7 +138,7 @@ function ApprovalRequestCard({
       await send(request.id, { kind: "approval", decision });
     } catch (err) {
       setBusy(false);
-      toast.error(t("chat.notice.error", { message: errorMessageOf(err) }));
+      toast.error(tm(answerFailedMessage(err)) ?? "");
     }
   };
 

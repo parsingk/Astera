@@ -3,13 +3,16 @@
 // opens in, and the words the app gives a refusal from its code, never the Host's own sentence.
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { LIFECYCLE_EDGES, type AcpLifecycle } from '../../../core/acpSessions/lifecycle'
+import { t } from '../../../core/i18n'
 import {
   acpFactsProblem,
   acpRefusalMessage,
   acpRowsOf,
   acpTabOf,
   acpTabTitle,
+  acpTabToOpen,
   actionsOf,
+  canEndAcp,
   createAcpAnswer,
   createAgentSessionArgs,
   headerActionsOf,
@@ -17,7 +20,7 @@ import {
   localAcpCall,
   remoteAcpCall,
   reopenableOf,
-  watchAcpTabs,
+  watchAcpSessions,
   type AcpCall,
   type AcpTabRef
 } from './acpSessions'
@@ -134,14 +137,20 @@ describe('the two routes', () => {
   })
 
   // main checks the folder a local call names (assertAllowedPath) before it routes anything to the Host, and throws for a
-  // folder it does not know: that is said in words of the app's own, not as a failed promise
-  it('answers a local call main refused for its folder with a code', async () => {
-    command.mockRejectedValueOnce(new Error("Error invoking remote method 'orch.command': Error: That path is not allowed"))
+  // folder it does not know, in main's language: that is said in words of the app's own, not as a failed promise. Any
+  // other failure of the call keeps its own error (fix round 1, minor 3)
+  it('answers a local call main refused for its folder with a code, and lets any other failure be', async () => {
+    command.mockRejectedValueOnce(new Error(`Error invoking remote method 'orch.command': Error: ${t('en', 'files.error.pathNotAllowed')}`))
     const r = await localAcpCall('D:/unknown')('sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/unknown' })
     expect(r).toEqual({ status: 403, body: { code: 'FOLDER_UNKNOWN' } })
     expect(acpRefusalMessage(r)).toEqual({ key: 'acp.session.folderUnknown' })
-    command.mockRejectedValueOnce(new Error('x'))
+    command.mockRejectedValueOnce(new Error(`Error invoking remote method 'orch.command': Error: ${t('ko', 'files.error.pathNotAllowed')}`))
     expect(await localAcpCall('D:/unknown2')('sessions-facts', { id: 'acp_00000000000c' })).toEqual({ status: 403, body: { code: 'FOLDER_UNKNOWN' } })
+    const other = new Error("Error invoking remote method 'orch.command': Error: orchestration router failed")
+    command.mockRejectedValueOnce(other)
+    await expect(localAcpCall('D:/p')('sessions-stop', { id: 'acp_0123456789ab' })).rejects.toBe(other)
+    command.mockRejectedValueOnce(other)
+    await expect(localAcpCall('D:/p2')('sessions-facts', { id: 'acp_00000000000d' })).rejects.toBe(other)
   })
 
   // The pane, its header and the tab watch each read the facts on their own clock: one read serves them
@@ -183,16 +192,26 @@ describe('the rows and tabs of ACP sessions', () => {
     expect(reopenableOf(rows).map((r) => r.id)).toEqual(['acp_0123456789ab', 'acp_00000000000d'])
   })
 
-  // A person's shell create has no startedBy (Task 9): nothing here reads it
-  it('makes a tab from a row, in the row’s folder, else the one it was asked in', () => {
-    const [r] = acpRowsOf([row()])
-    expect(acpTabOf(r, 'D:/other')).toEqual({ id: 'acp_0123456789ab', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' })
+  // A person's shell create has no startedBy (Task 9): nothing here reads it. The tab's calls go through the folder its
+  // row was reached through (main allows that one); the session's own folder is shown, never called through (fix round
+  // 1, finding 2: a session in a folder main does not know opened as a dead tab)
+  it('makes a tab from a row: its calls through the folder the row was reached through, its own folder shown', () => {
+    const [r] = acpRowsOf([row({ cwd: 'D:/elsewhere' })])
+    expect(acpTabOf(r, 'D:/known')).toEqual({
+      id: 'acp_0123456789ab',
+      route: 'D:/known',
+      cwd: 'D:/elsewhere',
+      title: null,
+      agentName: 'Gemini CLI',
+      alive: true,
+      lifecycle: 'ready'
+    })
     const [noCwd] = acpRowsOf([row({ cwd: null, title: 'Fix', agent: undefined, lifecycle: undefined })])
-    expect(acpTabOf(noCwd, 'D:/other')).toEqual({ id: 'acp_0123456789ab', cwd: 'D:/other', title: 'Fix', agentName: null, alive: true, lifecycle: null })
+    expect(acpTabOf(noCwd, 'D:/known')).toEqual({ id: 'acp_0123456789ab', route: 'D:/known', cwd: 'D:/known', title: 'Fix', agentName: null, alive: true, lifecycle: null })
   })
 
   it('names a tab by its title and agent', () => {
-    const base: AcpTabRef = { id: 'acp_0123456789ab', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' }
+    const base: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/p', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' }
     expect(acpTabTitle(base)).toBe('Gemini CLI')
     expect(acpTabTitle({ ...base, title: 'Fix' })).toBe('Fix · Gemini CLI')
     expect(acpTabTitle({ ...base, agentName: null })).toBe('acp_0123456789ab')
@@ -286,57 +305,133 @@ describe('createAcpAnswer', () => {
     reply = { status: 409, body: { code: 'HOST_NOT_RUNNING', error: 'The Astera Host is not running' } }
     await expect(answer('perm_1', { kind: 'approval', decision: 'decline' })).rejects.toThrow('worded:acp.session.hostDown')
   })
+
+  // A call that failed before any Host answered (main's IPC) is its own error, without Electron's prefix
+  it('throws a failed call’s own words', async () => {
+    const call: AcpCall = async () => {
+      throw new Error("Error invoking remote method 'orch.command': Error: orchestration router failed")
+    }
+    await expect(createAcpAnswer(call, 'acp_0123456789ab', (m) => m.key)('perm_1', { kind: 'approval', decision: 'accept' })).rejects.toThrow(
+      /^orchestration router failed$/
+    )
+  })
 })
 
-describe('watchAcpTabs', () => {
-  const tab = (over: Partial<AcpTabRef> = {}): AcpTabRef => ({ id: 'acp_0123456789ab', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready', ...over })
-  const facts = (status: string, requests: Array<{ id: string }> = []) => ({ id: 'acp_0123456789ab', alive: true, status, prompt: null, usage: null, model: null, requests })
-
-  it('updates a tab its row changed, keeps each tab’s status and notifies once when a session begins waiting', async () => {
-    let list: unknown[] = [row({ lifecycle: 'running' })]
-    let f: unknown = facts('working')
-    const asked: Array<[string, string]> = []
-    const callOf = (cwd: string): AcpCall => async (cmd) => {
-      asked.push([cwd, cmd])
-      return cmd === 'sessions-list' ? { status: 200, body: list } : { status: 200, body: f }
+// Fix round 1, findings 1 and 7: every ACP session the Host holds is looked at while it holds them, a tab open or not, in
+// one `sessions-list --acp` per folder the calls go through. A session that begins waiting on a card is told, tab or no
+// tab: while the app is attached, the Host's unattended policy never acts, so nobody else will.
+describe('watchAcpSessions', () => {
+  const tab = (over: Partial<AcpTabRef> = {}): AcpTabRef => ({
+    id: 'acp_0123456789ab',
+    route: 'D:/p',
+    cwd: 'D:/p',
+    title: null,
+    agentName: 'Gemini CLI',
+    alive: true,
+    lifecycle: 'ready',
+    ...over
+  })
+  const OTHER = 'acp_00000000000c'
+  const rig = () => {
+    let lists: Record<string, unknown> = {}
+    const asked: Array<[string, string, Record<string, unknown>]> = []
+    const callOf = (route: string): AcpCall => async (cmd, args) => {
+      asked.push([route, cmd, args])
+      const body = lists[route]
+      return body === undefined ? { status: 409, body: { code: 'HOST_NOT_RUNNING' } } : { status: 200, body }
     }
     const updates: AcpTabRef[] = []
     const status: Array<[string, string]> = []
-    const waiting: string[] = []
-    const last = new Map()
-    const look = (tabs: AcpTabRef[]) =>
-      watchAcpTabs({
+    const waiting: Array<[string, string]> = []
+    const seen = new Map<string, string>()
+    const look = (tabs: AcpTabRef[], routes: string[]) =>
+      watchAcpSessions({
         tabs,
-        last,
+        routes,
+        seen,
         callOf,
         stopped: () => false,
         onUpdate: (t) => updates.push(t),
         onStatus: (id, s) => status.push([id, s]),
-        onWaiting: (t) => waiting.push(t.id)
+        onWaiting: (r, route) => waiting.push([r.id, route])
       })
-    await look([tab()])
-    expect(updates).toEqual([tab({ lifecycle: 'running' })])
-    expect(status).toEqual([['acp_0123456789ab', 'working']])
-    expect(asked).toEqual([
-      ['D:/p', 'sessions-list'],
-      ['D:/p', 'sessions-facts']
+    return { set: (l: Record<string, unknown>) => (lists = l), asked, updates, status, waiting, look }
+  }
+
+  it('lists once per folder its calls go through, the tabs’ first, and reads nothing else', async () => {
+    const h = rig()
+    h.set({ 'D:/p': [row()], 'D:/q': [row()], 'D:/r': [row()] })
+    await h.look([tab(), tab({ id: OTHER }), tab({ id: 'acp_00000000000d', route: 'D:/q' })], ['D:/p', 'D:/r', ''])
+    expect(h.asked).toEqual([
+      ['D:/p', 'sessions-list', { acp: true }],
+      ['D:/q', 'sessions-list', { acp: true }],
+      ['D:/r', 'sessions-list', { acp: true }]
     ])
-    // A card opens: notified once, not again while the same card waits
-    f = facts('waiting', [{ id: 'perm_1' }])
-    list = [row({ lifecycle: 'awaitingApproval', state: 'waiting' })]
-    await look([tab({ lifecycle: 'running' })])
-    await look([tab({ lifecycle: 'awaitingApproval' })])
-    expect(waiting).toEqual(['acp_0123456789ab'])
-    // A read that fails leaves the tab's status unknown, never its last one as current
-    f = null
-    const failing = (cwd: string): AcpCall => async (cmd) => (cmd === 'sessions-list' ? callOf(cwd)(cmd, {}) : { status: 409, body: { code: 'HOST_NOT_RUNNING' } })
-    await watchAcpTabs({ tabs: [tab()], last, callOf: failing, stopped: () => false, onUpdate: () => {}, onStatus: (id, s) => status.push([id, s]), onWaiting: () => {} })
-    expect(status.at(-1)).toEqual(['acp_0123456789ab', 'unknown'])
   })
 
-  it('asks nothing for no tab', async () => {
+  it('updates a tab from its row, never the folder its calls go through, and gives its status from the row', async () => {
+    const h = rig()
+    h.set({ 'D:/known': [row({ cwd: 'D:/elsewhere', lifecycle: 'running', state: 'working', title: 'Fix' })] })
+    await h.look([tab({ route: 'D:/known', cwd: 'D:/known' })], [])
+    expect(h.updates).toEqual([tab({ route: 'D:/known', cwd: 'D:/elsewhere', lifecycle: 'running', title: 'Fix' })])
+    expect(h.status).toEqual([['acp_0123456789ab', 'working']])
+    // A list that fails leaves its tabs unknown, never their last status as current
+    h.set({})
+    await h.look([tab({ route: 'D:/known' })], [])
+    expect(h.status.at(-1)).toEqual(['acp_0123456789ab', 'unknown'])
+  })
+
+  it('tells of a session that begins waiting, tab or no tab, the first time it is seen so, and again only after it moved on', async () => {
+    const h = rig()
+    // At the app's start, a session with no tab already waits on a card: told
+    h.set({ 'D:/p': [row({ id: OTHER, lifecycle: 'awaitingApproval', state: 'waiting' }), row()] })
+    const known = await h.look([], ['D:/p'])
+    expect(h.waiting).toEqual([[OTHER, 'D:/p']])
+    expect([...known.keys()]).toEqual([OTHER, 'acp_0123456789ab'])
+    expect(known.get(OTHER)?.route).toBe('D:/p')
+    // Still waiting: not told again; a list that fails meanwhile changes nothing
+    await h.look([], ['D:/p'])
+    h.set({})
+    await h.look([], ['D:/p'])
+    h.set({ 'D:/p': [row({ id: OTHER, lifecycle: 'awaitingApproval', state: 'waiting' })] })
+    await h.look([], ['D:/p'])
+    expect(h.waiting).toEqual([[OTHER, 'D:/p']])
+    // It moved on, then waits again: told again
+    h.set({ 'D:/p': [row({ id: OTHER, lifecycle: 'running', state: 'working' })] })
+    await h.look([], ['D:/p'])
+    h.set({ 'D:/p': [row({ id: OTHER, lifecycle: 'awaitingApproval', state: 'waiting' })] })
+    await h.look([], ['D:/p'])
+    expect(h.waiting).toEqual([
+      [OTHER, 'D:/p'],
+      [OTHER, 'D:/p']
+    ])
+  })
+
+  it('asks nothing with no folder to ask through', async () => {
     const callOf = vi.fn()
-    await watchAcpTabs({ tabs: [], last: new Map(), callOf, stopped: () => false, onUpdate: () => {}, onStatus: () => {}, onWaiting: () => {} })
+    const known = await watchAcpSessions({ tabs: [], routes: [''], seen: new Map(), callOf, stopped: () => false, onUpdate: () => {}, onStatus: () => {}, onWaiting: () => {} })
     expect(callOf).not.toHaveBeenCalled()
+    expect(known.size).toBe(0)
+  })
+})
+
+// A notification's click on a session with no tab opens one, through the folder its row was listed through
+describe('acpTabToOpen', () => {
+  it('opens a tab for a listed ACP session with none, and nothing for one open, unlisted or not ACP', () => {
+    const [r] = acpRowsOf([row({ cwd: 'D:/elsewhere' })])
+    const known = new Map([[r.id, { row: r, route: 'D:/p' }]])
+    expect(acpTabToOpen(r.id, new Set(), known)).toEqual(acpTabOf(r, 'D:/p'))
+    expect(acpTabToOpen(r.id, new Set([r.id]), known)).toBeNull()
+    expect(acpTabToOpen('acp_00000000000c', new Set(), known)).toBeNull()
+    expect(acpTabToOpen('sess_1', new Set(), known)).toBeNull()
+  })
+})
+
+// Fix round 1, minor 5: a session is ended from its tab's menu unless it is ending or ended, a disconnected one included
+describe('canEndAcp', () => {
+  it('ends anything not already ending or ended, and a session whose lifecycle is not known', () => {
+    for (const l of LIFECYCLES) expect(canEndAcp(l), l).toBe(l !== 'closing' && l !== 'closed')
+    expect(canEndAcp(null)).toBe(true)
+    expect(canEndAcp(undefined)).toBe(true)
   })
 })

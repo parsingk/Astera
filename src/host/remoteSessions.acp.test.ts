@@ -171,6 +171,15 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
     expect((await closed.call('sessions-stop', { id: ACP }, closed.cli)).status).toBe(409)
   })
 
+  // S5 Task 11 fix round 1 (nit 8): the model is the agent's own text, and passes the redaction every agent text does
+  it('redacts the model an ACP session’s facts report', async () => {
+    const h = rig()
+    h.acp.record = (id: string) =>
+      id === ACP ? { createdBy: 'controller:c1', configOptions: [{ id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'OPENAI_API_KEY: sk-abc', options: [] }] as never } : undefined
+    const facts = await h.remote.read('sessions-facts', { id: ACP })
+    expect((facts?.body as { model: unknown }).model).toBe('OPENAI_API_KEY: [redacted]')
+  })
+
   it('sessions-conversation and sessions-facts of an ACP id answer from the manager, facts with acp', async () => {
     const h = rig()
     const conv = await h.remote.read('sessions-conversation', { id: ACP, before: 10 })

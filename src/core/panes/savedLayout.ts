@@ -35,6 +35,10 @@ export type SavedTabs = {
   /** A plugin panel's title and its plugin's name, drawn while its tab is held, and the project its panel was opened in
    *  (`''` for none). Optional on read: a record written before plugin panels has none. */
   plugins: Record<string, { title: string; pluginName: string; projectRoot: string }>
+  /** An ACP agent session's tab (S5 fix round 1): the folder its calls go through (`route`, one main allows), the
+   *  session's own folder, its title and its agent's name (`''` for none). It comes back while the Host still lists
+   *  the session. Optional: absent in a record written before, and when no such tab is open. */
+  acp?: Record<string, { route: string; cwd: string; title: string; agentName: string }>
 }
 
 export type SavedLayout = {
@@ -89,7 +93,13 @@ export function toSaved(root: PaneNode | null, activePaneId: string | null, pane
     tree,
     active,
     panels: { sidebar: { ...panels.sidebar }, bottom: { open: panels.bottom.open, tab: asBottomTab(panels.bottom.tab) } },
-    tabs: { files: pick(tabs.files), records: pick(tabs.records), browsers: pick(tabs.browsers), plugins: pick(tabs.plugins) }
+    tabs: {
+      files: pick(tabs.files),
+      records: pick(tabs.records),
+      browsers: pick(tabs.browsers),
+      plugins: pick(tabs.plugins),
+      ...(tabs.acp ? { acp: pick(tabs.acp) } : {})
+    }
   }
 }
 
@@ -154,7 +164,10 @@ function readTabs(v: unknown): SavedTabs | null {
   const browsers = readMap(v.browsers, ['url', 'title', 'projectRoot'] as const)
   // Absent in a record written before plugin panels: read as none, so that record keeps its layout
   const plugins = v.plugins === undefined ? {} : readMap(v.plugins, ['title', 'pluginName', 'projectRoot'] as const)
-  return files && records && browsers && plugins ? { files, records, browsers, plugins } : null
+  // Absent in a record written before ACP agent sessions, or with none open
+  const acp = v.acp === undefined ? undefined : readMap(v.acp, ['route', 'cwd', 'title', 'agentName'] as const)
+  if (acp === null) return null
+  return files && records && browsers && plugins ? { files, records, browsers, plugins, ...(acp ? { acp } : {}) } : null
 }
 
 /** The stored record, or null for nothing, junk, or another version. Never throws. */

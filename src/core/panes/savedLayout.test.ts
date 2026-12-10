@@ -192,6 +192,19 @@ describe('saved layout', () => {
     const older = readSaved(stored(leaf(['session:s1']), { tabs: { files: {}, records: {}, browsers: {} } }))!
     expect(older.tabs.plugins).toEqual({})
   })
+
+  // S5 fix round 1, finding 1: an ACP agent session's tab keeps the folder its calls go through, the session's own folder,
+  // its title and its agent's name beside its id, so it can come back while the Host still lists it
+  it('keeps an ACP agent session tab’s record, and reads a record written without one', () => {
+    const g = createGroup('session:acp_0123456789ab')
+    const kept = { route: 'D:/p', cwd: 'D:/elsewhere', title: '', agentName: 'Gemini CLI' }
+    const tabs: SavedTabs = { ...noTabs, acp: { 'session:acp_0123456789ab': kept, 'session:acp_00000000000c': { ...kept, title: 'gone' } } }
+    const saved = readSaved(JSON.stringify(toSaved(g, g.id, panels, tabs)))!
+    expect(saved.tree).toEqual({ kind: 'leaf', tabs: ['session:acp_0123456789ab'], active: 'session:acp_0123456789ab' })
+    expect(saved.tabs.acp).toEqual({ 'session:acp_0123456789ab': kept })
+    expect(readSaved(stored(leaf(['session:s1'])))!.tabs.acp).toBeUndefined()
+    expect(readSaved(stored(leaf(['session:s1']), { tabs: { ...noTabs, acp: { 'session:acp_0123456789ab': { ...kept, route: 7 } } } }))).toBeNull()
+  })
 })
 
 describe('asBottomTab', () => {

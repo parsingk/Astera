@@ -3483,6 +3483,8 @@ export const ko = {
   'chat.notice.checking': '상태를 확인하는 중',
   'chat.notice.endsWithApp': '이 세션은 앱을 끄면 끝납니다',
   'chat.notice.error': '턴이 실패했습니다: {message}',
+  // S5 fix round 1: a card's answer that was not taken, said as such (the turn goes on)
+  'chat.answer.failed': '답이 받아들여지지 않았습니다: {message}',
   // 우회로 띄웠다는 것을 반드시 말한다 — 사용자가 이 폴더에 핀해 둔 것과 다른 버전이 떴을 수 있고,
   // 조용히 그러면 안 된다(설계 F5)
   'chat.notice.bypassed': '이 폴더의 toolchain 설정을 건너뛰고 띄웠습니다. 핀해 둔 것과 다른 버전일 수 있습니다',
@@ -3554,7 +3556,7 @@ export const ko = {
   'acp.session.checkpoint': '기록에서 다시 시작',
   'acp.session.checkpointBody': '이 에이전트는 같은 대화를 이어 갈 수 없습니다. Astera가 이 대화의 요약으로 새 대화를 시작합니다. 원래 대화는 그대로 남습니다.',
   'acp.session.end': '세션 끝내기',
-  'acp.session.endBody': '에이전트가 멈추고 이 대화가 끝납니다. 기록은 남으므로 나중에 기록에서 다시 시작할 수 있습니다.',
+  'acp.session.endBody': '에이전트가 멈추고 이 대화가 끝납니다. 기록은 남으며, 이 탭에서 기록에서 다시 시작을 누르면 그 기록으로 새 대화를 시작할 수 있습니다.',
   'acp.session.uncertain': '지난 턴 중에 연결이 끊겼습니다. 그 결과는 알 수 없고, 아무것도 다시 보내지 않았습니다.',
   'acp.session.trimmed': '이 기록에서 앞선 대화는 잘려 나갔습니다.',
   'acp.session.incomplete': '이 대화의 일부를 저장하지 못했습니다.',

@@ -49,6 +49,7 @@ import {
   type AcpSessionRow,
   type AcpTabRef
 } from '../lib/acpSessions'
+import { callErrorText } from '../lib/remoteSessions'
 
 const SOFT_LIMIT = 12
 const MAX_ROLL_ACCOUNTS = 3
@@ -925,16 +926,23 @@ function AgentSessionFields({
   useEffect(() => {
     if (!route) return
     let cancelled = false
-    void localAcpCall(route)('sessions-list', { acp: true }).then((r) => {
-      if (cancelled) return
-      if (r.status === 200) {
-        setRows(reopenableOf(acpRowsOf(r.body)))
-        setListError(null)
-      } else {
+    void localAcpCall(route)('sessions-list', { acp: true }).then(
+      (r) => {
+        if (cancelled) return
+        if (r.status === 200) {
+          setRows(reopenableOf(acpRowsOf(r.body)))
+          setListError(null)
+        } else {
+          setRows(null)
+          setListError(tmRef.current(acpRefusalMessage(r)))
+        }
+      },
+      (err: unknown) => {
+        if (cancelled) return
         setRows(null)
-        setListError(tmRef.current(acpRefusalMessage(r)))
+        setListError(callErrorText(err))
       }
-    })
+    )
     return () => {
       cancelled = true
     }
@@ -950,8 +958,11 @@ function AgentSessionFields({
       const r = await localAcpCall(cwd)('sessions-create', createAgentSessionArgs({ agentId, cwd, title, prompt }))
       if (!mounted.current) return
       const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
+      // Its calls go through the folder it was started in, which main has just allowed
       if (row) return onOpen(acpTabOf(row, cwd))
       setError(tm(acpRefusalMessage(r, { agent: agentName })))
+    } catch (err) {
+      if (mounted.current) setError(callErrorText(err))
     } finally {
       if (mounted.current) {
         setStarting(false)
@@ -1001,6 +1012,7 @@ function AgentSessionFields({
           <ul className="remote-session-list">
             {rows.map((r) => (
               <li key={r.id}>
+                {/* Through the folder the list was read through, one main allows, whatever the session's own folder */}
                 <button type="button" disabled={starting} onClick={() => onOpen(acpTabOf(r, route ?? ''))}>
                   <span className="remote-session-head">
                     <span className="remote-session-name">{acpTabTitle({ id: r.id, title: r.title, agentName: r.agent?.name ?? null })}</span>

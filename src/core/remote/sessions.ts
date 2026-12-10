@@ -4,6 +4,7 @@
 // node: import 없음 — 렌더러가 import한다.
 import { remoteSessionKey } from '../panes/tabId'
 import type { SandboxKind } from '../types'
+import { LIFECYCLE_EDGES, type AcpLifecycle } from '../acpSessions/lifecycle'
 
 /** The most one `sessions-input` carries: a paste, never a file. */
 export const SESSION_INPUT_MAX = 64 * 1024
@@ -31,6 +32,8 @@ export interface RemoteSessionRow {
    *  without its shell route into Codex's sandbox, whose shell is not restricted. Absent when not sandboxed, or for a kind
    *  the Runtime's build does not know. */
   sandboxKind?: SandboxKind
+  /** An ACP agent session's lifecycle (S5); absent for any other session. */
+  lifecycle?: string
 }
 
 export interface RemoteSessionRef {
@@ -51,6 +54,8 @@ export interface RemoteSessionRef {
    *  follow-ups, round 2). Absent outside the sandbox. */
   sandboxed?: true
   sandboxKind?: SandboxKind
+  /** An ACP agent session's lifecycle, as its row last said (S5 fix round 1): its tab's End reads it. */
+  lifecycle?: AcpLifecycle
 }
 
 export function refOf(runtimeId: string, row: RemoteSessionRow): RemoteSessionRef {
@@ -67,9 +72,12 @@ export function refOf(runtimeId: string, row: RemoteSessionRow): RemoteSessionRe
     ...(row.procId ? { procId: row.procId } : {}),
     ...(row.provider ? { provider: row.provider } : {}),
     ...(row.sources ? { sources: row.sources } : {}),
-    ...(row.sandboxed === true ? { sandboxed: true as const, ...(row.sandboxKind ? { sandboxKind: row.sandboxKind } : {}) } : {})
+    ...(row.sandboxed === true ? { sandboxed: true as const, ...(row.sandboxKind ? { sandboxKind: row.sandboxKind } : {}) } : {}),
+    ...(isLifecycle(row.lifecycle) ? { lifecycle: row.lifecycle } : {})
   }
 }
+
+const isLifecycle = (v: unknown): v is AcpLifecycle => typeof v === 'string' && Object.hasOwn(LIFECYCLE_EDGES, v)
 
 /** The open sessions (of one Runtime) that a roll replaced, each with the session that now stands in for it: the end
  *  of the `rolledFrom` chain, so a tab that missed several rolls while disconnected lands on the current one. A roll

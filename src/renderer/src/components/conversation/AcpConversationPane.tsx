@@ -10,7 +10,7 @@ import { useI18n } from "../../i18n/I18nProvider";
 import { toast } from "../../lib/toast";
 import { confirmModal } from "../../lib/confirm";
 import type { Message } from "../../../../core/i18n";
-import { pollEvery, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
+import { callErrorText, pollEvery, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
 import {
   acpFactsProblem,
   acpRefusalMessage,
@@ -96,6 +96,10 @@ export function AcpConversationPane({
         const r = await callRef.current(cmd, { id: sessionId, ...args });
         if (r.status === 200) return r;
         toast.error(word(r));
+        return null;
+      } catch (err) {
+        // A call that failed before any Host answered: its own words
+        toast.error(callErrorText(err));
         return null;
       } finally {
         setBusy(false);

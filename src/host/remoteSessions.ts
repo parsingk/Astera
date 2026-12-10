@@ -40,6 +40,7 @@ import { extractStatusLineSession } from '../core/usage/statusline'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
 
 import { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX } from '../core/remote/sessions'
+import { redactAgentText } from '../core/acp/shared'
 export { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX }
 
 export const REMOTE_SESSION_READS: ReadonlySet<string> = new Set(['sessions-facts', 'sessions-conversation'])
@@ -159,6 +160,8 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     return file ? { path: file, format: 'claude' } : null
   }
 
+  /** The longest model name an ACP session's facts carry. */
+  const ACP_MODEL_MAX = 200
   /** ACP_SOURCES: what an ACP session's row says when the manager has no row for it any more. */
   const ACP_SOURCES = { status: 'chat', prompt: 'chat', usage: 'none', conversation: 'chat' } as const
 
@@ -179,7 +182,8 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           status: turn ? turn.status : 'unknown',
           prompt: requests.length > 0 ? 'permission' : null,
           usage: null,
-          model: typeof model === 'string' ? model : null,
+          // The agent's own text, redacted as every agent text shown is
+          model: typeof model === 'string' ? redactAgentText(model, ACP_MODEL_MAX) : null,
           sources: row?.sources ?? { ...ACP_SOURCES },
           requests,
           acp: acp.facts(id)

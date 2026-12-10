@@ -6,9 +6,9 @@
 // a card's `detail` are the CLI's English sentences and are never shown (Tasks 8 and 9).
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { CHECKPOINT_FROM, NATIVE_RESUME_FROM, type AcpLifecycle } from '../../../core/acpSessions/lifecycle'
-import type { Message, MessageKey } from '../../../core/i18n'
+import { LANGS, t, type Message, type MessageKey } from '../../../core/i18n'
 import type { ChatAnswer } from '../../../core/chat/types'
-import { createFactsReader, factsStatus, factsTransition, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
+import { callErrorText, createFactsReader, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
 import { acpStartRefusalMessage } from './spawnErrors'
 
 /** One Host command of an ACP session, on the route its tab was opened from. */
@@ -34,20 +34,30 @@ export interface AcpFacts {
 export type AcpFactsReply = RemoteFacts & { acp?: AcpFacts }
 
 /** main checks the folder a local call names before it routes anything (ipc.ts orchLocalCommand, assertAllowedPath: a
- *  session's folder, a worktree, a project in the history) and throws for one it does not know; every other answer of
- *  an ACP command is a reply. The throw is said as a code, which the app words. */
+ *  session's folder, a worktree, a project in the history) and throws for one it does not know, in main's language
+ *  (`files.error.pathNotAllowed`); every other answer of an ACP command is a reply. That throw is said as a code, which
+ *  the app words; any other throw is left as it is, its own error (fix round 1, minor 3). */
 export const FOLDER_UNKNOWN = { status: 403, body: { code: 'FOLDER_UNKNOWN' } } as const
+const PATH_REFUSALS = [...new Set(LANGS.map((l) => t(l, 'files.error.pathNotAllowed')))]
+const isFolderRefusal = (err: unknown): boolean => {
+  const text = callErrorText(err).trim()
+  return PATH_REFUSALS.some((p) => text === p)
+}
 const localCommand = (cwd: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> =>
-  window.api.orch.command(cwd, cmd, args).catch(() => FOLDER_UNKNOWN)
+  window.api.orch.command(cwd, cmd, args).catch((err: unknown) => {
+    if (isFolderRefusal(err)) return FOLDER_UNKNOWN
+    throw err
+  })
 
 /** Facts read through this app's Host, shared by everything that shows one session (its pane, its header, its tab's
  *  watch), as `readFacts` is for a Runtime's: a read in flight is joined, an answer younger than a second reused. */
 const readLocalFacts = createFactsReader(localCommand)
 
-/** An ACP session on this computer's Host. `cwd` is the folder main's router checks the call against (the session's
- *  own); main sends the command on to the Host. */
-export function localAcpCall(cwd: string): AcpCall {
-  return (cmd, args) => (cmd === 'sessions-facts' && typeof args.id === 'string' ? readLocalFacts(cwd, args.id) : localCommand(cwd, cmd, args))
+/** An ACP session on this computer's Host. `route` is the folder main's router checks the call against: one it allows
+ *  (the folder the session was started in, or the one its row was listed through), never taken from the Host's row;
+ *  main sends the command on to the Host. */
+export function localAcpCall(route: string): AcpCall {
+  return (cmd, args) => (cmd === 'sessions-facts' && typeof args.id === 'string' ? readLocalFacts(route, args.id) : localCommand(route, cmd, args))
 }
 
 /** An ACP session on a paired Runtime: its Host's commands, as every remote session's (`remoteCall`). */
@@ -131,7 +141,10 @@ export function reopenableOf(rows: readonly AcpSessionRow[]): AcpSessionRow[] {
 /** A local ACP session's tab as the app holds it: its tab is `sessionTab(id)`. */
 export interface AcpTabRef {
   id: string
-  /** The folder its commands are checked against in main: the session's own, else the one it was asked in. */
+  /** The folder its calls go through, which main checks (fix round 1, finding 2): the one the session was started in or
+   *  its row was listed through, so one main allows. Set when the tab opens and never taken from a row after. */
+  route: string
+  /** The session's own folder, as its row says (else the route): shown, never called through. */
   cwd: string
   title: string | null
   agentName: string | null
@@ -139,10 +152,12 @@ export interface AcpTabRef {
   lifecycle: AcpLifecycle | null
 }
 
-export function acpTabOf(row: AcpSessionRow, cwd: string): AcpTabRef {
+/** A tab for a row reached through `route`. */
+export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
   return {
     id: row.id,
-    cwd: row.cwd ?? cwd,
+    route,
+    cwd: row.cwd ?? route,
     title: row.title,
     agentName: row.agent?.name ?? null,
     alive: row.alive,
@@ -151,7 +166,7 @@ export function acpTabOf(row: AcpSessionRow, cwd: string): AcpTabRef {
 }
 
 export const sameAcpTab = (a: AcpTabRef, b: AcpTabRef): boolean =>
-  a.id === b.id && a.cwd === b.cwd && a.title === b.title && a.agentName === b.agentName && a.alive === b.alive && a.lifecycle === b.lifecycle
+  a.id === b.id && a.route === b.route && a.cwd === b.cwd && a.title === b.title && a.agentName === b.agentName && a.alive === b.alive && a.lifecycle === b.lifecycle
 
 /** A tab's name: its title and the agent it talks to. */
 export function acpTabTitle(r: Pick<AcpTabRef, 'id' | 'title' | 'agentName'>): string {
@@ -205,52 +220,79 @@ export function acpFactsProblem(r: { status: number; body: unknown }, remote: bo
  *  a 409 with none: answered elsewhere, its turn over) is said as such. */
 export function createAcpAnswer(call: AcpCall, sessionId: string, word: (m: Message) => string): (requestId: string, answer: ChatAnswer) => Promise<void> {
   return async (request, answer) => {
-    const r = await call('sessions-answer', { id: sessionId, request, answer })
+    // A call that failed before any Host answered is its own words, without Electron's wrapping
+    const r = await call('sessions-answer', { id: sessionId, request, answer }).catch((err: unknown) => {
+      throw new Error(callErrorText(err))
+    })
     if (r.status === 200) return
     const code = isRecord(r.body) ? r.body.code : undefined
     throw new Error(word(r.status === 409 && code === undefined ? { key: 'acp.session.answerClosed' } : acpRefusalMessage(r)))
   }
 }
 
-/** How often the open local ACP tabs are looked at. */
+/** How often the Host's ACP sessions are looked at. */
 export const ACP_WATCH_MS = 3_000
 
-/** One look at the open local ACP tabs (the remote ones are useRemoteSessionWatch's): their rows, in one
- *  `sessions-list --acp`, update a tab that changed; each one's facts give its tab's status, and a session that began
- *  waiting (a permission card) is reported for a notification, so a card in a tab nobody is looking at is still seen.
- *  `last` holds each tab's facts between looks: the first read is a baseline. */
-export async function watchAcpTabs(o: {
+/** A row's state as a tab's status: the Host's `stateOf` (working, waiting, unknown); anything else is unknown. */
+const statusOfRow = (r: AcpSessionRow): RemoteFacts['status'] => (r.state === 'working' || r.state === 'waiting' ? r.state : 'unknown')
+
+/** Each session a look listed, with the folder it was listed through. */
+export type AcpKnown = Map<string, { row: AcpSessionRow; route: string }>
+
+/** One look at every ACP session this computer's Host holds (fix round 1, findings 1 and 7), a tab open for it or not:
+ *  one `sessions-list --acp` through each folder calls go through, the tabs' own first, then `routes` (the app's
+ *  project). A tab is updated from its row, never its route, and given its row's state as its status (unknown when its
+ *  list failed). A session that begins waiting on a card is reported, tab or no tab, the first time it is seen so and
+ *  again only after it moved on (`seen` holds each one's state between looks): while the app is attached the Host's
+ *  unattended policy never acts, so nobody else tells. Answers what was listed, by id. */
+export async function watchAcpSessions(o: {
   tabs: readonly AcpTabRef[]
-  last: Map<string, RemoteFacts>
-  callOf: (cwd: string) => AcpCall
+  routes: readonly string[]
+  seen: Map<string, string>
+  callOf: (route: string) => AcpCall
   stopped: () => boolean
   onUpdate(tab: AcpTabRef): void
   onStatus(id: string, status: RemoteFacts['status']): void
-  onWaiting(tab: AcpTabRef, facts: RemoteFacts): void
-}): Promise<void> {
-  const open = new Set(o.tabs.map((t) => t.id))
-  for (const id of [...o.last.keys()]) if (!open.has(id)) o.last.delete(id)
-  if (o.tabs.length === 0) return
-  const list = await o.callOf(o.tabs[0].cwd)('sessions-list', { acp: true }).catch(() => null)
-  if (o.stopped()) return
-  if (list?.status === 200) {
-    const rows = acpRowsOf(list.body)
-    for (const tab of o.tabs) {
-      const row = rows.find((r) => r.id === tab.id)
-      if (!row) continue
-      const next = acpTabOf(row, tab.cwd)
-      if (!sameAcpTab(tab, next)) o.onUpdate(next)
-    }
-  }
-  await Promise.all(
-    o.tabs.map(async (tab) => {
-      const r = await o.callOf(tab.cwd)('sessions-facts', { id: tab.id }).catch(() => ({ status: 0, body: null }))
-      if (o.stopped()) return
-      o.onStatus(tab.id, factsStatus(r))
-      if (r.status !== 200) return
-      const facts = r.body as RemoteFacts
-      if (factsTransition(o.last.get(tab.id) ?? null, facts) === 'waiting') o.onWaiting(tab, facts)
-      o.last.set(tab.id, facts)
+  onWaiting(row: AcpSessionRow, route: string): void
+}): Promise<AcpKnown> {
+  const known: AcpKnown = new Map()
+  const routes = [...new Set([...o.tabs.map((t) => t.route), ...o.routes])].filter((r) => r !== '')
+  if (routes.length === 0) return known
+  const listed = await Promise.all(
+    routes.map(async (route) => {
+      const r = await o.callOf(route)('sessions-list', { acp: true }).catch(() => null)
+      return { route, rows: r?.status === 200 ? acpRowsOf(r.body) : null }
     })
   )
+  if (o.stopped()) return known
+  for (const { route, rows } of listed) for (const row of rows ?? []) if (!known.has(row.id)) known.set(row.id, { row, route })
+  for (const tab of o.tabs) {
+    const found = known.get(tab.id)
+    o.onStatus(tab.id, found ? statusOfRow(found.row) : 'unknown')
+    if (!found) continue
+    const next = acpTabOf(found.row, tab.route)
+    if (!sameAcpTab(tab, next)) o.onUpdate(next)
+  }
+  // Nothing listed: nothing is known to have moved on, so nothing is forgotten
+  if (listed.every((l) => l.rows === null)) return known
+  for (const id of [...o.seen.keys()]) if (!known.has(id)) o.seen.delete(id)
+  for (const { row, route } of known.values()) {
+    if (row.state === 'waiting' && o.seen.get(row.id) !== 'waiting') o.onWaiting(row, route)
+    o.seen.set(row.id, row.state)
+  }
+  return known
+}
+
+/** The tab a notification's click opens for an ACP session that has none: from its row, through the folder it was listed
+ *  through. Null for a session with a tab (the click shows that one), one not listed, or an id that is not ACP's. */
+export function acpTabToOpen(id: string, open: ReadonlySet<string>, known: AcpKnown): AcpTabRef | null {
+  if (!isAcpSessionId(id) || open.has(id)) return null
+  const k = known.get(id)
+  return k ? acpTabOf(k.row, k.route) : null
+}
+
+/** Whether a session can be ended from its tab's menu: unless it is ending or ended (fix round 1, minor 5), a
+ *  disconnected one included; one whose lifecycle is not known yet too, which the Host answers. */
+export function canEndAcp(lifecycle: AcpLifecycle | null | undefined): boolean {
+  return lifecycle !== 'closing' && lifecycle !== 'closed'
 }

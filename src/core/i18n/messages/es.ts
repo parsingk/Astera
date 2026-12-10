@@ -2192,6 +2192,8 @@ export const es: Catalog = {
   'chat.notice.checking': 'Comprobando en qué punto está la sesión',
   'chat.notice.endsWithApp': 'Esta sesión termina cuando se cierra la aplicación',
   'chat.notice.error': 'Falló el turno: {message}',
+  // S5 fix round 1: a card's answer that was not taken, said as such (the turn goes on)
+  'chat.answer.failed': 'Tu respuesta no se aceptó: {message}',
   'conversation.exited.withCode': 'Esta sesión ha terminado (código {code})',
   'conversation.exited.detail': 'Detalles',
   'conversation.exited.restart': 'Reiniciar',
@@ -3354,7 +3356,7 @@ export const es: Catalog = {
   'acp.session.checkpoint': 'Reiniciar desde el registro',
   'acp.session.checkpointBody': 'Este agente no puede continuar la misma conversación. Astera inicia una nueva con un resumen de esta. La original se queda como está.',
   'acp.session.end': 'Terminar sesión',
-  'acp.session.endBody': 'El agente se detiene y esta conversación termina. Su registro se queda, así que puedes reiniciar desde él más tarde.',
+  'acp.session.endBody': 'El agente se detiene y esta conversación termina. Su registro se queda, y Reiniciar desde el registro en esta pestaña puede iniciar una conversación nueva a partir de él.',
   'acp.session.uncertain': 'La conexión se perdió durante el último turno. Su resultado es desconocido y no se volvió a enviar nada.',
   'acp.session.trimmed': 'La conversación anterior se recortó de este registro.',
   'acp.session.incomplete': 'No se pudo guardar parte de esta conversación.',

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import type { SavedLayout } from '../../../core/panes/savedLayout'
 import { gitDiffTab, kubeTab } from '../../../core/panes/tabId'
-import { CHECK_WAIT_MS, checkSavedTabs, keepSavedTab } from './restoreLayout'
+import { CHECK_WAIT_MS, checkSavedTabs, keepSavedTab, restoredAcpTabs, savedAcpTabs } from './restoreLayout'
 
 const kube = kubeTab({ context: 'c', namespace: 'ns', resource: 'pods', kind: 'Pod', name: 'web' })
 
@@ -130,6 +130,52 @@ describe('plugin panel tabs in a saved layout', () => {
     const keep = keepSavedTab(layout([]), new Set(['plugin:hello-panel:hello']), new Set())
     expect(keep('plugin:hello-panel:hello')).toBe(true)
     expect(keep('plugin:gone:main')).toBe(false)
+  })
+})
+
+// S5 fix round 1, finding 1: an ACP agent session's tab comes back while the Host still lists the session, asked once per
+// folder its calls go through; a tab saved without its record does not
+describe('ACP agent session tabs in a saved layout', () => {
+  const A = 'acp_0123456789ab'
+  const B = 'acp_00000000000b'
+  const C = 'acp_00000000000c'
+  const D = 'acp_00000000000d'
+  const info = (route: string, over: Record<string, string> = {}) => ({ route, cwd: route, title: '', agentName: 'Gemini CLI', ...over })
+  const withAcp = (tabs: string[]): SavedLayout => {
+    const s = layout(tabs)
+    return { ...s, tabs: { ...s.tabs, acp: { [`session:${A}`]: info('D:/p'), [`session:${B}`]: info('D:/p'), [`session:${C}`]: info('D:/q', { cwd: 'D:/elsewhere', title: 'Fix' }) } } }
+  }
+  const stubHost = (lists: Record<string, string[]>) => {
+    const command = vi.fn(async (route: string) => (route in lists ? { status: 200, body: lists[route].map((id) => ({ id, kind: 'chat', alive: true })) } : { status: 409, body: { code: 'HOST_NOT_RUNNING' } }))
+    vi.stubGlobal('window', { api: { files: { exists: vi.fn(), resolveLink: vi.fn() }, orch: { command } } })
+    return command
+  }
+
+  it('keeps the tabs whose session the Host lists, asking once per folder', async () => {
+    const command = stubHost({ 'D:/p': [A], 'D:/q': [C] })
+    const checked = await checkSavedTabs(withAcp([`session:${A}`, `session:${B}`, `session:${C}`, `session:${D}`, 'session:s1']))
+    expect([...checked].sort()).toEqual([`session:${A}`, `session:${C}`].sort())
+    expect(command.mock.calls).toEqual([
+      ['D:/p', 'sessions-list', { acp: true }],
+      ['D:/q', 'sessions-list', { acp: true }]
+    ])
+    const keep = keepSavedTab(withAcp([]), checked, new Set(['s1']))
+    expect([`session:${A}`, `session:${C}`, 'session:s1'].every(keep)).toBe(true)
+    expect([`session:${B}`, `session:${D}`].some(keep)).toBe(false)
+  })
+
+  it('drops them while the Host does not hold agent sessions', async () => {
+    stubHost({})
+    expect([...(await checkSavedTabs(withAcp([`session:${A}`])))]).toEqual([])
+  })
+
+  it('makes each kept tab again from its record, and records the open tabs the same way', () => {
+    const tabs = restoredAcpTabs(withAcp([]), [`session:${C}`, 'session:s1', `session:${D}`, 'file:/p/a.ts'])
+    expect(tabs).toEqual([{ id: C, route: 'D:/q', cwd: 'D:/elsewhere', title: 'Fix', agentName: 'Gemini CLI', alive: true, lifecycle: null }])
+    expect(savedAcpTabs([...tabs, { id: A, route: 'D:/p', cwd: 'D:/p', title: null, agentName: null, alive: false, lifecycle: 'closed' }])).toEqual({
+      [`session:${C}`]: info('D:/q', { cwd: 'D:/elsewhere', title: 'Fix' }),
+      [`session:${A}`]: { route: 'D:/p', cwd: 'D:/p', title: '', agentName: '' }
+    })
   })
 })
 

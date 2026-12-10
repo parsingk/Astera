@@ -17,7 +17,7 @@ import { toast } from "../../lib/toast";
 import { confirmModal } from "../../lib/confirm";
 import type { ChatRequest } from "../../../../core/chat/types";
 import type { ConvTurn } from "../../../../core/history/convTypes";
-import { createRemoteAnswer, mergeTurns, pollEvery, remoteCall, remoteChatState, sameOrNext, type RemoteFacts, type RemoteSessionRef, readFacts } from "../../lib/remoteSessions";
+import { callErrorText, createRemoteAnswer, mergeTurns, pollEvery, remoteCall, remoteChatState, sameOrNext, type RemoteFacts, type RemoteSessionRef, readFacts } from "../../lib/remoteSessions";
 import { acpRefusalMessage, createAcpAnswer, type AcpCall, type AcpFactsReply } from "../../lib/acpSessions";
 
 const MemoThread = memo(Thread);
@@ -135,8 +135,13 @@ export function RemoteConversationPane({
     const p = pagingRef.current;
     if (!p?.more || loadingMore) return;
     setLoadingMore(true);
-    const r = await run("sessions-conversation", { id: sessionId, before: p.from });
+    // A call that failed before any Host answered is said in its own words
+    const r = await run("sessions-conversation", { id: sessionId, before: p.from }).catch((err: unknown) => {
+      toast.error(callErrorText(err));
+      return null;
+    });
     setLoadingMore(false);
+    if (r === null) return;
     if (r.status !== 200) return void toast.error(refused(r));
     const b = r.body as { turns: ConvTurn[]; from: number; more: boolean };
     setTurns((held) => mergeTurns(held, b.turns, "older"));
@@ -147,8 +152,11 @@ export function RemoteConversationPane({
     async (message: AppendMessage) => {
       const text = composerTextOf(message.content);
       if (text.trim() === "") return;
-      const r = await run("sessions-send", { id: sessionId, text });
-      if (r.status !== 200) toast.error(refused(r));
+      const r = await run("sessions-send", { id: sessionId, text }).catch((err: unknown) => {
+        toast.error(callErrorText(err));
+        return null;
+      });
+      if (r !== null && r.status !== 200) toast.error(refused(r));
     },
     [run, sessionId, refused]
   );
@@ -160,8 +168,11 @@ export function RemoteConversationPane({
 
   /** The running turn's stop, from the composer (an ACP session's `sessions-cancel`). */
   const interrupt = useCallback(async () => {
-    const r = await run("sessions-cancel", { id: sessionId });
-    if (r.status !== 200) toast.error(refused(r));
+    const r = await run("sessions-cancel", { id: sessionId }).catch((err: unknown) => {
+      toast.error(callErrorText(err));
+      return null;
+    });
+    if (r !== null && r.status !== 200) toast.error(refused(r));
   }, [run, sessionId, refused]);
 
   const stop = useCallback(async () => {

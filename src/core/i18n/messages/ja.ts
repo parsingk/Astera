@@ -2177,6 +2177,8 @@ export const ja: Catalog = {
   'chat.notice.checking': 'セッションの状態を確認しています',
   'chat.notice.endsWithApp': 'このセッションはアプリを終了すると終わります',
   'chat.notice.error': 'ターンが失敗しました: {message}',
+  // S5 fix round 1: a card's answer that was not taken, said as such (the turn goes on)
+  'chat.answer.failed': '回答は受け付けられませんでした: {message}',
   'conversation.exited.withCode': 'このセッションは終了しました (コード {code})',
   'conversation.exited.detail': '詳細',
   'conversation.exited.restart': '再開',
@@ -3324,7 +3326,7 @@ export const ja: Catalog = {
   'acp.session.checkpoint': '記録から再開',
   'acp.session.checkpointBody': 'このエージェントは同じ会話を続けられません。Astera がこの会話の要約で新しい会話を始めます。元の会話はそのまま残ります。',
   'acp.session.end': 'セッションを終了',
-  'acp.session.endBody': 'エージェントが停止し、この会話は終了します。記録は残るので、あとで記録から再開できます。',
+  'acp.session.endBody': 'エージェントが停止し、この会話は終了します。記録は残り、このタブの「記録から再開」でその記録から新しい会話を始められます。',
   'acp.session.uncertain': '前のターンの途中で接続が切れました。その結果は不明で、何も再送していません。',
   'acp.session.trimmed': 'この記録から以前の会話は切り詰められました。',
   'acp.session.incomplete': 'この会話の一部を保存できませんでした。',

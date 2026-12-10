@@ -3230,6 +3230,8 @@ export const en: Record<keyof typeof ko, string> = {
   'chat.notice.checking': 'Checking where the session stands',
   'chat.notice.endsWithApp': 'This session ends when the app quits',
   'chat.notice.error': 'The turn failed: {message}',
+  // S5 fix round 1: a card's answer that was not taken, said as such (the turn goes on)
+  'chat.answer.failed': 'Your answer was not taken: {message}',
   'chat.notice.bypassed': "Started with this folder's toolchain settings skipped, so this may not be the version you pinned",
   'chat.mode.aria': 'Permission mode',
   'chat.mode.default': 'Default',
@@ -3299,7 +3301,7 @@ export const en: Record<keyof typeof ko, string> = {
   'acp.session.checkpoint': 'Restart from record',
   'acp.session.checkpointBody': 'This agent cannot continue the same conversation. Astera starts a new one with a summary of this one. The original stays as it is.',
   'acp.session.end': 'End session',
-  'acp.session.endBody': 'The agent stops and this conversation ends. Its record stays, so you can restart from it later.',
+  'acp.session.endBody': 'The agent stops and this conversation ends. Its record stays, and Restart from record in this tab can start a new conversation from it.',
   'acp.session.uncertain': 'The connection was lost during the last turn. Its outcome is unknown and nothing was sent again.',
   'acp.session.trimmed': 'Earlier conversation was trimmed from this record.',
   'acp.session.incomplete': 'Part of this conversation could not be saved.',

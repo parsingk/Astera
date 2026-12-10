@@ -182,16 +182,19 @@ import { PluginPanelTab } from './components/PluginPanelTab'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
 import { useTheme } from './lib/theme'
-import { canStartSession, followAction, pollEvery, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
+import { callErrorText, canStartSession, followAction, pollEvery, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
 import {
   ACP_WATCH_MS,
   acpRefusalMessage,
   acpTabOf,
   acpTabTitle,
+  acpTabToOpen,
+  canEndAcp,
   localAcpCall,
   remoteAcpCall,
-  watchAcpTabs,
+  watchAcpSessions,
   type AcpCall,
+  type AcpKnown,
   type AcpSessionRow,
   type AcpTabRef
 } from './lib/acpSessions'
@@ -201,7 +204,7 @@ import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
 import { LayoutPresetsDialog } from './components/LayoutPresetsDialog'
-import { checkSavedTabs, keepSavedTab } from './lib/restoreLayout'
+import { checkSavedTabs, keepSavedTab, restoredAcpTabs, savedAcpTabs } from './lib/restoreLayout'
 import { mediaKindOf } from '../../core/files/media'
 import { openPath } from './lib/openPath'
 import { folderLinkAction, type FolderReveal } from './lib/folderLink'
@@ -1489,6 +1492,9 @@ export default function App(): React.JSX.Element {
             return ids && info ? [{ id, ...ids, ...info }] : []
           })
           if (plugins.length > 0) setPluginTabs((prev) => [...prev, ...plugins.filter((p) => !prev.some((x) => x.id === p.id))])
+          // The ACP agent session tabs the Host still lists (S5 fix round 1), each from its saved record
+          const acp = restoredAcpTabs(saved, kept)
+          if (acp.length > 0) setAcpTabs((prev) => [...prev, ...acp.filter((a) => !prev.some((x) => x.id === a.id))])
           if (held.length > 0) setHeldTabs(new Set(held))
         }
         const named = new Set(root ? leaves(root).flatMap((l) => l.tabIds) : [])
@@ -1534,6 +1540,10 @@ export default function App(): React.JSX.Element {
         setShowSettings(true)
         return
       }
+      // An ACP agent session with no tab (closed, never opened, started from a shell) gets one: its card is waiting
+      // there (S5 fix round 1)
+      const acp = acpTabToOpen(sessionId, new Set(acpTabsRef.current.map((a) => a.id)), acpKnownRef.current)
+      if (acp) return openAcpSessionRef.current(acp)
       selectWorkbenchTabRef.current?.(sessionTab(sessionId))
     })
     // The looks the exit handler below has pending, cleared with the listeners
@@ -2515,15 +2525,30 @@ export default function App(): React.JSX.Element {
     setRemoteSessions((prev) => (prev.some((r) => r.key === ref.key) ? prev.map((r) => (r.key === ref.key ? ref : r)) : [...prev, ref]))
     place(layoutRef.current, ref.key)
   }
-  /** Opens one of this computer's Host's ACP agent sessions in a tab, or brings its open tab forward (S5 Task 11). */
+  /** Opens one of this computer's Host's ACP agent sessions in a tab, or brings its open tab forward (S5 Task 11). An
+   *  open tab keeps the folder its calls go through. */
   const openAcpSession = (tab: AcpTabRef, splitDir?: PaneDir | null): void => {
-    setAcpTabs((prev) => (prev.some((a) => a.id === tab.id) ? prev.map((a) => (a.id === tab.id ? tab : a)) : [...prev, tab]))
+    setAcpTabs((prev) => (prev.some((a) => a.id === tab.id) ? prev.map((a) => (a.id === tab.id ? { ...tab, route: a.route } : a)) : [...prev, tab]))
     place(layoutRef.current, tab.id, splitDir)
   }
-  /** A session restarted from an ACP session's record opens beside it, on the Host that holds both. */
-  const openAcpRow = (row: AcpSessionRow, runtimeId: string | null, cwd: string): void => {
-    if (runtimeId === null) return openAcpSession(acpTabOf(row, cwd))
-    openRemoteSession({ runtimeId, sessionId: row.id, key: remoteSessionKey(runtimeId, row.id), kind: 'chat', title: row.title, accountId: null, cwd: row.cwd, alive: row.alive })
+  // For the notification listener, registered once
+  const openAcpSessionRef = useRef(openAcpSession)
+  openAcpSessionRef.current = openAcpSession
+  /** A session restarted from an ACP session's record opens beside it, on the Host that holds both: through the folder
+   *  the first one's calls go through, or on its Runtime. */
+  const openAcpRow = (row: AcpSessionRow, runtimeId: string | null, route: string): void => {
+    if (runtimeId === null) return openAcpSession(acpTabOf(row, route))
+    openRemoteSession({
+      runtimeId,
+      sessionId: row.id,
+      key: remoteSessionKey(runtimeId, row.id),
+      kind: 'chat',
+      title: row.title,
+      accountId: null,
+      cwd: row.cwd,
+      alive: row.alive,
+      ...(row.lifecycle ? { lifecycle: row.lifecycle } : {})
+    })
   }
 
   /** A held tab (heldTabs) starts reading: a person selected it or pressed its Load button. */
@@ -3150,7 +3175,8 @@ export default function App(): React.JSX.Element {
             .filter((b) => !b.agentSessionId)
             .map((b) => [b.id, { url: b.url, title: b.title, projectRoot: b.projectRoot }])
         ),
-        plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, { title: p.title, pluginName: p.pluginName, projectRoot: p.projectRoot }]))
+        plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, { title: p.title, pluginName: p.pluginName, projectRoot: p.projectRoot }])),
+        acp: savedAcpTabs(acpTabs)
       }
     )
   // Written a moment after the last change, only once the restore has run (layoutRestoredRef) and only while layout
@@ -3379,7 +3405,8 @@ export default function App(): React.JSX.Element {
             : activeTab?.kind === 'app' || activeTab?.kind === 'session'
               ? // An ACP agent session's tab names its folder as a chat's does (S5 Task 11)
                 (sessions.find((s) => s.id === activeTab.id)?.cwd ??
-                (activeTab.kind === 'session' ? acpTabs.find((a) => a.id === activeTab.id)?.cwd : undefined))
+                // (the folder its calls go through, one main allows, never the session's own from its row)
+                (activeTab.kind === 'session' ? acpTabs.find((a) => a.id === activeTab.id)?.route : undefined))
               : undefined) ?? null
 
   /** 탭이 하나도 없을 때의 현재 프로젝트. 마운트에서 한 번 복원하고, 그 뒤로는 활성 탭이 갱신한다.
@@ -3730,42 +3757,50 @@ export default function App(): React.JSX.Element {
     onStatus: (key, status) => setRemoteStatus((prev) => (prev[key] === status ? prev : { ...prev, [key]: status })),
     onWaiting: (ref) => window.api.notify.remoteWaiting({ key: ref.key, title: remoteTitleOf(ref) })
   })
-  // S5 Task 11: the open local ACP tabs are looked at as the remote ones are (lib/acpSessions.ts watchAcpTabs): their
-  // rows and status, and a notification when one hidden begins waiting on a permission card, so it is seen and answered.
+  // S5 Task 11, fix round 1: every ACP session this computer's Host holds is looked at while it holds them, a tab open
+  // for it or not (lib/acpSessions.ts watchAcpSessions): the open tabs' rows and status, and a notification when any
+  // session begins waiting on a card. While the app is attached the Host's unattended policy never acts, so this is how a
+  // card on a session with no tab (closed, never opened, started from a shell or by an agent) is seen; its click opens a
+  // tab (notify:activate above). Listed through each tab's folder and the app's project, folders main allows.
+  const acpHostOn = hostStatus?.connected === true && hostStatus.features.includes(HOST_FEATURE_ACP_SESSIONS)
+  const acpWatchOn = acpHostOn || acpTabs.length > 0
   const acpTabsRef = useRef(acpTabs)
   acpTabsRef.current = acpTabs
-  const acpLastRef = useRef(new Map<string, RemoteFacts>())
-  const anyAcpTab = acpTabs.length > 0
+  const acpRouteRef = useRef(currentProject)
+  acpRouteRef.current = currentProject
+  const acpSeenRef = useRef(new Map<string, string>())
+  const acpKnownRef = useRef<AcpKnown>(new Map())
   useEffect(() => {
-    if (!anyAcpTab) {
-      acpLastRef.current.clear()
-      return
-    }
+    if (!acpWatchOn) return
     let stopped = false
-    const stop = pollEvery(
-      () =>
-        watchAcpTabs({
-          tabs: acpTabsRef.current,
-          last: acpLastRef.current,
-          callOf: localAcpCall,
-          stopped: () => stopped,
-          onUpdate: (next) => setAcpTabs((prev) => prev.map((a) => (a.id === next.id ? next : a))),
-          onStatus: (id, status) => setAcpStatus((prev) => (prev[id] === status ? prev : { ...prev, [id]: status })),
-          onWaiting: (tab) => window.api.notify.remoteWaiting({ key: tab.id, title: acpTabTitle(tab) })
-        }),
-      ACP_WATCH_MS
-    )
+    const stop = pollEvery(async () => {
+      const known = await watchAcpSessions({
+        tabs: acpTabsRef.current,
+        routes: [acpRouteRef.current ?? ''],
+        seen: acpSeenRef.current,
+        callOf: localAcpCall,
+        stopped: () => stopped,
+        onUpdate: (next) => setAcpTabs((prev) => prev.map((a) => (a.id === next.id ? next : a))),
+        onStatus: (id, status) => setAcpStatus((prev) => (prev[id] === status ? prev : { ...prev, [id]: status })),
+        onWaiting: (row, route) => window.api.notify.remoteWaiting({ key: row.id, title: acpTabTitle(acpTabOf(row, route)) })
+      })
+      if (!stopped && known.size > 0) acpKnownRef.current = known
+    }, ACP_WATCH_MS)
     return () => {
       stopped = true
       stop()
     }
-  }, [anyAcpTab])
+  }, [acpWatchOn])
   /** An ACP agent session's end from its tab's menu (`sessions-stop`), on its route; a refusal in the app's words. */
   const endAcpSession = async (id: string, call: AcpCall, agent: string | null): Promise<void> => {
     const ok = await confirmModal({ title: t('acp.session.end'), body: t('acp.session.endBody'), confirmLabel: t('acp.session.end') })
     if (!ok) return
-    const r = await call('sessions-stop', { id })
-    if (r.status !== 200) toast.error(tm(acpRefusalMessage(r, { agent })) ?? '')
+    try {
+      const r = await call('sessions-stop', { id })
+      if (r.status !== 200) toast.error(tm(acpRefusalMessage(r, { agent })) ?? '')
+    } catch (err) {
+      toast.error(callErrorText(err))
+    }
   }
   const stopRemoteSession = async (ref: RemoteSessionRef): Promise<void> => {
     const ok = await confirmModal({ title: t('remote.session.stopTitle'), body: t('remote.session.stopBody'), confirmLabel: t('remote.session.stop') })
@@ -7738,8 +7773,8 @@ export default function App(): React.JSX.Element {
                     {
                       label: t('acp.session.end'),
                       danger: true,
-                      disabled: acpTab.lifecycle === 'closing' || acpTab.lifecycle === 'closed',
-                      onSelect: () => void endAcpSession(acpTab.id, localAcpCall(acpTab.cwd), acpTab.agentName)
+                      disabled: !canEndAcp(acpTab.lifecycle),
+                      onSelect: () => void endAcpSession(acpTab.id, localAcpCall(acpTab.route), acpTab.agentName)
                     },
                     'separator'
                   ] as MenuItem[])
@@ -7750,7 +7785,7 @@ export default function App(): React.JSX.Element {
                       ? {
                           label: t('acp.session.end'),
                           danger: true,
-                          disabled: !remoteAcp.alive || remoteReadOnly(remoteAcp.runtimeId),
+                          disabled: !canEndAcp(remoteAcp.lifecycle) || remoteReadOnly(remoteAcp.runtimeId),
                           onSelect: () => void endAcpSession(remoteAcp.sessionId, remoteAcpCall(remoteAcp.runtimeId), null)
                         }
                       : {

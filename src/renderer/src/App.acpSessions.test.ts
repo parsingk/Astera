@@ -1,0 +1,55 @@
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+// App.tsx cannot run without a full React + Electron harness, so its wiring of the ACP agent sessions (S5 Task 11, fix
+// round 1) is pinned by its text, as the other App.*.test.ts files pin theirs. The logic itself is lib/acpSessions.ts's
+// and lib/restoreLayout.ts's, tested there. Mutation: watch only while a tab is open, open nothing for a notification on
+// a session with no tab, drop saved ACP tabs at a restart, or end a Runtime's disconnected session from nowhere, and
+// this fails.
+const dir = path.dirname(fileURLToPath(import.meta.url))
+const src = readFileSync(path.join(dir, 'App.tsx'), 'utf8')
+const card = readFileSync(path.join(dir, 'components/conversation/ChatRequestCard.tsx'), 'utf8')
+const grid = readFileSync(path.join(dir, 'components/PaneGrid.tsx'), 'utf8')
+
+describe('App.tsx and the Host’s ACP agent sessions', () => {
+  it('watches every ACP session while the Host holds them, a tab open or not, through each tab’s folder and the project', () => {
+    expect(src).toContain('const acpWatchOn = acpHostOn || acpTabs.length > 0')
+    expect(src).toMatch(/const acpHostOn = hostStatus\?\.connected === true && hostStatus\.features\.includes\(HOST_FEATURE_ACP_SESSIONS\)/)
+    const watch = src.slice(src.indexOf('watchAcpSessions({'), src.indexOf('ACP_WATCH_MS', src.indexOf('watchAcpSessions({')))
+    expect(watch).toContain('routes: [acpRouteRef.current ?? \'\']')
+    expect(watch).toContain('acpKnownRef.current = known')
+    expect(watch).toMatch(/onWaiting: \(row, route\) => window\.api\.notify\.remoteWaiting\(\{ key: row\.id, title: acpTabTitle\(acpTabOf\(row, route\)\) \}\)/)
+  })
+
+  it('opens a tab for a notification on a session that has none', () => {
+    const activate = src.slice(src.indexOf("window.api.on('notify:activate'"), src.indexOf('// The looks the exit handler below has pending'))
+    expect(activate).toContain('const acp = acpTabToOpen(sessionId, new Set(acpTabsRef.current.map((a) => a.id)), acpKnownRef.current)')
+    expect(activate).toContain('if (acp) return openAcpSessionRef.current(acp)')
+  })
+
+  it('records each open ACP tab with the layout and brings back the ones the Host still lists', () => {
+    expect(src).toContain('acp: savedAcpTabs(acpTabs)')
+    expect(src).toContain('const acp = restoredAcpTabs(saved, kept)')
+    expect(src).toContain('if (acp.length > 0) setAcpTabs((prev) => [...prev, ...acp.filter((a) => !prev.some((x) => x.id === a.id))])')
+  })
+
+  it('ends a session from its tab’s menu by its lifecycle, this computer’s and a Runtime’s alike', () => {
+    expect(src).toContain('disabled: !canEndAcp(acpTab.lifecycle)')
+    expect(src).toContain('disabled: !canEndAcp(remoteAcp.lifecycle) || remoteReadOnly(remoteAcp.runtimeId)')
+  })
+
+  it('calls a tab’s session through the folder its row was reached through, never the session’s own', () => {
+    expect(src).toContain('localAcpCall(acpTab.route)')
+    expect(src).not.toContain('localAcpCall(acpTab.cwd)')
+    expect(grid).toContain('call={localAcpCall(a.route)}')
+    expect(grid).not.toContain('localAcpCall(a.cwd)')
+  })
+
+  // Fix round 1, minor 6: a card's answer that was not taken is not a failed turn
+  it('words a card’s refused answer as such', () => {
+    expect(card).toContain('toast.error(tm(answerFailedMessage(err)) ?? "")')
+    expect(card).not.toContain('chat.notice.error')
+  })
+})

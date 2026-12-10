@@ -127,8 +127,9 @@ export function PaneGrid({
   acpSessions?: AcpTabRef[]
   /** An ACP session's status by id, from its facts; absent is unknown. */
   acpStatus?: Record<string, RemoteFacts['status']>
-  /** A session restarted from an ACP session's record, to open: on this computer's Host (null) or a Runtime's. */
-  onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, cwd: string) => void
+  /** A session restarted from an ACP session's record, to open: on this computer's Host (null), through the folder the
+   *  first one's calls go through, or on a Runtime. */
+  onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, route: string) => void
   /** Sessions on paired Runtimes (Phase 9b), each in the tab `sessionTab(ref.key)`. */
   remoteSessions?: RemoteSessionRef[]
   /** A remote session's status by key, from its Runtime's facts; absent is unknown. */
@@ -445,7 +446,7 @@ export function PaneGrid({
                     call={remoteAcpCall(r.runtimeId)}
                     readOnly={readOnly}
                     remote
-                    onOpen={(row) => onOpenAcp?.(row, r.runtimeId, row.cwd ?? r.cwd ?? '')}
+                    onOpen={(row) => onOpenAcp?.(row, r.runtimeId, '')}
                   />
                 )
               ) : r.kind === 'chat' ? (
@@ -458,7 +459,7 @@ export function PaneGrid({
         )
       })}
       {/* This computer's Host's ACP agent sessions (S5 Task 11): a chat's slot rule, mounted only while it shows. Its
-          commands go to the Host through main's router, checked against the session's own folder. */}
+          commands go to the Host through main's router, checked against the folder the tab was opened through. */}
       {acpSessions.map((a) => {
         const pane = paneOfSession.get(a.id)
         const visible = pane != null && pane.activeTabId === sessionTab(a.id)
@@ -484,9 +485,9 @@ export function PaneGrid({
               {visible && (
                 <AcpConversationPane
                   sessionId={a.id}
-                  call={localAcpCall(a.cwd)}
+                  call={localAcpCall(a.route)}
                   agentName={a.agentName}
-                  onOpen={(row) => onOpenAcp?.(row, null, row.cwd ?? a.cwd)}
+                  onOpen={(row) => onOpenAcp?.(row, null, a.route)}
                 />
               )}
             </div>
