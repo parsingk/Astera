@@ -20,6 +20,13 @@ describe('readAgentStatus', () => {
       .toEqual({ model: 'm', usage: { context: null, session: null, weekly: { usedPercent: 0, resetsAt: null } } })
   })
 
+  it('unknown context usage is null or absent, never 0', () => {
+    expect(readAgentStatus('antigravity', { context_window: { context_window_size: 1000 } })).toEqual({})
+    expect(readAgentStatus('antigravity', { context_window: {} })).toEqual({})
+    expect(readAgentStatus('antigravity', { context_window: { context_window_size: 1000 }, quota: { weekly: { remaining_fraction: 0.5 } } }))
+      .toEqual({ usage: { context: null, session: null, weekly: { usedPercent: 50, resetsAt: null } } })
+  })
+
   it('agy state falls back to agent_state and a pending confirmation', () => {
     expect(readAgentStatus('antigravity', { agent_state: 'tool_use', tool_confirmation_pending: true })).toEqual({ state: 'working', prompt: 'permission' })
     expect(readAgentStatus('antigravity', { agent_state: 'idle' })).toEqual({ state: 'waiting' })

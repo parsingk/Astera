@@ -44,9 +44,10 @@ function readAgy(j: Record<string, unknown>): AgentTerminalStatus {
   }
   let context: SessionUsage['context'] = null
   const cw = j.context_window
-  if (isObj(cw)) {
+  const pct = isObj(cw) ? num(cw.used_percentage) : undefined
+  if (isObj(cw) && pct !== undefined) {
     context = {
-      usedPercent: Math.round(num(cw.used_percentage) ?? 0),
+      usedPercent: Math.round(pct),
       usedTokens: num(cw.total_input_tokens) ?? null,
       windowSize: num(cw.context_window_size) ?? null
     }
