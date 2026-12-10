@@ -7,7 +7,8 @@ import type { ProcLike } from '../sessions/proc'
 import { agentErrorOf } from '../agents/errors'
 import { JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { AcpFailure } from './shared'
-import { openAcpConnection, type AcpConnection, type AcpConnectionOptions, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
+import type { HandshakeFacts } from './handshake'
+import { openAcpConnection, type AcpConnection, type AcpConnectionOptions, type AcpOpen, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import { fakeAgent, recorded, type FakeScenario } from './__fixtures__/fakeAcpV1.js'
 
 // 20 s: a real child process on a loaded machine.
@@ -344,6 +345,102 @@ describe('openAcpConnection over the scenario fake', () => {
   })
 })
 
+const LOAD: AcpOpen = { kind: 'load', providerSessionId: 'p-old' }
+const RESUME: AcpOpen = { kind: 'resume', providerSessionId: 'p-old' }
+const replayOf = (us: AcpUpdate[]): Array<[string, boolean]> => us.map((u) => [textOf(u), u.replaying])
+
+describe('openAcpConnection by session/load and session/resume', () => {
+  it('load replays history as replaying updates, then later updates are live', async () => {
+    const shown: HandshakeFacts[] = []
+    const { c, rec, updates } = await start(
+      { loadSession: true, newSession: { configOptions: [MODEL] }, history: [text('h1'), text('h2'), text('h3')], turns: [[{ update: text('live') }, { stop: 'end_turn' }]] },
+      { open: LOAD, checkHandshake: (h) => void shown.push(h) }
+    )
+    // UA-21: the history, in order, before the open resolves, every update of it replaying
+    expect(replayOf(updates)).toEqual([['h1', true], ['h2', true], ['h3', true]])
+    expect(c.providerSessionId).toBe('p-old')
+    expect(shown.map((h) => h.agent)).toEqual([{ name: 'fake-v1', version: '1.0.0' }])
+    const r = rec()
+    expect(methods(r)).toEqual(['initialize', 'session/load'])
+    expect(sentOf(r, 'session/load')).toEqual([{ sessionId: 'p-old', cwd: dir, mcpServers: [] }])
+    // The load answer's configOptions are taken
+    expect(c.configOptions()).toEqual([MODEL])
+    await bounded(c.prompt('go'))
+    expect(replayOf(updates.slice(3))).toEqual([['live', false]])
+    expect(sentOf(rec(), 'session/prompt')).toEqual([{ sessionId: 'p-old', prompt: [{ type: 'text', text: 'go' }] }])
+  })
+
+  it('a permission asked during load is answered cancelled and never reaches onPermission', async () => {
+    const { c, rec, asks, updates } = await start({ loadSession: true, loadPermission: true, history: [text('h1')], turns: [] }, { open: LOAD })
+    // UA-21: a past approval is not asked again
+    expect(asks).toEqual([])
+    expect(answersTo(rec(), 'load-perm').map((m) => m.result)).toEqual([{ outcome: { outcome: 'cancelled' } }])
+    expect(replayOf(updates)).toEqual([['h1', true]])
+    expect(c.providerSessionId).toBe('p-old')
+  })
+
+  it('resume sends session/resume and replays nothing', async () => {
+    const { c, rec, updates } = await start(
+      { sessionCapabilities: { resume: true }, newSession: { configOptions: [MODEL] }, history: [text('h1')], turns: [[{ update: text('live') }, { stop: 'end_turn' }]] },
+      { open: RESUME }
+    )
+    expect(updates).toEqual([])
+    const r = rec()
+    expect(methods(r)).toEqual(['initialize', 'session/resume'])
+    expect(sentOf(r, 'session/resume')).toEqual([{ sessionId: 'p-old', cwd: dir, mcpServers: [] }])
+    expect(c.providerSessionId).toBe('p-old')
+    // The resume answer's configOptions are taken
+    expect(c.configOptions()).toEqual([MODEL])
+    await bounded(c.prompt('go'))
+    expect(replayOf(updates)).toEqual([['live', false]])
+  })
+
+  it('load or resume not offered fails as unsupported-capability before any session request', async () => {
+    // Each stands alone: resume offered does not open by load, nor load offered by resume
+    const load = launch({ sessionCapabilities: { resume: true }, turns: [] }, { open: LOAD })
+    const resume = launch({ loadSession: true, turns: [] }, { open: RESUME })
+    const f = await failureOf(load.opening)
+    const g = await failureOf(resume.opening)
+    expect([f.kind, f.message]).toEqual(['unsupported-capability', 'the agent did not offer session/load'])
+    expect([g.kind, g.message]).toEqual(['unsupported-capability', 'the agent did not offer session/resume'])
+    // UA-06/22: the same code the API answers
+    expect(agentErrorOf(f).code).toBe('UNSUPPORTED_CAPABILITY')
+    for (const l of [load, resume]) expect(methods(l.rec())).toEqual(['initialize'])
+  })
+
+  it('a checkHandshake throw refuses after initialize and sends no session request', async () => {
+    const refusal = new Error('the session was started with another agent-version')
+    const seen: HandshakeFacts[] = []
+    const l = launch(
+      { turns: [] },
+      {
+        checkHandshake: (h) => {
+          seen.push(h)
+          throw refusal
+        }
+      }
+    )
+    // The caller's own error, as thrown
+    await expect(bounded(l.opening)).rejects.toBe(refusal)
+    expect(seen.map((h) => h.agent)).toEqual([{ name: 'fake-v1', version: '1.0.0' }])
+    expect(methods(l.rec())).toEqual(['initialize'])
+    expect(l.ends).toEqual([])
+    await until(() => (alive(l.proc.pid) ? undefined : true))
+    // It runs before the capability check: a changed agent is refused as such, even one that no longer offers load
+    const m = launch(
+      { turns: [] },
+      {
+        open: LOAD,
+        checkHandshake: () => {
+          throw refusal
+        }
+      }
+    )
+    await expect(bounded(m.opening)).rejects.toBe(refusal)
+    expect(methods(m.rec())).toEqual(['initialize'])
+  })
+})
+
 /** A process the test drives by hand: `emit` writes a line to the connection, `written` is what the connection wrote. It
  *  has no onOversize, as a Host-backed handle has none: only the peer's own limits stand. */
 function scripted(answer: (msg: { id: number; method: string }) => unknown) {
@@ -522,5 +619,74 @@ describe('openAcpConnection over a scripted process', () => {
     expect(await bounded(c.cancel())).toBe('confirmed')
     await until(() => (s.written.some((w) => w.id === 'between') ? true : undefined))
     expect(s.written.find((w) => w.id === 'between')?.result).toEqual({ outcome: { outcome: 'cancelled' } })
+  })
+
+  const askOf = (id: string) => ({ id, method: 'session/request_permission', params: { sessionId: 'p-old', toolCall: TOOL, options: OPTIONS } })
+  const updateOf = (u: Record<string, unknown>) => ({ method: 'session/update', params: { sessionId: 'p-old', update: u } })
+
+  it('a load replay past 256 updates arrives whole and replaying; what follows the load answer in the same read is live', async () => {
+    const REPLAYED = 300
+    const s = scripted((m) => {
+      if (m.method === 'initialize') return { protocolVersion: 1, agentCapabilities: { loadSession: true } }
+      if (m.method === 'session/load') {
+        // All in one read: the history with a permission asked inside it, the answer, then live lines
+        setImmediate(() => {
+          for (let i = 0; i < REPLAYED; i++) {
+            s.emit(updateOf(text(`h${i}`)))
+            if (i === 100) s.emit(askOf('during-load'))
+          }
+          s.emit({ id: m.id, result: { configOptions: [MODEL] } })
+          s.emit(updateOf({ sessionUpdate: 'config_option_update', configOptions: [{ ...MODEL, currentValue: 'b' }] }))
+          s.emit(updateOf(text('live')))
+          s.emit(askOf('after-load'))
+        })
+      }
+      return undefined
+    })
+    const o = overScripted(s, { open: LOAD })
+    const c = await bounded(o.opening)
+    expect(o.updates.slice(0, REPLAYED).map(textOf)).toEqual(Array.from({ length: REPLAYED }, (_, i) => `h${i}`))
+    expect(o.updates.slice(0, REPLAYED).every((u) => u.replaying)).toBe(true)
+    expect(o.updates.slice(REPLAYED).map((u) => [u.update.sessionUpdate, u.replaying])).toEqual([
+      ['config_option_update', false],
+      ['agent_message_chunk', false]
+    ])
+    expect(o.logs.filter((l) => l.startsWith('dropped'))).toEqual([])
+    // The live update came after the answer, so it wins over the answer's own options
+    expect(c.configOptions().map((x) => x.currentValue)).toEqual(['b'])
+    // Asked inside the replay: answered cancelled, nobody asked. Asked after the answer: live, asked
+    await until(() => (s.written.some((w) => w.id === 'during-load') ? true : undefined))
+    expect(s.written.find((w) => w.id === 'during-load')?.result).toEqual({ outcome: { outcome: 'cancelled' } })
+    expect(o.asked.map((a) => a.requestKey)).toEqual(['after-load'])
+  })
+
+  it('a permission asked while session/resume is in flight is answered cancelled too', async () => {
+    const s = scripted((m) => {
+      if (m.method === 'initialize') return { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } }
+      if (m.method === 'session/resume')
+        setImmediate(() => {
+          s.emit(askOf('during-resume'))
+          s.emit({ id: m.id, result: {} })
+        })
+      return undefined
+    })
+    const o = overScripted(s, { open: RESUME })
+    await bounded(o.opening)
+    await until(() => (s.written.some((w) => w.id === 'during-resume') ? true : undefined))
+    expect(s.written.find((w) => w.id === 'during-resume')?.result).toEqual({ outcome: { outcome: 'cancelled' } })
+    expect(o.asked).toEqual([])
+  })
+
+  it('-32000 answering session/load or session/resume is sign-in with the agent text', async () => {
+    for (const open of [LOAD, RESUME]) {
+      const s = scripted((m) => {
+        if (m.method === 'initialize') return { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } }
+        if (m.method.startsWith('session/')) setImmediate(() => s.emit({ id: m.id, error: { code: -32000, message: 'Authentication required' } }))
+        return undefined
+      })
+      const f = await failureOf(overScripted(s, { open }).opening)
+      expect([f.kind, f.message]).toEqual(['sign-in', 'Authentication required'])
+      expect(s.kills()).toBe(1)
+    }
   })
 })

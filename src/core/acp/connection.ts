@@ -1,11 +1,13 @@
-// One multi-turn ACP v1 connection over a line process (S5 Task 2): initialize, session/new, then any number of
-// session/prompt turns, one at a time, with cancel, the session's config options and session/close. The connection is
-// the only one that answers the agent: a permission request through `onPermission`, everything else refused, since no
-// client capability is advertised (S5 Ruling). It holds no policy of its own: what an update or a permission means is the
-// session layer's. It imports only shared.ts, handshake.ts and jsonRpc.ts, so client.ts may build on it without a cycle.
+// One multi-turn ACP v1 connection over a line process (S5 Tasks 2, 3): initialize, the caller's check of the handshake,
+// a session opened by session/new, session/load or session/resume (each of the last two only when the agent offers it),
+// then any number of session/prompt turns, one at a time, with cancel, the session's config options and session/close.
+// The connection is the only one that answers the agent: a permission request through `onPermission`, everything else
+// refused, since no client capability is advertised (S5 Ruling). It holds no policy of its own: what an update or a
+// permission means is the session layer's. It imports only shared.ts, handshake.ts and jsonRpc.ts, so client.ts may build
+// on it without a cycle.
 import type { ProcLike } from '../sessions/proc'
 import { parseInitialize, type HandshakeFacts } from './handshake'
-import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout, JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS, JSONRPC_PENDING_MAX } from './jsonRpc'
+import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout, JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS, JSONRPC_PENDING_MAX, type JsonRpcAnswer } from './jsonRpc'
 import { AcpFailure, CANCEL_WAIT_MS, killOnce, redactAgentText } from './shared'
 
 export interface AcpConfigOption {
@@ -19,7 +21,9 @@ export interface AcpConfigOption {
 }
 export interface AcpUpdate {
   update: { sessionUpdate: string } & Record<string, unknown>
-  /** True only for an update replayed by session/load (Task 3). */
+  /** True exactly for an update that arrived while session/load was in flight: the history the agent replays, for the
+   *  caller to journal and skip (nothing in it is run or asked again, UA-21). An update read after the load's answer, in
+   *  the same read too, is live. */
   replaying: boolean
 }
 /** A permission request of the agent. `requestKey` is its JSON-RPC id as text, so a repeated id can be told apart. */
@@ -29,6 +33,8 @@ export interface AcpPermissionAsk {
   options: { optionId: string; kind: string; name?: string }[]
 }
 export type AcpPermissionOutcome = { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }
+/** How the session is opened: a new one, or the agent's own session `providerSessionId` again, by session/load (the agent
+ *  replays its history first) or session/resume (it does not). */
 export type AcpOpen = { kind: 'new' } | { kind: 'load' | 'resume'; providerSessionId: string }
 export interface AcpConnectionOptions {
   proc: ProcLike
@@ -45,7 +51,9 @@ export interface AcpConnectionOptions {
    *  The connection has killed the process tree by then (nothing the agent started is left running, spec 12.1); `stderrTail`
    *  is redacted. */
   onEnd?(e: { kind: 'exited' | 'violation'; exitCode?: number; stderrTail?: string; detail?: string }): void
-  checkHandshake?(h: HandshakeFacts): void // Task 3: a throw refuses before any session/* request
+  /** Runs once initialize has answered with protocol version 1, before anything else is checked or any session/* request is
+   *  sent. A throw refuses the agent: the process tree is killed and openAcpConnection rejects with that very error. */
+  checkHandshake?(h: HandshakeFacts): void
   timeouts?: { initializeMs?: number; openMs?: number; configMs?: number; closeMs?: number; cancelMs?: number }
 }
 export interface AcpConnection {
@@ -73,7 +81,7 @@ export const CONFIG_TIMEOUT_MS = 30_000
 export const CLOSE_TIMEOUT_MS = 10_000
 const INITIALIZE_TIMEOUT_MS = 120_000
 const PROTOCOL_VERSION = 1
-/** session/new's sign-in error; `authenticate` is never called (S5 Ruling). */
+/** The sign-in error of the request that opens the session; `authenticate` is never called (S5 Ruling). */
 const SIGN_IN = -32000
 /** "Resource not found": a session/close for a session the agent no longer has. */
 const NOT_FOUND = -32002
@@ -150,8 +158,14 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   let turn: Promise<'answered' | 'ended'> | null = null
   /** The agent's permission requests not answered yet, each by the one function that answers it. */
   const open = new Set<(o: AcpPermissionOutcome, why: string) => void>()
-  /** Updates held until session/new names the session; null once it has. */
+  /** Updates held until session/new names the session; null once the session is known (session/load and session/resume
+   *  name it up front, so their updates are never held). */
   let early: Array<Record<string, unknown>> | null = []
+  /** While session/load is in flight: every update is a replay of the history. */
+  let replaying = false
+  /** The session/load or session/resume in flight, if one is: a permission asked then is answered cancelled without
+   *  asking anyone, since nothing past is approved again (UA-21). */
+  let reopening: 'load' | 'resume' | null = null
   /** Whether a line that came after the end was logged: the peer still reads lines after it is closed, and the first one
    *  is logged, the rest only dropped. */
   let lateLogged = false
@@ -214,9 +228,9 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
 
   /** A request whose failure is an AcpFailure: the end of the connection, a timeout, the agent's error answer. A timeout
    *  here ends nothing: openAcpConnection disposes on any failure, and a later call's timeout leaves the connection open. */
-  async function request<T>(method: string, params: unknown, timeoutMs: number): Promise<T> {
+  async function request<T>(method: string, params: unknown, timeoutMs: number, onAnswer?: (a: JsonRpcAnswer) => void): Promise<T> {
     try {
-      return await peer.request<T>(method, params, { timeoutMs })
+      return await peer.request<T>(method, params, { timeoutMs, onAnswer })
     } catch (e) {
       if (terminal) throw terminal
       if (e instanceof JsonRpcTimeout) throw new AcpFailure('timeout', e.message)
@@ -225,7 +239,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     }
   }
 
-  function deliver(p: Record<string, unknown>, u: Record<string, unknown>): void {
+  function deliver(p: Record<string, unknown>, u: Record<string, unknown>, replay: boolean): void {
     if (terminal) {
       late('a session/update')
       return
@@ -235,7 +249,20 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       return
     }
     if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) options = configOptionsOf(u.configOptions)
-    a.onUpdate({ update: u as AcpUpdate['update'], replaying: false })
+    a.onUpdate({ update: u as AcpUpdate['update'], replaying: replay })
+  }
+
+  /** Hands on the updates held while the session was not known yet; none of them is a replay. */
+  function deliverHeld(): void {
+    const held = early ?? []
+    early = null
+    for (const p of held) {
+      try {
+        deliver(p, obj(p.update) as Record<string, unknown>, false)
+      } catch (e) {
+        log(`a session/update could not be handled: ${messageOf(e)}`)
+      }
+    }
   }
 
   peer.onNotification((method, params) => {
@@ -259,7 +286,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       else log('dropped a session/update that came before the session')
       return
     }
-    deliver(p, u)
+    deliver(p, u, replaying)
   })
 
   function permission(params: unknown, id: string | number): Promise<unknown> {
@@ -277,6 +304,10 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       .map((o) => obj(o))
       .filter((o): o is Record<string, unknown> => o !== undefined && typeof o.optionId === 'string' && typeof o.kind === 'string')
       .map((o) => ({ optionId: o.optionId as string, kind: o.kind as string, ...(typeof o.name === 'string' ? { name: o.name } : {}) }))
+    if (reopening !== null) {
+      log(`permission ${kind ?? 'unknown'} ${said(title)}: cancelled (asked during session/${reopening})`)
+      return Promise.resolve({ outcome: { outcome: 'cancelled' } })
+    }
     const ask: AcpPermissionAsk = { requestKey: String(id), toolCall, options: offered }
     return new Promise((resolve) => {
       let done = false
@@ -323,9 +354,10 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     throw new JsonRpcError(METHOD_NOT_FOUND, `method not found: ${method.slice(0, 100)}`)
   })
 
+  /** A throw of checkHandshake, passed on to the caller as it was thrown. Typed by assertion: an initial `null` would narrow
+   *  it to null for the compiler, which does not see the assignment inside the try from the catch. */
+  let refused = null as { error: unknown } | null
   try {
-    // Task 3 opens by session/load and session/resume
-    if (a.open.kind !== 'new') throw new AcpFailure('unsupported-capability', `opening by session/${a.open.kind} is not supported yet`)
     const init = obj(
       await request(
         'initialize',
@@ -339,31 +371,52 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     )
     if (init?.protocolVersion !== PROTOCOL_VERSION) throw new AcpFailure('unsupported-version', `unsupported ACP protocol version ${String(init?.protocolVersion)}`)
     const handshake = parseInitialize(init)
+    if (a.checkHandshake) {
+      try {
+        a.checkHandshake(handshake)
+      } catch (e) {
+        log(`the handshake was refused: ${said(messageOf(e))}`)
+        refused = { error: e }
+        throw e
+      }
+    }
+    const how = a.open
+    if (how.kind === 'load' && !handshake.loadSession) throw new AcpFailure('unsupported-capability', 'the agent did not offer session/load')
+    if (how.kind === 'resume' && !handshake.sessionCapabilities.resume) throw new AcpFailure('unsupported-capability', 'the agent did not offer session/resume')
 
-    let created: Record<string, unknown> | undefined
+    const openMs = a.timeouts?.openMs ?? OPEN_TIMEOUT_MS
+    let providerSessionId: string
     try {
-      created = obj(await request('session/new', { cwd: a.cwd, mcpServers: [] }, a.timeouts?.openMs ?? OPEN_TIMEOUT_MS))
+      if (how.kind === 'new') {
+        const created = obj(await request('session/new', { cwd: a.cwd, mcpServers: [] }, openMs))
+        const id = str(created?.sessionId)
+        if (id === undefined || id === '') throw new AcpFailure('protocol', 'session/new answered without a sessionId')
+        sessionId = id
+        options = configOptionsOf(created?.configOptions)
+        deliverHeld()
+        providerSessionId = id
+      } else {
+        // The session is named up front: no update of it waits for the answer, and a replay of any length goes straight on
+        providerSessionId = how.providerSessionId
+        sessionId = providerSessionId
+        deliverHeld()
+        replaying = how.kind === 'load'
+        reopening = how.kind
+        await request(`session/${how.kind}`, { sessionId: providerSessionId, cwd: a.cwd, mcpServers: [] }, openMs, (r) => {
+          // Read with the answer's line, so a line after it, in the same read too, is live, and a live config_option_update
+          // after it wins over these options
+          replaying = false
+          reopening = null
+          if ('result' in r) options = configOptionsOf(obj(r.result)?.configOptions)
+        })
+      }
     } catch (e) {
-      // The agent's own words; the guidance sentence is the session layer's
+      // The agent's own words, whichever request opened the session; the guidance sentence is the session layer's
       if (e instanceof AcpFailure && e.kind === 'agent-error' && e.agentCode === SIGN_IN) throw new AcpFailure('sign-in', e.message)
       throw e
     }
-    const id = str(created?.sessionId)
-    if (id === undefined || id === '') throw new AcpFailure('protocol', 'session/new answered without a sessionId')
-    sessionId = id
-    options = configOptionsOf(created?.configOptions)
-    const held = early ?? []
-    early = null
-    for (const p of held) {
-      try {
-        deliver(p, obj(p.update) as Record<string, unknown>)
-      } catch (e) {
-        log(`a session/update could not be handled: ${messageOf(e)}`)
-      }
-    }
     if (terminal) throw terminal
     opened = true
-    const providerSessionId = id
 
     return {
       handshake,
@@ -442,6 +495,6 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     end(failure, null, true)
     // Also after the process ended: what it started may still be running
     tree.kill()
-    throw failure
+    throw refused !== null ? refused.error : failure
   }
 }

@@ -5,13 +5,19 @@
 //
 // A turn answers its prompt only when a step says so (`stop`, `promptError`, a `waitCancel` that is not ignored); a turn
 // whose steps run out without one stays open. Prompt i runs turns[min(i, turns.length - 1)]; with no turns at all, each
-// prompt ends at once with end_turn. session/load and session/resume are Task 3's: until then they answer -32601.
+// prompt ends at once with end_turn.
+//
+// session/load (Task 3) asks one permission first when `loadPermission` (id 'load-perm') and waits for its answer, then
+// streams `history` as session/updates and answers; session/resume answers at once and replays nothing. Either takes the
+// session id it is given for every later message, and answers the scenario's newSession.configOptions when there are any,
+// else {}. Neither checks the capabilities the scenario declares: the client is the one that must.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const [scenarioFile, recordFile] = process.argv.slice(2)
 const s = JSON.parse(readFileSync(scenarioFile, 'utf8'))
-const sessionId = s.newSession?.sessionId ?? 'p1'
+/** The session's id: session/new's, or the one session/load or session/resume opened. */
+let sessionId = s.newSession?.sessionId ?? 'p1'
 /** What session/set_config_option changes and answers. */
 let configOptions = Array.isArray(s.newSession?.configOptions) ? s.newSession.configOptions : undefined
 
@@ -82,6 +88,19 @@ async function runTurn(id) {
   }
 }
 
+/** What session/load and session/resume answer. */
+const reopened = () => (configOptions ? { configOptions } : {})
+
+async function load(id) {
+  if (s.loadPermission === true) {
+    const toolCall = { toolCallId: 't-old', kind: 'edit', title: 'Edit old.txt', status: 'pending' }
+    const options = [{ optionId: 'allow-1', kind: 'allow_once', name: 'Allow' }, { optionId: 'reject-1', kind: 'reject_once', name: 'Reject' }]
+    await ask('load-perm', 'session/request_permission', { sessionId, toolCall, options }, 1)
+  }
+  for (const u of Array.isArray(s.history) ? s.history : []) await send(updateOf(u))
+  await send({ id, result: reopened() })
+}
+
 function capabilities() {
   const session = {}
   for (const [k, v] of Object.entries(s.sessionCapabilities ?? {})) if (v === true) session[k] = {}
@@ -102,6 +121,12 @@ function onRequest(msg) {
     case 'session/new':
       if (s.newSession?.error) return fail(s.newSession.error)
       return reply({ sessionId, ...(configOptions ? { configOptions } : {}) })
+    case 'session/load':
+      sessionId = msg.params?.sessionId ?? sessionId
+      return void load(msg.id)
+    case 'session/resume':
+      sessionId = msg.params?.sessionId ?? sessionId
+      return reply(reopened())
     case 'session/prompt':
       return void runTurn(msg.id)
     case 'session/set_config_option':
