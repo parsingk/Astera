@@ -4,7 +4,7 @@
 import type { JobOutcome, RunOutcome as RunOutcomePublic } from '../publicContract'
 import type { RunOutcome, TokenTotals } from '../types'
 import type { OrchState } from './state'
-import type { Job, JobRun, Task } from './types'
+import type { Dispatch, ExternalUsageTotal, Job, JobRun, Task } from './types'
 import { outcomeOf, progressOf } from './view'
 import { githubLifecycleOf } from '../github/view'
 import { lifecycleFactsOf } from './lifecycleTask'
@@ -61,7 +61,7 @@ export const runView = (s: OrchState, run: JobRun): Record<string, unknown> => {
   const policy = s.jobs.find((j) => j.id === run.jobId)?.github
   const github = policy ? githubLifecycleOf(policy, run.githubState, lifecycleFactsOf(s, run.id)) : undefined
   // The report is the Host's snapshot for the app, never public output (run report design C9)
-  const { report: _report, ...body } = run
+  const { report: _report, externalUsageCarried: _carried, ...body } = run
   return {
     ...body,
     ...derivedFor(s, run.id, [run.id]),
@@ -115,39 +115,70 @@ export const runTokensOf = (
   return { ...(tokens ? { tokens } : {}), ...(coordinatorTokens ? { coordinatorTokens } : {}) }
 }
 
-/** One external agent's usage over a Run (universal agents Task 21c): `attempts` is how many of its attempts reported any,
- *  `tokens` the sum of the token counts it sent and `costs` the sum of its cost, one entry per currency it named. What it
- *  reported as context occupancy is a level, not an amount spent, so it is read per attempt (`dispatch-show`) and not added. */
-export interface ExternalUsageTotal {
-  agentId: string
-  attempts: number
-  tokens?: { input?: number; output?: number; total?: number; thought?: number; cachedRead?: number; cachedWrite?: number }
-  costs?: { currency: string; amount: number }[]
+export type { ExternalUsageTotal }
+
+/** Adds one attempt's reported usage to its agent's row of `by`. */
+const addUsage = (by: Map<string, ExternalUsageTotal>, u: NonNullable<Dispatch['externalUsage']>): void => {
+  let row = by.get(u.agentId)
+  if (!row) by.set(u.agentId, (row = { agentId: u.agentId, attempts: 0 }))
+  row.attempts++
+  if (u.tokens) {
+    const tokens = (row.tokens ??= {})
+    for (const [k, v] of Object.entries(u.tokens) as [keyof NonNullable<typeof u.tokens>, number][]) tokens[k] = (tokens[k] ?? 0) + v
+  }
+  if (u.cost) addCost(row, u.cost.currency, u.cost.amount)
+}
+const addCost = (row: ExternalUsageTotal, currency: string, amount: number): void => {
+  const costs = (row.costs ??= [])
+  const same = costs.find((c) => c.currency === currency)
+  if (same) same.amount = Math.round((same.amount + amount) * 1e9) / 1e9
+  else costs.push({ currency, amount })
+}
+/** The rows of a Run's carry, copied into `by`, so the live attempts add to them. */
+const addRow = (by: Map<string, ExternalUsageTotal>, r: ExternalUsageTotal): void => {
+  let row = by.get(r.agentId)
+  if (!row) by.set(r.agentId, (row = { agentId: r.agentId, attempts: 0 }))
+  row.attempts += r.attempts
+  if (r.tokens) {
+    const tokens = (row.tokens ??= {})
+    for (const [k, v] of Object.entries(r.tokens) as [keyof NonNullable<typeof r.tokens>, number][]) tokens[k] = (tokens[k] ?? 0) + v
+  }
+  for (const c of r.costs ?? []) addCost(row, c.currency, c.amount)
 }
 
 /** `runs get`'s `externalUsage`: what the external agents of the Run's attempts reported, per agent, apart from `tokens`
- *  (accounts' sessions) and `coordinatorTokens`; never added to either. Undefined when no attempt reported any. */
+ *  (accounts' sessions) and `coordinatorTokens`; never added to either. The live attempts' usage plus the Run's carry
+ *  (attempts whose Dispatch was removed). Undefined when no attempt reported any. `attempts` counts those that reported;
+ *  what an agent reported as context occupancy is a level, not an amount spent, so it is read per attempt (`worker-show`)
+ *  and not added. */
 export const externalUsageOf = (s: OrchState, runId: string): ExternalUsageTotal[] | undefined => {
   const taskIds = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
   const by = new Map<string, ExternalUsageTotal>()
-  for (const d of s.dispatches) {
-    const u = d.externalUsage
-    if (!u || !taskIds.has(d.taskId)) continue
-    let row = by.get(u.agentId)
-    if (!row) by.set(u.agentId, (row = { agentId: u.agentId, attempts: 0 }))
-    row.attempts++
-    if (u.tokens) {
-      const tokens = (row.tokens ??= {})
-      for (const [k, v] of Object.entries(u.tokens) as [keyof NonNullable<typeof u.tokens>, number][]) tokens[k] = (tokens[k] ?? 0) + v
-    }
-    if (u.cost) {
-      const costs = (row.costs ??= [])
-      const same = costs.find((c) => c.currency === u.cost!.currency)
-      if (same) same.amount = Math.round((same.amount + u.cost.amount) * 1e9) / 1e9
-      else costs.push({ currency: u.cost.currency, amount: u.cost.amount })
-    }
-  }
+  for (const r of s.runs.find((x) => x.id === runId)?.externalUsageCarried ?? []) addRow(by, r)
+  for (const d of s.dispatches) if (d.externalUsage && taskIds.has(d.taskId)) addUsage(by, d.externalUsage)
   return by.size > 0 ? [...by.values()] : undefined
+}
+
+/** The state with the usage the `removed` Dispatches reported folded into their Runs' carry, to be written in the commit that
+ *  removes them (a review that failed into a question has its Dispatch deleted). Unchanged when none reported any. */
+export const carryExternalUsage = (s: OrchState, removed: readonly Dispatch[]): OrchState => {
+  const used = removed.filter((d) => d.externalUsage !== undefined)
+  if (used.length === 0) return s
+  const runOf = new Map(s.tasks.map((t) => [t.id, t.runId]))
+  const byRun = new Map<string, Map<string, ExternalUsageTotal>>()
+  for (const d of used) {
+    const runId = runOf.get(d.taskId)
+    if (runId === undefined) continue
+    let by = byRun.get(runId)
+    if (!by) {
+      by = new Map()
+      for (const r of s.runs.find((x) => x.id === runId)?.externalUsageCarried ?? []) addRow(by, r)
+      byRun.set(runId, by)
+    }
+    addUsage(by, d.externalUsage!)
+  }
+  if (byRun.size === 0) return s
+  return { ...s, runs: s.runs.map((r) => (byRun.has(r.id) ? { ...r, externalUsageCarried: [...byRun.get(r.id)!.values()] } : r)) }
 }
 
 /** A spec longer than this is cut in a brief Task (`tasks list --brief`, and every Task an event carries). */

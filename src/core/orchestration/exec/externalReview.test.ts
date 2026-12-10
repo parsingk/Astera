@@ -5,6 +5,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { externalUsageOf } from '../publicViews'
 import { fileURLToPath } from 'node:url'
 import { createReviewStarter, type ExternalReviewDeps, type ReviewContext } from './review'
 import { specFileName } from './coordinator'
@@ -813,6 +814,21 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.state()).toBe(before)
     expect(h.state().gates).toEqual([])
     expect(h.handled).toEqual([])
+  })
+
+  // Fix round 2: the Dispatch of a review that fails into a question is removed; its usage moves to the Run's carry
+  it.each([
+    ['times out', { mode: 'hang-prompt', timeoutMs: 600, agentArgs: ['--usage-update'] }],
+    ['crashes', { mode: 'exit-mid-turn', agentArgs: ['--usage-update'] }]
+  ] as const)('a review that %s into a question keeps its usage in the Run (attempt counted, cost not doubled)', async (_name, o) => {
+    const h = rig({ ...o, agentArgs: [...o.agentArgs] })
+    await h.start({ taskId: h.taskId })
+    await until(() => h.state().gates.some((g) => g.status === 'open'), 'the Gate')
+    await h.start.externalIdle()
+    expect(h.state().dispatches.some((d) => d.review)).toBe(false)
+    const run = h.state().runs[0]
+    expect(run.externalUsageCarried).toEqual([{ agentId: REVIEWER.id, attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
+    expect(externalUsageOf(h.state(), run.id)).toEqual([{ agentId: REVIEWER.id, attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
   })
 
   it('a review closed under a running turn keeps the usage its agent had reported (Task 21c, fix round 1)', async () => {

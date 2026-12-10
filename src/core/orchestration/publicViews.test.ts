@@ -1,6 +1,6 @@
 // The Job, Run and brief Task views the reads answer with (and the public events carry, SDK 1d).
 import { describe, it, expect } from 'vitest'
-import { briefTask, externalUsageOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
+import { briefTask, carryExternalUsage, externalUsageOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { emptyState, type OrchState } from './state'
 import type { Dispatch, Gate, Task } from './types'
 
@@ -186,5 +186,28 @@ describe('externalUsageOf', () => {
   it('is undefined for a Run none of whose attempts reported usage, never zeros', () => {
     expect(externalUsageOf(s, 'run_3')).toBeUndefined()
     expect(externalUsageOf({ ...s, dispatches: [d('d9', 't1')] }, 'run_1')).toBeUndefined()
+  })
+})
+
+describe('carryExternalUsage', () => {
+  const dsp = (id: string, usage?: Dispatch['externalUsage']): Dispatch =>
+    ({ id, taskId: 't1', provider: 'claude', accountId: '', sessionId: `acp:${id}`, cwd: '.', specPath: '', startedAt: 'T', workerState: 'ready', retained: false, ...(usage ? { externalUsage: usage } : {}) }) as Dispatch
+  const s: OrchState = {
+    ...emptyState(),
+    runs: [{ id: 'run_1', jobId: 'job_1', ordinal: 1, createdAt: 'T' }],
+    tasks: [{ ...task('s'), id: 't1', runId: 'run_1' }]
+  }
+  it('folds a removed Dispatch’s usage into its Run, adds to an earlier carry, and externalUsageOf counts it with the live ones', () => {
+    const gone = dsp('d1', { agentId: 'ext_a', tokens: { input: 4 }, cost: { amount: 0.25, currency: 'USD' } })
+    const once = carryExternalUsage(s, [gone])
+    expect(once.runs[0].externalUsageCarried).toEqual([{ agentId: 'ext_a', attempts: 1, tokens: { input: 4 }, costs: [{ currency: 'USD', amount: 0.25 }] }])
+    const twice = carryExternalUsage(once, [dsp('d2', { agentId: 'ext_a', cost: { amount: 0.5, currency: 'USD' } })])
+    const live = { ...twice, dispatches: [dsp('d3', { agentId: 'ext_a', cost: { amount: 1, currency: 'USD' } })] }
+    expect(externalUsageOf(live, 'run_1')).toEqual([{ agentId: 'ext_a', attempts: 3, tokens: { input: 4 }, costs: [{ currency: 'USD', amount: 1.75 }] }])
+  })
+  it('leaves the state alone when nothing removed reported usage, and hides the carry from the Run view', () => {
+    expect(carryExternalUsage(s, [dsp('d1')])).toBe(s)
+    const carried = carryExternalUsage(s, [dsp('d1', { agentId: 'ext_a', tokens: { input: 1 } })])
+    expect(runView(carried, carried.runs[0])).not.toHaveProperty('externalUsageCarried')
   })
 })

@@ -75,7 +75,9 @@ const RUN_HIDDEN = [
   'endedAt',
   'report',
   // When run-merge merged it (universal agents Task 12): the Host's own rule for what may be revised
-  'mergedAt'
+  'mergedAt',
+  // The usage of external attempts whose Dispatch was removed (Task 21c): public only through `runs get`'s `externalUsage`
+  'externalUsageCarried'
 ] as const
 
 /** A Job's mark that a sandboxed session made it (final fix pass, C3): the Host's own rule for what its work starts in,

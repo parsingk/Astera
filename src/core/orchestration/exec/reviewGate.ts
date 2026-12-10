@@ -16,6 +16,7 @@ import {
   type OrchState
 } from '../state'
 import { isPlaceholderSessionId, type Dispatch, type Task } from '../types'
+import { carryExternalUsage } from '../publicViews'
 
 type UnseenEnd = NonNullable<Task['reviewEndsUnseen']>[number]
 
@@ -102,7 +103,7 @@ export function createReviewGate(deps: {
     // The removal and the ends it leaves unseen in one commit, so the end a run sees after it always finds its entry
     const ends = unseenOf(before.dispatches.filter(open), started)
     if (kept.length !== before.dispatches.length || ends.length > 0)
-      await deps.setState(withUnseenEnds({ ...before, dispatches: kept }, taskId, ends))
+      await deps.setState(withUnseenEnds(carryExternalUsage({ ...before, dispatches: kept }, before.dispatches.filter(open)), taskId, ends))
     // 방금 쓴 것을 다시 읽는다 — 위 커밋이 메모리의 상태를 바꿨으므로 before 로 Gate 를 열면 지운
     // Dispatch 가 되살아난다.
     const r = blockForReview(deps.getState(), { taskId, reason, ...(chosenReviewer !== undefined ? { chosenReviewer } : {}) }, deps.now())
@@ -117,7 +118,8 @@ export function createReviewGate(deps: {
     const before = deps.getState()
     const d = before.dispatches.find((x) => x.id === dispatchId)
     if (!d || d.taskId !== taskId || !d.review || d.outcome || d.endedAt) return false
-    const removed: OrchState = { ...before, dispatches: before.dispatches.filter((x) => x.id !== dispatchId) }
+    // What the reviewer reported before it failed stays in its Run's carry once its Dispatch is gone (universal agents Task 21c)
+    const removed: OrchState = carryExternalUsage({ ...before, dispatches: before.dispatches.filter((x) => x.id !== dispatchId) }, [d])
     await deps.setState(endSeen === true ? removed : withUnseenEnds(removed, taskId, [{ dispatchId }]))
     // Read again: the commit above changed the state in memory, and `before` would bring the removed Dispatch back
     const r = blockForReview(deps.getState(), { taskId, reason }, deps.now())

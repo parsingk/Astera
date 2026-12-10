@@ -372,6 +372,15 @@ export interface GitRange {
   head?: string
 }
 
+/** One external agent's usage over a Run (universal agents Task 21c): `attempts` is how many of its attempts reported any,
+ *  `tokens` the sum of the token counts it sent and `costs` the sum of its cost, one entry per currency it named. */
+export interface ExternalUsageTotal {
+  agentId: string
+  attempts: number
+  tokens?: { input?: number; output?: number; total?: number; thought?: number; cachedRead?: number; cachedWrite?: number }
+  costs?: { currency: string; amount: number }[]
+}
+
 export interface JobRun {
   id: string
   jobId: string
@@ -379,6 +388,9 @@ export interface JobRun {
    *  남은 번호가 바뀌지 않는다. */
   ordinal: number
   createdAt: string
+  /** The usage of external agents' attempts whose Dispatch was removed (a review that failed into a question): folded in here
+   *  so `runs get` still counts them (`carryExternalUsage`). Hidden from every public view but `externalUsage`; never account tokens. */
+  externalUsageCarried?: ExternalUsageTotal[]
   /** 지금 이 회차를 관리하고 있는 세션 — **Astera 가 띄운 코디네이터다.** 깨우기와 안전망이 이 칸의
    *  유무로 판단하고, 안전망은 밖에서 모는 세션(`externalCoordinatorSessionId`)도 함께 본다.
    *  세션이 사라지면 배선이 이 칸을 지운다.
