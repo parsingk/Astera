@@ -48,8 +48,9 @@ export interface JsonRpcPeerOptions {
 export interface JsonRpcPeer {
   request<T = unknown>(method: string, params: unknown, o?: { timeoutMs?: number }): Promise<T>
   notify(method: string, params: unknown): void
-  /** One handler for the other side's requests. Throw JsonRpcError to answer with that error; any other throw answers -32603. */
-  onRequest(h: (method: string, params: unknown) => Promise<unknown> | unknown): void
+  /** One handler for the other side's requests, given the request's id as sent. Throw JsonRpcError to answer with that error;
+   *  any other throw answers -32603. */
+  onRequest(h: (method: string, params: unknown, id: string | number) => Promise<unknown> | unknown): void
   onNotification(h: (method: string, params: unknown) => void): void
   /** Rejects every pending request with `reason`; a later request rejects at once. Idempotent. */
   close(reason: string): void
@@ -73,7 +74,7 @@ export function createJsonRpcPeer(t: LineTransport, o: JsonRpcPeerOptions = {}):
   let incoming = 0
   let nextId = 1
   let closedReason: string | null = null
-  let requestHandler: (method: string, params: unknown) => Promise<unknown> | unknown = () => {
+  let requestHandler: (method: string, params: unknown, id: string | number) => Promise<unknown> | unknown = () => {
     throw new JsonRpcError(METHOD_NOT_FOUND, 'method not found')
   }
   let notificationHandler: (method: string, params: unknown) => void = () => {}
@@ -82,10 +83,10 @@ export function createJsonRpcPeer(t: LineTransport, o: JsonRpcPeerOptions = {}):
 
   const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-  const answer = async (id: unknown, method: string, params: unknown): Promise<void> => {
+  const answer = async (id: string | number, method: string, params: unknown): Promise<void> => {
     incoming++
     try {
-      const result = await requestHandler(method, params)
+      const result = await requestHandler(method, params, id)
       send({ id, result: result ?? null })
     } catch (e) {
       if (e instanceof JsonRpcError) send({ id, error: { code: e.code, message: e.message, ...(e.data !== undefined ? { data: e.data } : {}) } })
@@ -98,7 +99,7 @@ export function createJsonRpcPeer(t: LineTransport, o: JsonRpcPeerOptions = {}):
   // The other side's lines arrive on the driver's thread (the Host's own): nothing they cause may escape the line
   // callback, neither a handler's throw nor a send that fails, in the answer or in the error answer after it (final fix
   // wave D1)
-  const answerSafely = (id: unknown, method: string, params: unknown): void => {
+  const answerSafely = (id: string | number, method: string, params: unknown): void => {
     answer(id, method, params).catch((e: unknown) => o.log?.(`could not answer ${method.slice(0, 60)}: ${messageOf(e)}`))
   }
 

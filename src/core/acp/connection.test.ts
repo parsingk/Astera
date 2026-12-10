@@ -1,0 +1,414 @@
+import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { nodeProcFactory } from '../sessions/nodeProcFactory'
+import type { ProcLike } from '../sessions/proc'
+import { agentErrorOf } from '../agents/errors'
+import { JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
+import { AcpFailure } from './shared'
+import { openAcpConnection, type AcpConnection, type AcpConnectionOptions, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
+import { fakeAgent, recorded, type FakeScenario } from './__fixtures__/fakeAcpV1.js'
+
+// 20 s: a real child process on a loaded machine.
+const bounded = <T>(p: Promise<T>, ms = 20_000): Promise<T> =>
+  Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('timed out')), ms))])
+const until = <T>(check: () => T | undefined, ms = 20_000): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const t0 = Date.now()
+    const tick = (): void => {
+      const v = check()
+      if (v !== undefined) return resolve(v)
+      if (Date.now() - t0 > ms) return reject(new Error('timed out'))
+      setTimeout(tick, 20)
+    }
+    tick()
+  })
+const failureOf = async (p: Promise<unknown>): Promise<AcpFailure> => {
+  const e = await bounded(p.then(() => null, (x: unknown) => x))
+  expect(e).toBeInstanceOf(AcpFailure)
+  return e as AcpFailure
+}
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const text = (t: string): Record<string, unknown> => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } })
+const textOf = (u: AcpUpdate): string => (u.update.content as { text: string }).text
+const OPTIONS = [
+  { optionId: 'allow-1', kind: 'allow_once', name: 'Allow' },
+  { optionId: 'reject-1', kind: 'reject_once', name: 'Reject' }
+]
+const TOOL = { toolCallId: 't1', kind: 'edit', title: 'Edit a.txt', status: 'pending' }
+const MODEL = { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'a', options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }] }
+
+type Rec = ReturnType<typeof recorded>
+const ins = (r: Rec): Array<Record<string, unknown>> => r.filter((x) => x.dir === 'in').map((x) => x.msg)
+const methods = (r: Rec): unknown[] => ins(r).map((m) => m.method)
+const sentOf = (r: Rec, method: string): unknown[] => ins(r).filter((m) => m.method === method).map((m) => m.params)
+const answersTo = (r: Rec, id: unknown): Array<Record<string, unknown>> => r.filter((x) => x.dir === 'answer' && x.msg.id === id).map((x) => x.msg)
+
+let dir = ''
+const conns: AcpConnection[] = []
+const procs: ProcLike[] = []
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-conn-'))
+})
+afterEach(() => {
+  for (const c of conns.splice(0)) c.dispose()
+  for (const p of procs.splice(0)) p.kill()
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+  } catch {
+    // a fake still closing holds its record file a moment longer
+  }
+})
+
+/** Spawns the fake on `s` and starts opening a connection over it; `opening` is what openAcpConnection answers. */
+function launch(s: FakeScenario, o: Partial<AcpConnectionOptions> = {}) {
+  const f = fakeAgent(s, dir)
+  const proc = nodeProcFactory(f.command, f.args, { cwd: dir, env: process.env, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+  procs.push(proc)
+  const logs: string[] = []
+  const updates: AcpUpdate[] = []
+  const asks: AcpPermissionAsk[] = []
+  const ends: Array<Parameters<NonNullable<AcpConnectionOptions['onEnd']>>[0]> = []
+  const opening = openAcpConnection({
+    proc,
+    cwd: dir,
+    clientVersion: '9.9.9',
+    open: { kind: 'new' },
+    log: (l) => logs.push(l),
+    onUpdate: (u) => updates.push(u),
+    onPermission: async (a) => {
+      asks.push(a)
+      return { outcome: 'cancelled' }
+    },
+    onEnd: (e) => ends.push(e),
+    ...o
+  })
+  opening.then((c) => conns.push(c), () => {})
+  return { opening, f, proc, logs, updates, asks, ends, rec: () => recorded(f.record) }
+}
+
+async function start(s: FakeScenario, o: Partial<AcpConnectionOptions> = {}) {
+  const l = launch(s, o)
+  return { ...l, c: await bounded(l.opening) }
+}
+
+describe('openAcpConnection over the scenario fake', () => {
+  it('opens a v1 session: client capabilities false, mcpServers empty, the handshake kept', async () => {
+    const { c, rec } = await start({ turns: [] })
+    const sent = ins(rec())
+    expect(sent.map((m) => m.method)).toEqual(['initialize', 'session/new'])
+    expect(sent[0].params).toEqual({
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: 'Astera', version: '9.9.9' }
+    })
+    expect(sent[1].params).toEqual({ cwd: dir, mcpServers: [] })
+    expect(c.providerSessionId).toBe('p1')
+    expect(c.handshake).toMatchObject({ protocolVersion: 1, agent: { name: 'fake-v1', version: '1.0.0' }, loadSession: false })
+    expect(c.configOptions()).toEqual([])
+    expect(c.hasExited()).toBe(false)
+  })
+
+  it('refuses protocolVersion 2 as unsupported-version before session/new', async () => {
+    const { opening, rec } = launch({ protocolVersion: 2, turns: [] })
+    const f = await failureOf(opening)
+    expect(f.kind).toBe('unsupported-version')
+    expect(f.message).toBe('unsupported ACP protocol version 2')
+    expect(methods(rec())).toEqual(['initialize'])
+  })
+
+  it('reads -32000 at session/new as sign-in with the agent text, never calls authenticate', async () => {
+    const plain = launch({ newSession: { error: { code: -32000, message: 'Gemini API key is missing or not configured.' } }, turns: [] })
+    const f = await failureOf(plain.opening)
+    expect(f.kind).toBe('sign-in')
+    expect(f.message).toBe('Gemini API key is missing or not configured.')
+    const secret = launch({ newSession: { error: { code: -32000, message: 'sign in first: {"token":"abc"}' } }, turns: [] })
+    const g = await failureOf(secret.opening)
+    expect(g.kind).toBe('sign-in')
+    expect(g.message).toBe('sign in first: {"token":"[redacted]"}')
+    for (const r of [plain, secret]) expect(methods(r.rec())).toEqual(['initialize', 'session/new'])
+  })
+
+  it('an agent error answering session/new or a prompt is agent-error, read as UNKNOWN', async () => {
+    const quota = { code: -32603, message: 'quota exceeded for this plan' }
+    const read = (f: AcpFailure): void => {
+      expect(f.kind).toBe('agent-error')
+      expect(f.agentCode).toBe(-32603)
+      expect(f.message).toBe('quota exceeded for this plan')
+      expect(agentErrorOf(f).code).toBe('UNKNOWN')
+      expect(JSON.stringify(f)).not.toContain('RATE_LIMITED')
+      expect(JSON.stringify(f)).not.toContain('ENTITLEMENT_REQUIRED')
+    }
+    read(await failureOf(launch({ newSession: { error: quota }, turns: [] }).opening))
+    const { c } = await start({ turns: [[{ promptError: quota }], [{ stop: 'end_turn' }]] })
+    read(await failureOf(c.prompt('go')))
+    // An error answer ends the turn, not the connection
+    expect(await bounded(c.prompt('again'))).toEqual({ stopReason: 'end_turn' })
+  })
+
+  it('runs three turns in order, each update delivered before its prompt resolves', async () => {
+    const events: string[] = []
+    const { c, rec, updates } = await start(
+      {
+        turns: [
+          [{ update: text('one') }, { stop: 'end_turn' }],
+          [{ update: text('two') }, { stop: 'end_turn' }],
+          [{ update: text('three') }, { stop: 'max_tokens' }]
+        ]
+      },
+      { onUpdate: (u) => (updates.push(u), events.push(`update ${textOf(u)}`)) }
+    )
+    const first = c.prompt('first')
+    await expect(c.prompt('overlap')).rejects.toThrow('a turn is already running')
+    events.push(`resolved ${(await bounded(first)).stopReason}`)
+    for (const t of ['second', 'third']) events.push(`resolved ${(await bounded(c.prompt(t))).stopReason}`)
+    expect(events).toEqual(['update one', 'resolved end_turn', 'update two', 'resolved end_turn', 'update three', 'resolved max_tokens'])
+    expect(updates.map((u) => u.replaying)).toEqual([false, false, false])
+    expect(sentOf(rec(), 'session/prompt')).toEqual(['first', 'second', 'third'].map((t) => ({ sessionId: 'p1', prompt: [{ type: 'text', text: t }] })))
+  })
+
+  it('a multibyte character split across two writes arrives whole', async () => {
+    const { c, updates } = await start({ turns: [[{ splitUtf8: text('한글 ✓ 終わり'), gapMs: 50 }, { stop: 'end_turn' }]] })
+    await bounded(c.prompt('go'))
+    expect(updates.map(textOf)).toEqual(['한글 ✓ 終わり'])
+  })
+
+  it('an oversize frame ends the connection as a violation and rejects the turn as protocol', async () => {
+    const { c, ends } = await start({ turns: [[{ oversizeChars: 9 * 1024 * 1024 }, { sleepMs: 10_000 }, { stop: 'end_turn' }]] })
+    const f = await failureOf(c.prompt('go'))
+    expect(f.kind).toBe('protocol')
+    // The connection killed the agent: nothing it says after the lost frame can be trusted
+    await bounded(c.exited)
+    expect(c.hasExited()).toBe(true)
+    expect(ends).toHaveLength(1)
+    expect(ends[0]).toMatchObject({ kind: 'violation' })
+    expect(ends[0].detail).toContain(String(JSONRPC_LINE_MAX_CHARS))
+    expect((await failureOf(c.prompt('again'))).kind).toBe('protocol')
+  })
+
+  it('a prompt response written twice resolves once and the next turn still runs', async () => {
+    const { c, logs, updates } = await start({
+      turns: [
+        [{ respondTwice: true }, { stop: 'end_turn' }],
+        [{ update: text('next') }, { stop: 'end_turn' }]
+      ]
+    })
+    expect(await bounded(c.prompt('one'))).toEqual({ stopReason: 'end_turn' })
+    expect(await bounded(c.prompt('two'))).toEqual({ stopReason: 'end_turn' })
+    expect(updates.map(textOf)).toEqual(['next'])
+    expect(logs.some((l) => l.startsWith('duplicate response to'))).toBe(true)
+  })
+
+  it('refuses fs/read_text_file and terminal/create with -32601', async () => {
+    const { c, rec } = await start({
+      turns: [
+        [
+          { request: { method: 'fs/read_text_file', params: { sessionId: 'p1', path: 'a.txt' } } },
+          { request: { method: 'terminal/create', params: { sessionId: 'p1', command: 'ls' } } },
+          { stop: 'end_turn' }
+        ]
+      ]
+    })
+    await bounded(c.prompt('go'))
+    const answers = rec().filter((x) => x.dir === 'answer')
+    expect(answers.map((x) => (x.msg.error as { code: number }).code)).toEqual([-32601, -32601])
+  })
+
+  it('answers a permission for another sessionId with -32602 without asking onPermission', async () => {
+    const elsewhere = JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'p-other', update: text('not mine') } })
+    const { c, rec, asks, updates, logs } = await start({
+      turns: [[{ permission: { toolCall: TOOL, options: OPTIONS }, id: 'q1', sessionId: 'p-other' }, { raw: elsewhere }, { update: text('mine') }, { stop: 'end_turn' }]]
+    })
+    await bounded(c.prompt('go'))
+    expect(answersTo(rec(), 'q1').map((m) => (m.error as { code: number }).code)).toEqual([-32602])
+    expect(asks).toEqual([])
+    // A session/update for another session is dropped and logged
+    expect(updates.map(textOf)).toEqual(['mine'])
+    expect(logs.some((l) => l.includes('another session'))).toBe(true)
+  })
+
+  it('cancel answers an open permission cancelled and confirms when the agent stops', async () => {
+    let late: (o: AcpPermissionOutcome) => void = () => {}
+    const asked: AcpPermissionAsk[] = []
+    const { c, rec } = await start(
+      { turns: [[{ permission: { toolCall: TOOL, options: OPTIONS }, id: 'perm-7' }, { waitCancel: true }], [{ stop: 'end_turn' }]] },
+      {
+        onPermission: (a) => {
+          asked.push(a)
+          return new Promise((r) => (late = r))
+        }
+      }
+    )
+    const turn = c.prompt('go')
+    await until(() => (asked.length > 0 ? true : undefined))
+    expect(asked[0]).toEqual({
+      requestKey: 'perm-7',
+      toolCall: { toolCallId: 't1', kind: 'edit', title: 'Edit a.txt' },
+      options: OPTIONS
+    })
+    expect(await bounded(c.cancel())).toBe('confirmed')
+    expect(await bounded(turn)).toEqual({ stopReason: 'cancelled' })
+    // The person's answer comes after the cancel: it is dropped
+    late({ outcome: 'selected', optionId: 'allow-1' })
+    await new Promise((r) => setTimeout(r, 100))
+    expect(await bounded(c.prompt('next'))).toEqual({ stopReason: 'end_turn' })
+    const r = rec()
+    expect(answersTo(r, 'perm-7').map((m) => m.result)).toEqual([{ outcome: { outcome: 'cancelled' } }])
+    expect(sentOf(r, 'session/cancel')).toEqual([{ sessionId: 'p1' }])
+    const at = (p: (x: Rec[number]) => boolean): number => r.findIndex(p)
+    expect(at((x) => x.msg.method === 'session/cancel')).toBeLessThan(at((x) => x.dir === 'answer' && x.msg.id === 'perm-7'))
+  })
+
+  it('cancel resolves unconfirmed when the agent ignores it, and kills nothing', async () => {
+    const { c, proc, updates, rec } = await start(
+      { turns: [[{ update: text('working') }, { waitCancel: true, ignore: true }, { sleepMs: 1_500 }, { stop: 'end_turn' }]] },
+      { timeouts: { cancelMs: 200 } }
+    )
+    const turn = c.prompt('go')
+    await until(() => (updates.length > 0 ? true : undefined))
+    expect(await bounded(c.cancel())).toBe('unconfirmed')
+    expect(c.hasExited()).toBe(false)
+    expect(sentOf(rec(), 'session/cancel')).toEqual([{ sessionId: 'p1' }])
+    // The agent went on and ended its turn later: nothing was killed
+    expect(await bounded(turn)).toEqual({ stopReason: 'end_turn' })
+    expect(c.hasExited()).toBe(false)
+    expect(alive(proc.pid)).toBe(true)
+  })
+
+  it('the process exiting mid-turn rejects the turn as exited and calls onEnd once', async () => {
+    const { c, ends, updates } = await start({ turns: [[{ update: text('partial') }, { exit: 3 }]] })
+    const f = await failureOf(c.prompt('go'))
+    expect(f.kind).toBe('exited')
+    expect(updates.map(textOf)).toEqual(['partial'])
+    expect(await bounded(c.exited)).toMatchObject({ exitCode: 3 })
+    expect(c.hasExited()).toBe(true)
+    c.dispose()
+    expect(ends).toHaveLength(1)
+    expect(ends[0]).toMatchObject({ kind: 'exited', exitCode: 3 })
+    expect((await failureOf(c.prompt('again'))).kind).toBe('exited')
+  })
+
+  it('setConfigOption sends set_config_option and takes the answered options', async () => {
+    const effort = { id: 'effort', name: 'Effort', type: 'select', currentValue: 'low', options: [{ group: 'g', name: 'Levels', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }] }
+    const { c, rec } = await start({
+      newSession: { configOptions: [MODEL, effort] },
+      turns: [[{ update: { sessionUpdate: 'config_option_update', configOptions: [{ ...MODEL, currentValue: 'b' }] } }, { stop: 'end_turn' }]]
+    })
+    expect(c.configOptions().map((o) => [o.id, o.currentValue])).toEqual([['model', 'a'], ['effort', 'low']])
+    // A grouped select offers the values of its groups
+    expect(c.configOptions()[1].options?.map((o) => o.value)).toEqual(['low', 'high'])
+    await bounded(c.prompt('go'))
+    // config_option_update replaced the held options
+    expect(c.configOptions()).toEqual([MODEL].map((m) => ({ ...m, currentValue: 'b' })))
+    const answered = await bounded(c.setConfigOption('model', 'a'))
+    expect(sentOf(rec(), 'session/set_config_option')).toEqual([{ sessionId: 'p1', configId: 'model', value: 'a' }])
+    // The fake answers every option it holds: the effort option is back, and the model reads 'a'
+    expect(answered.map((o) => [o.id, o.currentValue])).toEqual([['model', 'a'], ['effort', 'low']])
+    expect(c.configOptions()).toEqual(answered)
+  })
+
+  it('setConfigOption refuses when no options were offered, and a value not offered', async () => {
+    const none = await start({ turns: [] })
+    const f = await failureOf(none.c.setConfigOption('model', 'a'))
+    expect(f.kind).toBe('unsupported-capability')
+    const { c, rec } = await start({ newSession: { configOptions: [MODEL, { id: 'fast', name: 'Fast', type: 'boolean', currentValue: false }] }, turns: [] })
+    await expect(c.setConfigOption('model', 'z')).rejects.toBeInstanceOf(RangeError)
+    await expect(c.setConfigOption('nope', 'a')).rejects.toBeInstanceOf(RangeError)
+    await expect(c.setConfigOption('fast', 'yes')).rejects.toBeInstanceOf(RangeError)
+    await expect(c.setConfigOption('model', true)).rejects.toBeInstanceOf(RangeError)
+    for (const r of [none.rec(), rec()]) expect(methods(r)).toEqual(['initialize', 'session/new'])
+  })
+
+  it('closeSession sends session/close only when offered and reads -32002 as closed', async () => {
+    const plain = await start({ turns: [] })
+    expect(await bounded(plain.c.closeSession())).toBe('not-offered')
+    expect(methods(plain.rec())).toEqual(['initialize', 'session/new'])
+    const offered = await start({ sessionCapabilities: { close: true }, turns: [] })
+    expect(await bounded(offered.c.closeSession())).toBe('closed')
+    expect(sentOf(offered.rec(), 'session/close')).toEqual([{ sessionId: 'p1' }])
+    const gone = await start({ sessionCapabilities: { close: true }, closeError: { code: -32002, message: 'session not found' }, turns: [] })
+    expect(await bounded(gone.c.closeSession())).toBe('closed')
+    const refused = await start({ sessionCapabilities: { close: true }, closeError: { code: -32603, message: 'cannot close' }, turns: [] })
+    const f = await failureOf(refused.c.closeSession())
+    expect(f.kind).toBe('agent-error')
+    expect(f.agentCode).toBe(-32603)
+  })
+})
+
+/** A process the test drives by hand: `emit` writes a line to the connection, `written` is what the connection wrote. It
+ *  has no onOversize, as a Host-backed handle has none: only the peer's own limits stand. */
+function scripted(answer: (msg: { id: number; method: string }) => unknown) {
+  let cb: (line: string) => void = () => {}
+  let exit: (e: { exitCode: number }) => void = () => {}
+  const written: Array<Record<string, unknown>> = []
+  let kills = 0
+  const emit = (msg: unknown): void => cb(typeof msg === 'string' ? msg : JSON.stringify({ jsonrpc: '2.0', ...(msg as object) }))
+  const proc: ProcLike = {
+    pid: 1,
+    onLine: (c) => {
+      cb = c
+    },
+    onExit: (c) => {
+      exit = c
+    },
+    write: (line) => {
+      const msg = JSON.parse(line) as { id?: number; method?: string }
+      written.push(msg)
+      if (msg.id === undefined || msg.method === undefined) return
+      const result = answer(msg as { id: number; method: string })
+      if (result !== undefined) setImmediate(() => emit({ id: msg.id, result }))
+    },
+    kill: () => {
+      kills++
+      setImmediate(() => exit({ exitCode: 1 }))
+    }
+  }
+  return { proc, written, emit, kills: () => kills }
+}
+
+describe('openAcpConnection over a scripted process', () => {
+  it('runs the peer with the in-flight and line limits; an end answers every open permission cancelled', async () => {
+    const s = scripted((m) => (m.method === 'initialize' ? { protocolVersion: 1 } : m.method === 'session/new' ? { sessionId: 'p1' } : undefined))
+    const asked: AcpPermissionAsk[] = []
+    const ends: unknown[] = []
+    const c = await bounded(
+      openAcpConnection({
+        proc: s.proc,
+        cwd: '.',
+        clientVersion: '1',
+        open: { kind: 'new' },
+        log: () => {},
+        onUpdate: () => {},
+        // A person who never answers
+        onPermission: (a) => {
+          asked.push(a)
+          return new Promise(() => {})
+        },
+        onEnd: (e) => ends.push(e)
+      })
+    )
+    conns.push(c)
+    const turn = c.prompt('go')
+    const ask = (id: string) => ({ id, method: 'session/request_permission', params: { sessionId: 'p1', toolCall: TOOL, options: OPTIONS } })
+    for (let i = 0; i <= JSONRPC_INCOMING_MAX; i++) s.emit(ask(`k${i}`))
+    await until(() => (s.written.some((w) => w.id === `k${JSONRPC_INCOMING_MAX}`) ? true : undefined))
+    expect(s.written.find((w) => w.id === `k${JSONRPC_INCOMING_MAX}`)?.error).toEqual({ code: -32603, message: 'too many requests in flight' })
+    expect(asked).toHaveLength(JSONRPC_INCOMING_MAX)
+    s.emit('x'.repeat(JSONRPC_LINE_MAX_CHARS + 1))
+    expect((await failureOf(turn)).kind).toBe('protocol')
+    expect(ends).toEqual([expect.objectContaining({ kind: 'violation' })])
+    expect(s.kills()).toBe(1)
+    // The slots the person held are given back: each open request was answered cancelled
+    await until(() => (s.written.filter((w) => w.result !== undefined).length === JSONRPC_INCOMING_MAX ? true : undefined))
+    expect(s.written.filter((w) => w.result !== undefined).map((w) => w.result)).toEqual(Array.from({ length: JSONRPC_INCOMING_MAX }, () => ({ outcome: { outcome: 'cancelled' } })))
+  })
+})

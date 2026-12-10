@@ -1,4 +1,4 @@
-import type { AcpFailureKind } from '../acp/client'
+import type { AcpFailureKind } from '../acp/shared'
 
 // One normalized code for every agent failure, so the CLI, MCP and the UI say it the same way. The code comes from the
 // kind of failure alone: no message or stderr text is read, so a rate limit, a sign-in or a billing error is never
@@ -35,6 +35,9 @@ const CODE_OF: Record<AcpFailureKind | 'not-found' | 'too-old', AgentErrorCode> 
   exited: 'PROVIDER_CRASH',
   violation: 'PERMISSION_DENIED',
   protocol: 'PROTOCOL_ERROR',
+  'unsupported-capability': 'UNSUPPORTED_CAPABILITY',
+  // An agent's error answer: its code and words are kept, but no rate limit, sign-in or billing is inferred from them (spec 3.5)
+  'agent-error': 'UNKNOWN',
 }
 
 export function agentErrorOf(f: { kind: AcpFailureKind | 'not-found' | 'too-old' }): AgentError {

@@ -11,6 +11,8 @@ describe('agentErrorOf', () => {
     ['exited', 'PROVIDER_CRASH'],
     ['violation', 'PERMISSION_DENIED'],
     ['protocol', 'PROTOCOL_ERROR'],
+    ['unsupported-capability', 'UNSUPPORTED_CAPABILITY'],
+    ['agent-error', 'UNKNOWN'],
   ] as const)('%s is %s', (kind, code) => {
     expect(agentErrorOf({ kind }).code).toBe(code)
   })

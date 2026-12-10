@@ -6,8 +6,12 @@ import type { ProcLike } from '../sessions/proc'
 import { parseInitialize, type HandshakeFacts } from './handshake'
 import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout } from './jsonRpc'
 import { decidePermission, WRITE_KINDS } from './permission'
+import { AcpFailure, CANCEL_WAIT_MS, TURN_TEXT_MAX } from './shared'
 import type { AcpUsage } from './usage'
 export type { AcpUsage } from './usage'
+// Moved to shared.ts (S5 Task 2), where the multi-turn connection takes them from too
+export { AcpFailure, CANCEL_WAIT_MS, killOnce, TURN_TEXT_MAX, watchExit } from './shared'
+export type { AcpFailureKind } from './shared'
 
 export const ACP_PROTOCOL_VERSION = 1
 
@@ -15,21 +19,8 @@ const INITIALIZE_TIMEOUT_MS = 120_000
 const NEW_SESSION_TIMEOUT_MS = 60_000
 /** A set_mode that does not answer is logged and the review goes on, as any failure of that call does (final fix wave D2). */
 export const SET_MODE_TIMEOUT_MS = 30_000
-/** One turn's collected message is kept to this many characters, its tail: the verdict is at the end (final fix wave D2). */
-export const TURN_TEXT_MAX = 2_000_000
-/** How long a `session/cancel` waits for the turn to end before the caller kills the agent (batch C 9). */
-export const CANCEL_WAIT_MS = 5_000
 const SIGN_IN_CODE = -32000
 const METHOD_NOT_FOUND = -32601
-
-export type AcpFailureKind = 'unsupported-version' | 'sign-in' | 'timeout' | 'exited' | 'violation' | 'protocol'
-
-export class AcpFailure extends Error {
-  constructor(public kind: AcpFailureKind, message: string, public stderrTail?: string) {
-    super(message)
-    this.name = 'AcpFailure'
-  }
-}
 
 export interface AcpTurn {
   stopReason: string
@@ -98,60 +89,6 @@ const tokensOf = (v: unknown): AcpUsage['tokens'] => {
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
-
-/** `p` whose kill acts once, however often it is called (final fix wave D2): the session's close, the runner's stop and a
- *  probe's cleanup all kill, and each kill of a process tree starts a taskkill on Windows. */
-export function killOnce(p: ProcLike): ProcLike {
-  let killed = false
-  return {
-    get pid() {
-      return p.pid
-    },
-    onLine: (cb) => p.onLine(cb),
-    onExit: (cb) => p.onExit(cb),
-    write: (line, by) => p.write(line, by),
-    kill: () => {
-      if (killed) return
-      killed = true
-      p.kill()
-    }
-  }
-}
-
-/** `p` with its exit seen here before the one listener its caller registers (universal agents Task 14): `exited` settles
- *  when the process is reported ended, and never when it is not, so nothing reads an end that was not seen. An end
- *  marked `endNotSeen` (a kill that could not be delivered, nodeProcFactory) is handed on to the listener but does not
- *  settle `exited`: the process may still be running. `hasExited` says the same at once, for a record made with no await
- *  before it (a driver closing its own Dispatch, fix round 2). The listener is registered on `p` at once, before anything
- *  else can take the only place a ProcLike has for it. */
-export function watchExit(p: ProcLike): { proc: ProcLike; exited: Promise<void>; hasExited: () => boolean } {
-  let seen: () => void = () => {}
-  const exited = new Promise<void>((r) => (seen = r))
-  let ended = false
-  let listener: ((e: { exitCode: number; stderrTail?: string; endNotSeen?: true }) => void) | undefined
-  p.onExit((e) => {
-    if (e.endNotSeen !== true) {
-      ended = true
-      seen()
-    }
-    listener?.(e)
-  })
-  return {
-    exited,
-    hasExited: () => ended,
-    proc: {
-      get pid() {
-        return p.pid
-      },
-      onLine: (cb) => p.onLine(cb),
-      onExit: (cb) => {
-        listener = cb
-      },
-      write: (line, by) => p.write(line, by),
-      kill: () => p.kill()
-    }
-  }
-}
 
 export async function openAcpSession(a: {
   proc: ProcLike
