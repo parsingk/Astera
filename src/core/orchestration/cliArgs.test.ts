@@ -50,6 +50,14 @@ describe('parseArgs', () => {
     const r = parseArgs(['inbox', '--limit', '10']) as { args: Record<string, unknown> }
     expect(r.args.limit).toBe(10)
   })
+  // The Host's boundedInt wants a number for these three, so a string left by the parser was always refused (PoC-A finding 2)
+  it('--lines, --skip-lines and --offset of tasks-output and tasks-check-output are numbers too', () => {
+    const out = parseArgs(['tasks-output', '--id', 'tsk_1', '--lines', '50', '--skip-lines', '10']) as { args: Record<string, unknown> }
+    expect(out.args).toMatchObject({ id: 'tsk_1', lines: 50, skipLines: 10 })
+    const check = parseArgs(['tasks-check-output', '--id', 'tsk_1', '--offset', '4000', '--limit', '100']) as { args: Record<string, unknown> }
+    expect(check.args).toMatchObject({ offset: 4000, limit: 100 })
+    expect(parseArgs(['tasks-output', '--id', 'tsk_1', '--lines', 'many'])).toEqual({ error: '--lines must be a number' })
+  })
   it('값이 - 인 플래그는 stdin 대상으로 표시한다', () => {
     const r = parseArgs(['task-create', '--spec', '-']) as { wantsStdin: string[] }
     expect(r.wantsStdin).toEqual(['spec'])

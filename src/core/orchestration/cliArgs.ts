@@ -78,6 +78,13 @@ export const camel = (flag: string): string =>
 
 /** Flags to interpret as numbers */
 const NUMERIC = new Set(['timeoutMs', 'limit'])
+/** Flags that are numbers for one command only. command.ts's boundedInt takes nothing but a number, so the CLI's string
+ *  for these was always refused (PoC-A finding 2). Not global: `lines` of `sessions read` and `plugins logs` goes on as the
+ *  string those handlers already accept and their callers already see. */
+const NUMERIC_OF: Readonly<Record<string, ReadonlySet<string>>> = {
+  'tasks-output': new Set(['lines', 'skipLines']),
+  'tasks-check-output': new Set(['offset'])
+}
 /** Flags to interpret as JSON arrays. ask's --options is CSV, so it is not here */
 const JSON_ARRAY = new Set(['deps'])
 /** Flags that may appear more than once and always arrive as an array. Everything else keeps the
@@ -382,7 +389,7 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
       wantsStdin.push(key)
       continue
     }
-    if (NUMERIC.has(key)) {
+    if (NUMERIC.has(key) || NUMERIC_OF[cmd]?.has(key)) {
       // ECMAScript ToNumber turns an empty or whitespace string into 0, so check for that explicitly
       if (next.trim() === '' || !Number.isFinite(Number(next)))
         return { error: `--${tok.slice(2)} must be a number` }
