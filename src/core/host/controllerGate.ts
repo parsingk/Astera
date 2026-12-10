@@ -84,7 +84,10 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'sessions-input',
   'sessions-resize',
   'sessions-stop',
-  'sessions-answer'
+  'sessions-answer',
+  // S5 Task 9: an ACP agent session's turn cancelled and an option set (remoteSessions.ts), beside its stop
+  'sessions-cancel',
+  'sessions-option'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)

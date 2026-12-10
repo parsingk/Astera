@@ -725,7 +725,12 @@ const NOT_SWITCHED = [
   // an agent's shell may read them and changes no ignore
   'agent-profiles-audit',
   'agent-profiles-audit-ignore',
-  'agent-profiles-audit-unignore'
+  'agent-profiles-audit-unignore',
+  // S5 Task 9: an ACP agent session's turn cancelled, an option set and the session stopped, answered by the Host's
+  // remote session changes (src/host/remoteSessions.ts) before the switch, as a controller's are
+  'sessions-cancel',
+  'sessions-option',
+  'sessions-stop'
 ] as const satisfies readonly AgentCommand[]
 
 /**

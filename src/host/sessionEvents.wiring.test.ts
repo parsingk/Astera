@@ -13,10 +13,12 @@ describe('the Host wires its session events', () => {
   it('makes the recorder only with the rolling, over the event log and the session rows', () => {
     const at = src.indexOf('sessionEvents = rollingWiring')
     expect(at).toBeGreaterThan(0)
-    const call = src.slice(at, at + 800)
+    const call = src.slice(at, at + 900)
     expect(call).toMatch(/\? createHostSessionEvents\(\{/)
     expect(call).toMatch(/record: \(drafts\) => eventLog\.recorded\(drafts\)/)
-    expect(call).toMatch(/sessionById: async \(id\) => \(await hostSessions\.sessionById\?\.\(id\)\) \?\? null/)
+    // An ACP agent session's row is its manager's (S5 Task 9), and so are its signals
+    expect(call).toMatch(/sessionById: async \(id\) => \(await hostSessions\.sessionById\?\.\(id\)\) \?\? acp\.rows\(\)\.find\(\(r\) => r\.id === id\) \?\? null/)
+    expect(call).toMatch(/\n\s+acp,\n/)
     expect(call).toMatch(/chats: rollingWiring\.chats/)
     expect(call).toMatch(/rolling: rollingWiring\.rolling/)
     expect(call).toMatch(/: null/)

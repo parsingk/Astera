@@ -133,7 +133,9 @@ export const RUN_CONFIG_FIELDS = Object.freeze(['id', 'name', 'type'] as const)
 
 /** A session's fields come from the note the app left on its pty, which can hold anything (resume ids, rolling
  *  accounts, permission bypass); only these are public. `sandboxed` and `sandboxKind`: it runs in its agent CLI's own
- *  sandbox, and what protection that is (`sandbox`, or `deny-only` for Claude Code on Windows). */
+ *  sandbox, and what protection that is (`sandbox`, or `deny-only` for Claude Code on Windows). `agent`, `lifecycle` and
+ *  `restartOf`: an ACP agent session's agent, where its conversation is, and the session it was restarted from; a
+ *  terminal or chat session on an account has none of them. */
 export const SESSION_FIELDS = Object.freeze([
   'id',
   'kind',
@@ -147,7 +149,10 @@ export const SESSION_FIELDS = Object.freeze([
   'agentProfileId',
   'sandboxed',
   'sandboxKind',
-  'sources'
+  'sources',
+  'agent',
+  'lifecycle',
+  'restartOf'
 ] as const)
 
 export const CHAT_TURN_FIELDS = Object.freeze(['role', 'text', 'tools'] as const)

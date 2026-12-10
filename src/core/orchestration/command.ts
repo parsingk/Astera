@@ -83,9 +83,11 @@ import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
 import type { AcpLifecycle } from '../acpSessions/lifecycle'
+import type { ChatAnswer, ChatRequest } from '../chat/types'
 import {
   CHAT_TURNS_DEFAULT,
   CHAT_TURNS_MAX,
+  chatPendingOf,
   type ChatAnswerResult,
   type ChatPending,
   type ChatPrompt,
@@ -287,6 +289,15 @@ export interface AcpSessionsPort {
   send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>
   turnOf(id: string): ChatTurnState | undefined
   chatTurns(id: string, last: number): Promise<ChatTurn[]>
+}
+
+/** The members of the ACP sessions' permission gate (host/acpPermissions.ts) the command layer and orchDeps call, as a
+ *  structural port beside AcpSessionsPort: the open cards of one session, every open card as `chats pending` lists it,
+ *  and one answer. `by` is who answered: the app is a person, a shell's CLI is `cli`. */
+export interface AcpGatePort {
+  open(sessionId: string): ChatRequest[]
+  prompts(sessionId?: string): ChatPrompt[]
+  answer(sessionId: string, requestId: string, a: ChatAnswer, by: 'person' | 'cli'): ChatAnswerResult
 }
 
 /** The Host's source for each fact of a session, by provider and kind (remote runtime design Phase 9, X1-06). */
@@ -766,6 +777,10 @@ export interface OrchServerDeps {
    *  when it holds one, the app's otherwise), its last turn's error, and the prompt it is waiting on.
    *  `undefined` when nobody can say. */
   chatTurn?(id: string): Promise<ChatTurnState | undefined>
+  /** The Host's ACP agent sessions (S5 Task 9, host/acpSessions.ts) and their permission gate: `sessions create --agent`
+   *  starts one, and the sessions and chats commands reach one by its `acp_` id, before any chat name would forward it
+   *  to an attached app. **Only the Host injects it**; absent, `--agent` answers 409 and no `acp_` id is known. */
+  acpSessions?: AcpSessionsPort & { gate: AcpGatePort }
   /** GitHub through the user's gh (MCP P2-B): the runner, and the worktree registry's entry for a
    *  Run's worktree (its branch, base and repository), or null when the registry does not hold it.
    *  `worktreeOf` is absent on a Host that never loaded its registry (one with no spawner).
@@ -1469,7 +1484,7 @@ const profileRefused = (reason: 'agent-profile-unavailable' | 'agent-profile-no-
 
 /** Who asks, as the agent rules read it: the Host connection's role, and on a remote controller the principal the Host
  *  bound it to (OrchCaller.principal). */
-type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal }
+export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal }
 
 /** A caller that is an agent rather than a person: an agent session's shell (the CLI with a session id), an MCP client
  *  or a plugin. The app and a person's own shell (the CLI with none) are a person's. A remote controller is a person's
@@ -1481,6 +1496,116 @@ export const agentCaller = (caller: RuleCaller): boolean =>
   caller.role === 'plugin' ||
   (caller.role === 'cli' && caller.sessionId !== '') ||
   (caller.role === 'controller' && caller.principal?.kind !== 'person')
+
+/** Who an ACP agent session belongs to, as its record's `createdBy` names it (S5 Task 9, ADR-UA-11): the agent session
+ *  that started it, or a remote controller's client, which has no session (orch.ts drops it). Undefined for a caller
+ *  with neither: a person, an MCP client, a plugin. */
+export function acpCreatorOf(caller: RuleCaller): string | undefined {
+  if (caller.role === 'controller') return caller.principal ? `controller:${caller.principal.clientId}` : undefined
+  if (caller.sessionId === '' || caller.sessionId === APP_CALLER || caller.sessionId === HOST_CALLER) return undefined
+  return caller.sessionId
+}
+
+/** **An agent reaches only the ACP sessions it started** (S5 Task 9, ADR-UA-11): an agent caller reading, sending to,
+ *  answering or changing an ACP session is refused with a 403 that names the id unless the session's record names it
+ *  as its creator. A person is not bound, and an agent with no identity to be named by (an MCP client, a plugin) reaches
+ *  none. Null for a caller the rule lets through and for an id the sessions do not hold, which keeps its own answer. */
+export function acpScopeRefusal(acp: Pick<AcpSessionsPort, 'has' | 'record'>, caller: RuleCaller, id: string): Reply | null {
+  if (!agentCaller(caller) || !acp.has(id)) return null
+  const creator = acpCreatorOf(caller)
+  if (creator !== undefined && acp.record(id)?.createdBy === creator) return null
+  return denied(withUnsaidNote(caller, `agent session ${id} was not started by this caller: an agent reaches only the agent sessions it started`))
+}
+
+/** What `sessions create --agent` answers when the Host's ACP session manager refused or the agent did not start (S5
+ *  Task 9). Enforce and a sandboxed caller are 409 with their code (ACP is no sandbox, UA-18); an unknown registration
+ *  is 404; a start failure is 424 with the agent's error code and name, and a sign-in is said as what to do (the app
+ *  words the code itself). */
+function acpStartRefusal(e: unknown): Reply {
+  const message = e instanceof Error ? e.message : String(e)
+  const code = (e as { code?: unknown } | null)?.code
+  const agent = (e as { agent?: unknown } | null)?.agent
+  for (const prefix of ['ENFORCE_UNAVAILABLE', 'SANDBOX_UNAVAILABLE'])
+    if (message.startsWith(`${prefix}:`)) return { status: 409, body: { error: message, code: prefix } }
+  if (code === 'NOT_FOUND') return notFound(message)
+  if (message.startsWith('CWD_MISSING')) return { status: 400, body: { error: message, code: 'CWD_MISSING' } }
+  if (typeof code === 'string' && typeof agent === 'string')
+    return {
+      status: 424,
+      body: { error: code === 'AUTH_REQUIRED' ? `${agent} needs you to sign in. Run its command in a terminal, sign in, then try again.` : message, code, agent }
+    }
+  // The Host is leaving: nothing was started
+  if (code === 'CANCELED') return { status: 409, body: { error: message, code } }
+  return bad(`could not start the session: ${message}`)
+}
+
+/** Whether a `sessions send` comes from an agent rather than a person: an agent session's shell, an MCP client (it calls
+ *  with an empty session id, as a shell does) or a remote controller that is an agent (remote governance design §7.3). */
+function sendFromAgent(caller: RuleCaller): boolean {
+  const fromMcp = caller.role === 'mcp'
+  const fromController = caller.role === 'controller' && agentCaller(caller)
+  return (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || fromMcp || fromController
+}
+/** A person's send (a shell, the app) is a person's prompt, written marked down to the pty or process: it ends what a
+ *  finished Run's or an ended attempt's session still holds, and an agent's or the Host's does not (observe deferred fix
+ *  round 2, Minor b). */
+const personSendOf = (caller: RuleCaller): { person: true } | undefined =>
+  !sendFromAgent(caller) && caller.sessionId !== HOST_CALLER ? { person: true } : undefined
+
+/** `sessions send` to an ACP agent session (S5 Task 9): one prompt through the Host's manager, which refuses it (BUSY,
+ *  naming the lifecycle) unless the session is ready; nothing is queued. `--wait` reads the manager's turn as a chat's
+ *  adapter is read: `idle` ends the wait once `working` was seen, a card (`waiting`) at once. An agent caller reaches
+ *  only a session it started (ADR-UA-11); a sandboxed caller does not send to it (`inSandbox`: an ACP session is never
+ *  sandboxed). */
+async function sendToAcp(
+  acp: NonNullable<OrchServerDeps['acpSessions']>,
+  caller: RuleCaller,
+  id: string,
+  text: string,
+  args: Record<string, unknown>,
+  inSandbox: (() => boolean | Promise<boolean>) | null
+): Promise<Reply> {
+  const refused = acpScopeRefusal(acp, caller, id)
+  if (refused) return refused
+  if (args.noEnter !== undefined) return bad(`--no-enter is for terminal sessions; ${id} is a chat session, where a send is one turn`)
+  if (inSandbox && !(await inSandbox())) return outsideSandbox(`session ${id}`)
+  const wait = args.wait === true
+  // An observed replay (host/orch.ts OBSERVED) waits again for the turn the first call sent; it sends nothing again
+  const resuming = wait && args.resumeWait === true
+  const timeoutMs = typeof args.timeoutMs === 'number' && args.timeoutMs >= 0 ? args.timeoutMs : DEFAULT_WAIT_TIMEOUT_MS
+  let sawWorking = resuming
+  const waitFor = async (): Promise<TurnEnding | null> => {
+    const t = acp.turnOf(id)
+    if (t === undefined || !t.alive) return { state: 'exited' }
+    if (t.status === 'working') sawWorking = true
+    if (t.status === 'waiting') {
+      const p = t.prompt
+      return { state: 'prompt', ...(p ? { promptId: p.id } : {}), prompt: p ? { kind: p.kind, tool: p.tool, summary: p.summary } : { kind: 'approval' } }
+    }
+    if (t.status === 'idle' && sawWorking) return t.error ? { state: 'ended', error: t.error } : { state: 'ended' }
+    return null
+  }
+  if (resuming) return okBody({ id, sent: true, turn: await pollTurn(waitFor, timeoutMs) })
+  try {
+    await acp.send(id, text, personSendOf(caller))
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    const code = (e as { code?: unknown } | null)?.code
+    if (code === 'NOT_FOUND') return notFound(`unknown session: ${id}`)
+    return conflict(code === 'BUSY' ? message : `could not send to ${id}: ${message}`)
+  }
+  return okBody(wait ? { id, sent: true, turn: await pollTurn(waitFor, timeoutMs) } : { id, sent: true })
+}
+
+/** `sessions create`'s folder. An MCP client starts a session only in a registered project's root, never an arbitrary
+ *  folder (MCP P1 design §2, Q5), and a remote controller only on the Runtime's own registered paths (remote runtime
+ *  design §4.8); each gets the registered root, not its own spelling. */
+function sessionCwdOf(s: OrchState, caller: RuleCaller, asked: string): { cwd: string } | { refused: Reply } {
+  if (caller.role !== 'mcp' && caller.role !== 'controller') return { cwd: asked }
+  const project = findProjectByPath(s, asked)
+  if (!project) return { refused: denied(`${caller.role === 'mcp' ? 'MCP clients' : 'Remote controllers'} start sessions only in a registered project`) }
+  return { cwd: project.path }
+}
 
 /** A worker's read of another Run's Task or Run (collaboration reads, ADR-UA-11): refused with a 403 that names the id
  *  and carries none of what it addressed. Null for every caller the rule does not bind (a person, a coordinator, a plain
@@ -6038,7 +6163,12 @@ export async function handleCommand(
         if ('error' in provider) return bad(provider.error)
         const inProject = projectFilter(s, args.project)
         if ('error' in inProject) return inProject.error
-        let rows = await deps.listSessions()
+        if (args.acp !== undefined && args.acp !== true) return bad('--acp takes no value')
+        // The Host's ACP agent sessions are rows too (S5 Task 9), after the registries'; `--acp` lists only them. An agent
+        // caller sees the ones it started (ADR-UA-11).
+        const acp = deps.acpSessions
+        let rows = args.acp === true ? [] : await deps.listSessions()
+        if (acp) rows = [...rows, ...acp.rows().filter((x) => acpScopeRefusal(acp, caller, x.id) === null)]
         // `--project`: a session whose folder is inside the project, or one a Run of the project's Jobs
         // started, a worker (its Dispatch) or a coordinator (the Run's slot), wherever its worktree is.
         if (inProject.project) {
@@ -6076,6 +6206,16 @@ export async function handleCommand(
       const turns = args.turns !== undefined ? posInt(args.turns) : CHAT_TURNS_DEFAULT
       if (turns === null) return bad('--turns must be a whole number, 1 or more')
       if (turns > CHAT_TURNS_MAX) return bad(`--turns is at most ${CHAT_TURNS_MAX}`)
+      // An ACP agent session (S5 Task 9) reads as a chat does: its turns from the journal the Host keeps, and the card it
+      // waits on from its permission gate, which always knows.
+      const acp = deps.acpSessions
+      if (acp?.has(id)) {
+        const refused = acpScopeRefusal(acp, caller, id)
+        if (refused) return refused
+        if (args.lines !== undefined) return bad(`--lines is for terminal sessions; ${id} is a chat session, which reads in turns (--turns)`)
+        const alive = acp.rows().find((x) => x.id === id)?.alive ?? false
+        return okBody({ id, kind: 'chat', alive, turns: await acp.chatTurns(id, turns), pending: chatPendingOf(acp.gate.open(id)[0] ?? null) })
+      }
       const session = (await deps.listSessions()).find((x) => x.id === id)
       if (!session) return notFound(`unknown session: ${id}`)
       // **한 명령에 두 모양이다.** 터미널은 화면의 줄(--lines), 대화는 턴(--turns)이다. 맞지 않는
@@ -6116,6 +6256,9 @@ export async function handleCommand(
       if (wait && args.wait !== true) return bad('--wait takes no value')
       if (wait && args.noEnter !== undefined)
         return bad('--no-enter starts no turn, so there is nothing to --wait for; press Enter or leave out --wait')
+      // An ACP agent session (S5 Task 9) takes one prompt at a time, through the Host's manager, never forwarded to an app
+      const acpSessions = deps.acpSessions
+      if (acpSessions?.has(id)) return sendToAcp(acpSessions, caller, id, text, args, callerBoxed ? () => sessionInSandbox(deps, id) : null)
       const session = (await deps.listSessions()).find((x) => x.id === id)
       if (!session) return notFound(`unknown session: ${id}`)
       if (session.kind === 'chat' && args.noEnter !== undefined)
@@ -6149,14 +6292,8 @@ export async function handleCommand(
        * session id, which reads as a shell, but its text comes from an agent all the same.
        */
       // **So is a remote controller that is an agent** (remote governance design §7.3): it has no session either.
-      const fromMcp = caller.role === 'mcp'
-      const fromController = caller.role === 'controller' && agentCaller(caller)
-      const fromAgent =
-        (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || fromMcp || fromController
-      // A person's send (a shell, the app) is a person's prompt, written marked down to the pty or process: it ends what a
-      // finished Run's or an ended attempt's session still holds, and an agent's or the Host's does not (observe deferred
-      // fix round 2, Minor b)
-      const by = !fromAgent && caller.sessionId !== HOST_CALLER ? ({ person: true } as const) : undefined
+      const fromAgent = sendFromAgent(caller)
+      const by = personSendOf(caller)
       if (session.kind === 'terminal' && fromAgent && !resuming && deps.sessionTurn) {
         const refused = await promptRefusal(deps.sessionTurn, caller, id)
         if (refused) return refused
@@ -6260,6 +6397,56 @@ export async function handleCommand(
       // coordinator, a plain session, the shell and the app may create; `sessions send` stays open.
       if (myDispatch !== undefined)
         return denied('a worker session cannot start sessions; ask your coordinator, or run it from a shell')
+      /**
+       * **`--agent`: a conversation with a registered ACP agent** (S5 Task 9), held by the Host's ACP session manager.
+       * Refused, in order: an id that is no `ext_` registration's, a flag of an account's session beside it, then whatever
+       * the manager refuses (Enforce, a sandboxed caller, an unknown registration, a start that failed: acpStartRefusal).
+       * The folder rule is the one below. From an agent the session is that agent's (ADR-UA-11): only it reaches it.
+       */
+      if (args.agent !== undefined) {
+        const agentId = str(args.agent)
+        if (agentId === null || !EXTERNAL_AGENT_ID.test(agentId)) return bad("--agent takes a registered external agent's id (ext_ and 8 hex)")
+        for (const [key, flag] of [
+          ['account', '--account'],
+          ['agentProfile', '--agent-profile'],
+          ['rollAccounts', '--roll-accounts']
+        ] as const)
+          if (args[key] !== undefined)
+            return bad(`${flag} is not for an agent session: --agent talks to a registered agent, which runs on no account of Astera's`)
+        if (args.kind === 'terminal') return bad('--kind terminal is not for an agent session: --agent starts a conversation (a chat session)')
+        const agentKind = enumFilter('kind', args.kind, ['chat'] as const)
+        if ('error' in agentKind) return bad(agentKind.error)
+        if (!deps.acpSessions) return conflict('agent sessions are started by the Astera Host, and this caller is not one')
+        if (args.cwd === undefined) return bad('--cwd is required: the folder the session starts in')
+        const askedCwd = str(args.cwd)
+        if (askedCwd === null) return bad('--cwd needs a value: a folder')
+        const where = sessionCwdOf(s, caller, askedCwd)
+        if ('refused' in where) return where.refused
+        const unattendedAcp = enumFilter('unattended', args.unattended, ['hold', 'deny-after-60s'] as const)
+        if ('error' in unattendedAcp) return bad(unattendedAcp.error)
+        if (args.title !== undefined && str(args.title) === null) return bad('--title needs a value')
+        if (args.prompt !== undefined && str(args.prompt) === null) return bad('--prompt needs a value: the first thing the session is asked')
+        const fromAgent = agentCaller(caller)
+        const creator = fromAgent ? acpCreatorOf(caller) : undefined
+        try {
+          return okBody(
+            await deps.acpSessions.create(
+              {
+                agentId,
+                cwd: where.cwd,
+                ...(args.title !== undefined ? { title: str(args.title)! } : {}),
+                ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
+                ...(unattendedAcp.value !== undefined ? { unattended: unattendedAcp.value } : {}),
+                ...(creator !== undefined ? { createdBy: creator } : {}),
+                ...(fromAgent ? { startedBy: 'agent' as const } : {})
+              },
+              { callerBoxed }
+            )
+          )
+        } catch (e) {
+          return acpStartRefusal(e)
+        }
+      }
       if (!deps.createSession) return conflict('sessions are started by the Astera Host, and this caller is not one')
       if (args.agentProfile !== undefined && str(args.agentProfile) === null) return bad(PROFILE_NEEDS_VALUE)
       if (args.account === undefined && args.agentProfile === undefined)
@@ -6275,15 +6462,11 @@ export async function handleCommand(
       // root, not the caller's spelling**: the match resolves `..` as text, while on POSIX the kernel
       // follows a symlink before the `..` (`<root>/link/..` lands outside), and a relative spelling
       // resolves against the Host's own folder.
-      let cwd = asked
       // A remote controller is held to the same rule (remote runtime design §4.8): it spawns only on the Runtime's
       // own registered paths.
-      if (caller.role === 'mcp' || caller.role === 'controller') {
-        const project = findProjectByPath(s, asked)
-        if (!project)
-          return denied(`${caller.role === 'mcp' ? 'MCP clients' : 'Remote controllers'} start sessions only in a registered project`)
-        cwd = project.path
-      }
+      const placed = sessionCwdOf(s, caller, asked)
+      if ('refused' in placed) return placed.refused
+      const cwd = placed.cwd
       const kind = enumFilter('kind', args.kind, ['terminal', 'chat'] as const)
       if ('error' in kind) return bad(kind.error)
       const sessionKind = kind.value ?? 'terminal'
@@ -6374,7 +6557,19 @@ export async function handleCommand(
         return conflict('chat prompts are answered by the Astera Host, and this caller is not one')
       const session = args.session === undefined ? undefined : str(args.session)
       if (session === null) return bad('--session needs a session id (from `sessions list`)')
-      const list = await deps.chatPrompts(session)
+      // An ACP agent session's cards are its permission gate's (S5 Task 9): asked here, never forwarded to an app, and
+      // an agent caller sees only the cards of the sessions it started (ADR-UA-11).
+      const acp = deps.acpSessions
+      let list: ChatPromptList
+      if (session !== undefined && acp?.has(session)) {
+        const refused = acpScopeRefusal(acp, caller, session)
+        if (refused) return refused
+        list = { prompts: acp.gate.prompts(session), complete: true }
+      } else {
+        const theirs = await deps.chatPrompts(session)
+        list = acp && session === undefined ? { prompts: [...theirs.prompts.filter((p) => !acp.has(p.sessionId)), ...acp.gate.prompts()], complete: theirs.complete } : theirs
+      }
+      if (acp) list = { ...list, prompts: list.prompts.filter((p) => acpScopeRefusal(acp, caller, p.sessionId) === null) }
       if (routed === 'chats-pending') return okBody(list)
       const id = str(args.id)
       if (id === null) return bad('--id is required: a prompt id from `chats pending`')
@@ -6392,7 +6587,10 @@ export async function handleCommand(
         )
       if (target.kind === 'question') return conflict(`${id} is a question, not a permission prompt; answer it in Astera`)
       const decision = allow ? 'allow' : 'deny'
-      const r = await deps.chatAnswer(target.sessionId, id, decision)
+      // An ACP card is answered by its gate, the app as a person and a shell as the CLI (which allows once only)
+      const r = acp?.has(target.sessionId)
+        ? acp.gate.answer(target.sessionId, id, { kind: 'approval', decision: allow ? 'accept' : 'decline' }, caller.role === 'app' ? 'person' : 'cli')
+        : await deps.chatAnswer(target.sessionId, id, decision)
       if (!r.answered)
         return conflict(
           r.detail !== undefined

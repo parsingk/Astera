@@ -1016,10 +1016,13 @@ astera credentials doctor
 astera mcp     serve                     serve Astera to an MCP client over stdio
 astera mcp     status                    would mcp serve work here: the Host, MCP access, the tools
 
-astera sessions list  [--status <alive|ended|working|waiting|unknown>] [--provider <claude|codex>] [--project <path>]
+astera sessions list  [--status <alive|ended|working|waiting|unknown>] [--provider <claude|codex>] [--project <path>] [--acp]
 astera sessions read   --id <sessionId> [--lines <n>] [--turns <n>]
 astera sessions send   --id <sessionId> --text <text|-> [--no-enter] [--wait [--timeout-ms <n>]]
-astera sessions create [--account <accountId>] [--agent-profile <id|name>] --cwd <path> [--kind <terminal|chat>] [--title <text>] [--prompt <text|->] [--roll-accounts <id,…>] [--unattended <hold|deny-after-60s>]
+astera sessions create [--account <accountId>] [--agent-profile <id|name>] [--agent <ext_id>] --cwd <path> [--kind <terminal|chat>] [--title <text>] [--prompt <text|->] [--roll-accounts <id,…>] [--unattended <hold|deny-after-60s>]
+astera sessions cancel --id <sessionId>
+astera sessions option --id <sessionId> --config <id> --value <value>
+astera sessions stop   --id <sessionId>
 
 astera chats pending   [--session <sessionId>]
 astera chats answer    --id <promptId> [--allow | --deny] [--session <sessionId>]
@@ -2211,6 +2214,10 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
   own sandbox, or `deny-only`: Claude Code on Windows without Codex's sandbox for its shell, so only its file tools are kept from the
   denied places and its shell is not restricted. Both are left out for a session outside the sandbox.
   `--human` prints them as a column before the title: `sandbox`, `deny-only`, or `-`.
+- `agent`, `lifecycle` and `restartOf`, for an agent session started with `sessions create --agent` (below):
+  its agent (`id` in the catalog, `instanceId` the `ext_` registration, and `name`), where its conversation is
+  (`ready` takes a prompt; `running`, `awaitingApproval`, `canceling`, `closed`, `failed` and the rest do not),
+  and the session it was restarted from. Such a row is a `chat` with no `accountId`. `--acp` lists only these rows.
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.
@@ -2456,6 +2463,39 @@ A folder that does not exist is a 2, an account that is not in `accounts list` a
 without the agent CLI paths (it answers no `spawn` feature) a 6. Nothing is started in any of those
 cases. With `--request-id`, a retried `sessions create` is answered from the receipt rather than
 starting a second session; a refusal leaves no receipt.
+
+**`sessions create --agent <ext_id>` starts a conversation with a registered ACP agent** (an `ext_` id
+from `agents list`) instead of an account's agent CLI. The Host holds it, Astera open or closed, keeps a
+journal of it, and answers once the agent is ready or has failed to start; the row is a `chat` naming
+its `agent` and `lifecycle`.
+
+```sh
+astera sessions create --agent ext_0a1b2c3d --cwd . --prompt "explain the build"
+astera sessions send --id acp_0123456789ab --text "now run the tests" --wait
+astera sessions cancel --id acp_0123456789ab
+astera sessions option --id acp_0123456789ab --config mode --value code
+astera sessions stop --id acp_0123456789ab
+```
+
+- `--account`, `--agent-profile`, `--roll-accounts` and `--kind terminal` are a 2 beside it, and so is an
+  id that is not `ext_` and 8 hex. An agent nobody registered is a 4. `--title`, `--prompt` and
+  `--unattended` work as they do for a chat session.
+- **ACP is no sandbox**, so it is refused with 6 under Enforce (`ENFORCE_UNAVAILABLE: acp-agent`) and from
+  inside a sandboxed session (`SANDBOX_UNAVAILABLE: acp-agent`).
+- An agent that needs you to sign in is a 1 that says so: run its command in a terminal, sign in, then try
+  again. Any other start that failed is a 1 too, with the agent's code in the answer, and the session stays
+  listed as `failed`.
+- It takes one prompt at a time: a `sessions send` while its `lifecycle` is not `ready` is a 6 naming the
+  lifecycle, and nothing is sent or queued. Its permission prompts are approval cards in Astera, listed by
+  `chats pending` and answered by `chats answer` (allow once, or deny).
+- **`sessions cancel`** stops the turn that is running: `outcome` is `confirmed`, `unconfirmed` (the agent
+  did not answer in time, so its process was ended) or `not-running`. **`sessions option`** sets one of the
+  options the agent offers (a mode, a model) and answers them all as `configOptions`; an option or a value
+  it does not offer is a 2 naming what it offers. **`sessions stop`** ends the session (`via` is
+  `session/close` or `kill`) and keeps it listed as `closed`. A terminal or chat session on an account is a
+  2 for all three: end it in Astera.
+- **From inside an agent session, the agent sessions it started are its own**: it lists, reads, sends to,
+  cancels and stops those, and any other agent session is a 5 naming its id.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

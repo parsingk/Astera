@@ -495,6 +495,29 @@ describe('publicFor', () => {
     expect(publicFor('sessions-create', row)).toMatchObject({ sandboxed: true, sandboxKind: 'deny-only' })
   })
 
+  // S5 Task 9: an ACP agent session's row names its agent, its lifecycle and the session it restarted from; a Claude or
+  // Codex row has none of them and is printed as it was
+  it("keeps an ACP session's agent, lifecycle and restartOf, and leaves other rows as they were", () => {
+    const acp = {
+      id: 'acp_0123456789ab',
+      kind: 'chat',
+      title: null,
+      accountId: null,
+      cwd: 'D:/p',
+      alive: true,
+      state: 'waiting',
+      agent: { id: 'gemini', instanceId: 'ext_0000abcd', name: 'Gemini', adapter: 'acp' },
+      lifecycle: 'ready',
+      restartOf: 'acp_ba9876543210',
+      sources: { status: 'chat', prompt: 'chat', usage: 'none', conversation: 'chat' }
+    }
+    expect(publicFor('sessions-list', [acp])).toEqual([acp])
+    expect(publicFor('sessions-create', acp)).toEqual(acp)
+    const claude = { id: 's1', kind: 'terminal', title: 't', accountId: 'a', cwd: 'D:/p', alive: true, state: 'waiting', ptyId: 'p1' }
+    expect(publicFor('sessions-list', [claude])).toEqual([{ id: 's1', kind: 'terminal', title: 't', accountId: 'a', cwd: 'D:/p', alive: true, state: 'waiting' }])
+    expect(pkg.SESSION_FIELDS).toEqual(expect.arrayContaining(['agent', 'lifecycle', 'restartOf']))
+  })
+
   it('객체가 아닌 것은 그대로 둔다', () => {
     expect(publicFor('jobs-list', [])).toEqual([])
     expect(publicFor('questions-get', null)).toBe(null)

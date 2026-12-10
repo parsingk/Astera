@@ -18,6 +18,7 @@ import {
   HOST_FEATURE_SLACK_OWNER,
   HOST_FEATURE_SPAWN,
   HOST_FEATURE_TASK_REVIEWER,
+  HOST_FEATURE_ACP_SESSIONS,
   HOST_FEATURE_UNDERSTANDING,
   HOST_FEATURE_WORKSPACE,
   HOST_FEATURE_WORKSPACE_SIZE,
@@ -61,6 +62,8 @@ export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: 
     HOST_FEATURE_EXTERNAL_AGENTS,
     // Every Host's task-create takes a Task's own reviewer (universal agents Task 18), as it takes an external agent
     HOST_FEATURE_TASK_REVIEWER,
+    // Every Host holds ACP agent sessions (S5 Task 9): its own process factory starts them, with or without a spawner
+    HOST_FEATURE_ACP_SESSIONS,
     ...(a.workspace === true ? [HOST_FEATURE_WORKSPACE, HOST_FEATURE_WORKSPACE_SIZE] : [])
   ]
 }

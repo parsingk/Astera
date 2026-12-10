@@ -486,6 +486,18 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     expect(about?.value).toBe('<accountId|ext_id>')
     expect(about?.about).toContain('`agents eligible --role reviewer`')
   })
+
+  // S5 Task 9: an ACP agent session, by flags only (OPERANDS untouched)
+  it('sessions create takes --agent, and cancel, option and stop take the session by --id', () => {
+    expect(check('sessions create --agent ext_0000abcd --cwd . --title t --prompt hi --unattended hold')).toBeNull()
+    expect(check('sessions list --acp')).toBeNull()
+    expect(check('sessions cancel --id acp_0123456789ab')).toBeNull()
+    expect(check('sessions option --id acp_0123456789ab --config mode --value code')).toBeNull()
+    expect(check('sessions stop --id acp_0123456789ab')).toBeNull()
+    expect(check('sessions stop --id acp_0123456789ab --force')).toMatch(/does not take --force/)
+    for (const cmd of ['sessions-cancel', 'sessions-option', 'sessions-stop'] as const) expect(OPERANDS[cmd], cmd).toBeUndefined()
+    expect((USAGE['sessions-option'].flags ?? []).filter((f) => f.required).map((f) => f.name)).toEqual(['id', 'config', 'value'])
+  })
 })
 
 // 문서·가이드·스킬이 가르치는 줄이 전부 이 파서와 위의 검사를 지난다. 에이전트와 사람은 이 줄들을

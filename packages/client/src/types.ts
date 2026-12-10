@@ -805,6 +805,60 @@ export type EventType =
   | 'github.merge_ready'
   | 'github.merge_ready_invalidated'
 
+/** Where an ACP agent session's conversation is (`astera sessions create --agent`): a prompt is taken only while it is
+ *  `ready`. */
+export type AcpLifecycle =
+  | 'created'
+  | 'starting'
+  | 'ready'
+  | 'running'
+  | 'awaitingApproval'
+  | 'canceling'
+  | 'disconnected'
+  | 'recovering'
+  | 'unknown'
+  | 'closing'
+  | 'closed'
+  | 'failed'
+
+/** An ACP agent session's agent: its catalog id, the `ext_` registration it was started from, and its name then. */
+export interface SessionAgent {
+  readonly id: string
+  readonly instanceId: string
+  readonly name: string
+  readonly adapter: 'acp'
+}
+
+/** Where the Host reads each fact of a session from; `none` means it cannot say. */
+export interface SessionSources {
+  readonly status: 'hooks' | 'rollout' | 'chat' | 'none'
+  readonly prompt: 'hooks' | 'chat' | 'none'
+  readonly usage: 'statusline' | 'rollout' | 'chat' | 'none'
+  readonly conversation: 'transcript' | 'rollout' | 'chat' | 'none'
+}
+
+/** One session as `astera sessions list` and `sessions create` answer it. An ACP agent session (`--agent`) is a `chat`
+ *  row with no account, naming its `agent` and `lifecycle`, and `restartOf` when it was restarted from another; the
+ *  other sessions have none of the three. */
+export interface HostSession {
+  readonly id: string
+  readonly kind: 'terminal' | 'chat'
+  readonly title: string | null
+  readonly accountId: string | null
+  readonly cwd: string | null
+  readonly alive: boolean
+  readonly state: 'working' | 'waiting' | 'unknown'
+  readonly provider?: Provider
+  readonly rolledFrom?: string
+  readonly agentProfileId?: string
+  readonly sandboxed?: true
+  readonly sandboxKind?: 'sandbox' | 'deny-only'
+  readonly sources?: SessionSources
+  readonly agent?: SessionAgent
+  readonly lifecycle?: AcpLifecycle
+  readonly restartOf?: string
+}
+
 /** The session a session event is about: five of the fields `astera sessions list` shows for it. `title`, `provider`
  *  and `cwd` are absent when the Host does not know them. */
 export interface EventSession {

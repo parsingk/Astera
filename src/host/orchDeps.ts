@@ -462,7 +462,8 @@ const NOT_FORWARDED = [
   'pluginTools',
   'completionChecks',
   'spentTokens',
-  'agents'
+  'agents',
+  'acpSessions'
 ] as const
 
 /** Every name the groups above classify between them. Nothing is unsupplied any more: the four
@@ -632,7 +633,11 @@ const EFFECTFUL: Record<Classified, boolean> = {
   spentTokens: false,
   // NOT_FORWARDED as well (universal agents Task 6): this Host's agents, never the app's. list and inspect read; doctor
   // runs a program's version flag and its probe a session it ends, in a folder it removes. None leaves anything behind.
-  agents: false
+  agents: false,
+  // NOT_FORWARDED as well (S5 Task 9): this Host's ACP agent sessions, never the app's. A create starts an agent, a send
+  // a turn and an answer lets a tool run or not; each marks its own effect once it acted (the wrapper in hostOrchDeps),
+  // and the reads (rows, a turn, the cards) leave nothing.
+  acpSessions: true
 }
 
 /** The names an action really travels under, narrowed to the effectful ones — the NESTED groups
@@ -773,6 +778,9 @@ export function hostOrchDeps(a: {
   spentTokens?: OrchServerDeps['spentTokens']
   /** This Host's agents (universal agents Task 6, host/agents.ts). Absent: the three `agents-*` commands answer 409. */
   agents?: OrchServerDeps['agents']
+  /** This Host's ACP agent sessions and their permission gate (S5 Task 9, host/acpSessions.ts). Absent: `--agent`
+   *  answers 409, and an `acp_` id goes the way any session id goes. */
+  acpSessions?: OrchServerDeps['acpSessions']
   /** The Host's own session work units (HOST_TRACKS, E2 §5), asked whether it is their writer at every
    *  call. Null or absent (no spawner): `trackingEnabled` and `sessionTasks.*` only forward, as before. */
   workUnits?: (Pick<HostWorkUnits, 'isWriter' | 'trackingEnabled'> & {
@@ -922,11 +930,60 @@ export function hostOrchDeps(a: {
     }
   }
 
+  /**
+   * **The Host's ACP agent sessions, with their effects marked** (S5 Task 9; NOT_FORWARDED). A create marks once a
+   * session exists, a start that failed included (it leaves a failed session), and never for a refusal before any (Enforce,
+   * a sandboxed caller, an unknown registration). A send marks once the prompt went, or when it failed for anything but
+   * the manager's refusal (BUSY) or an unknown id, since it may have gone. An answer marks when the gate answered. So a
+   * keyed retry replays what acted and runs again what was refused.
+   */
+  const acpSessions: OrchServerDeps['acpSessions'] = a.acpSessions && {
+    rows: () => a.acpSessions!.rows(),
+    has: (id) => a.acpSessions!.has(id),
+    record: (id) => a.acpSessions!.record(id),
+    turnOf: (id) => a.acpSessions!.turnOf(id),
+    chatTurns: (id, last) => a.acpSessions!.chatTurns(id, last),
+    create: async (o, c) => {
+      const before = new Set(a.acpSessions!.rows().map((r) => r.id))
+      try {
+        const row = await a.acpSessions!.create(o, c)
+        a.onEffect?.()
+        return row
+      } catch (err) {
+        if (a.acpSessions!.rows().some((r) => !before.has(r.id))) a.onEffect?.()
+        throw err
+      }
+    },
+    send: async (id, text, by) => {
+      try {
+        const r = await a.acpSessions!.send(id, text, by)
+        a.onEffect?.()
+        return r
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code
+        if (code !== 'BUSY' && code !== 'NOT_FOUND') a.onEffect?.()
+        throw err
+      }
+    },
+    gate: {
+      open: (sid) => a.acpSessions!.gate.open(sid),
+      prompts: (sid) => a.acpSessions!.gate.prompts(sid),
+      answer: (sid, rid, answer, by) => {
+        const r = a.acpSessions!.gate.answer(sid, rid, answer, by)
+        if (r.answered) a.onEffect?.()
+        return r
+      }
+    }
+  }
+  /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
+  const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)
+
   /** HOST_WHEN_ABSENT: to the app when one is attached, else the Host's own write — see that group
    *  for why an app that fails mid-flight is refused rather than written for. */
   const askPending = degrading('chatPending', DEGRADES.chatPending)
   /** P10: `chatPending` for a session the Host writes to is the Host adapter's own card; else DEGRADES. */
   const hostPending = (id: string): Promise<unknown> => {
+    if (acpHolds(id)) return Promise.resolve(chatPendingOf(acpSessions!.gate.open(id)[0] ?? null))
     const chats = a.chats
     if (chats && chats.isWriter(id)) return Promise.resolve(chatPendingOf(chats.requests(id)[0] ?? null))
     return askPending(id)
@@ -934,7 +991,8 @@ export function hostOrchDeps(a: {
   // `by.person`: a person's `sessions send`, carried to whichever writes the line (observe deferred fix round 2, Minor b)
   const hostWhenAbsent = (name: (typeof HOST_WHEN_ABSENT)[number]) =>
     (id: string, text: string, by?: { person: true }): Promise<unknown> =>
-      a.sessions.serial(id, async () => {
+      // An ACP session's turn is its manager's, which refuses a second one itself (BUSY)
+      acpHolds(id) ? acpSessions!.send(id, text, by) : a.sessions.serial(id, async () => {
         // P10: a session the Host writes to goes through the Host adapter, so a turn never lands around
         // a card the adapter holds and the adapter's turn state moves with the write. An open card
         // refuses before anything is marked, as the app route does, and the mark is made only once a
@@ -992,8 +1050,10 @@ export function hostOrchDeps(a: {
 
   /** HOST_CHATS: the Host's own writer sessions, then the app for the rest (see that group). */
   const chatPrompts = async (sessionId?: string): Promise<ChatPromptList> => {
+    if (acpHolds(sessionId)) return { prompts: acpSessions!.gate.prompts(sessionId), complete: true }
     const chats = a.chats
-    const own: ChatPrompt[] = chats?.prompts(sessionId) ?? []
+    // Every session's: the Host's ACP cards beside its own chats' (S5 Task 9)
+    const own: ChatPrompt[] = [...(chats?.prompts(sessionId) ?? []), ...(sessionId === undefined && acpSessions ? acpSessions.gate.prompts() : [])]
     if (!a.hasApp()) return { prompts: own, complete: true }
     try {
       const theirs = (await act('chatPrompts', [sessionId])) as Partial<ChatPromptList> | null
@@ -1007,6 +1067,8 @@ export function hostOrchDeps(a: {
   }
   const forwardAnswer = forward('chatAnswer', true)
   const chatAnswer = async (sessionId: string, requestId: string, decision: 'allow' | 'deny'): Promise<unknown> => {
+    // A shell's answer to an ACP card: the CLI allows once only (acpPermissions.ts)
+    if (acpHolds(sessionId)) return acpSessions!.gate.answer(sessionId, requestId, { kind: 'approval', decision: decision === 'allow' ? 'accept' : 'decline' }, 'cli')
     const chats = a.chats
     if (chats && chats.isWriter(sessionId))
       return chats.answer(sessionId, requestId, decision, () => {
@@ -1028,6 +1090,7 @@ export function hostOrchDeps(a: {
    *  reader stays `idle` until the turn's output arrives, and read then it would end a wait at once. */
   const askTurn = degrading('chatTurn', DEGRADES.chatTurn)
   const hostTurn = (id: string): Promise<unknown> => {
+    if (acpHolds(id)) return Promise.resolve(acpSessions!.turnOf(id))
     const mine = a.chats?.isWriter(id) ? (a.chats.turnOf?.(id) ?? null) : null
     if (mine !== null) return Promise.resolve({ ...mine, prompt: a.chats?.prompts(id)[0] ?? null })
     // An app that answered and failed (one too old to know the name) is nobody able to say too, as
@@ -1370,6 +1433,7 @@ export function hostOrchDeps(a: {
     ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
     ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
     ...(a.agents ? { agents: a.agents } : {}),
+    ...(acpSessions ? { acpSessions } : {}),
     ...(a.checkWaits
       ? {
           enterCheckWait: (runId: string, sessionId: string) => a.checkWaits!.enter(runId, sessionId),

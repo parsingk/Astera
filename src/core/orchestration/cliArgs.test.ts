@@ -316,7 +316,7 @@ describe('공개 표면 — 두 낱말 명령', () => {
   })
 
   // sessions 도 동사가 있어야 한다. `--no-enter` 는 다른 플래그처럼 camelCase 로 온다.
-  it('sessions list, read, send, create', () => {
+  it('sessions list, read, send, create, cancel, option, stop', () => {
     expect(parseArgs(['sessions', 'list'])).toMatchObject({ cmd: 'sessions-list', args: {} })
     expect(parseArgs(['sessions', 'read', '--id', 's1', '--lines', '50'])).toMatchObject({
       cmd: 'sessions-read',
@@ -330,7 +330,21 @@ describe('공개 표면 — 두 낱말 명령', () => {
       cmd: 'sessions-create',
       args: { account: 'a', cwd: '.', rollAccounts: 'a,b' }
     })
-    expect(parseArgs(['sessions'])).toEqual({ error: 'sessions needs one of: list, read, send, create' })
+    // S5 Task 9: an ACP agent session, started with --agent, its turn cancelled, an option set and the session stopped
+    expect(parseArgs(['sessions', 'create', '--agent', 'ext_0000abcd', '--cwd', '.'])).toMatchObject({
+      cmd: 'sessions-create',
+      args: { agent: 'ext_0000abcd', cwd: '.' }
+    })
+    expect(parseArgs(['sessions', 'list', '--acp'])).toMatchObject({ cmd: 'sessions-list', args: { acp: true } })
+    expect(parseArgs(['sessions', 'cancel', '--id', 'acp_0123456789ab'])).toMatchObject({ cmd: 'sessions-cancel', args: { id: 'acp_0123456789ab' } })
+    expect(parseArgs(['sessions', 'option', '--id', 'acp_0123456789ab', '--config', 'mode', '--value', 'code'])).toMatchObject({
+      cmd: 'sessions-option',
+      args: { id: 'acp_0123456789ab', config: 'mode', value: 'code' }
+    })
+    expect(parseArgs(['sessions', 'stop', '--id', 'acp_0123456789ab'])).toMatchObject({ cmd: 'sessions-stop', args: { id: 'acp_0123456789ab' } })
+    // Flags only: the id is never a loose word
+    expect(parseArgs(['sessions', 'stop', 'acp_0123456789ab'])).toEqual({ error: 'unexpected argument: acp_0123456789ab' })
+    expect(parseArgs(['sessions'])).toEqual({ error: 'sessions needs one of: list, read, send, create, cancel, option, stop' })
   })
 
   // 코디네이터 전용 명령은 한 낱말 그대로다 — 개명이 가이드 재작성만 사고 아무것도 주지 않는다

@@ -1,7 +1,7 @@
 // The Host's orchestration: the real command layer over the real store (host control plane design
 // §5, §6). This is what replaces the wire slice's `version`-only stub — `server.ts` calls
 // `OrchCall.call` and did not change when it did.
-import { REMOTE_SESSION_CHANGES, REMOTE_SESSION_READS, type RemoteSessions } from './remoteSessions'
+import { REMOTE_SESSION_CHANGES, REMOTE_SESSION_READS, type RemoteSessionCaller, type RemoteSessions } from './remoteSessions'
 import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
 import { LSP_COMMANDS, lspCommand } from './lsp/commands'
@@ -605,6 +605,9 @@ export function createHostOrch(a: {
   /** The agents Astera knows (universal agents Task 6, host/agents.ts), passed through to `hostOrchDeps`. Absent: the
    *  three `agents-*` commands answer 409. */
   agents?: OrchServerDeps['agents']
+  /** This Host's ACP agent sessions and their permission gate (S5 Task 9, host/acpSessions.ts), passed through to
+   *  `hostOrchDeps`. Absent: `sessions create --agent` answers 409. */
+  acpSessions?: OrchServerDeps['acpSessions']
   /** How It Works records (MCP P2-C), passed through to `hostOrchDeps`. Absent: the `understanding-*`
    *  commands answer 409. */
   readUnderstanding?: OrchServerDeps['readUnderstanding']
@@ -976,6 +979,7 @@ export function createHostOrch(a: {
       ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
       ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
       ...(a.agents ? { agents: a.agents } : {}),
+      ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
       workUnits: a.workUnits?.() ?? null,
       ...(a.journal ? { journalTimeline: (runId: string, st: OrchState) => a.journal!.timeline(runId, st) } : {}),
       onEffect: () => {
@@ -1514,6 +1518,13 @@ export function createHostOrch(a: {
     return reply
   }
 
+  /** Who asks a remote session read or change, as the agent rules read it (S5 Task 9): the role, a controller's principal,
+   *  the session (dropped for a controller and a plugin above), and whether that session runs in the sandbox. */
+  const remoteCallerOf = async (sessionId: string, from: OrchCaller | undefined): Promise<RemoteSessionCaller> => ({
+    rule: { sessionId, ...(from?.role !== undefined ? { role: from.role } : {}), ...(from?.role === 'controller' && from.principal ? { principal: from.principal } : {}) },
+    boxed: await sandboxedCaller({ sessionSandboxed: a.sessionSandboxed }, { sessionId })
+  })
+
   /** `astera app js` (agent workspace design). Answered by the Host, never by `handleCommand`: the
    *  workspace lives here whether or not an app is open (W2). A 200 marks one effect, so a retried
    *  request id replays this answer instead of launching the app twice (plan ruling P2); a refusal
@@ -1950,8 +1961,9 @@ export function createHostOrch(a: {
         // **A remote Jobs view's two reads** (remote runtime design Phase 6, X1-05): folded and paged here, with this
         // Runtime's own path rules and facts, so a controller never folds with its own. Read only; anyone may ask.
         // **A remote session's reads** (Phase 9a): read only, beside the Jobs view's.
+        // The caller goes with it: an agent reads only the ACP sessions it started (S5 Task 9, ADR-UA-11).
         if (REMOTE_SESSION_READS.has(cmd)) {
-          const read = a.remoteSessions?.read(cmd, args)
+          const read = a.remoteSessions?.read(cmd, args, await remoteCallerOf(sessionId, from))
           return read ? await read : { status: 501, body: { error: `${cmd} is not answered by this Host` } }
         }
         if (cmd === 'jobs-view' || cmd === 'runs-timeline') {
@@ -2261,7 +2273,14 @@ export function createHostOrch(a: {
         // its answer instead of acting twice. Each marks an effect only when it acted.
         if (REMOTE_SESSION_CHANGES.has(cmd)) {
           const principal = from?.role === 'controller' ? from.principal : undefined
-          const changed = a.remoteSessions?.change(cmd, args, () => void (marks.effects += 1), principal ? `controller:${principal.clientId}` : undefined, principal)
+          const changed = a.remoteSessions?.change(
+            cmd,
+            args,
+            () => void (marks.effects += 1),
+            principal ? `controller:${principal.clientId}` : undefined,
+            principal,
+            await remoteCallerOf(sessionId, from)
+          )
           const answered = changed ? await changed : { status: 501, body: { error: `${cmd} is not answered by this Host` } }
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }

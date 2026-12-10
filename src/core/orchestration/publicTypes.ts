@@ -52,6 +52,8 @@ import type {
 import type { GitHubLifecycleView } from '../github/view'
 import type { TokenTotals } from '../types'
 import type { runTokensOf, taskTokensOf } from './publicViews'
+import type { HostSession } from './command'
+import type { HostSession as HostSessionDto, SESSION_FIELDS } from '../publicContract'
 
 type Check<T extends true> = T
 /** The app's value is accepted where the DTO is promised. */
@@ -110,6 +112,10 @@ type _convergencePolicyKeys = Check<SameKeys<ConvergencePolicyDto, keyof Converg
 type _gitRange = Check<Fits<GitRange, GitRangeDto>>
 type _gitRangeKeys = Check<SameKeys<GitRangeDto, keyof GitRange>>
 type _scheduleRule = Check<Fits<ScheduleRule, ScheduleRuleDto>>
+// A session as `sessions list` and `sessions create` answer it, an ACP agent session's agent and lifecycle included (S5
+// Task 9)
+type _session = Check<Fits<Pick<HostSession, Fields<typeof SESSION_FIELDS>>, HostSessionDto>>
+type _sessionKeys = Check<SameKeys<HostSessionDto, Fields<typeof SESSION_FIELDS>>>
 // A Job's source (plugin Phase 4 J15; the 4a review's M10): the field the Job carries, both ways
 type _jobSource = Check<Fits<JobSourceRef, JobSourceDto>>
 type _jobSourceKeys = Check<SameKeys<JobSourceDto, keyof JobSourceRef>>

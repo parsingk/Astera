@@ -787,7 +787,9 @@ Node 22.6 to 22.17 needs `--experimental-strip-types`; on anything else use `npx
 
 - An HTTP mode (`mode: 'http'`) for a Host on another machine, and Runtime targets (`runtimeId`).
 - The `sessions`, `github`, `howItWorks` and `runtimes` namespaces. Use `call()` or the CLI meanwhile; a GitHub
-  lifecycle Run's pull request and CI are already on `runs.get` (`github`).
+  lifecycle Run's pull request and CI are already on `runs.get` (`github`). `call('sessions-list')` answers
+  `HostSession` rows, and an agent session started with `astera sessions create --agent` carries `agent`, `lifecycle`
+  and `restartOf`.
 - A GitHub lifecycle option on `jobs.create`, and a method that carries a Run through GitHub again: use
   `call('jobs-create', { objective, cwd, githubLifecycle: true })` and `call('runs-reconverge', { id })`.
 - A Run cancel (`runs.cancel`, `run.cancelled`): a stop pauses.

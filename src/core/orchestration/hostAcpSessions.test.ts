@@ -1,0 +1,43 @@
+// Which of the app's orchestration commands go to the Host's ACP sessions (S5 Task 9): main's copy of the command layer
+// holds none of them, so the app sends each command that names one, or starts one, to the Host. `chats-*` name their
+// session by `session`, never by `id` (a prompt's id there, preflight finding 10).
+import { describe, it, expect } from 'vitest'
+import { needsHostAcpSessions } from './hostAcpSessions'
+
+const ACP = 'acp_0123456789ab'
+
+const ROUTED: [string, Record<string, unknown>, boolean][] = [
+  ['sessions-cancel', { id: ACP }, true],
+  ['sessions-option', { id: ACP, config: 'mode', value: 'ask' }, true],
+  ['sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' }, true],
+  ['sessions-create', { account: 'acc_c', cwd: 'D:/p' }, false],
+  ['sessions-list', { acp: true }, true],
+  ['sessions-list', {}, false],
+  ['sessions-list', { acp: 'yes' }, false],
+  ['sessions-send', { id: ACP, text: 'hi' }, true],
+  ['sessions-send', { id: 'sess_1', text: 'hi' }, false],
+  ['sessions-read', { id: ACP }, true],
+  ['sessions-read', { id: 'sess_1' }, false],
+  ['sessions-conversation', { id: ACP }, true],
+  ['sessions-conversation', { id: 'sess_1' }, false],
+  ['sessions-facts', { id: ACP }, true],
+  ['sessions-facts', { id: 'sess_1' }, false],
+  ['sessions-stop', { id: ACP }, true],
+  ['sessions-stop', { id: 'sess_1' }, false],
+  ['sessions-answer', { id: ACP, request: 'perm_1', answer: { kind: 'approval', decision: 'accept' } }, true],
+  ['sessions-answer', { id: 'sess_1', request: 'r1' }, false],
+  ['chats-pending', { session: ACP }, true],
+  ['chats-pending', {}, false],
+  // keyed on `session`: a chats answer's `id` is the prompt's
+  ['chats-answer', { session: ACP, id: 'perm_1', allow: true }, true],
+  ['chats-answer', { id: ACP, allow: true }, false],
+  ['chats-answer', { session: 'sess_1', id: 'perm_1', allow: true }, false],
+  ['sessions-input', { id: ACP, data: 'x' }, false],
+  ['task-create', { runId: 'run_1', spec: 's' }, false]
+]
+
+describe('needsHostAcpSessions', () => {
+  it.each(ROUTED)('needsHostAcpSessions(%s, %j) is %s', (cmd, args, routed) => {
+    expect(needsHostAcpSessions(cmd, args)).toBe(routed)
+  })
+})

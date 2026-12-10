@@ -1518,3 +1518,74 @@ describe('hostOrchDeps and the Host work units (E2 §5)', () => {
     expect(act.mock.calls.map((c) => c[0])).toEqual(['trackingEnabled', 'sessionTasks.cancel'])
   })
 })
+
+// S5 Task 9: the Host's ACP sessions are its own (NOT_FORWARDED), and an `acp_` id is answered by them before any chat
+// name would forward it to an attached app: the app holds no ACP session and could only say it does not know it.
+describe('hostOrchDeps — acpSessions (S5 Task 9)', () => {
+  const ACP = 'acp_0123456789ab'
+  const card = { id: 'perm_1', kind: 'approval' as const, about: { tool: 'Bash', lines: ['npm test'] }, decisions: ['accept' as const, 'decline' as const] }
+  const prompt: ChatPrompt = { sessionId: ACP, id: 'perm_1', kind: 'approval', tool: 'Bash', summary: 'Bash: npm test' }
+  const acp = () => ({
+    rows: vi.fn(() => []),
+    has: vi.fn((id: string) => id === ACP),
+    record: vi.fn(() => ({})),
+    create: vi.fn(async () => ({ id: ACP, kind: 'chat' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'waiting' as const })),
+    send: vi.fn(async () => ({ sent: true as const })),
+    turnOf: vi.fn(() => ({ alive: true, status: 'idle' as const, error: null, prompt: null })),
+    chatTurns: vi.fn(async () => []),
+    gate: {
+      prompts: vi.fn((sid?: string) => (sid === undefined || sid === ACP ? [prompt] : [])),
+      open: vi.fn(() => [card]),
+      answer: vi.fn(() => ({ answered: true as const }))
+    }
+  })
+
+  it('orchDeps classifies acpSessions and answers an ACP id before forwarding to the app', async () => {
+    const a = acp()
+    const act = vi.fn().mockResolvedValue({ prompts: [], complete: true })
+    let effects = 0
+    const deps = hostOrchDeps(base({ act, hasApp: () => true, onEffect: () => void (effects += 1), acpSessions: a }))
+    // NOT_FORWARDED: the Host's own port, its gate included
+    expect(deps.acpSessions?.has(ACP)).toBe(true)
+    expect(deps.acpSessions?.gate.prompts(ACP)).toEqual([prompt])
+    expect(await deps.chatSend?.(ACP, 'hello')).toEqual({ sent: true })
+    expect(a.send).toHaveBeenCalledWith(ACP, 'hello', undefined)
+    expect(await deps.chatPending?.(ACP)).toEqual({ kind: 'approval', summary: 'Bash: npm test' })
+    expect(await deps.chatPrompts?.(ACP)).toEqual({ prompts: [prompt], complete: true })
+    expect(await deps.chatTurn?.(ACP)).toMatchObject({ alive: true, status: 'idle' })
+    expect(await deps.chatAnswer?.(ACP, 'perm_1', 'allow')).toEqual({ answered: true })
+    expect(a.gate.answer).toHaveBeenCalledWith(ACP, 'perm_1', { kind: 'approval', decision: 'accept' }, 'cli')
+    expect(act).not.toHaveBeenCalled()
+    // A send and an answer act; the reads do not
+    expect(effects).toBe(2)
+    // Every session's prompts: the app's and the Host's ACP cards together
+    expect((await deps.chatPrompts?.())?.prompts).toEqual([prompt])
+    expect(act).toHaveBeenCalledWith('chatPrompts', [undefined])
+  })
+
+  it('a create marks an effect once a session exists, and a refusal before any marks none', async () => {
+    const a = acp()
+    let effects = 0
+    const deps = hostOrchDeps(base({ onEffect: () => void (effects += 1), acpSessions: a }))
+    await deps.acpSessions?.create({ agentId: 'ext_0000abcd', cwd: 'D:/p' }, { callerBoxed: false })
+    expect(effects).toBe(1)
+    a.create.mockRejectedValueOnce(new Error('ENFORCE_UNAVAILABLE: acp-agent'))
+    await expect(deps.acpSessions?.create({ agentId: 'ext_0000abcd', cwd: 'D:/p' }, { callerBoxed: false })).rejects.toThrow('ENFORCE_UNAVAILABLE')
+    expect(effects).toBe(1)
+    // A start that failed left a failed session behind: it acted
+    a.create.mockImplementationOnce(async () => {
+      a.rows.mockReturnValue([{ id: ACP }] as never)
+      throw Object.assign(new Error('sign in'), { code: 'AUTH_REQUIRED', agent: 'Gemini' })
+    })
+    await expect(deps.acpSessions?.create({ agentId: 'ext_0000abcd', cwd: 'D:/p' }, { callerBoxed: false })).rejects.toThrow('sign in')
+    expect(effects).toBe(2)
+  })
+
+  it('without ACP sessions, an acp_ id is forwarded as any other was', async () => {
+    const act = vi.fn().mockResolvedValue(null)
+    const deps = hostOrchDeps(base({ act }))
+    expect(deps.acpSessions).toBeUndefined()
+    await deps.chatPending?.(ACP)
+    expect(act).toHaveBeenCalledWith('chatPending', [ACP])
+  })
+})

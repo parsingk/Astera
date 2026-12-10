@@ -72,6 +72,8 @@ import { completeWindowsPath } from '../core/sessions/windowsPath'
 import { PtyRegistry } from './registry'
 import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
+import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
+import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
 import { sessionHeldIn, sessionSandboxedIn } from './sandboxedSession'
@@ -334,6 +336,9 @@ async function main(): Promise<void> {
   /** A Runtime's sessions as controllers read and drive them (remote runtime Phase 9a); built with the orch below and
    *  let go with the Host (its chat subscription, review M5). */
   let remoteSessions: RemoteSessions | null = null
+  /** The Host's ACP agent sessions (S5 Task 9): built beside the session registries below, started before the server
+   *  answers and disposed on the way out. Declared here so the way out reads it even if it comes first. */
+  let acpSessions: AcpSessionManager | null = null
   /** Every way out goes through here, and it ends the process whatever happened on the way. An earlier
    *  version put `process.exit(0)` after `killAll()` inside a `.then()` that nothing caught, and on
    *  win32 that was not theoretical: node-pty's ConPTY kill runs a helper process to enumerate the
@@ -412,6 +417,15 @@ async function main(): Promise<void> {
       const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS, () =>
         log.write(`the plugins were still stopping after ${PLUGIN_STOP_CAP_MS / 1000} s; leaving anyway`)
       )
+      // The ACP agent sessions end with it (S5 Task 9): each connection disposed (its agent's process tree killed) and
+      // each journal flushed; the records stay for the next Host, which spawns nothing for them. Capped like the rest.
+      const acpStopped = acpSessions
+        ? disposeWithin(
+            acpSessions.dispose().catch((err) => log.write(`the ACP agent sessions could not be ended cleanly: ${String(err)}`)),
+            DISPOSE_CAP_MS,
+            () => log.write(`the ACP agent sessions were still ending after ${DISPOSE_CAP_MS / 1000} s; leaving anyway`)
+          )
+        : Promise.resolve()
       // A Host that leaves on its own settles its start, so it never counts toward a crash loop (PE-D part 3). Never rejects.
       const startSettled = plugins.leaving()
       // The workspaces first (spec, Lifecycle: "when the Host leaves"): each launched tree killed, each
@@ -433,6 +447,7 @@ async function main(): Promise<void> {
       await pluginsStopped
       await startSettled
       await lspStopped
+      await acpStopped
       // A run report's comment already on its way finishes first, while the orch still answers its record. Capped. Never rejects.
       if (runReportPoster)
         await disposeWithin(runReportPoster.idle().catch(() => {}), RUN_REPORT_IDLE_CAP_MS, () =>
@@ -782,16 +797,50 @@ async function main(): Promise<void> {
     hookEventsDir: hookEventsDirIn(profileDir),
     accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json'))
   })
+  // **The Host's ACP agent sessions** (S5 Task 9): conversations with the registered ACP agents, started by this
+  // process's own factory (spawner or not) and held here whether or not an app is attached. Their permission cards follow
+  // the app-wide mode and each session's unattended policy; the Host is their writer while no app is attached, so the
+  // policy is reviewed when an app attaches or leaves (`onAppsChanged` below, preflight finding 20) and when an app's
+  // hold on a chat proc changes (the signal the Host's chats hear). Nothing runs until `start()`, before the server.
+  const acpAppChanges = new Set<() => void>()
+  acpSessions = createAcpSessionManager({
+    profileDir,
+    clientVersion: hostVersion,
+    platform: process.platform,
+    agents: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
+    spawn: nodeProcFactory,
+    // A review's agent's environment, with the Credentials list's hiding applied in the session's folder when it can
+    env: (cwd) => {
+      const base = hostWorkerBaseEnv(process.env)
+      return spawner?.checkEnv ? spawner.checkEnv(base, cwd).env : base
+    },
+    permissionMode: () => readAgentPermissionMode(path.join(profileDir, 'app-settings.json')),
+    policyMode: () => readPolicyMode(profileDir),
+    // `server` is assigned below; a card asks this only once a command, which needs the server, started a session
+    appAttached: () => (server as typeof server | undefined)?.hasApp() === true,
+    onAppChange: (cb) => {
+      acpAppChanges.add(cb)
+      const offHolds = procHolders.onChange(cb)
+      return () => {
+        acpAppChanges.delete(cb)
+        offHolds()
+      }
+    },
+    log: (m) => log.write(m)
+  })
+  const acp = acpSessions
   // Plugin Phase 3 (N2, N3): a session waiting on a person, stopped at a limit or moved to another account, recorded in
-  // the public event log. Only with the rolling: without a spawner there is no hook tap and no chain to hear.
+  // the public event log. Only with the rolling: without a spawner there is no hook tap and no chain to hear. An ACP
+  // session's signals come from its manager (S5 Task 9), and its row from the manager when the registries do not hold it.
   sessionEvents = rollingWiring
     ? createHostSessionEvents({
         record: (drafts) => eventLog.recorded(drafts),
-        sessionById: async (id) => (await hostSessions.sessionById?.(id)) ?? null,
+        sessionById: async (id) => (await hostSessions.sessionById?.(id)) ?? acp.rows().find((r) => r.id === id) ?? null,
         registry,
         procs,
         chats: rollingWiring.chats,
         rolling: rollingWiring.rolling,
+        acp,
         log: (m) => log.write(`session events: ${m}`)
       })
     : null
@@ -1201,6 +1250,9 @@ async function main(): Promise<void> {
       spawn: nodeProcFactory,
       clientVersion: hostVersion
     }),
+    // The ACP agent sessions and their permission cards (S5 Task 9): `sessions create --agent`, and the sessions and chats
+    // commands of an `acp_` id
+    acpSessions: acp,
     now: () => new Date().toISOString(),
     // The handshake's own string, not a second one taken here: `requests show` answers with it so a
     // caller can tell "this Host never saw my request" from "it never arrived" (request receipts
@@ -1249,7 +1301,9 @@ async function main(): Promise<void> {
       askApp: (act, args) => server.act(act, args),
       statusLinePayload: (sid) => (spawner ? spawner.statusLinePayload(sid) : Promise.resolve(null)),
       accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
-      chats: rollingWiring?.chats ?? null
+      chats: rollingWiring?.chats ?? null,
+      // An ACP agent session's facts, conversation, cancel, option, stop and card (S5 Task 9)
+      acp
     })),
     // Whether a caller's session runs in the sandbox, from its pty's or chat proc's note: what it starts then starts in
     // the sandbox too (final fix pass, C3)
@@ -1512,6 +1566,9 @@ async function main(): Promise<void> {
   // file that is there (a deny of a path that does not exist yet holds for nothing on Windows). Not fatal: without it
   // no socket can be the app, and each is told so.
   await ensureAppKey(profileDir).catch((err) => log.write(`could not make the app key: ${String(err)} — no app can prove it is the app`))
+  // S5 Task 9: the ACP sessions' records, read and mapped before any client can ask for one (nothing is spawned or
+  // prompted again: restartMapping). A registry that cannot be read is logged; new sessions still start.
+  await acp.start().catch((err) => log.write(`the ACP agent sessions could not be read: ${String(err)}`))
   try {
     server = await startHostServer({
       sessionOfToken: (t) => mcpGateway.sessionOfToken(t),
@@ -1623,6 +1680,14 @@ async function main(): Promise<void> {
         void hostUnderstanding.writerMayHaveChanged()
         // E2: the same for the work units: the collector starts or stops with it.
         void hostWorkUnits?.writerMayHaveChanged()
+        // S5 Task 9: the ACP sessions' unattended policy, armed while no app is attached (preflight finding 20)
+        for (const cb of [...acpAppChanges]) {
+          try {
+            cb()
+          } catch (err) {
+            log.write(`the ACP sessions' unattended policy failed on an app change: ${String(err)}`)
+          }
+        }
       },
       // S6 D4: a newly greeted app gets the Host's whole block registry once, after its hello. Limits L3:
       // and who drives, so its Jobs sidebar can say why a parked Host starts nothing. Each isolates itself.

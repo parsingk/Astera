@@ -593,7 +593,9 @@ refused with `PERMISSION_DENIED` naming the setting. A session an MCP client sta
 **Run agents without permission checks** (Settings, Agents), which is on by default, so with "Read
 and control" and the session setting on, a client can start an agent that runs commands without
 asking. `get_check_output` and `get_task_output` read
-Job data and need only MCP access, not the session setting.
+Job data and need only MCP access, not the session setting. An agent session started with `astera sessions create
+--agent` is reached only by a person or by the agent session that started it, so `list_sessions` leaves it out and the
+other session tools answer `PERMISSION_DENIED` for it.
 
 **GitHub writes are a third setting.** `create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`, `create_job_from_source` with `source: "github"` and any `create_job*` with `githubLifecycle` also need
 **Let MCP clients act on GitHub** (Settings, CLI tab), which is off by default: they push branches,
