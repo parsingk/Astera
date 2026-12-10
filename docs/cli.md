@@ -1700,8 +1700,10 @@ pair, alone or with a reviewer (`contract`, `real-account`), and is empty when t
 them, or `none`. What each agent showed in its own role never verifies a pair. A record counts only when the
 coordinator delegated, read the reported result back and sent a follow-up revision through the common tools. A
 contract record for an ACP agent comes from the shared ACP path driven with a fake ACP agent and names the class `acp`,
-which matches every ACP agent, so only a real-account run verifies a named product. A
-real-account record names the versions it ran on, and the matrix does not yet tell when one of those has changed.
+which matches every ACP agent, so only a real-account run verifies a named product. A blocked pair can still show a
+contract record: the record says the shared path was driven, not that this pair can run here now (`status` and
+`reasons` say that). A real-account record names the versions it ran on, and the matrix does not yet tell when one
+of those has changed.
 `data.triples` holds every reviewer that may review over each eligible pair, with `independence`, `records` and
 `verified` from records of that triple. `independence` is decided per catalog agent: a reviewer that is the worker's
 agent is `same-agent-separate-session` here even on another account, where the record of an actual review may say

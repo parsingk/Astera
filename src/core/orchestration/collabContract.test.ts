@@ -39,6 +39,7 @@ import type { CollaborationMatrix } from '../agents/matrix'
 import { ACP_CLASS, EVIDENCE } from '../agents/evidence'
 import type { EligibleAgent } from '../agents/eligible'
 import type { CollaborationResult } from './collabResult'
+import type { Message } from './types'
 import type { RevisionSection } from './revise'
 import type { Account } from '../types'
 import type { RunConfig } from '../run/types'
@@ -307,6 +308,19 @@ function rig(o: { coordinatorAccount: string; permission?: 'manual' }) {
   loop = createDispatchLoop(ctx)
 
   const as = (caller: Caller, cmd: string, args: Record<string, unknown> = {}) => handleCommand(deps, caller, cmd, args)
+  const coordinator = { sessionId: coordinatorSession, role: 'cli' as const }
+  /** Everything the coordinator session has been told so far, read as it reads it: `check --run`, each batch acknowledged. */
+  const told: Message[] = []
+  const check = async (): Promise<Message[]> => {
+    let r = await as(coordinator, 'check', { run: runId })
+    for (;;) {
+      if (r.status !== 200) throw new Error(`check answered ${r.status}: ${JSON.stringify(r.body)}`)
+      const batch = r.body as { deliveryId?: string; count: number; messages: Message[] }
+      if (batch.count === 0) return told
+      told.push(...batch.messages)
+      r = await as(coordinator, 'check', { run: runId, ack: batch.deliveryId })
+    }
+  }
   const task = (id: string) => state.tasks.find((t) => t.id === id)!
   const open = (id: string) => state.dispatches.some((d) => d.taskId === id && d.endedAt === undefined && d.outcome === undefined)
   /** Waits until the Task has come to rest: completed, failed or blocked, nothing of it open. */
@@ -319,7 +333,7 @@ function rig(o: { coordinatorAccount: string; permission?: 'manual' }) {
     await reviews.externalIdle()
   }
   const result = async (id: string, revision?: number): Promise<CollaborationResult> => {
-    const r = await as({ sessionId: coordinatorSession, role: 'cli' }, 'tasks-result', { task: id, ...(revision !== undefined ? { revision } : {}) })
+    const r = await as(coordinator, 'tasks-result', { task: id, ...(revision !== undefined ? { revision } : {}) })
     if (r.status !== 200) throw new Error(`tasks result answered ${r.status}: ${JSON.stringify(r.body)}`)
     return r.body as CollaborationResult
   }
@@ -333,8 +347,8 @@ function rig(o: { coordinatorAccount: string; permission?: 'manual' }) {
   const snapshotTask = (id: string) =>
     snapshotFor(state, project, () => false, [], () => null, () => true).runs.flatMap((r) => r.tasks).find((t) => t.id === id)
   return {
-    runId, worktree, coordinator: { sessionId: coordinatorSession, role: 'cli' as const }, deps, errors, workerStarts, checksRun,
-    as, task, settled, result, prompts, transcriptOf, snapshotTask,
+    runId, worktree, coordinator, deps, errors, workerStarts, checksRun,
+    as, task, settled, result, check, prompts, transcriptOf, snapshotTask,
     state: () => state
   }
 }
@@ -370,7 +384,7 @@ const keyOf = (c: string, w: string, r?: string): string => `${c} → ${w}${r !=
  * One direction, all of it, as the coordinator session of its Run: delegate, the attempt's end, the result, a revision and
  * its end, a review by `reviewer` and its verdict, and the result of the revision reviewed.
  */
-async function drive(g: Rig, p: { coordinator: string; worker: string; reviewer: string }, kind: 'pair' | 'triple'): Promise<void> {
+async function drive(g: Rig, p: { coordinator: string; worker: string; reviewer: string }, kind: 'pair' | 'triple' | 'manual'): Promise<void> {
   const workerRef = refOf(p.worker, 'worker')
   const reviewerRef = refOf(p.reviewer, 'reviewer')
   const behaviour = behaviourOfAgent(p.worker)
@@ -388,8 +402,15 @@ async function drive(g: Rig, p: { coordinator: string; worker: string; reviewer:
   const taskId = (made.body as { task: { id: string } }).task.id
   await g.settled(taskId, 'the delegated attempt')
 
-  // The coordinator is told, and tasks result answers: the Host's evidence apart from the worker's words
-  expect(g.state().messages.map((m) => m.subject)).toContain(`task ${taskId} revision 1: succeeded`)
+  // The coordinator is told, once, through its own inbox (`check --run`), and tasks result answers: the Host's evidence
+  // apart from the worker's words
+  const toldOnce = async (revision: number): Promise<void> => {
+    const said = (await g.check()).filter((m) => m.subject === `task ${taskId} revision ${revision}: succeeded`)
+    expect(said, `the coordinator told of revision ${revision}`).toHaveLength(1)
+    expect(said[0]).toMatchObject({ type: 'status', taskId })
+    expect(said[0].body.split('\n').at(-1)).toBe(`astera tasks result --task ${taskId} --revision ${revision}`)
+  }
+  await toldOnce(1)
   const first = await g.result(taskId)
   expect(first).toMatchObject({ taskId, revision: 1, status: 'succeeded', taskStatus: 'completed', agentId: p.worker })
   expect(first.report).toMatchObject({ untrusted: true, text: expect.stringContaining('It holds the word worked.') })
@@ -400,12 +421,18 @@ async function drive(g: Rig, p: { coordinator: string; worker: string; reviewer:
   expect(repairs).toBe(behaviour === 'fails-first-then-passes' ? 1 : 0)
   if (behaviour === 'fails-first-then-passes') expect(g.checksRun.slice(0, 2)).toEqual([`${CHECK.id}=1`, `${CHECK.id}=0`])
 
-  // tasks revise: the next revision goes back to the same agent, with the instruction, and is checked afresh
+  // tasks revise: the next revision goes back to the same agent, with the instruction, and is checked afresh. The file
+  // revision 1 wrote is taken away, so revision 2's check passes only on what revision 2 wrote
+  const workFile = path.join(g.worktree, 'work.txt')
+  expect(fs.readFileSync(workFile, 'utf8'), 'revision 1 worked in the Run folder').toBe('worked')
+  fs.rmSync(workFile)
+  const checksBefore = g.checksRun.length
   const revised = await g.as(g.coordinator, 'tasks-revise', { task: taskId, instruction: INSTRUCTION, key: 'contract-rev-1' })
   expect(revised.status, JSON.stringify(revised.body)).toBe(200)
   expect(revised.body).toMatchObject({ revision: 2 })
   await g.settled(taskId, 'the revision')
-  expect(g.state().messages.map((m) => m.subject)).toContain(`task ${taskId} revision 2: succeeded`)
+  await toldOnce(2)
+  expect(g.checksRun.slice(checksBefore), 'revision 2 was checked again').toEqual([`${CHECK.id}=0`])
   const second = await g.result(taskId)
   expect(second).toMatchObject({ revision: 2, status: 'succeeded', agentId: p.worker })
   expect(second.observed.checks).toEqual([{ evidenceId: `${taskId}:${CHECK.id}`, configId: CHECK.id, exitCode: 0, status: 'passed' }])
@@ -436,6 +463,7 @@ async function drive(g: Rig, p: { coordinator: string; worker: string; reviewer:
     for (const d of attempts) expect(g.transcriptOf(d.id)).toContain('permission edit Edit work.txt: allow-once')
   }
   expect(g.errors).toEqual([])
+  if (kind === 'manual') return
   driven.reviewed.add(keyOf(p.coordinator, p.worker, p.reviewer))
   const said = `reviewed by ${p.reviewer} (${independence}), ${repairs} repair${repairs === 1 ? '' : 's'}`
   if (kind === 'pair') driven.pairs.set(keyOf(p.coordinator, p.worker), said)
@@ -483,40 +511,52 @@ describe('the core triples', () => {
   }
 })
 
-// An ACP agent's permission request as the Host defines it today: the app-wide permission mode decides. Its default (no
-// setting) lets the request through (the pairs above, whose transcripts say allow-once); 'manual' puts it to the person in
-// the app and waits, and the coordinator session cannot answer for them. Under 'manual' such a pair does not complete
-// from the coordinator alone: it is reported among the skipped directions, with that reason.
+// An ACP agent's permission request as the Host defines it today: the app-wide permission mode decides a worker's. Its
+// default (no setting) lets the request through (the pairs above, whose transcripts say allow-once); 'manual' puts it to
+// the person in the app and waits, and the coordinator session cannot answer for them. So under 'manual' every eligible
+// pair whose worker is the agent that asks (and each triple over it) does not complete from the coordinator alone: the
+// matrix gives that set, each is driven here, and the summary reports them as skipped. A reviewer's request is not the
+// person's: the review's read-only policy answers it, whatever the mode, so a review by that agent completes under
+// 'manual' too, as one direction shows.
+const NEEDS_PERMISSION = ACP_AGENTS.find((a) => behaviourOfAgent(a) === 'needs-permission')!
+const MANUAL_WAITS = ELIGIBLE_PAIRS.filter((p) => p.worker === NEEDS_PERMISSION)
+const MANUAL_REVIEW = MATRIX.triples.find((t) => t.reviewer === NEEDS_PERMISSION && !isAcp(t.worker))!
 const manualSkips: Array<{ pair: string; reason: string }> = []
-/** The direction driven under 'manual': the first eligible coordinator, and the ACP agent that asks. */
-const MANUAL = {
-  coordinator: ELIGIBLE_PAIRS[0].coordinator,
-  worker: ACP_AGENTS.find((a) => behaviourOfAgent(a) === 'needs-permission')!
-}
+const manualReviews: string[] = []
 describe('needs-permission under the manual permission mode', () => {
-  const { coordinator, worker } = MANUAL
-  it(`${coordinator} → ${worker} waits for the person, and the coordinator cannot answer for them`, async () => {
-    const g = rig({ coordinatorAccount: accountOf(coordinator), permission: 'manual' })
-    const made = await g.as(g.coordinator, 'tasks-delegate', {
-      run: g.runId,
-      objective: 'Write work.txt in your folder holding the word worked.',
-      agent: refOf(worker, 'worker'),
-      validate: CHECK.id,
-      key: 'contract-manual'
+  for (const { coordinator, worker } of MANUAL_WAITS) {
+    it(`${coordinator} → ${worker} waits for the person, and the coordinator cannot answer for them`, async () => {
+      const g = rig({ coordinatorAccount: accountOf(coordinator), permission: 'manual' })
+      const made = await g.as(g.coordinator, 'tasks-delegate', {
+        run: g.runId,
+        objective: 'Write work.txt in your folder holding the word worked.',
+        agent: refOf(worker, 'worker'),
+        validate: CHECK.id,
+        key: 'contract-manual'
+      })
+      expect(made.status, JSON.stringify(made.body)).toBe(201)
+      const taskId = (made.body as { task: { id: string } }).task.id
+      await until(() => g.snapshotTask(taskId)?.permissionAsk !== undefined, () => 'the permission request in the app')
+      const ask = g.snapshotTask(taskId)!.permissionAsk!
+      expect((await g.as(g.coordinator, 'reply', { id: ask.id, body: 'Yes' })).status).toBe(403)
+      await sleep(400)
+      expect(g.snapshotTask(taskId)?.permissionAsk?.id).toBe(ask.id)
+      expect((await g.result(taskId)).status).toBe('running')
+      manualSkips.push({ pair: keyOf(coordinator, worker), reason: 'its edit waits for a person in the app; the coordinator session is refused (403)' })
+      // The person's answer is what lets it finish
+      expect((await g.as({ sessionId: APP_CALLER }, 'reply', { id: ask.id, body: 'Yes' })).status).toBe(200)
+      await g.settled(taskId, 'the attempt the person allowed')
+      expect((await g.result(taskId)).status).toBe('succeeded')
     })
-    expect(made.status, JSON.stringify(made.body)).toBe(201)
-    const taskId = (made.body as { task: { id: string } }).task.id
-    await until(() => g.snapshotTask(taskId)?.permissionAsk !== undefined, () => 'the permission request in the app')
-    const ask = g.snapshotTask(taskId)!.permissionAsk!
-    expect((await g.as(g.coordinator, 'reply', { id: ask.id, body: 'Yes' })).status).toBe(403)
-    await sleep(400)
-    expect(g.snapshotTask(taskId)?.permissionAsk?.id).toBe(ask.id)
-    expect((await g.result(taskId)).status).toBe('running')
-    manualSkips.push({ pair: keyOf(coordinator, worker), reason: 'under the manual permission mode its edit waits for a person in the app; the coordinator session is refused (403)' })
-    // The person's answer is what lets it finish
-    expect((await g.as({ sessionId: APP_CALLER }, 'reply', { id: ask.id, body: 'Yes' })).status).toBe(200)
-    await g.settled(taskId, 'the attempt the person allowed')
-    expect((await g.result(taskId)).status).toBe('succeeded')
+  }
+
+  const { coordinator, worker, reviewer } = MANUAL_REVIEW
+  it(`a review by ${reviewer} completes: ${keyOf(coordinator, worker, reviewer)}, its read answered by the review's policy`, async () => {
+    const g = rig({ coordinatorAccount: accountOf(coordinator), permission: 'manual' })
+    await drive(g, { coordinator, worker, reviewer }, 'manual')
+    const review = g.state().dispatches.filter((d) => d.review).at(-1)!
+    expect(g.snapshotTask(review.taskId)?.permissionAsk).toBeUndefined()
+    manualReviews.push(keyOf(coordinator, worker, reviewer))
   })
 })
 
@@ -531,6 +571,13 @@ const expectedRefusal = (agentId: string, role: 'coordinator' | 'worker'): RegEx
 describe('the directions not driven', () => {
   it('are the blocked ones, each for the reason its agents give, and none the suite skipped', () => {
     const skipped = ELIGIBLE_PAIRS.map((p) => keyOf(p.coordinator, p.worker)).filter((k) => !driven.pairs.has(k))
+    // The eligible triples left out, by pair, and the rule that leaves them out (§10.1.3): every eligible reviewer is driven
+    const leftOut = new Map<string, string[]>()
+    for (const t of MATRIX.triples)
+      if (!driven.reviewed.has(keyOf(t.coordinator, t.worker, t.reviewer)))
+        leftOut.set(keyOf(t.coordinator, t.worker), [...(leftOut.get(keyOf(t.coordinator, t.worker)) ?? []), t.reviewer])
+    const reviewers = [...new Set(MATRIX.triples.map((t) => t.reviewer))]
+    const reviewersDriven = new Set([...driven.reviewed].map((k) => k.split(' → ')[2]))
     // The blocked pairs as the sides that block them: every pair with such an agent on that side is blocked, for that reason
     const sides = new Map<string, Set<string>>()
     for (const p of BLOCKED_PAIRS)
@@ -539,15 +586,19 @@ describe('the directions not driven', () => {
         if (why !== undefined) sides.set(`as ${role}: ${why}`, (sides.get(`as ${role}: ${why}`) ?? new Set()).add(p[role]))
       }
     const lines = [
-      `collaboration contract (${process.platform}): ${MATRIX.pairs.length} pairs, ${driven.pairs.size} of ${ELIGIBLE_PAIRS.length} eligible driven, ${skipped.length} skipped, ${BLOCKED_PAIRS.length} blocked; ${driven.triples.size} core triples driven`,
+      `collaboration contract (${process.platform}): ${MATRIX.pairs.length} pairs, ${driven.pairs.size} of ${ELIGIBLE_PAIRS.length} eligible driven, ${skipped.length} skipped, ${BLOCKED_PAIRS.length} blocked; ${driven.reviewed.size} of ${MATRIX.triples.length} eligible triples driven (${driven.triples.size} core), every one of the ${reviewers.length} eligible reviewers at least once`,
       ...[...driven.pairs].map(([k, v]) => `  driven   ${k}, ${v}`),
       ...[...driven.triples].map(([k, v]) => `  triple   ${k}, ${v}`),
       ...skipped.map((k) => `  skipped  ${k}: it did not complete (see its test)`),
-      ...manualSkips.map((x) => `  skipped under 'manual'  ${x.pair}: ${x.reason}`),
+      `  rule     each eligible pair once, by the first eligible reviewer independent of its worker (else the first), and the core triples; an eligible triple beyond those is left out: it only puts another eligible reviewer, each driven elsewhere, over a pair driven here`,
+      ...[...leftOut].map(([pair, rs]) => `  left out ${pair} → {${rs.join(', ')}}`),
+      ...manualSkips.map((x) => `  skipped under 'manual'  ${x.pair} (and each triple over it): ${x.reason}`),
+      ...manualReviews.map((k) => `  completes under 'manual'  ${k}: a reviewer's permission request is answered by the review's read-only policy, not put to the person`),
       ...[...sides].map(([why, agents]) => `  blocked  ${[...agents].join(', ')} ${why}`)
     ]
     console.log(lines.join('\n'))
     expect(skipped).toEqual([])
+    expect(reviewers.filter((r) => !reviewersDriven.has(r)), 'an eligible reviewer never driven').toEqual([])
     // Each pair, eligible or not, is so for the reasons its two agents give
     for (const p of MATRIX.pairs) {
       const c = expectedRefusal(p.coordinator, 'coordinator')
@@ -558,7 +609,9 @@ describe('the directions not driven', () => {
       if (w === undefined) expect(p.reasons.worker, keyOf(p.coordinator, p.worker)).toBeUndefined()
       else expect(p.reasons.worker, keyOf(p.coordinator, p.worker)).toMatch(w)
     }
-    expect(manualSkips.map((x) => x.pair)).toEqual([keyOf(MANUAL.coordinator, MANUAL.worker)])
+    // Under 'manual', exactly the eligible pairs whose worker asks wait for the person, and a review by it does not
+    expect(manualSkips.map((x) => x.pair).sort()).toEqual(MANUAL_WAITS.map((p) => keyOf(p.coordinator, p.worker)).sort())
+    expect(manualReviews).toEqual([keyOf(MANUAL_REVIEW.coordinator, MANUAL_REVIEW.worker, MANUAL_REVIEW.reviewer)])
   })
 
   it('are recorded as contract records, an ACP agent by its class, and those records are exactly what it drove', () => {
