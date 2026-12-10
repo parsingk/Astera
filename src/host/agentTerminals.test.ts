@@ -1,5 +1,5 @@
-// The Host's agent terminal manager (S5b Task 4): Antigravity and OpenCode registrations opened as terminal sessions in a
-// Host pty. Most tests hand it a fake pty registry; one spawns the fake TUI (agentTerminals/__fixtures__/fakeTui.mjs) in a
+// The Host's agent terminal manager (S5b Tasks 4-6): Antigravity and OpenCode registrations opened as terminal sessions in
+// a Host pty, their state, and their stop, resume and Host restart. Most tests hand it a fake pty registry; one spawns the fake TUI (agentTerminals/__fixtures__/fakeTui.mjs) in a
 // real pty through the real Host registry. No test runs agy or opencode: the version check and the command lookup are
 // stubbed, so a registration keeps the preset's own command and is never looked up on PATH.
 import { describe, it, expect, afterEach } from 'vitest'
@@ -775,6 +775,257 @@ describe('agent terminals: state', () => {
     expect((await readAgentTerminalRegistry(profileDir))[0]?.conversationId).toBe('conv-2')
     // One data and one exit listener for the whole manager, whatever its sessions
     expect(ptys.listeners()).toBe(2)
+  })
+})
+
+/** A session that reported `conversation` in its status file and then ended, once its record holds the conversation. */
+async function endedWith(profileDir: string, ptys: ReturnType<typeof fakePtys>, row: { id: string; ptyId?: string }, preset: 'antigravity' | 'opencode', conversation: string): Promise<void> {
+  const file = statusFileOf(profileDir, row.id)
+  await writeStatus(file, preset === 'antigravity' ? { agent_state: 'idle', conversation_id: conversation } : { at: 1, state: 'waiting', prompt: null, sessionId: conversation })
+  await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.conversationId === conversation)
+  ptys.exit(row.ptyId!)
+}
+
+// S5b Task 6: a stop kills the pty and keeps the record and the folder; a resume relaunches the agent on its own
+// conversation in the same session (same id, folder, cwd, title and record); after a Host restart the records list as
+// ended and resume the same way.
+describe('agent terminals: stop and resume', () => {
+  it('stop kills the pty and a second stop reads already-closed', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    expect(await m.stop(row.id)).toEqual({ via: 'killed' })
+    expect(ptys.killed).toEqual([ptyId])
+    // Its end comes through the pty's exit, as any end does
+    expect(m.list()[0].alive).toBe(true)
+    ptys.exit(ptyId)
+    expect(m.list()[0]).toMatchObject({ id: row.id, alive: false, state: 'unknown' })
+    expect(await m.stop(row.id)).toEqual({ via: 'already-closed' })
+    expect(ptys.killed).toEqual([ptyId])
+    // A resume needs the record and the folder: a stop leaves both
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => r.id)).toEqual([row.id])
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), row.id, 'agy-settings.json'))).toBe(true)
+    expect((await errorOf(m.stop('agt_000000000000'))).code).toBe('NOT_FOUND')
+  })
+
+  it('resume relaunches agy with --conversation <id> on the same session id', async () => {
+    const { profileDir, cwd } = folders()
+    let bypass = true
+    const { m, ptys, asked, versions } = managerOf(profileDir, [AGY], { bypass: async () => bypass })
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const row = await m.create({ agentId: AGY.id, cwd, title: 'agy work' }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    const settingsPath = path.join(terminalsDir(profileDir), row.id, 'agy-settings.json')
+    // Asking is read again at the relaunch
+    bypass = false
+    told.length = 0
+    const resumed = await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(2)
+    const o = ptys.opened[1]
+    expect(o).toMatchObject({ file: 'agy', args: ['--settings', settingsPath, '--conversation', 'conv-1'], opts: { cwd } })
+    expect(o.id).not.toBe(ptys.opened[0].id)
+    expect(o.meta).toEqual({ kind: 'agent', id: row.id, restore: { agentId: AGY.id, cwd, title: 'agy work', conversationId: 'conv-1' } })
+    expect(o.opts.env).toMatchObject({ ASTERA_SESSION: row.id, AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: statusFileOf(profileDir, row.id) })
+    // The version gate and the command lookup run again; the session's settings are written again, now asking
+    expect(versions).toEqual([AGY.id, AGY.id])
+    expect(asked[1]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '--conversation', 'conv-1'] })
+    expect((JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>).agentMode).toBe('')
+    // The same session: one row, one record, updated
+    expect(resumed).toEqual({ ...row, alive: true, state: 'unknown', ptyId: o.id })
+    expect(m.list()).toEqual([resumed])
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([
+      { id: row.id, agentId: AGY.id, name: 'Google Antigravity', preset: 'antigravity', command: 'agy', cwd, title: 'agy work', createdAt: AT.toISOString(), ask: true, status: 'osc7501', conversationId: 'conv-1' }
+    ])
+    // Told it is live again, then its new run's states, from the new pty alone
+    expect(told).toEqual([{ state: 'unknown', prompt: null, alive: true, notify: false }])
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    ptys.data(o.id, osc('state=working'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    // And it ends as any session does
+    ptys.exit(o.id)
+    expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+  })
+
+  it('resume relaunches opencode with --session <id> and writes its plugin again', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE])
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'opencode', 'ses_1')
+    const plugin = path.join(terminalsDir(profileDir), row.id, 'opencode', 'plugins', 'astera-status.js')
+    fs.writeFileSync(plugin, '// an older plugin')
+    await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened[1]).toMatchObject({ file: 'opencode', args: ['--session', 'ses_1'], opts: { cwd, env: { OPENCODE_CONFIG_DIR: path.join(terminalsDir(profileDir), row.id, 'opencode') } } })
+    expect(fs.readFileSync(plugin, 'utf8')).toBe(OPENCODE_STATUS_PLUGIN)
+  })
+
+  it('resume without a conversation id is refused 409 NO_CONVERSATION', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, versions } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    const e = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(e.code).toBe('NO_CONVERSATION')
+    expect(e.message).toContain('Google Antigravity')
+    expect(e.message).toContain('start a new session')
+    expect(ptys.opened).toHaveLength(1)
+    expect(versions).toEqual([AGY.id])
+    expect(m.list()[0].alive).toBe(false)
+  })
+
+  it('resume of a live session is refused 409 BUSY', async () => {
+    const { profileDir, cwd } = folders()
+    let hold: Promise<void> | null = null
+    const { m, ptys } = managerOf(profileDir, [AGY], {
+      checkVersion: async () => {
+        if (hold) await hold
+        return null
+      }
+    })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const live = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(live.code).toBe('BUSY')
+    expect(live.message).toContain(row.id)
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    // A resume under way: a second one, and a stop, wait for it to be over
+    let release = (): void => {}
+    hold = new Promise<void>((resolve) => (release = resolve))
+    const first = m.resume(row.id, { callerBoxed: false })
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).code).toBe('BUSY')
+    expect((await errorOf(m.stop(row.id))).code).toBe('BUSY')
+    release()
+    expect(await first).toMatchObject({ id: row.id, alive: true })
+    expect(ptys.opened).toHaveLength(2)
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).code).toBe('BUSY')
+  })
+
+  it('a registration removed after start is refused on resume naming the agent', async () => {
+    const { profileDir, cwd } = folders()
+    const agents = [AGY]
+    const { m, ptys, versions } = managerOf(profileDir, agents)
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    agents.splice(0)
+    const e = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(e.code).toBe('NOT_FOUND')
+    expect(e.message).toContain('Google Antigravity')
+    expect(e.message).toContain(AGY.id)
+    expect(ptys.opened).toHaveLength(1)
+    expect(versions).toEqual([AGY.id])
+    // The record stays, for a registration that comes back
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ id: row.id, conversationId: 'conv-1' })])
+  })
+
+  it('resume is refused as a start is: Enforce, a sandboxed caller, and a registration that no longer opens in a terminal', async () => {
+    const { profileDir, cwd } = folders()
+    const agents = [AGY]
+    let policy: 'compatibility' | 'enforce' = 'compatibility'
+    const { m, ptys, versions } = managerOf(profileDir, agents, { policyMode: async () => policy })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    policy = 'enforce'
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).message).toBe('ENFORCE_UNAVAILABLE: agent-terminal')
+    policy = 'compatibility'
+    expect((await errorOf(m.resume(row.id, { callerBoxed: true }))).message).toBe('SANDBOX_UNAVAILABLE: agent-terminal')
+    // The same registration, now an agent that keeps the chat
+    agents.splice(0, 1, { ...COPILOT, id: AGY.id })
+    const copilot = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(copilot.code).toBe('UNSUPPORTED_AGENT')
+    expect(copilot.message).toContain('Copilot CLI')
+    // The same registration, now the other terminal agent: the conversation is not its
+    agents.splice(0, 1, { ...OPENCODE, id: AGY.id })
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).code).toBe('UNSUPPORTED_AGENT')
+    // A folder gone since the start
+    agents.splice(0, 1, AGY)
+    fs.rmSync(cwd, { recursive: true })
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).message).toBe(`CWD_MISSING: ${cwd} does not exist`)
+    expect(ptys.opened).toHaveLength(1)
+    expect(versions).toEqual([AGY.id])
+    expect(m.list()[0].alive).toBe(false)
+  })
+
+  it("a resume starts the session's status afresh: the last run's file is gone and the new run's first state is silent", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const file = statusFileOf(profileDir, row.id)
+    // The last run had OSC 7501 records (the file no longer gave its state) and a known state
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    // Its last words: a permission pending, which that run never took as its state
+    const last = { agent_state: 'idle', tool_confirmation_pending: true, conversation_id: 'conv-1' }
+    await writeStatus(file, last)
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir))[0]?.conversationId === 'conv-1')
+    expect(m.turnOf(row.id)?.state).toBe('working')
+    ptys.exit(ptys.opened[0].id)
+    told.length = 0
+    await m.resume(row.id, { callerBoxed: false })
+    expect(fs.existsSync(file)).toBe(false)
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    // The new run writes the very same text: it is the new run's, read, and its state taken before any OSC record
+    await writeStatus(file, last)
+    await until(() => m.turnOf(row.id)?.state === 'waiting')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    // Its first state is no news, as a start's is
+    expect(told).toEqual([
+      { state: 'unknown', prompt: null, alive: true, notify: false },
+      { state: 'waiting', prompt: 'permission', alive: true, notify: false }
+    ])
+  })
+
+  it('after a Host restart the record lists as not alive and resumes', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY, OPENCODE])
+    const agy = await before.m.create({ agentId: AGY.id, cwd, title: 'before' }, { callerBoxed: false })
+    const oc = await before.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, agy, 'antigravity', 'conv-1')
+    // The Host ends, and its ptys with it
+    before.ptys.exit(oc.ptyId!)
+    const after = managerOf(profileDir, [AGY, OPENCODE])
+    expect(after.m.list()).toEqual([])
+    await after.m.boot()
+    const ended = (r: typeof agy) => {
+      const { ptyId: _, ...rest } = r
+      return { ...rest, alive: false, state: 'unknown' }
+    }
+    expect(after.m.list()).toEqual([ended(agy), ended(oc)])
+    expect(after.m.has(agy.id)).toBe(true)
+    expect(after.m.turnOf(agy.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+    expect(after.m.record(agy.id)).toMatchObject({ id: agy.id, conversationId: 'conv-1' })
+    // A stop has nothing to end
+    expect(await after.m.stop(agy.id)).toEqual({ via: 'already-closed' })
+    // It resumes on its conversation, in the same session
+    const resumed = await after.m.resume(agy.id, { callerBoxed: false })
+    const o = after.ptys.opened[0]
+    expect(o.args).toEqual(['--settings', path.join(terminalsDir(profileDir), agy.id, 'agy-settings.json'), '--conversation', 'conv-1'])
+    expect(resumed).toEqual({ ...agy, alive: true, state: 'unknown', ptyId: o.id })
+    // The OpenCode one never reported a conversation
+    expect((await errorOf(after.m.resume(oc.id, { callerBoxed: false }))).code).toBe('NO_CONVERSATION')
+    // A second boot adds nothing and leaves the live one alone
+    await after.m.boot()
+    expect(after.m.list()).toEqual([resumed, ended(oc)])
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => r.id)).toEqual([agy.id, oc.id])
+  })
+
+  it('boot lists nothing from a registry it cannot read, and passes over a record it cannot use', async () => {
+    const { profileDir } = folders()
+    // A folder where the registry file should be: it cannot be read
+    fs.mkdirSync(path.join(terminalsDir(profileDir), 'registry.json'), { recursive: true })
+    const logs: string[] = []
+    const unread = managerOf(profileDir, [AGY], { log: (l) => logs.push(l) })
+    await unread.m.boot()
+    expect(unread.m.list()).toEqual([])
+    expect(logs.join('\n')).toContain('could not be read')
+    fs.rmSync(path.join(terminalsDir(profileDir), 'registry.json'), { recursive: true })
+    const good = { id: 'agt_0123456789ab', agentId: AGY.id, name: 'Google Antigravity', preset: 'antigravity', command: 'agy', cwd: '/w', title: null, createdAt: AT.toISOString(), ask: false, status: 'osc7501' }
+    const records = [good, { id: 'agt_ba9876543210', agentId: AGY.id }, { ...good, id: 'not-an-agent-terminal' }]
+    fs.writeFileSync(path.join(terminalsDir(profileDir), 'registry.json'), JSON.stringify({ schemaVersion: 1, sessions: records }))
+    const read = managerOf(profileDir, [AGY])
+    await read.m.boot()
+    expect(read.m.list().map((r) => r.id)).toEqual([good.id])
   })
 })
 

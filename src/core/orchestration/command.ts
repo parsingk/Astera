@@ -312,9 +312,28 @@ export interface AgentTerminalsPort {
    *  (and `agent`) for a command that cannot be run as registered. A pty that cannot be opened rejects with `code:
    *  'PROVIDER_CRASH'` (and `agent`), and no session is recorded. */
   create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession>
-  /** Every session this Host started, as `terminal` rows, each with the state it last reported. */
+  /** Every session this Host started, and every one an earlier Host left in the registry (ended), as `terminal` rows,
+   *  each with the state it last reported. */
   list(): HostSession[]
   has(id: string): boolean
+  /** Who started the session (`createdBy`), as its record says: the agent rules read it (ADR-UA-11). */
+  record(id: string): { createdBy?: string } | undefined
+  /** Ends the session's pty: `killed` once it is sent its kill (the end itself comes through the pty's exit, as any end
+   *  does), `already-closed` for a session that is not running. The record and the folder stay: a resume needs them.
+   *  Rejects `code: 'BUSY'` while the session is being resumed, `code: 'NOT_FOUND'` for an id this Host does not hold. */
+  stop(id: string): Promise<{ via: 'killed' | 'already-closed' }>
+  /** Starts the agent again in the same session (id, folder, cwd, title and record) on the conversation it last
+   *  reported: agy with `--conversation`, OpenCode with `--session`. Asking, the version gate and the session's files are
+   *  read and written again, as at a start, and the last run's status is cleared first. Rejects, before anything is
+   *  started: `code: 'BUSY'` while it runs or is being resumed; `code: 'NO_CONVERSATION'` when it never reported a
+   *  conversation (a new session is the way on); create's Enforce and sandbox refusals; `code: 'NOT_FOUND'` (and
+   *  `agent`) when its registration is gone; `code: 'UNSUPPORTED_AGENT'` when the registration no longer opens this
+   *  conversation in a terminal; then create's own folder, settings, version and command refusals. A pty that cannot be
+   *  opened rejects with `code: 'PROVIDER_CRASH'` and the session stays ended. */
+  resume(id: string, c: { callerBoxed: boolean }): Promise<HostSession>
+  /** Reads the registry once, at the Host's start: every record an earlier Host left is listed, ended (its pty died with
+   *  that Host), and can be resumed. Never rejects: a registry that cannot be read is logged and lists nothing. */
+  boot(): Promise<void>
   /** Where the session stands, as `sessions send --wait` and the facts read it; null for an id this Host does not hold.
    *  An ended one is `unknown` and not alive. `since` (epoch ms) is when a send began: a state the agent moved to before
    *  then is the turn before's, and reads `unknown`. A state is timed when it changes, the same state said again is not
@@ -325,7 +344,7 @@ export interface AgentTerminalsPort {
   /** The model agy's statusLine last named; null before it has, and always for OpenCode. */
   modelOf(id: string): string | null
   /** Each change of a session's state or prompt, and its end: one signal with `alive: false`, whatever came before it.
-   *  Returns the unsubscribe. */
+   *  A resume is told as one signal with `alive: true` and state `unknown`. Returns the unsubscribe. */
   subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void
 }
 
@@ -333,7 +352,7 @@ export interface AgentTerminalsPort {
 export interface AgentTerminalSignal {
   state: SessionState
   prompt: 'permission' | 'question' | null
-  /** False once, for its pty's end: the state is then `unknown`. */
+  /** False once, for its pty's end: the state is then `unknown`. True again from its resume on. */
   alive: boolean
   /** The agent's own title, when the OSC 7501 record that moved the state carried one. */
   title?: string

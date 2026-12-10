@@ -1606,6 +1606,9 @@ async function main(): Promise<void> {
   // S5 Task 9: the ACP sessions' records, read and mapped before any client can ask for one (nothing is spawned or
   // prompted again: restartMapping). A registry that cannot be read is logged; new sessions still start.
   await acp.start().catch((err) => log.write(`the ACP agent sessions could not be read: ${String(err)}`))
+  // S5b Task 6: the agent terminal sessions an earlier Host left, listed as ended (their ptys went with it) before any
+  // client can ask for one, so each can be resumed. Never rejects: a registry that cannot be read is logged.
+  await agentTerminals.boot()
   try {
     server = await startHostServer({
       sessionOfToken: (t) => mcpGateway.sessionOfToken(t),

@@ -20,11 +20,26 @@
 //   `sessions stop` ends only an ACP session; another id from a caller that is not a controller is refused. An agent
 //   caller reaches only the ACP sessions it started (ADR-UA-11, preflight finding 33), and an answer is a person's
 //   (answerRefusal) whoever asks.
+// - An agent terminal session (S5b Task 6, `agt_` ids): `sessions-stop` and `sessions-resume` go to the Host's agent
+//   terminal manager, answered as an ACP session's are: a stop kills its pty, a resume starts the agent again on its own
+//   conversation in the same session (no --checkpoint), each refusal a 409 with its code. Held to the same agent rule: an
+//   agent caller reaches only the agent sessions it started.
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSessions } from './sessions'
 import type { HostChats } from './hostChats'
-import { acpScopeRefusal, acpStartRefusal, agentCaller, answerRefusal, outsideSandbox, promptRefusal, type HostSession, type RuleCaller } from '../core/orchestration/command'
+import {
+  acpScopeRefusal,
+  acpStartRefusal,
+  agentCaller,
+  answerRefusal,
+  outsideSandbox,
+  promptRefusal,
+  type AgentTerminalsPort,
+  type HostSession,
+  type RuleCaller
+} from '../core/orchestration/command'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import type { AcpSessionManager } from './acpSessions'
 import type { AcpPermissionGate } from './acpPermissions'
 import type { AcpConfigOption } from '../core/acp/connection'
@@ -69,6 +84,12 @@ export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts'
   gate: Pick<AcpPermissionGate, 'open' | 'answer'>
 }
 
+/** The Host's agent terminal manager as these reads and changes use it (host/agentTerminals.ts, S5b). */
+export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | 'stop' | 'resume' | 'usageOf' | 'modelOf'>
+
+/** What refuses an agent terminal's resume before it starts, each answered 409 with its code (S5b Task 6). */
+const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT'])
+
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
 const notFound = (id: unknown): Reply => ({ status: 404, body: { error: `no session ${String(id)} on this Runtime` } })
@@ -91,8 +112,9 @@ export interface RemoteSessionDeps {
   readTail?: SessionFactsDeps['readTail']
   /** The Host's ACP agent sessions (S5 Task 9). Null or absent: an `acp_` id is no session here. */
   acp?: RemoteAcpSessions | null
-  /** The Host's agent terminal sessions (S5b Task 5), for agy's usage and model in their facts. */
-  agentTerminals?: SessionFactsDeps['agentTerminals']
+  /** The Host's agent terminal sessions (S5b): agy's usage and model in their facts (Task 5), their stop and resume
+   *  (Task 6). Null or absent: an `agt_` id is no session here. */
+  agentTerminals?: RemoteAgentTerminals | null
 }
 
 export interface RemoteSessions {
@@ -368,6 +390,49 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     }
   }
 
+  /** An agent terminal session's stop and resume (S5b Task 6), from its manager, answered as an ACP session's are; each
+   *  marked only when it acted. */
+  const agentTerminalChanges = async (
+    at: RemoteAgentTerminals,
+    cmd: 'sessions-stop' | 'sessions-resume',
+    id: string,
+    args: Record<string, unknown>,
+    marked: () => void,
+    caller: RemoteSessionCaller | undefined
+  ): Promise<Reply> => {
+    const refusal = (e: unknown): Reply => {
+      const code = codeOf(e)
+      const agent = (e as { agent?: unknown } | null)?.agent
+      return { status: 409, body: { error: messageOf(e), ...(typeof code === 'string' ? { code } : {}), ...(typeof agent === 'string' ? { agent } : {}) } }
+    }
+    if (cmd === 'sessions-stop') {
+      try {
+        const r = await at.stop(id)
+        if (r.via === 'already-closed') return ended(id)
+        marked()
+        return { status: 200, body: { stopped: true, via: r.via } }
+      } catch (e) {
+        // A resume under way (BUSY)
+        return refusal(e)
+      }
+    }
+    // Its own conversation is what it resumes on: there is no new session briefed from its record
+    if (args.checkpoint !== undefined && args.checkpoint !== false)
+      return bad(`${id} is an agent's own terminal, which resumes on its own conversation: --checkpoint is for an agent session in a chat`)
+    try {
+      // The manager refuses a sandboxed caller, as a start does
+      const row = await at.resume(id, { callerBoxed: caller?.boxed === true })
+      marked()
+      return { status: 200, body: row }
+    } catch (e) {
+      // The session's own refusals, and Enforce and the sandbox, keep their code; the rest are a start's (the folder, the
+      // agent's version and command, its pty)
+      const code = codeOf(e)
+      if (typeof code === 'string' && AGENT_TERMINAL_RESUME_REFUSALS.has(code)) return refusal(e)
+      return acpStartRefusal(e)
+    }
+  }
+
   const changes = async (
     cmd: string,
     args: Record<string, unknown>,
@@ -397,6 +462,15 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const caller = from?.rule ?? controller
       const refused = !caller ? null : (cmd === 'sessions-answer' ? answerRefusal(caller) : null) ?? acpScopeRefusal(acp, caller, args.id)
       return refused ?? acpChanges(acp, cmd, args.id, args, marked, from)
+    }
+    // An agent terminal session's stop and resume (S5b Task 6), before the CLI's rule below: it is an agent session too,
+    // and held to the same agent rule (an agent reaches only the agent sessions it started)
+    const at = d.agentTerminals
+    if ((cmd === 'sessions-stop' || cmd === 'sessions-resume') && at && isAgentTerminalId(args.id)) {
+      if (!at.has(args.id)) return notFound(args.id)
+      const caller = from?.rule ?? controller
+      const refused = caller ? acpScopeRefusal(at, caller, args.id) : null
+      return refused ?? agentTerminalChanges(at, cmd, args.id, args, marked, from)
     }
     if (cmd === 'sessions-cancel' || cmd === 'sessions-option' || cmd === 'sessions-resume') {
       if (!(await find(args.id))) return notFound(args.id)

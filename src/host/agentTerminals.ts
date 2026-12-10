@@ -22,6 +22,14 @@
 //   pty's end makes the state `unknown`, stops the reads, and reads the file once more for its last conversation.
 // - **What a person is told** (`notify` on each change): a move from working to waiting, or into a waiting with a
 //   prompt from any other state or prompt; never the first known state after the start, never a repeat.
+// - **A stop** (Task 6) kills the pty: a TUI has no stop protocol. Its end comes through the pty's exit as any end does,
+//   and the record and the folder stay, since a resume needs them.
+// - **A resume** starts the agent again in the same session (id, folder, cwd, title, record) on the conversation it last
+//   reported, through a start's refusals and steps: asking, the version gate and the session's files are read and
+//   written again. The last run's `status.json` is removed and the status reading starts over (S5b ruling R8), so the
+//   first state read is the new run's, and is silent as a start's first state is.
+// - **A Host restart** (`boot`): ptys die with the Host, so every record an earlier Host left is listed as ended, and is
+//   resumed like any ended session.
 import { randomUUID } from 'node:crypto'
 import { promises as fs, watch as fsWatch } from 'node:fs'
 import path from 'node:path'
@@ -29,9 +37,9 @@ import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf } from '../core/agents/errors'
-import { newAgentTerminalId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
-import { AGY_CAPTURE_SCRIPT, terminalLaunchOf } from '../core/agentTerminals/launch'
-import { updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
+import { isAgentTerminalId, newAgentTerminalId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
+import { AGY_CAPTURE_SCRIPT, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
+import { readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
 import { readAgentStatus } from '../core/agentTerminals/status'
 import { writeThroughTmp } from '../core/accounts/fileQueue'
 import { enforceUnavailable } from '../core/audit/enforce'
@@ -45,7 +53,7 @@ import { profilePaths } from '../core/profile/paths'
 import { sandboxUnavailable } from '../core/sandbox/unavailable'
 import { prependToPath } from '../core/sessions/manager'
 import { checkCwd } from '../core/sessions/pathProbe'
-import { EXTERNAL_AGENT_ID, presetOf, REVIEWER_PRESETS, type ExternalReviewer } from '../core/settings/externalReviewers'
+import { EXTERNAL_AGENT_ID, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type PresetKey } from '../core/settings/externalReviewers'
 import type { PtyRegistry } from './registry'
 import { sourcesOf } from './sessions'
 
@@ -120,8 +128,13 @@ type Prompt = 'permission' | 'question' | null
 
 interface Live {
   rec: AgentTerminalRecord
-  ptyId: string
+  /** Its pty, the last one when it has ended; null for a session an earlier Host left, whose pty went with it. */
+  ptyId: string | null
   alive: boolean
+  /** A resume of it is under way: a second one, and a stop, wait until it is over. */
+  resuming: boolean
+  /** Its run: a resume starts the next one, and a status read begun in an earlier run is that run's, not taken. */
+  run: number
   state: SessionState
   prompt: Prompt
   /** The question is agy's sign-in (OSC 7501 `blocked` kind `auth`): a question to the person like any other, kept apart
@@ -214,7 +227,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
   function keepConversation(s: Live, conversationId: string): void {
     const id = s.rec.id
     s.rec = { ...s.rec, conversationId }
-    if (s.alive) d.ptys.note(s.ptyId, { conversationId })
+    if (s.alive && s.ptyId !== null) d.ptys.note(s.ptyId, { conversationId })
     updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? { ...r, conversationId } : r))).catch((e: unknown) =>
       log(`agent terminal ${id}: its conversation could not be recorded (${codeOf(e)})`)
     )
@@ -227,9 +240,11 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       return
     }
     s.reading = true
+    const run = s.run
     try {
       const text = await fs.readFile(path.join(root, s.rec.id, STATUS_FILE), 'utf8').catch(() => null)
-      if (text === null || text === s.lastText) return
+      // A read begun before a resume is the last run's file: the new run starts from nothing
+      if (run !== s.run || text === null || text === s.lastText) return
       let json: unknown
       try {
         json = JSON.parse(text)
@@ -350,31 +365,82 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       cwd: r.cwd,
       alive: s.alive,
       state: s.state,
-      ptyId: s.ptyId,
+      ...(s.ptyId !== null ? { ptyId: s.ptyId } : {}),
       agent: { id: catalogIdOf({ id: r.agentId, command: r.command, args: [], preset: r.preset }), instanceId: r.agentId, name: r.name, adapter: 'pty' },
       sources: sourcesOf('terminal', undefined, { preset: r.preset, status: r.status })
     }
   }
 
-  async function create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession> {
+  /** agy's OSC 7501 records, for a run whose launch turned them on; null for every other session. */
+  const scannerOf = (r: AgentTerminalRecord): Live['scanner'] => (r.preset === 'antigravity' && r.status === 'osc7501' ? createProgramStatusScanner() : null)
+
+  /** A session as this manager holds it, nothing read of its status yet: running in `ptyId`, or, with null, one an
+   *  earlier Host left, whose pty went with it. */
+  function liveOf(rec: AgentTerminalRecord, ptyId: string | null): Live {
+    return {
+      rec,
+      ptyId,
+      alive: ptyId !== null,
+      resuming: false,
+      run: 0,
+      state: 'unknown',
+      prompt: null,
+      auth: false,
+      known: false,
+      at: null,
+      scanner: ptyId !== null ? scannerOf(rec) : null,
+      osc: false,
+      usage: null,
+      model: null,
+      watch: null,
+      poll: null,
+      settle: null,
+      reading: false,
+      again: false,
+      lastText: null
+    }
+  }
+
+  /** Enforce, and a caller in its CLI's sandbox, start no agent terminal (no OS sandbox here either, as for an ACP agent):
+   *  a create's and a resume's first refusals, before any registration is read. */
+  async function refuseUnsandboxed(callerBoxed: boolean): Promise<void> {
     if ((await d.policyMode()) === 'enforce') throw enforceUnavailable('agent-terminal')
-    if (c.callerBoxed) throw sandboxUnavailable('agent-terminal')
-    const reg = EXTERNAL_AGENT_ID.test(o.agentId) ? (await d.agents()).find((a) => a.id === o.agentId) : undefined
-    if (reg === undefined) throw coded(`no agent is registered as ${o.agentId}`, 'NOT_FOUND')
+    if (callerBoxed) throw sandboxUnavailable('agent-terminal')
+  }
+
+  const registrationOf = async (agentId: string): Promise<ExternalReviewer | undefined> =>
+    EXTERNAL_AGENT_ID.test(agentId) ? (await d.agents()).find((a) => a.id === agentId) : undefined
+
+  /** The registration's preset, when it is one that opens in a terminal. */
+  function terminalPresetOf(reg: ExternalReviewer): PresetKey {
     const preset = presetOf(reg)
     if (preset === null || !TERMINAL_PRESETS.has(preset)) throw coded(`${reg.name} does not open in a terminal: only ${TERMINAL_NAMES} do`, 'UNSUPPORTED_AGENT')
-    await checkCwd(o.cwd, undefined, `CWD_MISSING: ${o.cwd} does not exist`)
+    return preset
+  }
+
+  /** A start nothing refused: what its pty is opened with, and the session's files. */
+  interface Prepared {
+    ask: boolean
+    sessionDir: string
+    launch: TerminalLaunch
+    file: string
+    args: string[]
+    env: Record<string, string | undefined>
+  }
+
+  /** The rest of what can refuse a start, a create's and a resume's alike, before anything is written: the folder, the
+   *  permission setting, the version gate, the launch and its command. Then the environment. `resume` is the
+   *  conversation the agent is started on. */
+  async function prepare(reg: ExternalReviewer, id: string, cwd: string, resume?: string): Promise<Prepared> {
+    await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     const ask = !(await d.bypass())
-    const base = d.env(o.cwd)
+    const base = d.env(cwd)
     // Every start, so an agent downgraded since it was added is caught before it runs
     const version = await checkVersion(reg, base)
     if (version?.refusal) throw coded(version.refusal, agentErrorOf({ kind: 'too-old' }).code, reg.name)
-
-    let id = newAgentTerminalId()
-    while (sessions.has(id)) id = newAgentTerminalId()
     const sessionDir = path.join(root, id)
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, ask, hostEnv: base })
+    const launch = terminalLaunchOf(reg, { sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, ask, hostEnv: base, ...(resume !== undefined ? { resume } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform)
     if (!resolved.ok) throw coded(`${reg.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', reg.name)
@@ -389,30 +455,43 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       prependToPath(env, path.dirname(orch.cliPath))
     }
     Object.assign(env, mintGateway(), launch.env)
+    return { ask, sessionDir, launch, file: resolved.file, args: resolved.args, env }
+  }
 
+  /** The session's files, each written whole through a temp file of its own, and agy's capture script beside them. */
+  async function writeFiles(preset: PresetKey, p: Prepared): Promise<void> {
     if (preset === 'antigravity') await ensureCaptureScript()
-    try {
-      await fs.mkdir(sessionDir, { recursive: true })
-      for (const f of launch.files) {
-        await fs.mkdir(path.dirname(f.path), { recursive: true })
-        await writeThroughTmp(f.path, f.content)
-      }
-    } catch (e) {
-      await discard(sessionDir)
-      throw e
+    await fs.mkdir(p.sessionDir, { recursive: true })
+    for (const f of p.launch.files) {
+      await fs.mkdir(path.dirname(f.path), { recursive: true })
+      await writeThroughTmp(f.path, f.content)
     }
+  }
 
+  /** The session's pty, in the Host's registry under its `agent` note; answers its id. */
+  function openPty(reg: ExternalReviewer, id: string, cwd: string, p: Prepared, restore: Record<string, unknown>): string {
     const ptyId = randomUUID()
-    const opened = d.ptys.open({
-      id: ptyId,
-      file: resolved.file,
-      args: resolved.args,
-      opts: { cwd: o.cwd, cols: COLS, rows: ROWS, env },
-      meta: { kind: 'agent', id, restore: { agentId: reg.id, cwd: o.cwd, title: o.title ?? null } }
-    })
-    if (!opened.ok) {
-      await discard(sessionDir)
-      throw coded(`${reg.name} could not be started: ${opened.error}`, agentErrorOf({ kind: 'exited' }).code, reg.name)
+    const opened = d.ptys.open({ id: ptyId, file: p.file, args: p.args, opts: { cwd, cols: COLS, rows: ROWS, env: p.env }, meta: { kind: 'agent', id, restore } })
+    if (!opened.ok) throw coded(`${reg.name} could not be started: ${opened.error}`, agentErrorOf({ kind: 'exited' }).code, reg.name)
+    return ptyId
+  }
+
+  async function create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession> {
+    await refuseUnsandboxed(c.callerBoxed)
+    const reg = await registrationOf(o.agentId)
+    if (reg === undefined) throw coded(`no agent is registered as ${o.agentId}`, 'NOT_FOUND')
+    const preset = terminalPresetOf(reg)
+    let id = newAgentTerminalId()
+    while (sessions.has(id)) id = newAgentTerminalId()
+    const p = await prepare(reg, id, o.cwd)
+
+    let ptyId: string
+    try {
+      await writeFiles(preset, p)
+      ptyId = openPty(reg, id, o.cwd, p, { agentId: reg.id, cwd: o.cwd, title: o.title ?? null })
+    } catch (e) {
+      await discard(p.sessionDir)
+      throw e
     }
     const rec: AgentTerminalRecord = {
       id,
@@ -425,31 +504,12 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       createdAt: now().toISOString(),
       ...(o.createdBy !== undefined ? { createdBy: o.createdBy } : {}),
       ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
-      ask,
-      status: launch.status,
-      ...(launch.statusReason !== undefined ? { statusReason: launch.statusReason } : {})
+      ask: p.ask,
+      status: p.launch.status,
+      ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {})
     }
     // Held before the record is written: the pty's end, and agy's first records, may come while it is
-    const s: Live = {
-      rec,
-      ptyId,
-      alive: true,
-      state: 'unknown',
-      prompt: null,
-      auth: false,
-      known: false,
-      at: null,
-      scanner: preset === 'antigravity' && launch.status === 'osc7501' ? createProgramStatusScanner() : null,
-      osc: false,
-      usage: null,
-      model: null,
-      watch: null,
-      poll: null,
-      settle: null,
-      reading: false,
-      again: false,
-      lastText: null
-    }
+    const s = liveOf(rec, ptyId)
     sessions.set(id, s)
     byPty.set(ptyId, s)
     try {
@@ -462,17 +522,147 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       d.ptys.kill(ptyId)
       throw e
     }
-    log(`agent terminal ${id}: ${reg.name} started in pty ${ptyId}${launch.status === 'none' ? `, with no status source: ${launch.statusReason ?? 'none'}` : ''}`)
+    log(`agent terminal ${id}: ${reg.name} started in pty ${ptyId}${p.launch.status === 'none' ? `, with no status source: ${p.launch.statusReason ?? 'none'}` : ''}`)
     // Its status file, once its record is there for a conversation to go into; not when its launch wired no status
     // writer, and not for a pty that already ended
-    if (launch.status !== 'none' && s.alive) watchStatus(s)
+    if (p.launch.status !== 'none' && s.alive) watchStatus(s)
     return rowOf(s)
+  }
+
+  const noSession = (id: string): CodedError => coded(`no agent terminal session ${id} on this Host`, 'NOT_FOUND')
+
+  async function stop(id: string): Promise<{ via: 'killed' | 'already-closed' }> {
+    const s = sessions.get(id)
+    if (s === undefined) throw noSession(id)
+    if (s.resuming) throw coded(`session ${id} is being resumed: it can be stopped once it has started`, 'BUSY')
+    if (!s.alive || s.ptyId === null) return { via: 'already-closed' }
+    // Its end comes through the pty's exit, as any end does. A second stop before it sends the registry's second kill,
+    // which ends the process tree
+    d.ptys.kill(s.ptyId)
+    log(`agent terminal ${id}: stopped; its pty ${s.ptyId} was sent its kill`)
+    return { via: 'killed' }
+  }
+
+  async function resume(id: string, c: { callerBoxed: boolean }): Promise<HostSession> {
+    const s = sessions.get(id)
+    if (s === undefined) throw noSession(id)
+    if (s.resuming) throw coded(`session ${id} is being resumed already`, 'BUSY')
+    if (s.alive) throw coded(`session ${id} is running: only a session that has ended is resumed`, 'BUSY')
+    const conversation = s.rec.conversationId
+    // Never a new conversation in its place: the person would take it for the old one
+    if (conversation === undefined)
+      throw coded(`${s.rec.name} reported no conversation for session ${id}, so there is none to resume: start a new session`, 'NO_CONVERSATION')
+    s.resuming = true
+    try {
+      return await relaunch(s, conversation, c.callerBoxed)
+    } finally {
+      s.resuming = false
+    }
+  }
+
+  /** A resume past its own refusals: a start's, then the same session's folder, files, a new pty and its record. */
+  async function relaunch(s: Live, checked: string, callerBoxed: boolean): Promise<HostSession> {
+    const id = s.rec.id
+    await refuseUnsandboxed(callerBoxed)
+    const reg = await registrationOf(s.rec.agentId)
+    if (reg === undefined)
+      throw coded(`${s.rec.name} (${s.rec.agentId}), which session ${id} was started with, is no longer registered, so the session cannot be resumed: start a new session`, 'NOT_FOUND', s.rec.name)
+    const preset = terminalPresetOf(reg)
+    // The conversation is the agent's own: another agent now under the same registration cannot open it
+    if (preset !== s.rec.preset)
+      throw coded(`session ${id} holds a conversation of ${s.rec.name}, and ${reg.id} is now registered as ${reg.name}, which cannot open it: start a new session`, 'UNSUPPORTED_AGENT')
+    // The last one reported: the end's last read may have brought a newer one meanwhile
+    const conversation = s.rec.conversationId ?? checked
+    const p = await prepare(reg, id, s.rec.cwd, conversation)
+
+    // The last run's status goes, and its reading with it (S5b ruling R8): the first read is the new run's, and a read
+    // the last run began is not taken
+    s.run += 1
+    await fs.rm(path.join(p.sessionDir, STATUS_FILE), { force: true })
+    await writeFiles(preset, p)
+    const ptyId = openPty(reg, id, s.rec.cwd, p, { agentId: reg.id, cwd: s.rec.cwd, title: s.rec.title, conversationId: conversation })
+
+    // As it is started now: its registration's name and command, asking, and where its status comes from
+    const patch = {
+      name: reg.name,
+      command: reg.command,
+      conversationId: conversation,
+      ask: p.ask,
+      status: p.launch.status,
+      ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {})
+    }
+    const updated = (r: AgentTerminalRecord): AgentTerminalRecord => {
+      const next = { ...r, ...patch }
+      if (patch.statusReason === undefined) delete next.statusReason
+      return next
+    }
+    s.rec = updated(s.rec)
+    s.ptyId = ptyId
+    s.alive = true
+    s.state = 'unknown'
+    s.prompt = null
+    s.auth = false
+    // Its first state is no news, as a start's is
+    s.known = false
+    s.at = null
+    s.osc = false
+    s.lastText = null
+    s.scanner = scannerOf(s.rec)
+    byPty.set(ptyId, s)
+    tell(s, { state: 'unknown', prompt: null, alive: true, notify: false })
+    try {
+      await updateAgentTerminalRegistry(d.profileDir, (records) =>
+        records.some((r) => r.id === id) ? records.map((r) => (r.id === id ? updated(r) : r)) : [...records, s.rec]
+      )
+    } catch (e) {
+      // Its record is there from its start, conversation and all: only what this run changed in it is not written
+      log(`agent terminal ${id}: its record could not be updated for its resume (${codeOf(e)})`)
+    }
+    log(`agent terminal ${id}: ${reg.name} resumed on its conversation in pty ${ptyId}${p.launch.status === 'none' ? `, with no status source: ${p.launch.statusReason ?? 'none'}` : ''}`)
+    if (p.launch.status !== 'none' && s.alive) watchStatus(s)
+    return rowOf(s)
+  }
+
+  /** A record an earlier Host wrote that a row can be made of. */
+  const usable = (r: AgentTerminalRecord): boolean =>
+    isAgentTerminalId(r.id) &&
+    [r.agentId, r.name, r.preset, r.command, r.cwd].every((v) => typeof v === 'string') &&
+    (r.title === null || typeof r.title === 'string') &&
+    (r.status === 'osc7501' || r.status === 'plugin' || r.status === 'none')
+
+  async function boot(): Promise<void> {
+    let records: AgentTerminalRecord[]
+    try {
+      records = await readAgentTerminalRegistry(d.profileDir)
+    } catch (e) {
+      log(`agent terminals: the registry could not be read (${codeOf(e)}); no earlier session is listed`)
+      return
+    }
+    let unusable = 0
+    for (const r of records) {
+      // One this Host holds already is its own, ended or not
+      if (sessions.has(r.id)) continue
+      if (!usable(r)) {
+        unusable += 1
+        continue
+      }
+      // Its pty went with the Host that started it
+      sessions.set(r.id, liveOf(r, null))
+    }
+    if (unusable > 0) log(`agent terminals: ${unusable} record(s) in the registry could not be read as a session and are not listed`)
   }
 
   return {
     create,
+    stop,
+    resume,
+    boot,
     list: () => [...sessions.values()].map(rowOf),
     has: (id) => sessions.has(id),
+    record: (id) => {
+      const s = sessions.get(id)
+      return s === undefined ? undefined : { ...s.rec }
+    },
     turnOf: (id, since) => {
       const s = sessions.get(id)
       if (s === undefined) return null
