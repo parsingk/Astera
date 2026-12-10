@@ -69,6 +69,8 @@ export function BottomPanel({
   kubeCluster,
   kubeForwardCount,
   kubeForward,
+  gitAvailable,
+  gitHost,
   logTabs,
   onCloseLogTab,
   logHost,
@@ -145,6 +147,11 @@ export function BottomPanel({
   /** The Port forwarding segment's count and body, built by App, which owns the forwards. */
   kubeForwardCount: number
   kubeForward: (switcher: React.ReactNode) => React.ReactNode
+  /** Whether to draw the Git tab: git is installed (git panel design §2). */
+  gitAvailable: boolean
+  /** The Git panel's own element: App renders the panel into it (a portal), so a tab switch or a collapse keeps its
+   *  selection, scroll and history pages; the body only holds it while drawn. */
+  gitHost: HTMLElement
   /** Pods' logs tabs, after the Kubernetes tab (spec 4.8). App keeps each one's view mounted in an element of its own
    *  (`logHost`) for the tab's life, so collapsing this panel does not stop its kubectl; the tab's body holds that
    *  element while the panel is open. */
@@ -277,6 +284,19 @@ export function BottomPanel({
                   {kubeFailures}
                 </span>
               )}
+            </span>
+          )}
+          {gitAvailable && (
+            <span
+              role="tab"
+              data-tab-id="git"
+              aria-selected={activeTab === 'git'}
+              tabIndex={0}
+              className={activeTab === 'git' ? 'bottom-tab on' : 'bottom-tab'}
+              onClick={() => onSelectTab('git')}
+              onKeyDown={tabKeyDown('git')}
+            >
+              {t('git.tab')}
             </span>
           )}
           {logTabs.map((tab) => (
@@ -483,6 +503,7 @@ export function BottomPanel({
             />
           </div>
         )}
+        {gitAvailable && <HostedBody host={gitHost} shown={activeTab === 'git'} className="git-body" />}
         {logTabs.map((tab) => (
           <HostedBody key={tab.id} host={logHost(tab.id)} shown={activeTab === tab.id} />
         ))}
@@ -520,10 +541,10 @@ export function holdHost(body: Node | null, host: Node): void {
   else if (host.parentNode !== body) body.appendChild(host)
 }
 
-/** A logs or shell tab's body. The view is not mounted here: App keeps it in `host`, so the panel's own mount and
+/** A logs, shell or Git tab's body. The view is not mounted here: App keeps it in `host`, so the panel's own mount and
  *  unmount (a collapse) leave its kubectl or shell and lines alone, and the body only holds that element while it is
  *  drawn. */
-function HostedBody({ host, shown }: { host: HTMLElement; shown: boolean }): React.JSX.Element {
+function HostedBody({ host, shown, className }: { host: HTMLElement; shown: boolean; className?: string }): React.JSX.Element {
   const hold = useCallback((el: HTMLDivElement | null) => holdHost(el, host), [host])
-  return <div ref={hold} className="bottom-body" style={{ display: shown ? 'flex' : 'none' }} />
+  return <div ref={hold} className={className ? `bottom-body ${className}` : 'bottom-body'} style={{ display: shown ? 'flex' : 'none' }} />
 }

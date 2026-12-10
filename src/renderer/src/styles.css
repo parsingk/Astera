@@ -2620,6 +2620,15 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 }
 .statusbar .status-plugin:hover { background: rgba(255, 255, 255, 0.08); }
 .statusbar .status-plugin:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+/* The project's branch (git panel design §2): first in the bar, plain text in its ink like a plugin's item, a button only
+   by its hover; a click opens the Git tab */
+.statusbar .status-git {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 40ch; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; padding: 2px 6px; font: inherit; line-height: 1.4; color: inherit;
+  background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+}
+.statusbar .status-git:hover { background: rgba(255, 255, 255, 0.08); }
+.statusbar .status-git:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 /* The Host runtime being put in place (stage 3 task 2). Plain text and the shared spinner while it
    works — nothing is wrong, it is only slow — and the same amber outline as the notices above if it
    failed, because that is the same kind of fact: worth a look, not broken. */
@@ -3747,6 +3756,8 @@ kbd.shortcut-conflict { color: var(--fi-red); border-color: var(--fi-red); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 /* the confirmation modal body — preserves paths and multi-line messages verbatim (the existing .confirm-text is excluded, being multi-line JSX) */
 .confirm-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What a confirm's input check says is wrong with the text (a branch name git would refuse); the confirm is off with it */
+.confirm-check { display: block; margin-top: 4px; color: var(--danger); font-size: 11.5px; }
 
 /* ---------- 테마별 예외 ---------- */
 /* 테마는 CSS 변수 표 하나로 정의되고(core/theme/themes.ts), 그 표로 말할 수 없는 것만 여기 온다.
@@ -4260,3 +4271,300 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .plugin-new-installs { display: flex; flex-direction: column; gap: 4px; }
 .plugin-catalog-unavailable { margin: 0; overflow-wrap: anywhere; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Git panel (git panel design): the diff tab in the work area */
+.git-diff-tab { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.git-diff-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 8px 2px 12px; border-bottom: 1px solid var(--line-soft); background: var(--panel); font-size: 12px; }
+.git-diff-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.git-diff-dir { color: var(--text-faint); }
+.git-diff-name { color: var(--text); }
+.git-diff-side { flex: none; color: var(--text-dim); font-family: var(--mono); font-size: 11px; }
+.git-diff-counts { flex: none; display: inline-flex; gap: 6px; font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+.git-add { color: var(--ok); }
+.git-del { color: var(--danger); }
+.git-spacer { flex: 1; }
+.git-seg { flex: none; display: inline-flex; gap: 4px; }
+.git-seg-btn { display: inline-flex; align-items: center; padding: 2px 10px; background: none; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text-dim); font-size: 11.5px; cursor: pointer; }
+.git-seg-btn:hover { color: var(--text); }
+.git-seg-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.git-seg-btn.on { color: var(--text); border-color: var(--accent); background: var(--elevated); }
+.git-diff-body { flex: 1; min-height: 0; overflow: auto; }
+.git-diff-body .diff-view { max-height: none; border: 0; border-radius: 0; overflow: visible; }
+.git-diff-split .diff-text { width: 50%; }
+.git-diff-split .diff-empty { background: var(--panel); }
+.git-note { margin: 0; padding: 12px; color: var(--text-dim); font-size: 12px; }
+/* G2 (design §7): hunk buttons in a hunk header row, picked lines by their number cells, the picks bar, a refused write */
+.git-hunk-actions { float: right; display: inline-flex; gap: 4px; margin-left: 8px; }
+/* A hunk row is --elevated, the global button's own background: the panel colour and the strong line keep them buttons */
+.git-hunk-actions button { padding: 0 6px; background: var(--panel); border-color: var(--line); font-family: var(--sans); font-size: 11px; line-height: 1.5; white-space: nowrap; }
+.diff-no.pickable { cursor: pointer; }
+.diff-no.pickable:hover { color: var(--text); background: var(--surface-hover); }
+.diff-picked .diff-no { color: var(--text); background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.git-diff-picks { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-bottom: 1px solid var(--line-soft); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); font-size: 12px; }
+.git-diff-picks-count { margin-right: 4px; color: var(--text-dim); }
+.git-diff-picks button { padding: 1px 8px; border-color: var(--line); font-size: 11.5px; }
+.git-write-error { flex: none; padding: 8px 12px; border-bottom: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-ink); font-size: 12px; }
+.git-write-error-text { margin: 0 0 6px; }
+.git-write-error-out { margin: 0 0 6px; padding: 6px 8px; max-height: 160px; overflow: auto; border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 11px; white-space: pre-wrap; }
+.git-write-error-actions { display: flex; gap: 6px; }
+/* Git panel (git panel design §3, board 1): the Git tab's toolbar, sidebar, graph and right column. Buttons here reset
+   the global button rule: rows and list entries read as text, a button only by their hover. */
+.git-body { display: flex; flex-direction: column; }
+.git-host { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.git-panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); font-size: 12px; }
+.git-toolbar { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); }
+.git-main { flex: 1; min-height: 0; display: flex; }
+.git-empty { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; overflow: auto; }
+.git-empty .git-note { padding: 0; }
+.git-empty .git-picker-menu { position: static; box-shadow: none; min-width: 320px; }
+
+/* The picker: the shown repository's name, the menu under it */
+.git-picker { flex: none; position: relative; }
+.git-picker-btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; max-width: 280px; }
+.git-picker-btn .git-picker-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-picker-caret { color: var(--text-faint); font-size: 10px; }
+.git-picker-pop { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; }
+.git-picker-menu {
+  margin: 0; padding: 4px; list-style: none; min-width: 260px; max-width: min(520px, 70vw); max-height: 320px; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm), var(--shadow-lg);
+}
+.git-picker-row { display: flex; align-items: center; border-radius: var(--radius); }
+.git-picker-row:hover { background: var(--surface-hover); }
+.git-picker-item {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 5px 8px; text-align: left;
+  background: none; border: 0; border-radius: var(--radius); color: var(--text);
+}
+.git-picker-item:hover { background: none; }
+.git-picker-item svg { flex: none; color: var(--text-dim); }
+.git-picker-item[aria-checked='true'] .git-picker-name { color: var(--accent); }
+.git-picker-item .git-picker-name { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-picker-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: 11px; }
+.git-picker-row.missing .git-picker-item { opacity: .55; cursor: default; }
+.git-picker-forget { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; padding: 0; background: none; border: 0; color: var(--text-faint); }
+.git-picker-forget:hover { background: none; color: var(--text); }
+.git-picker-sep { height: 1px; margin: 4px 6px; background: var(--line-soft); }
+
+/* Columns the person drags: the sidebar's handle on its right edge, the right column's on its left */
+.git-col { position: relative; flex: none; min-height: 0; display: flex; flex-direction: column; }
+.git-side-col { border-right: 1px solid var(--line-soft); }
+.git-detail-col { border-left: 1px solid var(--line-soft); }
+.git-col-resizer { position: absolute; z-index: 2; top: 0; bottom: 0; width: 5px; cursor: col-resize; background: transparent; }
+.git-col-resizer.right { right: -3px; }
+.git-col-resizer.left { left: -3px; }
+.git-col-resizer:hover, .git-col-resizer:active, .git-col-resizer:focus-visible { background: var(--accent); outline: none; }
+
+/* The sidebar */
+.git-sidebar { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 0; }
+.git-side-head { padding: 8px 12px 2px; font-size: 11px; color: var(--text-faint); }
+.git-side-head:first-child { padding-top: 2px; }
+.git-side-head.with-action { display: flex; align-items: center; padding-right: 8px; }
+.git-side-add {
+  margin-left: auto; width: 18px; height: 18px; padding: 0; display: flex; align-items: center; justify-content: center;
+  background: none; border: 0; border-radius: 4px; color: var(--text-faint);
+}
+.git-side-add:hover, .git-side-add:focus-visible { background: var(--surface-hover); color: var(--text); }
+.git-side-item {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 12px 3px 20px; text-align: left;
+  background: none; border: 0; border-radius: 0; color: var(--text-dim); font-size: 12px;
+}
+.git-side-item:hover { background: var(--surface-hover); color: var(--text); }
+.git-side-item.on { background: var(--elevated); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.git-side-item.current { color: var(--text); font-weight: 600; }
+.git-side-item.nested { padding-left: 32px; }
+.git-side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-side-count { color: var(--warn); }
+.git-side-chip { margin-left: auto; flex: none; font-size: 10.5px; }
+.git-side-chip.uninitialized { color: var(--warn); }
+.git-side-chip.changed { color: var(--accent); }
+.git-side-chip.conflict { color: var(--danger); }
+.git-side-ahead { color: var(--ok); font-weight: 400; }
+.git-side-behind { color: var(--warn); font-weight: 400; }
+.git-side-caret { flex: none; width: 10px; color: var(--text-faint); font-size: 10px; }
+
+/* The graph table */
+.git-graph { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
+/* No overflow: hidden here: the scope's menu opens inside its ancestors and a clipping one would cut it. The right
+   padding is the body's scrollbar gutter, so the headings stay over their cells. */
+.git-graph-head { flex: none; display: flex; align-items: center; height: 28px; padding-right: 10px; font-size: 11px; color: var(--text-faint); border-bottom: 1px solid var(--line-soft); }
+.git-graph-head .git-cell-desc { overflow: visible; }
+.git-graph-head .git-cell-graph { padding-left: 10px; box-sizing: border-box; position: relative; overflow: visible; }
+.git-graph-scope { flex: none; margin-left: auto; padding: 0 6px; }
+.git-graph-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; outline: none; }
+.git-graph-body:focus-visible { box-shadow: inset 0 0 0 1px var(--ring); }
+.git-row { display: flex; align-items: center; height: 26px; color: var(--text); cursor: default; }
+.git-row:hover { background: var(--surface-hover); }
+.git-row.on { background: var(--elevated); box-shadow: inset 2px 0 0 var(--accent); }
+.git-row.working .git-cell-desc { color: var(--text-dim); }
+.git-row.loading .git-cell-desc { color: var(--text-faint); }
+/* The graph column takes the width it needs or the person dragged, and gives way first (down to 56px) when the
+   description would drop under 160px: commit messages are what the table is read for. */
+.git-cell-graph { flex: 0 1 auto; min-width: 56px; height: 26px; overflow: hidden; }
+.git-cell-desc { flex: 1 1 0; min-width: 160px; display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; }
+.git-cell-date { flex: none; width: 112px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.git-cell-author { flex: none; width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.git-cell-hash { flex: none; width: 78px; color: var(--text-faint); font-family: var(--mono); font-size: 11.5px; }
+.git-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A narrow graph keeps the description: the author goes first, then the date, then the hash */
+@container (max-width: 620px) { .git-cell-author { display: none; } }
+@container (max-width: 500px) { .git-cell-date { display: none; } }
+@container (max-width: 380px) { .git-cell-hash { display: none; } }
+.git-graph-cell path { fill: none; stroke-width: 2; }
+.git-graph-cell .git-working-line { stroke: var(--text-faint); stroke-width: 1.6; stroke-dasharray: 3 3; }
+.git-graph-cell .git-working-node { fill: var(--panel); stroke: var(--text-faint); stroke-width: 1.6; }
+.git-chip { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--text-dim); }
+.git-chip.branch { border-color: var(--accent); color: var(--accent); }
+.git-chip.current { font-weight: 600; }
+.git-chip.remote { color: var(--text-dim); }
+.git-chip.tag { border-color: color-mix(in srgb, var(--warn) 55%, transparent); color: var(--warn); }
+.git-chip.head { border-color: var(--danger); color: var(--danger); }
+/* G5b: a file history's rename note, a search's matched text */
+.git-chip.note { max-width: 280px; }
+.git-hit { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inherit; border-radius: 2px; }
+
+/* The right column: a commit's details and files, or the uncommitted changes */
+.git-right { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.git-details { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.git-details-head { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); }
+.git-details-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.git-hash, .git-parent { padding: 0; background: none; border: 0; font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.git-hash:hover, .git-parent:hover { background: none; text-decoration: underline; }
+.git-dim { color: var(--text-dim); }
+.git-faint { color: var(--text-faint); font-size: 11px; }
+.git-message { color: var(--text); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow-y: auto; }
+.git-files-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 12px 2px; font-size: 11px; color: var(--text-faint); font-family: var(--sans); }
+.git-files-head .git-add, .git-files-head .git-del { font-family: var(--mono); }
+/* A stash (design §10): its ref is not a link, its 적용 and 삭제 sit in a row, and the untracked files it took have their own heading */
+.git-stash-ref { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.git-stash-actions { display: flex; gap: 6px; padding: 6px 0 0; }
+.git-files-sub { display: flex; align-items: center; gap: 6px; padding: 8px 12px 2px; font-size: 11px; color: var(--text-faint); font-family: var(--sans); }
+.git-files { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 0 4px; }
+.git-file-row { display: flex; align-items: center; }
+.git-file-row:hover { background: var(--surface-hover); }
+.git-file-row.picked { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.git-file-row.marked { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.git-compare-title { font-weight: 600; color: var(--text); }
+/* G5b (design §10): the toolbar's commit search, and the bar over a search's matches or a file's commits */
+.git-search { flex: 0 1 290px; min-width: 150px; margin-left: auto; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text-faint); }
+.git-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.git-search-icon { flex: none; }
+.git-search-input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 12px; }
+.git-search-input:disabled { cursor: default; }
+.git-search-clear { flex: none; display: inline-flex; align-items: center; padding: 2px; border: 0; background: none; color: var(--text-faint); }
+.git-search-clear:hover { color: var(--text); }
+.git-search-content { flex: none; height: 18px; padding: 0 7px; border: 1px solid var(--line); border-radius: 9px; background: none; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
+.git-search-content.on { border-color: var(--btn-bg); background: var(--btn-bg); color: var(--btn-ink); }
+.git-result-bar { flex: none; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 12px; background: color-mix(in srgb, var(--accent) 8%, transparent); border-bottom: 1px solid var(--line-soft); color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.git-result-icon { flex: none; color: var(--accent); }
+.git-result-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 11.5px; }
+.git-result-failed { color: var(--danger); }
+.git-result-close { flex: none; padding: 2px 10px; font-size: 11.5px; }
+/* G5c (design §10): the blame tab. Rows are 20 px (GitBlameTab BLAME_ROW_H); a run's first row draws its line as a
+   shadow, so every row keeps the height the scroll arithmetic counts. */
+.git-blame-body { flex: 1; min-height: 0; overflow: auto; font-size: 12px; }
+.git-blame-row { display: flex; align-items: center; width: max-content; min-width: 100%; height: 20px; cursor: pointer; white-space: nowrap; }
+.git-blame-row:hover { background: var(--surface-hover); }
+.git-blame-row.first { box-shadow: inset 0 1px 0 var(--line-soft); }
+.git-blame-row.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.git-blame-row.on .git-blame-gutter { box-shadow: inset 2px 0 0 var(--accent); }
+.git-blame-gutter { flex: none; position: sticky; left: 0; z-index: 1; display: flex; align-items: center; gap: 10px; width: 250px; height: 100%; padding: 0 10px; overflow: hidden; background: var(--bg); }
+.git-blame-row:hover .git-blame-gutter { background: color-mix(in srgb, var(--surface-hover) 100%, var(--bg)); }
+.git-blame-row.on .git-blame-gutter { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
+.git-blame-hash { flex: none; color: var(--accent); font-family: var(--mono); font-size: 11.5px; }
+.git-blame-author { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); }
+.git-blame-date { flex: none; color: var(--text-faint); font-size: 11px; }
+.git-blame-uncommitted { color: var(--warn); }
+.git-blame-num { flex: none; width: 52px; padding-right: 10px; text-align: right; color: var(--text-faint); font-family: var(--mono); font-size: 11.5px; }
+.git-blame-text { white-space: pre; tab-size: 4; color: var(--text); font-family: var(--mono); font-size: 12px; }
+.git-blame-history { flex: none; padding: 2px 10px; font-size: 11.5px; }
+.git-file {
+  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 22px; padding: 0 12px; text-align: left;
+  background: none; border: 0; border-radius: 0; color: var(--text); font-size: 12px;
+}
+.git-file:hover { background: none; }
+.git-st { flex: none; width: 12px; font-family: var(--mono); font-weight: 700; color: var(--text-dim); }
+.git-st.st-M, .git-st.st-T { color: var(--warn); }
+.git-st.st-A, .git-st.st-Q { color: var(--ok); }
+.git-st.st-D, .git-st.st-U { color: var(--danger); }
+.git-st.st-R, .git-st.st-C { color: var(--accent); }
+.git-file-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-file-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
+.git-file-counts { flex: none; font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+.git-working-group + .git-working-group { margin-top: 6px; }
+/* G2 (design §7): a row's stage, unstage and discard buttons, the lists' 모두 buttons, the toolbar's 커밋 and 버리기 */
+.git-file-actions { flex: none; display: inline-flex; gap: 2px; padding-right: 8px; }
+.git-act { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 18px; padding: 0; background: none; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--text-faint); }
+.git-act:hover:not(:disabled) { color: var(--text); background: var(--elevated); border-color: var(--line); }
+.git-file-row:hover .git-act { color: var(--text-dim); }
+.git-act.git-act-text { width: auto; padding: 0 6px; font-size: 11px; }
+/* Buttons keep their width and one line; when the row is short the search box gives way first, then the running line */
+.git-tool { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+.git-toolbar-running { min-width: 0; display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; color: var(--text-dim); font-size: 11.5px; }
+.git-toolbar-running-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* G3 (design §8): the counts beside Pull and Push, the running fetch's 취소, and the Pull and Push dialogs */
+.git-tool-count { color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+.git-toolbar-cancel { flex: none; padding: 1px 8px; font-size: 11.5px; white-space: nowrap; }
+.modal.git-pull-dialog label.check-small, .modal.git-push-dialog label.check-small, .modal.git-stash-dialog label.check-small { align-self: flex-start; }
+.git-dialog-agents { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); }
+.git-dialog-agents .modal-hint { color: var(--warn-ink); }
+.modal.git-push-dialog { width: 520px; }
+.git-push-branches { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--bg); }
+.modal .git-push-branches label.check-small { align-self: flex-start; opacity: 1; font-size: 12px; }
+.git-push-branch { font-family: var(--mono); white-space: nowrap; }
+.modal.git-tag-dialog { width: 460px; }
+.modal.git-remote-dialog { width: 420px; }
+.git-remote-url { font-family: var(--mono); }
+/* G5e (board G5e 4): the Git-flow dialogs; setup sets its six names two to a row */
+.modal.git-flow-dialog { width: 440px; }
+.modal.git-flow-setup { width: 500px; }
+.git-flow-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.git-flow-grid .confirm-input, .git-flow-tag { font-family: var(--mono); }
+.modal.git-flow-dialog label.check-small { align-self: flex-start; opacity: 1; font-size: 12.5px; }
+.modal.git-reset-dialog { width: 500px; }
+.git-reset-modes { display: flex; flex-direction: column; gap: 6px; }
+.modal .git-reset-modes label.check-small { align-self: flex-start; opacity: 1; font-size: 12.5px; }
+.git-tag-message { padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 12px; line-height: 1.45; resize: vertical; }
+.git-tag-message:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+/* G5d (design §10, board G5d 1): the interactive rebase dialog. Rows grow with a reword's box; the list scrolls past
+   half the window. */
+.git-rebase-dialog { width: 760px; max-width: calc(100vw - 48px); }
+.git-rebase-list { max-height: 50vh; overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); }
+.git-rebase-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 8px; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.git-rebase-row:last-child { border-bottom: none; }
+.git-rebase-row.over { box-shadow: inset 0 2px 0 var(--accent); }
+.git-rebase-grip { flex: none; display: flex; color: var(--text-faint); cursor: grab; }
+.git-rebase-action { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 160px; height: 24px; padding: 0 8px; font-size: 12px; }
+.git-rebase-hash { flex: none; width: 66px; color: var(--accent); font-family: var(--mono); font-size: 11.5px; }
+.git-rebase-msg { flex: 1; min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.git-rebase-row.drop .git-rebase-hash { color: var(--text-faint); }
+.git-rebase-row.drop .git-rebase-msg { color: var(--text-faint); text-decoration: line-through; }
+.git-rebase-edit { flex: 1; min-width: 0; padding: 3px 8px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-size: 12px; line-height: 1.45; resize: vertical; }
+.git-rebase-edit:focus { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.git-rebase-arrows { flex: none; display: flex; gap: 2px; }
+.git-rebase-arrows button { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; }
+.git-rebase-legend { margin: 0; color: var(--text-faint); font-size: 11.5px; line-height: 1.6; }
+.git-rebase-refusal { margin: 0; color: var(--danger); font-size: 12px; }
+.git-rebase-warn { margin: 0; padding: 6px 8px; border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn-ink); font-size: 12px; line-height: 1.45; }
+.git-agent-bar { flex: none; display: flex; flex-direction: column; border-bottom: 1px solid var(--warn-line); background: var(--warn-bg); }
+.git-agent-row { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 10px 2px 12px; color: var(--warn-ink); font-size: 12px; }
+.git-agent-row + .git-agent-row { border-top: 1px solid var(--warn-line); }
+.git-agent-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-agent-row button { flex: none; padding: 1px 8px; font-size: 11.5px; }
+.git-op-bar { flex: none; display: flex; flex-direction: column; border-bottom: 1px solid var(--info-line); background: var(--info-bg); }
+.git-op-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 2px 10px 2px 12px; font-size: 12px; }
+.git-op-name { flex: none; color: var(--info); font-weight: 600; }
+.git-op-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.git-op-row button { flex: none; padding: 1px 10px; font-size: 11.5px; }
+.git-op-row button.danger { color: var(--danger); border-color: var(--danger); }
+.git-op-sides { padding: 0 12px 5px; color: var(--text-dim); font-size: 11.5px; }
+.git-commit { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--line-soft); }
+.git-commit .git-write-error { margin: -8px -12px 0; }
+.git-commit-text { min-height: 64px; max-height: 40vh; resize: vertical; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 12px; line-height: 1.45; }
+.git-commit-text:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.git-commit-text::placeholder { color: var(--text-faint); }
+.git-commit-warn { margin: 0; color: var(--warn-ink); font-size: 11.5px; }
+/* 마지막 커밋 수정 and 커밋 후 바로 push on a row of their own, so the hint and 커밋 keep theirs in a narrow column */
+.git-commit-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.git-commit-row { display: flex; align-items: center; gap: 8px; }
+.git-commit-amend { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; cursor: pointer; }
+.git-commit-hint { color: var(--text-faint); font-size: 11px; }
+.git-hint { flex: none; padding: 6px 12px; border-top: 1px solid var(--line-soft); font-size: 11px; color: var(--text-faint); }

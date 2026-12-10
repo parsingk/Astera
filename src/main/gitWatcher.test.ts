@@ -193,6 +193,35 @@ describe('GitWatcher', () => {
     expect(await waitFor(() => hits > 0)).toBe(true)
   })
 
+  it('refs 를 켜면 브랜치·태그와 다른 워크트리의 커밋에도 emit한다 (Git 패널)', async () => {
+    const repo = await makeRepo()
+    const wt = path.join(repo, '..', `wt-gr-${path.basename(repo)}`)
+    gitSync(repo, ['worktree', 'add', '-b', 'gr-feat', wt])
+    let hits = 0
+    const w = new GitWatcher(() => hits++, undefined, { refs: true })
+    watchers.push(w)
+    await w.watch(repo)
+    gitSync(repo, ['branch', 'gr-new'])
+    expect(await waitFor(() => hits > 0)).toBe(true)
+    hits = 0
+    gitSync(repo, ['tag', 'gr-tag'])
+    expect(await waitFor(() => hits > 0)).toBe(true)
+    hits = 0
+    gitSync(wt, ['commit', '--allow-empty', '-m', 'in the other tree'])
+    expect(await waitFor(() => hits > 0)).toBe(true)
+    gitSync(repo, ['worktree', 'remove', '--force', wt])
+  })
+
+  it('refs 를 켜지 않으면 브랜치를 만들어도 emit하지 않는다 (탐색기)', async () => {
+    const repo = await makeRepo()
+    let hits = 0
+    const w = new GitWatcher(() => hits++)
+    watchers.push(w)
+    await w.watch(repo)
+    gitSync(repo, ['branch', 'quiet'])
+    expect(await waitFor(() => hits > 0, 1200)).toBe(false)
+  })
+
   it('git fetch는 HEAD를 옮기지 않으므로 emit하지 않는다', async () => {
     const repo = await makeRepo()
     await addOrigin(repo)

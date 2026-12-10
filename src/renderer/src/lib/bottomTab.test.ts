@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { shownBottomTab } from './bottomTab'
+import { shownBottomTab, tabAfterProjectChange } from './bottomTab'
 
-const project = { runAvailable: true, kubeAvailable: true, problemsAvailable: true, testsAvailable: true, terminalIds: [] as string[] }
+const project = { runAvailable: true, kubeAvailable: true, gitAvailable: true, problemsAvailable: true, testsAvailable: true, terminalIds: [] as string[] }
 const home = { ...project, runAvailable: false }
 
 describe('shownBottomTab', () => {
@@ -14,6 +14,18 @@ describe('shownBottomTab', () => {
 
   it('falls back to Run when the Kubernetes tab is gone', () => {
     expect(shownBottomTab({ ...project, kubeAvailable: false, wanted: 'kube' })).toBe('run')
+  })
+
+  // Git panel design §2: without git there is no Git tab, and a saved choice of it falls back as the Kubernetes tab does.
+  it('git falls back like kube when git is not installed', () => {
+    expect(shownBottomTab({ ...project, gitAvailable: false, wanted: 'git' })).toBe('run')
+    expect(shownBottomTab({ ...project, wanted: 'git' })).toBe('git')
+  })
+
+  // The Git tab shows any repository, the project's or one opened from the folder dialog, so it belongs to no project.
+  it('git shows as is without a project', () => {
+    expect(shownBottomTab({ ...home, wanted: 'git', terminalIds: ['t1'] })).toBe('git')
+    expect(shownBottomTab({ ...home, gitAvailable: false, wanted: 'git', terminalIds: ['t1'] })).toBe('t1')
   })
 
   // Final review I1: Layout: Agent Review, or a saved preset, asks for the Problems tab while it is turned off
@@ -45,5 +57,19 @@ describe('shownBottomTab', () => {
     expect(shownBottomTab({ ...home, wanted: 'run' })).toBe('kube')
     expect(shownBottomTab({ ...home, kubeAvailable: false, wanted: 'run' })).toBe('run')
     expect(shownBottomTab({ ...home, kubeAvailable: false, wanted: 'kube' })).toBe('run')
+  })
+})
+
+// The screen check: on the Git tab, switching to a session in another folder put the panel on Run. A project change
+// keeps the tabs that belong to no project (Git and Tests were missing from that list) and drops another project's
+// terminal.
+describe('tabAfterProjectChange', () => {
+  it('keeps the tabs that belong to no project', () => {
+    for (const id of ['run', 'kube', 'git', 'problems', 'tests', 'kubelog:1', 'kubeshell:1']) expect(tabAfterProjectChange(id, [])).toBe(id)
+  })
+
+  it('keeps a terminal of the new project and drops one of the old', () => {
+    expect(tabAfterProjectChange('t1', ['t1'])).toBe('t1')
+    expect(tabAfterProjectChange('t9', ['t1'])).toBe('run')
   })
 })

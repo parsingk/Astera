@@ -102,6 +102,8 @@ const render = ({
       kubeCluster: (switcher: React.ReactNode) => React.createElement('div', { className: 'cluster-marker' }, switcher),
       kubeForwardCount,
       kubeForward: (switcher: React.ReactNode) => React.createElement('div', { className: 'forward-marker' }, switcher),
+      gitAvailable: false,
+      gitHost: {} as HTMLElement,
       logTabs,
       onCloseLogTab: noop,
       // A static render attaches no refs: the host only has to be there.

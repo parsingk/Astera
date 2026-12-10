@@ -47,6 +47,7 @@ export type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
 import type { RollConfig } from './rolling/types'
 export type { RollConfig } from './rolling/types'
 import type { GitState } from './git/status'
+import type { GitAmendInfo, GitBranchCreate, GitCheckoutRequest, GitCommitDetail, GitDiffReply, GitDiffTarget, GitLinesRequest, GitLogPage, GitOperation, GitOperationKind, GitOperationStop, GitPullRequest, GitPushRequest, GitRefTarget, GitRemoteAdd, GitRemoteRef, GitResetLoss, GitResetMode, GitSearchReply, GitSearchRequest, GitFileHistory, GitCompare, GitBlame, GitRebasePlan, GitRebaseRequest, GitSidebarRefs, GitStashDetail, GitStashSave, GitStashTarget, GitStatusSummary, GitSubmodule, GitFlowConfig, GitFlowFinish, GitFlowStart, GitFlowState, GitTagCreate, GitWorkTree, GitWriteEvent, GitWriteReply, OpenedRepo } from './git/panelTypes'
 export type { GitState } from './git/status'
 import type { GhProbe, RepoPrSnapshot } from './github/types'
 export type { GhProbe, PrChecks, PrInfo, PrState, RepoPrSnapshot, GhStatusKind } from './github/types'
@@ -999,6 +1000,10 @@ export interface CoreEvents {
   /** Progress of one explorer delete or copy that carried an opId, about 4 a second (core/files/fileOpProgress.ts). */
   'files:opProgress': FileOpEvent
   'git:changed': void // index/HEAD changes in the git dir, e.g. a commit from a session terminal — triggers a tree state refresh
+  /** The Git panel's work tree changed (its index, HEAD or refs): the panel, the status bar item and open diff tabs read again. */
+  'gitPanel:changed': void
+  /** A Git panel write started in a repository, or its writes ended (kind null). */
+  'gitPanel:write': GitWriteEvent
   /** One repository's PR snapshot was refreshed (or marked stale by the rate-limit breaker).
    *  The whole snapshot rides along — the renderer replaces, never merges. */
   'github:prs-updated': { repoRoot: string; snapshot: RepoPrSnapshot }
@@ -1862,6 +1867,133 @@ export interface CoreApi {
     status(root: string): Promise<Record<string, GitState> | null>
     watch(root: string): Promise<void> // start or replace watching the git dir's index and HEAD — emits 'git:changed'
     unwatch(): Promise<void>
+  }
+  /** The Git panel (git panel design §2). A root is a work tree top main answered (repoOf, workTrees, opened, openRepo);
+   *  any other root is refused unless the path guard allows it. Reads answer null when git cannot. */
+  gitPanel: {
+    probe(): Promise<{ installed: boolean }>
+    /** The repository holding a project folder the path guard allows. */
+    repoOf(projectPath: string): Promise<{ root: string } | { notRepo: true }>
+    workTrees(root: string): Promise<GitWorkTree[] | null>
+    /** The opened repositories, most recently used first. */
+    opened(): Promise<OpenedRepo[]>
+    /** main's folder dialog; null when cancelled. The only way to add an opened repository. */
+    openRepo(): Promise<{ root: string } | { notRepo: true } | null>
+    forget(root: string): Promise<void>
+    use(root: string): Promise<void>
+    status(root: string): Promise<GitStatusSummary | null>
+    /** `count`: rows wanted, a page at least and GIT_LOG_MAX_COUNT at most (a refresh reads back what was shown). */
+    log(root: string, page: { skip: number; scope: 'all' | 'current'; count?: number }): Promise<GitLogPage | null>
+    refs(root: string): Promise<GitSidebarRefs | null>
+    detail(root: string, hash: string): Promise<GitCommitDetail | null>
+    /** A stash by its commit hash (any commit with two or three parents reads as one); null for any other commit. */
+    stashDetail(root: string, hash: string): Promise<GitStashDetail | null>
+    diff(target: GitDiffTarget): Promise<GitDiffReply | null>
+    /** Start or replace watching a work tree: emits 'gitPanel:changed'. */
+    watch(root: string): Promise<void>
+    unwatch(): Promise<void>
+    // Writes (design §7): one at a time per repository; each emits 'gitPanel:write' as it starts and when the queue ends.
+    stage(root: string, paths: string[] | 'all'): Promise<GitWriteReply>
+    unstage(root: string, paths: string[] | 'all'): Promise<GitWriteReply>
+    /** Tracked files restored, untracked ones to the system trash. Ask the person first. */
+    discard(root: string, paths: string[]): Promise<GitWriteReply>
+    /** Picked rows of the diff the person saw; `stale` when it changed since. */
+    applyLines(root: string, req: GitLinesRequest): Promise<GitWriteReply>
+    commit(root: string, req: { message: string; amend: boolean }): Promise<GitWriteReply>
+    /** null before the first commit. */
+    amendInfo(root: string): Promise<GitAmendInfo | null>
+    // Remotes, branches and tags (design §8). A remote is one `git remote` lists; names are ones git takes.
+    /** Every remote, or the one named; the only write that can be cancelled. */
+    fetch(root: string, o: { prune: boolean; remote?: string }): Promise<GitWriteReply>
+    /** Stops the root's running and waiting fetches; each answers `cancelled`. */
+    cancelFetch(root: string): Promise<void>
+    /** Whether Pull rebases by default (`pull.rebase`). */
+    pullRebase(root: string): Promise<boolean>
+    pull(root: string, req: GitPullRequest): Promise<GitWriteReply>
+    /** `rejected` when the remote has commits this push lacks, or a lease went stale. */
+    push(root: string, req: GitPushRequest): Promise<GitWriteReply>
+    /** Ask the person first. */
+    deleteRemoteRef(root: string, ref: GitRemoteRef): Promise<GitWriteReply>
+    /** Adds a remote without fetching it (design §10). */
+    addRemote(root: string, req: GitRemoteAdd): Promise<GitWriteReply>
+    renameRemote(root: string, req: { from: string; to: string }): Promise<GitWriteReply>
+    /** Ask the person first: its remote-tracking branches go with it. */
+    removeRemote(root: string, name: string): Promise<GitWriteReply>
+    /** `exists` when a local branch of that name tracks something else. */
+    checkout(root: string, req: GitCheckoutRequest): Promise<GitWriteReply>
+    /** start: HEAD or a commit hash. */
+    createBranch(root: string, req: GitBranchCreate): Promise<GitWriteReply>
+    renameBranch(root: string, req: { from: string; to: string }): Promise<GitWriteReply>
+    /** force for a branch git calls not merged. Ask the person first. */
+    deleteBranch(root: string, req: { name: string; force: boolean }): Promise<GitWriteReply>
+    /** message '' makes a lightweight tag. */
+    createTag(root: string, req: GitTagCreate): Promise<GitWriteReply>
+    /** The local tag only. Ask the person first. */
+    deleteTag(root: string, name: string): Promise<GitWriteReply>
+    // Merge, rebase, cherry-pick, revert, reset and conflicts (design §9).
+    /** The merge, rebase, cherry-pick or revert stopped part way; null when none is. */
+    operation(root: string): Promise<GitOperation | null>
+    /** What a hard reset to `hash` loses besides uncommitted changes: the commits it takes off the current branch, and
+     *  the untracked files it writes over. */
+    leaving(root: string, hash: string): Promise<GitResetLoss | null>
+    /** The target into the current branch; `conflicts` when it stops on them. noFf: a merge commit even when it could fast-forward. */
+    merge(root: string, req: { target: GitRefTarget; noFf: boolean }): Promise<GitWriteReply>
+    /** The current branch replayed onto the target; `conflicts` when it stops on them. */
+    rebase(root: string, target: GitRefTarget): Promise<GitWriteReply>
+    cherryPick(root: string, hash: string): Promise<GitWriteReply>
+    revert(root: string, hash: string): Promise<GitWriteReply>
+    /** Hard throws away uncommitted changes: ask the person first. */
+    reset(root: string, req: { hash: string; mode: GitResetMode }): Promise<GitWriteReply>
+    /** `moved` when `kind` is not what is in progress. A merge commits with git's message. */
+    continueOperation(root: string, kind: GitOperationKind): Promise<GitWriteReply>
+    /** Ask the person first. */
+    abortOperation(root: string, kind: GitOperationKind): Promise<GitWriteReply>
+    /** Not for a merge. Ask the person first. `moved` when the repository stands elsewhere than `shown` (stopOf). */
+    skipOperation(root: string, shown: GitOperationStop): Promise<GitWriteReply>
+    /** The person's pick for what the panel shows in progress (`kind`, null for none; main maps it to git's side);
+     *  `moved` when that changed or the file is no longer conflicted; `edited` when the file was changed by hand,
+     *  unless force. */
+    resolveSide(root: string, req: { path: string; pick: 'mine' | 'other'; kind: GitOperationKind | null; force: boolean }): Promise<GitWriteReply>
+    /** `markers` when the file still holds conflict markers, unless force. */
+    markResolved(root: string, req: { path: string; force: boolean }): Promise<GitWriteReply>
+    /** `nothing` when git saved no stash (only untracked files changed and they were left out); `moved` when a merge,
+     *  cherry-pick, revert or rebase is in progress. */
+    stashSave(root: string, req: GitStashSave): Promise<GitWriteReply>
+    /** Apply, or pop when `drop`, by the stash's hash. `moved` when the ref now names another stash; `stashConflicts`
+     *  when it stopped on conflicts (the stash is kept then, even for a pop). */
+    applyStash(root: string, req: GitStashTarget & { drop: boolean }): Promise<GitWriteReply>
+    /** Ask the person first. `moved` when the ref now names another stash. */
+    dropStash(root: string, req: GitStashTarget): Promise<GitWriteReply>
+    /** Stash every change, untracked files too, then the checkout; a checkout that still fails puts everything back, or
+     *  answers `stashKept` when it could not. `moved` when a merge, cherry-pick, revert or rebase is in progress. */
+    stashSwitch(root: string, req: { checkout: GitCheckoutRequest; message: string }): Promise<GitWriteReply>
+    /** Commits whose message or author holds the text or whose hash starts with it, and with content those that added
+     *  or removed it (design §10); null when git gave no answer. */
+    search(root: string, req: GitSearchRequest): Promise<GitSearchReply | null>
+    /** One file's commits across renames, with the path it had in each. */
+    fileHistory(root: string, req: { path: string; scope: 'all' | 'current' }): Promise<GitFileHistory | null>
+    /** What changed from one commit (the older) to another. */
+    compare(root: string, req: { from: string; to: string }): Promise<GitCompare | null>
+    /** A file's blame at a commit or in the work tree (design §10); null when the revision has no such file. */
+    blame(root: string, req: { rev: string | 'working'; path: string }): Promise<GitBlame | null>
+    /** The commits above a base on the current branch, oldest first, or why none can be rebased (design §10). */
+    rebasePlan(root: string, req: { base: string }): Promise<GitRebasePlan | null>
+    /** The interactive rebase the dialog made; `moved` when HEAD, the branch or the commits changed since. */
+    interactiveRebase(root: string, req: GitRebaseRequest): Promise<GitWriteReply>
+    /** The submodules the index records, with each one's state (design §10); null when git gave no answer. */
+    submodules(root: string): Promise<GitSubmodule[] | null>
+    /** 초기화와 업데이트 of one submodule the list holds. */
+    updateSubmodule(root: string, path: string): Promise<GitWriteReply>
+    /** Adds a checked out submodule to the opened repositories; null when it has none. */
+    openSubmodule(root: string, path: string): Promise<{ root: string } | null>
+    /** The git-flow settings and a finish that stopped part way (design §10); null when git gave no answer. */
+    flow(root: string): Promise<GitFlowState | null>
+    setupFlow(root: string, cfg: GitFlowConfig): Promise<GitWriteReply>
+    startFlow(root: string, req: GitFlowStart): Promise<GitWriteReply>
+    /** Merges, tags and deletes; `moved` unless HEAD is on the branch or a stopped finish is the same one. */
+    finishFlow(root: string, req: GitFlowFinish): Promise<GitWriteReply>
+    /** Forgets a stopped finish. */
+    forgetFlow(root: string): Promise<GitWriteReply>
   }
   run: {
     // Running a project's configurations and stopping its runs. start and list go through assertAllowedPath, which permits only

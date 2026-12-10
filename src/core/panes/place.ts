@@ -26,10 +26,11 @@ import {
   type PaneLeaf,
   type PaneNode
 } from './tree'
-import { kubeTab, mediaTab, parseTab, pluginTab } from './tabId'
+import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseTab, pluginTab } from './tabId'
 import { foldPathCase, runtimePlatform } from '../files/paths'
 import { isSubPath } from '../files/ops'
 import type { ObjectRef } from '../kube/cluster/types'
+import type { GitBlameTarget, GitDiffTarget } from '../git/panelTypes'
 
 export type PlaceResult = {
   root: PaneNode
@@ -190,6 +191,17 @@ export function placeKubeTab(root: PaneNode | null, ref: ObjectRef, opts: PlaceO
  *  second run of the plugin's command brings its panel forward, by the kube tab's rule. */
 export function placePluginTab(root: PaneNode | null, pluginId: string, panelId: string, opts: PlaceOptions = {}): PlaceResult {
   return placeOnce(root, pluginTab(pluginId, panelId), opts)
+}
+
+/** Opens a file's diff from the Git panel, or focuses the tab already showing it, by the kube tab's rule (git panel
+ *  design §6). */
+export function placeGitDiffTab(root: PaneNode | null, t: GitDiffTarget, opts: PlaceOptions = {}): PlaceResult {
+  return placeOnce(root, gitDiffTab(t), opts)
+}
+
+/** Opens a file's blame from the Git panel, or focuses the tab already showing it (design §10). */
+export function placeGitBlameTab(root: PaneNode | null, t: GitBlameTarget, opts: PlaceOptions = {}): PlaceResult {
+  return placeOnce(root, gitBlameTab(t), opts)
 }
 
 /** The tab `id` brought forward where it already is, else placed by placeTab. */

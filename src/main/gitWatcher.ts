@@ -1,6 +1,6 @@
 import chokidar, { type FSWatcher } from 'chokidar'
 import path from 'node:path'
-import { gitDir } from '../core/worktrees/git'
+import { git, gitDir } from '../core/worktrees/git'
 
 /** The git files that require a status refresh — index writes (add, commit) and HEAD moves (branch switch, commit). */
 const WATCHED = new Set(['index', 'HEAD'])
@@ -32,15 +32,22 @@ const LOGS_HEAD = path.join('logs', 'HEAD')
  */
 export class GitWatcher {
   private watcher: FSWatcher | null = null
+  /** With `refs`: the common git dir's refs/ and packed-refs (see the constructor). */
+  private refsWatcher: FSWatcher | null = null
   private dir: string | null = null
   private ops: Promise<void> = Promise.resolve()
   // Releases a doWatch that is still waiting for chokidar's `ready` — see close(). Resolving an
   // already-settled promise is a no-op, so a stale call costs nothing.
   private releaseWait: () => void = () => {}
 
+  /** `refs`: also emit when a ref moves (a branch or tag made, moved or deleted, a fetch that moved a remote branch, a
+   *  commit in a linked worktree). The Git panel's history shows every ref; the explorer's file colours need none, so
+   *  it leaves this off and a fetch stays quiet there. Refs live in the common git dir, which a linked worktree's own
+   *  git dir is not. */
   constructor(
     private emit: () => void,
-    private log: (m: string) => void = () => {}
+    private log: (m: string) => void = () => {},
+    private opts: { refs?: boolean } = {}
   ) {}
 
   watch(treeRoot: string): Promise<void> {
@@ -88,6 +95,28 @@ export class GitWatcher {
     watcher.on('error', (e) =>
       this.log(`git watch error: ${e instanceof Error ? e.message : String(e)}`)
     )
+    const waits = [this.ready(watcher)]
+    const common = this.opts.refs ? await commonDir(treeRoot) : null
+    if (common) {
+      const refs = chokidar.watch(common, {
+        ignoreInitial: true,
+        // The common dir itself, packed-refs, and refs/ with everything below it; nothing else (objects, logs, ...)
+        ignored: (p: string) => {
+          const rel = path.relative(common, p)
+          return !(rel === '' || rel === 'packed-refs' || rel === 'refs' || rel.startsWith('refs' + path.sep))
+        },
+        awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 50 }
+      })
+      this.refsWatcher = refs
+      for (const kind of ['add', 'change', 'unlink'] as const) refs.on(kind, () => this.emit())
+      refs.on('error', (e) => this.log(`git refs watch error: ${e instanceof Error ? e.message : String(e)}`))
+      waits.push(this.ready(refs))
+    }
+    await Promise.all(waits)
+  }
+
+  /** Settles once `watcher` is watching. */
+  private ready(watcher: FSWatcher): Promise<void> {
     // chokidar registers its watches asynchronously and emits `ready` only once the initial scan has
     // registered them; until then the watcher object exists but nothing is listening, so a write in
     // that gap produces no event at all. Returning here without waiting would report a watcher that
@@ -99,8 +128,12 @@ export class GitWatcher {
     // that fails emits `error` and never reaches `ready`, and close() drops every listener on the
     // watcher (chokidar's close() calls removeAllListeners), which is why it releases the wait
     // itself rather than relying on an event that can no longer arrive.
-    await new Promise<void>((resolve) => {
-      this.releaseWait = resolve
+    return new Promise<void>((resolve) => {
+      const release = this.releaseWait
+      this.releaseWait = () => {
+        release()
+        resolve()
+      }
       const done = (): void => {
         watcher.off('ready', done)
         watcher.off('error', done)
@@ -113,8 +146,17 @@ export class GitWatcher {
 
   async close(): Promise<void> {
     this.releaseWait()
+    this.releaseWait = () => {}
     await this.watcher?.close().catch(() => {})
+    await this.refsWatcher?.close().catch(() => {})
     this.watcher = null
+    this.refsWatcher = null
     this.dir = null
   }
+}
+
+/** The git dir refs live in: the repository's own for a linked worktree. */
+async function commonDir(treeRoot: string): Promise<string | null> {
+  const r = await git(['rev-parse', '--git-common-dir'], { cwd: treeRoot })
+  return r.ok && r.stdout ? path.resolve(treeRoot, r.stdout) : null
 }

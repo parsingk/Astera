@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab } from './tabId'
+import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab } from './tabId'
+import type { GitDiffTarget } from '../git/panelTypes'
 
 describe('tabId', () => {
   it('세션 탭 id를 만들고 되읽는다', () => {
@@ -95,5 +96,74 @@ describe('tabId', () => {
     expect(parsePluginTab(':hello')).toBeNull()
     expect(parsePluginTab('hello-panel:')).toBeNull()
     expect(parsePluginTab('a:b:c')).toBeNull()
+  })
+})
+
+describe('git diff tabs', () => {
+  const BS = String.fromCharCode(92)
+  const target: GitDiffTarget = { root: `D:${BS}r`, side: { commit: 'abc1234' }, path: 'a/한 b.ts', oldPath: 'a/c.ts' }
+
+  it('a git diff tab round-trips a Windows root, a commit side and a rename', () => {
+    const id = gitDiffTab(target)
+    expect(id.startsWith('git:')).toBe(true)
+    expect(parseTab(id)).toEqual({ kind: 'git', id: id.slice(4) })
+    expect(parseGitDiffTab(id.slice(4))).toEqual(target)
+  })
+
+  it('round-trips the working and staged sides without a rename', () => {
+    for (const side of ['working', 'staged'] as const) {
+      const t: GitDiffTarget = { root: '/repo', side, path: 'x/y z.txt' }
+      expect(parseGitDiffTab(gitDiffTab(t).slice(4))).toEqual(t)
+    }
+  })
+
+  it('the same diff makes the same id and another side another id', () => {
+    expect(gitDiffTab({ root: '/r', side: 'working', path: 'a' })).toBe(gitDiffTab({ root: '/r', side: 'working', path: 'a' }))
+  })
+
+  it('round trips a diff between two commits and refuses a half range', () => {
+    const t = { root: 'C:/r', side: { commit: 'b'.repeat(40), base: 'a'.repeat(40) }, path: 'x.ts' }
+    expect(parseGitDiffTab(gitDiffTab(t).slice(4))).toEqual(t)
+    expect(gitDiffTab(t)).not.toBe(gitDiffTab({ ...t, side: { commit: 'b'.repeat(40) } }))
+    expect(parseGitDiffTab(['C:/r', 'c:abcd..', 'x.ts', ''].map(encodeURIComponent).join('/'))).toBe(null)
+    expect(parseGitDiffTab(['C:/r', 'c:..abcd', 'x.ts', ''].map(encodeURIComponent).join('/'))).toBe(null)
+    expect(gitDiffTab({ root: '/r', side: 'working', path: 'a' })).not.toBe(gitDiffTab({ root: '/r', side: 'staged', path: 'a' }))
+  })
+
+  it('refuses what gitDiffTab did not make', () => {
+    expect(parseGitDiffTab('x')).toBeNull()
+    expect(parseGitDiffTab('%E0%A4%A/working/a/')).toBeNull()
+    expect(parseGitDiffTab('%2Fr/other/a/')).toBeNull()
+    expect(parseGitDiffTab('%2Fr/c%3Azz/a/')).toBeNull()
+    expect(parseGitDiffTab('/working//')).toBeNull()
+  })
+})
+
+describe('gitBlameTab', () => {
+  const h = 'ab12'.repeat(10)
+  it('round trips a work tree blame and a commit blame, a Windows root and a path with spaces and #', () => {
+    for (const t of [
+      { root: 'C:\\work\\repo', rev: 'working' as const, path: 'src/a b#1.ts' },
+      { root: '/r', rev: h, path: 'x/y.ts' }
+    ]) {
+      const id = gitBlameTab(t)
+      expect(id.startsWith('git:')).toBe(true)
+      expect(parseGitBlameTab(id.slice(4))).toEqual(t)
+    }
+  })
+
+  it('is not a diff tab, and a diff tab is not a blame tab', () => {
+    const blame = gitBlameTab({ root: '/r', rev: 'working', path: 'a' }).slice(4)
+    expect(parseGitDiffTab(blame)).toBeNull()
+    expect(parseGitBlameTab(gitDiffTab({ root: '/r', side: 'working', path: 'a' }).slice(4))).toBeNull()
+    expect(parseGitBlameTab(gitDiffTab({ root: '/r', side: { commit: h }, path: 'a' }).slice(4))).toBeNull()
+  })
+
+  it('refuses a revision that is not a hash, a fourth part, and an empty root or path', () => {
+    expect(parseGitBlameTab('%2Fr/b%3AHEAD/a/')).toBeNull()
+    expect(parseGitBlameTab('%2Fr/b%3Aworking/a/old')).toBeNull()
+    expect(parseGitBlameTab('/b%3Aworking/a/')).toBeNull()
+    expect(parseGitBlameTab('%2Fr/b%3Aworking//')).toBeNull()
+    expect(parseGitBlameTab('%2Fr/b%3Aworking/a')).toBeNull()
   })
 })

@@ -328,6 +328,17 @@ import { decideStart } from '../core/run/instances'
 import { createGithubPrs } from './githubPrs'
 import { registerHiggsfieldIpc } from './higgsfield'
 import { registerKubeIpc } from './kube/ipc'
+import { registerGitPanelIpc } from './git/ipc'
+import * as gitPanelReads from './git/reads'
+import * as gitPanelWrites from './git/writes'
+import * as gitPanelRemotes from './git/remotes'
+import * as gitPanelRefWrites from './git/refWrites'
+import * as gitPanelOperations from './git/operations'
+import * as gitPanelStash from './git/stash'
+import * as gitPanelHistory from './git/history'
+import * as gitPanelRebase from './git/interactiveRebase'
+import * as gitPanelSubmodules from './git/submodules'
+import * as gitPanelFlow from './git/gitflow'
 import { createKubeService } from './kube/service'
 import { createRealKubeDeps, kubeEnv, kubectlDisplayPath } from './kube/runtime'
 import { createClusterReads } from './kube/cluster'
@@ -6206,6 +6217,36 @@ export function registerIpc(
     await gitWatcher.watch(root)
   })
   ipcMain.handle('git.unwatch', () => gitWatcher.unwatch())
+
+  // ---- The Git panel (git panel design §2). Its own watcher, which also sees refs move (the history shows every ref):
+  // the explorer's above lives and dies with the explorer pane, and the panel may show another work tree than the
+  // explorer's.
+  const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined), undefined, { refs: true })
+  registerGitPanelIpc(ipcMain, {
+    assertAllowedPath,
+    opened: core.gitOpenedRepos,
+    pickFolder: async () => {
+      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
+      return r.canceled ? null : (r.filePaths[0] ?? null)
+    },
+    watcher: gitPanelWatcher,
+    reads: gitPanelReads,
+    writes: gitPanelWrites,
+    remotes: gitPanelRemotes,
+    refWrites: gitPanelRefWrites,
+    operations: gitPanelOperations,
+    stash: gitPanelStash,
+    history: gitPanelHistory,
+    rebase: gitPanelRebase,
+    submodules: gitPanelSubmodules,
+    flow: gitPanelFlow,
+    trash: (p) => shell.trashItem(p),
+    onWrite: (e) => send('gitPanel:write', e),
+    // Only "git could not be started" means it is missing; any answer from git, even a failure, means it is there.
+    gitInstalled: async () => (await git(['--version'], { timeoutMs: 10_000 })).errorCode !== 'ENOENT',
+    presence: (p) => worktreePresence.refresh(p)
+  })
+  onNewDocument.push(() => void gitPanelWatcher.unwatch())
 
   // ---- File operations. Validation runs a second time through the same pure module the renderer uses
   // (ops.ts) — this is a trust boundary.

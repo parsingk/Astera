@@ -161,7 +161,8 @@ describe('the Problems tab, badge and switching (final review M3, M5, M11)', () 
   })
 
   it('stays on the Problems tab when the project or its terminals change', () => {
-    expect(app).toMatch(/setBottomTab\(\(cur\) => \(cur === 'run' \|\| cur === 'kube' \|\| cur === 'problems' \|\|/)
+    // Which tabs belong to no project is tabAfterProjectChange's list now; bottomTab.test.ts keeps 'problems' in it
+    expect(app).toMatch(/setBottomTab\(\(cur\) => tabAfterProjectChange\(cur, list\.map\(\(x\) => x\.id\)\)\)/)
   })
 
   // Final review I1, M2: asked again on main's ping and after a save in the editor; cleared on a project change

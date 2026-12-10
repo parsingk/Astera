@@ -24,3 +24,25 @@ describe('the catalog’s unavailable line', () => {
     }
   })
 })
+
+// Git panel G4 final review: undoing the last commit with a hard reset does not say "1 commits leave main"
+describe('the hard reset question', () => {
+  it('puts no count before a plural noun, in any language that has it', () => {
+    for (const lang of LANGS) {
+      const text = (CATALOGS[lang].messages as Record<string, string | undefined>)['git.reset.hardCommits']
+      expect(text, lang).toContain('{count}')
+      expect(text, lang).not.toMatch(/\{count\} commits/)
+    }
+  })
+})
+
+// Git panel G4 screen check: the markers question asks only, its title already says the markers are left
+describe('the conflict markers question', () => {
+  it('quotes no marker lines, in any language', () => {
+    for (const lang of LANGS) {
+      const text = (CATALOGS[lang].messages as Record<string, string | undefined>)['git.conflict.markersBody']
+      if (text === undefined) continue
+      expect(text, lang).not.toMatch(/<{7}|>{7}/)
+    }
+  })
+})

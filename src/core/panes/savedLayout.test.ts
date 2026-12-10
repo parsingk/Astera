@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addTab, createGroup, leaves, splitAndMove, type PaneNode } from './tree'
-import { mergeTabs, readSaved, restoreTree, toSaved, type SavedNode, type SavedPanels, type SavedTabs } from './savedLayout'
+import { asBottomTab, mergeTabs, readSaved, restoreTree, toSaved, type SavedNode, type SavedPanels, type SavedTabs } from './savedLayout'
 
 const panels: SavedPanels = { sidebar: { open: true, view: 'explorer' }, bottom: { open: true, tab: 'problems' } }
 const noTabs: SavedTabs = { files: {}, records: {}, browsers: {}, plugins: {} }
@@ -191,5 +191,13 @@ describe('saved layout', () => {
     expect(saved.tabs.plugins).toEqual({ 'plugin:hello-panel:hello': { title: 'Hello', pluginName: 'Hello', projectRoot: '/p' } })
     const older = readSaved(stored(leaf(['session:s1']), { tabs: { files: {}, records: {}, browsers: {} } }))!
     expect(older.tabs.plugins).toEqual({})
+  })
+})
+
+describe('asBottomTab', () => {
+  it('keeps the Git tab, so the panel comes back on it after a restart', () => {
+    expect(asBottomTab('git')).toBe('git')
+    expect(asBottomTab('kube')).toBe('kube')
+    expect(asBottomTab('t1')).toBe('run')
   })
 })

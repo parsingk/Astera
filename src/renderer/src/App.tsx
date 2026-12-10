@@ -182,7 +182,7 @@ import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from 
 import { useTheme } from './lib/theme'
 import { canStartSession, followAction, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
-import { mediaTabsUnder, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
+import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
@@ -216,13 +216,20 @@ import { KubeLogView } from './components/kube/logs/KubeLogView'
 import { KubeShellView } from './components/kube/shell/KubeShellView'
 import { useClusterView } from './hooks/useClusterView'
 import type { ManifestMatch, ObjectRef } from '../../core/kube/cluster/types'
+import type { GitBlameTarget, GitDiffTarget } from '../../core/git/panelTypes'
 import type { K8sObject } from '../../core/kube/objects'
 import { clusterSeen, kubeRailClick } from './lib/kubeRail'
+import { gitRailClick } from './lib/gitRail'
+import type { GitPanelAsk, GitPanelAskWanted } from './lib/gitPanelModel'
+import { useProjectRepo } from './hooks/useProjectRepo'
+import { GitStatusItem } from './components/git/GitStatusItem'
+import { GitPanel } from './components/git/GitPanel'
+import { agentsInFolder } from './lib/gitAgents'
 import { kubeTabCloseNeedsAsk } from './lib/kubeEditTabs'
 import { compareAtClick, type KubeTabHost } from './components/kube/cluster/KubeObjectTab'
-import { closeLogTab, isLogTabId, newLogTabId, openPodLogs, setLogTabContainer, type KubeLogTab } from './lib/kubeLogTabs'
-import { bumpShellTab, closeShellTab, endShellTab, isShellTabId, newShellTabId, openShellTab, type KubeShellTab } from './lib/kubeShellTabs'
-import { shownBottomTab } from './lib/bottomTab'
+import { closeLogTab, newLogTabId, openPodLogs, setLogTabContainer, type KubeLogTab } from './lib/kubeLogTabs'
+import { bumpShellTab, closeShellTab, endShellTab, newShellTabId, openShellTab, type KubeShellTab } from './lib/kubeShellTabs'
+import { shownBottomTab, tabAfterProjectChange } from './lib/bottomTab'
 import { useDocumentShown } from './hooks/useDocumentShown'
 import { sessionKindOf } from '../../core/sessions/kind'
 import { AGENT_TAB_CLOSE_DELAY_MS, AGENT_TAB_LOST_SIGHT_CLOSE_MS, closesWhenEnded } from '../../core/sessions/agentTab'
@@ -1185,7 +1192,7 @@ export default function App(): React.JSX.Element {
   // 탭 트리에서 파생시킨다 — activeFileId 와 같은 이유다: 따로 상태를 두면 다른 페인의 탭을
   // 누르는 순간 트리와 갈라진다
   closableTabIdRef.current =
-    activeTab?.kind === 'file' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin'
+    activeTab?.kind === 'file' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
       ? activeTabId
       : null
   /** The close function itself. `closeWorkbenchTab` is recreated every render and its body reads
@@ -2275,6 +2282,20 @@ export default function App(): React.JSX.Element {
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
 
+  /** Opens a file's diff from the Git panel in its tab, or focuses the tab already showing it (placeGitDiffTab; git panel
+   *  design §6). The tab id is the whole record, so nothing else is kept. */
+  const openGitDiff = (target: GitDiffTarget): void => {
+    const placed = placeGitDiffTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  /** Opens a file's blame from the Git panel in its tab, or focuses the tab already showing it (design §10). */
+  const openGitBlame = (target: GitBlameTarget): void => {
+    const placed = placeGitBlameTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+
   /** Opens a plugin's panel in its tab, or focuses the tab already showing it (placePluginTab; Phase 2 step 3). The
    *  tab keeps the project open now: its page may ask which project it was opened in (main/plugins/panelGuests.ts).
    *  Running the command is the person asking for it, so a held tab of it loads, a tab that says why its panel is not
@@ -2535,6 +2556,11 @@ export default function App(): React.JSX.Element {
       // The tab id is the whole record (tabId's mediaTab): dropping it, and its reload nonce, is the
       // whole close; the viewer's slot unmounts with it
       setMediaNonces(({ [tabId]: _n, ...rest }) => rest)
+      dropTabFromTree(tabId)
+      return
+    }
+    if (ref.kind === 'git') {
+      // The tab id is the whole record: dropping it unmounts its slot, which stops its reads.
       dropTabFromTree(tabId)
       return
     }
@@ -3554,6 +3580,37 @@ export default function App(): React.JSX.Element {
       alive = false
     }
   }, [showSettings])
+  /** git answers (git panel design §2): the rail's Git button, the Git tab and its palette action are there only then.
+   *  Asked once at mount; a rejected ask counts as not installed. */
+  const [gitInstalled, setGitInstalled] = useState(false)
+  useEffect(() => {
+    let alive = true
+    window.api.gitPanel.probe().then(
+      (r) => {
+        if (alive) setGitInstalled(r.installed)
+      },
+      () => {
+        if (alive) setGitInstalled(false)
+      }
+    )
+    return () => {
+      alive = false
+    }
+  }, [])
+  /** The project's repository, for the status bar's branch item and the Git panel's default. */
+  const projectRepo = useProjectRepo(currentProject)
+  /** The repository the Git panel shows, as it reports it (the watcher follows it while the Git tab shows); dropped
+   *  when the project changes (the panel goes back to the project's own work tree then). */
+  const [gitPanelRoot, setGitPanelRoot] = useState<string | null>(null)
+  /** A blame tab's ask, held until the Git panel answers it (it may mount, or switch repository, first). */
+  const [gitAsk, setGitAsk] = useState<GitPanelAsk | null>(null)
+  // Not at mount: a panel drawn at startup may already have reported its repository (child effects run first)
+  const gitPanelProject = useRef(currentProject)
+  useEffect(() => {
+    if (gitPanelProject.current === currentProject) return
+    gitPanelProject.current = currentProject
+    setGitPanelRoot(null)
+  }, [currentProject])
 
   /** NewRunModal 이 열려 있는지. currentProject 아래에 두는 것은 이 파일이 지켜 온 자리 규칙이다 —
    *  바로 아래 두 효과의 주석이 기록하듯, 이 파일은 currentProject 보다 위에서 그 값을 참조해 TDZ
@@ -4389,10 +4446,41 @@ export default function App(): React.JSX.Element {
     wanted: bottomTab,
     runAvailable,
     kubeAvailable,
+    gitAvailable: gitInstalled,
     problemsAvailable: workspaceFeatures?.problemsTab === true,
     testsAvailable: workspaceFeatures?.testsTab === true,
     terminalIds: terminals.map((x) => x.id)
   })
+  /** One git watcher for the panel and the status bar (git panel design §12): the panel's repository while the Git tab
+   *  shows, else the project's, so the branch item and open working diff tabs follow the work tree with the panel shut. */
+  const gitTabShown = runPanelOpen && bottomTabShown === 'git'
+  /** The Git panel's own element, which the panel renders into (the portal after BottomPanel), as `logHosts` are for the
+   *  logs views. The panel is drawn from the first time its tab shows and stays mounted, so a tab switch or a collapse
+   *  keeps its selection, scroll and the history pages it has read. */
+  const gitHost = useRef<HTMLElement | null>(null)
+  const gitHostEl = (): HTMLElement => {
+    if (gitHost.current === null) {
+      gitHost.current = document.createElement('div')
+      gitHost.current.className = 'git-host'
+    }
+    return gitHost.current
+  }
+  const [gitShownOnce, setGitShownOnce] = useState(false)
+  const gitMounted = gitShownOnce || gitTabShown
+  useEffect(() => {
+    if (gitTabShown) setGitShownOnce(true)
+  }, [gitTabShown])
+  const gitWatchRoot = !gitInstalled
+    ? null
+    : gitTabShown && gitPanelRoot !== null
+      ? gitPanelRoot
+      : projectRepo !== null && 'root' in projectRepo
+        ? projectRepo.root
+        : null
+  useEffect(() => {
+    if (gitWatchRoot === null) void window.api.gitPanel.unwatch().catch(() => undefined)
+    else void window.api.gitPanel.watch(gitWatchRoot).catch(() => undefined)
+  }, [gitWatchRoot])
   const windowShown = useDocumentShown()
   /** The cluster view follows the cluster only while it is seen (K4). */
   const clusterVisible = clusterSeen({
@@ -4517,6 +4605,27 @@ export default function App(): React.JSX.Element {
     if (next.segment !== null) setKubeSegment(next.segment)
     // Room for this opening only (K3): cm.runPanelHeight keeps the height the person last dragged.
     if (next.height !== null) setRunPanelHeight(next.height)
+  }
+
+  /** The rail's Git button: opens the panel on the Git tab, or collapses it while that tab shows. */
+  const gitRail = (): void => {
+    const next = gitRailClick({ panelOpen: runPanelOpen, shownTab: bottomTabShown, height: drawnPanelHeight() })
+    setRunPanelOpen(next.panelOpen)
+    if (next.tab !== null) setBottomTab(next.tab)
+    // Room for this opening only, as the Kubernetes button gives
+    if (next.height !== null) setRunPanelHeight(next.height)
+  }
+  /** The status bar's branch item: opens the panel on the Git tab and never collapses it. */
+  const openGitTab = (): void => {
+    const next = gitRailClick({ panelOpen: false, shownTab: bottomTabShown, height: drawnPanelHeight() })
+    setRunPanelOpen(true)
+    setBottomTab('git')
+    if (next.height !== null) setRunPanelHeight(next.height)
+  }
+  /** A blame tab's line or 파일 기록 (design §10): the Git tab opens and the panel shows what was asked. */
+  const askGitPanel = (a: GitPanelAskWanted): void => {
+    openGitTab()
+    setGitAsk((cur) => ({ ...a, n: (cur?.n ?? 0) + 1 }))
   }
 
   // Loads that project's run configurations and active run whenever the host pane or the root changes
@@ -4843,9 +4952,9 @@ export default function App(): React.JSX.Element {
       (list) => {
         if (cancelled) return
         setTerminals(list)
-        // If a tab that does not belong to this project is still active, fall back to Run. The Kubernetes and logs
-        // tabs belong to none.
-        setBottomTab((cur) => (cur === 'run' || cur === 'kube' || cur === 'problems' || isLogTabId(cur) || isShellTabId(cur) || list.some((x) => x.id === cur) ? cur : 'run'))
+        // If another project's terminal is still active, fall back to Run (tabAfterProjectChange says which tabs
+        // belong to no project).
+        setBottomTab((cur) => tabAfterProjectChange(cur, list.map((x) => x.id)))
       },
       () => {
         if (!cancelled) setTerminals([])
@@ -5503,6 +5612,8 @@ export default function App(): React.JSX.Element {
     'job.new': { blockedBy: () => (currentProject ? null : 'action.blocked.noProject'), run: () => setNewRunOpen(true) },
     // The rail's Kubernetes icon, shown under the same condition.
     'kube.open': { blockedBy: () => (kubectlFound && bottomRoot ? null : 'action.blocked.noKubectl'), run: kubeRail },
+    // The rail's Git button, shown under the same condition.
+    'git.open': { blockedBy: () => (gitInstalled ? null : 'action.blocked.noGit'), run: gitRail },
     'palette.open': { run: () => openPalette('>') },
     // The layout presets (spec W3): never blocked, since with no tab open the panels still change
     'layout.coding': { run: () => applyPreset('coding') },
@@ -6076,6 +6187,23 @@ export default function App(): React.JSX.Element {
                 </svg>
               </button>
             )}
+            {gitInstalled && (
+              <button
+                className={runPanelOpen && bottomTabShown === 'git' ? 'rail-btn on' : 'rail-btn'}
+                aria-label={t('git.rail')}
+                title={t('git.rail')}
+                onClick={gitRail}
+              >
+                {/* A branch mark in the app's SVG convention: a 16 viewBox in a single currentColor at 1.4, two commits
+                    on a line and a branch leaving it for a third. */}
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+                  <circle cx="4.5" cy="3.5" r="1.6" />
+                  <circle cx="4.5" cy="12.5" r="1.6" />
+                  <circle cx="11.5" cy="5.5" r="1.6" />
+                  <path d="M4.5 5.1v5.8M11.5 7.1c0 2.6-2.5 3-5.6 4.4" />
+                </svg>
+              </button>
+            )}
             {bottomRoot && (
               <button
                 className="rail-btn"
@@ -6378,6 +6506,8 @@ export default function App(): React.JSX.Element {
                 dirtyFileIds={dirtyIds}
                 kubeKinds={kubeKinds}
                 kubeHost={kubeHost}
+                gitAgentsIn={(root) => agentsInFolder(root, sessions, accounts, busy)}
+                onGitAsk={askGitPanel}
                 recordTabs={recordTabs}
                 recordStatuses={recordStatuses}
                 browserTabs={browserTabs}
@@ -6546,6 +6676,8 @@ export default function App(): React.JSX.Element {
                     kubeAvailable={kubeAvailable}
                     kubeSegment={kubeSegment}
                     onKubeSegment={setKubeSegment}
+                    gitAvailable={gitInstalled}
+                    gitHost={gitHostEl()}
                     kubeForwardCount={forwards.forwards.length}
                     kubeForward={(switcher) => (
                       <KubeForwardPanel
@@ -6621,6 +6753,26 @@ export default function App(): React.JSX.Element {
                     tab.id
                   )
                 )}
+                {/* The Git panel lives here for the same reason: from the first time its tab shows, it lasts as long as
+                    the app. */}
+                {gitInstalled && gitMounted &&
+                  createPortal(
+                    <GitPanel
+                      projectRoot={currentProject}
+                      projectRepo={projectRepo}
+                      visible={gitTabShown}
+                      onOpenDiff={openGitDiff}
+                      onOpenBlame={openGitBlame}
+                      panelAsk={gitAsk}
+                      onAskDone={(n) => setGitAsk((cur) => (cur?.n === n ? null : cur))}
+                      onRoot={setGitPanelRoot}
+                      agents={gitPanelRoot === null ? [] : agentsInFolder(gitPanelRoot, sessions, accounts, busy)}
+                      onOpenSession={(id) => selectWorkbenchTab(sessionTab(id))}
+                      onOpenFile={openFile}
+                    />,
+                    gitHostEl(),
+                    'git-panel'
+                  )}
                 {/* The shell views live here for the same reason; each shell lasts as long as its tab. */}
                 {shellTabs.map((tab) =>
                   createPortal(
@@ -6642,6 +6794,7 @@ export default function App(): React.JSX.Element {
         </main>
       </div>
       <div className="statusbar">
+        <GitStatusItem repo={projectRepo} onOpen={openGitTab} />
         {activeRemote ? (
           <>
             <span className="status-item">{activeRemote.title ?? activeRemote.sessionId}</span>

@@ -33,4 +33,9 @@ describe('provider meta', () => {
     expect(metaOf({}).displayName).toBe('Claude')
     expect(metaOf({ provider: 'codex' }).displayName).toBe('Codex')
   })
+
+  it('says whose busy signal can be trusted, for the Git panel agent bar and the coordinator alike', () => {
+    expect(PROVIDER_META.claude.busyTitleReliable).toBe(true)
+    expect(PROVIDER_META.codex.busyTitleReliable).toBe(false)
+  })
 })

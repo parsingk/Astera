@@ -26,6 +26,14 @@ describe('ConfirmView', () => {
     expect(at('FOOTER-TEXT')).toBeLessThan(at('<button'))
   })
 
+  // A question whose confirm loses work (a hunk discard): Cancel holds the focus, so a stray Enter keeps the work
+  it('gives Cancel the focus when asked to', () => {
+    const html = renderToStaticMarkup(React.createElement(ConfirmView, { pending: { title: 'T', body: 'B', cancelFocus: true, resolve: () => {} }, checked: [], onChecked: () => {} }))
+    const buttons = html.match(/<button[^>]*>/g) ?? []
+    expect(buttons.filter((b) => b.includes('autofocus'))).toHaveLength(1)
+    expect(buttons.find((b) => b.includes('autofocus'))).not.toContain('primary')
+  })
+
   // The register dialog: an account's servers, skills and plugins are areas, each named once, with a rule between them,
   // rather than a kind word on every row
   it('draws each group of choices under its name once, with a rule between groups', () => {
@@ -144,6 +152,25 @@ describe('ConfirmView', () => {
     expect(blank).toMatch(/<button class="primary" type="button" disabled=""/)
     const typed = renderToStaticMarkup(React.createElement(ConfirmView, { pending, checked: [], onChecked: () => {}, text: 'known', onText: () => {} }))
     expect(typed).not.toMatch(/<button class="primary" type="button" disabled=""/)
+  })
+
+  // The Git panel's rename: the field opens on the branch's name, which ConfirmHost puts in as the confirm opens
+  it('opens the input with its initial text', () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ConfirmHost.tsx'), 'utf8')
+    expect(src).toMatch(/setText\(next\?\.input\?\.initial \?\? ''\)/)
+  })
+
+  // A branch or tag name git would refuse says so under the field, and the confirm stays off
+  it('shows what check says and turns the confirm off', () => {
+    const check = (s: string): string | null => (s.includes(' ') ? 'BAD-NAME' : null)
+    const pending = { title: 'T', body: 'B', input: { label: 'NAME', maxLength: 255, check }, resolve: () => {} }
+    const bad = renderToStaticMarkup(React.createElement(ConfirmView, { pending, checked: [], onChecked: () => {}, text: 'a b', onText: () => {} }))
+    expect(bad).toContain('BAD-NAME')
+    expect(bad.indexOf('NAME')).toBeLessThan(bad.indexOf('BAD-NAME'))
+    expect(bad).toMatch(/<button class="primary" type="button" disabled=""/)
+    const good = renderToStaticMarkup(React.createElement(ConfirmView, { pending, checked: [], onChecked: () => {}, text: 'ab', onText: () => {} }))
+    expect(good).not.toContain('BAD-NAME')
+    expect(good).not.toMatch(/<button class="primary" type="button" disabled=""/)
   })
 })
 

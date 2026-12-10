@@ -5,7 +5,7 @@ import type { KubeFileKind } from '../../../core/kube/types'
 import { displayContextName } from '../../../core/kube/contextName'
 import { useI18n } from '../i18n/I18nProvider'
 import { FileIcon } from './FileIcon'
-import { Film, Globe, Image as ImageIcon, MessageSquare, Monitor, Repeat, Shield, Terminal } from 'lucide-react'
+import { FileDiff, Film, Globe, Image as ImageIcon, MessageSquare, Monitor, Repeat, ScrollText, Shield, Terminal } from 'lucide-react'
 import { SidebarIcon } from './SidebarIcon'
 import type { SidebarIconName } from '../../../core/plugins/sidebarIcons'
 import { SandboxMarker } from './SandboxMarker'
@@ -154,6 +154,18 @@ export type WorkbenchTab =
       title: string
       /** The object's kubeconfig context, whole: the tab shows its short name dimmed after the title, the tooltip all of it. */
       context: string
+    }
+  | {
+      tabId: string
+      kind: 'git'
+      /** The file name (git panel design §6). */
+      title: string
+      /** The side, dimmed after the title: a commit's short hash, 작업 중 or 스테이징됨. */
+      side: string
+      /** The file's path in its work tree, for the tooltip. */
+      path: string
+      /** A blame tab (design §10) rather than a diff: its own glyph. */
+      blame?: true
     }
   | {
       tabId: string
@@ -358,6 +370,9 @@ ${tab.context}`
                   : tab.kind === 'plugin'
                     ? `${tab.title}
 ${tab.pluginName}`
+                  : tab.kind === 'git'
+                    ? `${tab.path}
+${tab.side}`
                   : tab.kind === 'session' && tab.profileTooltip !== null
                     ? `${tab.title}
 ${tab.profileTooltip}`
@@ -410,6 +425,10 @@ ${tab.profileTooltip}`
             </span>
           ) : tab.kind === 'kube' ? (
             <FileIcon id="kubernetes" tone="blue" />
+          ) : tab.kind === 'git' ? (
+            <span className="tab-glyph" aria-hidden="true">
+              {tab.blame ? <ScrollText size={11} /> : <FileDiff size={11} />}
+            </span>
           ) : tab.kind === 'plugin' ? (
             <span className="tab-glyph" aria-hidden="true">
               <SidebarIcon name={tab.icon} size={11} />
@@ -482,6 +501,7 @@ ${tab.profileTooltip}`
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
           {tab.kind === 'plugin' && <span className="tab-hint">{tab.pluginName}</span>}
+          {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}
           {tab.kind === 'file' && tab.dirty && (
             <span className="tab-dirty" title={t('explorer.tab.unsaved')} />
           )}

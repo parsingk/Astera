@@ -15,15 +15,15 @@ export type { ChangedFile } from './changedFile'
 export const DIFF_MAX_BYTES = 1024 * 1024
 const TIMEOUT_MS = 30_000
 /** Every read: paths as written, never a glob (`[id].tsx` is that file, not `d.tsx`), and names unescaped. */
-const QUOTEPATH_OFF = ['--literal-pathspecs', '-c', 'core.quotePath=false']
+export const QUOTEPATH_OFF = ['--literal-pathspecs', '-c', 'core.quotePath=false']
 /** A diff that never rewrites the index: a live Job's changes are read from the folder its agent works in, and a refresh
  *  there holds .git/index.lock, so the agent's `git add` at that moment fails. git diff ignores --no-optional-locks (git
  *  2.45, measured) and stops only on this; the answer is the same, as both compare contents (trackedTreeState below). */
-const NO_INDEX_WRITE = ['-c', 'diff.autoRefreshIndex=false']
+export const NO_INDEX_WRITE = ['-c', 'diff.autoRefreshIndex=false']
 export { CHANGES_MAX_FILES } from './changedFile'
 /** The diff a person gets from plain `git diff`, whatever their config adds: no colour, no external diff tool, no text
  *  conversion filters. */
-const PLAIN = ['--no-color', '--no-ext-diff', '--no-textconv']
+export const PLAIN = ['--no-color', '--no-ext-diff', '--no-textconv']
 
 const defaultRun: GitRun = (args, opts) => git(args, opts)
 
@@ -184,9 +184,29 @@ export async function readFileDiff(
   f: ChangedFile,
   o: { maxBytes?: number; run?: GitRun } = {}
 ): Promise<{ diff: string; truncated: boolean } | null> {
-  const maxBytes = o.maxBytes ?? DIFF_MAX_BYTES
   const paths = f.oldPath !== undefined ? [f.oldPath, f.path] : [f.path]
-  const args = [...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, '-M', ...range(base, head), '--', ...paths]
+  return boundedDiff([...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, '-M', ...range(base, head), '--', ...paths], repo, o)
+}
+
+/** A diff git prints for `args`, cut at a line past `maxBytes`: read up to the bound, or through `run` when one is given
+ *  (tests). Null when git fails. */
+export async function boundedDiff(
+  args: string[],
+  repo: string,
+  o: { maxBytes?: number; run?: GitRun } = {}
+): Promise<{ diff: string; truncated: boolean } | null> {
+  const r = await boundedDiffBytes(args, repo, o)
+  return r && { diff: r.out.toString('utf8'), truncated: r.truncated }
+}
+
+/** boundedDiff's bytes as git wrote them, for a patch built from them (a file that is not UTF-8 keeps its bytes). Cut
+ *  at the last whole line past `maxBytes`; a character split by the byte cut is dropped with it. */
+export async function boundedDiffBytes(
+  args: string[],
+  repo: string,
+  o: { maxBytes?: number; run?: GitRun } = {}
+): Promise<{ out: Buffer; truncated: boolean } | null> {
+  const maxBytes = o.maxBytes ?? DIFF_MAX_BYTES
   let out: Buffer
   if (o.run) {
     const r = await o.run(args, { cwd: repo, timeoutMs: TIMEOUT_MS, trim: false })
@@ -197,11 +217,9 @@ export async function readFileDiff(
     if (!r.ok) return null
     out = r.out
   }
-  if (out.length <= maxBytes) return { diff: out.toString('utf8'), truncated: false }
-  const cut = out.subarray(0, maxBytes).toString('utf8')
-  // At the last whole line; a character split by the byte cut is dropped with it.
-  const at = cut.lastIndexOf('\n')
-  return { diff: at < 0 ? '' : cut.slice(0, at + 1), truncated: true }
+  if (out.length <= maxBytes) return { out, truncated: false }
+  const at = out.subarray(0, maxBytes).lastIndexOf(0x0a)
+  return { out: out.subarray(0, at + 1), truncated: true }
 }
 
 /** What an external reviewer must not change (external reviewers design 3.4): `git rev-parse HEAD` + '\n' +

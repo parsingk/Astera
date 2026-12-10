@@ -19,7 +19,7 @@ export type SavedNode =
   | { kind: 'split'; dir: PaneDir; ratio: number; a: SavedNode; b: SavedNode }
 
 /** The bottom panel tabs a layout remembers. A terminal's or a log's tab is gone after a restart, so it reads as 'run'. */
-export type BottomTab = 'run' | 'kube' | 'problems'
+export type BottomTab = 'run' | 'kube' | 'git' | 'problems'
 
 export type SavedPanels = {
   sidebar: { open: boolean; view: SidebarView }
@@ -47,7 +47,7 @@ export type SavedLayout = {
 }
 
 const SIDEBAR_VIEWS: readonly SidebarView[] = ['explorer', 'jobs', 'understanding', 'sessions']
-const BOTTOM_TABS: readonly BottomTab[] = ['run', 'kube', 'problems']
+const BOTTOM_TABS: readonly BottomTab[] = ['run', 'kube', 'git', 'problems']
 
 /** The bottom tab a layout keeps for `tab`: itself when it outlives a restart, else 'run'. */
 export const asBottomTab = (tab: unknown): BottomTab => (BOTTOM_TABS.includes(tab as BottomTab) ? (tab as BottomTab) : 'run')

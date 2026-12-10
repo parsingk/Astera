@@ -14,11 +14,15 @@ import {
   type PaneNode,
   type Rect
 } from '../../../core/panes/tree'
-import { parseKubeTab, parseTab, sessionTab } from '../../../core/panes/tabId'
+import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseTab, sessionTab } from '../../../core/panes/tabId'
 import { isSandboxPartition } from '../../../core/preview/guards'
 import { mediaKindOf } from '../../../core/files/media'
 import { MediaViewer } from './MediaViewer'
 import { KubeObjectTab, type KubeTabHost } from './kube/cluster/KubeObjectTab'
+import { GitDiffTab, gitDiffTitle } from './git/GitDiffTab'
+import { GitBlameTab, gitBlameTitle } from './git/GitBlameTab'
+import type { GitPanelAskWanted } from '../lib/gitPanelModel'
+import type { GitAgent } from '../lib/gitAgents'
 import { HeldTab } from './HeldTab'
 import { PluginPanelTab } from './PluginPanelTab'
 import { useDocumentShown } from '../hooks/useDocumentShown'
@@ -70,6 +74,8 @@ export function PaneGrid({
   dirtyFileIds,
   kubeKinds,
   kubeHost,
+  gitAgentsIn,
+  onGitAsk,
   held,
   onRelease,
   recordTabs,
@@ -129,6 +135,10 @@ export function PaneGrid({
   kubeKinds?: Record<string, KubeFileKind>
   /** What every cluster object tab asks of the app: its write dialog, its dirty flag and the edit asks. */
   kubeHost: KubeTabHost
+  /** The agent sessions working in a Git diff tab's folder, named by its discard question (git panel design §11.2). */
+  gitAgentsIn: (root: string) => GitAgent[]
+  /** A blame tab's line or 파일 기록 asks the Git panel to show a commit, the uncommitted changes or a file history. */
+  onGitAsk: (a: GitPanelAskWanted) => void
   /** Restored preview and cluster object tabs that have read nothing yet (spec W3): drawn as a placeholder instead of
    *  their page or their object, until onRelease. */
   held: ReadonlySet<string>
@@ -244,6 +254,8 @@ export function PaneGrid({
   const paneOfKube = new Map<string, PaneLeaf>()
   // Plugin panel tab id → its pane. Its record (title, project) is pluginTabOf's
   const paneOfPlugin = new Map<string, PaneLeaf>()
+  // Git diff tab id → its pane. Same as kube: the id names the diff, so the tree is the only list
+  const paneOfGit = new Map<string, PaneLeaf>()
   for (const l of paneLeaves)
     for (const tabId of l.tabIds) {
       const ref = parseTab(tabId)
@@ -252,6 +264,7 @@ export function PaneGrid({
       else if (ref?.kind === 'media') paneOfMedia.set(tabId, l)
       else if (ref?.kind === 'kube') paneOfKube.set(tabId, l)
       else if (ref?.kind === 'plugin') paneOfPlugin.set(tabId, l)
+      else if (ref?.kind === 'git') paneOfGit.set(tabId, l)
     }
   // Session id → session info, file tab id → file tab. Used when a group's tab ids are turned into tabs
   const sessionOf = new Map(sessions.map((s) => [s.id, s]))
@@ -610,6 +623,46 @@ export function PaneGrid({
           </div>
         )
       })}
+      {/* Git diff slots (git panel design §6), the kube slots' rule: one per open git tab for the tab's whole life,
+          display:none unless it is its pane's active tab, in tab-id order so a drag to another pane does not move its node.
+          Not restored after a restart, so never held. */}
+      {[...paneOfGit.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
+        const target = parseGitDiffTab(tabId.slice('git:'.length))
+        const blame = target ? null : parseGitBlameTab(tabId.slice('git:'.length))
+        if (!target && !blame) return null
+        const rect = rects.get(pane.id)
+        const visible = rect != null && pane.activeTabId === tabId
+        return (
+          <div
+            key={tabId}
+            className="terminal-slot"
+            style={
+              visible
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => onFocusPane(pane.id)}
+          >
+            {target ? (
+              <GitDiffTab target={target} visible={visible && windowShown} agents={gitAgentsIn(target.root)} />
+            ) : blame ? (
+              <GitBlameTab
+                target={blame}
+                visible={visible && windowShown}
+                onCommit={(hash) => onGitAsk({ root: blame.root, kind: 'commit', hash })}
+                onWorking={() => onGitAsk({ root: blame.root, kind: 'working' })}
+                onHistory={() => onGitAsk({ root: blame.root, kind: 'history', path: blame.path })}
+              />
+            ) : null}
+          </div>
+        )
+      })}
       {/* Plugin panel slots (Phase 2 step 3) — the kube slots' rule: one per open plugin tab for the tab's whole life,
           display:none unless it is its pane's active tab, in tab-id order so a drag to another pane does not move its node
           (a <webview> moved in the DOM reattaches, and a used token admits no second guest). The guest keeps its page
@@ -773,6 +826,17 @@ export function PaneGrid({
               const obj = parseKubeTab(ref.id)
               if (!obj) return null
               return { tabId, kind: 'kube', title: `${obj.kind} ${obj.name}`, context: obj.context }
+            }
+            if (ref?.kind === 'git') {
+              const target = parseGitDiffTab(ref.id)
+              if (!target) {
+                const blame = parseGitBlameTab(ref.id)
+                if (!blame) return null
+                const title = gitBlameTitle(blame, t)
+                return { tabId, kind: 'git', title: title.name, side: title.side, path: blame.path, blame: true }
+              }
+              const title = gitDiffTitle(target, t)
+              return { tabId, kind: 'git', title: title.name, side: title.side, path: target.path }
             }
             if (ref?.kind === 'plugin') {
               const info = pluginTabOf.get(tabId)
