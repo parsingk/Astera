@@ -20,9 +20,9 @@
 // - **Permissions** (Task 8, acpPermissions.ts): a request asked within a turn goes to the approval gate with the
 //   agentPermissionMode (yolo/manual) and the record's unattended policy; while a card is open the session is
 //   awaitingApproval, and a card never outlives its turn (a cancel, the turn's end or the agent's end closes it). Outside a
-//   turn (a request read with an open's answer, while the session starts or recovers, or between turns) no card can wait,
-//   so only yolo's allow answers it, else it is refused (reject_once, else cancelled). During a cancel, a close or the
-//   agent's end it is answered cancelled, never by yolo. Never an option the agent did not offer.
+//   turn (a request read with an open's answer, while the session starts or recovers, between turns, or late from a
+//   cancelled turn) ACP v1 gives a request no use and no card can wait: it is refused (reject_once, else cancelled), in
+//   yolo too. During a cancel, a close or the agent's end it is answered cancelled. Never an option the agent did not offer.
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { ProcFactory, ProcLike } from '../core/sessions/proc'
@@ -55,7 +55,7 @@ import { JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type Sessio
 import { chatTurnsOf, conversationOf } from '../core/acpSessions/conversation'
 import { chatStatusOf, LifecycleError, nextLifecycle, restartMapping, stateOf, stopPath, type AcpLifecycle } from '../core/acpSessions/lifecycle'
 import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
-import { allowOnlyOf, createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
+import { createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
 import type { AcpSessionCreate, AcpSessionsPort, ChatSendResult, ChatTurnState, HostSession, SessionSources } from '../core/orchestration/command'
 import type { ConvTurn } from '../core/history/convTypes'
 import type { ChatTurn } from '../core/sessions/chatRead'
@@ -613,7 +613,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** A permission request of the agent, routed by what the session is doing when it is read (after the mode, which may
    *  outlast a cancel): within a turn to the gate's policy and cards; during a cancel, a close or the end answered
-   *  cancelled (never yolo's allow); outside a turn yolo's allow alone, else refused. Never throws. */
+   *  cancelled; outside a turn refused, yolo or not (a cancelled turn's tool asking late is never allowed). Never throws. */
   async function permission(s: Live, ask: AcpPermissionAsk, current: () => boolean): Promise<AcpPermissionOutcome> {
     let mode: 'yolo' | 'manual' = 'manual'
     try {
@@ -624,10 +624,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if (!current()) return { outcome: 'cancelled' }
     const l = s.rec.lifecycle
     if (l === 'canceling' || l === 'closing' || s.stopAsked || s.ending !== null || NO_PROCESS.has(l)) return gate.refuse(s.id, ask, 'cancel')
-    const o = { mode, unattended: s.rec.unattended ?? ('hold' as const) }
-    if ((l === 'running' || l === 'awaitingApproval') && s.turn !== null) return gate.ask(s.id, ask, o)
-    // Starting, recovering, ready, or a turn's end being written: there is no turn for a card to hold
-    if (mode === 'yolo' && allowOnlyOf(ask.options) !== null) return gate.ask(s.id, ask, o)
+    if ((l === 'running' || l === 'awaitingApproval') && s.turn !== null) return gate.ask(s.id, ask, { mode, unattended: s.rec.unattended ?? 'hold' })
+    // Starting, recovering, ready, or a turn's end being written: no turn asked for it, and none holds a card
     return gate.refuse(s.id, ask, 'no-turn')
   }
 
@@ -660,8 +658,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     const baseEnv = d.env(cwd)
     // Every start, so an agent downgraded since its Test is caught before it runs
-    const gate = await checkAgentVersion(registration, { platform: d.platform, env: baseEnv })
-    if (gate?.refusal) throw coded(gate.refusal, agentErrorOf({ kind: 'too-old' }).code, registration.name)
+    const versionGate = await checkAgentVersion(registration, { platform: d.platform, env: baseEnv })
+    if (versionGate?.refusal) throw coded(versionGate.refusal, agentErrorOf({ kind: 'too-old' }).code, registration.name)
     const resolved = await resolveAgentCommand(registration, d.platform)
     if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
     return { registration, file: resolved.file, args: resolved.args, env: agentChildEnv(baseEnv, d.platform) }

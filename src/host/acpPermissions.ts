@@ -8,9 +8,11 @@
 //   unattended policy or a cancel closes it. `signal` tells the manager when a session's first card opens and its last
 //   closes, so its lifecycle reads awaitingApproval meanwhile.
 // - **Unattended** (chat takeover C3, through createChatPolicy): under `deny-after-60s` a card nobody can answer in the app
-//   is answered decline after UNATTENDED_DENY_MS; `hold` waits. An app attaching or leaving reviews every open card.
-// - **Refused**: a duplicate JSON-RPC id while its first is open (UA-12), a request with no option the gate knows, and
-//   what the manager refuses (outside a turn, during a cancel or a close) are answered at once, never approved.
+//   is answered reject_once (else cancelled) after UNATTENDED_DENY_MS; `hold` waits. An app attaching or leaving reviews
+//   every open card.
+// - **Refused**: a duplicate JSON-RPC id while its first is open (UA-12) ends both cancelled, the first's card closed: the
+//   two answers on the wire cannot be told apart. A request with no option the gate knows, and what the manager refuses
+//   (outside a turn, during a cancel or a close), are answered at once. None is ever approved.
 //
 // The gate never answers the agent itself: it settles the promise `ask` returned, and the connection sends the outcome
 // if the request is still open there (after a cancel or the connection's end it has already answered it cancelled).
@@ -35,6 +37,13 @@ type Approval = Extract<ChatRequest, { kind: 'approval' }>
 type Resolved = PermissionResolved & { message?: string }
 
 const firstOf = (options: Options, kind: string): string | null => options.find((o) => o.kind === kind)?.optionId ?? null
+
+/** The option a refusal nobody chose answers with (the manager's, the unattended deny): reject_once, never reject_always,
+ *  which would refuse the agent for the rest of its session. */
+const refusalOf = (options: Options): AcpPermissionOutcome => {
+  const reject = firstOf(options, 'reject_once')
+  return reject !== null ? { outcome: 'selected', optionId: reject } : { outcome: 'cancelled' }
+}
 
 /** The option yolo answers with: allow_once, else allow_always, else none. */
 export function allowOnlyOf(options: Options): string | null {
@@ -199,8 +208,7 @@ export function createAcpPermissionGate(d: AcpPermissionGateDeps): AcpPermission
     deny: async (sid, rid) => {
       const card = sessions.get(sid)?.cards.get(rid)
       if (card === undefined) return
-      const optionId = optionFor('decline', card.options)
-      close(sid, card, optionId !== null ? { outcome: 'selected', optionId } : CANCELLED, 'unattended', UNATTENDED_DENY_MESSAGE)
+      close(sid, card, refusalOf(card.options), 'unattended', UNATTENDED_DENY_MESSAGE)
     },
     log,
     ...(d.after ? { after: d.after } : {})
@@ -254,9 +262,12 @@ export function createAcpPermissionGate(d: AcpPermissionGateDeps): AcpPermission
   return {
     ask(sid, ask, o) {
       if (disposed) return Promise.resolve(CANCELLED)
-      // UA-12: a request id the agent already has open in this session is a repeat; the first stays open
-      if ([...(sessions.get(sid)?.cards.values() ?? [])].some((c) => c.key === ask.requestKey)) {
-        log(`acp session ${sid}: a permission request repeated the open id ${ask.requestKey.slice(0, 40)}; answered cancelled`)
+      // UA-12: a request id the agent already has open in this session is a repeat. The two answers would carry one id,
+      // so the agent could take either for either request: both end cancelled, and the first's card closes with it
+      const repeated = [...(sessions.get(sid)?.cards.values() ?? [])].filter((c) => c.key === ask.requestKey)
+      if (repeated.length > 0) {
+        log(`acp session ${sid}: a permission request repeated the open id ${ask.requestKey.slice(0, 40)}; both answered cancelled`)
+        for (const card of repeated) close(sid, card, CANCELLED, 'policy')
         return Promise.resolve(answeredAtOnce(sid, ask, CANCELLED, 'policy'))
       }
       if (o.mode === 'yolo') {
@@ -291,9 +302,8 @@ export function createAcpPermissionGate(d: AcpPermissionGateDeps): AcpPermission
     },
 
     refuse(sid, ask, why) {
-      const reject = why === 'no-turn' ? firstOf(ask.options, 'reject_once') : null
-      const o: AcpPermissionOutcome = reject !== null ? { outcome: 'selected', optionId: reject } : CANCELLED
-      log(`acp session ${sid}: a permission request ${why === 'cancel' ? 'during a cancel or a close' : 'outside a turn'} was answered ${reject !== null ? 'reject_once' : 'cancelled'}`)
+      const o = why === 'no-turn' ? refusalOf(ask.options) : CANCELLED
+      log(`acp session ${sid}: a permission request ${why === 'cancel' ? 'during a cancel or a close' : 'outside a turn'} was answered ${o.outcome === 'selected' ? 'reject_once' : 'cancelled'}`)
       return answeredAtOnce(sid, ask, o, why === 'cancel' ? 'cancel' : 'policy')
     },
 

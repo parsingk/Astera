@@ -193,20 +193,32 @@ describe('createAcpPermissionGate', () => {
     expect(r.gate.open('s2')).toHaveLength(1)
   })
 
-  it('a second request with the same JSON-RPC id while one is open is answered cancelled', async () => {
-    // UA-12: the first stays open and is answered once
+  it('a second request with the same JSON-RPC id while one is open is answered cancelled, and so is the first', async () => {
+    // UA-12 (fix round 1 ruling): the wire cannot tell the two answers apart, so neither request is left waiting on a card
     const r = rig()
-    const first = track(r.gate.ask('s1', askOf([ALLOW_ONCE, REJECT_ONCE], { requestKey: '42' }), manual))
-    expect(await r.gate.ask('s1', askOf([ALLOW_ONCE, REJECT_ONCE], { requestKey: '42' }), yolo)).toEqual({ outcome: 'cancelled' })
-    expect(r.gate.open('s1')).toHaveLength(1)
-    expect(first.out()).toBeUndefined()
+    const first = track(r.gate.ask('s1', askOf([ALLOW_ONCE, REJECT_ONCE], { requestKey: '42' }), unattended))
+    const [card] = r.gate.open('s1')
     // The same id in another session is another request
     void r.gate.ask('s2', askOf([ALLOW_ONCE, REJECT_ONCE], { requestKey: '42' }), manual)
-    expect(r.gate.open('s2')).toHaveLength(1)
-    r.gate.answer('s1', r.gate.open('s1')[0].id, { kind: 'approval', decision: 'accept' }, 'person')
+    expect(await r.gate.ask('s1', askOf([ALLOW_ONCE, REJECT_ONCE], { requestKey: '42' }), yolo)).toEqual({ outcome: 'cancelled' })
     await vi.advanceTimersByTimeAsync(0)
-    expect(first.out()).toEqual({ outcome: 'selected', optionId: 'allow-1' })
-    // Once answered, the id may come again
+    expect(first.out()).toEqual({ outcome: 'cancelled' })
+    expect(r.gate.open('s1')).toEqual([])
+    expect(r.gate.open('s2')).toHaveLength(1)
+    expect(r.signals.filter(([sid]) => sid === 's1')).toEqual([
+      ['s1', true],
+      ['s1', false]
+    ])
+    const resolved = r.payloads<{ requestId: string; outcome: string; by: string }>('permission.resolved')
+    expect(resolved).toHaveLength(2)
+    expect(resolved[0]).toEqual({ requestId: card.id, outcome: 'cancelled', by: 'policy' })
+    expect(resolved[1]).toMatchObject({ outcome: 'cancelled', by: 'policy' })
+    expect(resolved[1].requestId).not.toBe(card.id)
+    // Nothing is left for a person, the CLI or the unattended deny to answer
+    expect(r.gate.answer('s1', card.id, { kind: 'approval', decision: 'accept' }, 'person')).toEqual({ answered: false, reason: 'not-open' })
+    await vi.advanceTimersByTimeAsync(2 * UNATTENDED_DENY_MS)
+    expect(r.payloads('permission.resolved')).toHaveLength(2)
+    // Once closed, the id may come again
     void r.gate.ask('s1', askOf([ALLOW_ONCE, REJECT_ONCE], { requestKey: '42' }), manual)
     expect(r.gate.open('s1')).toHaveLength(1)
   })
@@ -238,6 +250,13 @@ describe('createAcpPermissionGate', () => {
     await vi.advanceTimersByTimeAsync(UNATTENDED_DENY_MS)
     expect(q.out()).toEqual({ outcome: 'cancelled' })
     expect(r.payloads<{ outcome: string; by: string }>('permission.resolved')[1]).toMatchObject({ outcome: 'cancelled', by: 'unattended' })
+    // Only reject_always offered: cancelled too, never a refusal for the rest of the session nobody chose (fix round 1)
+    const z = track(r.gate.ask('s1', askOf([ALLOW_ONCE, REJECT_ALWAYS], { requestKey: '9' }), unattended))
+    await vi.advanceTimersByTimeAsync(UNATTENDED_DENY_MS)
+    expect(z.out()).toEqual({ outcome: 'cancelled' })
+    expect(r.payloads<{ outcome: string; by: string; optionId?: string }>('permission.resolved')[2]).toEqual(
+      expect.objectContaining({ outcome: 'cancelled', by: 'unattended', message: UNATTENDED_DENY_MESSAGE })
+    )
   })
 
   it('an app attaching before 60 s stops the deny; hold never denies', async () => {
